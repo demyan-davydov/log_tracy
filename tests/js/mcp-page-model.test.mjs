@@ -1,0 +1,105 @@
+// What the MCP Server page shows, see resources/mcp-page-model.js.
+// Run: node --test tests/js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { summaryOf, sessionTitle, sessionStatus, selectedAfter, pageKind, findingReason, recordLinks, callText,
+    findingJumpStep, jumpNotice } from "../../resources/mcp-page-model.js";
+
+const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
+
+test("the summary: the server running and the agent pool (no port: clients find it themselves); off; not running and why", () => {
+    assert.deepEqual(summaryOf({ enabled: true, running: true, port: 47231 }, settings),
+        { failed: false, text: "Server running · threads: half of the cores · priority: low" });
+    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: 3, agentPriority: "normal" }).text,
+        "Server running · threads: 3 · priority: normal");
+    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: "max" }).text,
+        "Server running · threads: all cores · priority: low");
+    assert.deepEqual(summaryOf({ enabled: false, running: false }, settings),
+        { failed: false, text: "Server off: AI clients can't connect" });
+    assert.deepEqual(summaryOf({ enabled: true, running: false, error: "Port 47231 is busy" }, settings),
+        { failed: true, text: "Server not running: Port 47231 is busy" });
+    assert.equal(summaryOf(null, null).text, "Server off: AI clients can't connect", "no server");
+    assert.equal(summaryOf({ enabled: true, running: true, port: 1, sharing: true }, settings).text,
+        "Server running · threads: half of the cores · priority: low",
+        "sharing isn't in the summary: its switch is right under it");
+});
+
+test("what the page shows: the summary alone while off or failed, a calm empty view without sessions, else the sessions", () => {
+    assert.equal(pageKind({ enabled: false }, []), "summary");
+    assert.equal(pageKind({ enabled: true, running: false }, []), "summary");
+    assert.equal(pageKind({ enabled: true, running: true }, []), "empty");
+    assert.equal(pageKind({ enabled: true, running: true }, [{ number: 1 }]), "sessions");
+    assert.equal(pageKind({ enabled: false }, [{ number: 1, end: "server" }]), "sessions", "ended ones stay to be seen");
+});
+
+test("a session is named by its client, else by its number", () => {
+    assert.equal(sessionTitle({ number: 2, client: "claude-code", clientVersion: "2.1" }), "claude-code 2.1");
+    assert.equal(sessionTitle({ number: 2, client: "cursor", clientVersion: "" }), "cursor");
+    assert.equal(sessionTitle({ number: 2, client: "" }), "Session 2");
+});
+
+test("a session says whether it works, waits, or why it ended", () => {
+    assert.deepEqual(sessionStatus({ end: "none", calls: 2 }), { ended: false, text: "2 calls running" });
+    assert.deepEqual(sessionStatus({ end: "none", calls: 0 }), { ended: false, text: "Waiting for the client" });
+    assert.deepEqual(sessionStatus({ end: "client" }), { ended: true, text: "The client disconnected" });
+    assert.equal(sessionStatus({ end: "idle" }).text, "Ended: no requests for an hour");
+    assert.equal(sessionStatus({ end: "user" }).text, "Ended by you");
+    assert.equal(sessionStatus({ end: "server" }).text, "Ended: the server stopped");
+});
+
+test("the session selected: kept while there; when it goes, the next one, or the one before the last; the first at the start", () => {
+    const list = numbers => numbers.map(number => ({ number }));
+    assert.equal(selectedAfter(list([]), list([1, 2]), null), 1, "the first");
+    assert.equal(selectedAfter(list([1, 2]), list([1, 2, 3]), 2), 2, "kept");
+    assert.equal(selectedAfter(list([1, 2, 3, 4]), list([1, 3, 4]), 2), 3, "the next, not the last");
+    assert.equal(selectedAfter(list([1, 2, 3]), list([1, 2]), 3), 2, "the last went: the one before");
+    assert.equal(selectedAfter(list([1]), list([]), 1), null, "none");
+});
+
+test("a finding leads to its records, or says why not", () => {
+    assert.equal(findingReason("tab"), null);
+    assert.equal(findingReason("open"), null);
+    assert.equal(findingReason("formatDiffers"), "Its tab reads the file in another format");
+    assert.equal(findingReason("fileChanged"), "The log changed since the AI read it");
+    assert.equal(findingReason("fileMissing"), "File not found");
+});
+
+test("the records of a finding: each end a link, the intervals past the most counted", () => {
+    assert.deepEqual(recordLinks([[3, 5], [12, 12]]), { parts: [{ first: 3, last: 5 }, { first: 12, last: 12 }], more: 0 });
+    const many = Array.from({ length: 11 }, (_, i) => [i * 2, i * 2]);
+    const cut = recordLinks(many, 8);
+    assert.equal(cut.parts.length, 8);
+    assert.equal(cut.more, 3);
+    assert.deepEqual(recordLinks([]), { parts: [], more: 0 });
+});
+
+test("a call of the journal: when it started, how it ended", () => {
+    const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
+    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", failed: false });
+    assert.equal(callText({ started, took: 2500, state: "done" }).state, "2.5 s");
+    assert.equal(callText({ started, took: 0, state: "running" }).state, "running…");
+    assert.equal(callText({ started, took: 3, state: "cancelled" }).state, "cancelled");
+    assert.deepEqual(callText({ started, took: 3, state: "failed", error: "no log with id 7" }),
+        { time: "09:05:07", state: "no log with id 7", failed: true });
+});
+
+test("a jump to a record: goes to its row, waits for the load and the filter, then tells it hidden or missing", () => {
+    const view = (status, more) => ({ status, tableShown: true, exact: null, records: 0, ...more });
+    assert.equal(findingJumpStep(view("ready", { exact: 40, records: 100 }), 7), "go");
+    assert.equal(findingJumpStep(view("loadingFile", { exact: 7, records: 8 }), 7), "go", "loaded so far");
+    assert.equal(findingJumpStep(view("loadingFile", { records: 4 }), 7), "wait", "not loaded yet");
+    assert.equal(findingJumpStep(view("filtering", { records: 100 }), 7), "wait", "not filtered yet");
+    assert.equal(findingJumpStep(view("ready", { records: 100 }), 7), "hidden");
+    assert.equal(findingJumpStep(view("ready", { records: 5 }), 7), "missing");
+    assert.equal(findingJumpStep(view("ready", { exact: 1, tableShown: false }), 7), "wait", "its table not shown yet");
+    assert.equal(findingJumpStep(view("filtering", { tableShown: false }), 7), "wait");
+    for (const status of ["loadFailed", "filterCancelled", "filterFailed", "sourceLost"])
+        assert.equal(findingJumpStep(view(status, { records: 100 }), 7), "drop", status);
+});
+
+test("the notice of a jump that didn't land on its record", () => {
+    assert.equal(jumpNotice("hidden", 1234), "Record 1234 is hidden by the filters");
+    assert.equal(jumpNotice("missing", 1234), "The log has no record 1234");
+    assert.equal(jumpNotice("gone", 1), "The finding is gone");
+    assert.equal(jumpNotice("fileMissing", 1), "File not found");
+});

@@ -15,6 +15,29 @@ import std.parallelism : TaskPool;
 //! blocks per thread are held (utils/parallel_scan)
 enum size_t scanBlockLength = 16 * 1024;
 
+//! How many positions of a scan were scanned so far, in any order: a block adds its own
+//! once it has scanned them all (one cut short by a stop adds none). Thread-safe.
+final class ScanProgress
+{
+    private shared size_t _positions;
+
+    //! @returns the positions scanned so far
+    size_t positions() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return atomicLoad(_positions);
+    }
+
+    //! @brief Adds the positions of a block scanned to its end
+    void add(size_t positions) nothrow @nogc
+    {
+        import core.atomic : atomicOp;
+
+        atomicOp!"+="(_positions, positions);
+    }
+}
+
 //! Positions a block scans between its checks of a stop (a cancel, a lost file)
 enum size_t stopCheckRecords = 256;
 
@@ -33,11 +56,13 @@ enum size_t stopCheckRecords = 256;
 //!   throw: the scan stops and the exception comes out of scanMatches
 //! @param pool - the threads the blocks run on; null: the shared task pool. A reader that
 //!   shouldn't slow the window down scans on a pool of its own
+//! @param progress - counts the positions of the blocks scanned, in any order, ahead of
+//!   what is delivered (a block waits for the ones before it); null: none
 //! @return false if the scan stopped before `to`: `deliver` or a block gave up (the
 //!   caller tells a cancel from a lost file by Records.lost)
 bool scanMatches(T)(Records records, size_t from, size_t to, scope size_t delegate(size_t position) messageAt,
     const(LogFilter!wchar) filter, ref const(Anchors) anchors, scope bool delegate() cancelled,
-    scope bool delegate(size_t done, const(T)[] found) deliver, TaskPool pool = null)
+    scope bool delegate(size_t done, const(T)[] found) deliver, TaskPool pool = null, ScanProgress progress = null)
 {
     import utils.parallel_scan : parallelScan, ScanStop;
 
@@ -50,13 +75,15 @@ bool scanMatches(T)(Records records, size_t from, size_t to, scope size_t delega
             {
                 // A stop: this block is never delivered (givesUp is checked again before)
                 if ((position - from - lo) % stopCheckRecords == 0 && (records.givesUp(cancelled) || stop()))
-                    break;
+                    return n;
                 const record = messageAt(position);
                 if (!records.decode(record, msg))
                     continue;
                 if (anchors.has(record) || filter.matches(msg))
                     found[n++] = cast(T) record;
             }
+            if (progress !is null)
+                progress.add(hi - lo);
             return n;
         },
         (size_t done, const(T)[] found) => !records.givesUp(cancelled) && deliver(from + done, found), pool);
@@ -131,6 +158,64 @@ unittest
         });
     assert(completed && lastDone == to);
     assert(all == iota(from, to).filter!(i => i % 7 == 0 || i == 3).array);
+}
+
+@("scanMatches: the progress counts the blocks scanned to their end in any order, before the first is delivered")
+unittest
+{
+    import core.time : MonoTime, seconds;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.parallelism : TaskPool;
+
+    enum blocks = 6;
+    auto records = storeOf(blocks * scanBlockLength + 5).records;
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+    auto progress = new ScanProgress;
+    Anchors anchors;
+    size_t seenAtFirst = size_t.max;
+    const completed = scanMatches!uint(records, 0, records.length, (size_t p) {
+            if (p == 0) // the first block waits until later ones are scanned
+            {
+                const until = MonoTime.currTime + 10.seconds;
+                while (progress.positions < 2 * scanBlockLength && MonoTime.currTime < until)
+                {
+                }
+            }
+            return p;
+        },
+        SearchFilter.fromChips([SearchChip("seven")]), anchors, () => false,
+        (size_t done, const(uint)[] found) {
+            if (seenAtFirst == size_t.max)
+                seenAtFirst = progress.positions;
+            return true;
+        }, pool, progress);
+    assert(completed);
+    assert(seenAtFirst >= 3 * scanBlockLength, "the later blocks counted while the first was scanned");
+    assert(progress.positions == records.length, "every position once");
+}
+
+@("scanMatches: the progress doesn't count a block cut short by a cancel")
+unittest
+{
+    import core.atomic : atomicLoad, atomicOp, atomicStore;
+    import log_core.search_filter : SearchChip, SearchFilter;
+
+    enum blocks = 8;
+    auto records = storeOf(blocks * scanBlockLength).records;
+    Anchors anchors;
+    shared bool cancel;
+    shared size_t scanned;
+    auto progress = new ScanProgress;
+    scanMatches!uint(records, 0, records.length, (size_t p) {
+            if (atomicOp!"+="(scanned, 1) == 1)
+                atomicStore(cancel, true);
+            return p;
+        },
+        SearchFilter.fromChips([SearchChip("line")]), anchors, () => atomicLoad(cancel),
+        (size_t done, const(uint)[] found) => true, null, progress);
+    assert(progress.positions % scanBlockLength == 0 && progress.positions < records.length, "whole blocks only");
 }
 
 @("scanMatches: a delivery that returns false stops the scan")

@@ -12,6 +12,8 @@ import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
 import { openAsListItems } from "open-as-menu.js";
 import { DocumentPane } from "document-pane.js";
 import { attachmentListWidth, attachmentSaveEnded, attachmentSaveProgress, setAttachmentListWidth } from "attachment-panel.js";
+import { McpPage } from "mcp-page.js";
+import { findingJumpStep, jumpNotice } from "mcp-page-model.js";
 import { paneChanges, tabProgress } from "pane-state.js";
 import { TabStrip, NEW_TAB_ID } from "tabs.js";
 import { PressFocus } from "press-focus.js";
@@ -89,6 +91,7 @@ function initApp() {
     // platform doesn't change while the window lives
     platform.setMediaVar("ui-platform", windowMenu.platform);
     setupEvents();
+    mcpPage.update();
     refreshTabs();
     for (const path of backend.startFiles()) openFile(path);
 }
@@ -389,6 +392,7 @@ function setLanguage(setting) {
     renderedPlaceholder = null;
     refreshTabs();
     for (const pane of panes.values()) pane.languageChanged();
+    mcpPage.languageChanged();
 }
 
 // Scales the log tables: the font of each column keeps its proportion to the
@@ -425,13 +429,19 @@ function setMonospacePayload(on) {
 // The Settings dialog, on its `section` (Appearance by default); Save applies
 // all its sections at once
 function openSettingsAction(section = "appearance") {
+    const result = showSettings(section);
+    if (result?.mcp) mcpPage.update(); // the summary as saved
+}
+
+function showSettings(section) {
     const result = platform.showModal("settings.htm", {
         section, theme: chosenTheme, tableFontSize, singleLineRows, monospacePayload,
         dateOrder, systemDateOrder: backend.systemDateOrder(),
         language: currentLanguage, languages: backend.languages(), catalog: currentCatalog(),
-        columns: backend.columnSettings()
+        columns: backend.columnSettings(), mcp: backend.mcpSettings(),
+        mcpCalls: { connect: backend.mcpConnect, checkPort: backend.checkMcpPort, newToken: backend.newMcpToken }
     });
-    if (!result) return; // Cancel
+    if (!result) return null; // Cancel
     if (result.theme) setTheme(result.theme);
     if (typeof result.language === "string" && result.language !== currentLanguage) setLanguage(result.language);
     if (result.tableFontSize) setTableFontSize(result.tableFontSize);
@@ -439,9 +449,11 @@ function openSettingsAction(section = "appearance") {
     if (typeof result.monospacePayload === "boolean" && result.monospacePayload !== monospacePayload)
         setMonospacePayload(result.monospacePayload);
     if (result.dateOrder) setDateOrder(result.dateOrder);
+    if (result.mcp) backend.setMcpSettings(result.mcp);
     if (result.columnLayouts) {
         backend.setColumnLayouts(result.columnLayouts); // the log tables hear of it from the backend
     }
+    return result;
 }
 
 // Go to Message of the active document: its window asks for the index of a
@@ -584,6 +596,51 @@ function setupMainMenu() {
 // getWorkspaceInfo in refreshTabs(), the changes from onMainViewChanged and
 // onSearchViewChanged.
 const panes = new Map();
+// The content of the MCP Server page: one for the window, in the panel shown
+const mcpPage = new McpPage({
+    openSettings: () => openSettingsAction("mcp"),
+    goToFinding: (number, id, record) => goToFinding(number, id, record),
+});
+
+// A jump to a record of a finding of an AI session not done yet: { docId,
+// record, finding (its id: its notices are by it) }. It waits for its panel to
+// be shown and for the record to be loaded (and filtered); another tab shown
+// drops it (docs/stories/mcp.md, «Этап 10»)
+let pendingJump = null;
+
+// Goes to the record `record` of the finding `id` of the MCP session `number`:
+// the tab of its log is shown (its file opened in the finding's format if no
+// tab has it), the bottom panel stays on the MCP Server page
+function goToFinding(number, id, record) {
+    const result = backend.goToMcpFinding(number, id);
+    const owner = () => mcpPage.findingElement(id) ?? mcpPage.root;
+    if (result.refused) {
+        mcpPage.update(); // the finding greyed, why said under it
+        return showNotice(owner(), jumpNotice(result.refused, record));
+    }
+    if (result.failure) return showNotice(owner(), result.failure.error);
+    pendingJump = { docId: result.docId, record, finding: id };
+    tryPendingJump(); // its tab shown already; else when onDocumentOpened shows it
+}
+
+// Does the pending jump if its record can be gone to now, drops it if it
+// never can
+function tryPendingJump() {
+    if (!pendingJump) return;
+    const { docId, record, finding } = pendingJump;
+    const pane = panes.get(docId);
+    if (!pane || pane !== shownPane) return; // its panel comes with onDocumentOpened
+    const step = findingJumpStep({
+        status: pane.main.view?.status, tableShown: pane.main.shown.loaded,
+        exact: backend.mainViewPosition(docId, record),
+        records: backend.documentInfo(docId)?.records ?? 0,
+    }, record);
+    if (step === "wait") return;
+    pendingJump = null;
+    if (step === "go" || step === "hidden") pane.goToMessage(record); // the keys go to its table
+    if (step === "hidden" || step === "missing")
+        showNotice(mcpPage.findingElement(finding) ?? mcpPage.root, jumpNotice(step, record));
+}
 
 // Where the keys go when a press on a tab shows a panel: to it once the press
 // ends (press-focus.js)
@@ -654,6 +711,7 @@ function refreshTabs() {
     const changes = paneChanges([...panes.keys()], docs.map(doc => doc.id));
     for (const docId of changes.remove) {
         const pane = panes.get(docId);
+        if (mcpPage.root.parentElement === pane.mcpSlot()) mcpPage.placeIn($("#mcp-park")); // not destroyed with it
         if (pane === shownPane) {
             splitters = pane.hide(); // the next panel looks the same
             shownPane = null;
@@ -661,8 +719,11 @@ function refreshTabs() {
         pane.destroy();
         panes.delete(docId);
     }
-    for (const docId of changes.create)
-        panes.set(docId, new DocumentPane(docId, $("#document-panes"), splitters, paneHost));
+    for (const docId of changes.create) {
+        const pane = new DocumentPane(docId, $("#document-panes"), splitters, paneHost);
+        pane.markMcpTab(mcpPage.running());
+        panes.set(docId, pane);
+    }
     for (const doc of docs)
         panes.get(doc.id).setViews({ mainView: doc.mainView, searchView: doc.searchView, path: doc.path,
             stream: doc.stream }, false); // rendered by showDocument() below
@@ -720,12 +781,16 @@ function showDocument() {
     $("#document-panes").style.display = pane ? "" : "none";
     if (pane !== shownPane) {
         shownPane = pane;
+        if (pendingJump && pane?.docId !== pendingJump.docId) pendingJump = null; // the user went elsewhere
+        mcpPage.placeIn(pane ? pane.mcpSlot() : $("#mcp-park")); // before show(): it may open the page
+        if (pane) mcpPage.update(); // where the findings lead depends on the tabs
         if (pane) pane.show(splitters.rowsState ? splitters : null);
     } else if (pane) {
         pane.refresh();
     }
     if (pane) {
         renderedPlaceholder = null;
+        tryPendingJump();
         return;
     }
     // Rendered on entering it, or when what it shows changed (placeholderVersion):
@@ -762,6 +827,7 @@ globalThis.onMainViewChanged = function (docId, json) {
     const vm = JSON.parse(json);
     pane.setViews({ mainView: vm });
     showTabStatus(docId, pane);
+    if (pendingJump?.docId === docId) tryPendingJump(); // its record may be there now
 };
 
 // Native: the mark of a stream's tab changed. json: { indicator, byPort }, see
@@ -823,6 +889,22 @@ globalThis.onAnchorApplied = function (docId, json) {
 // the same log read another way)
 globalThis.onDocumentReopened = function (docId, json) {
     panes.get(docId)?.reopened(json === "true");
+};
+
+// Native: the rows selected in the tables of the document `docId`, for the AI
+// clients the user shares the state of the app with: JSON of { main: [[first,
+// last]], search: [...] }, rows of the views, inclusive; "{}" without its panel
+globalThis.getSelectedRows = function (docId) {
+    const pane = panes.get(docId);
+    if (!pane) return "{}";
+    return JSON.stringify({ main: pane.main.list.selection.ranges, search: pane.search.list.selection.ranges });
+};
+
+// Native: the MCP server, or its sessions, changed: the page asks again, the
+// tabs of the page say whether it runs
+globalThis.onMcpChanged = function () {
+    mcpPage.update();
+    for (const pane of panes.values()) pane.markMcpTab(mcpPage.running());
 };
 
 // Native: a file was opened, in a new document or in the one that had it open

@@ -88,8 +88,9 @@ bool parallelScan(T)(size_t length, size_t blockLength,
 //! block's own). It returns false to stop the fold: no block after it is merged then.
 //! The blocks in flight are as for parallelScan: what is held is an accumulator per block
 //! in flight, whatever `length`. The accumulator of a block that is not merged (the fold
-//! stopped or failed) is dropped, overwritten by A.init or left to the GC: an A holding
-//! memory of its own frees it in its destructor.
+//! stopped or failed) is dropped, overwritten by A.init, and every accumulator left is
+//! destroyed before it returns: an A holding memory of its own frees it in its destructor.
+//! A may be non-copyable: accumulators are only moved.
 //! @return false if `merge` stopped the fold
 bool parallelFold(A)(size_t length, size_t blockLength,
     scope A delegate(size_t lo, size_t hi, ScanStop stop) fold,
@@ -140,6 +141,11 @@ private bool scanBlocks(R)(size_t length, size_t blockLength, size_t inFlight,
 
     const blockCount = blockCountOf(length, blockLength);
     auto results = new R[inFlight]; // what the last block of each slot gave
+    // Destroyed once the blocks are done (that scope (exit) below runs first): one holding
+    // memory of its own the GC doesn't see frees it now, not when the GC gets to the array
+    scope (exit)
+        foreach (ref result; results)
+            destroy(result);
     // What a block threw, rethrown on delivery. A task must not throw: an
     // Error of a task run by yieldForce on the waiting thread leaves the task
     // in progress for good (std.parallelism catches only Exception there)
@@ -539,4 +545,60 @@ unittest
         (size_t lo, size_t hi, ScanStop stop) => hi - lo,
         (size_t done, ref size_t folded) => ++merged < 3);
     assert(!completed && merged == 3);
+}
+
+version (unittest)
+{
+    // Accumulators holding memory of their own, alive: each one made frees it in its destructor
+    private shared int heldAccumulators;
+
+    private struct Held
+    {
+        bool holds;
+
+        @disable this(this); // as a table of its own memory: moved, never copied
+
+        static Held make()
+        {
+            import core.atomic : atomicOp;
+
+            Held held;
+            held.holds = true;
+            atomicOp!"+="(heldAccumulators, 1);
+            return held;
+        }
+
+        ~this()
+        {
+            import core.atomic : atomicOp;
+
+            if (holds)
+                atomicOp!"-="(heldAccumulators, 1);
+        }
+    }
+}
+
+@("parallelFold: every accumulator is destroyed once the fold returns, complete, stopped or failed")
+unittest
+{
+    import core.atomic : atomicLoad;
+
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+
+    foreach (end; ["complete", "stopped", "failed"])
+    {
+        size_t merged;
+        try
+            parallelFold!Held(10_000, 100, (size_t lo, size_t hi, ScanStop stop) => Held.make(),
+                (size_t done, ref Held folded) {
+                    if (end == "failed" && ++merged == 5)
+                        throw new Exception("broken");
+                    return end != "stopped" || ++merged < 5;
+                }, pool);
+        catch (Exception)
+            assert(end == "failed");
+        assert(atomicLoad(heldAccumulators) == 0, "an accumulator left to the GC: " ~ end);
+    }
 }

@@ -53,6 +53,50 @@ export const columnSettings = () => parsed(xcall("getColumnSettings"), null);
 // The layouts the Settings dialog closed with: { format id: [{ id, visible }] }
 export const setColumnLayouts = layouts => xcall("setColumnLayouts", JSON.stringify(layouts));
 
+// ── The MCP server ───────────────────────────────────────────────────────────
+
+// The MCP section of Settings: { enabled, port, token, agentThreads ("half",
+// "max" or a number), agentPriority ("low", "normal"), agentFullSpeed, state:
+// { enabled, running, port, sessions, error } }, null if none
+export const mcpSettings = () => parsed(xcall("getMcpSettings"), null);
+// The commands that connect Claude Code with `port` and `token` (saved or
+// not): { stdio, http }; Settings shows only stdio for now
+export const mcpConnect = (port, token) => parsed(xcall("getMcpConnect", port, token), {});
+// Why the server can't listen on `port`, "" if it can. Unused for now: Settings
+// shows no port
+export const checkMcpPort = port => message(xcall("checkMcpPort", port));
+// A new token, kept only once the settings are saved. Unused for now: Settings shows no
+// token (HTTP clients aren't offered)
+export const newMcpToken = () => message(xcall("newMcpToken"));
+// The MCP section the Settings dialog closed with, as mcpSettings() gives it
+// (without state): the server restarts only if needed
+export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify(settings));
+// The MCP Server page: { state: { enabled, running, port, sessions, error },
+// settings (as mcpSettings(), without the token and state), sessions: [{
+// number, client, clientVersion, started (ms since 1970), logs: [{ id, path }],
+// calls, findings, end ("none", "client", "idle", "user", "server") }] }, null
+// if none. onMcpChanged() tells when it changed
+export const mcpState = () => parsed(xcall("getMcpState"), null);
+// Ends the MCP session `number`; onMcpChanged() tells once it ended
+export const endMcpSession = number => !!xcall("endMcpSession", number);
+// Forgets the MCP session `number` that ended
+export const forgetMcpSession = number => !!xcall("forgetMcpSession", number);
+// The findings and the journal of the MCP session `number`: { findings: [{ id,
+// path, records: [[first, last]], count, comment, jump ("tab", "open",
+// "formatDiffers", "fileChanged", "fileMissing": where it leads now) }],
+// journal: [{ id, tool, arguments, started (ms since 1970), took (ms), state
+// ("running", "done", "failed", "cancelled"), error }] (the oldest first) }
+export const mcpSession = number => parsed(xcall("getMcpSession", number), { findings: [], journal: [] });
+// The user shares the state of the app (the tabs, their filters, search and
+// rows selected) with the AI clients while `on`: off at the start, never saved;
+// onMcpChanged() tells the state ("sharing") once changed
+export const setMcpSharing = on => xcall("setMcpSharing", !!on);
+// Goes to the finding `id` of the MCP session `number`: { docId } of the
+// document whose tab now shows its log (opened in the finding's format if no
+// tab had it), { refused } (a jump of mcpSession, or "gone") or { failure:
+// { path, error } } as openFile()
+export const goToMcpFinding = (number, id) => parsed(xcall("goToMcpFinding", number, id), { refused: "gone" });
+
 // ── Files and tabs ───────────────────────────────────────────────────────────
 
 // The recent files, the newest first: [{ path, name, dir, stream, fields (of a stream), exists,

@@ -125,6 +125,45 @@ Before, every `prepare` of a frame began a pass, so a tick and the paint after i
 twice, and the table that stood read and measured its rows on every frame of the other. A pass is
 a frame now, and a table whose window did not move gives the column host what it measured last.
 
+## Counts of an AI agent: `mcp` step 5 (2026-11-12)
+
+The counts of `count_by` and `top_messages` (`mcp/counts`: a fold of the records into tables
+of groups, `utils/group_table`) on the pool of the agent (half the cores), and the window's
+filter and search on the shared pool while such a count runs again and again:
+
+```sh
+ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
+    scripts/bench_index.d -of=/tmp/bench_index
+node scripts/build.mjs gen-log /tmp/big.dlt --format dlt --size 1G
+/tmp/bench_index /tmp/big.dlt error --search-only --fold=app
+/tmp/bench_index /tmp/big.dlt error --rounds=5 --agent-fold=app --agent-priority=low
+```
+
+- **Machine:** Apple M1 Pro, 10 cores (8 performance, 2 efficiency), macOS; LDC 1.43.0,
+  release build.
+- **Log:** `dlt` written by the generator, 1 GB, 8 942 422 records, seed 1; median of the
+  rounds.
+
+| Count | Time | Groups | Memory beyond the mapped log |
+|---|---|---|---|
+| by `app` (`count_by`) | 229 ms | 5 | none to speak of |
+| by template (`top_messages`) | 104 ms to the limit of 1 000 000 groups: an error | 1 000 000 | ~160 MB while it counts |
+
+The generator writes texts of random words: 7.8 M different templates of 8.9 M records, so a
+count of templates of this log stops at its limit. A real log repeats its messages.
+
+| The window, while an agent counts | filter | search |
+|---|---|---|
+| no agent | 231 ms | 230 ms |
+| agent by `app`, usual priority | 327 ms (×1.42) | 331 ms (×1.44) |
+| agent by template, usual priority | 371 ms (×1.61) | 378 ms (×1.64) |
+| agent by `app`, lowest priority | 233 ms | 232 ms |
+| agent by template, lowest priority | 231 ms | 232 ms |
+
+A count of the lowest priority alone takes as long (230 ms by `app`). So the pool of the agent
+runs at the lowest priority (`AgentScans`): the window doesn't slow down, the agent waits for
+it. Linux gives a thread no lower priority without privileges: there it doesn't change.
+
 ## A compact offset index: `compact-index` against master at 7ad63f9 (2026-11-23)
 
 The offset index keeps 4 bytes a record instead of 8 (`CompactOffsets`, `domain/index/offset_index`):

@@ -1,0 +1,71 @@
+//! The state of the app the user shares with AI clients (docs/stories/mcp.md, «Состояние
+//! программы — по разрешению пользователя», «Этап 11»): the tabs of the window, the filters
+//! and the search of each, the records selected. The window gives it (ui/mcp_window); the core
+//! only reads it, and only while the user shares it: without a window there is none.
+module mcp.app_state;
+
+import log_core.rule_filter : FilterSet;
+import log_core.search_filter : SearchChip;
+import utils.interval_set : Interval;
+
+//! What the model is to ask the user for the state of the app
+enum string askToShare = "ask them to turn on sharing on the MCP Server page of Log Tracy";
+
+//! What a tool answers while the user doesn't share the state of the app
+enum string notSharedText = "the user hasn't shared the state of the app with you: " ~ askToShare;
+
+//! A tab of the window, as the user shares it
+struct SharedTab
+{
+    uint log; /// the id of its document: the log the tools take
+    string path;
+    bool active; /// the tab shown
+    const(FilterSet)[] filters; /// its filter sets, as the Filters page has them
+    const(SearchChip)[] search; /// the chips of its search; none: no search
+    const(Interval)[] selected; /// the records selected in its tables, ascending
+    size_t selectedCount; /// of the records selected: more than `selected` has if it was cut
+}
+
+//! @brief The state of the app, as the window gives it
+interface AppState
+{
+    //! @returns true while the user shares the state of the app. Any thread
+    bool sharing() nothrow;
+
+    //! @returns the tabs of the window, in their order. On the store's thread, short
+    //! @param selection - with the records selected in each (SharedTab.selected): the window
+    //!   asks its script and reads rows for them; false: without, to find a tab by its log
+    //!   or path
+    SharedTab[] tabs(bool selection);
+}
+
+version (unittest)
+{
+    //! The state of the app of a test: tabs it gives, shared or not
+    final class TestAppState : AppState
+    {
+        private shared bool _on;
+        SharedTab[] all;
+        bool[] asked; /// `selection` of each call of tabs()
+
+        bool sharing() nothrow
+        {
+            import core.atomic : atomicLoad;
+
+            return atomicLoad(_on);
+        }
+
+        SharedTab[] tabs(bool selection)
+        {
+            asked ~= selection;
+            return all;
+        }
+
+        void share(bool on)
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_on, on);
+        }
+    }
+}

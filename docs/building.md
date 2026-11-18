@@ -271,6 +271,14 @@ to start with (theme, language), environment variables for the program (see
 
 Windows and Linux were not tried on those systems yet.
 
+### The MCP server
+
+The window serves the MCP tools itself (the MCP section of Settings). `log_tracy --mcp`, any
+build, relays an AI client's stdio to the window running from the same folder; none running, it
+says so and ends. A debug build also serves them without a window: `--mcp --headless` over
+stdio, `--mcp-http[=port]` over HTTP. `node scripts/utils/mcp-smoke.mjs` checks `--mcp --headless` as
+a client would. How to connect a client: [mcp-debug.md](mcp-debug.md).
+
 ### Driving the app: the debug channel
 
 `node scripts/utils/app.mjs` drives a running copy of the app through its debug channel (`SCITER_DEBUG_PORT`): it looks inside the window instead of

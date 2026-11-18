@@ -1,0 +1,352 @@
+//! What the tests of the tools over logs share (unittest builds only): a session's logs over
+//! a store, the agent scans and the jobs, its own folder of logs written by the test
+//! (ToolFixture); the turn of the agent scans held by a test (TurnHeld); the message of a
+//! ToolError (errorOf).
+module mcp.tool_testing;
+
+version (unittest)
+{
+    import core.time : Duration, msecs, seconds;
+    import domain.document_store : DocumentStore;
+    import mcp.agent_scans : AgentScans;
+    import mcp.jobs : Jobs;
+    import mcp.logs : SessionLogs;
+    import mcp.session : ToolResult;
+    import domain.document : DocumentState;
+    import domain.log_document : LogDocument;
+    import log_core.byte_source : ByteSource;
+    import std.parallelism : TaskPool;
+
+    //! The parts of a session the tools run over, and a folder for its logs
+    struct ToolFixture
+    {
+        DocumentStore store;
+        SessionLogs logs;
+        AgentScans scans;
+        Jobs jobs;
+        string folder;
+        GrowingSources growing; // the logs a test writes more of: opened over these, not the file
+
+        //! @param name - names the folder of the logs, apart from other tests
+        static ToolFixture make(string name)
+        {
+            import domain.document : Document;
+            import domain.log_document : LogDocument;
+            import log_core.log_format : FormatChoice;
+            import mcp.store_thread : DirectStoreThread;
+            import std.conv : to;
+            import std.file : mkdirRecurse, tempDir;
+            import std.path : buildPath;
+            import std.process : thisProcessID;
+
+            ToolFixture f;
+            f.store = new DocumentStore;
+            auto growing = new GrowingSources;
+            f.growing = growing;
+            f.logs = new SessionLogs(f.store, new DirectStoreThread, (string path, FormatChoice choice) {
+                import formats.plain_text : PlainTextFormat;
+
+                if (auto source = path in growing.byPath)
+                    return cast(Document) new GrowingDocument(*source);
+                return cast(Document) new LogDocument(path, choice);
+            });
+            f.scans = new AgentScans(2);
+            f.jobs = new Jobs(f.scans);
+            f.folder = buildPath(tempDir, "mcp_" ~ name ~ "_test_" ~ thisProcessID.to!string);
+            mkdirRecurse(f.folder);
+            return f;
+        }
+
+        void close()
+        {
+            import std.file : rmdirRecurse;
+
+            jobs.end();
+            scans.finish();
+            store.closeAll();
+            rmdirRecurse(folder);
+        }
+
+        //! @returns the id of the log `name` of `bytes`, opened and loaded
+        uint open(string name, const(ubyte)[] bytes)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.file : write;
+            import std.path : buildPath;
+
+            const path = buildPath(folder, name);
+            write(path, bytes);
+            const id = logs.open(path).id.toInt;
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (!logs.info(id).state.loaded && MonoTime.currTime < deadline)
+            {
+                store.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+            return id;
+        }
+
+        //! @returns the id of the log `name` of `bytes`, opened, loaded and complete: every
+        //!   record of its bytes is found (DocumentState.complete), so the files sent in it
+        //!   without their end are incomplete, not still sending
+        uint openComplete(string name, const(ubyte)[] bytes)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+
+            const id = open(name, bytes);
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (!logs.info(id).state.complete && MonoTime.currTime < deadline)
+            {
+                store.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+            assert(logs.info(id).state.complete);
+            return id;
+        }
+
+        //! @returns the id, as text, of a text log of `lines` lines: "line <i> of the test log"
+        string openText(size_t lines)
+        {
+            import std.conv : to;
+
+            return open("text.log", cast(const(ubyte)[]) testLines(lines)).to!string;
+        }
+
+        //! @returns the id, as text, of a text log of `lines` lines indexed, its load not ended
+        //!   yet (the store isn't pumped for the event that ends it)
+        string openLoading(size_t lines)
+        {
+            return openLoading("loading.log", cast(const(ubyte)[]) testLines(lines), lines);
+        }
+
+        //! @returns the id, as text, of the log `name` of `bytes`, its `records` indexed, its
+        //!   load not ended yet
+        string openLoading(string name, const(ubyte)[] bytes, size_t records)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.conv : to;
+            import std.file : write;
+            import std.path : buildPath;
+
+            const path = buildPath(folder, name);
+            write(path, bytes);
+            const id = logs.open(path).id.toInt;
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (logs.info(id).state.records < records && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+            assert(!logs.info(id).state.loaded);
+            return id.to!string;
+        }
+
+        //! @returns the id, as text, of a text log of `lines` lines (testLines) whose load is
+        //!   not over: grow() writes more of it, endLoad() ends its load
+        string openGrowing(size_t lines)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.conv : to;
+            import std.file : write;
+            import std.path : buildPath;
+
+            const path = buildPath(folder, "growing.log");
+            write(path, ""); // there for open(): the document reads the source
+            auto source = new GrowingSource(1 << 20);
+            source.write(testLines(lines));
+            growing.byPath[path] = source;
+            const id = logs.open(path).id.toInt;
+            waitRecords(id, lines);
+            return id.to!string;
+        }
+
+        //! @brief Writes the lines [first, end) of testLines to the growing log `id` and waits
+        //! for them to be records, its load still not over
+        void grow(string id, size_t first, size_t end)
+        {
+            import std.conv : to;
+
+            foreach (source; growing.byPath)
+                source.write(testLines(first, end));
+            waitRecords(id.to!uint, end);
+        }
+
+        //! @brief Ends the load of the growing log `id`: no more of it comes
+        void endLoad(string id)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.conv : to;
+
+            foreach (source; growing.byPath)
+                source.end();
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (!logs.info(id.to!uint).state.loaded && MonoTime.currTime < deadline)
+            {
+                store.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+            assert(logs.info(id.to!uint).state.loaded);
+        }
+
+        //! @brief Waits for the log `id` to have `records` records, its load not over
+        void waitRecords(uint id, size_t records)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (logs.info(id).state.records < records && MonoTime.currTime < deadline)
+            {
+                store.dispatchEvents(); // a growth is followed from there
+                Thread.sleep(1.msecs);
+            }
+            import std.conv : text;
+
+            assert(logs.info(id).state.records == records && !logs.info(id).state.loaded, text(logs.info(id).state));
+        }
+
+        private static string testLines(size_t lines)
+        {
+            return testLines(0, lines);
+        }
+
+        //! @returns the lines [from, to) of the test logs: "line <i> of the test log"
+        static string testLines(size_t from, size_t to)
+        {
+            import std.conv : text;
+
+            string all;
+            foreach (i; from .. to)
+                all ~= text("line ", i, " of the test log\n");
+            return all;
+        }
+    }
+
+    //! The sources of the growing logs of a fixture, by their path
+    final class GrowingSources
+    {
+        GrowingSource[string] byPath;
+    }
+
+    //! A log of a GrowingSource: its load is over once its source has ended, not once the
+    //! bytes written so far are read (as a growing file's)
+    final class GrowingDocument : LogDocument
+    {
+        private GrowingSource _source;
+
+        this(GrowingSource source)
+        {
+            import formats.plain_text : PlainTextFormat;
+
+            super(source, new PlainTextFormat());
+            _source = source;
+        }
+
+        override DocumentState state()
+        {
+            auto state = super.state;
+            state.loaded = state.loaded && _source.state.ended;
+            return state;
+        }
+    }
+
+    //! The bytes of a log a test writes as it goes: complete once end() is called
+    final class GrowingSource : ByteSource
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        private ubyte[] _room;
+        private shared size_t _length;
+        private shared bool _complete;
+
+        this(size_t room)
+        {
+            _room = new ubyte[room];
+        }
+
+        void write(string text)
+        {
+            const length = atomicLoad(_length);
+            _room[length .. length + text.length] = cast(const(ubyte)[]) text;
+            atomicStore(_length, length + text.length);
+        }
+
+        void end()
+        {
+            atomicStore(_complete, true);
+        }
+
+        override const(ubyte)[] data() const pure nothrow @nogc
+        {
+            return _room[0 .. atomicLoad(_length)];
+        }
+
+        override bool isStream() const pure nothrow @nogc => false;
+
+        override State state() const nothrow @nogc
+        {
+            // The flow before the tail (ByteSource.state)
+            const flow = atomicLoad(_complete) ? Flow.ended : Flow.expectsMore;
+            return State(data.length, flow, Link.online);
+        }
+
+        override void close() nothrow @nogc {}
+    }
+
+    //! Keeps the turn of the agent scans taken: a job waits for it, unscanned
+    final class TurnHeld
+    {
+        import core.thread : Thread;
+
+        private shared bool _holding, _released;
+        private Thread _thread;
+
+        this(AgentScans scans)
+        {
+            import core.atomic : atomicLoad, atomicStore;
+
+            _thread = new Thread({
+                scans.run((TaskPool pool) {
+                    atomicStore(_holding, true);
+                    while (!atomicLoad(_released))
+                        Thread.sleep(1.msecs);
+                });
+            });
+            _thread.start();
+            while (!atomicLoad(_holding))
+                Thread.sleep(1.msecs);
+        }
+
+        void release()
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_released, true);
+            _thread.join();
+        }
+    }
+
+    //! @returns the notes of the data of an answer (mcp.session.notedResult); none if it has none
+    string[] notesOf(in ToolResult result)
+    {
+        import std.algorithm.iteration : map;
+        import std.array : array;
+        import std.json : JSONType;
+
+        if (result.structured.type != JSONType.object || "notes" !in result.structured.object)
+            return null;
+        return result.structured["notes"].array.map!(n => n.str).array;
+    }
+
+    //! @returns the message of the ToolError `call` throws; null if none
+    string errorOf(scope void delegate() call)
+    {
+        import mcp.session : ToolError;
+        import std.exception : collectException;
+
+        auto e = collectException!ToolError(call());
+        return e is null ? null : e.msg;
+    }
+}

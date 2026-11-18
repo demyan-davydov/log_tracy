@@ -1,0 +1,201 @@
+//! Which records a tool reads, the same for every tool that scans a log (search, the
+//! counts): the arguments of the selection as the model gives them (RecordQuery: a regex, a
+//! filter, a range of record numbers, partial), and the selection made over the log
+//! (PreparedRange: the lease of its records, the filter compiled by mcp/query, the range
+//! within the records loaded, or why there is nothing to scan: the log loading, a range past
+//! its end).
+module mcp.record_range;
+
+import domain.index.record_store : RecordsLease;
+import log_core.rule_filter : RuleFilter;
+import mcp.logs : LogInfo, SessionLogs;
+import std.json : JSONValue;
+
+//! The selection of records of a call, its arguments read and checked
+struct RecordQuery
+{
+    //! The names of its arguments
+    static immutable string[] names = ["log", "regex", "ignore_case", "column", "filter", "from", "to", "partial"];
+
+    uint log;
+    string regex; // empty: none
+    bool ignoreCase = true;
+    string column; // the column of the regex; empty: the text of the record (ColumnKind.Payload)
+    JSONValue filter; // `{include, exclude}` as given; null: none
+    size_t from;
+    size_t to = size_t.max; // the last record read; size_t.max: to the end
+    bool partial; // while the log loads, the records loaded only
+
+    //! @returns the selection of the arguments of a call, read by `args` (made with names)
+    //! @throws ToolError for a wrong one, saying why
+    static RecordQuery read(T)(ref const T args, const JSONValue arguments)
+    {
+        import mcp.session : ToolError;
+        import std.format : format;
+
+        RecordQuery query;
+        query.log = cast(uint) args.integer("log", 1, uint.max);
+        query.regex = args.text("regex", null);
+        query.ignoreCase = args.flag("ignore_case", true);
+        query.column = args.text("column", null);
+        if (const filter = "filter" in arguments.object)
+            query.filter = *filter;
+        query.from = cast(size_t) args.integer("from", 0, 0, long.max);
+        if (args.has("to"))
+            query.to = cast(size_t) args.integer("to", 0, long.max);
+        query.partial = args.flag("partial", false);
+        if (query.to < query.from)
+            throw new ToolError(format!"from %s is after to %s"(query.from, query.to));
+        return query;
+    }
+
+    //! @returns true if it selects by a condition: a regex or a filter
+    bool selects() const pure nothrow @nogc
+    {
+        return regex.length || !filter.isNull;
+    }
+
+    //! @brief Adds what it selects by to `key`, the key of a job: everything but the range,
+    //! which each tool keys its own way
+    void keyInto(ref JSONValue key) const
+    {
+        key["regex"] = regex;
+        key["column"] = column;
+        key["ignoreCase"] = ignoreCase;
+        key["filter"] = filter; // std.json writes the members of an object sorted
+        key["partial"] = partial;
+    }
+}
+
+//! @returns what a tool that scans answers while the log is loading and the range asked goes
+//!   past what is loaded, without partial: how far it is and how to go on. `what` is what
+//!   it does: "search", "count"
+string loadingText(in LogInfo info, size_t available, string what)
+{
+    import mcp.logs : loadStatus;
+    import std.format : format;
+    import std.uni : asCapitalized;
+
+    return format!("Log %s is %s. %s again once it is loaded, give a range within the %,d records loaded (to), "
+        ~ "or pass partial: true to %s them now")(info.id.toInt, loadStatus(info), what.asCapitalized, available, what);
+}
+
+//! Why a selection has nothing to scan
+enum Nothing
+{
+    no, /// it has a range to scan
+    loading, /// the range goes past the records loaded, without partial
+    pastEnd, /// the range starts past the records (loaded)
+}
+
+//! @brief A selection made over a log: the lease of its records (close() lets it go), the
+//! filter, the range within the records loaded
+struct PreparedRange
+{
+    RecordsLease lease;
+    LogInfo info; // the log when the records were leased
+    RuleFilter filter; // null: every record
+    string regexColumn; // the id of the column of the regex; empty: no regex
+    size_t first, last; // the range read, within the records leased; when nothing is no
+    bool cutByLoad; // the range asked went past the records loaded (partial)
+    Nothing nothing;
+
+    //! @brief Leases the records of the log of `query` and compiles its filter
+    //! @param needsCondition - the tool reads nothing without a regex or a filter (a search)
+    //! @throws ToolError for a query wrong for this log; nothing is held then
+    void prepare(SessionLogs logs, in RecordQuery query, bool needsCondition)
+    {
+        import log_core.log_format : ColumnKind;
+        import mcp.query : compileQuery;
+        import mcp.session : ToolError;
+        import std.algorithm.searching : countUntil;
+        import std.format : format;
+
+        lease = logs.lease(query.log, info);
+        scope (failure)
+            close();
+
+        if (needsCondition && !query.selects)
+            throw new ToolError("give a regex, a filter or both");
+        if (query.column.length && query.regex.length == 0)
+            throw new ToolError(`"column" is where the regex is looked for: give a regex too, or a filter on the column`);
+        // The regex is looked for in the text of the record unless another column is named
+        regexColumn = query.column;
+        if (regexColumn.length == 0 && query.regex.length)
+        {
+            const at = info.columns.countUntil!(c => c.kind == ColumnKind.Payload);
+            if (at < 0)
+                throw new ToolError(format!"log %s has no column of the text of its records: name the column of the regex"(
+                    query.log));
+            regexColumn = info.columns[at].id;
+        }
+        filter = compileQuery(info.columns, query.regex, query.ignoreCase, regexColumn, query.filter);
+
+        const available = lease.records.length;
+        const loaded = info.state.loaded;
+        if (query.from >= available || query.to >= available)
+        {
+            if (!loaded && !query.partial)
+                return cast(void)(nothing = Nothing.loading);
+            if (query.from >= available)
+                return cast(void)(nothing = Nothing.pastEnd);
+        }
+        first = query.from;
+        last = query.to < available ? query.to : available - 1;
+        cutByLoad = !loaded && query.to >= available;
+    }
+
+    //! @returns why there is nothing to scan, as the answer says it: "Log 3 is loading 40%, ...";
+    //!   `what` names what the tool does (search, count)
+    string nothingText(in RecordQuery query, string what) const
+    {
+        import mcp.logs : loadStatus;
+        import std.format : format;
+
+        const available = lease.records.length;
+        final switch (nothing)
+        {
+        case Nothing.no:
+            return null;
+        case Nothing.loading:
+            return loadingText(info, available, what);
+        case Nothing.pastEnd:
+            return info.state.loaded ? format!"Log %s: no records from #%s: the log has %,d records"(query.log, query.from,
+                available) : format!"Log %s: no records loaded from #%s yet: %s"(query.log, query.from, loadStatus(info));
+        }
+    }
+
+    //! @returns the line an answer of a range cut by the load ends with; empty if it wasn't.
+    //!   `done` says what was done to the records: "searched", "counted"
+    string cutByLoadText(string done) const
+    {
+        import mcp.logs : loadStatus;
+        import std.format : format;
+
+        return cutByLoad ? format!"\nOnly the %,d records loaded so far were %s: %s"(last + 1, done, loadStatus(info))
+            : null;
+    }
+
+    //! @brief Lets the records go
+    void close()
+    {
+        destroy(lease);
+    }
+}
+
+@("loadingText: how far the load is and how to go on")
+unittest
+{
+    import core.time : seconds;
+    import domain.document : DocumentState;
+    import domain.document_id : DocumentId;
+
+    LogInfo info;
+    info.id = DocumentId(3);
+    info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 97_412);
+    info.elapsed = 43.seconds;
+    assert(loadingText(info, 97_412, "search") == "Log 3 is loading 43%, about 57 s left. Search again once it is "
+        ~ "loaded, give a range within the 97,412 records loaded (to), or pass partial: true to search them now");
+    assert(loadingText(info, 97_412, "count") == "Log 3 is loading 43%, about 57 s left. Count again once it is "
+        ~ "loaded, give a range within the 97,412 records loaded (to), or pass partial: true to count them now");
+}

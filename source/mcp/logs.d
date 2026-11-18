@@ -1,0 +1,1016 @@
+//! SessionLogs: the logs an MCP session opened, held in the document store while the session
+//! uses them, known to the model by the ids of their documents. The store lives on one
+//! thread (the window's, or the core's own without a window): every call to it goes through
+//! a StoreThread (mcp/store_thread), and only holding and short reads run there; the files
+//! are resolved here. While the user shares the state of the app (mcp/app_state), the logs
+//! of the tabs of the window are the session's too, by the ids of their documents: the same
+//! documents, the same numbers; once the user stops sharing, the session lets them go.
+//! And what every tool says of a log besides its own answer: how far it has loaded
+//! (loadStatus), that it was read anew (SessionLogs.markSaid), that it can't be read any more.
+module mcp.logs;
+
+import core.time : Duration, MonoTime;
+import domain.attachments : Attachment, AttachmentBytes;
+import domain.document : Document, DocumentState;
+import domain.document_id : DocumentId;
+import domain.document_store : DocumentHold, DocumentStore;
+import domain.index.record_store : RecordsLease;
+import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
+import mcp.app_state : AppState, SharedTab;
+import mcp.session : ToolError, ToolResult;
+import mcp.session_status : SessionLog;
+import mcp.store_thread : StoreStopping, StoreThread, StoreUnavailable;
+import utils.file_stamp : FileStamp, fileStamp;
+
+//! Opens the document of a log file (throws for a file it can't open): what the window opens
+//! files with too (`main()` gives both the same)
+alias OpenDocument = Document delegate(string path, FormatChoice choice);
+
+//! A log of the session, at one moment
+struct LogInfo
+{
+    DocumentId id;
+    string path; // as resolved when it was opened
+    FormatInfo format;
+    const(ColumnInfo)[] columns;
+    DocumentState state;
+    Duration elapsed; // since the session opened it
+    uint generation; // of the document (DocumentStore.generation): one more each time it is read anew
+    bool renumbered; // read anew since an answer last said so (SessionLogs.noteOf): numbers of earlier answers may be wrong
+    FormatChoice choice; // the format it was read in, to read it so again
+    FileStamp stamp; // of its file when the session opened it: its numbers are of that file
+    bool tab; // the document of a tab of the user, shared: the numbers the user sees
+}
+
+//! A tab of the user with its log at one moment (SessionLogs.tabs)
+struct TabInfo
+{
+    SharedTab tab;
+    LogInfo info; // its log as the session would have it: `elapsed` is 0
+}
+
+//! @returns what a tool adds to its answer of a log read anew (LogInfo.renumbered): a line
+//!   that warns of the numbers of earlier answers; empty otherwise
+string renumberedNote(in LogInfo info)
+{
+    import std.format : format;
+
+    return info.renumbered ? format!("Note: log %s was read anew from its file; its records may be numbered "
+        ~ "otherwise than in earlier answers")(info.id.toInt) : null;
+}
+
+//! @returns the error of a log whose records can't be read any more while a tool reads them
+ToolError unreadableError(uint id)
+{
+    import std.format : format;
+
+    return new ToolError(format!"log %s can't be read any more: it was closed or its file was lost"(id));
+}
+
+//! @returns how far a log that is loading has got, for a tool that can't answer all of it:
+//!   `loading 37%, about 16 s left`
+string loadStatus(in LogInfo info)
+{
+    import std.format : format;
+
+    auto text = format!"loading %s%%"(cast(int)(loadProgress(info) * 100));
+    const left = secondsLeft(info);
+    return left >= 0 ? text ~ ", about " ~ secondsText(left) ~ " left" : text;
+}
+
+//! @returns the part of the log loaded, 0 to 1
+double loadProgress(in LogInfo info)
+{
+    import std.algorithm.comparison : min;
+
+    if (info.state.loaded)
+        return 1;
+    // Below 1 until it is loaded: every byte may be split while records are still held back
+    return info.state.totalBytes ? min(0.99, cast(double) info.state.loadedBytes / info.state.totalBytes) : 0;
+}
+
+//! @returns the seconds the load may still take, at the pace it had so far; -1 if unknown
+double secondsLeft(in LogInfo info)
+{
+    if (info.state.loaded || info.state.loadedBytes == 0 || info.state.totalBytes < info.state.loadedBytes)
+        return -1;
+    const elapsed = info.elapsed.total!"msecs" / 1000.0;
+    return elapsed * (info.state.totalBytes - info.state.loadedBytes) / info.state.loadedBytes;
+}
+
+//! @returns seconds as people read them: "12 s", "0.4 s", "3 min 20 s"
+string secondsText(double seconds)
+{
+    import std.format : format;
+    import std.math : round;
+
+    if (seconds < 1)
+        return format!"%.1f s"(seconds);
+    const whole = cast(long) round(seconds);
+    return whole < 60 ? format!"%s s"(whole) : format!"%s min %s s"(whole / 60, whole % 60);
+}
+
+//! @brief The logs of one session. Thread-safe: the calls of a session run on threads of
+//! their own. The store only through the StoreThread, its own lock held meanwhile: the
+//! store's thread calls nothing of it but closeAll() after refuse(), or it would wait for a
+//! call waiting for it (docs/stories/mcp.md, «Потоки: правила»).
+final class SessionLogs
+{
+    import core.sync.mutex : Mutex;
+
+    private Mutex _lock; // over the logs of the session: every public call
+    private shared bool _refused; // the session ends: calls waiting for the store's thread are refused
+    private DocumentStore _store;
+    private StoreThread _thread;
+    private OpenDocument _open;
+    private MonoTime delegate() _now;
+    private Entry[] _logs; // in the order they were opened
+    private uint[] _closed; // the ids of the logs the session closed
+    private AppState _state; // null: no window, no tabs
+    private uint[] _unshared; // the ids of the tabs let go once the user stopped sharing
+
+    //! Told the logs of the session after each change, under its lock (to take a leaf lock
+    //! only, mcp/session_status); null: none
+    void delegate(const(SessionLog)[] logs) nothrow onChanged;
+
+    private static struct Entry
+    {
+        DocumentHold hold;
+        string path;
+        MonoTime openedAt;
+        uint generation; // of the document when the session last looked at it
+        FileStamp stamp; // of the file when it was opened
+        bool tab; // a tab of the user: held while the user shares the state of the app
+    }
+
+    //! @param state - of the app, with the tabs of the window; null: none
+    this(DocumentStore store, StoreThread thread, OpenDocument open, MonoTime delegate() now = null,
+        AppState state = null)
+    {
+        _store = store;
+        _thread = thread;
+        _open = open;
+        _state = state;
+        _now = now !is null ? now : () => MonoTime.currTime;
+        _lock = new Mutex;
+    }
+
+    //! @brief The session ends: every call waiting for the store's thread, and every later
+    //! one, is refused with a tool error at once (the thread that ends the session may be the
+    //! store's: it couldn't run them while it waits for them); closeAll still runs
+    void refuse() nothrow @nogc
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(_refused, true);
+    }
+
+    //! @brief Opens the log at `path`, or gives the one the session already has open there
+    //! @param path - absolute and normalized: as a model's path is resolved
+    //!   (mcp/arguments.resolvePath)
+    //! @throws ToolError if the file can't be opened, with why
+    LogInfo open(string path)
+    {
+        import std.file : exists, isDir;
+        import utils.ui_text : english, uiTextOf;
+
+        const resolved = path;
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        foreach (ref entry; _logs)
+            if (entry.path == resolved)
+                return infoOf(entry);
+        if (takeTab((ref const SharedTab t) => samePath(t.path, resolved))) // a tab of the user, shared
+            return infoOf(_logs[$ - 1]);
+        if (!resolved.exists)
+            throw new ToolError("no file " ~ resolved);
+        if (resolved.isDir)
+            throw new ToolError(resolved ~ " is a folder: give the path of a log file in it");
+        const stamp = fileStamp(resolved); // before it is read: a later change makes it differ
+
+        DocumentHold hold;
+        uint generation;
+        Exception failure;
+        onStore({
+            Document doc;
+            bool stored;
+            try
+            {
+                doc = _open(resolved, FormatChoice.init);
+                hold = _store.add(doc, resolved);
+                stored = true;
+                generation = _store.generation(hold.docId);
+            }
+            catch (Exception e)
+            {
+                if (doc !is null && !stored)
+                    destroy(doc); // opened, but not the store's: nobody else closes it
+                failure = e;
+            }
+        });
+        if (failure !is null)
+            throw new ToolError("can't open " ~ resolved ~ ": " ~ english(uiTextOf(failure)));
+        _logs ~= Entry(hold, resolved, _now(), generation, stamp);
+        tellChanged();
+        return infoOf(_logs[$ - 1]);
+    }
+
+    //! @returns the log `id` of the session now
+    //! @throws ToolError if the session has no such log, naming those it has
+    LogInfo info(uint id)
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        return infoOf(_logs[indexOf(id)]);
+    }
+
+    //! @returns a lease of the records of the log `id` loaded so far, to read on this
+    //!   thread: let it go (a scope, destroy()) once read
+    //! @throws ToolError if the session has no such log
+    RecordsLease lease(uint id)
+    {
+        LogInfo info;
+        return lease(id, info);
+    }
+
+    //! ditto, with the log at the same moment: `info.state` tells of the records leased
+    RecordsLease lease(uint id, out LogInfo info)
+    {
+        RecordsLease lease;
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        info = infoOf(_logs[indexOf(id)], (Document doc) { lease = doc.leaseRecords(); });
+        return lease;
+    }
+
+    //! @returns the files sent in the log `id` found so far (Document.attachments), and the log at
+    //!   the same moment; `carriesFiles`: its format may send files at all
+    //! @throws ToolError if the session has no such log
+    Attachment[] attachments(uint id, out LogInfo info, out bool carriesFiles)
+    {
+        import log_core.log_format : TransferringFormat;
+
+        Attachment[] list;
+        bool carries;
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        info = infoOf(_logs[indexOf(id)], (Document doc) {
+            carries = cast(const TransferringFormat) doc.format() !is null;
+            list = doc.attachments();
+        });
+        carriesFiles = carries;
+        return list;
+    }
+
+    //! @brief Opens the files `files` of the log `id` to be read on this thread
+    //! (Document.openAttachment): each holds the log from its start till it is closed
+    //! @returns each file opened, null for one that can't be: `refusals` tells why (the text of
+    //!   its UiTextException). close() each once read
+    //! @throws ToolError if the session has no such log
+    AttachmentBytes[] openAttachments(uint id, const(size_t)[] files, out string[] refusals)
+    {
+        import utils.ui_text : UiTextException;
+
+        auto opened = new AttachmentBytes[files.length];
+        auto why = new string[files.length];
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        infoOf(_logs[indexOf(id)], (Document doc) {
+            foreach (i, file; files)
+            {
+                try
+                    opened[i] = doc.openAttachment(file);
+                catch (UiTextException e)
+                    why[i] = e.msg;
+            }
+        });
+        refusals = why;
+        return opened;
+    }
+
+    //! @returns the logs of the session, in the order they were opened
+    LogInfo[] list()
+    {
+        LogInfo[] infos;
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        foreach (ref entry; _logs)
+            infos ~= infoOf(entry);
+        return infos;
+    }
+
+    //! @brief The session lets the log `id` go: the store closes it unless another (a tab)
+    //! holds it
+    //! @throws ToolError if the session has no such log
+    void close(uint id)
+    {
+        import std.algorithm.mutation : remove;
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        const index = indexOf(id);
+        const hold = _logs[index].hold;
+        onStore({ _store.release(hold); });
+        _logs = _logs.remove(index);
+        _closed ~= id;
+        tellChanged();
+    }
+
+    //! @returns the tabs of the user with their logs, in their order
+    //! @throws ToolError if the user doesn't share the state of the app (notSharedText)
+    TabInfo[] tabs()
+    {
+        import mcp.app_state : notSharedText;
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        if (_state is null || !_state.sharing)
+            throw new ToolError(notSharedText);
+        TabInfo[] all;
+        onStore({
+            foreach (tab; _state.tabs(true))
+            {
+                const id = DocumentId(tab.log);
+                auto doc = _store.doc(id);
+                auto info = LogInfo(id, tab.path, doc.formatInfo, doc.columns, doc.state);
+                info.generation = _store.generation(id);
+                info.choice = doc.formatChoice;
+                info.tab = true;
+                all ~= TabInfo(tab, info);
+            }
+        });
+        return all;
+    }
+
+    //! @returns true while the user shares the state of the app with the session
+    bool sharing() nothrow
+    {
+        return _state !is null && _state.sharing;
+    }
+
+    //! @returns true if there is a state of the app to share (a window)
+    bool canShare() const pure nothrow @nogc
+    {
+        return _state !is null;
+    }
+
+    //! @brief The user turned the sharing of the state of the app on or off: once off, the
+    //! logs of the tabs are let go now. Any thread but the store's
+    void sharingChanged()
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+    }
+
+    // Under the lock: the logs of the tabs let go if the user doesn't share them any more
+    private void letTabsGoUnlessShared()
+    {
+        import std.algorithm.iteration : filter;
+        import std.algorithm.searching : any;
+        import std.array : array;
+
+        if (_state is null || _state.sharing || !_logs.any!(e => e.tab))
+            return;
+        foreach (ref entry; _logs)
+            if (entry.tab)
+            {
+                const hold = entry.hold;
+                try
+                    onStore({ _store.release(hold); });
+                catch (ToolError) // the store refused: it closes the documents itself at the end
+                {
+                }
+                _unshared ~= hold.docId.toInt;
+            }
+        _logs = _logs.filter!(e => !e.tab).array;
+        tellChanged();
+    }
+
+    // Under the lock, while shared: holds the document of the first tab `which` takes, added to
+    // the logs of the session; false if none does
+    private bool takeTab(scope bool delegate(ref const SharedTab) which)
+    {
+        if (_state is null || !_state.sharing)
+            return false;
+        SharedTab found;
+        bool taken;
+        DocumentHold hold;
+        uint generation;
+        onStore({
+            foreach (tab; _state.tabs(false)) // found by its log or path: no rows selected read
+                if (which(tab))
+                {
+                    hold = _store.hold(DocumentId(tab.log));
+                    if (!hold.isValid)
+                        return;
+                    found = tab;
+                    taken = true;
+                    generation = _store.generation(hold.docId);
+                    return;
+                }
+        });
+        if (!taken)
+            return false;
+        _logs ~= Entry(hold, found.path, _now(), generation, fileStamp(found.path), true);
+        tellChanged();
+        return true;
+    }
+
+    private static bool samePath(string a, string b)
+    {
+        import std.path : absolutePath, buildNormalizedPath, filenameCmp;
+
+        return filenameCmp(buildNormalizedPath(absolutePath(a)), buildNormalizedPath(absolutePath(b))) == 0;
+    }
+
+    //! @brief Lets every log of the session go: the session ends
+    void closeAll()
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        foreach (ref entry; _logs)
+        {
+            const hold = entry.hold;
+            // Not refused: the session ends with it. Busy (a modal loop of the window): asked
+            // again; stopping: it closes every document itself
+            for (bool released; !released;)
+            {
+                try
+                {
+                    _thread.run({ _store.release(hold); });
+                    released = true;
+                }
+                catch (StoreStopping)
+                    released = true;
+                catch (StoreUnavailable)
+                {
+                }
+            }
+            _closed ~= hold.docId.toInt;
+        }
+        _logs = null;
+        tellChanged();
+    }
+
+    // The logs now to onChanged; under the lock
+    private void tellChanged() nothrow
+    {
+        if (onChanged is null)
+            return;
+        SessionLog[] logs;
+        foreach (ref entry; _logs)
+            logs ~= SessionLog(entry.hold.docId.toInt, entry.path);
+        onChanged(logs);
+    }
+
+    private size_t indexOf(uint id)
+    {
+        import std.algorithm.iteration : map;
+        import std.algorithm.searching : canFind;
+        import std.format : format;
+
+        foreach (i, ref entry; _logs)
+            if (entry.hold.docId.toInt == id)
+                return i;
+        if (takeTab((ref const SharedTab t) => t.log == id)) // a tab of the user, shared
+            return _logs.length - 1;
+        if (_unshared.canFind(id))
+        {
+            import mcp.app_state : notSharedText;
+
+            throw new ToolError(format!"log %s is a tab of the user who no longer shares it; "(id) ~ notSharedText);
+        }
+        if (_closed.canFind(id))
+            throw new ToolError(format!"log %s was closed; open it again with open_log"(id));
+        if (_logs.length == 0)
+            throw new ToolError(format!"no log with id %s; no logs are open: open one with open_log"(id));
+        throw new ToolError(format!"no log with id %s; open logs: %-(%s, %)"(id, _logs.map!(e => e.hold.docId.toInt)));
+    }
+
+    //! @brief Adds to `result`, the answer of a tool of the log of `info`, what it says of a
+    //! log read anew (renumberedNote in its text, `renumbered` in its data) and remembers it
+    //! was said: a later answer doesn't say it again. Called once the answer is made: a call
+    //! that fails says nothing, and the next answer says it
+    void markSaid(ref ToolResult result, in LogInfo info)
+    {
+        import mcp.session : addNote;
+        import std.json : JSONType;
+
+        if (!info.renumbered)
+            return;
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        addNote(result, renumberedNote(info));
+        if (result.structured.type == JSONType.object)
+            result.structured["renumbered"] = true;
+        foreach (ref entry; _logs)
+            if (entry.hold.docId == info.id && info.generation > entry.generation)
+                entry.generation = info.generation;
+    }
+
+    // Runs `work` on the store's thread; a refusal is a tool error, the work not done
+    private void onStore(scope void delegate() work)
+    {
+        import core.atomic : atomicLoad;
+
+        try
+            _thread.run(work, () => atomicLoad(_refused));
+        catch (StoreUnavailable)
+            throw new ToolError(atomicLoad(_refused) ? "the session is stopping: the call was cancelled"
+                : "the app is busy and didn't answer in time: try again in a moment");
+    }
+
+    // A snapshot of the log: its document read on the store's thread
+    private LogInfo infoOf(ref Entry entry, scope void delegate(Document) alsoThere = null)
+    {
+        auto info = LogInfo(entry.hold.docId, entry.path);
+        onStore({
+            auto doc = _store.doc(entry.hold.docId);
+            if (alsoThere !is null)
+                alsoThere(doc); // first: the state then counts what it took
+            info.format = doc.formatInfo;
+            info.choice = doc.formatChoice;
+            info.columns = doc.columns;
+            info.state = doc.state;
+            info.generation = _store.generation(entry.hold.docId);
+        });
+        info.stamp = entry.stamp;
+        info.tab = entry.tab;
+        info.elapsed = _now() - entry.openedAt;
+        info.renumbered = info.generation != entry.generation;
+        return info;
+    }
+}
+
+version (unittest)
+{
+    import domain.log_document : LogDocument;
+    import mcp.store_thread : DirectStoreThread, QueueStoreThread;
+
+    // A text log of `lines` lines in a folder of its own, removed by the caller
+    private string writeTextLog(string name, size_t lines)
+    {
+        import std.array : appender;
+        import std.conv : to;
+        import std.file : mkdirRecurse, tempDir, write;
+        import std.path : buildPath;
+        import std.process : thisProcessID;
+
+        const folder = buildPath(tempDir, "mcp_logs_test_" ~ thisProcessID.to!string);
+        mkdirRecurse(folder);
+        auto text = appender!string;
+        foreach (i; 0 .. lines)
+            text ~= "line " ~ i.to!string ~ " of the test log\n";
+        const path = buildPath(folder, name);
+        write(path, text.data);
+        return path;
+    }
+
+    private SessionLogs testLogs(DocumentStore store, MonoTime delegate() now = null)
+    {
+        return new SessionLogs(store, new DirectStoreThread,
+            (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice), now);
+    }
+
+    // Pumps the events of the store until the log `id` is loaded
+    private LogInfo loaded(DocumentStore store, SessionLogs logs, uint id)
+    {
+        import core.thread : Thread;
+        import core.time : msecs;
+
+        const deadline = MonoTime.currTime + 3000.msecs;
+        auto info = logs.info(id);
+        while (!info.state.loaded && MonoTime.currTime < deadline)
+        {
+            store.dispatchEvents();
+            Thread.sleep(1.msecs);
+            info = logs.info(id);
+        }
+        return info;
+    }
+
+    private string errorOf(scope void delegate() call)
+    {
+        import mcp.session : ToolError, ToolResult;
+import mcp.store_thread : StoreStopping, StoreThread, StoreUnavailable;
+import utils.file_stamp : FileStamp, fileStamp;
+        import std.exception : collectException;
+
+        auto e = collectException!ToolError(call());
+        return e is null ? null : e.msg;
+    }
+}
+
+@("SessionLogs: a log opened is held and listed, with its format, columns and state")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("a.log", 100);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+
+    const opened = logs.open(path);
+    assert(opened.id.isValid && opened.path == path);
+    assert(store.holders(opened.id) == 1 && store.sourcePath(opened.id) == path);
+    assert(opened.format.id.length && opened.columns.length);
+    assert(opened.choice.id == opened.format.id, "the format it was read in, detected");
+    assert(opened.stamp == fileStamp(path) && opened.stamp.exists, "the file as it was opened");
+
+    const info = loaded(store, logs, opened.id.toInt);
+    assert(info.state.loaded && info.state.records == 100);
+    {
+        import std.file : write;
+
+        write(path, "changed\n");
+        assert(logs.info(opened.id.toInt).stamp == opened.stamp, "as it was opened, not now");
+    }
+    assert(logs.list.length == 1 && logs.list[0].id == opened.id);
+}
+
+@("SessionLogs: the same path again gives the log the session has, a closed one a new id")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("b.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+
+    const first = logs.open(path);
+    assert(logs.open(path).id == first.id && store.holders(first.id) == 1);
+    logs.close(first.id.toInt);
+    assert(!store.isOpen(first.id) && logs.list.length == 0);
+    const second = logs.open(path);
+    assert(second.id != first.id);
+}
+
+@("SessionLogs: closing lets the document go, a tab keeps its own hold")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("c.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+
+    const opened = logs.open(path);
+    const tab = store.hold(opened.id); // a tab of the window took it too
+    logs.close(opened.id.toInt);
+    assert(store.isOpen(opened.id) && store.holders(opened.id) == 1);
+    store.release(tab);
+    assert(!store.isOpen(opened.id));
+}
+
+@("SessionLogs: unknown and closed ids, missing files and folders are refused with a reason")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : buildPath, dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("d.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+
+    assert(errorOf(() { logs.info(7); }) == "no log with id 7; no logs are open: open one with open_log");
+    const opened = logs.open(path);
+    const id = opened.id.toInt;
+    assert(errorOf(() { logs.info(id + 5); }).canFind("open logs: " ~ opened.id.toString));
+    logs.close(id);
+    assert(errorOf(() { logs.info(id); }).canFind("was closed"));
+    assert(errorOf(() { logs.close(id); }).canFind("was closed"));
+
+    assert(errorOf(() { logs.open(buildPath(path.dirName, "none.log")); }).canFind("no file"));
+    assert(errorOf(() { logs.open(path.dirName); }).canFind("folder"));
+}
+
+@("SessionLogs: closeAll lets every log go; elapsed counts from the opening")
+unittest
+{
+    import core.time : seconds;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto clock = MonoTime.currTime;
+    auto logs = testLogs(store, () => clock);
+    const a = writeTextLog("e.log", 10);
+    const b = writeTextLog("f.log", 10);
+    scope (exit)
+        rmdirRecurse(a.dirName);
+
+    const first = logs.open(a);
+    clock += 5.seconds;
+    assert(logs.info(first.id.toInt).elapsed == 5.seconds);
+    const second = logs.open(b);
+    logs.closeAll();
+    assert(!store.isOpen(first.id) && !store.isOpen(second.id) && logs.list.length == 0);
+}
+
+@("SessionLogs: a file the format can't open is refused with why")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = new SessionLogs(store, new DirectStoreThread, (string path, FormatChoice choice) {
+        throw new Exception("not a log");
+        return Document.init;
+    });
+    const path = writeTextLog("g.log", 1);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+
+    assert(errorOf(() { logs.open(path); }) == "can't open " ~ path ~ ": not a log");
+    assert(logs.list.length == 0);
+}
+
+@("SessionLogs: a log read anew is said until an answer says it, with the generation of its document")
+unittest
+{
+    import std.json : JSONValue;
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("h.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+
+    const opened = logs.open(path);
+    assert(!opened.renumbered && opened.generation == store.generation(opened.id) && renumberedNote(opened) is null);
+    auto old = store.replace(opened.id, new LogDocument(path, FormatChoice.init)); // reopened: Retry
+    destroy(old);
+    const anew = logs.info(opened.id.toInt);
+    assert(anew.renumbered && anew.generation == opened.generation + 1);
+    assert(logs.info(opened.id.toInt).renumbered, "not said yet: a failed call doesn't say it");
+    auto answer = ToolResult("Answer", JSONValue(["log": 1]));
+    logs.markSaid(answer, anew);
+    assert(answer.text.canFind("Answer\nNote: log ") && answer.text.canFind("read anew") && answer.structured["renumbered"].boolean);
+    assert(answer.structured["notes"].array.length == 1 && answer.structured["notes"][0].str.canFind("read anew"));
+    assert(!logs.info(opened.id.toInt).renumbered, "said once");
+    auto later = ToolResult("Later", JSONValue(["log": 1]));
+    logs.markSaid(later, logs.info(opened.id.toInt));
+    assert(later.text == "Later" && "renumbered" !in later.structured.object);
+}
+
+@("loadStatus: the part loaded and the time left at the pace so far")
+unittest
+{
+    import core.time : seconds;
+
+    LogInfo info;
+    info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 5000);
+    info.elapsed = 43.seconds;
+    assert(loadStatus(info) == "loading 43%, about 57 s left");
+    info.state.loadedBytes = 0;
+    assert(loadStatus(info) == "loading 0%");
+    assert(secondsText(0.42) == "0.4 s" && secondsText(200) == "3 min 20 s");
+}
+
+version (unittest)
+{
+    // A store thread the test makes refuse: run on the spot otherwise
+    private final class RefusingStoreThread : StoreThread
+    {
+        bool refusing, stopping;
+        int busyTimes; // the next runs refused as busy
+
+        void run(scope void delegate() work, scope bool delegate() refused = null)
+        {
+            if (stopping)
+                throw new StoreStopping;
+            if (refusing)
+                throw new StoreUnavailable;
+            if (busyTimes > 0)
+            {
+                busyTimes--;
+                throw new StoreUnavailable;
+            }
+            work();
+        }
+    }
+}
+
+@("SessionLogs: a store that refuses is a tool error, and the session stays as it was")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto thread = new RefusingStoreThread;
+    auto logs = new SessionLogs(store, thread,
+        (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice));
+    const path = writeTextLog("refused.log", 3);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+
+    thread.refusing = true;
+    assert(errorOf(() { logs.open(path); }).canFind("busy"));
+    thread.refusing = false;
+    assert(logs.list.length == 0, "not opened");
+    const id = logs.open(path).id;
+    thread.refusing = true;
+    assert(errorOf(() { logs.close(id.toInt); }).canFind("busy"));
+    thread.refusing = false;
+    assert(logs.list.length == 1 && store.holders(id) == 1, "still held");
+}
+
+@("SessionLogs.refuse: a call waiting for the store thread is refused at once, closeAll still runs")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
+    auto logs = new SessionLogs(store, queue,
+        (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice));
+    const first = writeTextLog("first.log", 3);
+    const second = writeTextLog("second.log", 3);
+    scope (exit)
+        rmdirRecurse(first.dirName);
+    logs.open(first);
+
+    string error;
+    shared bool done;
+    auto call = new Thread({
+        error = errorOf(() { logs.open(second); });
+        atomicStore(done, true);
+    });
+    call.start();
+    Thread.sleep(20.msecs); // waits for the store thread, which doesn't pump
+    logs.refuse();
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (!atomicLoad(done) && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    assert(atomicLoad(done), "refused at once, though nobody pumps");
+    call.join();
+    assert(error.canFind("stopping"), error);
+    queue.pump();
+    logs.closeAll(); // on the store thread: runs
+    assert(logs.list.length == 0 && store.length == 0);
+}
+
+@("SessionLogs.closeAll: a busy store is asked again, a stopping one lets the logs go itself")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto thread = new RefusingStoreThread;
+    auto logs = new SessionLogs(store, thread,
+        (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice));
+    const path = writeTextLog("busy.log", 3);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const id = logs.open(path).id;
+    thread.busyTimes = 2;
+    logs.closeAll();
+    assert(!store.isOpen(id) && logs.list.length == 0, "let go once the store took it");
+
+    const again = logs.open(path).id;
+    thread.stopping = true;
+    logs.closeAll(); // no throw: the store closes it itself
+    thread.stopping = false;
+    assert(logs.list.length == 0 && store.isOpen(again));
+}
+
+@("SessionLogs: a tab of the user is a log of the session by its id while shared: the same document")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import domain.log_document : LogDocument;
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path); // the window's tab holds it
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    const id = tab.docId.toInt;
+
+    assert(errorOf({ logs.info(id); }).canFind("no log with id"), "not shared: no such log");
+    assert(errorOf({ logs.tabs(); }).canFind("turn on sharing on the MCP Server page"));
+    assert(store.holders(tab.docId) == 1);
+
+    state.share(true);
+    const info = logs.info(id);
+    assert(info.id == tab.docId && info.path == path && info.tab, "the tab's own document");
+    assert(store.holders(tab.docId) == 2 && logs.list.length == 1 && logs.list[0].tab);
+    assert(logs.open(path).id == tab.docId && store.holders(tab.docId) == 2, "its path too: no other reading");
+    assert(state.asked.length && !state.asked.canFind(true), "a tab found without the records selected");
+    const listed = logs.tabs();
+    assert(state.asked[$ - 1], "listed with the records selected");
+    assert(listed.length == 1 && listed[0].tab.active && listed[0].info.id == tab.docId && listed[0].info.columns.length);
+
+    state.share(false);
+    assert(errorOf({ logs.info(id); }).canFind("no longer shares it"), "let go once not shared");
+    assert(store.holders(tab.docId) == 1 && logs.list.length == 0, "the tab keeps its own hold");
+}
+
+@("SessionLogs: sharingChanged lets the tabs go at once; a tab closed by the session is taken again while shared")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import domain.log_document : LogDocument;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab2.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path)];
+    state.share(true);
+    const(SessionLog)[] told;
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    logs.onChanged = (const(SessionLog)[] now) nothrow { told = now; };
+    const id = tab.docId.toInt;
+
+    logs.info(id);
+    logs.close(id);
+    assert(store.holders(tab.docId) == 1);
+    logs.info(id); // taken again
+    assert(store.holders(tab.docId) == 2 && told.length == 1);
+
+    state.share(false);
+    logs.sharingChanged();
+    assert(store.holders(tab.docId) == 1 && told.length == 0, "let go now, told");
+}

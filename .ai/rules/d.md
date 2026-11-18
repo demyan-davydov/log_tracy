@@ -25,6 +25,36 @@ Applies to all D code in `source/` and `scripts/*.d`.
   tested alone, and give the host's objects to a constructor as one struct (`TablePorts`). A new
   responsibility is not added to a big class: it gets a unit, and the big class only calls it.
 
+## Many Fields, Many Parameters
+
+A code smell, not a limit: it tells where to look closer, it proves nothing and asks for no
+cut by itself.
+
+- What counts is behaviour, not the keyword: a class or a struct with methods that keep state
+  (in D many structs do the work of classes) is watched; a struct that is a plain slice of
+  data (a record, a header, a line of a format, options, settings) is not.
+- When to look: a change adds a field to such a type that already has about 5 of its own
+  state, or creates one with 5 or more; a change adds a parameter to a function that already
+  has about 5. Types that are already big are not reviewed again on every touch.
+- What to look at: how its methods use the fields. Fields every method needs are fine.
+  Smells to look for:
+  - methods split into groups that touch different fields: several types in one
+    (Large Class);
+  - some fields always go together: a clump worth a name (Data Clumps);
+  - several bools are one state: an enum;
+  - a group serves only one feature or one phase of the object's life: an object of its own,
+    absent when unused (Temporary Field);
+  - for a function: it does two things, some parameters always travel together
+    (Long Parameter List, a struct), a bool switches its behaviour (Flag Argument, two
+    functions).
+- A coordinator may hold many collaborators by nature; look at its own state besides them.
+- What to do: if the new field joins a smell, say so in the review or before writing it, and
+  propose the shape. Don't refactor the existing type in the middle of a feature unless the
+  user agrees; otherwise note it in `docs/backlog.md`.
+- The look may end in nothing; that's fine. 8, 10, even 20 fields are possible when they
+  really are one responsibility, but the more there are, the less likely that is.
+- A quick test: the `//!` comment states the responsibility in one sentence without "and".
+
 ## Red Flag: `out LogMessage`
 
 Pass a `LogMessage` by `ref`, never `out`: `out` resets it to `.init` without its destructor
@@ -52,6 +82,9 @@ logic needs in types.
 - Phobos auto-decodes narrow strings: `canFind` on `wchar[]` decodes to `dchar`. On hot paths
   compare code units.
 - Never change a format's `id`: settings refer to it.
+- ldc for Windows (`check-windows`) aborts with "Broken module found" on a `synchronized`
+  block inside `scope (exit)` / `scope (failure)`: lock there with a `nothrow` helper
+  (`lock_nothrow`, `unlock_nothrow`), as `mcp/jobs` does.
 - `scanRecords` must keep resuming and leaving an incomplete last record for a later call.
 - A pointer `in` gives into a map (built-in AA or `ptable/memory` `HashMap`) is not valid after anything adds to the map:
   it may grow and move its slots. Copy the value out first (`RowCache.entry`: a segfault on a long drag up, 2026-11-18).

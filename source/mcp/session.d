@@ -1,0 +1,1038 @@
+//! McpSession: one MCP connection, from `initialize` to its end, over a stream of messages.
+//! It takes each message received as text and sends what it answers to a MessageSink: it
+//! knows no transport (stdio, HTTP, a socket of the window). It negotiates the protocol,
+//! lists its tools and calls them; what a tool does is the tool's (a Tool of its registry).
+module mcp.session;
+
+import mcp.json_rpc : ErrorCode, Message;
+import std.json : JSONValue;
+
+//! The versions of the protocol this server speaks, the latest first
+immutable string[] protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+//! Where a session sends its messages (responses, notifications), each one a text. Its
+//! implementation is the transport's; it may be called from any thread
+interface MessageSink
+{
+    //! @param request - the id of the request of the client the message belongs to: its
+    //!   response, or a notification of its progress; null for a message of no request (the
+    //!   error of a message that couldn't be read). A transport with a channel per request
+    //!   (HTTP) sends the message there; one with a single stream (stdio) ignores it
+    //! @param answers - the message is the response of `request`: nothing more comes for it
+    void send(string message, const JSONValue request, bool answers);
+}
+
+//! What the server tells a client about itself in `initialize`
+struct ServerInfo
+{
+    string name;
+    string version_;
+    string instructions; // for the model: how to use the tools; empty for none
+}
+
+//! What a client told about itself in `initialize`
+struct ClientInfo
+{
+    string name;
+    string version_;
+}
+
+//! The hints MCP gives a client about a tool (`annotations`): a client may ask the user
+//! before it calls one that changes something
+struct ToolAnnotations
+{
+    bool readOnly; // changes nothing
+    bool destructive; // may destroy what is there (overwrite a file); only if not readOnly
+    bool idempotent; // calling it again with the same arguments changes nothing more
+}
+
+//! What a tool answers: a text for the model, and the same as data when the tool has an
+//! output schema
+struct ToolResult
+{
+    string text;
+    JSONValue structured; // an object matching the output schema; null if none
+    bool isError; // the call failed: `text` says why and what to do
+}
+
+//! @returns the answer of a tool whose text is `head`, then `rows` (the lines that show the
+//!   items of `data`), then `tail`; rows and tail are empty or lines each after a "\n". The
+//!   lines of head and tail are the `notes` of the data too: a client may give the model the
+//!   data alone (Claude Code does), and they say what its fields don't say in words: what was
+//!   looked at, how the question was understood, the call that goes on
+ToolResult notedResult(string head, string rows, string tail, JSONValue data)
+{
+    import std.algorithm.iteration : filter, map, splitter;
+    import std.array : array;
+
+    auto result = ToolResult(head ~ rows ~ tail, data);
+    result.structured["notes"] = (head ~ tail).splitter('\n').filter!(line => line.length).map!(line => JSONValue(line)).array;
+    return result;
+}
+
+//! @brief Adds a line to the text of `result` and, if it has data, to the notes of its data
+//! (notedResult)
+void addNote(ref ToolResult result, string line)
+{
+    import std.json : JSONType;
+
+    result.text ~= "\n" ~ line;
+    if (result.structured.type != JSONType.object)
+        return;
+    if ("notes" in result.structured.object)
+        result.structured["notes"].array ~= JSONValue(line);
+    else
+        result.structured["notes"] = [JSONValue(line)];
+}
+
+//! Thrown by a tool for a call it can't do (an argument out of range, no such log): the
+//! model gets its message as the result of the call, marked an error, and can call again
+class ToolError : Exception
+{
+    this(string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
+    {
+        super(msg, file, line);
+    }
+}
+
+//! What a tool may do while it runs, besides answering
+struct CallContext
+{
+    private MessageSink _sink;
+    private JSONValue _request; // the id of the request of the call
+    private JSONValue _progressToken; // null if the client asked for no progress
+    private Call _call; // null: a call nobody cancels
+
+    //! @returns true once the call was cancelled (`notifications/cancelled`, the session
+    //!   ended): nobody waits for its answer any more. Any thread
+    bool cancelled() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return _call !is null && atomicLoad(_call.cancelled);
+    }
+
+    //! @returns true if the client asked to be told how far the call has got
+    bool wantsProgress() const pure nothrow @nogc
+    {
+        return !_progressToken.isNull;
+    }
+
+    //! @brief Tells the client how far the call has got, if it asked to be told
+    //! (`_meta.progressToken` of the call); nothing otherwise
+    //! @param total - 0 if unknown
+    void progress(double done, double total = 0, string message = null)
+    {
+        import mcp.json_rpc : notificationText;
+
+        if (_progressToken.isNull || cancelled)
+            return;
+        JSONValue params = ["progress": JSONValue(done)];
+        params["progressToken"] = _progressToken;
+        if (total > 0)
+            params["total"] = total;
+        if (message.length)
+            params["message"] = message;
+        _sink.send(notificationText("notifications/progress", params), _request, false);
+    }
+}
+
+//! A tool of the server
+struct Tool
+{
+    string name; // what the model calls it by: stable
+    string title; // for people; empty for none
+    string description; // for the model: what it does and when to use it
+    JSONValue inputSchema; // JSON Schema of its arguments: an object
+    JSONValue outputSchema; // JSON Schema of `ToolResult.structured`; null if none
+    ToolAnnotations annotations;
+    //! Runs a call: `arguments` is an object (empty if none were given). Throws ToolError
+    //! for a call it can't do; any other exception is an internal error of the server
+    ToolResult delegate(const JSONValue arguments, CallContext context) run;
+}
+
+// A call of a tool running
+private final class Call
+{
+    shared bool cancelled;
+}
+
+//! Starts `call` to run apart from the thread of the session (its own thread by default)
+alias StartCall = void delegate(void delegate() call);
+
+//! Told of each call of a tool of a session, on the thread of the call: once it starts,
+//! before the tool runs, and once it ended (answered, or cancelled and not answered)
+interface CallObserver
+{
+    import mcp.call_journal : CallState;
+
+    //! @param key - the id of its request, as text
+    void callStarted(string key, string tool, const JSONValue arguments);
+    //! @param error - what the answer of a failed call says
+    void callEnded(string key, CallState state, string error);
+}
+
+//! @brief One MCP session: give it every message received, in order (`receive`), on one
+//! thread; it sends its answers to the sink. A call of a tool runs apart (StartCall) and its
+//! answer is sent from there: the session goes on reading messages, so a call can be
+//! cancelled (`notifications/cancelled`), and other requests are answered meanwhile. end()
+//! cancels the calls running and waits for them.
+final class McpSession
+{
+    import core.sync.condition : Condition;
+    import core.sync.mutex : Mutex;
+
+    private ServerInfo _server;
+    private Tool[] _tools;
+    private MessageSink _sink;
+    private ClientInfo _client;
+    private string _protocolVersion; // agreed in `initialize`; empty before
+    private StartCall _startCall;
+    private Mutex _lock; // over _calls and _ended: the calls end on their own threads
+    private Condition _callEnded;
+    private Call[string] _calls; // running, by the text of their request id
+    private bool _ended;
+    private CallObserver _observer; // null: none
+
+    //! @param startCall - runs a call of a tool apart; null: on a thread of its own
+    //! @param observer - told of the calls of tools; null: none
+    this(ServerInfo server, Tool[] tools, MessageSink sink, StartCall startCall = null, CallObserver observer = null)
+    {
+        _server = server;
+        _observer = observer;
+        _tools = tools;
+        _sink = sink;
+        _startCall = startCall !is null ? startCall : (void delegate() call) {
+            import core.thread : Thread;
+
+            auto thread = new Thread(call);
+            thread.isDaemon = true; // end() waits for it; a stuck call never keeps the program from exiting
+            thread.start();
+        };
+        _lock = new Mutex;
+        _callEnded = new Condition(_lock);
+    }
+
+    //! @brief The session ends: cancels the calls running (they send no answer) and waits
+    //! for them to return; messages received after it are ignored
+    void end()
+    {
+        import core.atomic : atomicStore;
+
+        synchronized (_lock)
+        {
+            _ended = true;
+            foreach (call; _calls)
+                atomicStore(call.cancelled, true);
+            while (_calls.length)
+                _callEnded.wait();
+        }
+    }
+
+    //! @returns true once `initialize` was answered
+    bool initialized() const pure nothrow @nogc
+    {
+        return _protocolVersion.length != 0;
+    }
+
+    //! @returns the client, as it told in `initialize`
+    ClientInfo client() const pure nothrow @nogc
+    {
+        return _client;
+    }
+
+    //! @returns the version of the protocol agreed in `initialize`; empty before
+    string protocolVersion() const pure nothrow @nogc
+    {
+        return _protocolVersion;
+    }
+
+    //! @brief Handles one message received: a request is answered, a notification acted on,
+    //! a response (the server sends no requests yet) ignored, a wrong message refused.
+    void receive(const(char)[] text)
+    {
+        import mcp.json_rpc : MessageException, MessageKind, errorText, parseMessage, responseText;
+
+        synchronized (_lock)
+            if (_ended)
+                return;
+        Message message;
+        try
+            message = parseMessage(text);
+        catch (MessageException e)
+            return _sink.send(errorText(e.id, e.code, e.msg), e.id, !e.id.isNull); // of the request, if its id was read
+        final switch (message.kind)
+        {
+        case MessageKind.notification:
+            // `notifications/initialized` needs nothing
+            if (message.method == "notifications/cancelled")
+                if (const id = memberOf(message.params, "requestId"))
+                    cancel(*id);
+            return;
+        case MessageKind.response:
+            return; // the server sends no requests yet
+        case MessageKind.request:
+            string response;
+            try
+            {
+                if (message.method == "tools/call" && initialized)
+                    return startToolCall(message); // answered by the call
+                response = responseText(message.id, answer(message));
+            }
+            catch (RequestException e)
+                response = errorText(message.id, e.code, e.msg);
+            catch (Exception e) // a bug of the server, or a result JSON can't hold (NaN): the request is still answered
+                response = errorText(message.id, ErrorCode.internalError, "Internal error of the server: " ~ e.msg);
+            _sink.send(response, message.id, true);
+            return;
+        }
+    }
+
+    // The result of a request, or a RequestException for its error response
+    private JSONValue answer(ref const Message request)
+    {
+        if (request.method == "ping")
+            return JSONValue(string[string].init);
+        if (request.method == "initialize")
+        {
+            if (initialized)
+                throw new RequestException(ErrorCode.invalidRequest, "Already initialized: a session is initialized once");
+            return initialize(request.params);
+        }
+        if (!initialized)
+            throw new RequestException(ErrorCode.invalidRequest, "Server not initialized: send initialize first");
+        switch (request.method)
+        {
+        case "tools/list":
+            return listTools();
+        default:
+            throw new RequestException(ErrorCode.methodNotFound, "Method not found: " ~ request.method);
+        }
+    }
+
+    private JSONValue initialize(const JSONValue params)
+    {
+        import std.algorithm.searching : canFind;
+
+        const asked = stringOf(params, "protocolVersion");
+        if (asked.length == 0)
+            throw new RequestException(ErrorCode.invalidParams, "initialize needs the protocolVersion of the client");
+        _protocolVersion = protocolVersions.canFind(asked) ? asked : protocolVersions[0];
+        if (const info = memberOf(params, "clientInfo"))
+            _client = ClientInfo(stringOf(*info, "name"), stringOf(*info, "version"));
+
+        JSONValue result = ["protocolVersion": _protocolVersion];
+        result["capabilities"] = ["tools": ["listChanged": false]];
+        result["serverInfo"] = ["name": _server.name, "version": _server.version_];
+        if (_server.instructions.length)
+            result["instructions"] = _server.instructions;
+        return result;
+    }
+
+    private JSONValue listTools()
+    {
+        JSONValue[] tools;
+        foreach (const ref tool; _tools)
+        {
+            JSONValue item = ["name": tool.name, "description": tool.description];
+            if (tool.title.length)
+                item["title"] = tool.title;
+            item["inputSchema"] = tool.inputSchema;
+            if (!tool.outputSchema.isNull)
+                item["outputSchema"] = tool.outputSchema;
+            // Every hint given: the defaults of MCP are the cautious ones (destructive, open world)
+            item["annotations"] = [
+                "readOnlyHint": tool.annotations.readOnly,
+                "destructiveHint": !tool.annotations.readOnly && tool.annotations.destructive,
+                "idempotentHint": tool.annotations.idempotent,
+                "openWorldHint": false, // the logs of this machine only
+            ];
+            tools ~= item;
+        }
+        return JSONValue(["tools": tools]);
+    }
+
+    // Starts a call of a tool apart; its answer is sent once it returns, unless cancelled.
+    // Throws RequestException for a wrong call, answered here
+    private void startToolCall(ref const Message request)
+    {
+        import core.atomic : atomicLoad;
+        import mcp.json_rpc : errorText, responseText;
+
+        CallContext context;
+        const tool = toolOf(request.params, context);
+        JSONValue arguments = argumentsOf(request.params);
+        const key = request.id.toString;
+        auto call = new Call;
+        synchronized (_lock)
+        {
+            if (_ended) // ended since receive() looked: end() won't wait for it
+                return;
+            if (key in _calls)
+                throw new RequestException(ErrorCode.invalidRequest, "A request with the id " ~ key ~ " is still running");
+            _calls[key] = call;
+        }
+        // In a cleanup: plain calls only (ldc for Windows breaks on a synchronized block there)
+        void countOut() nothrow
+        {
+            _lock.lock_nothrow();
+            _calls.remove(key);
+            try
+                _callEnded.notifyAll();
+            catch (Exception)
+            {
+                // never: a condition signals or fails with an Error
+            }
+            _lock.unlock_nothrow();
+        }
+
+        context._call = call;
+        JSONValue id = request.id;
+        context._request = id;
+        scope (failure)
+            countOut(); // the call didn't start
+        _startCall(() {
+            import mcp.call_journal : CallState;
+
+            scope (exit)
+                countOut(); // whatever happens, an Error too: end() waits for it
+            if (_observer !is null)
+                _observer.callStarted(key, tool.name, arguments);
+            string response;
+            ToolResult result;
+            try
+                response = responseText(id, callTool(tool, arguments, context, result));
+            catch (Exception e) // a result JSON can't hold (NaN), a bug of the server
+            {
+                result = ToolResult("Internal error of the server: " ~ e.msg, JSONValue(null), true);
+                response = errorText(id, ErrorCode.internalError, result.text);
+            }
+            const cancelled = atomicLoad(call.cancelled);
+            if (!cancelled) // a cancelled request is not answered (MCP)
+                _sink.send(response, id, true);
+            if (_observer !is null)
+                _observer.callEnded(key, cancelled ? CallState.cancelled : result.isError ? CallState.failed
+                    : CallState.done, result.isError ? result.text : null);
+        });
+    }
+
+    private void cancel(const JSONValue requestId)
+    {
+        import core.atomic : atomicStore;
+
+        synchronized (_lock)
+            if (auto call = requestId.toString in _calls)
+                atomicStore(call.cancelled, true);
+    }
+
+    // The tool a call names, and its context; throws RequestException for a wrong one
+    private const(Tool)* toolOf(const JSONValue params, ref CallContext context)
+    {
+        const name = stringOf(params, "name");
+        const tool = toolNamed(name);
+        if (!tool)
+            throw new RequestException(ErrorCode.invalidParams, name.length ? "Unknown tool: " ~ name : "Missing the tool name");
+        context._sink = _sink;
+        if (const meta = memberOf(params, "_meta"))
+            if (const token = memberOf(*meta, "progressToken"))
+                context._progressToken = *token;
+        return tool;
+    }
+
+    // The arguments of a call: an object, empty if none were given
+    private JSONValue argumentsOf(const JSONValue params)
+    {
+        import std.json : JSONType;
+
+        JSONValue arguments = JSONValue(string[string].init);
+        if (const given = memberOf(params, "arguments"))
+        {
+            if (given.type != JSONType.object)
+                throw new RequestException(ErrorCode.invalidParams, "The arguments of a tool are an object");
+            arguments = *given;
+        }
+        return arguments;
+    }
+
+    // The result of a call of `tool`; `result` what the tool answered
+    private JSONValue callTool(const(Tool)* tool, const JSONValue arguments, CallContext context,
+        out ToolResult result)
+    {
+        const name = tool.name;
+
+        try
+            result = tool.run(arguments, context);
+        catch (ToolError e)
+            result = ToolResult(e.msg, JSONValue(null), true);
+        catch (Exception e)
+            result = ToolResult("Internal error of the server: " ~ e.msg, JSONValue(null), true);
+        // MCP: a tool with an output schema gives data with every result but an error
+        if (!result.isError && result.structured.isNull && !tool.outputSchema.isNull)
+            result = ToolResult("Internal error of the server: the tool " ~ name ~ " gave no structured result",
+                JSONValue(null), true);
+
+        JSONValue answer = ["content": [JSONValue(["type": "text", "text": result.text])]];
+        if (!result.structured.isNull)
+            answer["structuredContent"] = result.structured;
+        if (result.isError)
+            answer["isError"] = true;
+        return answer;
+    }
+
+    private const(Tool)* toolNamed(string name) const
+    {
+        foreach (ref tool; _tools)
+            if (tool.name == name)
+                return &tool;
+        return null;
+    }
+}
+
+// The error response of a request
+private class RequestException : Exception
+{
+    ErrorCode code;
+
+    this(ErrorCode code, string msg, string file = __FILE__, size_t line = __LINE__) @safe
+    {
+        super(msg, file, line);
+        this.code = code;
+    }
+}
+
+// The member `name` of `json` if it is an object that has it
+private const(JSONValue)* memberOf(const ref JSONValue json, string name)
+{
+    import std.json : JSONType;
+
+    return json.type == JSONType.object ? name in json.object : null;
+}
+
+// The string member `name` of `json`; empty if it has none
+private string stringOf(const ref JSONValue json, string name)
+{
+    import std.json : JSONType;
+
+    const member = memberOf(json, name);
+    return member && member.type == JSONType.string ? member.str : null;
+}
+
+version (unittest)
+{
+    import std.functional : toDelegate;
+
+    private final class Collector : MessageSink
+    {
+        private string[] messages;
+
+        private string[] requests; // of each message since the last take: the id as text and "!" if it answers
+
+        void send(string message, const JSONValue request, bool answers)
+        {
+            synchronized (this)
+            {
+                messages ~= message;
+                requests ~= request.toString ~ (answers ? "!" : "");
+            }
+        }
+
+        //! The messages sent since the last call, parsed
+        JSONValue[] take()
+        {
+            import std.algorithm.iteration : map;
+            import std.array : array;
+            import std.json : parseJSON;
+
+            synchronized (this)
+            {
+                auto parsed = messages.map!(m => parseJSON(m)).array;
+                messages = null;
+                return parsed;
+            }
+        }
+
+        //! Waits (up to 3 s) until `count` messages were sent since the last take, and takes them
+        JSONValue[] take(size_t count)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime, msecs, seconds;
+
+            const deadline = MonoTime.currTime + 3.seconds;
+            while (MonoTime.currTime < deadline)
+            {
+                synchronized (this)
+                    if (messages.length >= count)
+                        break;
+                Thread.sleep(1.msecs);
+            }
+            return take();
+        }
+    }
+
+    // The calls run on the thread of the session: the answers are there once receive returns
+    private void inline(void delegate() call)
+    {
+        call();
+    }
+
+    // Set by a test: the tool `wait` returns once it is true or its call is cancelled
+    private shared bool waitOver;
+    private shared bool waitSawCancel;
+
+    // A session with two tools: `echo` (read-only, with an output schema) answers its
+    // argument `text`, tells progress and fails as asked; `save` changes something
+    private McpSession testSession(Collector sink, void delegate(void delegate()) startCall = toDelegate(&inline),
+        CallObserver observer = null)
+    {
+        import std.functional : toDelegate;
+        import std.json : parseJSON;
+
+        Tool echo = {
+            name: "echo", title: "Echo", description: "Answers its text",
+            inputSchema: parseJSON(`{"type": "object", "properties": {"text": {"type": "string"}}}`),
+            outputSchema: parseJSON(`{"type": "object", "properties": {"text": {"type": "string"}}}`),
+            annotations: ToolAnnotations(true, false, true),
+            run: (const JSONValue arguments, CallContext context) {
+                const text = "text" in arguments.object ? arguments["text"].str : "";
+                if (text == "fail")
+                    throw new ToolError("no log with id 7; open logs: 3, 5");
+                if (text == "crash")
+                    throw new Exception("index out of range");
+                if (text == "error") // a bug that isn't an exception: an assert, a range error
+                    throw new Error("assertion failure");
+                if (text == "nan") // a result that can't be written as JSON
+                    return ToolResult("nan", JSONValue(["ratio": double.nan]));
+                if (text == "bare") // no data, though the tool has an output schema
+                    return ToolResult("bare");
+                context.progress(1, 2, "half");
+                return ToolResult("said: " ~ text, JSONValue(["text": text]));
+            },
+        };
+        Tool wait = {
+            name: "wait", description: "Waits until the test lets it go, or its call is cancelled",
+            inputSchema: parseJSON(`{"type": "object"}`),
+            run: (const JSONValue arguments, CallContext context) {
+                import core.atomic : atomicLoad, atomicStore;
+                import core.thread : Thread;
+                import core.time : msecs;
+
+                while (!atomicLoad(waitOver) && !context.cancelled)
+                    Thread.sleep(1.msecs);
+                if (context.cancelled)
+                    atomicStore(waitSawCancel, true);
+                return ToolResult("waited");
+            },
+        };
+        Tool save = {
+            name: "save", description: "Saves a file",
+            inputSchema: parseJSON(`{"type": "object"}`),
+            annotations: ToolAnnotations(false, true, false),
+            run: (const JSONValue arguments, CallContext context) => ToolResult("saved"),
+        };
+        return new McpSession(ServerInfo("log-tracy", "1.2.3", "Logs by number."), [echo, save, wait], sink, startCall,
+            observer);
+    }
+
+    private void initialize(McpSession session, Collector sink)
+    {
+        session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18",
+            "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "2.1.0"}}}`);
+        session.receive(`{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
+        sink.take();
+    }
+}
+
+@("McpSession: initialize agrees on the version the client asks for, if it is known")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    assert(!session.initialized);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26",
+        "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "2.1.0"}}}`);
+    auto sent = sink.take();
+    assert(sent.length == 1);
+    auto result = sent[0]["result"];
+    assert(sent[0]["id"].integer == 1);
+    assert(result["protocolVersion"].str == "2025-03-26");
+    assert(result["serverInfo"]["name"].str == "log-tracy" && result["serverInfo"]["version"].str == "1.2.3");
+    assert(result["instructions"].str == "Logs by number.");
+    assert("tools" in result["capabilities"].object);
+    assert(session.initialized && session.protocolVersion == "2025-03-26");
+    assert(session.client == ClientInfo("claude-code", "2.1.0"));
+}
+
+@("McpSession: initialize answers its latest version for one it doesn't know")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01",
+        "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}}}`);
+    assert(sink.take()[0]["result"]["protocolVersion"].str == protocolVersions[0]);
+}
+
+@("McpSession: before initialize only ping is answered")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "ping"}`);
+    auto sent = sink.take();
+    assert(sent.length == 2);
+    assert(sent[0]["id"].integer == 1 && sent[0]["error"]["code"].integer == ErrorCode.invalidRequest);
+    assert(sent[1]["id"].integer == 2 && sent[1]["result"].object.length == 0);
+}
+
+@("McpSession: tools/list gives every tool with its schemas and hints")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}`);
+    auto tools = sink.take()[0]["result"]["tools"].array;
+    assert(tools.length == 3);
+    assert(tools[0]["name"].str == "echo" && tools[0]["title"].str == "Echo");
+    assert(tools[0]["description"].str == "Answers its text");
+    assert(tools[0]["inputSchema"]["type"].str == "object");
+    assert(tools[0]["outputSchema"]["properties"]["text"]["type"].str == "string");
+    auto hints = tools[0]["annotations"];
+    assert(hints["readOnlyHint"].boolean && !hints["destructiveHint"].boolean && hints["idempotentHint"].boolean);
+    assert(!hints["openWorldHint"].boolean); // the logs of this machine only
+    assert("outputSchema" !in tools[1].object && "title" !in tools[1].object);
+    assert(!tools[1]["annotations"]["readOnlyHint"].boolean && tools[1]["annotations"]["destructiveHint"].boolean);
+}
+
+@("McpSession: tools/call answers the text and the data of the tool")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": "c1", "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "hi"}}}`);
+    auto sent = sink.take();
+    assert(sent.length == 1 && sent[0]["id"].str == "c1");
+    auto result = sent[0]["result"];
+    assert(result["content"].array.length == 1);
+    assert(result["content"][0]["type"].str == "text" && result["content"][0]["text"].str == "said: hi");
+    assert(result["structuredContent"]["text"].str == "hi");
+    assert("isError" !in result.object || !result["isError"].boolean);
+
+    // No arguments: the tool gets an empty object; no data: no structuredContent
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "save"}}`);
+    auto saved = sink.take()[0]["result"];
+    assert(saved["content"][0]["text"].str == "saved" && "structuredContent" !in saved.object);
+}
+
+@("McpSession: a tool error and an internal error are results marked isError")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "fail"}}}`);
+    auto failed = sink.take()[0]["result"];
+    assert(failed["isError"].boolean && failed["content"][0]["text"].str == "no log with id 7; open logs: 3, 5");
+
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "crash"}}}`);
+    auto crashed = sink.take()[0]["result"];
+    assert(crashed["isError"].boolean && crashed["content"][0]["text"].str.canFind("index out of range"));
+}
+
+@("McpSession: an unknown tool or wrong call parameters are protocol errors")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "nope"}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "echo", "arguments": [1]}}`);
+    foreach (i, response; sink.take())
+    {
+        assert(response["id"].integer == i + 1);
+        assert(response["error"]["code"].integer == ErrorCode.invalidParams);
+    }
+}
+
+@("McpSession: progress is sent before the answer, only if the client asked for it")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "echo", "arguments": {"text": "a"}, "_meta": {"progressToken": "p7"}}}`);
+    auto sent = sink.take();
+    assert(sent.length == 2);
+    assert(sent[0]["method"].str == "notifications/progress");
+    auto progress = sent[0]["params"];
+    assert(progress["progressToken"].str == "p7" && progress["progress"].floating == 1);
+    assert(progress["total"].floating == 2 && progress["message"].str == "half");
+    assert(sent[1]["id"].integer == 1);
+    assert(sink.requests[$ - 2 .. $] == ["1", "1!"], "both are of request 1, the response ends it");
+
+    session.receive(`{"jsonrpc": "2.0", "id": "a", "method": "ping"}`);
+    session.receive(`not json`);
+    sink.take();
+    assert(sink.requests[$ - 2 .. $] == [`"a"!`, "null"], "an answer of the session itself; an error of no request");
+
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "a"}}}`);
+    assert(sink.take().length == 1);
+}
+
+@("McpSession: unknown methods, notifications, responses and wrong messages")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "resources/list"}`);
+    auto unknown = sink.take();
+    assert(unknown.length == 1 && unknown[0]["error"]["code"].integer == ErrorCode.methodNotFound);
+
+    session.receive(`{"jsonrpc": "2.0", "method": "notifications/whatever"}`);
+    session.receive(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 9, "result": {}}`);
+    assert(sink.take().length == 0);
+
+    session.receive(`not json`);
+    auto broken = sink.take();
+    assert(broken.length == 1 && broken[0]["id"].isNull && broken[0]["error"]["code"].integer == ErrorCode.parseError);
+
+    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": 5}`);
+    auto wrong = sink.take();
+    assert(wrong[0]["id"].integer == 4 && wrong[0]["error"]["code"].integer == ErrorCode.invalidRequest);
+}
+
+@("McpSession: a result that can't be written is an internal error, not an exception")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "nan"}}}`);
+    auto sent = sink.take();
+    assert(sent.length == 1 && sent[0]["id"].integer == 1);
+    assert(sent[0]["error"]["code"].integer == ErrorCode.internalError);
+}
+
+@("McpSession: a tool with an output schema that gives no data answers an error")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "bare"}}}`);
+    auto result = sink.take()[0]["result"];
+    assert(result["isError"].boolean && result["content"][0]["text"].str.canFind("echo"));
+}
+
+@("McpSession: initialize is answered once, and needs a protocol version")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}`);
+    auto missing = sink.take();
+    assert(missing[0]["error"]["code"].integer == ErrorCode.invalidParams && !session.initialized);
+
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-03-26",
+        "capabilities": {}, "clientInfo": {"name": "other", "version": "9"}}}`);
+    auto again = sink.take();
+    assert(again[0]["error"]["code"].integer == ErrorCode.invalidRequest);
+    assert(session.protocolVersion == "2025-06-18" && session.client.name == "claude-code");
+}
+
+@("McpSession: a call runs on its own thread; ping is answered while it runs")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    atomicStore(waitOver, false);
+    auto sink = new Collector;
+    auto session = testSession(sink, null); // the default: a thread per call
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "wait"}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "ping"}`);
+    auto first = sink.take(1);
+    assert(first.length == 1 && first[0]["id"].integer == 2, "ping answered, the call still runs");
+    atomicStore(waitOver, true);
+    auto answered = sink.take(1);
+    assert(answered.length == 1 && answered[0]["id"].integer == 1);
+    assert(answered[0]["result"]["content"][0]["text"].str == "waited");
+    session.end();
+}
+
+@("McpSession: notifications/cancelled reaches the call running, which is not answered")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs;
+
+    atomicStore(waitOver, false);
+    atomicStore(waitSawCancel, false);
+    auto sink = new Collector;
+    auto session = testSession(sink, null);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": "c7", "method": "tools/call", "params": {"name": "wait"}}`);
+    session.receive(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "c7", "reason": "user"}}`);
+    foreach (_; 0 .. 3000)
+        if (!atomicLoad(waitSawCancel))
+            Thread.sleep(1.msecs);
+    assert(atomicLoad(waitSawCancel), "the tool saw its call cancelled");
+    session.end(); // waits for the call
+    assert(sink.take().length == 0, "a cancelled call is not answered");
+}
+
+@("McpSession: the observer is told of each call: started before it is answered, ended done, failed or cancelled")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs;
+    import mcp.call_journal : CallState;
+    import std.conv : to;
+
+    static final class Observer : CallObserver
+    {
+        string[] told;
+        Collector sink;
+
+        void callStarted(string key, string tool, const JSONValue arguments)
+        {
+            synchronized (this)
+                told ~= "start " ~ key ~ " " ~ tool ~ " " ~ arguments.toString ~ " answers " ~ sink.messages.length.to!string;
+        }
+
+        void callEnded(string key, CallState state, string error)
+        {
+            synchronized (this)
+                told ~= "end " ~ key ~ " " ~ state.to!string ~ (error.length ? " " ~ error : "");
+        }
+    }
+
+    auto sink = new Collector;
+    auto observer = new Observer;
+    observer.sink = sink;
+    auto session = testSession(sink, toDelegate(&inline), observer);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "hi"}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "fail"}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope"}}`); // never started
+    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "ping"}`);
+    assert(observer.told == [`start 1 echo {"text":"hi"} answers 0`, "end 1 done",
+        `start 2 echo {"text":"fail"} answers 1`, "end 2 failed no log with id 7; open logs: 3, 5"], observer.told.to!string);
+
+    atomicStore(waitOver, false);
+    atomicStore(waitSawCancel, false);
+    auto apart = testSession(sink, null, observer);
+    initialize(apart, sink);
+    observer.told = null;
+    apart.receive(`{"jsonrpc": "2.0", "id": "w", "method": "tools/call", "params": {"name": "wait"}}`);
+    apart.receive(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "w"}}`);
+    apart.end();
+    synchronized (observer)
+        assert(observer.told.length == 2 && observer.told[1] == `end "w" cancelled`, observer.told.to!string);
+}
+
+@("McpSession: end cancels the calls running, waits for them, and takes no message after it")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+
+    atomicStore(waitOver, false);
+    atomicStore(waitSawCancel, false);
+    auto sink = new Collector;
+    auto session = testSession(sink, null);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "wait"}}`);
+    session.end();
+    assert(atomicLoad(waitSawCancel), "cancelled, and waited for");
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "ping"}`);
+    assert(sink.take().length == 0);
+}
+
+@("McpSession: a call with the id of a call still running is refused")
+unittest
+{
+    import core.atomic : atomicStore;
+    import mcp.json_rpc : ErrorCode;
+
+    atomicStore(waitOver, false);
+    auto sink = new Collector;
+    auto session = testSession(sink, null);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "wait"}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "echo"}}`);
+    auto refused = sink.take(1);
+    assert(refused.length == 1 && refused[0]["error"]["code"].integer == ErrorCode.invalidRequest);
+    atomicStore(waitOver, true);
+    assert(sink.take(1)[0]["id"].integer == 5);
+    session.end();
+}
+
+@("McpSession: a call whose tool throws an Error still ends: end doesn't wait forever")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+
+    auto sink = new Collector;
+    auto session = testSession(sink, null);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "error"}}}`);
+    shared bool ended;
+    auto ending = new Thread({
+        session.end();
+        atomicStore(ended, true);
+    });
+    ending.isDaemon = true; // a hang fails the test, not the run
+    ending.start();
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (!atomicLoad(ended) && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    assert(atomicLoad(ended));
+}
+
+@("notedResult: the lines of the text besides its rows are the notes of the data; addNote adds one")
+unittest
+{
+    import std.algorithm.iteration : map;
+    import std.array : array;
+
+    auto result = notedResult("3 matches (the limit)", "\n#1 | a\n#2 | b", "\nOnly 5 records loaded\nMore: from=3",
+        JSONValue(["matches": 3]));
+    assert(result.text == "3 matches (the limit)\n#1 | a\n#2 | b\nOnly 5 records loaded\nMore: from=3");
+    assert(result.structured["notes"].array.map!(n => n.str).array == ["3 matches (the limit)", "Only 5 records loaded",
+        "More: from=3"]);
+    addNote(result, "Note: read anew");
+    assert(result.text[$ - 22 .. $] == "from=3\nNote: read anew" && result.structured["notes"].array.length == 4);
+    assert(result.structured["notes"][3].str == "Note: read anew" && result.structured["matches"].integer == 3);
+
+    auto plain = ToolResult("Log 1 closed"); // no data: nothing to note in
+    addNote(plain, "Note");
+    assert(plain.text == "Log 1 closed\nNote" && plain.structured.isNull);
+    auto bare = ToolResult("Summary", JSONValue(["log": 1]));
+    addNote(bare, "Note");
+    assert(bare.structured["notes"].array.map!(n => n.str).array == ["Note"]);
+}

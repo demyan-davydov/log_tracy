@@ -1,0 +1,571 @@
+//! The findings of a session (docs/stories/mcp.md, «Находки»): records of a log the model
+//! notes with a comment, for the user to go to. Findings keeps them while the session goes
+//! on, thread-safe (its lock a leaf: nothing is called under it); the tools add_finding,
+//! list_findings and remove_finding over it. A finding outlives the log it names: closed or
+//! read anew, the list says so; it keeps what finds that reading again (FindingLog) for the
+//! user to go to it after the session let the log go.
+module mcp.findings;
+
+import mcp.logs : SessionLogs;
+import mcp.session : notedResult, Tool, ToolError, ToolResult;
+import log_core.log_format : FormatChoice;
+import std.json : JSONValue;
+import utils.file_stamp : FileStamp;
+import utils.interval_set : Interval;
+
+//! The log of a finding: the reading of a file its numbers are of
+struct FindingLog
+{
+    uint id; // of the log in the session
+    uint generation; // of its document when the finding was added
+    string path;
+    FormatChoice choice; // the format it was read in
+    FileStamp stamp; // of the file when the session opened it
+}
+
+//! A finding of the session
+struct Finding
+{
+    uint id; // from 1, never reused in a session
+    FindingLog log;
+    immutable(Interval)[] records; // ascending, disjoint
+    size_t count; // of the records
+    string comment;
+}
+
+//! The findings of one session, in the order they were added. Thread-safe
+final class Findings
+{
+    import core.sync.mutex : Mutex;
+
+    //! The most findings of a session, and characters of a comment: more is an error
+    enum size_t maxFindings = 1000, maxComment = 4000;
+
+    private Mutex _lock;
+    private Finding[] _findings;
+    private uint _lastId;
+
+    //! Told the findings after each add or remove, outside the lock; null: none
+    void delegate(const(Finding)[] findings) nothrow onChanged;
+
+    this()
+    {
+        _lock = new Mutex;
+    }
+
+    //! @brief Adds a finding of the records `records` (ascending, disjoint)
+    //! @returns it, with its id
+    //! @throws ToolError past the most findings or with a comment too long or empty
+    Finding add(in FindingLog log, immutable(Interval)[] records, string comment)
+    {
+        import std.algorithm.iteration : map, sum;
+
+        import std.format : format;
+        import std.range.primitives : walkLength;
+        import std.utf : byDchar;
+        import std.string : strip;
+
+        if (comment.strip.length == 0)
+            throw new ToolError("the comment is empty: say what the records show");
+        const characters = comment.byDchar.walkLength; // an invalid sequence counts as one, never throws
+        if (characters > maxComment)
+            throw new ToolError(format!"the comment has %s characters: write at most %s characters"(characters,
+                maxComment));
+        Finding added;
+        const(Finding)[] now;
+        {
+            _lock.lock();
+            scope (exit)
+                _lock.unlock();
+            if (_findings.length >= maxFindings)
+                throw new ToolError(format!"the session has %s findings, the most it keeps: remove some with remove_finding"(
+                    maxFindings));
+            _findings ~= Finding(++_lastId, log, records, records.map!(i => i.length).sum, comment);
+            added = _findings[$ - 1];
+            now = _findings.dup;
+        }
+        tell(now);
+        return added;
+    }
+
+    private void tell(const(Finding)[] now) nothrow
+    {
+        if (onChanged !is null)
+            onChanged(now);
+    }
+
+    //! @returns the findings, in the order they were added
+    Finding[] list()
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return _findings.dup;
+    }
+
+    //! @brief Removes the finding `id`
+    //! @throws ToolError if there is none, naming those there are
+    void remove(uint id)
+    {
+        import std.algorithm.iteration : map;
+        import std.algorithm.mutation : remove;
+        import std.format : format;
+
+        const(Finding)[] now;
+        bool removed;
+        {
+            _lock.lock();
+            scope (exit)
+                _lock.unlock();
+            foreach (i, ref f; _findings)
+                if (f.id == id)
+                {
+                    _findings = _findings.remove(i);
+                    now = _findings.dup;
+                    removed = true;
+                    break;
+                }
+            if (!removed)
+                throw new ToolError(_findings.length ? format!"no finding %s; the findings: %-(%s, %)"(id,
+                    _findings.map!(f => f.id)) : format!"no finding %s; there are no findings"(id));
+        }
+        tell(now);
+    }
+}
+
+//! @returns the tools over the findings `findings` of the session whose logs are `logs`
+Tool[] findingTools(SessionLogs logs, Findings findings)
+{
+    import mcp.session : CallContext, ToolAnnotations;
+    import std.json : parseJSON;
+
+    Tool add = {
+        name: "add_finding", title: "Note records of a log",
+        description: "Note what you found: records of a log with a comment. The user sees the findings of the "
+            ~ "session in the app and goes to the records with a click; list_findings lists them again later, "
+            ~ "when the conversation has lost the details. Returns the id of the finding.",
+        inputSchema: parseJSON(`{"type": "object", "properties": {
+            "log": {"type": "integer", "description": "Id of the log"},
+            "records": {"type": ["string", "integer"],
+                "description": "A record number, or records and ranges, both ends included: 1200-1210, 1300"},
+            "comment": {"type": "string", "maxLength": 4000,
+                "description": "What the records show, in the language of your conversation with the user"}},
+            "required": ["log", "records", "comment"]}`),
+        outputSchema: parseJSON(`{"type": "object", "properties": {"id": {"type": "integer"},
+            "log": {"type": "integer"}, "records": {"type": "array", "items": {"type": "array",
+                "items": {"type": "integer"}}}, "count": {"type": "integer"}, "renumbered": {"type": "boolean"},
+                "notes": {"type": "array", "items": {"type": "string"}}},
+            "required": ["id", "log", "records", "count"]}`),
+        annotations: ToolAnnotations(false, false, false),
+        run: (const JSONValue arguments, CallContext context) => addFinding(logs, findings, arguments),
+    };
+    Tool list = {
+        name: "list_findings", title: "List the findings",
+        description: "List the findings of this session (add_finding), all of them or those of one log, in the "
+            ~ "order they were added: their ids, records and comments.",
+        inputSchema: parseJSON(`{"type": "object", "properties": {
+            "log": {"type": "integer", "description": "Only the findings of this log"},
+            "after": {"type": "integer", "minimum": 0, "description": "Only the findings after this id: to go on"}}}`),
+        outputSchema: parseJSON(`{"type": "object", "properties": {"findings": {"type": "array", "items": {
+            "type": "object", "properties": {"id": {"type": "integer"}, "log": {"type": "integer"},
+                "records": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+                "count": {"type": "integer"}, "comment": {"type": "string"}, "logClosed": {"type": "boolean"},
+                "renumbered": {"type": "boolean"}}, "required": ["id", "log", "records", "count", "comment"]}},
+            "next": {"type": "integer"}, "notes": {"type": "array", "items": {"type": "string"}}},
+            "required": ["findings"]}`),
+        annotations: ToolAnnotations(true, false, true),
+        run: (const JSONValue arguments, CallContext context) => listFindings(logs, findings, arguments),
+    };
+    Tool remove = {
+        name: "remove_finding", title: "Remove a finding",
+        description: "Remove a finding of this session that turned out wrong.",
+        inputSchema: parseJSON(`{"type": "object", "properties": {"id": {"type": "integer",
+            "description": "Id of the finding"}}, "required": ["id"]}`),
+        annotations: ToolAnnotations(false, false, true),
+        run: (const JSONValue arguments, CallContext context) {
+            import mcp.arguments : Arguments;
+            import std.format : format;
+
+            auto args = Arguments(arguments, ["id"]);
+            const id = cast(uint) args.integer("id", 1, uint.max);
+            findings.remove(id);
+            return ToolResult(format!"Finding %s removed"(id));
+        },
+    };
+    return [add, list, remove];
+}
+
+// The answer of add_finding. The log is read before the finding is added, never under the
+// lock of the findings (docs/stories/mcp.md, «Потоки: правила»)
+private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONValue arguments)
+{
+    import mcp.arguments : Arguments;
+    import mcp.logs : loadStatus;
+    import std.format : format;
+    import std.json : JSONType;
+    import utils.interval_set : IntervalSet, IntervalTextException;
+
+    auto args = Arguments(arguments, ["log", "records", "comment"]);
+    const log = cast(uint) args.integer("log", 1, uint.max);
+    const comment = args.text("comment");
+    IntervalSet records;
+    if (args.has("records") && arguments["records"].type == JSONType.integer)
+        records.add(cast(size_t) args.integer("records", 0, long.max));
+    else
+    {
+        try
+            records = IntervalSet.parse(args.text("records"));
+        catch (IntervalTextException e)
+            throw new ToolError(`argument "records": ` ~ e.msg);
+    }
+    if (records.empty)
+        throw new ToolError(`argument "records" names no records: give numbers or ranges, like 1200-1210, 1300`);
+
+    const info = logs.info(log);
+    const available = info.state.records;
+    const last = records.intervals[$ - 1].last;
+    if (last >= available)
+    {
+        if (!info.state.loaded)
+            throw new ToolError(format!"log %s has %,d records loaded so far (%s): #%s is not loaded yet"(log,
+                available, loadStatus(info), last));
+        throw new ToolError(available ? format!"log %s has %,d records: #0-#%s"(log, available, available - 1)
+            : format!"log %s has no records"(log));
+    }
+    const intervals = cast(immutable(Interval)[]) records.intervals;
+    const finding = findings.add(FindingLog(log, info.generation, info.path, info.choice, info.stamp), intervals,
+        comment);
+    auto text = format!"Finding %s: log %s, %s"(finding.id, log, recordsText(finding));
+    auto result = ToolResult(text, JSONValue(["id": JSONValue(cast(long) finding.id), "log": JSONValue(cast(long) log),
+        "records": rangesData(finding.records), "count": JSONValue(cast(long) finding.count)]));
+    logs.markSaid(result, info); // the numbers may be of an earlier reading of the log
+    return result;
+}
+
+// The answer of list_findings; it stops before the finding that would pass the budget
+private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONValue arguments)
+{
+    import mcp.arguments : Arguments;
+    import mcp.record_text : answerBudget;
+    import std.format : format;
+
+    auto args = Arguments(arguments, ["log", "after"]);
+    const ofLog = args.has("log") ? cast(uint) args.integer("log", 1, uint.max) : 0;
+    const after = cast(uint) args.integer("after", 0, 0, uint.max);
+    uint[uint] generations; // of the logs open
+    foreach (ref info; logs.list)
+        generations[info.id.toInt] = info.generation;
+
+    Finding[] chosen;
+    foreach (ref f; findings.list)
+        if (f.id > after && (ofLog == 0 || f.log.id == ofLog))
+            chosen ~= f;
+    if (chosen.length == 0)
+    {
+        const text = after ? format!"No findings after %s"(after) : ofLog ? format!"No findings of log %s"(ofLog)
+            : "No findings yet: add_finding adds one";
+        return notedResult(text, null, null, JSONValue(["findings": JSONValue(JSONValue[].init)]));
+    }
+
+    string[] lines;
+    JSONValue[] items;
+    size_t used;
+    uint next;
+    foreach (ref f; chosen)
+    {
+        const generation = f.log.id in generations;
+        const closed = generation is null, renumbered = !closed && *generation != f.log.generation;
+        auto line = format!"Finding %s: log %s, %s"(f.id, f.log.id, recordsText(f));
+        if (closed)
+            line ~= format!" (log %s is closed)"(f.log.id);
+        else if (renumbered)
+            line ~= format!" (numbered before log %s was read anew)"(f.log.id);
+        line ~= ": " ~ f.comment;
+        if (items.length && used + line.length > answerBudget)
+        {
+            next = cast(uint) items[$ - 1]["id"].integer;
+            break;
+        }
+        used += line.length;
+        lines ~= line;
+        JSONValue item = ["id": JSONValue(cast(long) f.id), "log": JSONValue(cast(long) f.log.id),
+            "records": rangesData(f.records), "count": JSONValue(cast(long) f.count), "comment": JSONValue(f.comment)];
+        if (closed)
+            item["logClosed"] = true;
+        if (renumbered)
+            item["renumbered"] = true;
+        items ~= item;
+    }
+    auto text = format!"%s finding%s"(chosen.length, chosen.length == 1 ? "" : "s");
+    if (next)
+        text ~= format!", shown %s"(items.length);
+    string rows, tail;
+    foreach (line; lines)
+        rows ~= "\n" ~ line;
+    JSONValue data = ["findings": JSONValue(items)];
+    if (next)
+    {
+        tail = format!"\nMore: after=%s (the answer reached its size limit)"(next);
+        data["next"] = JSONValue(cast(long) next);
+    }
+    return notedResult(text, rows, tail, data);
+}
+
+// The records of a finding as text: `record 19`, `records 3-5, 12 (4 records)`
+private string recordsText(in Finding f)
+{
+    import std.format : format;
+    import utils.interval_set : intervalsText;
+
+    const list = intervalsText(f.records);
+    return f.count == 1 ? "record " ~ list : format!"records %s (%,d records)"(list, f.count);
+}
+
+// Intervals as the data of an answer: [[first, last], ...], as search gives them
+private JSONValue rangesData(in Interval[] records)
+{
+    JSONValue[] ranges;
+    foreach (i; records)
+        ranges ~= JSONValue([JSONValue(cast(long) i.first), JSONValue(cast(long) i.last)]);
+    return JSONValue(ranges);
+}
+
+version (unittest)
+{
+    import mcp.session : CallContext;
+    import mcp.tool_testing : ToolFixture, errorOf;
+    import std.json : parseJSON;
+
+    private struct Fixture
+    {
+        ToolFixture f;
+        Findings findings;
+        Tool[] tools;
+
+        static Fixture make(string name)
+        {
+            Fixture x;
+            x.f = ToolFixture.make(name);
+            x.findings = new Findings;
+            x.tools = findingTools(x.f.logs, x.findings);
+            return x;
+        }
+
+        ToolResult call(string name, string arguments)
+        {
+            foreach (tool; tools)
+                if (tool.name == name)
+                    return tool.run(parseJSON(arguments), CallContext.init);
+            assert(false, name);
+        }
+    }
+}
+
+@("Findings: added with ids from 1 never reused, listed in order, removed")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto findings = new Findings;
+    immutable(Interval)[] one = [Interval(5, 5)];
+    const a = findings.add(FindingLog(3, 1), one, "first");
+    const b = findings.add(FindingLog(3, 1), one, "second");
+    assert(a.id == 1 && b.id == 2 && a.log.id == 3 && a.comment == "first");
+    findings.remove(1);
+    const c = findings.add(FindingLog(4, 2), one, "third");
+    assert(c.id == 3, "an id is never reused");
+    const list = findings.list;
+    assert(list.length == 2 && list[0].id == 2 && list[1].id == 3 && list[1].log.generation == 2);
+    assert(errorOf({ findings.remove(1); }) == "no finding 1; the findings: 2, 3");
+    findings.remove(2);
+    findings.remove(3);
+    assert(errorOf({ findings.remove(3); }) == "no finding 3; there are no findings");
+    assert(new Findings().add(FindingLog(3, 1), [Interval(5, 7), Interval(9, 9)], "four").count == 4, "counted from the records");
+
+    const(Finding)[][] told;
+    auto watched = new Findings;
+    watched.onChanged = (const(Finding)[] list) nothrow { told ~= list; };
+    watched.add(FindingLog(3, 1, "/a.log"), one, "a");
+    watched.add(FindingLog(3, 1, "/a.log"), one, "b");
+    watched.remove(1);
+    assert(told.length == 3 && told[1].length == 2 && told[2].length == 1 && told[2][0].comment == "b"
+        && told[2][0].log.path == "/a.log", "the whole list after each change");
+}
+
+@("Findings: the most findings and characters of a comment; an empty comment")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.array : replicate;
+
+    auto findings = new Findings;
+    immutable(Interval)[] one = [Interval(5, 5)];
+    assert(errorOf({ findings.add(FindingLog(3, 1), one, "x".replicate(Findings.maxComment + 1)); })
+        .canFind("at most 4000 characters"));
+    assert(errorOf({ findings.add(FindingLog(3, 1), one, " "); }).canFind("comment is empty"));
+    findings.add(FindingLog(3, 1), one, "ä".replicate(Findings.maxComment)); // characters, not bytes
+    foreach (i; 1 .. Findings.maxFindings)
+        findings.add(FindingLog(3, 1), one, "x");
+    assert(errorOf({ findings.add(FindingLog(3, 1), one, "x"); }).canFind("1000 findings"));
+}
+
+@("add_finding: records as text or a number, checked against the log")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("add_finding");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(20);
+    const r = x.call("add_finding", `{"log": ` ~ log ~ `, "records": "#12, 3-5", "comment": "Сбой здесь"}`);
+    assert(r.text == "Finding 1: log " ~ log ~ ", records 3-5, 12 (4 records)", r.text);
+    assert(r.structured["id"].integer == 1 && r.structured["count"].integer == 4);
+    assert(x.findings.list[0].comment == "Сбой здесь");
+    {
+        import std.conv : to;
+        import utils.file_stamp : fileStamp;
+
+        const info = x.f.logs.info(log.to!uint);
+        const where = x.findings.list[0].log;
+        assert(where == FindingLog(log.to!uint, info.generation, info.path, info.choice, info.stamp),
+            "what finds the reading again");
+        assert(where.path.length && where.choice.id.length && where.stamp == fileStamp(where.path));
+    }
+    const n = x.call("add_finding", `{"log": ` ~ log ~ `, "records": 19, "comment": "last"}`);
+    assert(n.text == "Finding 2: log " ~ log ~ ", record 19", n.text);
+
+    assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "18-20", "comment": "x"}`); })
+        == "log " ~ log ~ " has 20 records: #0-#19");
+    assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "a", "comment": "x"}`); })
+        .canFind(`argument "records"`));
+    assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "", "comment": "x"}`); })
+        .canFind("no records"));
+    assert(errorOf({ x.call("add_finding", `{"log": 99, "records": "1", "comment": "x"}`); })
+        .canFind("no log with id 99"));
+    assert(x.findings.list.length == 2, "nothing added by the errors");
+}
+
+@("add_finding: past the records loaded, the error tells how far the load has got")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("add_finding_loading");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openLoading(10);
+    const e = errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "100000", "comment": "x"}`); });
+    assert(e.canFind("records loaded so far") && e.canFind("loading"), e);
+}
+
+@("list_findings: all or of a log, a closed log said, the rest after the budget")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    auto x = Fixture.make("list_findings");
+    scope (exit)
+        x.f.close();
+    assert(x.call("list_findings", `{}`).text == "No findings yet: add_finding adds one");
+    const first = x.f.openText(20), second = x.f.open("second.log", cast(const(ubyte)[]) "a\nb\n").to!string;
+    x.call("add_finding", `{"log": ` ~ first ~ `, "records": "1-2", "comment": "one\ntwo"}`);
+    x.call("add_finding", `{"log": ` ~ second ~ `, "records": "0", "comment": "other"}`);
+    const all = x.call("list_findings", `{}`);
+    assert(all.text == "2 findings\nFinding 1: log " ~ first ~ ", records 1-2 (2 records): one\ntwo\n"
+        ~ "Finding 2: log " ~ second ~ ", record 0: other", all.text);
+    assert(all.structured["findings"].array.length == 2);
+    assert(all.structured["findings"][0]["records"].array[0].array[1].integer == 2);
+    const ofSecond = x.call("list_findings", `{"log": ` ~ second ~ `}`);
+    assert(ofSecond.structured["findings"].array.length == 1 && ofSecond.text.canFind("Finding 2"));
+
+    x.f.logs.close(second.to!uint);
+    const closed = x.call("list_findings", `{}`);
+    assert(closed.text.canFind("record 0 (log " ~ second ~ " is closed): other"), closed.text);
+    assert(closed.structured["findings"][1]["logClosed"].boolean);
+
+    foreach (i; 0 .. 50) // 50,000 characters: past the budget
+        x.call("add_finding", `{"log": ` ~ first ~ `, "records": "3", "comment": "` ~ 'x'.repeat(1000) ~ `"}`);
+    const cut = x.call("list_findings", `{}`);
+    assert(cut.text.canFind("More: after="), "the answer stops at its budget");
+    const after = cut.structured["next"].integer;
+    const rest = x.call("list_findings", `{"after": ` ~ after.to!string ~ `}`);
+    assert(rest.structured["findings"][0]["id"].integer == after + 1);
+}
+
+@("add_finding and list_findings: numbers of a log read anew are said")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : FormatChoice;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import std.path : buildPath;
+
+    auto x = Fixture.make("findings_renumbered");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(5);
+    x.call("add_finding", `{"log": ` ~ log ~ `, "records": "1", "comment": "before"}`);
+    const docId = DocumentId(log.to!uint);
+    auto old = x.f.store.replace(docId, new LogDocument(buildPath(x.f.folder, "text.log"), FormatChoice.init)); // Retry
+    destroy(old);
+    {
+        import core.thread : Thread;
+        import core.time : MonoTime, msecs;
+
+        const deadline = MonoTime.currTime + 3000.msecs; // the new reading loads apart
+        while (!x.f.logs.info(log.to!uint).state.loaded && MonoTime.currTime < deadline)
+        {
+            x.f.store.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+    }
+
+    const added = x.call("add_finding", `{"log": ` ~ log ~ `, "records": "2", "comment": "after"}`);
+    assert(added.text.canFind("read anew") && added.structured["renumbered"].boolean, added.text);
+    const listed = x.call("list_findings", `{}`);
+    assert(listed.text.canFind("record 1 (numbered before log " ~ log ~ " was read anew): before"), listed.text);
+    assert(listed.text.canFind("record 2: after"), "added after the reading");
+    assert(listed.structured["findings"][0]["renumbered"].boolean);
+}
+
+@("remove_finding: removes it; an unknown id names those there are")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("remove_finding");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(5);
+    x.call("add_finding", `{"log": ` ~ log ~ `, "records": "1", "comment": "a"}`);
+    x.call("add_finding", `{"log": ` ~ log ~ `, "records": "2", "comment": "b"}`);
+    assert(x.call("remove_finding", `{"id": 1}`).text == "Finding 1 removed");
+    assert(x.findings.list.length == 1 && x.findings.list[0].id == 2);
+    assert(errorOf({ x.call("remove_finding", `{"id": 1}`); }) == "no finding 1; the findings: 2");
+}
+
+version (unittest) private string repeat(char c, size_t n)
+{
+    import std.array : replicate;
+
+    return [c].replicate(n).idup;
+}
+
+@("list_findings: the data says in notes how many there are and why none")
+unittest
+{
+    import mcp.tool_testing : notesOf;
+    import std.conv : to;
+
+    auto x = Fixture.make("finding_notes");
+    scope (exit)
+        x.f.close();
+    assert(notesOf(x.call("list_findings", `{}`)) == ["No findings yet: add_finding adds one"]);
+    const log = x.f.openText(10);
+    x.call("add_finding", `{"log": ` ~ log ~ `, "records": 3, "comment": "here"}`);
+    assert(notesOf(x.call("list_findings", `{}`)) == ["1 finding"]);
+}
