@@ -640,14 +640,8 @@ frameset > splitter:active {
 .bottom-page,
 .bottom-tab.active { background: var(--bg-table); }
 
-/* The placeholder of the MCP page, in its centre */
-.mcp-wip {
-    margin: *; /* Sciter: flexible margins center it */
-    color: var(--text-label);
-}
-
 /* The mark of the tabs of Search and Filters (markTab): a query is run, some
-   rule works on the log. A dot under the name, out of the flow so the tab keeps
+   rule works on the log; of MCP Server (markMcpTab): the server runs. A dot under the name, out of the flow so the tab keeps
    its width. Always there: a faint grey of the focus color (so it follows the
    theme) while off, the focus color with a glow while on */
 .bottom-tab-mark {
@@ -699,6 +693,269 @@ frameset > splitter:active {
 .icon-chevron-down { foreground-image: url(icons/chevron-down.svg); }
 .icon-bottom-panel-shown { foreground-image: url(icons/bottom-panel-shown.svg); }
 .icon-bottom-panel-hidden { foreground-image: url(icons/bottom-panel-hidden.svg); }
+
+/* ---- The MCP Server page: McpPage (mcp-page.js) ---- */
+
+.mcp-content {
+    size: *;
+    flow: vertical;
+}
+
+/* The summary of the server on one line, kept in a low panel (rule 20) */
+.mcp-summary {
+    flow: horizontal;
+    vertical-align: middle;
+    border-spacing: 8dip;
+    padding: 4dip 8dip;
+    white-space: nowrap;
+}
+
+.mcp-summary-text {
+    width: *;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-label);
+}
+
+.mcp-summary-text.failed {
+    color: var(--log-error);
+}
+
+/* No session yet: calm, centered (rule 22) */
+.mcp-empty {
+    size: *;
+    flow: vertical;
+    border-spacing: 4dip;
+    text-align: center;
+}
+
+.mcp-empty-title {
+    margin-top: *;
+    font-weight: 600;
+    color: var(--btn-primary-bg);
+}
+
+.mcp-empty-hint {
+    color: var(--text-label);
+    font-size: 0.9em;
+}
+
+.mcp-empty > .mcp-connect {
+    margin: 0 * *;
+}
+
+/* The sessions: a narrow list on the left, the one selected on the right */
+.mcp-body {
+    size: *;
+    flow: horizontal;
+    border-top: 1dip solid var(--border-color);
+}
+
+.mcp-sessions {
+    width: 220dip;
+    height: *;
+    overflow-y: auto;
+    border-right: 1dip solid var(--border-color);
+    outline: none;
+}
+
+.mcp-session-row {
+    flow: horizontal;
+    vertical-align: middle;
+    padding: 4dip 8dip;
+    cursor: default;
+}
+
+.mcp-session-row:hover {
+    background: var(--bg-tab-hover);
+}
+
+.mcp-session-row.selected {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+}
+
+.mcp-session-texts {
+    width: *;
+    flow: vertical;
+    white-space: nowrap;
+}
+
+.mcp-session-title,
+.mcp-session-status {
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+}
+
+.mcp-session-status {
+    font-size: 0.85em;
+    opacity: 0.75;
+}
+
+/* An ended session: faded, its × to remove it from the list */
+.mcp-session-row.ended .mcp-session-texts {
+    opacity: 0.55;
+}
+
+.mcp-forget {
+    padding: 0 5dip;
+    border: none;
+    background: transparent;
+    color: inherit;
+}
+
+.mcp-session {
+    size: *;
+    flow: vertical;
+    overflow-x: hidden;
+    border-spacing: 4dip;
+    padding: 6dip 10dip;
+    overflow-y: auto;
+}
+
+.mcp-session-head {
+    flow: horizontal;
+    vertical-align: middle;
+    border-spacing: 8dip;
+}
+
+.mcp-session-name {
+    width: *;
+    font-weight: 600;
+}
+
+.mcp-session-line,
+.mcp-label,
+.mcp-none {
+    color: var(--text-label);
+    font-size: 0.9em;
+}
+
+.mcp-label {
+    margin-top: 4dip;
+}
+
+/* A path cut in the middle, whole on hover */
+.mcp-log {
+    width: *;
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: path-ellipsis;
+}
+
+/* The switch that shares the state of the app with the AI clients, under the summary */
+.mcp-share {
+    flow: horizontal;
+    vertical-align: middle;
+    border-spacing: 6dip;
+    padding: 0 10dip 4dip;
+}
+
+.mcp-share-label {
+    cursor: pointer;
+}
+
+.mcp-share-hint {
+    color: var(--text-label);
+    font-size: 0.9em;
+}
+
+/* A finding: its records (each number a link), the name of its log, the
+   comment wrapped; one that leads nowhere is grey with why */
+.mcp-finding {
+    flow: vertical;
+    padding: 3dip 5dip;
+    border-radius: 4dip;
+    cursor: pointer;
+}
+
+.mcp-finding:hover {
+    background: var(--bg-tab-hover);
+}
+
+.mcp-finding:focus {
+    box-shadow: inset 0 0 0 1dip var(--border-focus);
+}
+
+.mcp-finding-head {
+    flow: horizontal;
+    border-spacing: 8dip;
+}
+
+.mcp-records {
+    width: *;
+    white-space: pre-wrap; /* the spaces after the commas between the links */
+}
+
+.mcp-record {
+    color: var(--btn-primary-bg);
+}
+
+.mcp-record:hover {
+    text-decoration: underline;
+}
+
+.mcp-finding-file {
+    max-width: 50%;
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-label);
+}
+
+.mcp-finding-comment {
+    white-space: pre-wrap;
+}
+
+.mcp-finding.unavailable {
+    cursor: not-allowed;
+}
+
+.mcp-finding.unavailable .mcp-finding-head,
+.mcp-finding.unavailable .mcp-finding-comment {
+    opacity: 0.55;
+}
+
+.mcp-finding.unavailable .mcp-record {
+    color: inherit;
+    text-decoration: none;
+}
+
+.mcp-finding-reason {
+    color: var(--text-label);
+    font-size: 0.9em;
+}
+
+/* A call of the journal on one line: time, tool, arguments (cut), how it ended */
+.mcp-call {
+    flow: horizontal;
+    border-spacing: 8dip;
+    padding: 0 5dip;
+    white-space: nowrap;
+}
+
+.mcp-call-time,
+.mcp-call-state {
+    color: var(--text-label);
+}
+
+.mcp-call-tool {
+    font-weight: 600;
+}
+
+.mcp-call-args {
+    width: *;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    font-family: monospace;
+}
+
+.mcp-call-state.failed {
+    max-width: 40%;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    color: var(--log-error);
+}
 
 /* A link within a line of text (the Filters toolbar): the text around it in the font, the size, the line
    and the baseline, only in the accent color and underlined on hover. A span that acts as a button
@@ -1732,3 +1989,34 @@ button.primary {
 /* At an end of the track: from its left end, or up to its right one */
 .slider-label.start { margin-left: -10dip; text-align: left; }
 .slider-label.end { margin-left: -70dip; text-align: right; }
+
+/* A switch: a button with behavior check drawn as a track with a knob, left off,
+   right on (Sciter has no switch of its own). Its value is true when on */
+button.toggle-switch {
+    behavior: check;
+    flow: horizontal;
+    box-sizing: border-box;
+    width: 36dip;
+    height: 20dip;
+    padding: 2dip;
+    margin: 0;
+    border: none;
+    border-radius: 10dip;
+    background: var(--border-color);
+    cursor: pointer;
+    transition: background linear 120ms;
+}
+
+button.toggle-switch:checked { background: var(--btn-primary-bg); }
+button.toggle-switch:focus { outline: 2dip solid var(--border-focus) 1dip; }
+
+button.toggle-switch > .knob {
+    width: 16dip;
+    height: 16dip;
+    border-radius: 8dip;
+    background: white;
+    margin-left: 0;
+    transition: margin-left linear 120ms;
+}
+
+button.toggle-switch:checked > .knob { margin-left: 16dip; }

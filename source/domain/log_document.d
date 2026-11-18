@@ -3993,6 +3993,7 @@ unittest
 
     const list = doc.attachments();
     assert(list.length == 3);
+    assert(doc.state.attachments == 3, "counted without naming them");
     assert(list[0].id == 0 && list[0].name == "a.bin" && list[0].date == "today" && list[0].size == 7);
     assert(list[0].packets == 3 && list[0].inTurn == 3 && list[0].record == 1);
     assert(list[0].state == AttachmentState.complete);

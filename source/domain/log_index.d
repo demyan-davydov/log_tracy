@@ -578,6 +578,8 @@ struct LogIndex
         state.link = source.link;
         state.spoolFailed = source.spoolFailed;
         state.indexed = allRecordsIndexed(source);
+        state.attachments = _store.transferring is null ? 0
+            : _store.transfers.length - _store.transfers.first;
         return state;
     }
 

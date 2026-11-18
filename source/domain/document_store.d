@@ -409,11 +409,13 @@ final class DocumentStore
         return _documents.length;
     }
 
-    //! @brief Finds the document opened from the file `path`
+    //! @brief Finds the document opened from the file `path` that `accept` takes (a file may
+    //! be open twice: by a tab and by another holder)
     //! @details Paths are compared absolute and normalized, ignoring case where
     //! the OS does
+    //! @param accept - null: any
     //! @return Its id, or an invalid one if the file isn't open
-    DocumentId findBySourcePath(string path) const
+    DocumentId findBySourcePath(string path, scope bool delegate(DocumentId) accept = null) const
     {
         import log_core.stream_address : sourceKey;
         import std.path : filenameCmp;
@@ -421,7 +423,8 @@ final class DocumentStore
         // A stream by its address written the one way, a file absolute and normalized
         const key = sourceKey(path);
         foreach (record; _documents)
-            if (filenameCmp(sourceKey(record.sourcePath), key) == 0)
+            if (filenameCmp(sourceKey(record.sourcePath), key) == 0
+                    && (accept is null || accept(record.docId)))
                 return record.docId;
         return DocumentId.init;
     }
@@ -655,6 +658,11 @@ unittest
     assert(store.findBySourcePath("/logs/a.dlt") == a);
     assert(store.findBySourcePath("/logs/./x/../a.dlt") == a);
     assert(store.findBySourcePath("b.dlt") == b, "relative to the current directory");
+
+    const holdAgain = store.add(new NullDocument(), "/logs/a.dlt"); // the same file twice
+    const again = holdAgain.docId;
+    assert(store.findBySourcePath("/logs/a.dlt", (DocumentId id) => id != a) == again, "the one accepted");
+    assert(!store.findBySourcePath("/logs/a.dlt", (DocumentId id) => false).isValid, "none accepted");
     assert(!store.findBySourcePath("/logs/c.dlt").isValid);
     version (Windows)
     {
@@ -663,6 +671,7 @@ unittest
     }
 
     store.release(holdA);
+    store.release(holdAgain);
     assert(!store.findBySourcePath("/logs/a.dlt").isValid, "a closed file can be opened again");
 }
 

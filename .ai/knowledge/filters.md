@@ -58,6 +58,9 @@
   - a `FilterRule` (include / exclude / marker) is a set of `Condition`s on **column ids** of
     the format; a condition on a column the log doesn't have makes the rule "not applied"
     (`ruleError`), it is kept, never dropped silently;
+  - `checksOf(kind)` names the checks a condition on a column of that kind may make (those
+    `compileCondition` accepts): for another writer of conditions, such as the MCP tools
+    (`get_columns`); the rule editor of the window has its own copy in `resources/rule-form.js`;
   - a `FilterSet` is what one filter file holds; `RuleFilter.compile` builds the view filter
     from the enabled rules of the enabled sets (shown: an include rule matches, or there is
     none, and no exclude rule does; markers don't filter);

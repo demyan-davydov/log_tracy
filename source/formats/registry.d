@@ -89,6 +89,24 @@ LogFormat detectFormat(string path, const(ubyte)[] data)
     return detectFormat(path, data, choice);
 }
 
+//! @brief The format that reads `data` as a log by its structure: as detectFormat, but
+//! null when no format fits or only the plain text fallback does (it takes any text, any
+//! bytes without zeros: an archive too)
+//! @param path - name of the source, a hint for the detectors (its extension)
+LogFormat detectStructuredFormat(string path, const(ubyte)[] data)
+{
+    import formats.plain_text : plainTextFormatInfo;
+
+    try
+    {
+        FormatChoice choice;
+        auto format = detectFormat(path, data, choice);
+        return choice.id == plainTextFormatInfo.id ? null : format;
+    }
+    catch (Exception)
+        return null;
+}
+
 //! @brief Picks the format that fits the data best.
 //! @param choice - set to the detector, variant and encoding picked, to open
 //! the data the same way later with createFormat()
@@ -335,6 +353,22 @@ unittest
         auto e = collectException!FormatException(withEncoding(dlt, TextEncoding.utf16le, kind));
         assert(e !is null && e.kind == kind);
     }
+}
+
+@("detectStructuredFormat: a format that reads the data by its structure, not the plain text fallback")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import formats.logcat : LogcatFormat;
+
+    assert(cast(DltFormat) detectStructuredFormat("x.bin", buildDltMessage()) !is null);
+    auto logcat = cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n";
+    assert(cast(LogcatFormat) detectStructuredFormat("x", logcat) !is null);
+    assert(detectStructuredFormat("notes.txt", cast(const(ubyte)[]) "notes\n") is null, "any text is plain text");
+    assert(detectStructuredFormat("a.bin", [1, 2, 3, 4, 5, 6]) is null, "bytes without zeros are plain text too");
+    assert(detectStructuredFormat("a.bin", [0, 0, 1]) is null, "no format at all");
+    assert(detectStructuredFormat("a.bin", null) is null);
 }
 
 @("detectFormat: a DLT file is detected as DLT")

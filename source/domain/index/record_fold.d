@@ -6,7 +6,7 @@
 //! open until it returns (a lease, or the holder's own scan).
 module domain.index.record_fold;
 
-import domain.index.match_scan : scanBlockLength, stopCheckRecords;
+import domain.index.match_scan : ScanProgress, scanBlockLength, stopCheckRecords;
 import domain.index.record_store : Records;
 import log_core.log_message : LogMessage;
 
@@ -31,11 +31,14 @@ import std.parallelism : TaskPool;
 //!   own frees it in its destructor
 //! @param pool - the threads the blocks run on; null: the shared task pool (see
 //!   scanMatches)
+//! @param progress - counts the positions of the blocks folded, in any order, ahead of what
+//!   is merged (scanMatches); null: none
 //! @return false if the fold stopped before `to`: `merge` or a block gave up (the caller
 //!   tells a cancel from a lost file by Records.lost)
 bool foldRecords(A)(Records records, size_t from, size_t to, scope size_t delegate(size_t position) messageAt,
     scope void delegate(ref A acc, size_t record, ref const(LogMessage!wchar) msg) fold,
-    scope bool delegate() cancelled, scope bool delegate(size_t done, ref A acc) merge, TaskPool pool = null)
+    scope bool delegate() cancelled, scope bool delegate(size_t done, ref A acc) merge, TaskPool pool = null,
+    ScanProgress progress = null)
 {
     import utils.parallel_scan : parallelFold, ScanStop;
 
@@ -48,11 +51,13 @@ bool foldRecords(A)(Records records, size_t from, size_t to, scope size_t delega
             {
                 // A stop: this block is never merged (givesUp is checked again before)
                 if ((position - from - lo) % stopCheckRecords == 0 && (records.givesUp(cancelled) || stop()))
-                    break;
+                    return acc;
                 const record = messageAt(position);
                 if (records.decode(record, msg))
                     fold(acc, record, msg);
             }
+            if (progress !is null)
+                progress.add(hi - lo);
             return acc;
         },
         (size_t done, ref A acc) => !records.givesUp(cancelled) && merge(from + done, acc), pool);
@@ -120,6 +125,41 @@ unittest
     const expected = iota(from, to).filter!(i => i % 7 == 0).array;
     assert(completed && lastDone == to);
     assert(all.count == expected.length && all.first == expected[0] && all.last == expected[$ - 1]);
+}
+
+@("foldRecords: the progress counts the blocks folded to their end in any order, before the first is merged")
+unittest
+{
+    import core.time : MonoTime, seconds;
+    import std.parallelism : TaskPool;
+
+    enum blocks = 6;
+    auto records = storeOf(blocks * scanBlockLength + 5).records;
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+    auto progress = new ScanProgress;
+    size_t seenAtFirst = size_t.max;
+    const completed = foldRecords!size_t(records, 0, records.length, (size_t p) {
+            if (p == 0) // the first block waits until later ones are folded
+            {
+                const until = MonoTime.currTime + 10.seconds;
+                while (progress.positions < 2 * scanBlockLength && MonoTime.currTime < until)
+                {
+                }
+            }
+            return p;
+        },
+        (ref size_t acc, size_t record, ref const(LogMessage!wchar) msg) { ++acc; },
+        () => false,
+        (size_t done, ref size_t acc) {
+            if (seenAtFirst == size_t.max)
+                seenAtFirst = progress.positions;
+            return true;
+        }, pool, progress);
+    assert(completed);
+    assert(seenAtFirst >= 3 * scanBlockLength, "the later blocks counted while the first was folded");
+    assert(progress.positions == records.length, "every position once");
 }
 
 @("foldRecords: a merge that returns false stops the fold")

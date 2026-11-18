@@ -1,4 +1,7 @@
-//! Loads the Sciter library and gives its API (sciterApi), once per process.
+//! Loads the Sciter library and gives its API (sciterApi), once per process: loaded by
+//! loadSciter on the window's path of main(), so a mode of the process without a window (the
+//! MCP adapter) neither needs the library nor gets its output; a unittest build loads it
+//! before the tests.
 module sciter.api;
 
 import sciter.capi.api;
@@ -7,23 +10,26 @@ import std.exception : enforce;
 import std.stdio : writeln;
 import utils.std_streams : streamsChecked;
 
-/// Load Sciter library and initialize API
-/// This is a singleton, so it will be loaded only once
-/// and unloaded when the program exits
-///
-/// Usage:
-/// ```d
-/// auto api = sciterLib();
-/// ```
-
-shared static this()
+//! @brief Loads the Sciter library, once: before any other call of Sciter (sciterApi). Not
+//! on the first sciterApi() itself: that is nothrow @nogc and called everywhere, and a
+//! library that can't be loaded is an error to tell at once. Unloaded at the exit
+//! @throws Exception if it can't be loaded
+void loadSciter()
 {
-    streamsCheckedBeforeSciter = streamsChecked();
-    loadSciterLib();
+    if (instance.api is null)
+    {
+        streamsCheckedBeforeSciter = streamsChecked();
+        loadSciterLib();
+    }
+}
+
+version (unittest) shared static this()
+{
+    loadSciter(); // the tests of the wrapper call Sciter
 }
 
 // Whether utils/std_streams had fixed the missing streams when Sciter was loaded: its load
-// writes to stdout, a missing one would throw before main
+// writes to stdout, a missing one would throw
 private __gshared bool streamsCheckedBeforeSciter;
 
 @("loadSciterLib: the missing standard streams are fixed before Sciter is loaded")
@@ -121,6 +127,7 @@ public SciterAPI_T* sciterApi() nothrow @nogc
 {
     assert(!instance.unloaded, "Sciter is used after it was unloaded at exit: by a finalizer of "
         ~ "the GC, most likely (a SciterValue or a SciterWindow left to the GC after main)");
+    assert(instance.api !is null, "loadSciter() first");
     return instance.api;
 }
 

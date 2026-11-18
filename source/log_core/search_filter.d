@@ -89,6 +89,7 @@ final class SearchFilter : LogFilter!wchar
     alias Message = LogMessage!wchar;
 
     private immutable(Rule)[] _rules;
+    private const(SearchChip)[] _chips; // of fromChips: the query as the user wrote it
     //! The text rules (their literals) and the regex rules that are alone in their group, each kind
     //! tried by `matches` in a few joins (utils/text_regex). Apart: joined with expressions,
     //! literals are often slower
@@ -107,6 +108,7 @@ final class SearchFilter : LogFilter!wchar
     this(const typeof(this) other) pure
     {
         _rules = other._rules;
+        _chips = other._chips;
         _literals = other._literals;
         _regexes = other._regexes;
         _longTexts = other._longTexts;
@@ -134,7 +136,15 @@ final class SearchFilter : LogFilter!wchar
             filter._rules ~= Rule(chip.text, chip.isRegex, chip.ignoreCase, joined, cast(uint) i);
         }
         filter.join(); // once for the query, not once for each chip
+        filter._chips = chips.dup;
         return filter._rules.length ? filter : null;
+    }
+
+    //! @returns the chips the filter was built from (fromChips), as they were given; none
+    //!   for a filter built rule by rule
+    const(SearchChip)[] chips() const pure nothrow @nogc
+    {
+        return _chips;
     }
 
     //! Adds a rule matching payloads that contain `text`: for the tests, an empty one too, which
@@ -367,6 +377,7 @@ unittest
     auto filter = SearchFilter.fromChips(chips);
     assert(filter.matches(msg));
     assert(filter.matchIndex(msg).get == 1, "the first chip that matches");
+    assert(filter.chips == chips && new SearchFilter(filter).chips == chips, "the query as given, a copy too");
 
     assert(!SearchFilter.fromChips([SearchChip("timeout"), SearchChip("^after", true)]).matches(msg),
         "each chip keeps its own case and type");

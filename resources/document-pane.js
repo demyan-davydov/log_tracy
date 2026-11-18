@@ -161,10 +161,8 @@ function renderPane(splitters) {
                     <button class="btn-cancel-save" data-tr="Cancel" />
                 </div>
             </div>
-            {/* Of the whole application, not of the document: only a placeholder for now, not translated */}
-            <div class="bottom-page mcp-page" data-page="mcp" style="display:none;">
-                <div class="mcp-wip">Work in progress</div>
-            </div>
+            {/* Of the whole application, not of the document: empty for now */}
+            <div class="bottom-page mcp-page" data-page="mcp" style="display:none;"></div>
             </div>
             <div class="bottom-tabs">
                 {/* Collapses the panel to this strip, expands it again: its icon and title by renderCollapsed */}
@@ -188,6 +186,8 @@ function renderPane(splitters) {
                 <div class="bottom-tabs-gap" />
                 <div class="bottom-tab" data-page="mcp">
                     <span class="bottom-tab-name" data-tr="MCP Server" />
+                    {/* Its mark: the MCP server runs (markMcpTab) */}
+                    <span class="bottom-tab-mark" />
                 </div>
             </div>
         </section>
@@ -499,6 +499,17 @@ export class DocumentPane {
     // some rule works on the log (Filters)
     markTab(page, active) {
         this.root.$(`.bottom-tab[data-page=${page}]`).classList.toggle("marked", active);
+    }
+
+    // Lights the mark of the tab of the MCP Server page while the server runs
+    markMcpTab(running) {
+        this.root.$(".bottom-tab[data-page=mcp]").classList.toggle("marked", running);
+    }
+
+    // The place of the MCP Server page: its content is the window's (mcp-page.js),
+    // put here while this panel is shown
+    mcpSlot() {
+        return this.root.$(".mcp-page");
     }
 
     // Shows the page `name` of the bottom panel as it is and marks its tab.

@@ -15,6 +15,12 @@
 //!   --search-only  no filter rounds
 //!   --regex=R      one more chip, a regular expression ignoring case; repeated for
 //!                  more: a record matching none tries each chip in turn
+//!   --fold=G       a count of an AI agent (mcp/counts) over the whole log first, a few
+//!                  rounds on a pool of half the cores: G is a column id (count_by) or
+//!                  "templates" (top_messages); with the groups counted and the memory
+//!   --agent-fold=G the filters and searches run while that count runs again and again on
+//!                  its pool: how much an agent slows the window down
+//!   --agent-priority=low  the pool of the agent at the lowest priority of its threads
 //!
 //! A sign that collecting the matches costs (docs/stories/parallel-indexing.md):
 //! on --generate lines, a query every record matches ("a") is slower than one
@@ -49,8 +55,10 @@ void main(string[] args)
     uint threads = 0;
     bool searchOnly = false;
     string[] moreRegexes;
+    string fold, agentFold, agentPriority;
     getopt(args, "rounds", &rounds, "threads", &threads, "generate", &generate,
-        "search-only", &searchOnly, "regex", &moreRegexes);
+        "search-only", &searchOnly, "regex", &moreRegexes, "fold", &fold, "agent-fold", &agentFold,
+        "agent-priority", &agentPriority);
 
     const path = args[1];
     const text = args.length > 2 ? args[2] : "error";
@@ -123,6 +131,56 @@ void main(string[] args)
 
     writefln("offsets: %s records in %.1f ms", index.messageCount, msSince(start));
 
+    static if (hasCounts)
+    {
+        import core.atomic : atomicLoad, atomicOp, atomicStore;
+        import std.parallelism : TaskPool, totalCPUs;
+
+        auto agentPool = new TaskPool(totalCPUs / 2 > 0 ? totalCPUs / 2 : 1);
+        agentPool.isDaemon = true;
+        if (agentPriority == "low")
+            agentPool.priority = Thread.PRIORITY_MIN;
+        auto lease = index.leaseRecords();
+        if (fold.length)
+        {
+            double[] foldTimes;
+            foreach (round; 0 .. rounds)
+            {
+                start = MonoTime.currTime;
+                const groups = countAll(lease.records, format.columns, fold, agentPool, () => false);
+                foldTimes ~= msSince(start);
+                writefln("fold %s: %s groups in %.1f ms, max RSS %s MB", fold, groups, foldTimes[$ - 1], maxRssMb);
+            }
+            summarize("fold", foldTimes);
+        }
+        shared bool stopAgent;
+        shared size_t agentFolds;
+        Thread agent;
+        if (agentFold.length)
+        {
+            agent = new Thread({
+                while (!atomicLoad(stopAgent))
+                {
+                    countAll(lease.records, format.columns, agentFold, agentPool, () => atomicLoad(stopAgent));
+                    atomicOp!"+="(agentFolds, 1);
+                }
+            });
+            agent.start();
+            writefln("an agent counts by %s meanwhile (priority %s)", agentFold, agentPriority.length ? agentPriority
+                : "normal");
+        }
+        scope (exit)
+        {
+            if (agent !is null)
+            {
+                atomicStore(stopAgent, true);
+                agent.join();
+                writefln("agent folds done meanwhile: %s", atomicLoad(agentFolds));
+            }
+            destroy(lease);
+        }
+    }
+
     auto chips = [SearchChip(text, isRegex, ignoreCase)];
     foreach (more; moreRegexes)
         chips ~= SearchChip(more, true, true);
@@ -151,6 +209,72 @@ void main(string[] args)
         writefln("search: %s found in %.1f ms", index.searchViewItemsCount, times[$ - 1]);
     }
     summarize("search", times);
+}
+
+// The counts of an AI agent (mcp/counts), where the tree measured has them
+enum hasCounts = __traits(compiles, { import mcp.counts : Grouping; });
+
+static if (hasCounts)
+{
+    import domain.index.record_store : Records;
+    import log_core.log_format : ColumnInfo;
+    import std.parallelism : TaskPool;
+
+    //! Counts the records of `records` by `groupBy` (a column id, or "templates") on `pool`,
+    //! as count_by or top_messages do; returns the groups
+    size_t countAll(Records records, const(ColumnInfo)[] columns, string groupBy, TaskPool pool,
+        scope bool delegate() cancelled)
+    {
+        import domain.index.record_fold : foldRecords;
+        import log_core.log_message : LogMessage;
+        import mcp.counts : CountQuery, Counted, Grouping, maxGroupsDefault;
+        import utils.group_table : GroupTable;
+
+        CountQuery query;
+        if (groupBy == "templates")
+            query.counted = Counted.messages;
+        else
+            query.groupBy = groupBy;
+        const grouping = Grouping.of(columns, query, 1);
+        GroupTable all;
+        foldRecords!GroupTable(records, 0, records.length, (size_t p) => p,
+            (ref GroupTable acc, size_t record, ref const(LogMessage!wchar) msg) { acc.add(grouping.keyOf(msg), record); },
+            cancelled, (size_t done, ref GroupTable block) => all.merge(block, maxGroupsDefault), pool);
+        return all.length;
+    }
+
+    //! The most memory the process has held so far, in megabytes; 0 where it isn't known
+    size_t maxRssMb()
+    {
+        version (Posix)
+        {
+            return posixMaxRssMb();
+        }
+        else
+            return 0;
+    }
+
+    version (Posix) private size_t posixMaxRssMb()
+    {
+        import core.stdc.config : c_long;
+        import core.sys.posix.sys.time : timeval;
+
+        // struct rusage as the systems lay it out (druntime's of macOS lacks the fields)
+        static struct Usage
+        {
+            timeval utime, stime;
+            c_long maxrss;
+            c_long[13] rest;
+        }
+
+        pragma(mangle, "getrusage") static extern (C) int getrusage(int who, Usage* usage) nothrow @nogc;
+        Usage usage;
+        getrusage(0, &usage); // RUSAGE_SELF
+        version (OSX)
+            return usage.maxrss / (1024 * 1024); // bytes
+        else
+            return usage.maxrss / 1024; // kilobytes
+    }
 }
 
 //! Prints the spread of the times of the rounds, the later ones against the first

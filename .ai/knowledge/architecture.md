@@ -36,7 +36,7 @@ A package imports only the packages to its left (unittests may import more, e.g.
 build test data):
 
 ```
-utils  ←  log_core  ←  formats  ←  domain  ←  ui  ←  app.d
+utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
 utils  ←  sciter  ←  ui
 ptable  ←  ptable_text  ←  ui
 ```
@@ -70,10 +70,21 @@ ptable  ←  ptable_text  ←  ui
   `monospacePayloadFont` (the font of the other columns, `monospaceFamily`) as `ui/log_table/look_json` (`scaledTextLook`) makes it by the settings; the painter and the columns read it), `ui/sciter_table/host` (canvas and text measurer over the graphics API
   of Sciter), `ui/sciter_table/generations` (the cache of two generations both its layouts and its widths are kept in, Sciter-free: a hit in the older moves to the current, bounded by count, what goes is released `releasedPerKeep` at each `keep` after it), `ui/log_table_behavior` (the native behavior `log-table`: events of Sciter into a `ScrolledTable`).
 - `utils/`: what knows nothing of logs and could move to another project as it is: chunked
-  array, mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
+  array, a set of numbers as intervals (`utils/interval_set`), mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
   (`utils/event_bus/`), parallel scan, single instance, `ui_text`, regular expressions and texts
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
-  uses PCRE2), substrings by code units for a text too long for the engine (`utils/text_search`), keys by name (`utils/keys`,
+  uses PCRE2), substrings by code units for a text too long for the engine (`utils/text_search`),
+  the template of a text (`utils/text_template`), a 64-bit hash of a
+  stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), a descriptor
+  of the process taken for one writer (`utils/stdio_divert`), the kind of
+  a file by its magic bytes or name (`utils/file_kind`), a file written whole or not at all, or
+  its owner's only besides (`utils/whole_file`), what tells a file changed (`utils/file_stamp`:
+  there, size, time written), a request to a server of this machine and
+  its response, whole or event by event (`utils/http_client`), the program kept at full
+  speed in the background while held (`utils/full_speed`: App Nap of macOS, power throttling
+  of Windows), whether a process runs
+  (`utils/process_alive`), a work posted to another thread's queue and waited for, given up
+  for good if not started in time (`utils/posted_work`), keys by name (`utils/keys`,
   whatever the system) and their codes of macOS (`utils/mac_keys`), Objective-C calls
   (`utils/objc`), the boundary of callbacks of foreign code (`utils/foreign_callback`), the
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
@@ -104,6 +115,118 @@ ptable  ←  ptable_text  ←  ui
   (`archive_members`). Knows formats only through `LogFormat`,
   `detectFormat` and the interfaces a format may add, asked by a cast (`PartedFormat`,
   `TransferringFormat`, both a `MarkedFormat`).
+- `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
+  JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
+  (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
+  `count_by` and `top_messages`, `mcp/attachments` (the files sent in a log: listed by
+  `Document.attachments`, read on the call's thread through `Document.openAttachment` (a hold of
+  the log from the start of each file, closed once read), their kind by `utils/file_kind`, a log by
+  `formats/registry.detectStructuredFormat`; saved by `utils/whole_file`), `mcp/findings`
+  (the notes of the model: `Findings` per session, its lock a leaf; a finding keeps its
+  `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
+  session opened it, so it leads to that reading after the log is let go); the records a scanning
+  tool selects, `mcp/record_range`, with its query compiled into the rules of the filters by
+  `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
+  record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
+  written and read back by `mcp/time_text` (the rules and the search of a tab of the user
+  written as such a query: `rulesQuery`, `markersQuery`, `chipsQuery`); the state of the app
+  the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
+  records selected, given by the window, read on the store's thread only while shared: a tab's
+  id is a log of `SessionLogs`, the same document; sharing off lets them go, `McpServer.sharingChanged`
+  tells every session on a thread of its own); what their tests
+  share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
+  the model the data alone (Claude Code does), so what the text says besides its rows is in
+  the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
+  tail), a line added later goes through `addNote` (`mcp/session`). A session sends through
+  a `MessageSink`, which is told the request a message belongs to: a transport with a channel
+  per request uses it. Two transports, both adapters outside the core: lines of JSON
+  (`mcp/line_connection`, stdio) and Streamable HTTP (`mcp/http_transport.StreamableHttp`,
+  no socket of its own: requests read by `utils/http_message`, served by `utils/http_server`
+  on 127.0.0.1, session ids from `utils/secure_random`; every request carries the token of
+  the server, `Authorization: Bearer`, compared by `utils/secure_random.sameSecret`, else
+  401; a session without requests for an hour is ended by `endIdle`). `mcp/server`
+  (`McpServer`) is the HTTP server over a store it doesn't own: the transport, the listener,
+  the thread that ends idle sessions; its owner finishes the agent scans, stops the store's
+  thread and closes the documents after `stop`. `mcp/endpoint_file`: the file a window
+  serving MCP writes next to its settings (pid, port, token, owner only) for `--mcp` of the
+  same folder; a file of a process gone counts as none. `mcp/relay`: `log_tracy --mcp`
+  with a window running relays the lines of stdio to its HTTP server (`utils/http_client`):
+  `initialize` alone first, notifications in order, each request in a POST of its own; 404 or
+  401 ends it (exit code 1); `--mcp --headless` is the stdio server without a window.
+  `readLines` (`mcp/line_connection`) reads the descriptor itself and reads again on EINTR:
+  the GC of macOS suspending a thread ends its blocking read so, and the reading of the C
+  library lost the input. `mcp/headless` runs either without a window
+  (`serveHeadless`, `serveHttp` over `McpServer`) on one loop of the store's thread. A call of a tool runs apart (its
+  own thread by default) and sends its answer from there: the session goes on reading, so
+  a cancel of the client reaches it (`CallContext.cancelled`). The logs of a session
+  (`mcp/logs.SessionLogs`, thread-safe, with what a tool says of a log loading or read anew)
+  are held in the `DocumentStore` through a `StoreThread`: only holding and short reads of a
+  document run on the store's thread; `run` (`mcp/store_thread`) either runs the work or
+  throws `StoreUnavailable` and never runs it (`StoreStopping`: it stops and closes the
+  documents itself; `QueueStoreThread` without a window, `DirectStoreThread` for tests only).
+  In the window (`ui/mcp_window`, the only module of `ui` that knows the core) the store's
+  thread is the window's: `WindowStoreThread` posts a work to its event loop
+  (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
+  once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
+  window's `DocumentStore` (a file an agent holds opens again for a tab:
+  `findBySourcePath(path, accept)`) and writes the endpoint file. What the user sees of a
+  session is its `mcp/session_status.SessionStatus` (client, logs, calls running, the journal
+  of its calls, its findings, why it ended), kept up to date by `LogSession` from the threads
+  of its calls under a leaf lock: `McpSession` tells a `CallObserver` of each call on the
+  call's thread (started before the tool runs, ended done, failed or cancelled), the journal
+  is `mcp/call_journal.CallJournal` (the last 200 calls, the arguments as a short line by
+  `argumentsText`); `McpServer` keeps them (ended ones too, until `forget`) and ends one as the user asks
+  through the transport (`StreamableHttp.end`, as a DELETE: the client gets 404), on a thread
+  of its own. The window reads only the summaries, never the session: its locks may be held
+  while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
+  session's idle round turns it into `onMcpChanged` of the script. `WindowMcpHost` owns it for
+  the window's life: made once by `app.d`, given to the session as `ui/mcp_control.McpControl`
+  (the session doesn't know the core), it starts, restarts or stops it as the settings saved
+  say (`apply`: a restart only for on/off, port, token; the agent pool goes to
+  `AgentScans.reconfigure`, the next scan runs as it says), tells its state, checks a port,
+  builds the commands that connect a client (`connectCommands`), shares the tabs as the user
+  allows (`share`: its `AppState` over `McpTabs` of the session, `AppSession.sharedTabs`; the
+  rows selected asked of the script, `getSelectedRows`, the first 1000 read as records, only
+  for `list_logs`: a tab found by its log or path takes `tabs(false)`, no script asked), writes the endpoint file of a
+  server turned off (`Endpoint.off`: `--mcp` says so). Its `stop` is the session's exit hook
+  (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
+  endpoint file, then the tabs and the store close.
+  The store's thread calls nothing of `SessionLogs` but `closeAll` after `refuse`: a call holds
+  its lock while it waits for the store. A long scan is a job (`mcp/jobs`: opaque key, bounded
+  `await` of a call, cancelled by `close_log`, a new generation, idleness, the end, a call
+  cancelled); its thread waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
+  the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
+  the settings: half the cores, the lowest priority, full speed by default), one scan at a
+  time of every session. A call asks its
+  job the same way in every tool (`mcp/job_call.callJob`: pick up or prepare and start, wait,
+  errors, answer); the work of a job is a `ToolWork` with a lock of its own over what it found:
+  `PreparedSearch` (numbers found, keyed by `SearchQuery.scanKey`, answered from any start
+  within it: a continuation picks it up), `PreparedCount` (a count: records folded by
+  `domain/index/record_fold` into tables of groups, `utils/group_table`, keyed by the count
+  and its whole range; one count of a session at a time, `Jobs.cancelUnheld`; a count of all
+  of a range cut by the load leaves its table, when its job goes, in the session's
+  `CountStates` (two at most, by `CountQuery.stateKey`: the key but `partial`), and the next
+  count of the key, once more is loaded, takes it and counts only the records after it; its
+  `fits` compares with the records loaded taken by the call before any lock), `SpanScan`
+  (time_range scanned exactly: a time since boot, a duration column, a log out of order or
+  with long runs without a time; a moment in order is a binary search on the call's thread,
+  no job).
+  `mcp/log_session.LogSession` makes the parts of one session and ends them in order (refuse
+  the calls waiting for the store, end the calls, end the jobs, let what the counts left go,
+  let the logs go); `close_log` cancels the jobs of the log, then forgets its count states. Locks: not
+  `SessionLogs`' while calling `Jobs`, not `Jobs`' while calling the store or letting a lease
+  go; the one nesting is `Jobs` → the lock of a job's work (a pickup's `fits`), a leaf;
+  `add_finding` reads `SessionLogs`, then adds to `Findings`, never one under the other;
+  `CountStates`' lock is a leaf, taken outside `Jobs`' (a work's close, a count's seed).
+  An ended job waits on its own thread to be picked up, at most the idle time.
+  `newLogServer` makes the server of this machine (home folder, zone, the instructions for the
+  model). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
+  its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and
+  dispatches the events of the documents; one session over lines of JSON
+  (`mcp/line_connection`: over a pair of `File`s, a write that fails ends it) until the end of
+  the input or of the output.
+  Nothing to its left knows of MCP: what the core needs of the documents is added to `domain`
+  as a general ability. Sciter-free, tested.
 - `sciter/`: the D wrapper over Sciter (window, application, value, ...); `sciter/capi/` the C
   API it calls.
 - `ui/`: the window and the logic behind it; the Sciter-free part of it is unit-tested.
@@ -113,7 +236,8 @@ ptable  ←  ptable_text  ←  ui
   output of every step through `build-output-filter.mjs`), `run.mjs`,
   `check-ai-context.mjs` (the names of `.ai/` the code lost), `backtrace.mjs` (the stacks of
   a running app),
-  `app.mjs` (drives a copy of the app through the debug channel), `screenshot.mjs`,
+  `app.mjs` (drives a copy of the app through the debug channel), `mcp-smoke.mjs` (the MCP
+  adapter over stdio, as a client), `screenshot.mjs`,
   i18n extraction, benchmarks (`bench_rows.d`, `bench_index.d`). They run from the project
   root wherever they are called from (`gen-log` runs the generator in the caller's folder:
   the path of a log is the user's). The pure part of `build.mjs` is tested by
@@ -191,20 +315,33 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
 
 ## Settings and Lifetime
 
-- `settings.json` sits next to the executable and is rewritten on exit. Run a copy of the
-  binary from another folder to keep the developer's own settings.
+- `settings.json` sits next to the executable and is rewritten on exit, whole and its
+  owner's only (`writeWholeOwnerOnly`: it holds the token of the MCP server). Run a copy of
+  the binary from another folder to keep the developer's own settings.
 - The distribution is another build type, `dist` (`dub.sdl`): a release with
   `version (Installed)`, whose settings live in the user's folder (`settingsDir` of
   `ui/app_settings`: `~/Library/Application Support/Log Tracy`, `%APPDATA%\Log Tracy`,
   `$XDG_CONFIG_HOME/log_tracy`). Every build of our own, release included, keeps them next
   to itself.
+- The MCP server of the window (`McpSettings`: on, port, token): on as the build unless the
+  settings say (a debug build on, a release one off; `mcpEnabled`); a server on gets its
+  token once (`ensureMcpToken`), kept from then on. Edited in the MCP section of Settings
+  (`resources/mcp-settings.js`); the section offers the `--mcp` command of each client
+  (`ConnectCommands`: Claude Code, Codex, Gemini CLI, VS Code). HTTP clients are not offered
+  for now and the port is not shown (`--mcp` finds it): the HTTP command, the token and the
+  port field are gone, while `ConnectCommands.http`, `newMcpToken`, `checkMcpPort`,
+  `maskedToken` and `maskedCommand` stay, unused by the UI. `AppSession.setMcpSettings` keeps "on as the build" while that is what was
+  chosen and applies them to the running server (`WindowMcpHost.apply`).
 - The settings are only marked changed: the next `onIdle()` writes them (`settingsDue`), with
   the script's `getAppState()` merged in. `saveAppState` on closing writes them at once; from
   then on the script is not called any more (its view is being torn down), and what changes
   after that is written on exit (`finish`).
 - On macOS Quit (Cmd+Q, the Dock, logging out) closes the window without `closerequest` and
   exits inside the event loop: the application delegate's `applicationShouldTerminate:`
-  (`ui/main_menu_loader`) writes the settings first (`MainWindow.terminate`).
+  (`ui/main_menu_loader`) writes the settings first (`MainWindow.terminate`). What must stop
+  before the documents close, whichever way the app exits, is a hook of the session
+  (`AppSession.setBeforeExit`): `terminate` runs it, `main()` runs it after the event loop
+  (`runBeforeExit`, once).
 - The window frame is written when the user is done moving or resizing it
   (`replacementend`) and restored by the script (`resources/window-frame.js`): `main.htm`
   sizes the window, not the creation rect.
@@ -220,15 +357,17 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (on macOS Quit the loop never returns: `AppSession.terminate` closes the store then).
 - A document lives while someone holds it (`DocumentStore.hold`/`release`; `add` holds it for
   the caller): a tab of the window (`AppSession`: a tab is a holder, `ui/document_tabs` the
-  order and the active one), later an AI session. A hold is a token (`DocumentHold`), released
+  order and the active one), an AI session (`mcp/logs.SessionLogs`). A hold is a token (`DocumentHold`), released
   once: a holder releasing its own twice doesn't take another's. The last `release` closes it;
   closing a tab doesn't close a document another still holds. Ids are the store's, the tabs
   know only theirs.
   The views, filters, search and anchors of a document are its tab's: another holder only holds
-  it, reads records (`Document.leaseRecords`) and asks how far its load has got
-  (`Document.state`: the bytes and records loaded, the end of the load, its error). Only the
-  window opens files yet, so every document has a tab (a tab for a document of another
-  holder: `docs/backlog.md`).
+  it, reads records (`Document.leaseRecords`) and the files sent in it
+  (`Document.attachments`, `Document.openAttachment`) and asks how far its load has got (`Document.state`: the
+  bytes and records loaded, the files sent in it, the end of the load, its error). An AI
+  session opens files too, so a document may have no tab: the window opens a file an agent
+  holds in a document of its own (`DocumentStore.findBySourcePath` with `accept`, the tabs'
+  only), and an agent takes a tab's document only while the user shares the tabs.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its
   calls over to it. Its events are pumped by the window's idle loop
@@ -256,7 +395,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   server on 127.0.0.1 that runs the requests of `ui/debug_protocol` (JavaScript to evaluate,
   `resources/debug-eval.js` making its value plain JSON; a render of the window into a PNG,
   and of each open popup into a PNG beside it; the mouse moved and keys pressed as events of
-  the system) on the window's thread through `postToWindowThread`, `evalInWindow`,
+  the system) on the window's thread (waited for by `utils/posted_work`: a request the
+  window didn't start in time never runs) through `postToWindowThread`, `evalInWindow`,
   `sendMouseMove` and `sendKeyPress` (`sciter/window`: `SciterPostCallback`, `SciterEval`,
   `NSEvent` on macOS with the codes of `utils/mac_keys`). The parsing of every request (a
   key's name by `utils/keys`), the order of the events handed (`sendInput`) and the response
@@ -267,6 +407,14 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `RequestKind` with its parsing, script and response in `ui/debug_protocol`, and its case of
   the `final switch` of `Server.answer` in `ui/debug_channel` (the compiler asks for it). Its
   client is `scripts/utils/app.mjs`.
+- MCP over stdio (`log_tracy --mcp`, `docs/mcp-debug.md`): `runMcpRelay` (to the window
+  running, release builds too) and `runMcpHeadless` (`--mcp --headless`, debug builds only)
+  of `app.d`; `main()` calls them first, before Sciter is loaded (`loadSciter` is on the
+  window's path: the modes need neither the library nor its output). `protocolOutput` points
+  descriptor 1 at stderr and keeps a copy for the protocol (`utils/stdio_divert.divert`): the
+  protocol writes only to that copy, whatever else writes to stdout goes to the log. Then
+  `mcp/relay.relay` or `mcp/headless.serveHeadless` over stdin and the copy.
+  `scripts/utils/mcp-smoke.mjs` checks the one without a window as a client would.
 
 ## Indexing and Threads
 
@@ -595,7 +743,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     matching records, over `Records` only: what another reader of the records (a search
     of its own, apart from the views) scans with too. It takes the pool its blocks run
     on (the shared one by default): a reader that shouldn't slow the window down scans on a
-    pool of its own, and folds likewise;
+    pool of its own, and folds likewise. An optional `ScanProgress` counts the positions of
+    the blocks scanned to their end in any order, ahead of what is delivered in order (a block
+    waits for the ones before it): the MCP tools report it as `looked_at` beside the in-order
+    range, which alone sets `next` and what is shown;
   - `foldRecords` (`record_fold`): the parallel fold of a range over `Records`, for another
     reader (a count by a value, the first and the last record of a group): each block folds
     into an accumulator of its own, merged in the order of the blocks (`parallelFold` of

@@ -1,0 +1,197 @@
+//! The messages of JSON-RPC 2.0 as MCP uses them: one message a text, read into a Message
+//! or refused with the error to answer; responses and notifications written as compact text
+//! (one line: the stdio transport of MCP separates messages by newlines). No batches: MCP
+//! dropped them (protocol version 2025-06-18).
+module mcp.json_rpc;
+
+import std.json : JSONValue;
+
+//! The error codes of JSON-RPC 2.0
+enum ErrorCode : int
+{
+    parseError = -32_700, // not JSON
+    invalidRequest = -32_600, // JSON, but not a message
+    methodNotFound = -32_601,
+    invalidParams = -32_602,
+    internalError = -32_603,
+}
+
+//! What a message is
+enum MessageKind : ubyte
+{
+    request, // method and id: wants a response
+    notification, // method, no id
+    response, // id and result or error: the answer to a request of ours
+}
+
+//! A message received
+struct Message
+{
+    MessageKind kind;
+    JSONValue id; // a string or an integer (request, response)
+    string method; // request, notification
+    JSONValue params; // an object or an array; null if none
+    JSONValue result; // response: its result, or null with error set
+    JSONValue error; // response: the error object, null if none
+}
+
+//! Thrown by parseMessage: the error to answer, with the id of the request if it was read
+class MessageException : Exception
+{
+    ErrorCode code;
+    JSONValue id; // null if unknown
+
+    this(ErrorCode code, string msg, JSONValue id = JSONValue(null), string file = __FILE__, size_t line = __LINE__) @safe
+    {
+        super(msg, file, line);
+        this.code = code;
+        this.id = id;
+    }
+}
+
+//! @brief Reads one message.
+//! @throws MessageException if `text` is not JSON (parseError) or not a message of
+//!   JSON-RPC 2.0 (invalidRequest), with the id when the message had a valid one
+Message parseMessage(const(char)[] text)
+{
+    import std.json : JSONException, JSONType, parseJSON;
+
+    JSONValue json;
+    try
+        json = parseJSON(text);
+    catch (JSONException e)
+        throw new MessageException(ErrorCode.parseError, "Parse error: " ~ e.msg);
+    if (json.type != JSONType.object)
+        throw new MessageException(ErrorCode.invalidRequest, "Invalid request: a message is a JSON object");
+
+    Message message;
+    // The id first, so that an error about the rest answers the request
+    const id = "id" in json.object;
+    if (id)
+    {
+        if (id.type != JSONType.string && id.type != JSONType.integer && id.type != JSONType.uinteger)
+            throw new MessageException(ErrorCode.invalidRequest, "Invalid request: an id is a string or an integer");
+        message.id = *id;
+    }
+    void refuse(string why)
+    {
+        throw new MessageException(ErrorCode.invalidRequest, "Invalid request: " ~ why, message.id);
+    }
+
+    const version_ = "jsonrpc" in json.object;
+    if (!version_ || version_.type != JSONType.string || version_.str != "2.0")
+        refuse(`"jsonrpc" must be "2.0"`);
+    if (const method = "method" in json.object)
+    {
+        if (method.type != JSONType.string)
+            refuse(`"method" is a string`);
+        message.method = method.str;
+        message.kind = id ? MessageKind.request : MessageKind.notification;
+        if (const params = "params" in json.object)
+        {
+            if (params.type != JSONType.object && params.type != JSONType.array)
+                refuse(`"params" is an object or an array`);
+            message.params = *params;
+        }
+        return message;
+    }
+    if (!id)
+        refuse(`a message has a "method", or an "id" and a "result" or an "error"`);
+    message.kind = MessageKind.response;
+    if (const result = "result" in json.object)
+        message.result = *result;
+    else if (const error = "error" in json.object)
+        message.error = *error;
+    else
+        refuse(`a response has a "result" or an "error"`);
+    return message;
+}
+
+//! @returns the text of a successful response to the request `id`
+string responseText(const JSONValue id, const JSONValue result)
+{
+    JSONValue message = ["jsonrpc": "2.0"];
+    message["id"] = id;
+    message["result"] = result;
+    return message.toString;
+}
+
+//! @returns the text of an error response; `id` null if the request couldn't be read
+string errorText(const JSONValue id, ErrorCode code, const(char)[] message)
+{
+    JSONValue error = ["code": JSONValue(cast(int) code), "message": JSONValue(message.idup)];
+    JSONValue response = ["jsonrpc": "2.0"];
+    response["id"] = id;
+    response["error"] = error;
+    return response.toString;
+}
+
+//! @returns the text of a notification; `params` null for none
+string notificationText(const(char)[] method, const JSONValue params)
+{
+    JSONValue message = ["jsonrpc": "2.0", "method": method.idup];
+    if (!params.isNull)
+        message["params"] = params;
+    return message.toString;
+}
+
+@("parseMessage: a request, a notification, a response")
+unittest
+{
+    auto request = parseMessage(`{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "x"}}`);
+    assert(request.kind == MessageKind.request);
+    assert(request.id.integer == 7 && request.method == "tools/call" && request.params["name"].str == "x");
+
+    auto stringId = parseMessage(`{"jsonrpc": "2.0", "id": "a-1", "method": "ping"}`);
+    assert(stringId.kind == MessageKind.request && stringId.id.str == "a-1");
+    assert(stringId.params.isNull);
+
+    auto notification = parseMessage(`{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
+    assert(notification.kind == MessageKind.notification && notification.method == "notifications/initialized");
+
+    auto response = parseMessage(`{"jsonrpc": "2.0", "id": 3, "result": {}}`);
+    assert(response.kind == MessageKind.response && response.id.integer == 3 && response.error.isNull);
+
+    auto failed = parseMessage(`{"jsonrpc": "2.0", "id": 4, "error": {"code": -1, "message": "no"}}`);
+    assert(failed.kind == MessageKind.response && failed.error["message"].str == "no");
+}
+
+@("parseMessage: not JSON is a parse error, a wrong message an invalid request with its id")
+unittest
+{
+    import std.exception : collectException;
+
+    auto notJson = collectException!MessageException(parseMessage(`{"jsonrpc": `));
+    assert(notJson !is null && notJson.code == ErrorCode.parseError && notJson.id.isNull);
+
+    foreach (text; [`[]`, `[{"jsonrpc": "2.0", "id": 1, "method": "ping"}]`, `"ping"`, `{"id": 1, "method": "ping"}`,
+            `{"jsonrpc": "1.0", "id": 1, "method": "ping"}`, `{"jsonrpc": "2.0", "id": 1, "method": 5}`,
+            `{"jsonrpc": "2.0", "id": 1}`, `{"jsonrpc": "2.0", "id": 1.5, "method": "ping"}`,
+            `{"jsonrpc": "2.0", "id": null, "method": "ping"}`, `{"jsonrpc": "2.0", "id": 1, "method": "x", "params": 3}`])
+    {
+        auto e = collectException!MessageException(parseMessage(text));
+        assert(e !is null && e.code == ErrorCode.invalidRequest, text);
+    }
+    // The id is answered when it was valid
+    auto withId = collectException!MessageException(parseMessage(`{"jsonrpc": "2.0", "id": 9, "method": 5}`));
+    assert(withId.id.integer == 9);
+}
+
+@("responseText, errorText, notificationText: one line of JSON-RPC 2.0")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+
+    auto response = parseJSON(responseText(JSONValue(7), JSONValue(["a": "line\nbreak"])));
+    assert(response["jsonrpc"].str == "2.0" && response["id"].integer == 7 && response["result"]["a"].str == "line\nbreak");
+    assert(!responseText(JSONValue("x"), JSONValue(["a": "line\nbreak"])).canFind('\n'));
+
+    auto error = parseJSON(errorText(JSONValue(null), ErrorCode.parseError, "not JSON"));
+    assert(error["id"].isNull && error["error"]["code"].integer == -32_700 && error["error"]["message"].str == "not JSON");
+
+    auto notification = parseJSON(notificationText("notifications/progress", JSONValue(["progress": 1])));
+    assert(notification["method"].str == "notifications/progress" && notification["params"]["progress"].integer == 1);
+    assert("id" !in notification.object);
+    assert("params" !in parseJSON(notificationText("x", JSONValue(null))).object);
+}

@@ -56,8 +56,25 @@ behaviour: `.ai/knowledge/sciter.md`.
 - Every open document has its own panel, `DocumentPane` (`resources/document-pane.js`): it
   puts the parts together and keeps what both tables share (columns, look, anchors, how each
   follows the other's selection), the bottom panel's pages (Search, Filters, File Info on the
-  left; MCP Server, of the whole application, on the right, empty for now) and the buttons of
+  left; MCP Server, of the whole application, on the right) and the buttons of
   the lost file (Retry reopens the whole document, Close its tab).
+  The MCP Server page has no content of its own: `McpPage` (`mcp-page.js`, what it shows
+  decided by `mcp-page-model.js`) is one for the window, and `script.js` puts its element into
+  the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown
+  and before a panel is destroyed; the selected session stays. `onMcpChanged` (the backend: the
+  server or its sessions changed) makes it ask `backend.mcpState()` again and marks the tab of
+  every panel (`markMcpTab`: the mark while the server runs). The session selected shows its
+  findings and the journal of its calls (`backend.mcpSession`, asked again on a change and
+  when another panel is shown). A finding leads where `ui/finding_jump.findingJump` says
+  (`AppSession.mcpSessionJson`, `goToMcpFinding`): the tab of its file read in its format, else
+  the file opened in that format, else nowhere and why (another format, the file changed or
+  gone: grey, a notice on a click). A jump waits in `script.js` (`pendingJump`) until its
+  record is in the main view (`findingJumpStep` of `mcp-page-model.js`), dropped when another
+  panel is shown; then `DocumentPane.goToMessage` (the keys to the table), a notice if the
+  record is filtered out (the nearest row) or not in the log. Under the summary, while the server runs, the switch that
+  shares the state of the app with the AI clients (`backend.setMcpSharing`, off at each start,
+  never saved; the focus stays on it); the backend asks the script `getSelectedRows(docId)` for
+  the rows selected when an AI client reads the tabs.
   Its parts: the filters, `FilterPanel` (`filter-panel.js`, chips on the Filters page,
   `.filter-page`; the tab's mark: `active` of `DocumentFilters.toJson`, decided by the
   backend with the predicates the view and the rows use),
@@ -250,11 +267,14 @@ behaviour: `.ai/knowledge/sciter.md`.
   symbol, make the file again from the full font with fonttools, listing every code point it has and the new one:
   `pyftsubset DejaVuSansMono.ttf --unicodes=U+0030,U+2298,U+2693 --name-IDs='*' --notdef-outline --drop-tables+=FFTM`.
   Keep U+0030: the table reads the metrics of a font off a run of zeros.
-- Settings: `settings.htm`, `settings-sections.js`, `column-settings.js`; the font size is a `Slider`
+- Settings: `settings.htm`, `settings-sections.js`, `column-settings.js`, `mcp-settings.js` (its
+  MCP section); the font size is a `Slider`
   (`slider.js`, the values in `slider-value.js`, the look `.slider` in `style.css`): a reusable
   slider drawn like a switch, with marks under it; its `RangeSlider` (two knobs) sets the
   levels of a rule (`rule-editor.htm`; the places to levels: `levelRange`, `levelsOfRange` of
   `rule-form.js`)
+- The MCP Server page of the bottom panel: `mcp-page.js` (one for the window, put into the
+  panel shown), `mcp-page-model.js` (what it shows, without Sciter)
 - Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`
   (the indexes from the first message left, `documentInfo.firstRecord`); the row it lands on (the
   nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `nearest`),

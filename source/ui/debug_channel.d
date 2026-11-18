@@ -6,7 +6,7 @@
 //!
 //! Kept apart from the rest of the app: main() starts and stops it, nothing else knows of it.
 //! A request is run on the window's thread through postToWindowThread (sciter/window), between
-//! the events of the loop; the server's thread waits for its result.
+//! the events of the loop; the server's thread waits for its result (utils/posted_work).
 module ui.debug_channel;
 
 import sciter.capi.types : HWINDOW;
@@ -60,7 +60,6 @@ DebugChannel startDebugChannel(HWINDOW hwnd)
 
 version (DebugChannel):
 
-import core.sync.event : Event;
 import core.time : Duration, seconds;
 import sciter.value : SciterValue;
 import sciter.window : evalInWindow, postToWindowThread, sendKeyPress, sendMouseMove;
@@ -206,69 +205,26 @@ private final class Server
         return runWork(() => evaluateScript(hwnd, script));
     }
 
-    // Runs `work` on the window's thread and waits for what it gave
+    // Runs `work` on the window's thread and waits for what it gave. Given up after the
+    // timeout if the window hasn't started it: it must not run later (keys typed into
+    // whatever has the focus then); once started, its end is waited for
     private WindowRun runWork(WindowRun delegate() work)
     {
         import std.conv : to;
+        import utils.posted_work : runPosted;
 
-        auto run = new WindowWork(work);
-        postToWindowThread(_hwnd, &run.run);
-        if (!run.finished.wait(windowTimeout))
+        auto hwnd = _hwnd;
+        WindowRun result;
+        try
         {
-            // given up: the work must not run later (keys typed into whatever has the focus
-            // then); if it has just started, its end is waited for
-            if (run.abandon())
+            if (!runPosted((void delegate() nothrow task) => postToWindowThread(hwnd, task),
+                    { result = work(); }, windowTimeout))
                 return WindowRun("the window didn't run the request in "
                     ~ windowTimeout.total!"seconds".to!string ~ " s");
-            run.finished.wait();
         }
-        return run.result;
-    }
-}
-
-// Work run on the window's thread, what it gave read on the server's. On the heap: the server
-// may give up waiting before it runs, and then it doesn't run.
-private final class WindowWork
-{
-    private WindowRun delegate() _work;
-    private shared int _state; // waiting, running or abandoned (`State`)
-    Event finished;
-
-    private enum State : int
-    {
-        waiting,
-        running,
-        abandoned,
-    }
-
-    /// On the server's thread, when it gives up waiting: true if the work won't run, false if
-    /// it has started already
-    bool abandon()
-    {
-        import core.atomic : cas;
-
-        return cas(&_state, int(State.waiting), int(State.abandoned));
-    }
-    WindowRun result; /// set on the window's thread before `finished`
-
-    this(WindowRun delegate() work)
-    {
-        _work = work;
-        finished.initialize(true, false);
-    }
-
-    // On the window's thread
-    void run() nothrow
-    {
-        import core.atomic : cas;
-
-        if (!cas(&_state, int(State.waiting), int(State.running)))
-            return; // abandoned: nobody waits for it
-        try
-            result = _work();
         catch (Exception e)
             result.error = e.msg;
-        finished.setIfInitialized();
+        return result;
     }
 }
 

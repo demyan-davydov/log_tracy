@@ -22,13 +22,15 @@ import log_core.stream_address : isStreamAddress, sourceDisplayName;
 import formats.registry : formatInfo;
 import ui.detected_formats : DetectedFormats;
 import log_core.log_format : ColumnInfo, FormatChange, FormatChoice, formatChangeOf, FormatException, LogFormat;
-import log_core.rule_filter : RuleId;
+import log_core.rule_filter : FilterSet, RuleId;
 import log_core.search_filter : MatchBuffer, MatchRange, SearchFilter;
 import ui.app_menu : hostMenuPlatform, MenuItem, MenuPlatform, MenuState, WindowMenu, windowMenu;
 import ui.app_settings;
 import ui.document_tabs : DocumentTabs;
 import ui.document_ui : DocumentUi;
 import ui.filter_commands : DocumentFilters;
+import ui.mcp_control : McpControl, McpFinding, McpTab, McpTabs;
+import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
 import ui.view_listeners : versionOf, ViewListener, ViewListeners, ViewVersion;
 import ui.translations : Catalog, CatalogFile, parseCatalog, Translation, findTranslations,
@@ -44,6 +46,7 @@ import ui.attachment_text_reads : AttachmentTextReads;
 import ui.dom_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
+import utils.interval_set : Interval;
 static import utils.file_manager;
 
 
@@ -85,16 +88,30 @@ private string failureKindOf(const Throwable e)
     return "system";
 }
 
-/// What an open asks of the format of the file: the one it had last time, detected again, or the one
-/// the user picked
+/// What an open asks of the format of the file: the one it had last time, detected again, the one
+/// the user picked, or an exact choice (a finding's: the format with its variant and descriptions)
 private struct FormatRequest
 {
-    enum Kind : ubyte { remembered, detect, picked }
+    enum Kind : ubyte { remembered, detect, picked, exact }
 
     Kind kind;
     string id; /// of the format picked
+    FormatChoice choice; /// the exact one
 
     static FormatRequest remembered() { return FormatRequest(Kind.remembered); }
+    static FormatRequest exact(FormatChoice choice) { return FormatRequest(Kind.exact, "", choice); }
+
+    /// The choice to open with: `saved` for the remembered kind
+    FormatChoice chosen(FormatChoice saved) const
+    {
+        final switch (kind)
+        {
+            case Kind.remembered: return saved;
+            case Kind.exact: return choice;
+            case Kind.detect: return FormatChoice.init;
+            case Kind.picked: return FormatChoice(id);
+        }
+    }
     /// The user picked `id`; an empty one asks to detect the format again
     static FormatRequest pick(string id) { return id.length ? FormatRequest(Kind.picked, id) : FormatRequest(Kind.detect); }
 }
@@ -109,6 +126,68 @@ alias SettingsWriter = void delegate(in AppSettings settings);
 
 /// Shows a file in the file manager of the system. Throws if it can't.
 alias FileShower = void delegate(string path);
+
+/// The records of the rows selected in the tables of a tab: their numbers, as intervals, and
+/// how many rows are selected
+struct SelectedRecords
+{
+    const(Interval)[] records; /// ascending, of the first `max` rows
+    size_t count; /// of the rows selected: more than `records` has if cut
+}
+
+/// The records of the rows `main` and `search` (of the main and the search view) selected:
+/// `recordOf` finds the record of a row (false: no such row now); the first `max` rows only
+SelectedRecords selectedRecords(const(Interval)[] main, const(Interval)[] search,
+    scope bool delegate(bool search, size_t row, out size_t record) recordOf, size_t max)
+{
+    import utils.interval_set : IntervalSet;
+
+    IntervalSet records;
+    size_t count, read;
+    foreach (i, rows; [main, search])
+        foreach (interval; rows)
+        {
+            count += interval.length;
+            for (size_t row = interval.first; read < max && row <= interval.last; ++row, ++read)
+            {
+                size_t record;
+                if (recordOf(i == 1, row, record))
+                    records.add(record);
+            }
+        }
+    return SelectedRecords(cast(const(Interval)[]) records.intervals.dup, count);
+}
+
+// A copy of `sets` that shares nothing that changes
+private FilterSet[] copyOf(const(FilterSet)[] sets)
+{
+    import log_core.rule_filter : FilterRule;
+
+    FilterSet[] copies;
+    foreach (ref set; sets)
+    {
+        FilterRule[] rules;
+        foreach (ref r; set.rules)
+            rules ~= FilterRule(r.name, r.kind, r.enabled, r.color, r.conditions.dup, r.id);
+        copies ~= FilterSet(set.name, set.source, set.enabled, rules);
+    }
+    return copies;
+}
+
+// [[first, last], ...] of the script, as intervals; wrong items are left out
+private const(Interval)[] intervalsOf(const JSONValue json)
+{
+    import std.json : JSONType;
+
+    Interval[] all;
+    if (json.type != JSONType.array)
+        return all;
+    foreach (ref item; json.array)
+        if (item.type == JSONType.array && item.array.length == 2 && item[0].type == JSONType.integer
+                && item[1].type == JSONType.integer && item[0].integer >= 0 && item[1].integer >= item[0].integer)
+            all ~= Interval(cast(size_t) item[0].integer, cast(size_t) item[1].integer);
+    return all;
+}
 
 final class AppSession
 {
@@ -137,12 +216,17 @@ final class AppSession
     private MonoTime[DocumentId] _loadStarted;
     private bool _settingsChanged; // since they were last written
     private bool _closing; // the window closes: no more calls of the script
+    private void delegate() _beforeExit; // setBeforeExit
+    private bool _exiting; // runBeforeExit ran
     private WindowMenu _menu = windowMenu(hostMenuPlatform(), ""); // the menu of the window
     private MenuState _menuState; // what of the window the labels of the menu follow
     private Translation[] _translations; // of the interface, by locale
     private Catalog _catalog; // of the language of the interface: the texts of the session
     private bool _offerPseudo; // the pseudo locale among the languages (PSEUDO_LOCALE=1)
     private string[] _startFiles; // to open once the window is up (OPEN_AT_START)
+    private McpControl _mcp; // the MCP server of the window; null: none (tests)
+    private bool _mcpDebugBuild; // of the default of McpEnabled.byBuild
+    private string delegate(int docId) _rowsSelected; // of the tables of a tab, by the script; null: none
 
     /// @param documents - where the documents of the tabs are kept
     /// @param open - opens a document (a LogDocument in the app)
@@ -263,6 +347,8 @@ final class AppSession
                 _scriptCalls ~= ScriptCall("onStreamStatusChanged", idOf(docId), ui.streamMark.toJson().toString());
             }
         }
+        if (_mcp !is null && _mcp.takeChanged())
+            _scriptCalls ~= ScriptCall("onMcpChanged", 0);
         auto calls = _scriptCalls;
         _scriptCalls = null;
         return calls;
@@ -325,6 +411,24 @@ final class AppSession
         _settingsChanged = true;
     }
 
+    /// Sets what runs before the application closes its documents, whichever way it exits
+    /// (the end of the event loop, terminate): main() stops there what works over the
+    /// documents of the window apart from it (the MCP server)
+    void setBeforeExit(void delegate() hook)
+    {
+        _beforeExit = hook;
+    }
+
+    /// Runs what setBeforeExit set, once: terminate() calls it, main() after the event loop
+    void runBeforeExit()
+    {
+        if (_exiting)
+            return;
+        _exiting = true;
+        if (_beforeExit !is null)
+            _beforeExit();
+    }
+
     /// The application terminates (macOS: Quit, the Dock, logging out), the event
     /// loop won't return: writes the settings with `appStateJson` unless the
     /// window already did (then the script isn't asked for it), and closes every
@@ -333,6 +437,7 @@ final class AppSession
     {
         if (!_closing)
             saveOnClose(appStateJson);
+        runBeforeExit(); // the event loop won't return to main() to run it
         finish();
         _documents.closeAll();
     }
@@ -419,11 +524,11 @@ final class AppSession
         return open(path, FormatRequest.pick(formatId));
     }
 
-    /// Opens `path` in a new tab, or shows its tab if it is open already, in the format it had last
-    /// time, else detected
-    OpenResult openFile(string path)
+    /// Opens `path` in a new tab, or shows its tab if it is open already
+    /// Params: choice = the format to read it in; unset: as it was opened last time, else detected
+    OpenResult openFile(string path, FormatChoice choice = FormatChoice.init)
     {
-        return open(path, FormatRequest.remembered);
+        return open(path, choice.isSet ? FormatRequest.exact(choice) : FormatRequest.remembered);
     }
 
     private OpenResult open(string path, FormatRequest request)
@@ -441,14 +546,13 @@ final class AppSession
             _archives.start(path);
             return OpenResult(DocumentId.init, null, true, path);
         }
-        const existing = _documents.findBySourcePath(path);
+        // A document another holder (an AI session) opened has no tab: the file is opened
+        // again, a document of its own. Giving that one a tab needs its view machines started
+        // from the state of the document, not from a load (docs/backlog.md, "Вкладка для
+        // документа другого держателя")
+        const existing = _documents.findBySourcePath(path, (DocumentId id) => _tabs.has(id));
         if (existing.isValid)
         {
-            // Only the window opens files yet. A document another holder (an AI session)
-            // opened has no tab; giving it one needs its view machines started from the
-            // state of the document, not from a load: decided with the holders of branch mcp
-            // (docs/backlog.md, "Вкладка для документа другого держателя")
-            assert(_tabs.has(existing), "a document open without a tab");
             _tabs.activate(existing);
             rememberRecentFile(RecentFile(path, rememberedChoice(_documents.doc(existing)), nowMs()));
             _scriptCalls ~= ScriptCall("onDocumentOpened", idOf(existing));
@@ -460,8 +564,7 @@ final class AppSession
             // Opened the way it was last time: the format may have been chosen by hand
             const openStart = MonoTime.currTime;
             const byHand = request.kind == FormatRequest.Kind.picked;
-            auto document = _open(path, request.kind == FormatRequest.Kind.remembered
-                ? savedFormat(_settings.recentFiles, path) : FormatChoice(request.id), byHand);
+            auto document = _open(path, request.chosen(savedFormat(_settings.recentFiles, path)), byHand);
             const hold = _documents.add(document, path); // held by its tab
             const docId = hold.docId;
             _loadStarted[docId] = openStart; // the load goes on (BuildOffsetIndex)
@@ -1363,6 +1466,265 @@ final class AppSession
         import ui.app_menu : appMenu;
 
         return appMenu(platform, &_catalog.translate, _menuState);
+    }
+
+    // ── The MCP server ───────────────────────────────────────────────────────
+
+    /// The MCP server of the window, run as the settings say (the MCP section of Settings)
+    /// @param debugBuild - the server is on in a debug build unless the settings say
+    void setMcpControl(McpControl mcp, bool debugBuild)
+    {
+        _mcp = mcp;
+        _mcpDebugBuild = debugBuild;
+        if (mcp !is null)
+            mcp.shareFrom(new SharedTabs(this));
+    }
+
+    /// Where the rows selected in the tables of a tab come from: the script, asked as the AI
+    /// clients read the tabs shared. It gives {"main": [[first, last]], "search": [...]}, rows
+    /// of the views (their positions), inclusive
+    void setRowsSelected(string delegate(int docId) rowsSelected)
+    {
+        _rowsSelected = rowsSelected;
+    }
+
+    /// The user shares the state of the app with the AI clients while `on` (the switch of the
+    /// MCP Server page): off at the start, never saved
+    void setMcpSharing(bool on)
+    {
+        if (_mcp !is null)
+            _mcp.share(on);
+    }
+
+    /// The most rows selected in the tables of a tab told the AI clients as records: each one
+    /// is a record read (a row of a view is found by its record)
+    enum size_t maxSharedRows = 1000;
+
+    /// The tabs as the user shares them with the AI clients: in their order, their filters,
+    /// search and, with `selection`, the records selected (the script asked for each tab)
+    McpTab[] sharedTabs(bool selection)
+    {
+        import log_core.search_filter : SearchFilter;
+        import std.json : JSONException, JSONType, parseJSON;
+        import utils.interval_set : Interval;
+
+        McpTab[] all;
+        foreach (docId; _tabs.ids)
+        {
+            auto doc = _documents.doc(docId);
+            auto tab = McpTab(cast(uint) docId.toInt, sourcePathOf(docId), docId == _tabs.active);
+            if (auto ui = _documentUis.get(docId, null))
+                tab.filters = copyOf(ui.filters.sets); // read on another thread: the rules change here
+            if (auto search = cast(const(SearchFilter)) doc.searchFilter)
+                tab.search = search.chips;
+            all ~= tab;
+            if (!selection)
+                continue;
+            const(Interval)[][2] rows;
+            if (_rowsSelected !is null)
+            {
+                try
+                {
+                    const json = parseJSON(_rowsSelected(idOf(docId)));
+                    foreach (i, name; ["main", "search"])
+                        if (json.type == JSONType.object && name in json.object)
+                            rows[i] = intervalsOf(json[name]);
+                }
+                catch (JSONException) // nothing selected said
+                {
+                }
+            }
+            const selected = selectedRecords(rows[0], rows[1], (bool search, size_t row, out size_t record) {
+                import domain.document_item : DocumentItem;
+
+                DocumentItem item;
+                if (!(search ? doc.searchView : doc.mainView).fetchItem(row, item))
+                    return false;
+                record = item.realIndex;
+                return true;
+            }, maxSharedRows);
+            all[$ - 1].selected = selected.records;
+            all[$ - 1].selectedCount = selected.count;
+        }
+        return all;
+    }
+
+    // The tabs of the session as McpTabs
+    private static final class SharedTabs : McpTabs
+    {
+        private AppSession _session;
+
+        this(AppSession session)
+        {
+            _session = session;
+        }
+
+        McpTab[] tabs(bool selection)
+        {
+            return _session.sharedTabs(selection);
+        }
+    }
+
+    /// The MCP section of the Settings dialog: the settings as in their file, "enabled" as it
+    /// is in effect, "state" of the server (McpControl.stateJson) and "cores" of the processor
+    /// (the choice of threads goes up to them)
+    string mcpSettingsJson()
+    {
+        import std.json : parseJSON;
+        import std.parallelism : totalCPUs;
+
+        auto j = mcpToJson(_settings.mcp);
+        j.object["enabled"] = JSONValue(mcpEnabled(_settings.mcp, _mcpDebugBuild));
+        j.object["cores"] = JSONValue(totalCPUs);
+        j.object["state"] = _mcp !is null ? parseJSON(_mcp.stateJson((const UiText t) => _catalog.translate(t)))
+            : JSONValue(["running": false]);
+        return j.toString;
+    }
+
+    /// The MCP page: {"state" (McpControl.stateJson), "sessions" (McpControl.sessionsJson),
+    /// "settings" (as mcpSettingsJson, without the token: its summary)}
+    string mcpStateJson()
+    {
+        import std.json : parseJSON;
+
+        auto settings = parseJSON(mcpSettingsJson());
+        settings.object.remove("token");
+        JSONValue j = ["state": settings["state"], "sessions": parseJSON(_mcp !is null ? _mcp.sessionsJson() : "[]")];
+        settings.object.remove("state");
+        j.object["settings"] = settings;
+        return j.toString;
+    }
+
+    /// The findings and the journal of the MCP session `number`, for its page: {"findings":
+    /// [{"id", "path", "records": [[first, last]], "count", "comment", "jump" (where it leads:
+    /// FindingJump)}], "journal" (McpControl.journalJson)}
+    string mcpSessionJson(int number)
+    {
+        import std.conv : to;
+        import std.json : parseJSON;
+        import utils.file_stamp : FileStamp, fileStamp;
+
+        if (_mcp is null || number <= 0)
+            return `{"findings": [], "journal": []}`;
+        JSONValue[] findings;
+        FileStamp[string] stamps; // each file looked at once
+        foreach (f; _mcp.findings(number))
+        {
+            auto now = f.path in stamps;
+            if (now is null)
+            {
+                stamps[f.path] = fileStamp(f.path);
+                now = f.path in stamps;
+            }
+            JSONValue[] records;
+            foreach (r; f.records)
+                records ~= JSONValue([JSONValue(r.first), JSONValue(r.last)]);
+            JSONValue j = ["id": JSONValue(f.id), "path": JSONValue(f.path), "comment": JSONValue(f.comment),
+                "jump": JSONValue(findingJumpOf(f, *now).to!string)];
+            j.object["records"] = JSONValue(records);
+            j.object["count"] = JSONValue(f.count);
+            findings ~= j;
+        }
+        JSONValue j = ["findings": JSONValue(findings), "journal": parseJSON(_mcp.journalJson(number))];
+        return j.toString;
+    }
+
+    /// Goes to the finding `id` of the MCP session `number`: shows the tab of its log, or opens
+    /// its file in the finding's format. Returns: {"docId"} of the document that has it,
+    /// {"refused": FindingJump, or "gone": no such finding} if it leads nowhere, {"failure":
+    /// {"path", "error"}} if its file can't be opened
+    string goToMcpFinding(int number, int id)
+    {
+        import std.conv : to;
+        import std.json : parseJSON;
+        import ui.finding_jump : FindingJump;
+        import utils.file_stamp : fileStamp;
+
+        if (_mcp is null || number <= 0)
+            return `{"refused": "gone"}`;
+        foreach (f; _mcp.findings(number))
+        {
+            if (f.id != id)
+                continue;
+            const jump = findingJumpOf(f, fileStamp(f.path));
+            if (jump != FindingJump.tab && jump != FindingJump.open)
+                return JSONValue(["refused": jump.to!string]).toString;
+            const opened = openFile(f.path, f.choice); // the tab of the same reading, if there is one
+            if (!opened.docId.isValid)
+                return JSONValue(["failure": parseJSON(opened.failureJson)]).toString;
+            return JSONValue(["docId": idOf(opened.docId)]).toString;
+        }
+        return `{"refused": "gone"}`;
+    }
+
+    // Where the finding `f` leads, its file being `now`
+    private auto findingJumpOf(in McpFinding f, in FileStamp now)
+    {
+        import ui.finding_jump : findingJump;
+
+        const tab = _documents.findBySourcePath(f.path, (DocumentId id) => _tabs.has(id));
+        const choice = tab.isValid ? _documents.doc(tab).formatChoice : FormatChoice.init;
+        return findingJump(f.stamp, now, f.choice, tab.isValid ? &choice : null);
+    }
+
+    /// Ends the MCP session `number`, as the user asks; false if none such goes on
+    bool endMcpSession(int number)
+    {
+        return _mcp !is null && number > 0 && _mcp.endSession(number);
+    }
+
+    /// Forgets the MCP session `number` that ended (its × on the page)
+    bool forgetMcpSession(int number)
+    {
+        return _mcp !is null && number > 0 && _mcp.forgetSession(number);
+    }
+
+    /// The commands that connect a client to the server on `port` with `token`, saved or not
+    string mcpConnectJson(int port, string token)
+    {
+        return _mcp !is null && port >= 1 && port <= ushort.max ? _mcp.connectJson(cast(ushort) port, token) : "{}";
+    }
+
+    /// Why the server can't listen on `port`: translated, "" if it can
+    string checkMcpPort(int port)
+    {
+        if (port < 1 || port > ushort.max)
+            return _catalog.translate(uiText("Use a port from 1024 to 65535"));
+        const why = _mcp !is null ? _mcp.checkPort(cast(ushort) port) : UiText.init;
+        return why.text.length ? _catalog.translate(why) : "";
+    }
+
+    /// A new token of the server, for the Settings dialog: kept only once saved. Unused for
+    /// now: Settings shows no token (HTTP clients aren't offered)
+    string newMcpToken()
+    {
+        import utils.secure_random : secureRandomId;
+
+        return secureRandomId();
+    }
+
+    /// Saved by the Settings dialog: the MCP section (as mcpSettingsJson gives it, "enabled" a
+    /// bool). Applied to the server (restarted only if needed) and written; whether it is on
+    /// stays "as the build says" while that is what was chosen. Turned on without a token, it
+    /// gets one
+    void setMcpSettings(string json)
+    {
+        import std.json : JSONException, parseJSON;
+
+        McpSettings chosen;
+        try
+            chosen = mcpFromJson(parseJSON(json));
+        catch (JSONException)
+            return;
+        auto byBuild = chosen;
+        byBuild.enabled = McpEnabled.byBuild;
+        if (_settings.mcp.enabled == McpEnabled.byBuild && mcpEnabled(byBuild, _mcpDebugBuild) == mcpEnabled(chosen, _mcpDebugBuild))
+            chosen.enabled = McpEnabled.byBuild;
+        _settings.mcp = chosen;
+        ensureMcpToken(_settings, _mcpDebugBuild);
+        settingsChanged();
+        if (_mcp !is null)
+            _mcp.apply(_settings.mcp);
     }
 
     // ── Columns ──────────────────────────────────────────────────────────────
@@ -2558,6 +2920,28 @@ unittest
     assert(!f.session.findDocument(cast(int) id.toInt()).isValid);
     assert(pathsOf(f.session.settings.recentFiles) == [testPath("/logs/a.log"), testPath("/logs/b.log")], "used now: on top");
     assert(f.session.takeScriptCalls().length, "the views of b are still told");
+}
+
+@("AppSession: a file another holder has open without a tab opens again, a document of its own")
+unittest
+{
+    auto f = Fixture.make();
+    auto agentsOwn = new FakeDocument; // opened by an AI session: no tab
+    const agent = f.store.add(agentsOwn, "/logs/a.log");
+
+    const opened = f.session.openFile("/logs/a.log").docId;
+    assert(opened.isValid && opened != agent.docId, "a document of its own");
+    assert(f.session.findDocument(cast(int) opened.toInt()).isValid, "with a tab");
+    assert(f.store.doc(agent.docId) is agentsOwn, "the agent's stays as it is");
+    assert(f.session.openFile("/logs/a.log").docId == opened, "then its tab is shown");
+
+    // The tab closed while the agent still holds the document: opened anew too
+    const shared_ = f.session.openFile("/logs/b.log").docId;
+    const holds = f.store.hold(shared_);
+    f.session.closeTab(cast(int) shared_.toInt());
+    const reopened = f.session.openFile("/logs/b.log").docId;
+    assert(reopened.isValid && reopened != shared_ && f.session.findDocument(cast(int) reopened.toInt()).isValid);
+    f.store.release(holds);
 }
 
 @("AppSession: a tab closed keeps its document open while another holder holds it")
@@ -3803,6 +4187,310 @@ unittest
     // the chip doesn't change whether a pattern is valid, so it can't be told apart here
     assert(f.session.checkRegex(`time(out|d)\s+\d`, false) == "");
     assert(f.session.checkRegex("(unclosed", true).length > 0);
+}
+
+@("AppSession: the application terminates: what runs before the exit runs once, before the documents close")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile("/logs/a.log").docId;
+    const agent = f.store.hold(id); // an AI session, say
+    int ran;
+    bool openThen;
+    f.session.setBeforeExit({ ++ran; openThen = f.store.isOpen(id) && f.session.findDocument(cast(int) id.toInt()).isValid; });
+    f.session.terminate(`{}`);
+    assert(ran == 1, "ran");
+    assert(openThen, "before the tabs and the store closed");
+    assert(!f.store.isOpen(id));
+    f.session.runBeforeExit(); // main() after the loop, had it got there
+    assert(ran == 1, "once");
+}
+
+version (unittest)
+{
+    // The MCP server of the window as the session sees it: what it was given, a state of its own
+    private final class FakeMcp : McpControl
+    {
+        McpSettings[] applied;
+        string error; // why it doesn't serve, "" if it does
+        ushort busy; // the port checkPort says another program has
+
+        void apply(in McpSettings settings)
+        {
+            applied ~= McpSettings(settings.enabled, settings.port, settings.token, settings.agents);
+        }
+
+        string stateJson(scope string delegate(const UiText) translate)
+        {
+            const why = error.length ? translate(uiText(error)) : "";
+            return JSONValue(["running": JSONValue(why == ""), "error": JSONValue(why), "sessions": JSONValue(2)]).toString;
+        }
+
+        UiText checkPort(ushort port)
+        {
+            return port == busy ? uiText("Port {port} is busy: another program listens on it", "port", port) : UiText.init;
+        }
+
+        string connectJson(ushort port, string token)
+        {
+            import std.conv : text;
+
+            return JSONValue(["stdio": "relay", "http": text(port, " ", token)]).toString;
+        }
+
+        bool changed; // marked as the server marks it
+        uint[] ended, forgotten;
+
+        string sessionsJson()
+        {
+            return `[{"number": 1, "client": "claude-code", "end": "none"}]`;
+        }
+
+        McpFinding[] findingsOf; // of session 1
+
+        McpFinding[] findings(uint number)
+        {
+            return number == 1 ? findingsOf : null;
+        }
+
+        string journalJson(uint number)
+        {
+            return number == 1 ? `[{"id": 1, "tool": "search", "state": "done"}]` : "[]";
+        }
+
+        bool endSession(uint number)
+        {
+            ended ~= number;
+            return true;
+        }
+
+        bool forgetSession(uint number)
+        {
+            forgotten ~= number;
+            return true;
+        }
+
+        bool takeChanged()
+        {
+            const was = changed;
+            changed = false;
+            return was;
+        }
+
+        bool sharing;
+        McpTabs tabsShared;
+
+        void share(bool on)
+        {
+            sharing = on;
+        }
+
+        void shareFrom(McpTabs tabs)
+        {
+            tabsShared = tabs;
+        }
+    }
+}
+
+@("AppSession: the MCP section of Settings gets the settings of the server, whether it is on as the build says, and its state")
+unittest
+{
+    auto settings = AppSettings.init;
+    settings.mcp.port = 50_000;
+    settings.mcp.token = "secret";
+    auto f = Fixture.make(settings);
+    auto mcp = new FakeMcp;
+    mcp.error = "no luck";
+    f.session.setMcpControl(mcp, true);
+    const j = parseJSON(f.session.mcpSettingsJson());
+    assert(j["enabled"].boolean, "a debug build: on unless the settings say");
+    assert(j["port"].integer == 50_000 && j["token"].str == "secret" && j["agentThreads"].str == "half", j.toString);
+    assert(j["state"]["error"].str == "no luck" && j["state"]["sessions"].integer == 2, "the state of the server");
+    import std.parallelism : totalCPUs;
+
+    assert(j["cores"].integer == totalCPUs, "the cores, for the choice of threads");
+    assert(parseJSON(f.session.mcpConnectJson(47_231, "draft"))["http"].str == "47231 draft", "the commands of the draft");
+}
+
+@("AppSession: MCP settings saved go to the server and are written; the token is kept, made if turned on without one")
+unittest
+{
+    import ui.app_settings : McpAgentThreads;
+
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    f.session.setMcpControl(mcp, false); // a release build: off unless the settings say
+    f.session.setMcpSettings(`{"enabled": false, "port": 47231, "token": "", "agentThreads": "max",`
+        ~ ` "agentPriority": "normal", "agentFullSpeed": false}`);
+    assert(mcp.applied.length == 1 && mcp.applied[0].enabled == McpEnabled.byBuild, "off as the build says: kept so");
+    assert(mcp.applied[0].agents.threads == McpAgentThreads.max && !mcp.applied[0].agents.lowPriority
+        && !mcp.applied[0].agents.fullSpeed, "the agent pool");
+    assert(f.session.settingsDue(), "written in the next idle round");
+
+    f.session.setMcpSettings(`{"enabled": true, "port": 48000, "token": ""}`);
+    const on = mcp.applied[$ - 1];
+    assert(on.enabled == McpEnabled.yes && on.port == 48_000 && on.token.length == 32, "turned on: a token made");
+    assert(f.session.settings.mcp == on, "kept in the settings");
+
+    f.session.setMcpSettings(`{"enabled": true, "port": 48000, "token": "changed"}`);
+    assert(mcp.applied[$ - 1].token == "changed", "a token changed in the dialog");
+}
+
+@("AppSession: a port of MCP is checked before the settings are saved: in the range, not another program's")
+unittest
+{
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    mcp.busy = 48_000;
+    f.session.setMcpControl(mcp, true);
+    assert(f.session.checkMcpPort(47_231) == "");
+    assert(f.session.checkMcpPort(48_000) == "Port 48000 is busy: another program listens on it");
+    assert(f.session.checkMcpPort(70_000).length && f.session.checkMcpPort(0).length, "not a port");
+    assert(f.session.newMcpToken().length == 32 && f.session.newMcpToken() != f.session.newMcpToken());
+}
+
+@("AppSession: the MCP page gets the state and the sessions; a change of the server is told the script once, from the idle loop")
+unittest
+{
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    f.session.setMcpControl(mcp, true);
+    const j = parseJSON(f.session.mcpStateJson());
+    assert(j["state"]["sessions"].integer == 2 && j["sessions"].array[0]["client"].str == "claude-code", j.toString);
+    assert(j["settings"]["port"].integer == 47_231, "the summary of the settings too");
+
+    f.session.takeScriptCalls();
+    mcp.changed = true;
+    assert(namesOf(f.session.takeScriptCalls()) == ["onMcpChanged"]);
+    assert(f.session.takeScriptCalls().length == 0, "once");
+
+    assert(f.session.endMcpSession(3) && f.session.forgetMcpSession(4));
+    assert(mcp.ended == [3] && mcp.forgotten == [4]);
+}
+
+@("AppSession: the findings of an MCP session say where each leads; a jump opens the file in the finding's format or shows its tab, else says why not")
+unittest
+{
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import utils.file_stamp : fileStamp;
+    import utils.interval_set : Interval;
+
+    const folder = buildPath(tempDir, "app_session_findings_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const a = buildPath(folder, "a.log"), b = buildPath(folder, "b.dlt");
+    write(a, "one\ntwo\n");
+    write(b, "bytes");
+    auto changed = fileStamp(a);
+    changed.size += 1;
+
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    f.session.setMcpControl(mcp, true);
+    const text = FormatChoice("plain-text", 0), dlt = FormatChoice("dlt", 0); // the fake documents read plain text
+    mcp.findingsOf = [McpFinding(1, a, text, fileStamp(a), [Interval(1, 1)], 1, "here"),
+        McpFinding(2, b, dlt, fileStamp(b), [Interval(0, 3), Interval(7, 7)], 5, "there"),
+        McpFinding(3, buildPath(folder, "gone.log"), text, fileStamp(a), [Interval(0, 0)], 1, "gone"),
+        McpFinding(4, a, text, changed, [Interval(0, 0)], 1, "older")];
+
+    string[] jumps()
+    {
+        string[] all;
+        foreach (j; parseJSON(f.session.mcpSessionJson(1))["findings"].array)
+            all ~= j["jump"].str;
+        return all;
+    }
+
+    const j = parseJSON(f.session.mcpSessionJson(1));
+    assert(j["journal"].array[0]["tool"].str == "search", "the journal of the session");
+    const second = j["findings"].array[1];
+    assert(second["id"].integer == 2 && second["path"].str == b && second["comment"].str == "there"
+        && second["count"].integer == 5 && second["records"].array[1].array[0].integer == 7, second.toString);
+    assert(jumps() == ["open", "open", "fileMissing", "fileChanged"], jumps().to!string);
+    assert(parseJSON(f.session.mcpSessionJson(2))["findings"].array.length == 0, "no such session");
+
+    f.session.takeScriptCalls();
+    const opened = parseJSON(f.session.goToMcpFinding(1, 2));
+    assert(f.lastChoice == dlt, "opened in the finding's format, not detected nor the recent one");
+    assert(opened["docId"].integer == f.session.findDocument(cast(int) opened["docId"].integer).toInt);
+    assert(namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"), "the script shows it");
+    assert(jumps()[1] == "formatDiffers", "its tab reads another format now: " ~ jumps().to!string);
+    assert(parseJSON(f.session.goToMcpFinding(1, 2))["refused"].str == "formatDiffers");
+
+    const first = parseJSON(f.session.goToMcpFinding(1, 1))["docId"].integer;
+    assert(jumps()[0] == "tab");
+    f.session.switchTab(cast(int) opened["docId"].integer);
+    assert(parseJSON(f.session.goToMcpFinding(1, 1))["docId"].integer == first, "its tab shown again");
+    assert(parseJSON(f.session.workspaceInfoJson()).array.length == 2, "no tab more");
+
+    assert(parseJSON(f.session.goToMcpFinding(1, 3))["refused"].str == "fileMissing");
+    assert(parseJSON(f.session.goToMcpFinding(1, 4))["refused"].str == "fileChanged");
+    assert(parseJSON(f.session.goToMcpFinding(1, 9))["refused"].str == "gone");
+}
+
+@("selectedRecords: the rows of both tables as records, in order, joined; the first rows only past the most")
+unittest
+{
+    import std.conv : to;
+
+    // The main view shows every record but 3; the search view the records 10, 20, 30
+    bool recordOf(bool search, size_t row, out size_t record)
+    {
+        if (search)
+        {
+            if (row > 2)
+                return false;
+            record = (row + 1) * 10;
+            return true;
+        }
+        record = row >= 3 ? row + 1 : row;
+        return true;
+    }
+
+    const both = selectedRecords([Interval(1, 4)], [Interval(0, 0), Interval(2, 5)], &recordOf, 100);
+    assert(both.records == [Interval(1, 2), Interval(4, 5), Interval(10, 10), Interval(30, 30)], both.records.to!string);
+    assert(both.count == 9, "the rows selected, those gone too");
+    const cut = selectedRecords([Interval(0, 9)], null, &recordOf, 4);
+    assert(cut.records == [Interval(0, 2), Interval(4, 4)] && cut.count == 10, cut.to!string);
+    assert(selectedRecords(null, null, &recordOf, 10) == SelectedRecords.init);
+}
+
+@("AppSession: the tabs shared with the AI clients: their order, the one shown, filters, search, the records selected")
+unittest
+{
+    import log_core.search_filter : SearchChip;
+
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    f.session.setMcpControl(mcp, true);
+    const a = f.session.openFile("/logs/a.log").docId;
+    const b = f.session.openFile("/logs/b.log").docId;
+    assert(f.session.startChipSearch(b, `[{"text": "err", "isRegex": false, "matchCase": false}]`) == "");
+    int[] asked;
+    f.session.setRowsSelected((int docId) {
+        asked ~= docId;
+        return docId == cast(int) b.toInt ? `{"main": [[2, 3]], "search": []}` : `{}`;
+    });
+    f.session.setMcpSharing(true);
+    assert(mcp.sharing);
+
+    const listed = mcp.tabsShared.tabs(false);
+    assert(asked.length == 0 && listed.length == 2 && listed[1].path == "/logs/b.log" && listed[1].active,
+        "without the records selected: the script isn't asked");
+    assert(listed[1].search == [SearchChip("err", false, true)] && listed[1].selectedCount == 0);
+
+    const tabs = mcp.tabsShared.tabs(true);
+    assert(tabs.length == 2 && tabs[0].id == a.toInt && tabs[0].path == "/logs/a.log" && !tabs[0].active);
+    assert(tabs[1].active && tabs[1].search == [SearchChip("err", false, true)], "the search of the tab");
+    assert(tabs[0].search.length == 0 && tabs[0].selected.length == 0 && tabs[0].selectedCount == 0);
+    assert(tabs[1].selectedCount == 2, "the rows selected of its main table");
+    assert(asked == [cast(int) a.toInt, cast(int) b.toInt], "the script asked for each tab");
+    f.session.setMcpSharing(false);
+    assert(!mcp.sharing);
 }
 
 @("AppSession: the anchors of a file are kept in its settings, and it gets them when opened again")

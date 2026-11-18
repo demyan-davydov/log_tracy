@@ -97,6 +97,7 @@ class MainWindow : SciterWindow
         _tables = new LogTables;
         _session.subscribeDocumentClosed((DocumentId docId) { _tables.documentClosed(cast(int) docId.toInt()); });
         _session.useTranslations(builtInCatalogs());
+        _session.setRowsSelected(&rowsSelectedOfScript);
 
         import sciter.capi.def;
 
@@ -213,6 +214,43 @@ class MainWindow : SciterWindow
             return true;
         case "setColumnLayouts":
             _session.setColumnLayouts(param!string(0));
+            return true;
+
+        // ── The MCP server (the MCP section of Settings) ─────────────────────
+        case "getMcpSettings":
+            answer(_session.mcpSettingsJson());
+            return true;
+        case "getMcpConnect":
+            // getMcpConnect(port, token) -> {stdio, http}
+            answer(_session.mcpConnectJson(param!int(0), param!string(1)));
+            return true;
+        case "checkMcpPort":
+            // checkMcpPort(port) -> why the server can't listen on it, "" if it can
+            answer(_session.checkMcpPort(param!int(0)));
+            return true;
+        case "newMcpToken":
+            answer(_session.newMcpToken());
+            return true;
+        case "setMcpSettings":
+            _session.setMcpSettings(param!string(0));
+            return true;
+        case "getMcpState":
+            answer(_session.mcpStateJson());
+            return true;
+        case "endMcpSession":
+            resultView = _session.endMcpSession(param!int(0));
+            return true;
+        case "forgetMcpSession":
+            resultView = _session.forgetMcpSession(param!int(0));
+            return true;
+        case "setMcpSharing":
+            _session.setMcpSharing(param!bool(0));
+            return true;
+        case "getMcpSession":
+            answer(_session.mcpSessionJson(param!int(0)));
+            return true;
+        case "goToMcpFinding":
+            answer(_session.goToMcpFinding(param!int(0), param!int(1)));
             return true;
 
         // ── Files and tabs ──────────────────────────────────────────────────
@@ -511,6 +549,21 @@ class MainWindow : SciterWindow
         }
         if (_session.settingsDue)
             _session.saveSettings(appStateOfScript());
+    }
+
+    /// The rows selected in the tables of the tab `docId`: getSelectedRows() of the script,
+    /// "{}" if it can't be had (the window closes)
+    private string rowsSelectedOfScript(int docId)
+    {
+        if (_session.closing)
+            return "{}";
+        try
+            return callScript("getSelectedRows", docId).to!(const(wchar)[])().toUTF8();
+        catch (Exception e)
+        {
+            writeln("Failed to call getSelectedRows() ", e.msg);
+            return "{}";
+        }
     }
 
     /// The state of the script: its getAppState(), "{}" if it can't be had

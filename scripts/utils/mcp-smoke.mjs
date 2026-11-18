@@ -1,0 +1,199 @@
+// Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
+// stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
+// the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// messages, one a line, and that it ends at the end of its input. A check of the whole
+// process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
+// `node scripts/utils/mcp-smoke.mjs --help` for the options.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BuildError, build, targetPath } from "../build.mjs";
+import { programName } from "./screenshot.mjs";
+
+export const smokeUsage = `Checks the MCP adapter of a debug build over stdio, as a client would.
+
+  node scripts/utils/mcp-smoke.mjs [options]
+
+  --log <file>   the log to open (default: build/mcp-smoke.dlt, generated once by gen-log)
+  --no-build     take the debug build as it is
+  --help         this text
+
+The log of the process (its stderr) goes to build/mcp-smoke.log.`;
+
+/// What the command line asks: `{ log, build, help }`
+export function parseSmokeArgs(argv) {
+    const options = { log: null, build: true, help: false };
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === "--help") options.help = true;
+        else if (arg === "--no-build") options.build = false;
+        else if (arg === "--log") {
+            if (i + 1 >= argv.length) throw new BuildError("--log takes a file");
+            options.log = argv[++i];
+        } else throw new BuildError(`unknown option ${arg}: see --help`);
+    }
+    return options;
+}
+
+/// The lines of the stdout of the process that are not a JSON-RPC 2.0 message: what would
+/// break a client. An empty last line (the end of the last message) is no line
+export function strayLines(text) {
+    const lines = text.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    return lines.filter((line) => {
+        try {
+            const message = JSON.parse(line);
+            return typeof message !== "object" || message === null || message.jsonrpc !== "2.0";
+        } catch {
+            return true;
+        }
+    });
+}
+
+/// A client of the process over its stdio: ask() sends a request and waits for its answer
+class Client {
+    constructor(child) {
+        this.child = child;
+        this.stdout = "";
+        this.pending = new Map();
+        this.nextId = 0;
+        child.stdout.setEncoding("utf8");
+        let buffer = "";
+        child.stdout.on("data", (chunk) => {
+            this.stdout += chunk;
+            buffer += chunk;
+            let end;
+            while ((end = buffer.indexOf("\n")) >= 0) {
+                const line = buffer.slice(0, end);
+                buffer = buffer.slice(end + 1);
+                let message;
+                try {
+                    message = JSON.parse(line);
+                } catch {
+                    continue; // told by strayLines at the end
+                }
+                const waiting = this.pending.get(message.id);
+                if (waiting) {
+                    this.pending.delete(message.id);
+                    waiting(message);
+                }
+            }
+        });
+    }
+
+    notify(method, params = {}) {
+        this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+    }
+
+    /// Fails every request still waiting: the process ended
+    failAll(reason) {
+        for (const waiting of this.pending.values()) waiting({ error: { message: reason } });
+        this.pending.clear();
+    }
+
+    ask(method, params = {}, timeoutMs = 30000) {
+        const id = this.nextId++;
+        return new Promise((done, fail) => {
+            const timer = setTimeout(() => fail(new Error(`no answer to ${method} in ${timeoutMs / 1000} s`)), timeoutMs);
+            this.pending.set(id, (message) => {
+                clearTimeout(timer);
+                if (message.error) fail(new Error(`${method}: ${message.error.message}`));
+                else done(message.result);
+            });
+            this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        });
+    }
+
+    async call(name, args) {
+        const result = await this.ask("tools/call", { name, arguments: args });
+        const text = result.content.map((c) => c.text).join("\n");
+        if (result.isError) throw new Error(`${name}: ${text}`);
+        return { text, data: result.structuredContent };
+    }
+}
+
+async function main(options) {
+    const root = resolve(fileURLToPath(import.meta.url), "../../..");
+    const given = options.log ? resolve(options.log) : null; // of the folder the script was called from
+    process.chdir(root);
+    const folder = options.build ? build({ release: false, arch: null }) : targetPath({ release: false, arch: null });
+    const program = join(folder, programName(process.platform));
+    mkdirSync("build", { recursive: true });
+    let log = given;
+    if (!log) {
+        log = resolve("build/mcp-smoke.dlt");
+        if (!existsSync(log)) {
+            console.log("Generating build/mcp-smoke.dlt...");
+            const gen = spawn(process.execPath, ["scripts/build.mjs", "gen-log", log, "--format", "dlt", "--size", "20M"],
+                { stdio: "inherit" });
+            const code = await new Promise((done) => gen.on("exit", done));
+            if (code !== 0) throw new BuildError("gen-log failed");
+        }
+    }
+
+    const child = spawn(program, ["--mcp", "--headless"], { stdio: ["pipe", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const client = new Client(child);
+    const exited = new Promise((done) => {
+        child.on("error", (e) => {
+            client.failAll(`can't run ${program}: ${e.message}`);
+            done({ code: null, signal: null, error: e });
+        });
+        child.on("exit", (code, signal) => {
+            client.failAll(`the process ended ${signal ? `by ${signal}` : `with ${code}`}`);
+            done({ code, signal });
+        });
+    });
+    child.stdin.on("error", () => {}); // a write after the process ended: told by its exit
+    try {
+        const init = await client.ask("initialize", {
+            protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "mcp-smoke", version: "1" },
+        });
+        console.log(`initialize: ${init.serverInfo.name} ${init.serverInfo.version}, protocol ${init.protocolVersion}`);
+        client.notify("notifications/initialized");
+        const tools = await client.ask("tools/list");
+        console.log(`tools/list: ${tools.tools.map((t) => t.name).join(", ")}`);
+
+        const opened = await client.call("open_log", { path: log });
+        const id = opened.data.log;
+        console.log(opened.text.split("\n")[0]);
+        const started = Date.now();
+        for (;;) {
+            const listed = await client.call("list_logs", {});
+            if (listed.text.includes("\nLoaded:")) break;
+            if (Date.now() - started > 120000) throw new Error("the log didn't load in 2 minutes");
+            await new Promise((done) => setTimeout(done, 200));
+        }
+        console.log(`loaded in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+        const found = await client.call("search", { log: id, regex: "error", ignore_case: true, limit: 3, mode: "ids" });
+        console.log(`search: ${found.text.split("\n")[0]}`);
+        const counted = await client.call("count_by", { log: id, group_by: "level" });
+        console.log(`count_by: ${counted.text.split("\n").slice(0, 3).join(" | ")}`);
+    } finally {
+        child.stdin.end(); // the client is done: the session ends
+    }
+
+    const timeout = setTimeout(() => child.kill(), 10000);
+    const { code, signal, error } = await exited;
+    if (error) throw new Error(`can't run ${program}: ${error.message}`);
+    clearTimeout(timeout);
+    writeFileSync("build/mcp-smoke.log", stderr);
+    const stray = strayLines(client.stdout);
+    if (stray.length) throw new Error(`stdout has ${stray.length} line(s) that are not JSON-RPC, the first: ${stray[0].slice(0, 200)}`);
+    if (signal || code !== 0) throw new Error(`the process ended ${signal ? `by ${signal}` : `with ${code}`} (log: build/mcp-smoke.log)`);
+    console.log("OK: stdout held JSON-RPC only, the process ended with the input (log: build/mcp-smoke.log)");
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    try {
+        const options = parseSmokeArgs(process.argv.slice(2));
+        if (options.help) console.log(smokeUsage);
+        else await main(options);
+    } catch (e) {
+        console.error(e instanceof BuildError ? e.message : `FAILED: ${e.message}`);
+        process.exit(1);
+    }
+}

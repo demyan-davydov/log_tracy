@@ -6,8 +6,12 @@
      singleLineRows, monospacePayload, dateOrder, systemDateOrder, language (the setting, "": the
      system's), languages (of the translations, as getLanguages gives them),
      catalog (of the translations the texts are in, null: english), columns (as
-     getColumnSettings gives them, see column-settings.js) }.
-     Closes with { theme, tableFontSize, singleLineRows, monospacePayload, dateOrder, language, columnLayouts }, or null on
+     getColumnSettings gives them, see column-settings.js), mcp (the MCP section as
+     backend.mcpSettings() gives it; none: no section), mcpCalls ({ connect(port, token),
+     checkPort(port), newToken() } of backend.js; checkPort and newToken unused while the
+     section shows no port and no token) }.
+     Closes with { theme, tableFontSize, singleLineRows, monospacePayload, dateOrder, language, columnLayouts,
+     mcp (the MCP section changed, as backend.setMcpSettings takes it; null if unchanged) }, or null on
      Cancel. -->
 
 <head>
@@ -211,6 +215,77 @@
         .theme-sample .sample-row > :nth-child(3) { width: 44dip; }
         .theme-sample .sample-row > :last-child { width: *; border-right: none; }
 
+        /* MCP: a command on one line with its button; what can't be done is said in the error
+           color */
+        .mcp-line { flow: horizontal; vertical-align: middle; border-spacing: 6dip; }
+        /* the command and its button one height: 28dip each */
+        .mcp-code {
+            width: *;
+            box-sizing: border-box;
+            height: 28dip;
+            padding: 0 6dip;
+            line-height: 26dip;
+            border: 1dip solid var(--border-color);
+            border-radius: 4dip;
+            background: var(--bg-input);
+            font-family: monospace;
+            font-size: 0.9em;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: path-ellipsis; /* cut in the middle, as the paths of the recent files */
+        }
+        /* the number of threads: its place kept while hidden, no taller than the row of radio
+           buttons, so the rows below don't move */
+        .setting-group select#mcp-thread-count { width: 5em; height: 22dip; padding-top: 0; padding-bottom: 0; }
+        #mcp-restart:not(.shown) { display: none; }
+        /* The switch of the server right under the title, On or Off after it; what's wrong
+           under them in the error color */
+        .mcp-switch-line { flow: horizontal; vertical-align: middle; border-spacing: 8dip; margin-bottom: 4dip; }
+        #mcp-enabled-text { cursor: pointer; }
+        /* Copy of a command: an icon of two sheets (Sciter's vector icon), what it does in its
+           tooltip */
+        #btn-mcp-copy {
+            box-sizing: border-box;
+            width: 30dip; height: 28dip; padding: 0; margin: 0;
+            foreground-image: icon(0 0 16 16;M5.5 5.5h8v9h-8z M3 11.5h-0.5v-9h8v0.5);
+            foreground-repeat: no-repeat;
+            foreground-position: 50% 50%;
+            foreground-size: 16dip;
+            fill: none;
+            stroke: var(--text-main);
+            stroke-width: 1.2dip;
+        }
+        #mcp-state { color: var(--log-error); }
+        #mcp-state:empty { display: none; }
+        /* Limits of the agent: a row each, apart; a column of labels, the radio buttons after
+           them in a row */
+        #mcp-limits > .mcp-line, #mcp-limits > label.check { margin: 6dip 0; }
+        /* not .mcp-label: that one is of the MCP Server page (style.css), smaller and lower */
+        .mcp-line > .mcp-row-label { width: 7em; color: var(--text-label); }
+        .mcp-line > * { vertical-align: middle; } /* each in the middle of its row, the list too */
+        /* a radio button and its text centered in the row, as the label of the row: one line */
+        .mcp-line > label { flow: horizontal; vertical-align: middle; border-spacing: 4dip; margin: 0; font-weight: normal; }
+        /* The clients: toggle buttons side by side, the command of the one checked below */
+        #mcp-clients { flow: horizontal; margin-bottom: 6dip; }
+        /* a radio button drawn as a button */
+        button.mcp-client {
+            margin: 0; padding: 4dip 12dip;
+            border: 1dip solid var(--border-color); border-radius: 0;
+            background: var(--btn-default-bg); color: var(--text-main);
+            behavior: radio; /* not type="radio": Sciter would draw its circle over the caption */
+            font-weight: normal;
+            cursor: pointer;
+        }
+        button.mcp-client:hover { background: var(--btn-default-hover); }
+        button.mcp-client:first-child { border-radius: 4dip 0 0 4dip; }
+        button.mcp-client:last-child { border-radius: 0 4dip 4dip 0; }
+        button.mcp-client + button.mcp-client { margin-left: -1dip; }
+        button.mcp-client:checked {
+            background: var(--btn-primary-bg); color: var(--btn-primary-text);
+            border-color: var(--btn-primary-border);
+        }
+        button.mcp-client:focus { outline: 2dip solid var(--border-focus) -1dip; }
+
         /* Cancel and Save on the right, as in dialogs of the system */
         footer > button#btn-cancel { margin-left: *; }
     </style>
@@ -222,9 +297,11 @@
         import { initialSection, fontSizeRange, fontSizeMarks, startFontSize } from "settings-sections.js";
         import { Slider } from "slider.js";
         import { dateOrderChoices, dateOrderSetting } from "date-order.js";
+        import { draftOf, settingsOf, restartNeeded, changed, noteOf, threadCounts } from "mcp-settings.js";
+        import { showNotice } from "notice.js";
         import { applyTheme } from "theme.js";
         import { effectiveTheme, themeSetting } from "theme-choice.js";
-        import { setCatalog, tr, trParts } from "i18n/i18n.js";
+        import { setCatalog, tr, trn, trParts } from "i18n/i18n.js";
         import { translateTree } from "i18n/dom.js";
         import { languageOptions } from "i18n/languages.js";
 
@@ -491,6 +568,115 @@
             return themeSetting([...$$("button.theme-option")].find(option => option.state.checked)?.getAttribute("value"));
         }
 
+        // ── MCP ──────────────────────────────────────────────────────────────
+
+        // The section as saved, and as the form edits it; null: no section
+        const mcpSaved = params.mcp ?? null;
+        const mcpCalls = params.mcpCalls ?? null;
+        const mcpDraft = mcpSaved ? draftOf(mcpSaved) : null;
+        // With the draft's port and token: { stdio (Claude Code), codex, gemini, vscode, http }.
+        // HTTP clients (their command and the token) are not offered for now, the server still
+        // serves them. The port isn't shown either: `--mcp` finds it, the setting stays
+        let mcpCommands = { stdio: "", http: "" };
+        let mcpClient = "stdio"; // the client whose command is shown
+
+        // The switch says what it does as the draft has it; under it only what's wrong: a server on
+        // that isn't running, or the sessions that end once a switch off is saved
+        function renderMcpState() {
+            // a verb: what the switch does (ux.md, 56)
+            $("#mcp-enabled-text").textContent = mcpDraft.enabled ? tr("Turn Off") : tr("Turn On");
+            const note = noteOf(mcpSaved.state, mcpDraft.enabled);
+            $("#mcp-state").textContent = note.kind === "failed" ? tr("Not running: {error}", { error: note.error })
+                : note.kind === "ends" ? trn("Saving ends {n} AI session", "Saving ends {n} AI sessions", note.sessions)
+                : "";
+        }
+
+        // The commands asked once: their port and token aren't edited here
+        function renderMcpCommands() {
+            for (const button of $$("button.mcp-client"))
+                button.state.checked = button.getAttribute("value") === mcpClient;
+            $("#mcp-command").textContent = mcpCommands[mcpClient] ?? "";
+        }
+
+        // The value of the radio button of `name` checked
+        function checkedValue(name) {
+            const radio = [...$$(`input[name=${name}]`)].find(radio => radio.state.checked);
+            return radio ? radio.getAttribute("value") : null;
+        }
+
+        function checkValue(name, value) {
+            const radio = $(`input[name=${name}][value=${value}]`);
+            if (radio) radio.state.checked = true;
+        }
+
+        function renderMcpThreads() {
+            $("#mcp-thread-count").style.visibility = mcpDraft.threads === "count" ? "visible" : "hidden";
+        }
+
+        // Shown while saving would restart the server (turning it off says so under the switch)
+        function renderMcpRestart() {
+            setClass($("#mcp-restart"), "shown",
+                mcpDraft.enabled && mcpSaved.state?.running && restartNeeded(mcpSaved, mcpDraft));
+        }
+
+        function renderMcp() {
+            if (!mcpSaved) {
+                $(".section-tab[section=mcp]").style.display = "none";
+                return;
+            }
+            $("#mcp-enabled").value = mcpDraft.enabled;
+            checkValue("mcp-threads", mcpDraft.threads);
+            const counts = $("#mcp-thread-count");
+            for (const n of threadCounts(mcpSaved.cores))
+                counts.append(<option value={String(n)}>{String(n)}</option>);
+            counts.value = String(mcpDraft.count);
+            checkValue("mcp-priority", mcpDraft.lowPriority ? "low" : "normal");
+            $("#mcp-full-speed").value = mcpDraft.fullSpeed;
+            if (mcpCalls) mcpCommands = mcpCalls.connect(mcpDraft.port, mcpDraft.token);
+            renderMcpState();
+            renderMcpCommands();
+            renderMcpThreads();
+            renderMcpRestart();
+        }
+
+        function copyWithNotice(button, text) {
+            platform.copyText(text);
+            showNotice(button, tr("Copied"), { at: "right", ms: 2000 });
+        }
+
+        function setMcpEnabled(enabled) {
+            mcpDraft.enabled = enabled;
+            renderMcpState();
+            renderMcpRestart();
+        }
+
+        document.on("change", "#mcp-enabled", (evt, button) => setMcpEnabled(!!button.value));
+        // The text of the switch toggles it too (a value set by the script sends no change)
+        document.on("click", "#mcp-enabled-text", () => {
+            const button = $("#mcp-enabled");
+            button.value = !button.value;
+            setMcpEnabled(!!button.value);
+        });
+        document.on("click", "button.mcp-client", (evt, button) => {
+            mcpClient = button.getAttribute("value");
+            renderMcpCommands();
+        });
+        document.on("click", "#btn-mcp-copy", (evt, button) => copyWithNotice(button, mcpCommands[mcpClient] ?? ""));
+        document.on("change", "input[name=mcp-threads]", () => {
+            mcpDraft.threads = checkedValue("mcp-threads") ?? mcpDraft.threads;
+            renderMcpThreads();
+        });
+        document.on("change", "select#mcp-thread-count", (evt, select) => { mcpDraft.count = Number(select.value); });
+        document.on("change", "input[name=mcp-priority]", () => { mcpDraft.lowPriority = checkedValue("mcp-priority") !== "normal"; });
+        document.on("change", "#mcp-full-speed", (evt, box) => { mcpDraft.fullSpeed = !!box.value; });
+
+        // The MCP section to save: null if unchanged. The port isn't edited (not shown), so
+        // nothing to check before closing: mcpCalls.checkPort is unused for now
+        function mcpResult() {
+            if (!mcpSaved) return null;
+            return changed(mcpSaved, mcpDraft) ? settingsOf(mcpDraft) : null;
+        }
+
         document.on("ready", () => {
             translateTree(document);
             renderThemeSamples();
@@ -512,12 +698,15 @@
                 $("#columns-content").style.display = "none";
                 $("#no-columns").style.display = "block";
             }
+            renderMcp();
             const sections = [...$$(".section-tab")].map(tab => tab.getAttribute("section"));
             showSection(initialSection(platform.dialogParameters(), sections));
         });
 
         $("#btn-save").on("click", () => {
+            const mcp = mcpResult();
             platform.closeDialog({
+                mcp,
                 theme: selectedTheme(),
                 language: $("select#language").value,
                 tableFontSize: fontSize.value,
@@ -539,6 +728,7 @@
         <nav id="sections">
             <div class="section-tab active" section="appearance" data-tr="Appearance"></div>
             <div class="section-tab" section="table" data-tr="Table"></div>
+            <div class="section-tab" section="mcp" data-tr="MCP Server"></div>
         </nav>
         <main>
             <div class="section active" id="appearance">
@@ -615,6 +805,45 @@
                 <div class="setting-group">
                     <label class="check"><input type="checkbox" id="monospace-payload" /><span id="monospace-payload-text"></span></label>
                 </div>
+            </div>
+            <div class="section" id="mcp">
+                <div class="section-title" data-tr="MCP Server"></div>
+                <div class="mcp-switch-line">
+                    <button class="toggle-switch" id="mcp-enabled"><span class="knob"></span></button>
+                    <span id="mcp-enabled-text"></span>
+                </div>
+                <div id="mcp-state"></div>
+                <div class="hint" data-tr="AI clients such as Claude Code read your logs through the MCP server of the window."></div>
+                <div class="setting-group">
+                    <label data-tr="Connect a Client"></label>
+                    <div id="mcp-clients">
+                        <button name="mcp-client" class="mcp-client" value="stdio">Claude Code</button>
+                        <button name="mcp-client" class="mcp-client" value="codex">Codex</button>
+                        <button name="mcp-client" class="mcp-client" value="gemini">Gemini CLI</button>
+                        <button name="mcp-client" class="mcp-client" value="vscode">VS Code</button>
+                    </div>
+                    <div class="mcp-line">
+                        <span class="mcp-code" id="mcp-command"></span>
+                        <button id="btn-mcp-copy" data-tr-title="Copy"></button>
+                    </div>
+                </div>
+                <div class="setting-group" id="mcp-limits">
+                    <label data-tr="Limits"></label>
+                    <div class="mcp-line">
+                        <span class="mcp-row-label" data-tr="Threads"></span>
+                        <label><input type="radio" name="mcp-threads" value="half" /> <span data-tr="Half of the cores"></span></label>
+                        <label><input type="radio" name="mcp-threads" value="max" /> <span data-tr="All cores"></span></label>
+                        <label><input type="radio" name="mcp-threads" value="count" /> <span data-tr="A number of them"></span></label>
+                        <select id="mcp-thread-count"></select>
+                    </div>
+                    <div class="mcp-line">
+                        <span class="mcp-row-label" data-tr="Priority"></span>
+                        <label><input type="radio" name="mcp-priority" value="low" /> <span data-tr="Low: the window first"></span></label>
+                        <label><input type="radio" name="mcp-priority" value="normal" /> <span data-tr="Normal"></span></label>
+                    </div>
+                    <label class="check"><input type="checkbox" id="mcp-full-speed" /><span data-tr="Keep full speed in the background while an agent scans"></span></label>
+                </div>
+                <div class="hint" id="mcp-restart" data-tr="Saving restarts the server: open AI sessions end."></div>
             </div>
         </main>
     </div>

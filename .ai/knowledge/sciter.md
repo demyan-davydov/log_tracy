@@ -613,6 +613,13 @@ was removed with the move to 6.0.5.7.
   room for an absolute child sticking out (the buttons of a filter chip).
 - To diagnose a layout bug, compare `el.state.box("xywh","border","parent")` between a working
   and a broken element instead of guessing.
+- `<button type="radio">` is drawn with the radio circle over its caption, whatever its
+  background. For radio buttons that look like buttons (a toggle group), give a plain
+  `<button name="...">` `behavior: radio` in CSS: one of the group checked, `:checked` set
+  (`button.mcp-client` of `settings.htm`).
+- An element moved to another parent with `append` (the content of the MCP Server page,
+  `mcp-page.js`) is moved, not copied: its children and what they show stay (checked live
+  2026-11-13; the scroll of a list in it is kept by the page itself).
 - No frozen columns of a `<table>` in CSS (6.0.5.5, 2026-11-13): the attributes `fixedcols` and
   `fixedrows` (their names are in the library) change nothing, and `position: sticky` is
   unknown (`style.position` stays null). A cell with `position: relative` moves twice its
