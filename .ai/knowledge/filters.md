@@ -8,7 +8,7 @@
 - Regular expressions go through `utils/text_regex` only (`TextRegex`, `RegexSet`): it is the one
   module that imports the engine (PCRE2 by the `pcre2` package of DUB, the 16-bit library with
   the JIT; what was found about it: `docs/experiments/2026-11-25-pcre2-d.md`), so the engine can be replaced there
-  alone. Its settings are ours: UTF mode, `\d \w \s \b` by the properties of Unicode (UCP: a
+  alone. Its settings for the expressions of the window are ours: UTF mode, `\d \w \s \b` by the properties of Unicode (UCP: a
   Cyrillic letter is of a word; a search led by them costs about twice the ASCII one), `.` any
   but `\n`, `$` only at the very end of a text, `i` by simple case folding of Unicode.
   One `MatchData` serves a whole thread and any expression (`threadScratch`, freed when the thread
@@ -53,6 +53,20 @@
   (1 MB, a group repeated by the character on a text past some 40 thousand units) is matched again by
   the interpreter (`Compiled.interpreted`); a runaway one ends at the limit of the engine
   (`Limits.match`, some 25 ms a text) as "not found" (`docs/backlog.md`).
+- The portable dialect (`utils/portable_regex`): `PortableRegex.parse` checks a pattern and its
+  flags (`i s m`) and refuses, with its position (`PortableRegexError.refusal`, `position` in
+  code points), what JS, Python, PCRE, Java and .NET read differently. Its meaning is ours,
+  fixed in the tree, not by an engine: `\d \w \s \b` ASCII (the parser turns the shorthands
+  into ranges: `digitRanges`, `wordRanges`, `spaceRanges`), `.` any but `\n`, `^ $` the ends of
+  the text (of a line under `m`), `i` by simple case folding of Unicode. `TextRegex.of`
+  translates its tree into the engine's syntax (named groups become numbered,
+  `PortableRegex.groupNumber` maps a name) and compiles it without UCP: `\b` and `\B` are the
+  engine's own (ASCII), `^ $` under `m` are `(?:^|(?<=\n))` and `(?:$|(?=\n))` (PCRE2's own `m`
+  gives no `^` after a last line break, the dialect does). A `RegexSet` doesn't join its
+  expressions with those of the window, compiled with UCP: one join is compiled one way.
+  `TextRegex.capture` gives a group of the first match, or not found if the group took no part.
+  The engine of the record sets (`docs/stories/record-sets.md`) takes only this dialect; the
+  filters of the window still take the engine's own syntax.
 - The filters of the main view are rules, the same for every format
   (`log_core/rule_filter`):
   - a `FilterRule` (include / exclude / marker) is a set of `Condition`s on **column ids** of

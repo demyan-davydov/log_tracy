@@ -73,7 +73,8 @@ ptable  ←  ptable_text  ←  ui
   array, a set of numbers as intervals (`utils/interval_set`), mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
   (`utils/event_bus/`), parallel scan, single instance, `ui_text`, regular expressions and texts
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
-  uses PCRE2), substrings by code units for a text too long for the engine (`utils/text_search`),
+  uses PCRE2; only `ui/log_table/column_widths` reads its CSS by a `ctRegex` of `std.regex`),
+  the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), a 64-bit hash of a
   stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), a descriptor
   of the process taken for one writer (`utils/stdio_divert`), the kind of
