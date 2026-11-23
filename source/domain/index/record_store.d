@@ -392,7 +392,10 @@ final class RecordStore
     //! holder, not while a record is being appended
     RecordsLease lease() nothrow
     {
-        const given = records;
+        auto given = records;
+        // On the holder's thread, which polls the source
+        const state = _source.state;
+        given._growing = state.expectsMore || _scannedBytes < state.tail;
         // From its first record on; a lease of no records holds no bytes, only the store
         auto hold = given.first < given.length ? hold(_offsets[given.first].offset) : RecordHold(this, 0, false);
         return RecordsLease(hold, given);
@@ -657,6 +660,7 @@ struct Records
     private JoinsSeen _joins; // of the joined records below _length (MessageParts.seen)
     private size_t _scanned; // the bytes split into records when they were given: the end of the last one
     private TimeBlocks _timeBlocks; // of the summary, below _length: taken with them
+    private bool _growing; // of a lease: more records could come, when it was taken
 
     //! By the store (records()), under the lock of its holder: the blocks of its time summary
     //! built so far are read then
@@ -696,6 +700,15 @@ struct Records
     bool lost() const nothrow @nogc
     {
         return _store !is null && _store.lost;
+    }
+
+    //! @brief Of a lease (RecordStore.lease): whether more records could come after these when
+    //! it was taken, the source having bytes past the ones split into them, or not complete
+    //! (more may be written). The one definition of a growing log, for what judges by it (the
+    //! record sets); false for records not of a lease
+    bool growing() const pure nothrow @nogc
+    {
+        return _growing;
     }
 
     //! The holder of the records is done with them (RecordStore.markClosing): a reader of
@@ -1832,6 +1845,28 @@ unittest
     auto file = new RecordStore(new TextSource("x\n"), new PartedText());
     assert(file.ringLimit == 0);
     file.stopTaking(); // nothing to stop
+}
+
+@("Records.growing: of a lease, more records may come after its records, as when it was taken")
+unittest
+{
+    import domain.index.test_store : scanRest, storeOf, TestSource;
+
+    auto source = new TestSource("one\ntwo\n");
+    auto store = storeOf(source);
+    assert(!store.lease.records.growing, "all the bytes of a complete source");
+    source.write("three\n");
+    const taken = store.lease;
+    assert(taken.records.growing, "bytes past its records");
+    scanRest(store);
+    assert(taken.records.growing, "as when it was taken");
+    assert(!store.lease.records.growing);
+    const loaded = store.lease;
+    source.complete(false);
+    assert(store.lease.records.growing, "a source still written");
+    assert(!loaded.records.growing, "as when it was taken, whatever the source says later");
+    assert(!store.records.growing, "records not of a lease: not known");
+    assert(!Records.init.growing);
 }
 
 @("Records.columns: the columns of the format it decodes by; none for no records")

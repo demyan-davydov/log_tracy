@@ -15,13 +15,18 @@ import log_algebra.log_source : LogSource, LogSources;
 //! generation of the log they were leased of, taken together
 struct OpenedLog
 {
+    import log_algebra.clock : LogClock;
+
     LogRef log;
     RecordsLease lease;
+    LogClock clock; //!< of the log, as the caller keeps it: LogClock.init reads as its time column
 }
 
 //! @brief Opens the log `log` for an evaluation. Called on the thread of the evaluation (from
 //! Evaluation.of, inside an operation): it takes the lease and the generation on the thread
-//! of the store itself, and waits for them. It judges no generation (the evaluation does) and
+//! of the store itself, with the time summary of the log asked for (as
+//! mcp/logs.SessionLogs.leaseForTime: without it a read by time reads every record), and waits
+//! for them. It judges no generation (the evaluation does) and
 //! throws only a CoreException: logClosed for a log no longer there, cancelled for a caller
 //! stopping or a store that didn't answer in time
 alias LogOpener = OpenedLog delegate(DocumentId log);
@@ -60,7 +65,7 @@ final class Evaluation : LogSources
             if (opened.log.log != log)
                 throw internalFault(where, "log " ~ log.toString ~ " was opened as log " ~ opened.log.log.toString);
             // A log too long for record numbers throws here: `opened` lets the lease go
-            leased = new LeasedLog(opened.log, opened.lease, _resources);
+            leased = new LeasedLog(opened.log, opened.lease, _resources, opened.clock);
         }
         catch (CoreException e)
         {
@@ -93,6 +98,9 @@ version (unittest)
     final class TestLogs
     {
         size_t[DocumentId] opened; // how many times each log was opened
+        import log_algebra.clock : LogClock;
+
+        LogClock[DocumentId] clocks; // of the logs given one; the others: LogClock.init
         private RecordStore[DocumentId] _stores;
         private uint[DocumentId] _generations;
 
@@ -117,7 +125,7 @@ version (unittest)
             if (store is null)
                 throw logClosed("open", "no log " ~ id.toString ~ " in this test", "open it");
             ++opened.require(id, 0);
-            return OpenedLog(LogRef(id, _generations[id]), store.lease);
+            return OpenedLog(LogRef(id, _generations[id]), store.lease, clocks.get(id, LogClock.init));
         }
     }
 

@@ -281,6 +281,14 @@ The pass of the summary itself (a store loaded, then `foldTimeBlocks` of all its
 the shared pool, the best of 5): DLT 1 GB, 2 183 blocks, 13 ms; logcat 512 MB, 1 265 blocks,
 55 ms. Paid once a reader by time asks (the MCP tool time_range), then by the new blocks only.
 
+Stage 7 of the record sets folds the blocks through `foldTimes` (`domain/index/time_scan`), the
+fold of the times of records it shares with the reads by time of the engine: two calls through
+delegates a record (`recordAt`, `fold`) where `block.add` was inlined. The pass of the summary
+alone, the same stand, the best of 9, three runs a side in turn: DLT 1 GB 12.5–12.7 ms before,
+13.2–13.6 ms after (+6 %, +0.8 ms); logcat 512 MB 54.3–54.8 ms against 54.4–54.7 ms, noise.
+Kept (the user's decision): under a millisecond once a summary is asked for, against a second
+fold of the same shape. If it ever matters: `recordAt` and `fold` as template parameters.
+
 The rows of the table after the review of the stage (`Records` carries its format as
 `FormatFacets` and the blocks of the summary; `decode` reads the entry of a record once):
 `node scripts/build.mjs bench --against master`, the generator's DLT of 256 MB, 3 runs a side.

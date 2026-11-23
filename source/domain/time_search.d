@@ -7,7 +7,7 @@ module domain.time_search;
 
 import domain.index.match_scan : scanBlockLength;
 import domain.index.record_store : Records;
-import domain.index.time_summary : TimeBlocks;
+import domain.index.time_summary : TimeBlock, TimeBlocks;
 public import domain.index.time_summary : RecordRun;
 import domain.time_column : TimeColumn;
 
@@ -187,11 +187,162 @@ struct TimeSearch
         return runs;
     }
 
+    //! @brief The runs of records, in order, that hold every record with a time in one of
+    //! `windows` (in order, apart): a run `sure` has only such records; the others are checked
+    //! record by record. Exact only: by the summary of records in order (inOrder by it, once),
+    //! found by search for each window, sure where every record of a block has a time; out of
+    //! order, the blocks that cross a window (a binary search of the windows each) and the
+    //! records after the blocks; without the summary all the records (a sample that says the
+    //! records are in order is not trusted). Of the axis only (axis())
+    //! @param sampled - called before each record read: it may throw to stop
+    //! @param mergeGap - out of order, runs this many records apart or closer are one (crossing)
+    TimeRun[] spanRuns(const(TimeInterval)[] windows, scope void delegate() sampled,
+        size_t mergeGap = scanBlockLength) const
+    {
+        assert(axis);
+        const n = _records.length;
+        TimeRun[] runs;
+        void add(size_t begin, size_t end, bool sure, size_t gap = 0)
+        {
+            if (runs.length && runs[$ - 1].sure == sure && begin - runs[$ - 1].end <= gap)
+                runs[$ - 1].end = end;
+            else
+                runs ~= TimeRun(begin, end, sure);
+        }
+
+        if (windows.length == 0 || n == 0)
+            return null;
+        if (!summarized)
+            return [TimeRun(0, n, false)];
+        const blockLength = _blocks.blockLength, tail = tailStart;
+        if (!inOrder(0, sampled))
+        {
+            foreach (i; 0 .. _blocks.length)
+                if (crossesAny(_blocks[i], windows))
+                    add(i * blockLength, (i + 1) * blockLength, false, mergeGap);
+            if (tail < n)
+                add(tail, n, false, mergeGap);
+            return runs;
+        }
+        foreach (window; windows)
+        {
+            assert(window.from <= window.to);
+            size_t first, end;
+            firstReaching(window.from, false, first, sampled);
+            firstReaching(window.to, true, end, sampled);
+            for (size_t record = first; record < end;)
+            {
+                if (record >= tail)
+                {
+                    add(record, end, false);
+                    break;
+                }
+                const block = record / blockLength;
+                const blockEnd = (block + 1) * blockLength < end ? (block + 1) * blockLength : end;
+                add(record, blockEnd, _blocks[block].timed == blockLength);
+                record = blockEnd;
+            }
+        }
+        return runs;
+    }
+
+    // Whether a record of `block` may have a time in one of `windows` (in order, apart)
+    private static bool crossesAny(in TimeBlock block, const(TimeInterval)[] windows) pure nothrow @nogc
+    {
+        // The first window that ends at or past the least time of the block
+        size_t lo = 0, hi = windows.length;
+        while (lo < hi)
+        {
+            const mid = lo + (hi - lo) / 2;
+            if (windows[mid].to < block.min)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo < windows.length && block.crosses(windows[lo].from, windows[lo].to);
+    }
+
+    //! @returns true if the column is the first Time column of the records: the one their
+    //!   time summary and Records.timeOf read (the axis of the record sets)
+    bool axis() const pure nothrow @nogc
+    {
+        import log_core.column_lookup : firstTimeColumn;
+
+        const columns = _records.columns;
+        const at = firstTimeColumn(columns);
+        return at >= 0 && columns[at].id == _column.info.id;
+    }
+
+    //! @brief The time of the first record with one: the blocks of the summary first, then the
+    //! records one by one (Records.timeOf), not decoded. Of the axis only (axis())
+    //! @param sampled - called before each record read: it may throw to stop
+    //! @returns false if no record has a time
+    bool firstTime(out long time, scope void delegate() sampled) const
+    {
+        assert(axis);
+        size_t from = 0;
+        if (summarized)
+        {
+            foreach (i; 0 .. _blocks.length)
+                if (_blocks[i].timed != 0)
+                {
+                    time = _blocks[i].first;
+                    return true;
+                }
+            from = tailStart;
+        }
+        foreach (record; from .. _records.length)
+        {
+            sampled();
+            if (_records.timeOf(record, time))
+                return true;
+        }
+        return false;
+    }
+
+    //! @brief The time of the last record with one (not the most) of the records below
+    //! `below`: ditto, from there back
+    bool lastTime(out long time, scope void delegate() sampled, size_t below = size_t.max) const
+    {
+        assert(axis);
+        const end = below < _records.length ? below : _records.length;
+        // The blocks of the summary wholly below it are read from the summary, the rest record by record
+        const blocks = summarized ? (end < tailStart ? end : tailStart) / _blocks.blockLength : 0;
+        foreach_reverse (record; blocks * (summarized ? _blocks.blockLength : 0) .. end)
+        {
+            sampled();
+            if (_records.timeOf(record, time))
+                return true;
+        }
+        foreach_reverse (i; 0 .. blocks)
+            if (_blocks[i].timed != 0)
+            {
+                time = _blocks[i].last;
+                return true;
+            }
+        return false;
+    }
+
     //! The first record after the blocks of the summary
     private size_t tailStart() const pure nothrow @nogc
     {
         return _blocks.length * _blocks.blockLength;
     }
+}
+
+//! A span of time: from `from` to `to`, both included, ns
+struct TimeInterval
+{
+    long from;
+    long to;
+}
+
+//! Records [begin, end) of a log in a row, of TimeSearch.spanRuns
+struct TimeRun
+{
+    size_t begin;
+    size_t end;
+    bool sure; //!< every record of it has a time in the span: none needs checking
 }
 
 //! The most records after the blocks of a summary a search reads by their time alone: past
@@ -360,6 +511,101 @@ unittest
     source.write("(0.000000) can0 123#00\n");
     scanRest(store);
     assert(!TimeSearch(store.records, column).summarized, "one more: a sample and decoding");
+}
+
+@("TimeSearch.firstTime: of the first record with a time, by the summary or without it")
+unittest
+{
+    foreach (summary; [true, false])
+    {
+        long time;
+        assert(searchOf([none, 4, 2, 9, none, 7, 6, none], summary).firstTime(time, () {}) && time == 4 * second);
+        assert(!searchOf([none, none, none], summary).firstTime(time, () {}));
+        assert(!searchOf([], summary).firstTime(time, () {}));
+    }
+}
+
+@("TimeSearch.firstTime: by the summary, the blocks without a time are not read")
+unittest
+{
+    size_t reads;
+    long time;
+    assert(searchOf([none, none, none, none, 5, 6, 7]).firstTime(time, () { ++reads; }) && time == 5 * second);
+    assert(reads == 0, "the first of a block is in the summary");
+}
+
+@("TimeSearch.lastTime: of the last record with a time below a record, not the most; by the summary or without it")
+unittest
+{
+    foreach (summary; [true, false])
+    {
+        const search = searchOf([none, 4, 2, 9, none, 7, 6, none], summary);
+        long time;
+        assert(search.lastTime(time, () {}) && time == 6 * second, "the last one, not the most");
+        assert(search.lastTime(time, () {}, 6) && time == 7 * second, "below record 6");
+        assert(search.lastTime(time, () {}, 5) && time == 9 * second, "a block cut: its records read");
+        assert(search.lastTime(time, () {}, 4) && time == 9 * second, "below whole blocks");
+        assert(!search.lastTime(time, () {}, 1));
+        assert(!searchOf([none, none, none], summary).lastTime(time, () {}));
+    }
+}
+
+@("TimeSearch.lastTime: by the summary, only the records after the blocks are read")
+unittest
+{
+    size_t reads;
+    long time;
+    assert(searchOf([1, 2, 3, 7, none, none, none]).lastTime(time, () { ++reads; }) && time == 7 * second);
+    assert(reads <= 3, "the records after the blocks");
+}
+
+@("TimeSearch.spanRuns: in order by the summary, runs found by search, sure where every record has a time")
+unittest
+{
+    const search = searchOf([1, 2, none, 4, 4, 6, 7]);
+    size_t reads;
+    assert(search.spanRuns([TimeInterval(2 * second, 4 * second)], () { ++reads; })
+        == [TimeRun(1, 2, true), TimeRun(2, 4, false), TimeRun(4, 5, true)],
+        "the block of a record without a time is checked record by record");
+    assert(search.spanRuns([TimeInterval(8 * second, 9 * second)], () {}) == null, "past the end");
+    assert(search.spanRuns([TimeInterval(6 * second, 7 * second)], () {}) == [TimeRun(5, 6, true), TimeRun(6, 7, false)],
+        "the records after the blocks are checked");
+    assert(search.spanRuns([TimeInterval(0, 1 * second), TimeInterval(6 * second, 7 * second)], () {})
+        == [TimeRun(0, 1, true), TimeRun(5, 6, true), TimeRun(6, 7, false)], "several windows, in order");
+    assert(search.spanRuns(null, () {}) == null);
+}
+
+@("TimeSearch.spanRuns: out of order, the blocks that cross a window and the records after them, to check")
+unittest
+{
+    const search = searchOf([1, 9, 3, 4, 20, 21, 30, 31, 5, 6, 40, 41, 2]);
+    assert(search.spanRuns([TimeInterval(4 * second, 6 * second)], () {}, 0)
+        == [TimeRun(0, 4, false), TimeRun(8, 10, false), TimeRun(12, 13, false)], "blocks 2, 3 and 5 skipped");
+    assert(search.spanRuns([TimeInterval(1 * second, 1 * second), TimeInterval(30 * second, 30 * second)], () {}, 0)
+        == [TimeRun(0, 2, false), TimeRun(6, 8, false), TimeRun(12, 13, false)], "a block crossing any window");
+    assert(search.spanRuns([TimeInterval(4 * second, 6 * second)], () {}, 4)
+        == [TimeRun(0, 13, false)], "runs mergeGap apart or closer are one");
+}
+
+@("TimeSearch.spanRuns: without the summary, all of the records to check: no sample is trusted")
+unittest
+{
+    const sampled = searchOf([1, 2, 4, 3, 5, 6, 7], false);
+    assert(sampled.inOrder(2, () {}), "a sample would say in order");
+    assert(sampled.spanRuns([TimeInterval(3 * second, 4 * second)], () {}) == [TimeRun(0, 7, false)]);
+    assert(searchOf([], false).spanRuns([TimeInterval(0, 1)], () {}) == null);
+}
+
+@("TimeSearch.axis: a search of the first Time column, the one Records.timeOf reads")
+unittest
+{
+    import log_core.log_format : ColumnInfo, ColumnKind;
+
+    auto records = recordsOf([1, 2, 3]);
+    const other = [ColumnInfo("other", "Other", ColumnKind.Time)];
+    TimeColumn column;
+    TimeColumn.find(other, "", column);
+    assert(!TimeSearch(records, column).axis);
 }
 
 @("TimeSearch: the summary of another column than the one asked is not used")

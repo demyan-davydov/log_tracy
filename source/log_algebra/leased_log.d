@@ -1,17 +1,24 @@
 //! A log of domain as the record sets see it (LogSource): the records of a lease taken for one
 //! evaluation, scanned in parallel blocks (domain/index/match_scan) on the pool the evaluation
-//! is given. The lease and the generation of its log are taken together by the caller, on the
-//! thread of the store (as mcp/logs.SessionLogs.lease does): the lease can't tell its
-//! generation. Its length is the snapshot of the evaluation.
+//! is given, and read by time (domain/time_search, domain/index/time_scan). The lease and the
+//! generation of its log are taken together by the caller, on the thread of the store, with
+//! the time summary asked for (as mcp/logs.SessionLogs.leaseForTime does): the lease can't
+//! tell its generation, and without the summary a read by time reads every record. Its
+//! length is the snapshot of the evaluation.
 module log_algebra.leased_log;
 
 import domain.index.match_scan : ScanProgress;
-import domain.index.record_store : RecordsLease;
+import domain.index.match_scan : scanBlockLength;
+import domain.index.record_store : Records, RecordsLease;
+import domain.time_search : TimeSearch;
+import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading, LogRef;
-import log_algebra.log_source : Direction, LogSource;
+import log_algebra.log_source : Direction, LogSource, TimedRecord;
+import log_algebra.time_windows : TimeInterval;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
+import log_core.log_message : TimeKind;
 import std.parallelism : TaskPool;
 
 //! What an evaluation scans with: given by its caller, the same for all its logs
@@ -25,22 +32,27 @@ struct ScanResources
 //! @brief The records of a lease of a log, for one evaluation
 final class LeasedLog : LogSource
 {
-    private LogRef _log;
     private RecordsLease _lease;
     private ScanResources _resources;
+    private LogReading _reading; // its log, clock (read as its time column) and growing when leased; the snapshot is the lease's length
     private bool _closed;
 
+    //! @param clock - of the log: one of no reading reads as its first Time column (LogClock.of)
     //! @throws CoreException (internal) for a log of more records than a record number holds
-    this(LogRef log, RecordsLease lease, ScanResources resources)
+    this(LogRef log, RecordsLease lease, ScanResources resources, LogClock clock = LogClock.init)
     in (resources.pool !is null, "a pool of its own: no shared one by default")
     {
         import log_algebra.core_error : internalFault;
+        import log_core.column_lookup : firstTimeColumn;
 
         if (lease.records.length > uint.max)
             throw internalFault("log", "the log has more records than the record sets can number");
-        _log = log;
         _lease = lease;
         _resources = resources;
+        const columns = lease.records.columns;
+        const axis = firstTimeColumn(columns);
+        _reading = LogReading(log, lease.records.length, clock.of(axis < 0 ? TimeKind.None : columns[axis].timeKind),
+            lease.records.growing);
     }
 
     //! @brief Lets the lease go: the log is closed from then on (logClosed). By the owner of the
@@ -54,7 +66,15 @@ final class LeasedLog : LogSource
     override LogReading reading() const
     {
         checkOpen("log");
-        return LogReading(_log, _lease.records.length);
+        return readingOf(_lease.records);
+    }
+
+    // The reading of `records` of the lease
+    private LogReading readingOf(const Records records) const pure nothrow @nogc
+    {
+        LogReading reading = _reading;
+        reading.snapshot = records.length;
+        return reading;
     }
 
     override const(ColumnInfo)[] columns() const
@@ -77,7 +97,6 @@ final class LeasedLog : LogSource
     {
         import domain.anchors : Anchors;
         import domain.index.match_scan : scanMatches;
-        import log_algebra.core_error : cancelled, logClosed;
         import log_algebra.log_ref : sharedReading;
         import log_algebra.numbers : RecordNumbers;
         import std.algorithm.mutation : reverse;
@@ -86,18 +105,15 @@ final class LeasedLog : LogSource
         checkOpen(where);
         auto lease = _lease; // its own count of the store, while the blocks read
         const records = lease.records;
-        const reading = sharedReading(base.reading, LogReading(_log, records.length), where);
+        const reading = sharedReading(base.reading, readingOf(records), where);
         const numbers = base.numbers.cut(0, reading.snapshot);
         const n = numbers.length;
         const backward = direction == Direction.backward;
         uint[] found;
         bool full = limit == 0;
         Anchors anchors;
-        bool delegate() stop = _resources.cancelled;
-        if (stop is null)
-            stop = () => false;
         const ended = full || scanMatches!uint(records, 0, n, (size_t p) => numbers.at(backward ? n - 1 - p : p),
-            filter, anchors, stop,
+            filter, anchors, stopOf,
             (size_t done, const(uint)[] block) {
                 const room = limit - found.length;
                 found ~= block.length > room ? block[0 .. room] : block;
@@ -105,25 +121,161 @@ final class LeasedLog : LogSource
                 return !full;
             }, _resources.pool, _resources.progress);
         if (!ended && !full) // at the limit it is no error
-        {
-            if (records.lost || records.closing)
-                throw logClosed(where, "the log was closed or can't be read any more", "open it again");
-            throw cancelled(where);
-        }
+            throw stopped(records, where);
         if (backward)
             found.reverse();
-        return ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(found)));
+        return ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(found)), base.caveats);
+    }
+
+    override ComputedRecords inTimes(const ComputedRecords base, const(TimeInterval)[] intervals, string where)
+    {
+        import domain.index.time_scan : foldTimes;
+        import log_algebra.log_ref : sharedReading;
+        import log_algebra.numbers : RecordNumbers, Run;
+        import N = log_algebra.numbers;
+        import std.exception : assumeUnique;
+
+        checkOpen(where);
+        checkWindows(intervals, where);
+        auto lease = _lease;
+        auto records = lease.records;
+        const reading = sharedReading(base.reading, readingOf(records), where);
+        const numbers = base.numbers.cut(0, reading.snapshot);
+        Run[] sureRuns, checkRuns; // each in order: the runs of spanRuns are
+        foreach (run; searchOf(records, where).spanRuns(intervals, sampledBy(records, where)))
+        {
+            const end = run.end < reading.snapshot ? run.end : reading.snapshot;
+            if (run.begin < end)
+                (run.sure ? sureRuns : checkRuns) ~= Run(cast(uint) run.begin, cast(uint)(end - 1));
+        }
+        const sure = RecordNumbers.ofRuns(sureRuns);
+        const inSure = N.intersect(numbers, sure);
+        const toCheck = N.subtract(N.intersect(numbers, RecordNumbers.ofRuns(checkRuns)), sure);
+        bool inside(long ns)
+        {
+            import std.range : assumeSorted;
+
+            auto after = intervals.assumeSorted!((a, b) => a.to < b.to).upperBound(TimeInterval(0, ns - 1));
+            return !after.empty && after.front.from <= ns && ns <= after.front.to;
+        }
+
+        uint[] found;
+        if (!foldTimes!(uint[])(records, 0, toCheck.length, scanBlockLength, (size_t p) => cast(size_t) toCheck.at(p),
+                (ref uint[] acc, size_t record, long ns) {
+                    if (inside(ns))
+                        acc ~= cast(uint) record;
+                }, stopOf, (size_t, ref uint[] acc) { found ~= acc; return true; }, _resources.pool,
+                _resources.progress))
+            throw stopped(records, where);
+        return ComputedRecords(reading, N.unite(inSure, RecordNumbers.ofSorted(assumeUnique(found))), base.caveats);
+    }
+
+    // @throws CoreException (internal) for windows not in order and apart, or one reversed:
+    // a fault of the operation that made them (the search and the check of the times rely on it)
+    private static void checkWindows(const(TimeInterval)[] intervals, string where)
+    {
+        import log_algebra.core_error : internalFault;
+
+        foreach (i, interval; intervals)
+            if (interval.from > interval.to || (i > 0 && interval.from <= intervals[i - 1].to))
+                throw internalFault(where, "windows of time not in order and apart");
+    }
+
+    override TimedRecord[] timesOf(const ComputedRecords set, string where)
+    {
+        import domain.index.time_scan : foldTimes;
+        import log_algebra.log_ref : sharedReading;
+
+        checkOpen(where);
+        auto lease = _lease;
+        auto records = lease.records;
+        const reading = sharedReading(set.reading, readingOf(records), where);
+        searchOf(records, where); // a log without a time column
+        const numbers = set.numbers.cut(0, reading.snapshot);
+        TimedRecord[] times;
+        times.reserve(numbers.length);
+        if (!foldTimes!(TimedRecord[])(records, 0, numbers.length, scanBlockLength,
+                (size_t p) => cast(size_t) numbers.at(p),
+                (ref TimedRecord[] acc, size_t record, long ns) {
+                    if (acc.capacity == 0)
+                        acc.reserve(scanBlockLength);
+                    acc ~= TimedRecord(cast(uint) record, ns);
+                }, stopOf, (size_t, ref TimedRecord[] acc) { times ~= acc; return true; }, _resources.pool,
+                _resources.progress))
+            throw stopped(records, where);
+        return times;
+    }
+
+    override bool inOrder(string where)
+    {
+        checkOpen(where);
+        auto lease = _lease;
+        const search = searchOf(lease.records, where);
+        return search.summarized && search.inOrder(0, sampledBy(lease.records, where));
+    }
+
+    override bool firstTime(out long ns, string where)
+    {
+        checkOpen(where);
+        auto lease = _lease;
+        return searchOf(lease.records, where).firstTime(ns, sampledBy(lease.records, where));
+    }
+
+    override bool lastTime(out long ns, size_t below, string where)
+    {
+        checkOpen(where);
+        auto lease = _lease;
+        return searchOf(lease.records, where).lastTime(ns, sampledBy(lease.records, where), below);
+    }
+
+    // The search by time of `records` on their axis, the first Time column
+    // @throws CoreException (badArgument) for a log without one
+    private static TimeSearch searchOf(Records records, string where)
+    {
+        import domain.time_column : NoTimeColumn, TimeColumn;
+        import log_algebra.core_error : badArgument;
+
+        TimeColumn column;
+        if (TimeColumn.find(records.columns, "", column) != NoTimeColumn.none)
+            throw badArgument(where, "the log has no time column", "relate by time only logs with a Time column");
+        return TimeSearch(records, column);
+    }
+
+    // What a search calls before each record it reads: throws once cancelled or the log is gone
+    private void delegate() sampledBy(Records records, string where)
+    {
+        return () {
+            if (records.givesUp(stopOf))
+                throw stopped(records, where);
+        };
+    }
+
+    // Whether the evaluation was cancelled
+    private bool delegate() stopOf() const
+    {
+        auto cancelled = _resources.cancelled;
+        return cancelled is null ? () => false : cancelled;
+    }
+
+    // The error of a read of `records` stopped short: the log closed or lost, else cancelled
+    private static Exception stopped(const Records records, string where)
+    {
+        import log_algebra.core_error : cancelled, logClosed;
+
+        if (records.lost || records.closing)
+            return logClosed(where, "the log was closed or can't be read any more", "open it again");
+        return cancelled(where);
     }
 }
 
 version (unittest)
 {
     import domain.document_id : DocumentId;
-    import domain.index.match_scan : scanBlockLength;
     import domain.index.record_store : RecordStore;
     import domain.index.test_store : storeOf, TestSource, numberedLines;
     import log_algebra.core_error : CoreErrorKind, CoreException;
     import log_algebra.log_source : noLimit;
+    import std.exception : collectException;
     import log_algebra.numbers : RecordNumbers;
     import log_core.search_filter : SearchChip, SearchFilter;
     import utils.interval_set : Interval;
@@ -209,6 +361,169 @@ unittest
     auto t = TestLog(store);
     assert(t.log.reading == LogReading(testLog, 10));
     assert(t.log.columns == store.format.columns && t.log.columns.length > 0);
+}
+
+@("LeasedLog.reading: the clock given, read as the log's time column; growing as the log was when leased")
+unittest
+{
+    import domain.index.test_store : scanRest;
+    import formats.can.candump : CandumpFormat;
+    import log_algebra.clock : LogClock;
+    import log_core.log_message : TimeKind;
+
+    auto source = new TestSource("(1.000000) can0 123#00\n");
+    auto store = storeOf(source, new CandumpFormat());
+    auto pool = new TaskPool(1);
+    scope (exit)
+        pool.finish(true);
+    auto log = new LeasedLog(testLog, store.lease, ScanResources(pool), LogClock(TimeKind.None, 5));
+    assert(log.reading.clock == LogClock(TimeKind.Absolute, 5) && !log.reading.growing);
+    source.complete(false);
+    assert(!log.reading.growing, "as when leased");
+    assert(new LeasedLog(testLog, store.lease, ScanResources(pool)).reading.growing);
+    assert(TestLog(storeOf(3)).log.reading.clock == LogClock.init, "no time column: none");
+}
+
+@("LeasedLog.scan: a base's caveats go on to what it finds")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.caveats : Caveats;
+
+    auto t = TestLog(storeOf(30));
+    auto base = allOf(t.log);
+    base.caveats = Caveats([DocumentId(1), DocumentId(4)], true);
+    assert(t.log.scan(base, sevens, noLimit, Direction.forward, "scan").caveats == base.caveats);
+}
+
+version (unittest)
+{
+    import domain.index.test_store : canStore, canStoreUnsummarized, noTime;
+
+    private enum long second = 1_000_000_000;
+
+    private TimeInterval[] seconds(immutable(long)[] bounds...)
+    {
+        TimeInterval[] all;
+        for (size_t i = 0; i + 1 < bounds.length; i += 2)
+            all ~= TimeInterval(bounds[i] * second, bounds[i + 1] * second);
+        return all;
+    }
+}
+
+@("LeasedLog.inTimes: in order by the summary, the records found by search; those without a time left out")
+unittest
+{
+    auto t = TestLog(canStore([1, 2, noTime, 4, 4, 6, 7]));
+    const found = t.log.inTimes(allOf(t.log), seconds(2, 4), "range");
+    assert(found.numbers.array == [1, 3, 4]);
+    assert(t.progress.positions == 2, "only the block with a record of no time is checked");
+    assert(t.log.inTimes(allOf(t.log), seconds(0, 1, 6, 9), "range").numbers.array == [0, 5, 6]);
+}
+
+@("LeasedLog.inTimes: out of order, or without the summary, every record of the runs checked: exact")
+unittest
+{
+    auto unordered = TestLog(canStore([1, 9, 3, 4, 20, 21, 30, 31, 5, 6]));
+    assert(unordered.log.inTimes(allOf(unordered.log), seconds(4, 6), "range").numbers.array == [3, 8, 9]);
+    assert(unordered.log.inTimes(allOf(unordered.log), seconds(1, 1, 30, 30), "range").numbers.array == [0, 6]);
+    auto sampled = TestLog(canStoreUnsummarized([1, 2, 4, 3, 5, 6, 7]));
+    assert(sampled.log.inTimes(allOf(sampled.log), seconds(3, 4), "range").numbers.array == [2, 3],
+        "a sample of 2 would take it in order");
+}
+
+@("LeasedLog.inTimes: out of order, only the blocks that cross a window and the records after them are read")
+unittest
+{
+    double[] times;
+    foreach (i; 0 .. 40_000)
+        times ~= i;
+    times[1] = 0; // out of order
+    times[36_000] = 5; // in block 8
+    auto t = TestLog(canStore(times, 4096));
+    assert(t.log.inTimes(allOf(t.log), seconds(5, 6), "range").numbers.array == [5, 6, 36_000]);
+    assert(t.progress.positions == 4096 + 4096 + (40_000 - 9 * 4096), "blocks 0 and 8 and the records after the blocks");
+}
+
+@("LeasedLog.inTimes: windows out of order, overlapping or reversed are a fault of the engine")
+unittest
+{
+    auto t = TestLog(canStore([1, 2, 3]));
+    foreach (bad; [seconds(3, 4, 1, 2), seconds(1, 3, 2, 4), seconds(2, 1)])
+    {
+        auto e = collectException!CoreException(t.log.inTimes(allOf(t.log), bad, "within"));
+        assert(e !is null && e.error.kind == CoreErrorKind.internal && e.error.where == "within");
+    }
+    assert(t.log.inTimes(allOf(t.log), seconds(1, 1, 3, 3), "within").numbers.array == [0, 2]);
+}
+
+@("LeasedLog.inTimes: only the records of the base; its caveats kept")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.caveats : Caveats;
+
+    auto t = TestLog(canStore([1, 2, 3, 4, 5, 6, 7]));
+    auto base = ComputedRecords(t.log.reading, RecordNumbers.of([0, 2, 3, 6]), Caveats([DocumentId(2)]));
+    const found = t.log.inTimes(base, seconds(2, 5), "range");
+    assert(found.numbers.array == [2, 3] && found.caveats == base.caveats);
+    assert(t.log.inTimes(base, null, "range").numbers.empty);
+}
+
+@("LeasedLog.timesOf: the time of each record of a set that has one")
+unittest
+{
+    auto t = TestLog(canStore([1, 2, noTime, 4]));
+    const set = ComputedRecords(t.log.reading, RecordNumbers.of([0, 2, 3]));
+    assert(t.log.timesOf(set, "around") == [TimedRecord(0, 1 * second), TimedRecord(3, 4 * second)]);
+}
+
+@("LeasedLog.inOrder: by the summary only; without it, not known: false")
+unittest
+{
+    import domain.index.test_store : canStoreUnsummarized;
+
+    assert(TestLog(canStore([1, 2, noTime, 2, 5])).log.inOrder("x"));
+    assert(!TestLog(canStore([1, 3, 2, 5])).log.inOrder("x"));
+    assert(!TestLog(canStoreUnsummarized([1, 2, 3])).log.inOrder("x"), "a sample would say in order");
+}
+
+@("LeasedLog.firstTime: of the first record with a time")
+unittest
+{
+    long time;
+    assert(TestLog(canStore([noTime, 3, 1, 5, noTime])).log.firstTime(time, "x") && time == 3 * second);
+    assert(!TestLog(canStore([noTime, noTime])).log.firstTime(time, "x"));
+}
+
+@("LeasedLog.lastTime: of the last record with a time below a record")
+unittest
+{
+    auto t = TestLog(canStore([noTime, 3, 1, 5, noTime]));
+    long time;
+    assert(t.log.lastTime(time, size_t.max, "x") && time == 5 * second);
+    assert(t.log.lastTime(time, 3, "x") && time == 1 * second);
+    assert(!t.log.lastTime(time, 1, "x"));
+}
+
+@("LeasedLog.inTimes: a log without a time column is a wrong argument; closed and cancelled as for a scan")
+unittest
+{
+    import std.exception : collectException;
+
+    auto plain = TestLog(storeOf(5));
+    auto e = collectException!CoreException(plain.log.inTimes(allOf(plain.log), seconds(1, 2), "range"));
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "range");
+    long time;
+    assert(collectException!CoreException(plain.log.firstTime(time, "x")) !is null);
+
+    auto cancelled = TestLog(canStore([1, 9, 3, 4]));
+    cancelled.cancel.on = true;
+    assert(errorOf(cancelled.log.inTimes(allOf(cancelled.log), seconds(4, 6), "range")) == CoreErrorKind.cancelled);
+    auto closed = TestLog(canStore([1, 9, 3, 4]));
+    const base = allOf(closed.log);
+    closed.log.close();
+    assert(errorOf(closed.log.inTimes(base, seconds(4, 6), "range")) == CoreErrorKind.logClosed);
 }
 
 @("LeasedLog.scan: the records of a base a filter matches, forward and backward, with or without a limit")

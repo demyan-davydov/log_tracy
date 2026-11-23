@@ -114,3 +114,55 @@ void summarizeTimes(RecordStore store)
         foldTimeBlocks(store.records, range[0], range[1], store.timeBlockLength, () => false,
             (ref const TimeBlock block) => store.appendTimeBlock(block));
 }
+
+//! A record of no time, in the lists of canLines
+enum long noTime = long.min;
+
+//! @returns lines of candump (formats/can/candump: a Time column of UTC) at the times
+//!   `seconds`, "no time" lines for noTime
+string canLines(const(double)[] seconds)
+{
+    import std.format : format;
+
+    string text;
+    foreach (t; seconds)
+        text ~= t == noTime ? "no time\n" : format!"(%.6f) can0 123#00\n"(t);
+    return text;
+}
+
+//! @returns a store of candump lines at the times `seconds` (canLines) over `source`,
+//!   its time summary built of blocks of `blockLength` records
+RecordStore canStore(TestSource source, size_t blockLength = 2)
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto store = storeOf(source, new CandumpFormat(), TimeSummaryOptions(blockLength));
+    summarizeTimes(store);
+    return store;
+}
+
+//! ditto, over a source of its own
+RecordStore canStore(const(double)[] seconds, size_t blockLength = 2)
+{
+    return canStore(new TestSource(canLines(seconds)), blockLength);
+}
+
+// A flag is no length: canStoreUnsummarized has no summary
+@disable RecordStore canStore(const(double)[] seconds, bool summary);
+
+//! @returns a store of candump lines at the times `seconds` (canLines) over `source`, of no
+//!   time summary (one of no block at all: of no use from the first one)
+RecordStore canStoreUnsummarized(TestSource source)
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto store = storeOf(source, new CandumpFormat(), TimeSummaryOptions(2, 0));
+    summarizeTimes(store);
+    return store;
+}
+
+//! ditto, over a source of its own
+RecordStore canStoreUnsummarized(const(double)[] seconds)
+{
+    return canStoreUnsummarized(new TestSource(canLines(seconds)));
+}

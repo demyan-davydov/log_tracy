@@ -65,21 +65,22 @@ private ComputedRecords found(string op, LogSources logs, const ComputedRecords 
 ComputedRecords unite(const ComputedRecords a, const ComputedRecords b)
 {
     const reading = sharedReading(a.reading, b.reading, "unite");
-    return ComputedRecords(reading, N.unite(belowOf(a.numbers, reading), belowOf(b.numbers, reading)));
+    return ComputedRecords(reading, N.unite(belowOf(a.numbers, reading), belowOf(b.numbers, reading)),
+        a.caveats.join(b.caveats));
 }
 
 //! @returns the records of both `a` and `b`; ditto
 ComputedRecords intersect(const ComputedRecords a, const ComputedRecords b)
 {
     const reading = sharedReading(a.reading, b.reading, "intersect");
-    return ComputedRecords(reading, N.intersect(belowOf(a.numbers, reading), b.numbers));
+    return ComputedRecords(reading, N.intersect(belowOf(a.numbers, reading), b.numbers), a.caveats.join(b.caveats));
 }
 
 //! @returns the records of `a` not in `b`; ditto
 ComputedRecords subtract(const ComputedRecords a, const ComputedRecords b)
 {
     const reading = sharedReading(a.reading, b.reading, "subtract");
-    return ComputedRecords(reading, N.subtract(belowOf(a.numbers, reading), b.numbers));
+    return ComputedRecords(reading, N.subtract(belowOf(a.numbers, reading), b.numbers), a.caveats.join(b.caveats));
 }
 
 //! @returns the records of `base` not in `a`; ditto
@@ -94,13 +95,14 @@ ComputedRecords within(const ComputedRecords a, const SpanSet spans)
 {
     LogReading spansReading;
     if (!spans.readingOf(a.reading.log.log, spansReading))
-        return ComputedRecords(a.reading, RecordNumbers.init);
+        return ComputedRecords(a.reading, RecordNumbers.init, a.caveats.join(spans.caveats));
     const reading = sharedReading(a.reading, spansReading, "within");
     Run[] runs;
     foreach (interval; spans.mergedIntervals(a.reading.log.log))
         if (interval.first <= uint.max)
             runs ~= Run(cast(uint) interval.first, cast(uint)(interval.last < uint.max ? interval.last : uint.max));
-    return ComputedRecords(reading, N.intersect(belowOf(a.numbers, reading), RecordNumbers.ofRuns(runs)));
+    return ComputedRecords(reading, N.intersect(belowOf(a.numbers, reading), RecordNumbers.ofRuns(runs)),
+        a.caveats.join(spans.caveats));
 }
 
 //! @returns the records of `a` below `snapshot`, of a reading of that length if it had more
@@ -109,19 +111,19 @@ ComputedRecords below(const ComputedRecords a, size_t snapshot)
     LogReading reading = a.reading;
     if (snapshot < reading.snapshot)
         reading.snapshot = snapshot;
-    return ComputedRecords(reading, belowOf(a.numbers, reading));
+    return ComputedRecords(reading, belowOf(a.numbers, reading), a.caveats);
 }
 
 //! @returns the records of `a` after `record`
 ComputedRecords after(const ComputedRecords a, uint record)
 {
-    return ComputedRecords(a.reading, a.numbers.cut(ulong(record) + 1, ulong.max));
+    return ComputedRecords(a.reading, a.numbers.cut(ulong(record) + 1, ulong.max), a.caveats);
 }
 
 //! @returns the records of `a` before `record`
 ComputedRecords before(const ComputedRecords a, uint record)
 {
-    return ComputedRecords(a.reading, a.numbers.cut(0, record));
+    return ComputedRecords(a.reading, a.numbers.cut(0, record), a.caveats);
 }
 
 //! @returns `limit` records of `a` from its position `offset`, fewer at its end
@@ -129,15 +131,15 @@ ComputedRecords slice(const ComputedRecords a, size_t offset, size_t limit)
 {
     const length = a.numbers.length;
     if (offset >= length || limit == 0)
-        return ComputedRecords(a.reading, RecordNumbers.init);
+        return ComputedRecords(a.reading, RecordNumbers.init, a.caveats);
     const end = limit < length - offset ? offset + limit : length;
-    return ComputedRecords(a.reading, a.numbers.cut(a.numbers.at(offset), ulong(a.numbers.at(end - 1)) + 1));
+    return ComputedRecords(a.reading, a.numbers.cut(a.numbers.at(offset), ulong(a.numbers.at(end - 1)) + 1), a.caveats);
 }
 
 //! @returns the records of `a` numbered `from` to `to`, both included
 ComputedRecords numbers(const ComputedRecords a, uint from, uint to)
 {
-    return ComputedRecords(a.reading, a.numbers.cut(from, ulong(to) + 1));
+    return ComputedRecords(a.reading, a.numbers.cut(from, ulong(to) + 1), a.caveats);
 }
 
 //! @returns the record of `a` at the position `k`
@@ -229,6 +231,24 @@ unittest
     assert(within(a, elsewhere).numbers.empty, "no spans of its log");
     const anew = SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [LogReading(LogRef(DocumentId(1), 2), 40)]);
     assert(errorOf(within(a, anew)) == CoreErrorKind.logClosed);
+}
+
+@("ComputedRecords.caveats: joined by the operations of sets and within, kept by cuts and slices")
+unittest
+{
+    import log_algebra.caveats : Caveats;
+
+    auto a = set(100, 1, 2, 3, 50), b = set(100, 2, 3, 4);
+    a.caveats = Caveats([DocumentId(2)]);
+    b.caveats = Caveats([DocumentId(3)], true);
+    const both = Caveats([DocumentId(2), DocumentId(3)], true);
+    assert(unite(a, b).caveats == both && intersect(a, b).caveats == both && subtract(a, b).caveats == both);
+    assert(complement(b, a).caveats == both);
+    foreach (cut; [below(a, 10), after(a, 1), before(a, 9), slice(a, 1, 2), numbers(a, 0, 5)])
+        assert(cut.caveats == a.caveats);
+    const reading = LogReading(LogRef(DocumentId(1), 1), 100);
+    const spans = SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [reading], Caveats([DocumentId(5)]));
+    assert(within(a, spans).caveats == Caveats([DocumentId(2), DocumentId(5)]));
 }
 
 @("below, after, before: the records of a set cut, written out or as runs alike")
