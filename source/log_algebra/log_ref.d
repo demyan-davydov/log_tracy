@@ -50,6 +50,25 @@ LogReading sharedReading(in LogReading x, in LogReading y, string where) pure
     return x.snapshot <= y.snapshot ? x : y;
 }
 
+//! @returns true if a value of the reading `value` may change when the log grows: the log
+//!   (read as `log` by the evaluation) grows, or has records past the snapshot of the value
+//!   (not judged by it). What marks a result undecided judges by it
+bool mayGrow(in LogReading value, in LogReading log) pure nothrow @nogc
+{
+    return log.growing || value.snapshot < log.snapshot;
+}
+
+@("mayGrow: a growing log, or one with records past the value")
+unittest
+{
+    const log = LogReading(LogRef(DocumentId(1), 1), 10);
+    assert(!mayGrow(log, log));
+    assert(mayGrow(LogReading(LogRef(DocumentId(1), 1), 5), log), "records past the value not judged");
+    LogReading growing = log;
+    growing.growing = true;
+    assert(mayGrow(log, growing));
+}
+
 @("sharedReading: the shorter of two readings of one log; another log or generation is an error")
 unittest
 {

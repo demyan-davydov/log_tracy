@@ -96,6 +96,7 @@ ComputedRecords within(const ComputedRecords a, const SpanSet spans)
     LogReading spansReading;
     if (!spans.readingOf(a.reading.log.log, spansReading))
         return ComputedRecords(a.reading, RecordNumbers.init, a.caveats.join(spans.caveats));
+    spansReading.clock = a.reading.clock; // the times of spans are their log's own: no clock to agree on
     const reading = sharedReading(a.reading, spansReading, "within");
     Run[] runs;
     foreach (interval; spans.mergedIntervals(a.reading.log.log))
@@ -249,6 +250,19 @@ unittest
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
     const spans = SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [reading], Caveats([DocumentId(5)]));
     assert(within(a, spans).caveats == Caveats([DocumentId(2), DocumentId(5)]));
+}
+
+@("within: spans found by another clock of their log still hold: their times are their log's own")
+unittest
+{
+    import log_algebra.clock : LogClock;
+    import log_core.log_message : TimeKind;
+
+    const a = set(100, 1, 5, 6);
+    LogReading byOther = LogReading(LogRef(DocumentId(1), 1), 100, LogClock(TimeKind.Local, 5, true));
+    const spans = SpanSet.of([Span(DocumentId(1), Interval(5, 6))], [byOther]);
+    const inside = within(a, spans);
+    assert(inside.numbers.array == [5, 6] && inside.reading.clock == a.reading.clock);
 }
 
 @("below, after, before: the records of a set cut, written out or as runs alike")

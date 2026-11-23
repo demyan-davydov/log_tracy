@@ -155,6 +155,7 @@ private ComputedRecords neighbours(Neighbourhood kind, LogSources logs, const Co
     import log_algebra.caveats : Caveats;
     import log_algebra.clock : plus;
     import log_algebra.core_error : badArgument;
+    import log_algebra.log_ref : mayGrow;
     import log_algebra.numbers : RecordNumbers;
     import log_algebra.time_join : byTime, nearestOf, TimePoint;
     import std.conv : to;
@@ -177,7 +178,7 @@ private ComputedRecords neighbours(Neighbourhood kind, LogSources logs, const Co
     // A window is passed once the log got past its end, if its times go in order; out of
     // order (or not known to be in order), a later record may have any time
     const ySnapshot = y.reading.snapshot < yRead.snapshot ? y.reading.snapshot : yRead.snapshot;
-    const yMayGrow = yRead.growing || ySnapshot < yRead.snapshot;
+    const yMayGrow = mayGrow(y.reading, yRead);
     const yInOrder = yMayGrow && ys.inOrder(op);
     long last;
     const hasLast = yInOrder && ys.lastTime(last, ySnapshot, op);
