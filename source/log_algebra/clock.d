@@ -1,0 +1,108 @@
+//! The clock of a log as the record sets read it (docs/stories/record-sets.md, the explicit
+//! clocks of logs): how its time is read (TimeKind: UTC, local without a zone, without a year, since
+//! boot) and the offset that puts it on the common axis of the logs of an evaluation; whether
+//! the offset was checked. The axis is the first Time column of a log for now. The clocks are
+//! given by the evaluation (OpenedLog.clock), the binding keeps them per log.
+module log_algebra.clock;
+
+import log_algebra.log_ref : LogRef;
+import log_core.log_message : TimeKind;
+
+//! @brief How the record sets read the time of a log. LogClock.init: as its time column, no offset
+struct LogClock
+{
+    TimeKind reading; //!< how the time of the log is read; None: as its time column (of())
+    long offset; //!< ns: a time of the log plus it is on the common axis
+    bool checked; //!< the offset was checked (given by the model): the clock is aligned with other checked ones
+
+    //! @returns the clock, read as `column` (the kind of the log's time column) if it says nothing
+    LogClock of(TimeKind column) const pure nothrow @nogc
+    {
+        LogClock clock = this;
+        if (clock.reading == TimeKind.None)
+            clock.reading = column;
+        return clock;
+    }
+
+    //! @returns the time `ns` of the log on the common axis, saturated at its ends
+    long onAxis(long ns) const pure nothrow @nogc
+    {
+        return plus(ns, offset);
+    }
+
+    //! @returns the time `t` of the common axis in the log's own time, saturated at its ends
+    long ofAxis(long t) const pure nothrow @nogc
+    {
+        return offset == long.min ? (t >= 0 ? long.max : plus(t + 1, long.max)) : plus(t, -offset);
+    }
+
+    // UTC needs no check; an offset checked is trusted
+    private bool trusted() const pure nothrow @nogc
+    {
+        return checked || reading == TimeKind.Absolute;
+    }
+}
+
+//! @returns `a + b` saturated at the ends of long, not wrapped: a time plus a duration or an
+//!   offset given by a script may be anything
+long plus(long a, long b) pure nothrow @nogc
+{
+    import core.checkedint : adds;
+
+    bool overflow;
+    const sum = adds(a, b, overflow);
+    return overflow ? (b > 0 ? long.max : long.min) : sum;
+}
+
+//! @returns true if the times of the logs `a` and `b` by their clocks are on one axis: one log,
+//!   or both clocks UTC or checked. Else an operation across them goes on, its result marked
+//!   (log_algebra/caveats)
+bool aligned(in LogRef a, in LogClock clockA, in LogRef b, in LogClock clockB) pure nothrow @nogc
+{
+    return a.sameLog(b) || (clockA.trusted && clockB.trusted);
+}
+
+@("LogClock: a time of the log on the common axis and back, by its offset")
+unittest
+{
+    const clock = LogClock(TimeKind.Local, -3600 * 1_000_000_000L, true);
+    assert(clock.onAxis(5_000_000_000_000) == 5_000_000_000_000 - 3600 * 1_000_000_000L);
+    assert(clock.ofAxis(clock.onAxis(77)) == 77);
+}
+
+@("LogClock.onAxis: saturated, not wrapped, at the ends of the axis")
+unittest
+{
+    assert(LogClock(TimeKind.Absolute, long.max).onAxis(5) == long.max);
+    assert(LogClock(TimeKind.Absolute, long.min).onAxis(-5) == long.min);
+    assert(LogClock(TimeKind.Absolute, -10).ofAxis(long.max) == long.max);
+}
+
+@("plus: a sum saturated at the ends of long")
+unittest
+{
+    assert(plus(1, 2) == 3 && plus(long.max, 1) == long.max && plus(long.min, -1) == long.min);
+    assert(plus(long.max, long.min) == -1);
+}
+
+@("LogClock.of: a clock of no reading reads as the time column of its log")
+unittest
+{
+    assert(LogClock().of(TimeKind.Absolute) == LogClock(TimeKind.Absolute));
+    assert(LogClock(TimeKind.None, 5).of(TimeKind.Local) == LogClock(TimeKind.Local, 5));
+    assert(LogClock(TimeKind.Local, 0, true).of(TimeKind.Absolute) == LogClock(TimeKind.Local, 0, true), "given: kept");
+}
+
+@("aligned: one log; two logs of UTC or of offsets checked; else not")
+unittest
+{
+    import domain.document_id : DocumentId;
+
+    const a = LogRef(DocumentId(1), 1), b = LogRef(DocumentId(2), 1);
+    const utc = LogClock(TimeKind.Absolute), local = LogClock(TimeKind.Local), checked = LogClock(TimeKind.Local, 7, true);
+    assert(aligned(a, local, a, local), "one log");
+    assert(aligned(a, utc, b, utc));
+    assert(aligned(a, utc, b, checked) && aligned(a, checked, b, checked));
+    assert(!aligned(a, utc, b, local) && !aligned(a, local, b, local));
+    assert(!aligned(a, LogClock(TimeKind.SinceBoot), b, LogClock(TimeKind.SinceBoot)));
+}

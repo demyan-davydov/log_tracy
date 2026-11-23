@@ -5,6 +5,7 @@
 module log_algebra.spans;
 
 import domain.document_id : DocumentId;
+import log_algebra.caveats : Caveats;
 import log_algebra.log_ref : LogReading;
 import utils.interval_set : Interval;
 
@@ -39,11 +40,12 @@ struct SpanSet
 {
     private immutable(Span)[] _spans;
     private immutable(LogReading)[] _readings; // one per log, in the order of the logs
+    private Caveats _caveats;
 
     //! @returns the spans `spans`, in any order, ordered; `readings` has the reading of each of
-    //!   their logs (more are dropped)
+    //!   their logs (more are dropped); `caveats` its caveats
     //! @throws CoreException (internal) if a span's log has no reading
-    static SpanSet of(const(Span)[] spans, const(LogReading)[] readings)
+    static SpanSet of(const(Span)[] spans, const(LogReading)[] readings, const Caveats caveats = Caveats.init)
     {
         import log_algebra.core_error : internalFault;
         import std.algorithm.searching : countUntil;
@@ -61,7 +63,14 @@ struct SpanSet
             kept ~= readings[at];
         }
         set._readings = assumeUnique(kept);
+        set._caveats = caveats;
         return set;
+    }
+
+    //! @returns its caveats
+    Caveats caveats() const pure nothrow @nogc
+    {
+        return _caveats;
     }
 
     //! @returns the reading of each log of the spans, in the order of the logs
@@ -114,7 +123,7 @@ struct SpanSet
         const first = firstOfLog(log.toInt), end = firstOfLog(log.toInt + 1L);
         foreach (i, ref reading; _readings)
             if (reading.log.log == log)
-                return SpanSet(_spans[first .. end], _readings[i .. i + 1]);
+                return SpanSet(_spans[first .. end], _readings[i .. i + 1], _caveats);
         return SpanSet.init;
     }
 

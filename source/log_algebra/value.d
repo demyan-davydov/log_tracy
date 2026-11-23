@@ -1,11 +1,12 @@
-//! The values of the record sets, computed: a record set, a set of spans, a table, a scalar
-//! (a number, a time, a duration, a record). What an expression gives when it is evaluated.
+//! The values of the record sets, computed: a record set, a set of spans, windows of time, a
+//! table, a scalar (a number, a time, a duration, a record). What an expression gives when it is evaluated.
 module log_algebra.value;
 
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogRef;
 import log_algebra.spans : SpanSet;
 import log_algebra.table : Table;
+import log_algebra.time_windows : TimeWindows;
 import std.sumtype : SumType;
 
 //! A number: a count, a position
@@ -37,7 +38,7 @@ struct RecordRef
 alias Scalar = SumType!(Number, Moment, Elapsed, RecordRef);
 
 //! A computed value
-alias Value = SumType!(ComputedRecords, SpanSet, Table, Scalar);
+alias Value = SumType!(ComputedRecords, SpanSet, TimeWindows, Table, Scalar);
 
 // A guard of the shape of Value, not of logic of its own: it couldn't fail before the code
 @("Value: holds each kind and gives it back")
@@ -55,5 +56,6 @@ unittest
     const time = Value(Scalar(Moment(5)));
     assert(time.match!((const Scalar s) => s.match!((Moment m) => m.ns == 5, _ => false), _ => false));
     assert(Value(SpanSet.init).match!((const SpanSet _) => true, _ => false));
+    assert(Value(TimeWindows.init).match!((const TimeWindows _) => true, _ => false));
     assert(Value(Table.init).match!((const Table _) => true, _ => false));
 }

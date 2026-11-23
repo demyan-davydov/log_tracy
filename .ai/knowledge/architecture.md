@@ -121,15 +121,23 @@ ptable  ←  ptable_text  ←  ui
   (`domain/time_column`: `TimeColumn.find` by id or the first Time column, `log_core/column_lookup.firstTimeColumn`, why there is none
   as `NoTimeColumn`; `mcp/time_text.timeColumnOf` turns that into the model's error); the search
   of records by their time (`domain/time_search.TimeSearch`: in order or not, the first record at
-  or past a time, the runs of records that may hold a span, `RecordRun`), over the time summary
+  or past a time, the runs of records that may hold a span, `RecordRun`; on the axis, the first
+  Time column, `axis`: `firstTime` / `lastTime` (below a record) by `timeOf`, and `spanRuns`,
+  the runs holding windows of time (`TimeInterval`), found by search only by a summary of
+  records in order, `TimeRun.sure` where every record has a time; out of order the blocks that
+  cross a window; without a summary all to check: no sample trusted), over the time summary
   of the records when it is of the column asked (`Records.timeBlocks`, the times by
   `Records.timeOf`, no decoding), over a sample and decoded records otherwise. What reads
-  records by time (`mcp/time_range`, the record sets) calls it. Knows formats only through `LogFormat`,
+  records by time (`mcp/time_range`, the record sets) calls it. `Records.growing` of a lease:
+  more records could come after these when it was taken (bytes not split yet, a source not
+  complete), taken by `RecordStore.lease` on the holder's thread, which polls the source: the
+  one definition of a growing log. Knows formats only through `LogFormat`,
   `detectFormat` and the interfaces a format may add, asked by a cast (`PartedFormat`,
   `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`).
 - `log_algebra/`: the engine of the record sets (`docs/stories/record-sets.md`, being built
   by the stages of its plan): pure D, no JS, Sciter or MCP. Its values so far: `LogRef` (a
-  document and its generation, no lease) and `LogReading` (with the length of the log then),
+  document and its generation, no lease) and `LogReading` (with the length of the log then, the
+  clock it was computed by and whether the log was growing),
   `numbers` (`RecordNumbers`, sorted and each once, written out or as runs (`Run`, counted:
   `at` and `rank` by a binary search; every record of a log is one run); `NumberCursor.advance`
   leaps by an exponential search; `unite`, `intersect`, `subtract`, `complement` take either
@@ -138,20 +146,35 @@ ptable  ←  ptable_text  ←  ui
   each of its logs, `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
   may be a set; `TableBuilder`; immutable, as every value: it may go to another thread),
   `computed_records` (`ComputedRecords`: numbers with the reading of their log), `value`
-  (`Value`, `Scalar`), `key` (`Key`: none, columns, or a group extracted from the opening and
+  (`Value`: records, spans, windows of time, a table, a scalar; `Scalar`), `key` (`Key`: none, columns, or a group extracted from the opening and
   the closing record, checked when made), `core_error` (`CoreError`; `CoreException` inside,
   made by `badArgument`, `internalFault`, `logClosed`, `cancelled`; `coreErrorOf` turns the
   errors of the layers below into one: a text for the window by the kind its caller gives, it
   may mean a wrong argument or a log no longer there); `log_ref.sharedReading` (the reading
-  of a result of two values: one log, one generation, the shorter snapshot); `log_source`
+  of a result of two values: one log, one generation, one clock, the shorter snapshot);
+  `clock` (`LogClock`: how the time of a log is read, a `TimeKind`, none: as its time column;
+  the offset to the common axis; checked; `aligned`: one log, or both UTC or checked);
+  `caveats` (`Caveats` of `ComputedRecords`, `SpanSet`, `TimeWindows`: logs related by clocks
+  not aligned, a flag of records left undecided; an operation joins its operands'); `plus` of
+  `clock`: times and durations added saturated; `time_windows`
+  (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined, with the
+  readings of the logs that made them: `within` refuses them, `logClosed`, once the clock of
+  such a log changed); `time_join` (`nearestOf`: the nearest records of a set at or before and at
+  or after a time, a record not its own: neighbours, clock offsets, later ASOF); `log_source`
   (`LogSource`: reading, columns, `scan` of a computed set as its base, with a limit and a
-  `Direction`, named by the operation of the script that scans; `LogSources`: the logs of an
-  evaluation by document), `evaluation` (`Evaluation`, the `LogSources` of one evaluation:
-  each log leased once, when first asked for, by the caller's `LogOpener` (a lease with its
-  generation, `OpenedLog`; it throws only a `CoreException`), held to `close()` by the owner
+  `Direction`, named by the operation of the script that scans; by time on the axis, the
+  log's own time: `inTimes` (windows in order and apart, else `internalFault`), `timesOf`
+  (`TimedRecord`), `inOrder` (by the time summary only), `firstTime`, `lastTime` (below a
+  record);
+  `LogSources`: the logs of an evaluation by document), `evaluation` (`Evaluation`, the
+  `LogSources` of one evaluation: each log leased once, when first asked for, by the caller's
+  `LogOpener` (a lease taken with the time summary asked for, its generation and the clock the
+  caller keeps for the log, `OpenedLog`; it throws only a `CoreException`), held to `close()`
+  by the owner
   of the evaluation: one snapshot per log for every operation; `TestEvaluation` for the
   unittests), `leased_log` (`LeasedLog`: a `RecordsLease` taken with its generation by the
-  caller, scanned by `scanMatches` on the `ScanResources` of an evaluation: a pool of its own,
+  caller, scanned by `scanMatches` (by time: `TimeSearch.spanRuns` and `foldTimes`, records of
+  runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own,
   progress, cancel; a scan holds its own copy of the lease; a scan cut short is no error at
   its limit, `logClosed` for records lost or closing or the log let go by `close`, else
   `cancelled`), `predicate` (`Predicate`, a description: and, or, not over conditions
@@ -161,7 +184,11 @@ ptable  ←  ptable_text  ←  ui
   over computed values, a script narrows the base, then filters; no state of their own:
   `all` (one run) asks the `LogSources` for the log it is given, `where` / `first` / `last`
   for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
-  are pure; every number of a result below the shortest snapshot of its operands).
+  are pure; every number of a result below the shortest snapshot of its operands),
+  `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
+  `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided count
+  marked, `clockOffsets` → `Table`: times put on the common axis by the clocks of the
+  evaluation, a record without a time in no result).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
@@ -814,7 +841,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     the window scans and folds on a pool of its own: on the shared one its blocks queue
     before those of an index, and closing a document waits for its index's scan;
   - `ProgressReporter` (`progress`): publishes the `PassProgress` of a pass, throttled;
-  - the time summary stage (`LogIndex.buildTimes`, over `foldTimeBlocks` of `time_scan`: a
+  - the time summary stage (`LogIndex.buildTimes`, over `foldTimeBlocks` of `time_scan`, on
+    its `foldTimes`, the times of records by positions folded without decoding: a
     block of the summary folded from the times of its records, `Records.timeOf`, in parallel,
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:

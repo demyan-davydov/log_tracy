@@ -322,20 +322,28 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
             throw unreadableError(span.log);
     }
 
-    // The date of a time of day: the first record of the log with a time, among its first
-    // ones, or else of a sample of all of it
+    // The date of a time of day: the first record of the log with a time, by the summary;
+    // without it (or of another column than the axis) among its first ones, or else of a
+    // sample of all of it: a log loading may have no summary near its end
+    const search = TimeSearch(records, span.column);
     long day;
     bool dayKnown;
-    foreach (record; 0 .. n < dateRecords ? n : dateRecords)
+    const bySummary = search.axis && search.summarized;
+    if (bySummary)
+        dayKnown = search.firstTime(day, &sampled);
+    else
     {
-        sampled();
-        if ((dayKnown = span.column.timeAt(records, record, msg, day)) == true)
-            break;
-    }
-    for (size_t i = 0; !dayKnown && n > 1 && i < samples; ++i)
-    {
-        sampled();
-        dayKnown = span.column.timeAt(records, i * (n - 1) / (samples - 1), msg, day);
+        foreach (record; 0 .. n < dateRecords ? n : dateRecords)
+        {
+            sampled();
+            if ((dayKnown = span.column.timeAt(records, record, msg, day)) == true)
+                break;
+        }
+        for (size_t i = 0; !dayKnown && n > 1 && i < samples; ++i)
+        {
+            sampled();
+            dayKnown = span.column.timeAt(records, i * (n - 1) / (samples - 1), msg, day);
+        }
     }
     if (args.has("from_time"))
         span.from = span.column.readColumnTime(arguments["from_time"], "from_time", zone, day, span.dateOfLog);
@@ -358,13 +366,15 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     if (!info.state.loaded && !span.partial)
     {
         long lastTime;
-        size_t record = n;
         bool known;
-        while (record > 0 && n - record < 1000 && !known)
-        {
-            sampled();
-            known = span.column.timeAt(records, --record, msg, lastTime);
-        }
+        if (bySummary)
+            known = search.lastTime(lastTime, &sampled);
+        else
+            for (size_t record = n; record > 0 && n - record < 1000 && !known;)
+            {
+                sampled();
+                known = span.column.timeAt(records, --record, msg, lastTime);
+            }
         if (!known || span.to > lastTime || !span.column.moment)
         {
             data["records"] = 0L;
@@ -374,7 +384,6 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         }
     }
 
-    const search = TimeSearch(records, span.column);
     size_t first, end;
     if (span.column.moment && search.inOrder(samples, &sampled)
         && search.firstReaching(span.from, false, first, &sampled)
