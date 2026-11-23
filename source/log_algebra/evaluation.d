@@ -1,0 +1,223 @@
+//! An evaluation of a program of the record sets: the logs it reads, each leased once, when it
+//! is first asked for, and held until the owner of the evaluation lets them go. One lease per
+//! log gives every operation of the evaluation the same snapshot of it. The leases are taken
+//! by the caller's opener (with their generation, on the thread of the store); the scans run
+//! on the resources the evaluation is given.
+module log_algebra.evaluation;
+
+import domain.document_id : DocumentId;
+import domain.index.record_store : RecordsLease;
+import log_algebra.leased_log : LeasedLog, ScanResources;
+import log_algebra.log_ref : LogRef;
+import log_algebra.log_source : LogSource, LogSources;
+
+//! A log as its caller opened it for an evaluation: the lease of its records and the
+//! generation of the log they were leased of, taken together
+struct OpenedLog
+{
+    LogRef log;
+    RecordsLease lease;
+}
+
+//! @brief Opens the log `log` for an evaluation. Called on the thread of the evaluation (from
+//! Evaluation.of, inside an operation): it takes the lease and the generation on the thread
+//! of the store itself, and waits for them. It judges no generation (the evaluation does) and
+//! throws only a CoreException: logClosed for a log no longer there, cancelled for a caller
+//! stopping or a store that didn't answer in time
+alias LogOpener = OpenedLog delegate(DocumentId log);
+
+//! @brief The logs of one evaluation, each leased once. Used by one thread; its scans run in
+//! parallel on its resources. Its owner closes it on every path (`scope (exit) close()`):
+//! a lease left to the GC is never let go (its finalizer can't), and the store of the log,
+//! its mapped file and its offsets stay open until the process ends
+final class Evaluation : LogSources
+{
+    private LogOpener _open;
+    private ScanResources _resources;
+    private LeasedLog[DocumentId] _logs;
+    private bool _closed;
+
+    this(LogOpener open, ScanResources resources)
+    in (open !is null)
+    in (resources.pool !is null, "a pool of its own: no shared one by default")
+    {
+        _open = open;
+        _resources = resources;
+    }
+
+    override LogSource of(DocumentId log, string where)
+    {
+        import log_algebra.core_error : CoreException, internalFault, logClosed;
+
+        if (_closed)
+            throw logClosed(where, "the evaluation is over: its logs were let go", "evaluate again");
+        if (auto leased = log in _logs)
+            return *leased;
+        LeasedLog leased;
+        try
+        {
+            auto opened = _open(log);
+            if (opened.log.log != log)
+                throw internalFault(where, "log " ~ log.toString ~ " was opened as log " ~ opened.log.log.toString);
+            // A log too long for record numbers throws here: `opened` lets the lease go
+            leased = new LeasedLog(opened.log, opened.lease, _resources);
+        }
+        catch (CoreException e)
+        {
+            e.error.where = where; // of the opener or of the log: what failed is the operation that asked
+            throw e;
+        }
+        _logs[log] = leased;
+        return leased;
+    }
+
+    //! @brief Lets every log of the evaluation go: they are closed from then on (logClosed).
+    //! By the owner of the evaluation, on every path, not while a scan runs; again: nothing
+    void close() nothrow
+    {
+        foreach (leased; _logs.byValue)
+            leased.close();
+        _logs = null;
+        _closed = true;
+    }
+}
+
+version (unittest)
+{
+    import domain.index.match_scan : ScanProgress;
+    import domain.index.record_store : RecordStore;
+    import std.parallelism : TaskPool;
+
+    //! The logs of a test by their documents, each of its generation (1 at first); an object,
+    //! so that the opener's delegate may hold it (a struct may move)
+    final class TestLogs
+    {
+        size_t[DocumentId] opened; // how many times each log was opened
+        private RecordStore[DocumentId] _stores;
+        private uint[DocumentId] _generations;
+
+        this(RecordStore[DocumentId] stores)
+        {
+            _stores = stores;
+            foreach (id, _; stores)
+                _generations[id] = 1;
+        }
+
+        //! @brief The log `id` is read anew from now on: its generation is one more
+        void readAnew(DocumentId id)
+        {
+            ++_generations[id];
+        }
+
+        OpenedLog open(DocumentId id)
+        {
+            import log_algebra.core_error : logClosed;
+
+            auto store = id in _stores;
+            if (store is null)
+                throw logClosed("open", "no log " ~ id.toString ~ " in this test", "open it");
+            ++opened.require(id, 0);
+            return OpenedLog(LogRef(id, _generations[id]), store.lease);
+        }
+    }
+
+    //! An evaluation of the logs of a test, scanned on a pool of its own; closed and the pool
+    //! finished when the test ends
+    struct TestEvaluation
+    {
+        TaskPool pool;
+        ScanProgress progress;
+        TestLogs logs;
+        Evaluation evaluation;
+
+        @disable this(this);
+
+        this(RecordStore[DocumentId] stores)
+        {
+            pool = new TaskPool(2);
+            progress = new ScanProgress;
+            logs = new TestLogs(stores);
+            evaluation = new Evaluation(&logs.open, ScanResources(pool, progress));
+        }
+
+        ~this()
+        {
+            if (evaluation !is null)
+                evaluation.close();
+            if (pool !is null)
+                pool.finish(true);
+        }
+    }
+}
+
+@("Evaluation.of: one lease per log, however many times an evaluation asks for it")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10), DocumentId(2): storeOf(20)]);
+    auto first = t.evaluation.of(DocumentId(1), "where");
+    assert(t.evaluation.of(DocumentId(1), "first") is first);
+    assert(t.evaluation.of(DocumentId(2), "where").reading.snapshot == 20);
+    assert(t.logs.opened == [DocumentId(1): size_t(1), DocumentId(2): 1]);
+}
+
+@("Evaluation.of: the opener's error as it is, named by the operation that asked")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import std.exception : collectException;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
+    auto e = collectException!CoreException(t.evaluation.of(DocumentId(7), "where"));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "where", e.error.where);
+    assert(e.error.hint == "open it");
+}
+
+@("Evaluation: one snapshot of a log for every operation of an evaluation, a longer one for the next")
+unittest
+{
+    import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
+    import log_algebra.operations : all, where;
+    import log_algebra.predicate : Predicate;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto store = storeOf(source);
+    auto early = TestEvaluation([DocumentId(1): store]);
+    const before = all(early.evaluation, DocumentId(1));
+    assert(before.reading.snapshot == 20);
+    source.write(numberedLines(20, 50)); // the log grows
+    scanRest(store);
+    assert(all(early.evaluation, DocumentId(1)).reading.snapshot == 20, "the same snapshot");
+    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
+    const found = where(early.evaluation, before, sevens);
+    assert(found.reading.snapshot == 20 && found.numbers.array == [0, 7, 14]);
+    auto later = TestEvaluation([DocumentId(1): store]);
+    assert(all(later.evaluation, DocumentId(1)).reading.snapshot == 50);
+}
+
+@("Evaluation.close: its logs let go are closed, for the operation that asks; again: nothing")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_algebra.log_source : Direction, noLimit;
+    import log_algebra.computed_records : ComputedRecords;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.exception : collectException;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
+    auto log = t.evaluation.of(DocumentId(1), "all");
+    const base = ComputedRecords(log.reading);
+    t.evaluation.close();
+    t.evaluation.close();
+    auto e = collectException!CoreException(t.evaluation.of(DocumentId(1), "first"));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "first");
+    e = collectException!CoreException(log.scan(base, SearchFilter.fromChips([SearchChip("seven")]), noLimit,
+        Direction.forward, "last"));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "last");
+    assert(t.logs.opened == [DocumentId(1): size_t(1)], "not opened again");
+}

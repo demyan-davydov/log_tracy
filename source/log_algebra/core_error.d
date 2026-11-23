@@ -1,6 +1,6 @@
 //! The errors of the record sets: what went wrong (a wrong argument, cancelled, the log closed
-//! or read anew, internal), in which operation of an expression (in a lazy expression an
-//! error comes up far from where it was written) and what to change. Inside the engine an
+//! or read anew, internal), in which operation of the script (`where`, `first`: a scan deep
+//! in an operation names the operation) and what to change. Inside the engine an
 //! error is a CoreException; out of it, a CoreError. The errors of the layers below are
 //! turned into one here (coreErrorOf).
 module log_algebra.core_error;
@@ -18,7 +18,7 @@ enum CoreErrorKind
 struct CoreError
 {
     CoreErrorKind kind;
-    string where; //!< the operation of the expression, `where`, `blocks`...
+    string where; //!< the operation of the script, `where`, `blocks`...
     string message; //!< in English
     string hint; //!< what to change; may be empty
 }

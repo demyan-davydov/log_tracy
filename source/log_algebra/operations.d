@@ -1,50 +1,63 @@
 //! The operations of the record sets over computed values, run at once: every record of a log,
 //! the filter-search (where, first, last), the algebra of sets of one log (unite, intersect,
 //! subtract, complement, within spans), cuts (below a length, after or before a record),
-//! slices and positions. Lazy expressions wrap them (docs/stories/record-sets.md, stage 5).
+//! slices and positions. The engine is eager: a script narrows the base first, then filters
+//! (docs/stories/record-sets.md, stage 5). An operation over a log asks the evaluation for it
+//! by the document of its values (LogSources) and keeps no state of its own.
 //!
 //! The snapshot invariant: every number of a result is below its snapshot, which is the
 //! shortest of its operands' (a record past it was not judged by all of them).
 module log_algebra.operations;
 
+import domain.document_id : DocumentId;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading, sharedReading;
-import log_algebra.log_source : Direction, LogSource, noLimit;
+import log_algebra.log_source : Direction, LogSources, noLimit;
 import log_algebra.numbers : RecordNumbers, Run;
 import N = log_algebra.numbers;
 import log_algebra.predicate : Predicate;
 import log_algebra.spans : SpanSet;
 
-//! @returns every record of the log of `source`: one run, the numbers not written out
-ComputedRecords all(LogSource source)
+//! @returns every record of the log `log` as the evaluation `logs` reads it: one run, the
+//!   numbers not written out
+//! @throws CoreException: logClosed; cancelled (LogSources.of)
+ComputedRecords all(LogSources logs, DocumentId log)
 {
-    const reading = source.reading;
+    const reading = logs.of(log, "all").reading;
     const runs = reading.snapshot == 0 ? null : [Run(0, cast(uint)(reading.snapshot - 1))];
     return ComputedRecords(reading, RecordNumbers.ofRuns(runs));
 }
 
 //! @returns the records of `base` that `p` matches, up to `limit` from its start (`forward`)
 //!   or from its end (`backward`)
-//! @throws CoreException: badArgument for a predicate the log can't take or a base of another
-//!   log; logClosed; cancelled (LogSource.scan)
-ComputedRecords where(LogSource source, const ComputedRecords base, const Predicate p, size_t limit = noLimit,
+//! @throws CoreException: badArgument for a predicate the log can't take; logClosed for a base
+//!   of another generation than the evaluation reads, or the log gone; cancelled
+ComputedRecords where(LogSources logs, const ComputedRecords base, const Predicate p, size_t limit = noLimit,
     Direction direction = Direction.forward)
+{
+    return found("where", logs, base, p, limit, direction);
+}
+
+//! @returns the first `n` records of `base` that `p` matches; ditto
+ComputedRecords first(LogSources logs, const ComputedRecords base, const Predicate p, size_t n)
+{
+    return found("first", logs, base, p, n, Direction.forward);
+}
+
+//! @returns the last `n` records of `base` that `p` matches; ditto
+ComputedRecords last(LogSources logs, const ComputedRecords base, const Predicate p, size_t n)
+{
+    return found("last", logs, base, p, n, Direction.backward);
+}
+
+// The filter-search of the operation `op`: its errors named by it
+private ComputedRecords found(string op, LogSources logs, const ComputedRecords base, const Predicate p,
+    size_t limit, Direction direction)
 {
     import log_algebra.predicate : compile;
 
-    return source.scan(base, compile(p, source.columns), limit, direction);
-}
-
-//! @returns the first `n` records of `base` that `p` matches
-ComputedRecords first(LogSource source, const ComputedRecords base, const Predicate p, size_t n)
-{
-    return where(source, base, p, n, Direction.forward);
-}
-
-//! @returns the last `n` records of `base` that `p` matches
-ComputedRecords last(LogSource source, const ComputedRecords base, const Predicate p, size_t n)
-{
-    return where(source, base, p, n, Direction.backward);
+    auto source = logs.of(base.reading.log.log, op);
+    return source.scan(base, compile(p, source.columns, op), limit, direction, op);
 }
 
 //! @returns the records of `a` or `b`
@@ -267,26 +280,87 @@ unittest
 @("where, first, last: the records a predicate matches, over every record or a base")
 unittest
 {
-    import domain.index.match_scan : ScanProgress;
     import domain.index.test_store : storeOf;
-    import log_algebra.leased_log : LeasedLog, ScanResources;
-    import log_algebra.log_source : noLimit;
+    import log_algebra.evaluation : TestEvaluation;
     import log_core.condition_values : ModelValue;
     import log_core.rule_filter : Check;
-    import std.parallelism : TaskPool;
 
-    auto pool = new TaskPool(2);
-    scope (exit)
-        pool.finish(true);
-    auto log = new LeasedLog(LogRef(DocumentId(1), 1), storeOf(50).lease, ScanResources(pool, new ScanProgress));
+    auto t = TestEvaluation([DocumentId(1): storeOf(50)]);
+    auto logs = t.evaluation;
     const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
-    const everyRecord = all(log);
-    assert(everyRecord.numbers.length == 50 && everyRecord.numbers.byRuns && everyRecord.reading == log.reading);
-    assert(where(log, everyRecord, sevens).numbers.array == [0, 7, 14, 21, 28, 35, 42, 49]);
-    assert(first(log, everyRecord, sevens, 2).numbers.array == [0, 7]);
-    assert(last(log, everyRecord, sevens, 2).numbers.array == [42, 49]);
-    assert(first(log, after(everyRecord, 10), sevens, 1).numbers.array == [14], "after a record: a cut of the base");
-    assert(last(log, before(everyRecord, 40), sevens, 1).numbers.array == [35]);
-    assert(errorOf(where(log, everyRecord, Predicate.condition("nope", Check.Equals, ModelValue("x"))))
+    const everyRecord = all(logs, DocumentId(1));
+    assert(everyRecord.numbers.length == 50 && everyRecord.numbers.byRuns);
+    assert(everyRecord.reading == LogReading(LogRef(DocumentId(1), 1), 50));
+    assert(where(logs, everyRecord, sevens).numbers.array == [0, 7, 14, 21, 28, 35, 42, 49]);
+    assert(first(logs, everyRecord, sevens, 2).numbers.array == [0, 7]);
+    assert(last(logs, everyRecord, sevens, 2).numbers.array == [42, 49]);
+    assert(first(logs, after(everyRecord, 10), sevens, 1).numbers.array == [14], "after a record: a cut of the base");
+    assert(last(logs, before(everyRecord, 40), sevens, 1).numbers.array == [35]);
+    assert(errorOf(where(logs, everyRecord, Predicate.condition("nope", Check.Equals, ModelValue("x"))))
         == CoreErrorKind.badArgument);
+}
+
+// A guard: LeasedLog.scan cut its base before this stage; the test holds the order
+// "narrow the base, then filter" an eager engine relies on
+@("where: over a base narrowed first, only the records of the base are scanned")
+unittest
+{
+    import domain.index.match_scan : scanBlockLength;
+    import domain.index.test_store : storeOf;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(4 * scanBlockLength)]);
+    const everyRecord = all(t.evaluation, DocumentId(1));
+    const spans = SpanSet.of([Span(DocumentId(1), Interval(100, 129)), Span(DocumentId(1), Interval(3000, 3009))],
+        [everyRecord.reading]);
+    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
+    const found = where(t.evaluation, within(everyRecord, spans), sevens);
+    assert(found.numbers.array == [105, 112, 119, 126, 3003], "the records of the spans only");
+    assert(t.progress.positions == 40, "the records of the base, not of the log");
+}
+
+@("first: a base of another generation than the evaluation reads is of a log closed, named by the operation")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+    import std.exception : collectException;
+
+    auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const base = all(early.evaluation, DocumentId(1)); // a value kept from an earlier evaluation
+    auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+    later.logs.readAnew(DocumentId(1));
+    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
+    auto e = collectException!CoreException(first(later.evaluation, base, sevens, 1));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "first", e.error.where);
+    assert(all(later.evaluation, DocumentId(1)).reading.log.generation == 2);
+}
+
+@("CoreError.where: the operation of the script for where, first and last")
+unittest
+{
+    import domain.index.test_store : numberedLines, storeOf, TestSource;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+    import std.exception : collectException;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto t = TestEvaluation([DocumentId(1): storeOf(source)]);
+    const everyRecord = all(t.evaluation, DocumentId(1));
+    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
+    const nope = Predicate.condition("nope", Check.Equals, ModelValue("x"));
+    auto e = collectException!CoreException(first(t.evaluation, everyRecord, nope, 1));
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "first", e.error.where);
+    e = collectException!CoreException(last(t.evaluation, everyRecord, nope, 1));
+    assert(e !is null && e.error.where == "last", e.error.where);
+    source.lose();
+    e = collectException!CoreException(last(t.evaluation, everyRecord, sevens, 1));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "last", e.error.where);
+    e = collectException!CoreException(where(t.evaluation, everyRecord, sevens));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "where", e.error.where);
 }

@@ -140,17 +140,23 @@ ptable  ←  ptable_text  ←  ui
   may mean a wrong argument or a log no longer there); `log_ref.sharedReading` (the reading
   of a result of two values: one log, one generation, the shorter snapshot); `log_source`
   (`LogSource`: reading, columns, `scan` of a computed set as its base, with a limit and a
-  `Direction`), `leased_log` (`LeasedLog`: a `RecordsLease` taken with its generation by the
+  `Direction`, named by the operation of the script that scans; `LogSources`: the logs of an
+  evaluation by document), `evaluation` (`Evaluation`, the `LogSources` of one evaluation:
+  each log leased once, when first asked for, by the caller's `LogOpener` (a lease with its
+  generation, `OpenedLog`; it throws only a `CoreException`), held to `close()` by the owner
+  of the evaluation: one snapshot per log for every operation; `TestEvaluation` for the
+  unittests), `leased_log` (`LeasedLog`: a `RecordsLease` taken with its generation by the
   caller, scanned by `scanMatches` on the `ScanResources` of an evaluation: a pool of its own,
   progress, cancel; a scan holds its own copy of the lease; a scan cut short is no error at
   its limit, `logClosed` for records lost or closing or the log let go by `close`, else
   `cancelled`), `predicate` (`Predicate`, a description: and, or, not over conditions
   (`ModelCondition`) and regexes of the portable dialect, checked when made and again by
   `compile`, which resolves it against a log's columns into `CompiledPredicate`, a
-  `LogFilter`: the cheap checks first in and and in or), `operations` (run at once over
-  computed values: `all` (one run), `where` / `first` / `last`, the algebra of one log,
-  `within`, `below` / `after` / `before`, slices and positions; every number of a result
-  below the shortest snapshot of its operands).
+  `LogFilter`: the cheap checks first in and and in or), `operations` (the engine is eager: run at once
+  over computed values, a script narrows the base, then filters; no state of their own:
+  `all` (one run) asks the `LogSources` for the log it is given, `where` / `first` / `last`
+  for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
+  are pure; every number of a result below the shortest snapshot of its operands).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with

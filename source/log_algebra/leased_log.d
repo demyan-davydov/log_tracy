@@ -73,7 +73,7 @@ final class LeasedLog : LogSource
     }
 
     override ComputedRecords scan(const ComputedRecords base, const(LogFilter!wchar) filter, size_t limit,
-        Direction direction)
+        Direction direction, string where)
     {
         import domain.anchors : Anchors;
         import domain.index.match_scan : scanMatches;
@@ -83,10 +83,10 @@ final class LeasedLog : LogSource
         import std.algorithm.mutation : reverse;
         import std.exception : assumeUnique;
 
-        checkOpen("scan");
+        checkOpen(where);
         auto lease = _lease; // its own count of the store, while the blocks read
         const records = lease.records;
-        const reading = sharedReading(base.reading, LogReading(_log, records.length), "scan");
+        const reading = sharedReading(base.reading, LogReading(_log, records.length), where);
         const numbers = base.numbers.cut(0, reading.snapshot);
         const n = numbers.length;
         const backward = direction == Direction.backward;
@@ -107,8 +107,8 @@ final class LeasedLog : LogSource
         if (!ended && !full) // at the limit it is no error
         {
             if (records.lost || records.closing)
-                throw logClosed("scan", "the log was closed or can't be read any more", "open it again");
-            throw cancelled("scan");
+                throw logClosed(where, "the log was closed or can't be read any more", "open it again");
+            throw cancelled(where);
         }
         if (backward)
             found.reverse();
@@ -166,11 +166,11 @@ version (unittest)
         }
     }
 
+    // Every record of `log`, one run
     private ComputedRecords allOf(LeasedLog log)
     {
-        import log_algebra.operations : all;
-
-        return all(log);
+        const reading = log.reading;
+        return reading.snapshot == 0 ? ComputedRecords(reading) : runsOf(reading, 0, cast(uint)(reading.snapshot - 1));
     }
 
     private ComputedRecords runsOf(LogReading reading, immutable(uint)[] bounds...)
@@ -216,13 +216,13 @@ unittest
 {
     auto t = TestLog(storeOf(100));
     const all = allOf(t.log);
-    const found = t.log.scan(all, sevens, noLimit, Direction.forward);
+    const found = t.log.scan(all, sevens, noLimit, Direction.forward, "scan");
     assert(found.numbers.array == multiplesOf7(0, 100));
     assert(found.reading == LogReading(testLog, 100));
-    assert(t.log.scan(all, sevens, 3, Direction.forward).numbers.array == [0, 7, 14]);
-    assert(t.log.scan(all, sevens, 2, Direction.backward).numbers.array == [91, 98], "the last ones, in order");
-    assert(t.log.scan(all, sevens, noLimit, Direction.backward).numbers.array == multiplesOf7(0, 100));
-    assert(t.log.scan(all, sevens, 0, Direction.forward).numbers.empty);
+    assert(t.log.scan(all, sevens, 3, Direction.forward, "scan").numbers.array == [0, 7, 14]);
+    assert(t.log.scan(all, sevens, 2, Direction.backward, "scan").numbers.array == [91, 98], "the last ones, in order");
+    assert(t.log.scan(all, sevens, noLimit, Direction.backward, "scan").numbers.array == multiplesOf7(0, 100));
+    assert(t.log.scan(all, sevens, 0, Direction.forward, "scan").numbers.empty);
 }
 
 @("LeasedLog.scan: a base of runs or of a set scans only its records")
@@ -231,12 +231,12 @@ unittest
     auto t = TestLog(storeOf(100));
     const reading = t.log.reading;
     const runs = runsOf(reading, 10, 30, 50, 56);
-    assert(t.log.scan(runs, sevens, noLimit, Direction.forward).numbers.array == [14, 21, 28, 56]);
+    assert(t.log.scan(runs, sevens, noLimit, Direction.forward, "scan").numbers.array == [14, 21, 28, 56]);
     const set = ComputedRecords(reading, RecordNumbers.of([1, 7, 8, 14, 15]));
-    assert(t.log.scan(set, sevens, noLimit, Direction.forward).numbers.array == [7, 14]);
+    assert(t.log.scan(set, sevens, noLimit, Direction.forward, "scan").numbers.array == [7, 14]);
     import log_algebra.operations : after, before;
 
-    assert(t.log.scan(before(after(allOf(t.log), 20), 50), sevens, noLimit, Direction.forward).numbers.array
+    assert(t.log.scan(before(after(allOf(t.log), 20), 50), sevens, noLimit, Direction.forward, "scan").numbers.array
         == [21, 28, 35, 42, 49]);
 }
 
@@ -244,26 +244,25 @@ unittest
 unittest
 {
     import domain.index.test_store : scanRest;
-    import log_algebra.operations : all;
 
     auto source = new TestSource(numberedLines(0, 20));
     auto store = storeOf(source);
     auto early = TestLog(store);
-    const base = all(early.log); // every record of the log when it had 20
+    const base = allOf(early.log); // every record of the log when it had 20
     source.write(numberedLines(20, 50)); // the log grows
     scanRest(store);
     auto later = TestLog(store);
     assert(later.log.reading.snapshot == 50);
-    const found = later.log.scan(base, sevens, noLimit, Direction.forward);
+    const found = later.log.scan(base, sevens, noLimit, Direction.forward, "scan");
     assert(found.numbers.array == [0, 7, 14] && found.reading.snapshot == 20);
-    assert(later.log.scan(all(later.log), sevens, noLimit, Direction.forward).numbers.array == multiplesOf7(0, 50));
+    assert(later.log.scan(allOf(later.log), sevens, noLimit, Direction.forward, "scan").numbers.array == multiplesOf7(0, 50));
 }
 
 @("LeasedLog.scan: a limit stops the scan early, and is no cancel")
 unittest
 {
     auto t = TestLog(storeOf(8 * scanBlockLength));
-    const found = t.log.scan(allOf(t.log), sevens, 3, Direction.forward);
+    const found = t.log.scan(allOf(t.log), sevens, 3, Direction.forward, "scan");
     assert(found.numbers.array == [0, 7, 14]);
     assert(t.progress.positions < 8 * scanBlockLength, "not every record scanned");
 }
@@ -273,9 +272,9 @@ unittest
 {
     auto t = TestLog(storeOf(20));
     const other = runsOf(LogReading(LogRef(DocumentId(2), 3), 20), 0, 19);
-    assert(errorOf(t.log.scan(other, sevens, noLimit, Direction.forward)) == CoreErrorKind.badArgument);
+    assert(errorOf(t.log.scan(other, sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.badArgument);
     const older = runsOf(LogReading(LogRef(DocumentId(1), 2), 20), 0, 19);
-    assert(errorOf(t.log.scan(older, sevens, noLimit, Direction.forward)) == CoreErrorKind.logClosed);
+    assert(errorOf(t.log.scan(older, sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
 }
 
 @("LeasedLog.scan: a log closing or lost is closed; a cancel is a cancel")
@@ -284,17 +283,38 @@ unittest
     auto closing = storeOf(20);
     auto t = TestLog(closing);
     closing.markClosing();
-    assert(errorOf(t.log.scan(allOf(t.log), sevens, noLimit, Direction.forward)) == CoreErrorKind.logClosed);
+    assert(errorOf(t.log.scan(allOf(t.log), sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
 
     auto source = new TestSource(numberedLines(0, 20));
     auto lost = TestLog(storeOf(source));
     source.lose();
-    assert(errorOf(lost.log.scan(allOf(lost.log), sevens, noLimit, Direction.forward)) == CoreErrorKind.logClosed);
+    assert(errorOf(lost.log.scan(allOf(lost.log), sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
 
     auto cancelled = TestLog(storeOf(20));
     cancelled.cancel.on = true;
-    assert(errorOf(cancelled.log.scan(allOf(cancelled.log), sevens, noLimit, Direction.forward))
+    assert(errorOf(cancelled.log.scan(allOf(cancelled.log), sevens, noLimit, Direction.forward, "scan"))
         == CoreErrorKind.cancelled);
+}
+
+@("LeasedLog.scan: its errors name the operation of the script that scans")
+unittest
+{
+    import std.exception : collectException;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto t = TestLog(storeOf(source));
+    const base = allOf(t.log);
+    source.lose();
+    auto e = collectException!CoreException(t.log.scan(base, sevens, noLimit, Direction.forward, "first"));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "first", e.error.where);
+    const older = runsOf(LogReading(LogRef(DocumentId(1), 2), 20), 0, 19);
+    e = collectException!CoreException(t.log.scan(older, sevens, noLimit, Direction.forward, "last"));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "last", e.error.where);
+    auto cancelled = TestLog(storeOf(20));
+    cancelled.cancel.on = true;
+    e = collectException!CoreException(cancelled.log.scan(allOf(cancelled.log), sevens, noLimit, Direction.forward,
+        "where"));
+    assert(e !is null && e.error.kind == CoreErrorKind.cancelled && e.error.where == "where", e.error.where);
 }
 
 @("LeasedLog.close: the log let go is closed, not empty")
@@ -305,7 +325,7 @@ unittest
     auto t = TestLog(storeOf(20));
     const base = allOf(t.log);
     t.log.close();
-    assert(errorOf(t.log.scan(base, sevens, noLimit, Direction.forward)) == CoreErrorKind.logClosed);
+    assert(errorOf(t.log.scan(base, sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
     auto e = collectException!CoreException(t.log.columns);
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed);
     e = collectException!CoreException(t.log.reading);
@@ -316,8 +336,8 @@ unittest
 unittest
 {
     auto t = TestLog(storeOf(20));
-    assert(t.log.scan(ComputedRecords(t.log.reading, RecordNumbers.init), sevens, noLimit, Direction.forward)
+    assert(t.log.scan(ComputedRecords(t.log.reading, RecordNumbers.init), sevens, noLimit, Direction.forward, "scan")
         .numbers.empty);
     auto empty = TestLog(storeOf(0));
-    assert(empty.log.scan(allOf(empty.log), sevens, noLimit, Direction.backward).numbers.empty);
+    assert(empty.log.scan(allOf(empty.log), sevens, noLimit, Direction.backward, "scan").numbers.empty);
 }
