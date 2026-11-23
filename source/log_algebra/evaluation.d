@@ -196,15 +196,15 @@ unittest
     auto store = storeOf(source);
     auto early = TestEvaluation([DocumentId(1): store]);
     const before = all(early.evaluation, DocumentId(1));
-    assert(before.reading.snapshot == 20);
+    assert(before.value.reading.snapshot == 20);
     source.write(numberedLines(20, 50)); // the log grows
     scanRest(store);
-    assert(all(early.evaluation, DocumentId(1)).reading.snapshot == 20, "the same snapshot");
+    assert(all(early.evaluation, DocumentId(1)).value.reading.snapshot == 20, "the same snapshot");
     const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
     const found = where(early.evaluation, before, sevens);
-    assert(found.reading.snapshot == 20 && found.numbers.array == [0, 7, 14]);
+    assert(found.value.reading.snapshot == 20 && found.value.numbers.array == [0, 7, 14]);
     auto later = TestEvaluation([DocumentId(1): store]);
-    assert(all(later.evaluation, DocumentId(1)).reading.snapshot == 50);
+    assert(all(later.evaluation, DocumentId(1)).value.reading.snapshot == 50);
 }
 
 @("Evaluation.close: its logs let go are closed, for the operation that asks; again: nothing")

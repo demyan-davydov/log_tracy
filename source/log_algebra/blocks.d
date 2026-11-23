@@ -7,6 +7,7 @@ module log_algebra.blocks;
 import domain.document_id : DocumentId;
 import log_algebra.log_source : MarkedRecord;
 import log_algebra.spans : Span;
+import utils.hash64 : KeyHash;
 
 //! How records marked pair into blocks
 struct BlockRules
@@ -28,7 +29,7 @@ Span[] pairBlocks(DocumentId log, const(MarkedRecord)[] rows, BlockRules rules, 
     import log_algebra.spans : noTime, SpanStatus;
     import utils.interval_set : Interval;
 
-    Span spanOf(in MarkedRecord first, uint last, ulong key, SpanStatus status, uint depth)
+    Span spanOf(in MarkedRecord first, uint last, KeyHash key, SpanStatus status, uint depth)
     {
         Span span;
         span.log = log;
@@ -49,7 +50,7 @@ Span[] pairBlocks(DocumentId log, const(MarkedRecord)[] rows, BlockRules rules, 
         size_t top;
     }
 
-    Stack[ulong] open; // by key
+    Stack[KeyHash] open; // by key
     Span[] spans;
     foreach (ref row; rows)
     {

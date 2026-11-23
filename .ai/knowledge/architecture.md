@@ -76,7 +76,8 @@ ptable  ←  ptable_text  ←  ui
   uses PCRE2; only `ui/log_table/column_widths` reads its CSS by a `ctRegex` of `std.regex`),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), a 64-bit hash of a
-  stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), a descriptor
+  stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), steps of time from an origin
+  rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a descriptor
   of the process taken for one writer (`utils/stdio_divert`), the kind of
   a file by its magic bytes or name (`utils/file_kind`), a file written whole or not at all, or
   its owner's only besides (`utils/whole_file`), what tells a file changed (`utils/file_stamp`:
@@ -100,8 +101,12 @@ ptable  ←  ptable_text  ←  ui
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
   column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source`, `stream_source` (a stream spooled to a file), `archive_source` (a file of an archive unpacked as it is read) and `temp_folder` (where their temporary files go), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
-  through it, `ui/row_cells`), the key of a record by the values of some columns, what records
-  are grouped by: `column_key`, the values of a condition as a model writes them:
+  through it, `ui/row_cells`), the key of a record, what records
+  are grouped by: `column_key` (the bytes of a key, `KeyBytes`: the values of some columns, or the
+  template of the text and the values of the sender, as they are shown, a tag before each value
+  and a length before each text, `writeColumnsKey` / `writeMessageKey`; two keys are equal when
+  their bytes are, the hash of the bytes only picks a place; `columnsKey` / `messageKey`: that
+  hash, of a buffer of each thread), the values of a condition as a model writes them:
   `condition_values`, the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
@@ -122,7 +127,8 @@ ptable  ←  ptable_text  ←  ui
   as `NoTimeColumn`; `mcp/time_text.timeColumnOf` turns that into the model's error); the search
   of records by their time (`domain/time_search.TimeSearch`: in order or not, the first record at
   or past a time, the runs of records that may hold a span, `RecordRun`; on the axis, the first
-  Time column, `axis`: `firstTime` / `lastTime` (below a record) by `timeOf`, and `spanRuns`,
+  Time column, `axis`: `edgeTime` (of the first or the last record with a time of a run, `Edge`:
+  its whole blocks by the summary, the records around them by `timeOf`), and `spanRuns`,
   the runs holding windows of time (`TimeInterval`), found by search only by a summary of
   records in order, `TimeRun.sure` where every record has a time; out of order the blocks that
   cross a window; without a summary all to check: no sample trusted), over the time summary
@@ -147,7 +153,10 @@ ptable  ←  ptable_text  ←  ui
   each of its logs, `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
   may be a set; `TableBuilder`; immutable, as every value: it may go to another thread),
   `computed_records` (`ComputedRecords`: numbers with the reading of their log), `value`
-  (`Value`: records, spans, windows of time, a table, a scalar; `Scalar`), `key` (`Key`: none, columns, or a group extracted from the opening and
+  (`Value` = `Caveated!Datum`: one wrapper of caveats outside records, spans, windows of
+  time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
+  for the data; `toValue` makes one of what an operation gives: a `Nullable` without a value
+  is `NoValue`), `key` (`Key`: none, columns, or a group extracted from the opening and
   the closing record, checked when made; `compile` against a log's columns → `CompiledKey`,
   the hash of the key of a record as an opening and as a closing one), `core_error` (`CoreError`; `CoreException` inside,
   made by `badArgument`, `internalFault`, `logClosed`, `cancelled`; `coreErrorOf` turns the
@@ -156,8 +165,14 @@ ptable  ←  ptable_text  ←  ui
   of a result of two values: one log, one generation, one clock, the shorter snapshot);
   `clock` (`LogClock`: how the time of a log is read, a `TimeKind`, none: as its time column;
   the offset to the common axis; checked; `aligned`: one log, or both UTC or checked);
-  `caveats` (`Caveats` of `ComputedRecords`, `SpanSet`, `TimeWindows`: logs related by clocks
-  not aligned, a flag of records left undecided; an operation joins its operands'); `plus` of
+  `caveats` (`Caveats`: logs related by clocks not aligned, a flag of records left undecided;
+  `Caveated!T`, a value with its caveats beside it: what every operation of `operations`,
+  `time_operations` and `span_operations` takes and gives (`Caveated!ComputedRecords`,
+  `Caveated!SpanSet`, `Caveated!TimeWindows`, `Caveated!Table`),
+  joining its operands' (the values themselves and `LogSource` know none; a set in a cell of a
+  table has none: the table's cover it); the exact type of an operation says whether it always
+  answers (`Caveated!Number`) or may have no value (`Caveated!(Nullable!RecordRef)` of `at`
+  past the end, `rank` of a record not in the set)); `plus` of
   `clock`: times and durations added saturated; `time_windows`
   (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined, with the
   readings of the logs that made them: `within` refuses them, `logClosed`, once the clock of
@@ -166,8 +181,15 @@ ptable  ←  ptable_text  ←  ui
   (`LogSource`: reading, columns, `scan` of a computed set as its base, with a limit and a
   `Direction`, named by the operation of the script that scans; by time on the axis, the
   log's own time: `inTimes` (windows in order and apart, else `internalFault`), `timesOf`
-  (`TimedRecord`), `inOrder` (by the time summary only), `firstTime`, `lastTime` (below a
-  record);
+  (`TimedRecord`), `group` (`RecordGroups`: one fold, the cells of a key read by the block
+  that meets it first (`GroupTable.add` tells a new group), the key of each record only if the
+  records are asked for), `timeCounts` (`TimeCounts`: the records of a set a step of time from
+  an origin, `utils/time_steps.stepOf`, by `foldTimes` into a `GroupTable`, no record decoded;
+  those without a time a count), `rowsOf` (`RecordRow`: a row of cells a record of a set, made
+  by a delegate on the threads of a fold from the record decoded, given in the order of the
+  numbers), `inOrder` (by the time summary only), `edgeTime` (of the first or the last
+  record of a set with a time: its runs by `TimeSearch.edgeTime`, written numbers one by one;
+  the last below a record is `edgeTime` of `ComputedRecords.allBelow`);
   `LogSources`: the logs of an evaluation by document), `evaluation` (`Evaluation`, the
   `LogSources` of one evaluation: each log leased once, when first asked for, by the caller's
   `LogOpener` (a lease taken with the time summary asked for, its generation and the clock the
@@ -187,11 +209,29 @@ ptable  ←  ptable_text  ←  ui
   `all` (one run) asks the `LogSources` for the log it is given, `where` / `first` / `last`
   for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
   are pure; every number of a result below the shortest snapshot of its operands),
+  `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
+  `col.<id>` a field, typed by the kind of the column, times on the axis by the clock), `grouping`
+  (`Grouping`: by columns, a group of an expression (a `Key` in one role) or the template of the
+  text with the columns of a sender `per`, checked when made; `compile` → `CompiledGrouping`:
+  `keyOf`, the cells of a key and their fields; `groupNumbers`, the records of the groups
+  chosen laid out by their keys, one buffer, pure),
+  `aggregates` (`count` of records or spans, the log not read; `groupBy` / `distinct` by a
+  `Grouping` (rows by first records, the records without a key a last row of no key; `distinct`
+  keeps no records), `topMessages` (templates, the most or the least, ties by first records, the
+  numbers of the chosen groups only), `extract` (a row a record with the group found),
+  `histogram` (steps of the axis from an origin, by `timeCounts` in the log's own time),
+  `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `materialize` (a page by `slice`,
+  read by `rowsOf`), `sortBy` (stable, no value last) and `slice` of a table, in memory; no
+  limit on an aggregate that needs every record: a cut one is a wrong answer),
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
   `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided flag
-  marked, `clockOffsets` → `Table`: times put on the common axis by the clocks of the
+  marked, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
+  what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
-  `unclosed` / `orphans` / `overLimit` / `atDepth`, `starts` / `ends`, `durations`,
+  `unclosed` / `orphans` / `overLimit` / `atDepth`, `starts` / `ends`, `durations` (the caveats
+  of its spans; with a key, its cells as groupBy has them, read by `rowsOf` from the first record
+  of each span, of a closing alone by the closing expression, no value if the hash is not the
+  span's),
   `overlapping` / `containing` / `during`: a log scanned once into a small table of marked
   records, `LogSource.mark` (`MarkedRecords`: the filters that matched, the keys, the time, of
   the shorter reading; `blocks` marks once per filter and merges, `mergedMarks`: two regular
@@ -292,7 +332,7 @@ ptable  ←  ptable_text  ←  ui
   `PreparedSearch` (numbers found, keyed by `SearchQuery.scanKey`, answered from any start
   within it: a continuation picks it up), `PreparedCount` (a count: records folded by
   `domain/index/record_fold` into tables of groups, `utils/group_table`, a group by
-  `log_core/column_key` or a step of time, keyed by the count
+  `log_core/column_key` or a step of time (`utils/time_steps.stepOf`), keyed by the count
   and its whole range; one count of a session at a time, `Jobs.cancelUnheld`; a count of all
   of a range cut by the load leaves its table, when its job goes, in the session's
   `CountStates` (two at most, by `CountQuery.stateKey`: the key but `partial`), and the next

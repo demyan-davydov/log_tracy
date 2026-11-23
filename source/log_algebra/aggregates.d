@@ -1,0 +1,581 @@
+//! The aggregates of the record sets, run at once: a set → a table or a scalar. How many
+//! (count); the groups of a set by a grouping, with their counts and records (groupBy) or
+//! not (distinct); the most or the least frequent messages (topMessages); a histogram by time;
+//! the time of the first and the last record with one; a value extracted from each record
+//! (extract); the values of some columns of a page of records (materialize); and the shaping
+//! of a table for output (sortBy, slice). Each reads the log of its set once (LogSource.group,
+//! timeCounts, edgeTime, rowsOf); a table keeps the caveats of the set (docs/stories/
+//! record-sets.md, section 15).
+module log_algebra.aggregates;
+
+import log_algebra.caveats : Caveated;
+import log_algebra.computed_records : ComputedRecords;
+import log_algebra.grouping : Grouping;
+import log_algebra.log_source : LogSources;
+import log_algebra.spans : SpanSet;
+import log_algebra.table : Table;
+import log_algebra.value : Elapsed, Moment, Number;
+import std.typecons : Nullable;
+import utils.hash64 : KeyHash;
+import utils.portable_regex : PortableRegex;
+
+//! @returns how many records `a` has; the log is not read
+Caveated!Number count(const Caveated!ComputedRecords a)
+{
+    return Caveated!Number(Number(cast(long) a.value.numbers.length), a.caveats);
+}
+
+//! @returns how many spans `s` has
+Caveated!Number count(const Caveated!SpanSet s)
+{
+    return Caveated!Number(Number(cast(long) s.value.length), s.caveats);
+}
+
+//! @returns a row a group of the records of `a` by `grouping`, in the order of their first
+//!   records: the cells of its key, `count`, `records`; the records without a key (a group of
+//!   an expression not found) a last row of no key
+//! @throws CoreException: badArgument for a grouping the log can't take; logClosed; cancelled
+Caveated!Table groupBy(LogSources logs, const Caveated!ComputedRecords a, const Grouping grouping)
+{
+    return grouped("groupBy", logs, a, grouping, true);
+}
+
+//! @returns a row a group: the cells of its key, `count`; no records kept; ditto
+Caveated!Table distinct(LogSources logs, const Caveated!ComputedRecords a, const Grouping grouping)
+{
+    return grouped("distinct", logs, a, grouping, false);
+}
+
+// The groups of `a`, with their records or not
+private Caveated!Table grouped(string op, LogSources logs, const Caveated!ComputedRecords a, const Grouping grouping,
+    bool withRecords)
+{
+    import log_algebra.grouping : compile, groupNumbers;
+    import log_algebra.numbers : RecordNumbers;
+    import log_algebra.table : Cell, CellType, Field, NoValue, TableBuilder;
+
+    auto source = logs.of(a.value.reading.log.log, op);
+    const compiled = compile(grouping, source.columns, source.reading.clock, op);
+    const groups = source.group(a.value, compiled, withRecords, op);
+    auto fields = compiled.fields ~ Field("count", CellType.integer);
+    if (withRecords)
+        fields ~= Field("records", CellType.records);
+    auto builder = TableBuilder(fields.idup);
+    KeyHash[] keys;
+    foreach (ref g; groups.groups)
+        keys ~= g.key;
+    const numbers = withRecords ? groupNumbers(groups.keyedRecords, groups.keys, keys) : null;
+    // Rows made not to be changed: the builder takes them without a copy
+    foreach (i, ref g; groups.groups)
+    {
+        immutable count = Cell(cast(long) g.count);
+        builder.addRow(withRecords ? g.cells ~ [count, immutable Cell(ComputedRecords(groups.reading, numbers[i]))]
+            : g.cells ~ count);
+    }
+    if (groups.keyless > 0)
+    {
+        auto row = new Cell[compiled.fields.length];
+        row[] = Cell(NoValue());
+        row ~= Cell(cast(long) groups.keyless);
+        if (withRecords)
+            row ~= Cell(ComputedRecords(groups.reading, RecordNumbers.ofSorted(groups.keylessRecords)));
+        builder.addRow(row);
+    }
+    return Caveated!Table(builder.build(), a.caveats);
+}
+
+//! @returns the `n` most frequent templates of the texts of the records of `a` (the least
+//!   frequent ones with `least`), apart for each sender by the columns `per`: a row each, the
+//!   template and the sender, `count`, `records`; the same count by their first records
+//! @throws CoreException: badArgument for `n` of 0, a log without a text column or a column
+//!   of `per` not there; logClosed; cancelled
+Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, size_t n,
+    immutable(string)[] per = null, bool least = false)
+{
+    import log_algebra.core_error : badArgument;
+    import log_algebra.grouping : compile, groupNumbers;
+    import log_algebra.log_source : RecordGroup;
+    import log_algebra.table : Cell, CellType, Field, TableBuilder;
+    import std.algorithm.mutation : SwapStrategy;
+    import std.algorithm.sorting : sort;
+
+    import log_algebra.key : namedTwice;
+
+    enum op = "topMessages";
+    if (n == 0)
+        throw badArgument(op, "no message asked for", "ask for 1 or more");
+    if (auto twice = namedTwice(per)) // before the grouping is made: an error of topMessages
+        throw badArgument(op, "the column " ~ twice ~ " is named twice", "name each column of the sender once");
+    auto source = logs.of(a.value.reading.log.log, op);
+    const compiled = compile(Grouping.byTemplate(per), source.columns, source.reading.clock, op);
+    const groups = source.group(a.value, compiled, true, op);
+    auto chosen = groups.groups.dup; // in the order of their first records: a stable sort keeps it for a tie
+    chosen.sort!((x, y) => least ? x.count < y.count : x.count > y.count, SwapStrategy.stable);
+    if (chosen.length > n)
+        chosen = chosen[0 .. n];
+    KeyHash[] keys;
+    foreach (ref g; chosen)
+        keys ~= g.key;
+    const numbers = groupNumbers(groups.keyedRecords, groups.keys, keys);
+    auto builder = TableBuilder((compiled.fields ~ [Field("count", CellType.integer), Field("records",
+        CellType.records)]).idup);
+    foreach (i, ref g; chosen)
+        builder.addRow(g.cells ~ [immutable Cell(cast(long) g.count),
+            immutable Cell(ComputedRecords(groups.reading, numbers[i]))]);
+    return Caveated!Table(builder.build(), a.caveats);
+}
+
+//! @returns a row a record of `a` the group number `group` of `re` is found in (in the column
+//!   `column`; none: the text of the record), by number: `record`, `value`
+//! @throws CoreException: badArgument for a group `re` hasn't, a column not there or of no
+//!   text; logClosed; cancelled
+Caveated!Table extract(LogSources logs, const Caveated!ComputedRecords a, PortableRegex re, size_t group,
+    string column = null)
+{
+    return extracted(logs, a, Grouping.byExtract(re, group, column));
+}
+
+//! @returns ditto, of the group named `group`
+Caveated!Table extract(LogSources logs, const Caveated!ComputedRecords a, PortableRegex re, string group,
+    string column = null)
+{
+    return extracted(logs, a, Grouping.byExtract(re, group, column));
+}
+
+// The values of `byValue` of each record of `a`: the groups of the value, each record by its key
+private Caveated!Table extracted(LogSources logs, const Caveated!ComputedRecords a, const Grouping byValue)
+{
+    import log_algebra.grouping : compile;
+    import log_algebra.table : Cell, CellType, Field, TableBuilder;
+
+    enum op = "extract";
+    auto source = logs.of(a.value.reading.log.log, op);
+    const compiled = compile(byValue, source.columns, source.reading.clock, op);
+    const groups = source.group(a.value, compiled, true, op);
+    immutable(Cell)[][KeyHash] cellsOf;
+    foreach (ref g; groups.groups)
+        cellsOf[g.key] = g.cells;
+    static immutable fields = [Field("record", CellType.integer), Field("value", CellType.text)];
+    auto builder = TableBuilder(fields);
+    foreach (i, record; groups.keyedRecords) // in the order of their numbers; a row not copied by the builder
+        builder.addRow([immutable Cell(long(record)), cellsOf[groups.keys[i]][0]]);
+    return Caveated!Table(builder.build(), a.caveats);
+}
+
+//! @returns a row a step of time `step` long from `origin` of the common axis with records of
+//!   `a` in it, in order: `time` (its start on the axis), `count`; the records without a time a
+//!   last row of no time. Zones are the binding's: it gives the origin (a local midnight)
+//! @throws CoreException: badArgument for a step not above 0 or a log without a time column;
+//!   logClosed; cancelled
+Caveated!Table histogram(LogSources logs, const Caveated!ComputedRecords a, Elapsed step, Moment origin = Moment(0))
+{
+    import log_algebra.core_error : badArgument;
+    import log_algebra.table : Cell, CellType, Field, NoValue, TableBuilder;
+    import utils.time_steps : stepStart;
+
+    enum op = "histogram";
+    if (step.ns <= 0)
+        throw badArgument(op, "a step of time of 0 or less", "give a step above 0");
+    auto source = logs.of(a.value.reading.log.log, op);
+    const clock = source.reading.clock;
+    const own = clock.ofAxis(origin.ns); // the steps in the log's own time: the offset of the clock is one shift
+    const counts = source.timeCounts(a.value, step.ns, own, op);
+    static immutable fields = [Field("time", CellType.time), Field("count", CellType.integer)];
+    auto builder = TableBuilder(fields);
+    foreach (ref s; counts.steps)
+        builder.addRow([Cell(clock.onAxis(stepStart(s.step, own, step.ns))), Cell(cast(long) s.count)]);
+    if (counts.untimed > 0)
+        builder.addRow([Cell(NoValue()), Cell(cast(long) counts.untimed)]);
+    return Caveated!Table(builder.build(), a.caveats);
+}
+
+//! @returns the time of the first record of `a` (by number) with one, on the common axis by the
+//!   clock of the evaluation; none if no record has one
+//! @throws CoreException: badArgument for a log without a time column; logClosed; cancelled
+Caveated!(Nullable!Moment) firstTime(LogSources logs, const Caveated!ComputedRecords a)
+{
+    return edge("firstTime", logs, a, true);
+}
+
+//! @returns the time of the last record of `a` with one; ditto
+Caveated!(Nullable!Moment) lastTime(LogSources logs, const Caveated!ComputedRecords a)
+{
+    return edge("lastTime", logs, a, false);
+}
+
+private Caveated!(Nullable!Moment) edge(string op, LogSources logs, const Caveated!ComputedRecords a, bool first)
+{
+    import log_algebra.log_source : Direction;
+
+    auto source = logs.of(a.value.reading.log.log, op);
+    Nullable!Moment time;
+    long ns;
+    if (source.edgeTime(a.value, first ? Direction.forward : Direction.backward, ns, op))
+        time = Moment(source.reading.clock.onAxis(ns));
+    return Caveated!(Nullable!Moment)(time, a.caveats);
+}
+
+//! @returns a row a record of `a` from its position `offset`, `limit` of them at most:
+//!   `record`, then the values of the columns `columns` (none: all of them), `col.<id>` each
+//!   (log_algebra/cells); a record that can't be decoded has no row
+//! @throws CoreException: badArgument for a column not there or named twice; logClosed; cancelled
+Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, immutable(string)[] columns,
+    size_t offset, size_t limit)
+{
+    import log_algebra.cells : columnCells, columnFields;
+    import log_algebra.core_error : badArgument;
+    import log_algebra.key : namedTwice;
+    import log_algebra.operations : slice;
+    import log_algebra.table : Cell, CellType, Field, TableBuilder;
+    import log_core.column_lookup : columnIdsText, columnIndex;
+    import log_core.log_format : ColumnInfo;
+    import log_core.log_message : LogMessage;
+
+    enum op = "materialize";
+    auto source = logs.of(a.value.reading.log.log, op);
+    const all = source.columns;
+    if (auto twice = namedTwice(columns))
+        throw badArgument(op, "the column " ~ twice ~ " is named twice", "name each column once");
+    const(ColumnInfo)[] chosen;
+    foreach (id; columns)
+    {
+        const at = columnIndex(all, id);
+        if (at < 0)
+            throw badArgument(op, "the log has no column " ~ id, "its columns: " ~ columnIdsText(all));
+        chosen ~= all[at];
+    }
+    if (columns.length == 0)
+        chosen = all;
+    const clock = source.reading.clock;
+    const page = slice(a, offset, limit);
+    auto builder = TableBuilder(([Field("record", CellType.integer)] ~ columnFields(chosen)).idup);
+    foreach (ref row; source.rowsOf(page.value, (ref const(LogMessage!wchar) msg) => columnCells(msg, chosen, clock),
+            op))
+        builder.addRow([immutable Cell(long(row.record))] ~ row.cells);
+    return Caveated!Table(builder.build(), a.caveats);
+}
+
+//! @returns the rows of `table` by the field `field`, ascending or `descending`, stable; a cell
+//!   of no value last either way
+//! @throws CoreException (badArgument) for a field not there, or of sets or spans
+Caveated!Table sortBy(const Caveated!Table table, string field, bool descending = false)
+{
+    import log_algebra.core_error : badArgument;
+    import log_algebra.table : Cell, CellType, NoValue, TableBuilder;
+    import std.algorithm.mutation : SwapStrategy;
+    import std.algorithm.sorting : sort;
+    import std.array : array;
+    import std.range : iota;
+    import std.sumtype : match;
+
+    enum op = "sortBy";
+    const t = table.value;
+    const at = t.fieldIndex(field);
+    if (at < 0)
+        throw badArgument(op, "the table has no field " ~ field, "its fields: " ~ fieldNamesOf(t));
+    if (t.fields[at].type == CellType.records || t.fields[at].type == CellType.spans)
+        throw badArgument(op, "the field " ~ field ~ " holds sets: they have no order", "sort by another field");
+    // -1, 0, 1 as `x` goes before, with or after `y` ascending; no value after any value
+    int compared(ref const Cell x, ref const Cell y)
+    {
+        const xNone = x.match!((NoValue _) => true, _ => false), yNone = y.match!((NoValue _) => true, _ => false);
+        if (xNone || yNone)
+            return xNone == yNone ? 0 : xNone ? 1 : -1;
+        const order = x.match!((long a) => y.match!((long b) => a < b ? -1 : a > b ? 1 : 0, _ => 0),
+            (string a) => y.match!((string b) => a < b ? -1 : a > b ? 1 : 0, _ => 0), _ => 0);
+        return descending ? -order : order;
+    }
+
+    auto order = iota(t.rowCount).array;
+    order.sort!((i, j) => compared(t.cell(i, at), t.cell(j, at)) < 0, SwapStrategy.stable);
+    auto builder = TableBuilder(t.fields);
+    foreach (i; order)
+        builder.addRow(t.row(i));
+    return Caveated!Table(builder.build(), table.caveats);
+}
+
+//! @returns `limit` rows of `table` from its position `offset`, fewer at its end
+Caveated!Table slice(const Caveated!Table table, size_t offset, size_t limit)
+{
+    import log_algebra.table : TableBuilder;
+
+    const t = table.value;
+    auto builder = TableBuilder(t.fields);
+    const end = offset >= t.rowCount ? offset : (limit < t.rowCount - offset ? offset + limit : t.rowCount);
+    foreach (i; offset .. end)
+        builder.addRow(t.row(i));
+    return Caveated!Table(builder.build(), table.caveats);
+}
+
+// The names of the fields of `table`, for a hint
+private string fieldNamesOf(const Table table)
+{
+    import std.algorithm.iteration : map;
+    import std.array : join;
+
+    return table.fields.map!(f => f.name).join(", ");
+}
+
+version (unittest)
+{
+    import domain.document_id : DocumentId;
+    import domain.index.record_store : RecordStore;
+    import domain.index.test_store : canStore, noTime, storeOf, TestSource;
+    import log_algebra.caveats : Caveats;
+    import log_algebra.clock : LogClock;
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.operations : all, numbers;
+    import log_algebra.table : CellType, NoValue;
+    import log_core.log_message : TimeKind;
+    import std.sumtype : match;
+
+    private enum long second = 1_000_000_000;
+    private immutable one = DocumentId(1), two = DocumentId(2);
+
+    // A store of candump frames: "<seconds> <channel> <data>" each
+    private RecordStore frames(string[] lines)
+    {
+        import formats.can.candump : CandumpFormat;
+        import std.array : split;
+        import std.format : format;
+
+        string text;
+        foreach (line; lines)
+        {
+            const parts = line.split(" ");
+            text ~= format!"(%s.000000) %s 123#%s\n"(parts[0], parts[1], parts[2]);
+        }
+        return storeOf(new TestSource(text), new CandumpFormat());
+    }
+
+    private CoreErrorKind errorOf(T)(lazy T action)
+    {
+        import std.exception : collectException;
+
+        auto e = collectException!CoreException(action());
+        assert(e !is null, "no error");
+        return e.error.kind;
+    }
+
+    // The cells of the field `field` of `table`, as text: "-" no value, numbers in decimal,
+    // sets by their numbers
+    private string[] column(const Table table, string field)
+    {
+        import std.conv : to;
+
+        const at = table.fieldIndex(field);
+        assert(at >= 0, "no field " ~ field);
+        string[] texts;
+        foreach (row; 0 .. table.rowCount)
+            texts ~= table.cell(row, at).match!((NoValue _) => "-", (long n) => n.to!string, (string s) => s,
+                (const ComputedRecords r) => r.numbers.array.to!string, _ => "?");
+        return texts;
+    }
+
+    private string[] fieldNames(const Table table)
+    {
+        string[] names;
+        foreach (ref field; table.fields)
+            names ~= field.name;
+        return names;
+    }
+}
+
+@("count: the records of a set, or the spans of a set of spans; the log not read; its caveats kept")
+unittest
+{
+    import log_algebra.spans : Span, SpanSet;
+    import log_algebra.log_ref : LogReading, LogRef;
+    import utils.interval_set : Interval;
+
+    auto t = TestEvaluation([one: storeOf(30)]);
+    auto a = numbers(all(t.evaluation, one), 3, 9);
+    a.caveats = Caveats(null, true);
+    assert(count(a).value == Number(7) && count(a).caveats == a.caveats);
+    const spans = Caveated!SpanSet(SpanSet.of([Span(one, Interval(0, 1)), Span(one, Interval(4, 9))],
+        [LogReading(LogRef(one, 1), 30)]));
+    assert(count(spans).value == Number(2));
+}
+
+@("groupBy: by columns, a row a group in the order of their first records: the key, the count, the records")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can1 AA", "2 can0 BB", "3 can1 CC", "4 can0 DD", "5 can1 EE"])]);
+    auto a = all(t.evaluation, one);
+    a.caveats = Caveats(null, true);
+    const table = groupBy(t.evaluation, a, Grouping.byColumns(["channel"]));
+    assert(fieldNames(table.value) == ["col.channel", "count", "records"]);
+    assert(column(table.value, "col.channel") == ["can1", "can0"], "by their first records");
+    assert(column(table.value, "count") == ["3", "2"]);
+    assert(column(table.value, "records") == ["[0, 2, 4]", "[1, 3]"]);
+    assert(table.caveats == a.caveats);
+}
+
+@("groupBy: by a value extracted, the records without it a last row of no key")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(30)]); // "line <n>", " seven" every 7
+    const table = groupBy(t.evaluation, all(t.evaluation, one), Grouping.byExtract(PortableRegex.parse(`(seven)`), 1))
+        .value;
+    assert(fieldNames(table) == ["value", "count", "records"]);
+    assert(column(table, "value") == ["seven", "-"] && column(table, "count") == ["5", "25"]);
+    assert(column(table, "records")[0] == "[0, 7, 14, 21, 28]");
+    assert(groupBy(t.evaluation, numbers(all(t.evaluation, one), 7, 7), Grouping.byExtract(
+        PortableRegex.parse(`(seven)`), 1)).value.rowCount == 1, "no row of no key without such records");
+}
+
+@("distinct: the keys and their counts, no records")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can1 AA", "2 can0 BB", "3 can1 CC"])]);
+    const table = distinct(t.evaluation, all(t.evaluation, one), Grouping.byColumns(["channel"])).value;
+    assert(fieldNames(table) == ["col.channel", "count"]);
+    assert(column(table, "col.channel") == ["can1", "can0"] && column(table, "count") == ["2", "1"]);
+}
+
+@("topMessages: the most or the least frequent templates, ties by their first records; n of 0 a wrong argument")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(30)]); // 25 of "line #", 5 of "line # seven"
+    const most = topMessages(t.evaluation, all(t.evaluation, one), 1).value;
+    assert(fieldNames(most) == ["template", "count", "records"]);
+    assert(column(most, "template") == ["line #"] && column(most, "count") == ["25"]);
+    const least = topMessages(t.evaluation, all(t.evaluation, one), 5, null, true).value;
+    assert(column(least, "template") == ["line # seven", "line #"], "the least first; all of them, fewer than 5");
+    assert(column(least, "records")[0] == "[0, 7, 14, 21, 28]");
+    auto even = TestEvaluation([one: frames(["1 can0 a1", "2 can1 a2", "3 can0 a3", "4 can1 a4"])]);
+    const tied = topMessages(even.evaluation, all(even.evaluation, one), 2, ["channel"]).value;
+    assert(fieldNames(tied) == ["template", "col.channel", "count", "records"]);
+    assert(column(tied, "col.channel") == ["can0", "can1"], "the same count: by their first records");
+    assert(errorOf(topMessages(t.evaluation, all(t.evaluation, one), 0)) == CoreErrorKind.badArgument);
+}
+
+@("extract: a row a record the group is found in, by number: the record and the value")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(new TestSource("fail code=17\nok\nfail code=3\ncode=17 again\n"))]);
+    const re = PortableRegex.parse(`code=(?<code>\d+)`);
+    const table = extract(t.evaluation, all(t.evaluation, one), re, 1).value;
+    assert(fieldNames(table) == ["record", "value"]);
+    assert(column(table, "record") == ["0", "2", "3"] && column(table, "value") == ["17", "3", "17"]);
+    assert(column(extract(t.evaluation, all(t.evaluation, one), re, "code").value, "value") == ["17", "3", "17"]);
+}
+
+@("histogram: the records a step of time from an origin of the common axis, the steps with records; no time last")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([1, 2, 12, noTime, 25]), two: storeOf(3)]);
+    auto a = all(t.evaluation, one);
+    a.caveats = Caveats(null, true);
+    const table = histogram(t.evaluation, a, Elapsed(10 * second));
+    assert(fieldNames(table.value) == ["time", "count"] && table.value.fields[0].type == CellType.time);
+    assert(column(table.value, "time") == ["0", "10000000000", "20000000000", "-"]);
+    assert(column(table.value, "count") == ["2", "1", "1", "1"]);
+    assert(table.caveats == a.caveats);
+    const fromFive = histogram(t.evaluation, all(t.evaluation, one), Elapsed(10 * second), Moment(5 * second)).value;
+    assert(column(fromFive, "time") == ["-5000000000", "5000000000", "25000000000", "-"], "1 s, 2 s; 12 s; 25 s");
+    assert(errorOf(histogram(t.evaluation, a, Elapsed(0))) == CoreErrorKind.badArgument);
+    assert(errorOf(histogram(t.evaluation, all(t.evaluation, two), Elapsed(second))) == CoreErrorKind.badArgument);
+}
+
+@("histogram: steps of the common axis, by the clock of the log")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([1, 2, 12])]);
+    t.logs.clocks[one] = LogClock(TimeKind.None, 100 * second, true);
+    const table = histogram(t.evaluation, all(t.evaluation, one), Elapsed(10 * second)).value;
+    assert(column(table, "time") == ["100000000000", "110000000000"] && column(table, "count") == ["2", "1"]);
+}
+
+@("firstTime, lastTime: of the first and the last record with a time, on the common axis; none without one")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([noTime, 3, 1, 5, noTime])]);
+    t.logs.clocks[one] = LogClock(TimeKind.None, 100 * second, true);
+    auto a = all(t.evaluation, one);
+    a.caveats = Caveats(null, true);
+    assert(firstTime(t.evaluation, a).value.get == Moment(103 * second), "the first, not the least");
+    assert(lastTime(t.evaluation, a).value.get == Moment(105 * second));
+    assert(firstTime(t.evaluation, a).caveats == a.caveats);
+    const none = firstTime(t.evaluation, numbers(all(t.evaluation, one), 0, 0));
+    assert(none.value.isNull, "no value, no error");
+}
+
+@("materialize: a page of a set, its record and the values of the columns asked for; none asked, all of them")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can1 AA", "2 can0 BB", "3 can1 CC", "4 can0 DD"])]);
+    t.logs.clocks[one] = LogClock(TimeKind.None, 100 * second, true);
+    auto a = all(t.evaluation, one);
+    a.caveats = Caveats(null, true);
+    const page = materialize(t.evaluation, a, ["channel", "time"], 1, 2);
+    assert(fieldNames(page.value) == ["record", "col.channel", "col.time"]);
+    assert(column(page.value, "record") == ["1", "2"] && column(page.value, "col.channel") == ["can0", "can1"]);
+    assert(column(page.value, "col.time") == ["102000000000", "103000000000"], "on the common axis");
+    assert(page.caveats == a.caveats);
+    const whole = materialize(t.evaluation, a, null, 0, 10).value;
+    assert(whole.rowCount == 4 && fieldNames(whole)[0] == "record" && whole.fields.length > 2);
+    assert(errorOf(materialize(t.evaluation, a, ["nope"], 0, 1)) == CoreErrorKind.badArgument);
+    assert(errorOf(materialize(t.evaluation, a, ["channel", "channel"], 0, 1)) == CoreErrorKind.badArgument);
+}
+
+@("sortBy: the rows by a field, stable, no value last either way; a field of sets or none a wrong argument")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(30)]);
+    const groups = groupBy(t.evaluation, all(t.evaluation, one), Grouping.byExtract(PortableRegex.parse(`(seven)`),
+        1));
+    const byCount = sortBy(groups, "count", true);
+    assert(column(byCount.value, "count") == ["25", "5"] && byCount.caveats == groups.caveats);
+    assert(column(sortBy(groups, "count").value, "count") == ["5", "25"]);
+    assert(column(sortBy(groups, "value").value, "value") == ["seven", "-"], "no value last");
+    assert(column(sortBy(groups, "value", true).value, "value") == ["seven", "-"], "last descending too");
+    assert(errorOf(sortBy(groups, "records")) == CoreErrorKind.badArgument);
+    assert(errorOf(sortBy(groups, "nope")) == CoreErrorKind.badArgument);
+}
+
+@("slice: the rows of a table from a position, fewer at its end; its fields and caveats kept")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can1 AA", "2 can0 BB", "3 can2 CC"])]);
+    auto a = all(t.evaluation, one);
+    a.caveats = Caveats(null, true);
+    const groups = groupBy(t.evaluation, a, Grouping.byColumns(["channel"]));
+    const some = slice(groups, 1, 5);
+    assert(column(some.value, "col.channel") == ["can0", "can2"] && some.caveats == a.caveats);
+    assert(fieldNames(some.value) == fieldNames(groups.value));
+    assert(slice(groups, 3, 1).value.rowCount == 0 && slice(groups, 0, 0).value.rowCount == 0);
+}
+
+@("topMessages: a column of the sender named twice is an error of topMessages")
+unittest
+{
+    import std.exception : collectException;
+
+    auto t = TestEvaluation([one: frames(["1 can0 AA"])]);
+    auto e = collectException!CoreException(topMessages(t.evaluation, all(t.evaluation, one), 1,
+        ["channel", "channel"]));
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "topMessages", e.error.where);
+}
+
+@("extract: from a text column; groupBy, histogram of an empty set: no rows")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can1 BB"]), two: canStore([1, 2])]);
+    const channels = extract(t.evaluation, all(t.evaluation, one), PortableRegex.parse(`can(\d)`), 1, "channel");
+    assert(column(channels.value, "value") == ["0", "1"]);
+    const none = numbers(all(t.evaluation, one), 5, 9);
+    assert(groupBy(t.evaluation, none, Grouping.byColumns(["channel"])).value.rowCount == 0);
+    assert(histogram(t.evaluation, numbers(all(t.evaluation, two), 5, 9), Elapsed(second)).value.rowCount == 0);
+}
+
+@("firstTime: a log without a time column is a wrong argument; sortBy by a time")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(3), two: canStore([20, 1, 12])]);
+    assert(errorOf(firstTime(t.evaluation, all(t.evaluation, one))) == CoreErrorKind.badArgument);
+    const steps = histogram(t.evaluation, all(t.evaluation, two), Elapsed(10 * second));
+    assert(column(sortBy(steps, "time", true).value, "time") == ["20000000000", "10000000000", "0"]);
+}

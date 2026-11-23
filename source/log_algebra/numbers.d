@@ -163,10 +163,16 @@ struct RecordNumbers
         return builder.runsForm();
     }
 
-    // true if it is held as runs (a test of the form)
+    // true if it is held as runs (a test of the form; a reader of the runs)
     package bool byRuns() const pure nothrow @nogc
     {
         return _byRuns;
+    }
+
+    // The runs, if it is held as them (byRuns): what reads a set by runs, not by numbers
+    package immutable(Run)[] runs() const pure nothrow @nogc
+    {
+        return _runs;
     }
 
     // The position of the first written number at or after `n`

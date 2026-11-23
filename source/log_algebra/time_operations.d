@@ -8,9 +8,10 @@
 //! marked (log_algebra/caveats); a record without a time is never in a result by time.
 module log_algebra.time_operations;
 
+import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading;
-import log_algebra.log_source : LogSources;
+import log_algebra.log_source : Direction, LogSources;
 import log_algebra.table : Table;
 import log_algebra.time_windows : TimeInterval, TimeWindows;
 import log_algebra.value : Elapsed, Moment;
@@ -26,49 +27,50 @@ enum Verdict
 //! @returns the records of `base` with a time in [from, to] of the common axis
 //! @throws CoreException: badArgument for `from` after `to` or a log without a time column;
 //!   logClosed; cancelled
-ComputedRecords range(LogSources logs, const ComputedRecords base, Moment from, Moment to)
+Caveated!ComputedRecords range(LogSources logs, const Caveated!ComputedRecords base, Moment from, Moment to)
 {
     import log_algebra.core_error : badArgument;
 
     if (from.ns > to.ns)
         throw badArgument("range", "from is after to", "give the earlier time first");
-    auto source = logs.of(base.reading.log.log, "range");
+    auto source = logs.of(base.value.reading.log.log, "range");
     const clock = source.reading.clock;
-    return source.inTimes(base, [TimeInterval(clock.ofAxis(from.ns), clock.ofAxis(to.ns))], "range");
+    return Caveated!ComputedRecords(source.inTimes(base.value, [TimeInterval(clock.ofAxis(from.ns),
+        clock.ofAxis(to.ns))], "range"), base.caveats);
 }
 
 //! @returns the window of time [from, to] of the common axis
 //! @throws CoreException (badArgument) for `from` after `to`
-TimeWindows window(Moment from, Moment to)
+Caveated!TimeWindows window(Moment from, Moment to)
 {
     import log_algebra.core_error : badArgument;
 
     if (from.ns > to.ns)
         throw badArgument("window", "from is after to", "give the earlier time first");
-    return TimeWindows.of([TimeInterval(from.ns, to.ns)]);
+    return Caveated!TimeWindows(TimeWindows.of([TimeInterval(from.ns, to.ns)]));
 }
 
 //! @returns the windows of time from `before` before to `after` after each record of `a` with a time
 //! @throws CoreException: badArgument for a negative duration or a log without a time
 //!   column; logClosed; cancelled
-TimeWindows around(LogSources logs, const ComputedRecords a, Elapsed before, Elapsed after)
+Caveated!TimeWindows around(LogSources logs, const Caveated!ComputedRecords a, Elapsed before, Elapsed after)
 {
     import log_algebra.core_error : badArgument;
 
     if (before.ns < 0 || after.ns < 0)
         throw badArgument("around", "a negative duration", "give durations of 0 or more");
-    auto source = logs.of(a.reading.log.log, "around");
+    auto source = logs.of(a.value.reading.log.log, "around");
     const clock = source.reading.clock;
     import log_algebra.clock : plus;
 
-    const times = source.timesOf(a, "around");
+    const times = source.timesOf(a.value, "around");
     auto windows = new TimeInterval[times.length];
     foreach (i, timed; times)
     {
         const t = clock.onAxis(timed.ns);
         windows[i] = TimeInterval(plus(t, -before.ns), plus(t, after.ns));
     }
-    return TimeWindows.of(windows, [a.reading], a.caveats);
+    return Caveated!TimeWindows(TimeWindows.of(windows, [a.value.reading]), a.caveats);
 }
 
 //! @returns the records of `records` with a time within `windows`, by the clock of their log;
@@ -77,19 +79,19 @@ TimeWindows around(LogSources logs, const ComputedRecords a, Elapsed before, Ela
 //!   windows made by a clock of a log the evaluation reads by another one (their times no
 //!   longer hold), or of a log no longer open (its clock is not known any more: they can't be
 //!   checked; the log is leased for its clock only); cancelled
-ComputedRecords within(LogSources logs, const ComputedRecords records, const TimeWindows windows)
+Caveated!ComputedRecords within(LogSources logs, const Caveated!ComputedRecords records,
+    const Caveated!TimeWindows windows)
 {
-    import log_algebra.caveats : Caveats;
     import log_algebra.core_error : logClosed;
 
-    foreach (ref made; windows.sources) // logClosed for a log no longer open
+    foreach (ref made; windows.value.sources) // logClosed for a log no longer open
         if (logs.of(made.log.log, "within").reading.clock != made.clock)
             throw logClosed("within", "the clock of log " ~ made.log.log.toString
                 ~ " was set anew since the windows were found: their times no longer hold", "find them again");
-    auto source = logs.of(records.reading.log.log, "within");
+    auto source = logs.of(records.value.reading.log.log, "within");
     const reading = source.reading;
     TimeInterval[] own; // the offset keeps them in order; saturated at an end of the axis, some meet: joined
-    foreach (w; windows.intervals)
+    foreach (w; windows.value.intervals)
     {
         const window = TimeInterval(reading.clock.ofAxis(w.from), reading.clock.ofAxis(w.to));
         if (own.length && window.from <= own[$ - 1].to)
@@ -98,11 +100,9 @@ ComputedRecords within(LogSources logs, const ComputedRecords records, const Tim
             own ~= window;
     }
     auto caveats = records.caveats.join(windows.caveats);
-    foreach (ref made; windows.sources)
+    foreach (ref made; windows.value.sources)
         caveats = caveats.join(Caveats.relating(made, reading));
-    auto found = source.inTimes(records, own, "within");
-    found.caveats = caveats;
-    return found;
+    return Caveated!ComputedRecords(source.inTimes(records.value, own, "within"), caveats);
 }
 
 //! @returns the records of `x` with a record of `y` (of any log) at most `dt` before them, a
@@ -112,28 +112,32 @@ ComputedRecords within(LogSources logs, const ComputedRecords records, const Tim
 //!   their window. A result that left some undecided is marked
 //! @throws CoreException: badArgument for a negative `dt` or a log without a time column;
 //!   logClosed; cancelled
-ComputedRecords precededBy(LogSources logs, const ComputedRecords x, const ComputedRecords y, Elapsed dt,
+Caveated!ComputedRecords precededBy(LogSources logs, const Caveated!ComputedRecords x,
+    const Caveated!ComputedRecords y, Elapsed dt,
     Verdict which = Verdict.yes)
 {
     return neighbours(Neighbourhood.precededBy, logs, x, y, dt, which);
 }
 
 //! @returns the records of `x` with a record of `y` at most `dt` after them; ditto
-ComputedRecords followedBy(LogSources logs, const ComputedRecords x, const ComputedRecords y, Elapsed dt,
+Caveated!ComputedRecords followedBy(LogSources logs, const Caveated!ComputedRecords x,
+    const Caveated!ComputedRecords y, Elapsed dt,
     Verdict which = Verdict.yes)
 {
     return neighbours(Neighbourhood.followedBy, logs, x, y, dt, which);
 }
 
 //! @returns the records of `x` with a time and no record of `y` at most `dt` before them; ditto
-ComputedRecords notPrecededBy(LogSources logs, const ComputedRecords x, const ComputedRecords y, Elapsed dt,
+Caveated!ComputedRecords notPrecededBy(LogSources logs, const Caveated!ComputedRecords x,
+    const Caveated!ComputedRecords y, Elapsed dt,
     Verdict which = Verdict.yes)
 {
     return neighbours(Neighbourhood.notPrecededBy, logs, x, y, dt, which);
 }
 
 //! @returns the records of `x` with a time and no record of `y` at most `dt` after them; ditto
-ComputedRecords notFollowedBy(LogSources logs, const ComputedRecords x, const ComputedRecords y, Elapsed dt,
+Caveated!ComputedRecords notFollowedBy(LogSources logs, const Caveated!ComputedRecords x,
+    const Caveated!ComputedRecords y, Elapsed dt,
     Verdict which = Verdict.yes)
 {
     return neighbours(Neighbourhood.notFollowedBy, logs, x, y, dt, which);
@@ -149,10 +153,9 @@ private enum Neighbourhood
 }
 
 // The neighbourhood `kind` of the records of `x` among those of `y`
-private ComputedRecords neighbours(Neighbourhood kind, LogSources logs, const ComputedRecords x,
-    const ComputedRecords y, Elapsed dt, Verdict which)
+private Caveated!ComputedRecords neighbours(Neighbourhood kind, LogSources logs,
+    const Caveated!ComputedRecords x, const Caveated!ComputedRecords y, Elapsed dt, Verdict which)
 {
-    import log_algebra.caveats : Caveats;
     import log_algebra.clock : plus;
     import log_algebra.core_error : badArgument;
     import log_algebra.log_ref : mayGrow;
@@ -166,10 +169,11 @@ private ComputedRecords neighbours(Neighbourhood kind, LogSources logs, const Co
     const without = kind == Neighbourhood.notPrecededBy || kind == Neighbourhood.notFollowedBy;
     if (dt.ns < 0)
         throw badArgument(op, "a negative duration", "give a duration of 0 or more");
-    auto xs = logs.of(x.reading.log.log, op), ys = logs.of(y.reading.log.log, op);
+    const xSet = x.value, ySet = y.value;
+    auto xs = logs.of(xSet.reading.log.log, op), ys = logs.of(ySet.reading.log.log, op);
     const xRead = xs.reading, yRead = ys.reading;
-    const xTimes = xs.timesOf(x, op);
-    const yTimes = ys.timesOf(y, op);
+    const xTimes = xs.timesOf(xSet, op);
+    const yTimes = ys.timesOf(ySet, op);
     auto points = new TimePoint[yTimes.length];
     foreach (i, timed; yTimes)
         points[i] = TimePoint(yRead.clock.onAxis(timed.ns), yRead.log.log, timed.record);
@@ -177,11 +181,11 @@ private ComputedRecords neighbours(Neighbourhood kind, LogSources logs, const Co
     // y may get more records: the log grows, or has records past the snapshot of y (not judged).
     // A window is passed once the log got past its end, if its times go in order; out of
     // order (or not known to be in order), a later record may have any time
-    const ySnapshot = y.reading.snapshot < yRead.snapshot ? y.reading.snapshot : yRead.snapshot;
-    const yMayGrow = mayGrow(y.reading, yRead);
+    const ySnapshot = ySet.reading.snapshot < yRead.snapshot ? ySet.reading.snapshot : yRead.snapshot;
+    const yMayGrow = mayGrow(ySet.reading, yRead);
     const yInOrder = yMayGrow && ys.inOrder(op);
     long last;
-    const hasLast = yInOrder && ys.lastTime(last, ySnapshot, op);
+    const hasLast = yInOrder && ys.edgeTime(ComputedRecords.allBelow(yRead, ySnapshot), Direction.backward, last, op);
     last = yRead.clock.onAxis(last);
 
     uint[] chosen;
@@ -202,39 +206,41 @@ private ComputedRecords neighbours(Neighbourhood kind, LogSources logs, const Co
         else if (which == Verdict.yes && found != without)
             chosen ~= timed.record;
     }
-    LogReading reading = x.reading;
+    LogReading reading = xSet.reading;
     if (xRead.snapshot < reading.snapshot)
         reading.snapshot = xRead.snapshot;
-    const caveats = x.caveats.join(y.caveats).join(Caveats.relating(xRead, yRead)).join(Caveats(null, undecided));
-    return ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(chosen)), caveats);
+    const caveats = x.caveats.join(y.caveats).join(Caveats.relating(xRead, yRead))
+        .join(Caveats(null, undecided));
+    return Caveated!ComputedRecords(ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(chosen))), caveats);
 }
 
 //! @brief The offsets of the clocks of the logs of `a` and `b` by an event in both: for each
 //! record of `a`, the record of `b` nearest in time, in their own times (no offset of a
 //! clock applied); the differences (b less a). Of use when the event is rarer than the offset
 //! (else the nearest record is another event's); a median near whole hours is a difference of
-//! zones. The table has no caveats: it relates the logs by their own times, not by their
-//! clocks, and is what aligns them
+//! zones. The table has the caveats of `a` and `b`, and none of its own: it relates the logs by
+//! their own times, not by their clocks, and is what aligns them
 //! @returns a table of one row: pairs (integer), median, q1, q3, min, max (durations; none
 //!   without pairs)
 //! @throws CoreException: badArgument for a log without a time column; logClosed; cancelled
-Table clockOffsets(LogSources logs, const ComputedRecords a, const ComputedRecords b)
+Caveated!Table clockOffsets(LogSources logs, const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
 {
     import log_algebra.table : Cell, CellType, Field, NoValue, TableBuilder;
     import log_algebra.time_join : byTime, nearestOf, TimePoint;
     import std.algorithm.sorting : sort;
 
     enum op = "clockOffsets";
-    auto as = logs.of(a.reading.log.log, op), bs = logs.of(b.reading.log.log, op);
-    const bTimes = bs.timesOf(b, op);
+    const aSet = a.value, bSet = b.value;
+    auto as = logs.of(aSet.reading.log.log, op), bs = logs.of(bSet.reading.log.log, op);
+    const bTimes = bs.timesOf(bSet, op);
     auto points = new TimePoint[bTimes.length];
     foreach (i, timed; bTimes)
-        points[i] = TimePoint(timed.ns, b.reading.log.log, timed.record);
+        points[i] = TimePoint(timed.ns, bSet.reading.log.log, timed.record);
     byTime(points);
     long[] differences;
-    foreach (timed; as.timesOf(a, op))
+    foreach (timed; as.timesOf(aSet, op))
     {
-        const n = nearestOf(TimePoint(timed.ns, a.reading.log.log, timed.record), points);
+        const n = nearestOf(TimePoint(timed.ns, aSet.reading.log.log, timed.record), points);
         if (n.hasBefore && (!n.hasAfter || timed.ns - n.before <= n.after - timed.ns))
             differences ~= n.before - timed.ns;
         else if (n.hasAfter)
@@ -255,7 +261,7 @@ Table clockOffsets(LogSources logs, const ComputedRecords a, const ComputedRecor
         builder.addRow([Cell(cast(long) d.length), Cell(medianOf(d)), Cell(medianOf(d[0 .. d.length == 1 ? 1 : half])),
             Cell(medianOf(d[d.length == 1 ? 0 : d.length - half .. $])), Cell(d[0]), Cell(d[$ - 1])]);
     }
-    return builder.build();
+    return Caveated!Table(builder.build(), a.caveats.join(b.caveats));
 }
 
 // The median of the sorted `d`, not empty: of an even count, the mean of the middle two
@@ -305,7 +311,7 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([1, 2, noTime, 4, 4, 6, 7])]);
     const found = range(t.evaluation, all(t.evaluation, one), at(2), at(4));
-    assert(found.numbers.array == [1, 3, 4] && found.caveats.empty);
+    assert(found.value.numbers.array == [1, 3, 4] && found.caveats.empty);
     auto e = errorOf(range(t.evaluation, all(t.evaluation, one), at(4), at(2)));
     assert(e.error.kind == CoreErrorKind.badArgument && e.error.where == "range");
 }
@@ -315,7 +321,7 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([1, 2, 3, 4, 5])]);
     t.logs.clocks[one] = LogClock(TimeKind.None, 3600 * second, true);
-    assert(range(t.evaluation, all(t.evaluation, one), at(3602), at(3604)).numbers.array == [1, 2, 3]);
+    assert(range(t.evaluation, all(t.evaluation, one), at(3602), at(3604)).value.numbers.array == [1, 2, 3]);
 }
 
 @("range: a log without a time column is a wrong argument")
@@ -329,8 +335,8 @@ unittest
 @("window: one window of the common axis; from after to is a wrong argument")
 unittest
 {
-    assert(window(at(1), at(2)).intervals == [TimeInterval(1 * second, 2 * second)]);
-    assert(window(at(1), at(2)).sources.length == 0);
+    assert(window(at(1), at(2)).value.intervals == [TimeInterval(1 * second, 2 * second)]);
+    assert(window(at(1), at(2)).value.sources.length == 0);
     assert(errorOf(window(at(2), at(1))).error.kind == CoreErrorKind.badArgument);
 }
 
@@ -339,9 +345,9 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([10, 20, noTime, 30])]);
     const windows = around(t.evaluation, all(t.evaluation, one), lasting(1), lasting(2));
-    assert(windows.intervals == [TimeInterval(9 * second, 12 * second), TimeInterval(19 * second, 22 * second),
+    assert(windows.value.intervals == [TimeInterval(9 * second, 12 * second), TimeInterval(19 * second, 22 * second),
         TimeInterval(29 * second, 32 * second)]);
-    assert(windows.sources.length == 1 && windows.sources[0].log.log == one);
+    assert(windows.value.sources.length == 1 && windows.value.sources[0].log.log == one);
     assert(errorOf(around(t.evaluation, all(t.evaluation, one), lasting(-1), lasting(1))).error.kind
         == CoreErrorKind.badArgument);
     assert(errorOf(around(t.evaluation, all(t.evaluation, one), lasting(1), lasting(-1))).error.kind
@@ -353,7 +359,7 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([10])]);
     const windows = around(t.evaluation, all(t.evaluation, one), lasting(1), Elapsed(long.max));
-    assert(windows.intervals == [TimeInterval(9 * second, long.max)]);
+    assert(windows.value.intervals == [TimeInterval(9 * second, long.max)]);
 }
 
 @("within: the records of a log within the time around those of another")
@@ -362,8 +368,8 @@ unittest
     auto t = TestEvaluation([one: canStore([10, 20, noTime, 30]), two: canStore([8, 9, 11, 12, 19, 25, 31, 40])]);
     const windows = around(t.evaluation, all(t.evaluation, one), lasting(1), lasting(1));
     const found = within(t.evaluation, all(t.evaluation, two), windows);
-    assert(found.numbers.array == [1, 2, 4, 6] && found.caveats.empty, "both UTC: aligned");
-    assert(within(t.evaluation, all(t.evaluation, one), window(at(15), at(35))).numbers.array == [1, 3]);
+    assert(found.value.numbers.array == [1, 2, 4, 6] && found.caveats.empty, "both UTC: aligned");
+    assert(within(t.evaluation, all(t.evaluation, one), window(at(15), at(35))).value.numbers.array == [1, 3]);
 }
 
 @("within: windows of a log laid on another by clocks not aligned: marked; by the clocks' offsets")
@@ -373,7 +379,7 @@ unittest
     t.logs.clocks[two] = LogClock(TimeKind.Local, -3600 * second);
     const found = within(t.evaluation, all(t.evaluation, two), around(t.evaluation, all(t.evaluation, one), lasting(1),
         lasting(1)));
-    assert(found.numbers.array == [0, 1, 2]);
+    assert(found.value.numbers.array == [0, 1, 2]);
     assert(found.caveats.unaligned == [one, two]);
 }
 
@@ -386,7 +392,7 @@ unittest
     later.logs.clocks[one] = LogClock(TimeKind.None, 3600 * second, true);
     auto e = errorOf(within(later.evaluation, all(later.evaluation, two), windows));
     assert(e.error.kind == CoreErrorKind.logClosed && e.error.where == "within");
-    assert(within(made.evaluation, all(made.evaluation, two), windows).numbers.array == [0, 1]);
+    assert(within(made.evaluation, all(made.evaluation, two), windows).value.numbers.array == [0, 1]);
 }
 
 @("precededBy: the records with a record of another log at most dt before them")
@@ -394,7 +400,7 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([10, 20, 30, noTime]), two: canStore([8, 19, 33])]);
     const x = all(t.evaluation, one), y = all(t.evaluation, two);
-    assert(precededBy(t.evaluation, x, y, lasting(2)).numbers.array == [0, 1]);
+    assert(precededBy(t.evaluation, x, y, lasting(2)).value.numbers.array == [0, 1]);
     assert(errorOf(precededBy(t.evaluation, x, y, lasting(-1))).error.kind == CoreErrorKind.badArgument);
 }
 
@@ -402,14 +408,15 @@ unittest
 unittest
 {
     auto t = TestEvaluation([one: canStore([10, 20, 30, noTime]), two: canStore([8, 19, 33])]);
-    assert(followedBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(3)).numbers.array == [2]);
+    assert(followedBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(3)).value.numbers.array
+        == [2]);
 }
 
 @("notPrecededBy: the records with a time and no record of another log at most dt before them")
 unittest
 {
     auto t = TestEvaluation([one: canStore([10, 20, 30, noTime]), two: canStore([8, 19, 33])]);
-    assert(notPrecededBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(2)).numbers.array
+    assert(notPrecededBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(2)).value.numbers.array
         == [2], "a record of no time is in none");
 }
 
@@ -417,7 +424,7 @@ unittest
 unittest
 {
     auto t = TestEvaluation([one: canStore([10, 20, 30, noTime]), two: canStore([8, 19, 33])]);
-    assert(notFollowedBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(3)).numbers.array
+    assert(notFollowedBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(3)).value.numbers.array
         == [0, 1]);
 }
 
@@ -426,8 +433,8 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([10, 20]), two: canStore([30])]);
     const x = all(t.evaluation, one), y = all(t.evaluation, two);
-    assert(followedBy(t.evaluation, x, y, Elapsed(long.max)).numbers.array == [0, 1]);
-    assert(notFollowedBy(t.evaluation, x, y, Elapsed(long.max)).numbers.empty);
+    assert(followedBy(t.evaluation, x, y, Elapsed(long.max)).value.numbers.array == [0, 1]);
+    assert(notFollowedBy(t.evaluation, x, y, Elapsed(long.max)).value.numbers.empty);
 }
 
 @("precededBy: within one set, a record is not its own neighbour; one of the same time is")
@@ -435,8 +442,8 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([10, 10, 20])]);
     const x = all(t.evaluation, one);
-    assert(precededBy(t.evaluation, x, x, lasting(0)).numbers.array == [0, 1]);
-    assert(followedBy(t.evaluation, x, x, lasting(0)).numbers.array == [0, 1]);
+    assert(precededBy(t.evaluation, x, x, lasting(0)).value.numbers.array == [0, 1]);
+    assert(followedBy(t.evaluation, x, x, lasting(0)).value.numbers.array == [0, 1]);
 }
 
 @("notFollowedBy: on a growing log, a window not passed yet is undecided: marked, its records asked apart")
@@ -448,10 +455,10 @@ unittest
     auto t = TestEvaluation([one: canStore([10, 20, 30]), two: y]);
     const xs = all(t.evaluation, one), ys = all(t.evaluation, two);
     const yes = followedBy(t.evaluation, xs, ys, lasting(3));
-    assert(yes.numbers.empty && yes.caveats.undecided);
+    assert(yes.value.numbers.empty && yes.caveats.undecided);
     const not = notFollowedBy(t.evaluation, xs, ys, lasting(3));
-    assert(not.numbers.array == [0, 1] && not.caveats.undecided, "30 + 3 is past the last time, 25");
-    assert(notFollowedBy(t.evaluation, xs, ys, lasting(3), Verdict.undecided).numbers.array == [2]);
+    assert(not.value.numbers.array == [0, 1] && not.caveats.undecided, "30 + 3 is past the last time, 25");
+    assert(notFollowedBy(t.evaluation, xs, ys, lasting(3), Verdict.undecided).value.numbers.array == [2]);
     import log_algebra.operations : numbers;
 
     assert(!notFollowedBy(t.evaluation, numbers(xs, 0, 1), ys, lasting(3)).caveats.undecided,
@@ -459,7 +466,7 @@ unittest
 
     auto loaded = TestEvaluation([one: canStore([10, 20, 30]), two: canStore([8, 19, 25])]);
     const decided = notFollowedBy(loaded.evaluation, all(loaded.evaluation, one), all(loaded.evaluation, two), lasting(3));
-    assert(decided.numbers.array == [0, 1, 2] && !decided.caveats.undecided, "a log loaded: decided");
+    assert(decided.value.numbers.array == [0, 1, 2] && !decided.caveats.undecided, "a log loaded: decided");
 }
 
 @("notFollowedBy: a window that ends at the last time of a growing log is undecided: a record of that time may come")
@@ -472,7 +479,8 @@ unittest
     source.complete(false);
     auto t = TestEvaluation([one: canStore([20]), two: y]);
     const ys = numbers(all(t.evaluation, two), 0, 1); // the record at 23 not one of them
-    assert(notFollowedBy(t.evaluation, all(t.evaluation, one), ys, lasting(3), Verdict.undecided).numbers.array == [0]);
+    assert(notFollowedBy(t.evaluation, all(t.evaluation, one), ys, lasting(3), Verdict.undecided).value.numbers.array
+        == [0]);
 }
 
 @("notFollowedBy: records of the log of y past its snapshot were not judged: undecided")
@@ -482,8 +490,10 @@ unittest
 
     auto t = TestEvaluation([one: canStore([20]), two: canStore([8, 19, 40])]);
     const ys = below(all(t.evaluation, two), 2); // record 2 not judged
-    assert(notFollowedBy(t.evaluation, all(t.evaluation, one), ys, lasting(3), Verdict.undecided).numbers.array == [0]);
-    assert(notFollowedBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(3)).numbers.array == [0]);
+    assert(notFollowedBy(t.evaluation, all(t.evaluation, one), ys, lasting(3), Verdict.undecided).value.numbers.array
+        == [0]);
+    assert(notFollowedBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(3)).value.numbers.array
+        == [0]);
 }
 
 @("notPrecededBy: on a growing log out of order, a window without a neighbour is undecided, whatever its last time")
@@ -499,13 +509,14 @@ unittest
     auto t = TestEvaluation([one: canStore([20]), two: growing(canStore(unordered), unordered)]);
     const x = all(t.evaluation, one), y = all(t.evaluation, two);
     const not = notPrecededBy(t.evaluation, x, y, lasting(3));
-    assert(not.numbers.empty && not.caveats.undecided, "a record of time 17 to 20 may still come");
-    assert(notPrecededBy(t.evaluation, x, y, lasting(3), Verdict.undecided).numbers.array == [0]);
-    assert(precededBy(t.evaluation, x, y, lasting(15)).numbers.array == [0], "a neighbour found is found");
+    assert(not.value.numbers.empty && not.caveats.undecided, "a record of time 17 to 20 may still come");
+    assert(notPrecededBy(t.evaluation, x, y, lasting(3), Verdict.undecided).value.numbers.array == [0]);
+    assert(precededBy(t.evaluation, x, y, lasting(15)).value.numbers.array == [0], "a neighbour found is found");
 
     auto ordered = new TestSource(canLines([5, 30, 50]));
     auto o = TestEvaluation([one: canStore([20]), two: growing(canStore(ordered), ordered)]);
-    assert(notPrecededBy(o.evaluation, all(o.evaluation, one), all(o.evaluation, two), lasting(3)).numbers.array == [0],
+    assert(notPrecededBy(o.evaluation, all(o.evaluation, one), all(o.evaluation, two), lasting(3)).value.numbers.array
+        == [0],
         "in order: the log is past 20");
 }
 
@@ -519,7 +530,7 @@ unittest
     source.complete(false);
     auto t = TestEvaluation([one: canStore([20]), two: y]);
     const not = notPrecededBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(3));
-    assert(not.numbers.empty && not.caveats.undecided);
+    assert(not.value.numbers.empty && not.caveats.undecided);
 }
 
 @("within: windows that meet at the end of the axis in the log's own time are joined, not refused")
@@ -527,8 +538,9 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([10, 20])]);
     t.logs.clocks[one] = LogClock(TimeKind.None, -10 * second, true); // its own time is 10 s later
-    const windows = TimeWindows.of([TimeInterval(long.max - 5, long.max - 4), TimeInterval(long.max - 2, long.max)]);
-    assert(within(t.evaluation, all(t.evaluation, one), windows).numbers.empty, "both at the end of the axis");
+    const windows = Caveated!TimeWindows(TimeWindows.of([TimeInterval(long.max - 5, long.max - 4),
+        TimeInterval(long.max - 2, long.max)]));
+    assert(within(t.evaluation, all(t.evaluation, one), windows).value.numbers.empty, "both at the end of the axis");
 }
 
 @("precededBy: logs of clocks not aligned: marked")
@@ -537,7 +549,7 @@ unittest
     auto t = TestEvaluation([one: canStore([10, 20]), two: canStore([9])]);
     t.logs.clocks[two] = LogClock(TimeKind.SinceBoot);
     const found = precededBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(2));
-    assert(found.numbers.array == [0] && found.caveats.unaligned == [one, two]);
+    assert(found.value.numbers.array == [0] && found.caveats.unaligned == [one, two]);
 }
 
 @("clockOffsets: the differences of the nearest records of two logs in their own times")
@@ -550,11 +562,36 @@ unittest
     auto t = TestEvaluation([one: canStore([10, 20_000, 40_000, 60_000]),
         two: canStore([3610, 23_600, 43_600.5, 63_601])]);
     t.logs.clocks[two] = LogClock(TimeKind.None, 99 * second, true); // not applied
-    const table = clockOffsets(t.evaluation, all(t.evaluation, one), all(t.evaluation, two));
+    const table = clockOffsets(t.evaluation, all(t.evaluation, one), all(t.evaluation, two)).value;
     long value(string field) => table.cell(0, table.fieldIndex(field)).match!((long v) => v, _ => long.min);
     assert(table.rowCount == 1);
     assert(value("pairs") == 4);
     assert(value("median") == 3600_250_000_000L, "the mean of the middle two");
     assert(value("min") == 3600 * second && value("max") == 3601 * second);
     assert(value("q1") == 3600 * second && value("q3") == 3600_750_000_000L);
+}
+
+@("clockOffsets: the caveats of its operands, none of its own though it relates logs of clocks not aligned")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([10, 20]), two: canStore([3610, 3620])]);
+    t.logs.clocks[two] = LogClock(TimeKind.Local);
+    auto a = all(t.evaluation, one);
+    assert(clockOffsets(t.evaluation, a, all(t.evaluation, two)).caveats.empty, "it is what aligns them");
+    a.caveats = Caveats([DocumentId(3)], true);
+    assert(clockOffsets(t.evaluation, a, all(t.evaluation, two)).caveats == a.caveats);
+}
+
+@("range, around, within: the caveats of their operands go on")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([10, 20]), two: canStore([11, 21])]);
+    auto a = all(t.evaluation, one);
+    a.caveats = Caveats([DocumentId(3)], true);
+    assert(range(t.evaluation, a, at(0), at(100)).caveats == a.caveats);
+    const windows = around(t.evaluation, a, lasting(1), lasting(1));
+    assert(windows.caveats == a.caveats);
+    auto b = all(t.evaluation, two);
+    b.caveats = Caveats(null, true);
+    assert(within(t.evaluation, b, windows).caveats == Caveats([DocumentId(3)], true));
 }

@@ -67,6 +67,23 @@ void writeColumnValues(W)(ref W writer, ref const(LogMessage!wchar) msg, const(C
     }
 }
 
+//! @returns the nanoseconds of `units` units `perSecond` a second (1 if it is not above 0),
+//!   saturated at the ends of long: the value of a Duration column
+long durationNanoseconds(long units, long perSecond) pure nothrow @nogc @safe
+{
+    import core.checkedint : adds, muls;
+
+    enum long second = 1_000_000_000;
+    if (perSecond <= 0)
+        perSecond = 1;
+    bool overflow;
+    const whole = muls(units / perSecond, second, overflow);
+    if (overflow)
+        return units < 0 ? long.min : long.max;
+    const sum = adds(whole, units % perSecond * second / perSecond, overflow);
+    return overflow ? (units < 0 ? long.min : long.max) : sum;
+}
+
 /// The digits of a Hex value: all 64 bits, in upper case, as typed into the quick filter
 /// (FieldFilter reads FFFFFFFFFFFFFFFF as -1). A script number would round values above
 /// 2^53 and show -1 as "-1".

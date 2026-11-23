@@ -15,12 +15,37 @@ import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading, LogRef;
 import log_algebra.key : CompiledKey;
-import log_algebra.log_source : Direction, KeyedTime, LogSource, MarkedRecord, MarkedRecords, TimedRecord;
+import log_algebra.grouping : CompiledGrouping;
+import log_algebra.log_source : Direction, KeyedTime, LogSource, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
+    RecordRow, StepCount, TimeCounts, TimedRecord;
+import log_core.log_message : LogMessage;
+import log_algebra.table : Cell;
 import log_algebra.time_windows : TimeInterval;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : TimeKind;
 import std.parallelism : TaskPool;
+import utils.hash64 : KeyHash;
+
+// What a block of LogSource.group folds into: its groups (GroupTable, its memory its own), the
+// cells of the keys it met first, and with the records asked for, the key of each record
+private struct GroupFold
+{
+    import utils.group_table : GroupTable;
+
+    GroupTable table;
+    FirstCells[] fresh;
+    uint[] keyed, keyless;
+    KeyHash[] keys;
+    size_t keylessCount;
+}
+
+// The cells of the key of a group, read from the first record of it a block met
+private struct FirstCells
+{
+    KeyHash key;
+    immutable(Cell)[] cells;
+}
 
 //! What an evaluation scans with: given by its caller, the same for all its logs
 struct ScanResources
@@ -125,7 +150,7 @@ final class LeasedLog : LogSource
             throw stopped(records, where);
         if (backward)
             found.reverse();
-        return ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(found)), base.caveats);
+        return ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(found)));
     }
 
     override ComputedRecords inTimes(const ComputedRecords base, const(TimeInterval)[] intervals, string where)
@@ -168,7 +193,7 @@ final class LeasedLog : LogSource
                 }, stopOf, (size_t, ref uint[] acc) { found ~= acc; return true; }, _resources.pool,
                 _resources.progress))
             throw stopped(records, where);
-        return ComputedRecords(reading, N.unite(inSure, RecordNumbers.ofSorted(assumeUnique(found))), base.caveats);
+        return ComputedRecords(reading, N.unite(inSure, RecordNumbers.ofSorted(assumeUnique(found))));
     }
 
     // @throws CoreException (internal) for windows not in order and apart, or one reversed:
@@ -245,6 +270,122 @@ final class LeasedLog : LogSource
         return MarkedRecords(reading, rows);
     }
 
+    override RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, bool withRecords,
+        string where)
+    {
+        import domain.index.record_fold : foldRecords;
+        import log_algebra.log_ref : sharedReading;
+        import log_core.log_message : LogMessage;
+        import std.exception : assumeUnique;
+        import utils.group_table : Group, GroupTable;
+
+        checkOpen(where);
+        auto lease = _lease;
+        auto records = lease.records;
+        const reading = sharedReading(set.reading, readingOf(records), where);
+        const numbers = set.numbers.cut(0, reading.snapshot);
+        GroupTable all;
+        immutable(Cell)[][KeyHash] cells; // of each group, from the block that met it first
+        uint[] keyed, keyless;
+        KeyHash[] keys;
+        size_t keylessCount;
+        if (!foldRecords!GroupFold(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
+                (ref GroupFold acc, size_t record, ref const(LogMessage!wchar) msg) {
+                    KeyHash key;
+                    if (!grouping.keyOf(msg, key))
+                    {
+                        ++acc.keylessCount;
+                        if (withRecords)
+                        {
+                            if (acc.keyless.capacity == 0)
+                                acc.keyless.reserve(scanBlockLength);
+                            acc.keyless ~= cast(uint) record;
+                        }
+                        return;
+                    }
+                    if (acc.table.add(key, record))
+                        acc.fresh ~= FirstCells(key, grouping.cellsOf(msg));
+                    if (withRecords)
+                    {
+                        if (acc.keys.capacity == 0) // a block at once: not one allocation a record from every thread
+                        {
+                            acc.keyed.reserve(scanBlockLength);
+                            acc.keys.reserve(scanBlockLength);
+                        }
+                        acc.keyed ~= cast(uint) record;
+                        acc.keys ~= key;
+                    }
+                }, stopOf,
+                (size_t, ref GroupFold acc) {
+                    all.merge(acc.table);
+                    foreach (ref first; acc.fresh)
+                        if (first.key !in cells)
+                            cells[first.key] = first.cells;
+                    keyed ~= acc.keyed;
+                    keys ~= acc.keys;
+                    keyless ~= acc.keyless;
+                    keylessCount += acc.keylessCount;
+                    return true;
+                }, _resources.pool, _resources.progress))
+            throw stopped(records, where);
+        auto groups = new RecordGroup[all.length];
+        foreach (i, ref g; all.select(all.length, (ref const Group a, ref const Group b) => a.first < b.first))
+            groups[i] = RecordGroup(g.key, g.count, cast(uint) g.first, cells[g.key]);
+        return RecordGroups(reading, groups, keylessCount, assumeUnique(keyed), assumeUnique(keys),
+            assumeUnique(keyless));
+    }
+
+    override TimeCounts timeCounts(const ComputedRecords set, long step, long origin, string where)
+    in (step > 0)
+    {
+        import domain.index.time_scan : foldTimes;
+        import log_algebra.log_ref : sharedReading;
+        import utils.group_table : Group, GroupTable;
+        import utils.time_steps : stepOf;
+
+        checkOpen(where);
+        auto lease = _lease;
+        auto records = lease.records;
+        const reading = sharedReading(set.reading, readingOf(records), where);
+        searchOf(records, where); // a log without a time column
+        const numbers = set.numbers.cut(0, reading.snapshot);
+        GroupTable all;
+        if (!foldTimes!GroupTable(records, 0, numbers.length, scanBlockLength, (size_t p) => cast(size_t) numbers.at(p),
+                (ref GroupTable acc, size_t record, long ns) { acc.add(cast(ulong) stepOf(ns, origin, step), record); },
+                stopOf, (size_t, ref GroupTable acc) { all.merge(acc); return true; }, _resources.pool,
+                _resources.progress))
+            throw stopped(records, where);
+        auto steps = new StepCount[all.length];
+        foreach (i, ref g; all.select(all.length,
+                (ref const Group a, ref const Group b) => cast(long) a.key < cast(long) b.key))
+            steps[i] = StepCount(cast(long) g.key, g.count);
+        return TimeCounts(reading, steps, numbers.length - all.items);
+    }
+
+    override RecordRow[] rowsOf(const ComputedRecords set,
+        scope immutable(Cell)[] delegate(ref const(LogMessage!wchar) msg) rowOf, string where)
+    {
+        import domain.index.record_fold : foldRecords;
+        import log_algebra.log_ref : sharedReading;
+
+        checkOpen(where);
+        auto lease = _lease;
+        auto records = lease.records;
+        const reading = sharedReading(set.reading, readingOf(records), where);
+        const numbers = set.numbers.cut(0, reading.snapshot);
+        RecordRow[] rows;
+        rows.reserve(numbers.length);
+        if (!foldRecords!(RecordRow[])(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
+                (ref RecordRow[] acc, size_t record, ref const(LogMessage!wchar) msg) {
+                    if (acc.capacity == 0) // a block at once: not one allocation a record from every thread
+                        acc.reserve(scanBlockLength);
+                    acc ~= RecordRow(cast(uint) record, rowOf(msg));
+                }, stopOf, (size_t, ref RecordRow[] acc) { rows ~= acc; return true; }, _resources.pool,
+                _resources.progress))
+            throw stopped(records, where);
+        return rows;
+    }
+
     override KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where)
     {
         import domain.index.record_fold : foldRecords;
@@ -280,18 +421,48 @@ final class LeasedLog : LogSource
         return search.summarized && search.inOrder(0, sampledBy(lease.records, where));
     }
 
-    override bool firstTime(out long ns, string where)
+    override bool edgeTime(const ComputedRecords set, Direction direction, out long ns, string where)
     {
-        checkOpen(where);
-        auto lease = _lease;
-        return searchOf(lease.records, where).firstTime(ns, sampledBy(lease.records, where));
-    }
+        import domain.time_search : Edge;
+        import log_algebra.log_ref : sharedReading;
+        import log_algebra.numbers : Run;
 
-    override bool lastTime(out long ns, size_t below, string where)
-    {
         checkOpen(where);
         auto lease = _lease;
-        return searchOf(lease.records, where).lastTime(ns, sampledBy(lease.records, where), below);
+        auto records = lease.records;
+        const reading = sharedReading(set.reading, readingOf(records), where);
+        const search = searchOf(records, where);
+        const numbers = set.numbers.cut(0, reading.snapshot);
+        const edge = direction == Direction.forward ? Edge.first : Edge.last;
+        auto sampled = sampledBy(records, where);
+        bool inRun(Run run)
+        {
+            return search.edgeTime(run.first, ulong(run.last) + 1, edge, ns, sampled);
+        }
+
+        if (numbers.byRuns)
+        {
+            if (direction == Direction.forward)
+            {
+                foreach (run; numbers.runs)
+                    if (inRun(run))
+                        return true;
+            }
+            else
+                foreach_reverse (run; numbers.runs)
+                    if (inRun(run))
+                        return true;
+            return false;
+        }
+        // Written out: each record read by its time alone
+        const n = numbers.length;
+        foreach (k; 0 .. n)
+        {
+            sampled();
+            if (records.timeOf(numbers.at(direction == Direction.forward ? k : n - 1 - k), ns))
+                return true;
+        }
+        return false;
     }
 
     // The search by time of `records` on their axis, the first Time column
@@ -427,7 +598,7 @@ version (unittest)
         return ComputedRecords(reading, RecordNumbers.ofRuns(runs));
     }
 
-    private CoreErrorKind errorOf(lazy ComputedRecords action)
+    private CoreErrorKind errorOf(T)(lazy T action)
     {
         import std.exception : collectException;
 
@@ -474,18 +645,6 @@ unittest
     assert(!log.reading.growing, "as when leased");
     assert(new LeasedLog(testLog, store.lease, ScanResources(pool)).reading.growing);
     assert(TestLog(storeOf(3)).log.reading.clock == LogClock.init, "no time column: none");
-}
-
-@("LeasedLog.scan: a base's caveats go on to what it finds")
-unittest
-{
-    import domain.document_id : DocumentId;
-    import log_algebra.caveats : Caveats;
-
-    auto t = TestLog(storeOf(30));
-    auto base = allOf(t.log);
-    base.caveats = Caveats([DocumentId(1), DocumentId(4)], true);
-    assert(t.log.scan(base, sevens, noLimit, Direction.forward, "scan").caveats == base.caveats);
 }
 
 version (unittest)
@@ -549,16 +708,13 @@ unittest
     assert(t.log.inTimes(allOf(t.log), seconds(1, 1, 3, 3), "within").numbers.array == [0, 2]);
 }
 
-@("LeasedLog.inTimes: only the records of the base; its caveats kept")
+@("LeasedLog.inTimes: only the records of the base")
 unittest
 {
-    import domain.document_id : DocumentId;
-    import log_algebra.caveats : Caveats;
-
     auto t = TestLog(canStore([1, 2, 3, 4, 5, 6, 7]));
-    auto base = ComputedRecords(t.log.reading, RecordNumbers.of([0, 2, 3, 6]), Caveats([DocumentId(2)]));
+    auto base = ComputedRecords(t.log.reading, RecordNumbers.of([0, 2, 3, 6]));
     const found = t.log.inTimes(base, seconds(2, 5), "range");
-    assert(found.numbers.array == [2, 3] && found.caveats == base.caveats);
+    assert(found.numbers.array == [2, 3]);
     assert(t.log.inTimes(base, null, "range").numbers.empty);
 }
 
@@ -580,22 +736,175 @@ unittest
     assert(!TestLog(canStoreUnsummarized([1, 2, 3])).log.inOrder("x"), "a sample would say in order");
 }
 
-@("LeasedLog.firstTime: of the first record with a time")
+@("LeasedLog.edgeTime: of the first or the last record of a set with a time, its numbers as runs or written out")
 unittest
 {
+    auto t = TestLog(canStore([noTime, 3, 1, 5, noTime, 2, noTime]));
+    const reading = t.log.reading;
     long time;
-    assert(TestLog(canStore([noTime, 3, 1, 5, noTime])).log.firstTime(time, "x") && time == 3 * second);
-    assert(!TestLog(canStore([noTime, noTime])).log.firstTime(time, "x"));
+    bool at(const ComputedRecords set, Direction direction, long seconds)
+    {
+        return t.log.edgeTime(set, direction, time, "x") && time == seconds * second;
+    }
+
+    assert(at(allOf(t.log), Direction.forward, 3) && at(allOf(t.log), Direction.backward, 2));
+    const runs = runsOf(reading, 2, 3, 6, 6);
+    assert(at(runs, Direction.forward, 1) && at(runs, Direction.backward, 5), "a run without a time skipped");
+    const written = ComputedRecords(reading, RecordNumbers.of([0, 2, 4, 5]));
+    assert(at(written, Direction.forward, 1) && at(written, Direction.backward, 2));
+    assert(!t.log.edgeTime(ComputedRecords(reading, RecordNumbers.of([0, 4, 6])), Direction.forward, time, "x"));
+    assert(!t.log.edgeTime(ComputedRecords(reading), Direction.backward, time, "x"), "an empty set");
+    LogReading shorter = reading;
+    shorter.snapshot = 3;
+    assert(at(runsOf(shorter, 0, 2), Direction.backward, 1), "below the snapshot of the set");
 }
 
-@("LeasedLog.lastTime: of the last record with a time below a record")
+@("LeasedLog.edgeTime: a set of another generation is of a log closed; cancelled as for a scan")
 unittest
 {
-    auto t = TestLog(canStore([noTime, 3, 1, 5, noTime]));
+    auto t = TestLog(canStore([1, 2, 3]));
+    LogReading anew = t.log.reading;
+    ++anew.log.generation;
     long time;
-    assert(t.log.lastTime(time, size_t.max, "x") && time == 5 * second);
-    assert(t.log.lastTime(time, 3, "x") && time == 1 * second);
-    assert(!t.log.lastTime(time, 1, "x"));
+    assert(errorOf(t.log.edgeTime(ComputedRecords.allBelow(anew, 3), Direction.forward, time, "x"))
+        == CoreErrorKind.logClosed);
+    t.cancel.on = true;
+    assert(errorOf(t.log.edgeTime(ComputedRecords(t.log.reading, RecordNumbers.of([1])), Direction.forward, time,
+        "x")) == CoreErrorKind.cancelled, "a record read: the stop checked");
+}
+
+version (unittest)
+{
+    import log_algebra.clock : LogClock;
+    import log_algebra.grouping : compile, CompiledGrouping, Grouping, groupNumbers;
+
+    // A grouping of plain lines by template or by the word "seven"
+    private const(CompiledGrouping) groupingOf(LeasedLog log, Grouping grouping)
+    {
+        return compile(grouping, log.columns, log.reading.clock, "groupBy");
+    }
+
+    private string textOf(const imported!"log_algebra.table".Cell cell)
+    {
+        import std.sumtype : match;
+
+        return cell.match!((string s) => s, _ => "?");
+    }
+}
+
+@("LeasedLog.group: groups by their first records, the cells of the key read from it, the records of each")
+unittest
+{
+    auto t = TestLog(storeOf(3 * scanBlockLength)); // several blocks merged
+    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), true, "groupBy");
+    assert(groups.reading == t.log.reading && groups.groups.length == 2 && groups.keyless == 0);
+    const seven = groups.groups[0], plain = groups.groups[1];
+    assert(seven.first == 0 && textOf(seven.cells[0]) == "line # seven", "record 0 is a seven");
+    assert(plain.first == 1 && textOf(plain.cells[0]) == "line #");
+    const n = 3 * scanBlockLength;
+    assert(seven.count == (n + 6) / 7 && plain.count == n - seven.count);
+    assert(groups.keyedRecords.length == n && groups.keys.length == n);
+    const numbers = groupNumbers(groups.keyedRecords, groups.keys, [seven.key]);
+    assert(numbers[0].length == seven.count && numbers[0].at(1) == 7);
+}
+
+@("LeasedLog.group: records without a key apart; without the records, the counts only")
+unittest
+{
+    import utils.portable_regex : PortableRegex;
+
+    auto t = TestLog(storeOf(30));
+    const byWord = groupingOf(t.log, Grouping.byExtract(PortableRegex.parse(`(seven)`), 1));
+    const groups = t.log.group(allOf(t.log), byWord, true, "groupBy");
+    assert(groups.groups.length == 1 && groups.groups[0].count == 5 && textOf(groups.groups[0].cells[0]) == "seven");
+    assert(groups.keyless == 25 && groups.keylessRecords.length == 25 && groups.keylessRecords[0] == 1);
+    assert(groups.keyedRecords == [0, 7, 14, 21, 28]);
+    const counts = t.log.group(allOf(t.log), byWord, false, "distinct");
+    assert(counts.groups.length == 1 && counts.groups[0].count == 5 && counts.keyless == 25);
+    assert(counts.keyedRecords.length == 0 && counts.keys.length == 0 && counts.keylessRecords.length == 0,
+        "no memory a record");
+}
+
+@("LeasedLog.group: a set written out, below its snapshot; another generation, cancelled as for a scan")
+unittest
+{
+    auto t = TestLog(storeOf(30));
+    const byTemplate = groupingOf(t.log, Grouping.byTemplate());
+    LogReading shorter = t.log.reading;
+    shorter.snapshot = 10;
+    const set = ComputedRecords(shorter, RecordNumbers.of([2, 7, 9]));
+    const groups = t.log.group(set, byTemplate, true, "groupBy");
+    assert(groups.reading.snapshot == 10 && groups.groups.length == 2 && groups.groups[0].first == 2);
+    assert(groups.keyedRecords == [2, 7, 9]);
+    LogReading anew = t.log.reading;
+    ++anew.log.generation;
+    assert(errorOf(t.log.group(ComputedRecords.allBelow(anew, 30), byTemplate, true, "x")) == CoreErrorKind.logClosed);
+    t.cancel.on = true;
+    assert(errorOf(t.log.group(allOf(t.log), byTemplate, true, "x")) == CoreErrorKind.cancelled);
+}
+
+@("LeasedLog.timeCounts: the records of a set a step of time from an origin, in order; those without a time apart")
+unittest
+{
+    auto t = TestLog(canStore([20, 1, 12, noTime, 25, 2, 15]));
+    const counts = t.log.timeCounts(allOf(t.log), 10 * second, 0, "histogram");
+    assert(counts.reading == t.log.reading && counts.untimed == 1);
+    assert(counts.steps == [StepCount(0, 2), StepCount(1, 2), StepCount(2, 2)],
+        "in order, whatever the order of the log");
+    const fromFive = t.log.timeCounts(allOf(t.log), 10 * second, 5 * second, "histogram");
+    assert(fromFive.steps == [StepCount(-1, 2), StepCount(0, 1), StepCount(1, 2), StepCount(2, 1)],
+        "1 s and 2 s before the origin: a step below 0");
+    LogReading shorter = t.log.reading;
+    shorter.snapshot = 4;
+    const some = t.log.timeCounts(ComputedRecords(shorter, RecordNumbers.of([1, 3, 5])), 10 * second, 0, "histogram");
+    assert(some.steps == [StepCount(0, 1)] && some.untimed == 1 && some.reading.snapshot == 4, "below its snapshot");
+}
+
+@("LeasedLog.timeCounts: a log without a time column a wrong argument; cancelled as for a scan")
+unittest
+{
+    auto plain = TestLog(storeOf(5));
+    assert(errorOf(plain.log.timeCounts(allOf(plain.log), second, 0, "histogram")) == CoreErrorKind.badArgument);
+    auto t = TestLog(canStore([1, 2, 3]));
+    import core.exception : AssertError;
+    import std.exception : assertThrown;
+
+    LogSource source = t.log;
+    // An empty set: no time is put in a step, only the contract of the method can stop it
+    assertThrown!AssertError(source.timeCounts(ComputedRecords(t.log.reading), 0, 0, "histogram"),
+        "a step of 0: a fault of the engine");
+    t.cancel.on = true;
+    assert(errorOf(t.log.timeCounts(allOf(t.log), second, 0, "histogram")) == CoreErrorKind.cancelled);
+}
+
+@("LeasedLog.rowsOf: a row of cells a record of a set, made from it decoded, in the order of their numbers")
+unittest
+{
+    import log_algebra.cells : columnCells;
+    import log_core.log_message : LogMessage;
+    import std.sumtype : match;
+
+    auto t = TestLog(storeOf(3 * scanBlockLength)); // several blocks, made at once, given in order
+    const columns = t.log.columns;
+    immutable(Cell)[] rowOf(ref const(LogMessage!wchar) msg)
+    {
+        return columnCells(msg, columns, LogClock.init);
+    }
+
+    const rows = t.log.rowsOf(allOf(t.log), &rowOf, "materialize");
+    assert(rows.length == 3 * scanBlockLength);
+    foreach (i, ref row; rows)
+        assert(row.record == i);
+    assert(rows[7].cells[$ - 1].match!((string s) => s == "line 7 seven", _ => false));
+    LogReading shorter = t.log.reading;
+    shorter.snapshot = 10;
+    const some = t.log.rowsOf(ComputedRecords(shorter, RecordNumbers.of([3, 9, 12])), &rowOf, "materialize");
+    assert(some.length == 2 && some[0].record == 3 && some[1].record == 9, "below the snapshot of the set");
+    LogReading anew = t.log.reading;
+    ++anew.log.generation;
+    assert(errorOf(t.log.rowsOf(ComputedRecords.allBelow(anew, 5), &rowOf, "x")) == CoreErrorKind.logClosed);
+    t.cancel.on = true;
+    assert(errorOf(t.log.rowsOf(allOf(t.log), &rowOf, "x")) == CoreErrorKind.cancelled);
 }
 
 @("LeasedLog.inTimes: a log without a time column is a wrong argument; closed and cancelled as for a scan")
@@ -607,7 +916,7 @@ unittest
     auto e = collectException!CoreException(plain.log.inTimes(allOf(plain.log), seconds(1, 2), "range"));
     assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "range");
     long time;
-    assert(collectException!CoreException(plain.log.firstTime(time, "x")) !is null);
+    assert(collectException!CoreException(plain.log.edgeTime(allOf(plain.log), Direction.forward, time, "x")) !is null);
 
     auto cancelled = TestLog(canStore([1, 9, 3, 4]));
     cancelled.cancel.on = true;
@@ -728,10 +1037,11 @@ unittest
     assert(t.log.scan(runs, sevens, noLimit, Direction.forward, "scan").numbers.array == [14, 21, 28, 56]);
     const set = ComputedRecords(reading, RecordNumbers.of([1, 7, 8, 14, 15]));
     assert(t.log.scan(set, sevens, noLimit, Direction.forward, "scan").numbers.array == [7, 14]);
+    import log_algebra.caveats : Caveated;
     import log_algebra.operations : after, before;
 
-    assert(t.log.scan(before(after(allOf(t.log), 20), 50), sevens, noLimit, Direction.forward, "scan").numbers.array
-        == [21, 28, 35, 42, 49]);
+    const cut = before(after(Caveated!ComputedRecords(allOf(t.log)), 20), 50).value;
+    assert(t.log.scan(cut, sevens, noLimit, Direction.forward, "scan").numbers.array == [21, 28, 35, 42, 49]);
 }
 
 @("LeasedLog.scan: a base found when the log was shorter: the result of that length, every number below it")

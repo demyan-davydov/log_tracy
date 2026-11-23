@@ -1,8 +1,15 @@
 //! Hash64: a 64-bit hash of a stream of values (UTF-16 code units, numbers), fed piece by
-//! piece without building the whole text: the key of a group counted (utils/group_table)
-//! when two different groups sharing a key would only merge them, with odds of about n²/2⁶⁵
-//! for n groups (3·10⁻⁸ for a million). Not for anything an adversary chooses.
+//! piece without building the whole text, and of bytes (hashOf): what picks the place of a key
+//! in a table. A hash never tells two keys apart for sure: two different keys may share one, and
+//! a table that must not merge them compares the keys themselves (the bytes of a key:
+//! log_core/column_key). The odds of a shared hash, about n²/2⁶⁵ for n keys, hold only for a hash
+//! that behaves at random: this mix of our own was never checked on the texts of logs. Not for
+//! anything an adversary chooses.
 module utils.hash64;
+
+//! The hash of a key (Hash64.value, hashOf): equal keys have equal hashes; two different keys may
+//! share one, so a hash alone is never their equality
+alias KeyHash = ulong;
 
 //! @brief A hash being fed: put() the values in order, then value(). The same values put in
 //! any pieces give the same hash
@@ -40,7 +47,7 @@ struct Hash64
     }
 
     //! @returns the hash of what was put
-    ulong value() const pure nothrow @nogc @safe
+    KeyHash value() const pure nothrow @nogc @safe
     {
         Hash64 copy = this;
         if (copy._waiting)
@@ -59,6 +66,24 @@ struct Hash64
     {
         _state = rotateLeft((_state ^ finalMix(word)) * 0xE703_7ED1_A0B4_28DB, 29);
     }
+}
+
+//! @returns the hash of `bytes`: of their 8-byte words and of their length (so that bytes and the
+//!   same bytes with a zero more are apart)
+KeyHash hashOf(scope const(ubyte)[] bytes) pure nothrow @nogc @safe
+{
+    import std.bitmanip : littleEndianToNative;
+
+    Hash64 hash;
+    size_t i = 0;
+    for (; i + 8 <= bytes.length; i += 8)
+        hash.put(littleEndianToNative!ulong(bytes[i .. i + 8][0 .. 8]));
+    ulong tail;
+    foreach (k; i .. bytes.length)
+        tail |= ulong(bytes[k]) << (8 * (k - i));
+    hash.put(tail);
+    hash.put(ulong(bytes.length));
+    return hash.value;
 }
 
 //! @returns `x` with its bits mixed (the finalizer of MurmurHash3): a key spread over a table
@@ -126,4 +151,12 @@ unittest
         seen[h.value] = true;
     }
     assert(seen.length == 1_000_000);
+}
+
+@("hashOf: the hash of bytes; bytes and the same bytes with a zero more apart")
+unittest
+{
+    immutable ubyte[] a = [1, 2, 3], b = [1, 2, 3, 0];
+    assert(hashOf(a) == hashOf(a.dup) && hashOf(a) != hashOf(b));
+    assert(hashOf(null) == hashOf([]));
 }

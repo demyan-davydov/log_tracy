@@ -348,7 +348,7 @@ struct Grouping
     ulong keyOf(ref const(LogMessage!wchar) msg) const
     {
         import log_core.column_key : columnsKey, messageKey;
-        import mcp.time_text : floorDiv;
+        import utils.time_steps : stepOf;
 
         final switch (counted)
         {
@@ -358,7 +358,7 @@ struct Grouping
             long t;
             if (!time.timeOf(msg, t))
                 return noTime;
-            return cast(ulong) floorDiv(t + offset, step);
+            return cast(ulong) stepOf(t, -offset, step); // the steps start at -offset: local hours and days
         case Counted.messages:
             return messageKey(msg, columns);
         }
@@ -367,7 +367,9 @@ struct Grouping
     //! @returns the start of the time step of `key` (time), as a record stores it
     long stepStart(ulong key) const pure nothrow @nogc
     {
-        return cast(long) key * step - offset;
+        import S = utils.time_steps;
+
+        return S.stepStart(cast(long) key, -offset, step);
     }
 }
 

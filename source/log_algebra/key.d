@@ -6,6 +6,7 @@
 module log_algebra.key;
 
 import log_core.log_format : ColumnInfo;
+import utils.hash64 : KeyHash;
 import utils.portable_regex : PortableRegex;
 
 //! What a key is made of
@@ -34,11 +35,13 @@ struct Key
     }
 
     //! @returns the key of the values of the columns `ids`, checked against a log when evaluated
-    //! @throws CoreException (badArgument) if there is none
+    //! @throws CoreException (badArgument) if there is none, or one is named twice
     static Key byColumns(immutable(string)[] ids)
     {
         if (ids.length == 0)
             throw wrong("a key of columns names at least one column");
+        if (auto twice = namedTwice(ids))
+            throw wrong("the column " ~ twice ~ " is named twice");
         Key key;
         key.kind = KeyKind.columns;
         key.columns = ids;
@@ -82,9 +85,10 @@ struct Key
 }
 
 //! @returns `key` resolved against the columns `columns` of a log
+//! @param what - what the key is to its operation, in its errors: a key, a grouping
 //! @throws CoreException (badArgument, named by `where`): a column of the key not there, or
 //!   one to extract from that holds no text
-CompiledKey compile(const Key key, const(ColumnInfo)[] columns, string where)
+CompiledKey compile(const Key key, const(ColumnInfo)[] columns, string where, string what = "key")
 {
     import log_algebra.core_error : badArgument;
     import log_core.column_lookup : columnIdsText, columnIndex;
@@ -95,7 +99,7 @@ CompiledKey compile(const Key key, const(ColumnInfo)[] columns, string where)
     {
         const at = columnIndex(columns, id);
         if (at < 0)
-            throw badArgument(where, "the log has no column " ~ id ~ " for the key",
+            throw badArgument(where, "the log has no column " ~ id ~ " for the " ~ what,
                 "its columns: " ~ columnIdsText(columns));
         return at;
     }
@@ -118,7 +122,7 @@ CompiledKey compile(const Key key, const(ColumnInfo)[] columns, string where)
         {
             const column = columns[columnOf(key.column)];
             if (column.kind != ColumnKind.Text && column.kind != ColumnKind.Payload)
-                throw badArgument(where, "the column " ~ key.column ~ " of the key holds no text",
+                throw badArgument(where, "the column " ~ key.column ~ " of the " ~ what ~ " holds no text",
                     "extract from a text column, or from the text of the record (no column)");
             compiled._field = column.kind == ColumnKind.Text ? column.field : -1;
         }
@@ -152,18 +156,57 @@ final class CompiledKey
 
     //! @returns true and the hash of the key of `msg` as an opening record in `hash`; false if
     //!   it has none (a group not found). No key (Key.none): true, 0
-    bool openKey(scope ref const(LogMessage!wchar) msg, out ulong hash) const
+    bool openKey(scope ref const(LogMessage!wchar) msg, out KeyHash hash) const
     {
         return keyOf(msg, _open, hash);
     }
 
     //! @returns ditto, as a closing record
-    bool closeKey(scope ref const(LogMessage!wchar) msg, out ulong hash) const
+    bool closeKey(scope ref const(LogMessage!wchar) msg, out KeyHash hash) const
     {
         return keyOf(msg, _close, hash);
     }
 
-    private bool keyOf(scope ref const(LogMessage!wchar) msg, ref const Extract extract, out ulong hash) const
+    //! @returns true and the text the key of an extract finds in `msg` as an opening record in
+    //!   `text`; false if it finds none
+    bool openText(scope ref const(LogMessage!wchar) msg, out string text) const
+    in (_kind == KeyKind.extract)
+    {
+        import log_algebra.cells : utf8Of;
+
+        const(wchar)[] found;
+        if (!captured(msg, _open, found))
+            return false;
+        text = utf8Of(found);
+        return true;
+    }
+
+    //! @returns ditto, as a closing record
+    bool closeText(scope ref const(LogMessage!wchar) msg, out string text) const
+    in (_kind == KeyKind.extract)
+    {
+        import log_algebra.cells : utf8Of;
+
+        const(wchar)[] found;
+        if (!captured(msg, _close, found))
+            return false;
+        text = utf8Of(found);
+        return true;
+    }
+
+    //! @returns what the key is made of
+    KeyKind kind() const pure nothrow @nogc
+    {
+        return _kind;
+    }
+
+    // The columns of a key of columns
+    package const(ColumnInfo)[] columns() const pure nothrow @nogc
+    {
+        return _columns;
+    }
+
+    private bool keyOf(scope ref const(LogMessage!wchar) msg, ref const Extract extract, out KeyHash hash) const
     {
         import log_core.column_key : columnsKey;
         import utils.hash64 : Hash64;
@@ -176,18 +219,39 @@ final class CompiledKey
             hash = columnsKey(msg, _columns);
             return true;
         case KeyKind.extract:
-            if (_field >= 0 && !msg.hasField(_field))
-                return false;
-            const text = _field >= 0 ? msg.text(_field) : msg.payloadText;
-            const taken = extract.re.capture(text, extract.group);
-            if (!taken.found)
+            const(wchar)[] found;
+            if (!captured(msg, extract, found))
                 return false;
             Hash64 h;
-            h.put(text[taken.start .. taken.end]);
+            h.put(found);
             hash = h.value;
             return true;
         }
     }
+
+    // The text the group of `extract` finds in `msg`, in `found` (a slice of its text)
+    private bool captured(scope ref const(LogMessage!wchar) msg, ref const Extract extract,
+        out const(wchar)[] found) const
+    {
+        if (_field >= 0 && !msg.hasField(_field))
+            return false;
+        const text = _field >= 0 ? msg.text(_field) : msg.payloadText;
+        const taken = extract.re.capture(text, extract.group);
+        if (!taken.found)
+            return false;
+        found = text[taken.start .. taken.end];
+        return true;
+    }
+}
+
+//! @returns the first of `ids` named again after it; null if none is
+string namedTwice(const(string)[] ids) pure nothrow @nogc
+{
+    foreach (i, id; ids)
+        foreach (before; ids[0 .. i])
+            if (before == id)
+                return id;
+    return null;
 }
 
 private Exception wrong(string message)
@@ -222,6 +286,7 @@ unittest
     const key = Key.byColumns(["app", "ctx"]);
     assert(key.kind == KeyKind.columns && key.columns == ["app", "ctx"]);
     assert(errorOf(Key.byColumns(null)) == CoreErrorKind.badArgument);
+    assert(errorOf(Key.byColumns(["app", "ctx", "app"])) == CoreErrorKind.badArgument, "a column twice");
     assert(Key.none.kind == KeyKind.none);
 }
 

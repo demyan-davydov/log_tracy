@@ -60,6 +60,12 @@ struct Table
         return _rows.length;
     }
 
+    //! @returns the row `row`, a cell a field
+    immutable(Cell)[] row(size_t row) const pure nothrow @nogc
+    {
+        return _rows[row];
+    }
+
     //! @returns the cell of the row `row` in the field `field`
     ref const(Cell) cell(size_t row, size_t field) const pure nothrow @nogc return
     {
@@ -87,6 +93,20 @@ struct TableBuilder
     //! @throws CoreException (internal) if it is not
     void addRow(Cell[] cells)
     {
+        check(cells);
+        _rows ~= cells.idup;
+    }
+
+    //! @brief Adds a row of cells not to be changed (of another table): not copied; ditto
+    void addRow(immutable(Cell)[] cells)
+    {
+        check(cells);
+        _rows ~= cells;
+    }
+
+    // Whether `cells` are a row of the fields
+    private void check(const(Cell)[] cells) const
+    {
         import std.format : format;
         import std.sumtype : match;
 
@@ -99,12 +119,11 @@ struct TableBuilder
                 (NoValue _) => true,
                 (long _) => type == CellType.integer || type == CellType.time || type == CellType.duration,
                 (string _) => type == CellType.text,
-                (ref ComputedRecords _) => type == CellType.records,
-                (ref SpanSet _) => type == CellType.spans);
+                (ref const ComputedRecords _) => type == CellType.records,
+                (ref const SpanSet _) => type == CellType.spans);
             if (!fits)
                 throw fault(format!"a cell of the wrong type in the field %s (%s)"(_fields[i].name, type));
         }
-        _rows ~= cells.idup;
     }
 
     //! @returns the table; the builder is left empty
@@ -165,4 +184,17 @@ unittest
     assert(errorOf(builder.addRow([Cell(1L), Cell(3L), Cell(NoValue())])) == CoreErrorKind.internal);
     assert(errorOf(builder.addRow([Cell("x"), Cell(3L)])) == CoreErrorKind.internal);
     assert(errorOf(TableBuilder([Field("a", CellType.text), Field("a", CellType.integer)])) == CoreErrorKind.internal);
+}
+
+@("Table.row: a row as it is; TableBuilder.addRow of a row of another table, its cells not copied")
+unittest
+{
+    auto builder = TableBuilder(testFields);
+    builder.addRow([Cell("ECU1"), Cell(3L), Cell(NoValue())]);
+    const table = builder.build();
+    auto again = TableBuilder(testFields);
+    again.addRow(table.row(0));
+    const copy = again.build();
+    assert(copy.row(0) is table.row(0), "the same cells");
+    assert(errorOf(again.addRow(table.row(0)[0 .. 2])) == CoreErrorKind.internal, "checked as any row");
 }

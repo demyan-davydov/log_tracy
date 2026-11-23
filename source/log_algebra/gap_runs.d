@@ -6,6 +6,7 @@ module log_algebra.gap_runs;
 
 import domain.document_id : DocumentId;
 import log_algebra.spans : Span;
+import utils.hash64 : KeyHash;
 
 import log_algebra.log_source : KeyedTime;
 
@@ -22,7 +23,7 @@ Span[] gapRunsOf(DocumentId log, const(GapPoint)[] points, long gap, bool keyed)
     import utils.interval_set : Interval;
 
 
-    Span[ulong] going; // by key (0 without one)
+    Span[KeyHash] going; // by key (0 without one)
     Span[] spans;
     foreach (ref point; points)
     {
