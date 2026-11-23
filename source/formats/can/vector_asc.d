@@ -64,6 +64,30 @@ final class AscFormat : TextFormat
         return showsStart ? _localColumns : _offsetColumns;
     }
 
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        AscLine parsed;
+        if (!parseLine(_header, line, parsed))
+            return false;
+        timeOfLine(parsed, ns, kind);
+        return true;
+    }
+
+    //! The time of a line read: the start and its offset, or the offset only
+    private void timeOfLine(ref const AscLine line, out long ns, out TimeKind kind) const pure nothrow @nogc
+    {
+        if (showsStart)
+        {
+            ns = _header.startNs + line.offsetNs;
+            kind = TimeKind.Local;
+        }
+        else
+        {
+            ns = line.offsetNs;
+            kind = TimeKind.SinceBoot; // seconds from the start
+        }
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();
@@ -72,16 +96,7 @@ final class AscFormat : TextFormat
         if (!parseLine(_header, text, line))
             return decodeAsPlainText(msg, text);
 
-        if (showsStart)
-        {
-            msg.timeNs = _header.startNs + line.offsetNs;
-            msg.timeKind = TimeKind.Local;
-        }
-        else
-        {
-            msg.timeNs = line.offsetNs;
-            msg.timeKind = TimeKind.SinceBoot; // seconds from the start
-        }
+        timeOfLine(line, msg.timeNs, msg.timeKind);
         msg.setNumber(CanField.Type, line.type);
         if (line.channel.length)
             msg.setText(CanField.Channel, line.channel);

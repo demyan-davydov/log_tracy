@@ -211,3 +211,78 @@ The same on the real RichOS log of the first section (481 745 787 bytes, 2 315 0
 8.7 MB less for 2.3 M records: 4 bytes a record, as expected. The resident memory holds the
 pages of the mapped log, as big as the file, which the OS drops for free; the footprint is the
 memory it can't.
+
+## The time summary of the records: `record-sets` stage 6 against master at f3e49fe (2026-11-23)
+
+The summary is now a stage of its own, built on request (the last subsection); what follows
+first measured it inside the pass of offsets, which led to that.
+
+The pass of offsets also read the time of each record (`TimedFormat.timeOf`, by the headers or
+the first line, no decoding) and keeps the times by blocks of 4096 records (`TimeSummary`,
+`domain/index/time_summary`): the least, the most, the first and the last, how many have one,
+whether they go in order. 4096 is a trial value: the size of a block is not measured yet.
+
+```sh
+node scripts/build.mjs bench build/bench/1g.dlt --bench index --against master
+node scripts/build.mjs gen-log build/bench/1g.log --format text --size 1G
+node scripts/build.mjs bench build/bench/1g.log --bench index --against master
+```
+
+- **Machine:** Apple M1 Pro, 10 cores, macOS; LDC 1.43.0, release build.
+- **Logs:** written by the generator: DLT, 1 GB, 8 942 422 records; plain text, 1 GB, 15 412 127
+  records (no time: no summary). Median (spread) of 3 runs a side, by turns, the log in the page
+  cache.
+
+| Step | master | stage 6 | Difference |
+|---|---|---|---|
+| DLT: offset index | 245.6 ms (241.6–279.7) | 302.3 ms (301.1–313.5) | +23.1 % |
+| DLT: filter `error` | 231 ms (224.5–234.4) | 227 ms (226.5–228) | noise |
+| DLT: search `error` | 225.6 ms (225.5–226.3) | 228.6 ms (226–230.7) | noise |
+| text: offset index | 376.8 ms (375.2–396.3) | 381.3 ms (378.5–390.1) | noise |
+| text: filter `error` | 312.7 ms (312.3–313) | 317.3 ms (317.2–317.6) | +1.5 % |
+| text: search `error` | 315.3 ms (314.7–321.4) | 317.9 ms (317–319.1) | noise |
+
+The text figures were taken before the last two changes below, which a log without a summary
+doesn't run; its filter, which the summary doesn't touch, is likely the machine.
+
+Where the DLT summary costs, on one thread (a `RecordStore` fed by hand, the best of 7; a
+`sample` profile of 30 passes):
+
+- the pass without the summary 233 ms, with it 289 ms: +56 ms;
+- `dltTimeOf` (the storage header and the headers of the time) about 22 ms; the call through
+  `TimedFormat` about 10 ms; `addTimes` and the loop of `findRecords` the rest.
+
+Two costs were removed on the way: `DltFormat.timeOf` called `recordAt`, which looked for the next
+storage header in all of the payload of every record (58 ms of the 75 ms of `timeOf`; the scan
+already found the record sound), and `TimeSummary.add` divided by the length of a block on every
+record. The pass was +42.9 % (350.8 ms), then +31.9 % (319.9 ms) before them.
+
+Memory: 40 bytes a block, about 2 200 blocks for this log, taken by chunks of 1024 blocks: about
+120 KB (by the arithmetic: not measured), against about 36 MB of the offset index.
+
+### The summary as a stage of its own, on request
+
+The load reads no time again; the summary is built by a pass of its own once asked for
+(`LogIndex.wantTimes`), in parallel (`domain/index/time_scan`), after the load, the filter and
+the search have nothing left. Same machine; a logcat log of 512 MB (threadtime, 5 182 146
+records) added, where reading the time in the load had made it 3.6–4 times slower (a whole
+line parsed per record).
+
+| Step | master | stage 6 | Difference |
+|---|---|---|---|
+| DLT 1 GB: offset index | 247.6 ms (245.9–264.9) | 256.4 ms (245.8–309.2) | noise |
+| DLT 1 GB: filter `error` | 245.2 ms (236.9–255.3) | 226.2 ms (222.9–233.3) | -7.7 % (the machine: this code is the same) |
+| DLT 1 GB: search `error` | 225.6 ms (224.8–237.5) | 233.3 ms (233–243) | noise |
+| logcat 512 MB: offset index | 140.3 ms (139.1–153.6) | 137.9 ms (137.9–150.1) | noise |
+| logcat 512 MB: filter `error` | 126.8 ms (126.3–127) | 129.6 ms (129.3–133.3) | +2.2 % (likewise) |
+| logcat 512 MB: search `error` | 130.5 ms (128–133.9) | 129.7 ms (129.1–131.4) | noise |
+
+The pass of the summary itself (a store loaded, then `foldTimeBlocks` of all its full blocks on
+the shared pool, the best of 5): DLT 1 GB, 2 183 blocks, 13 ms; logcat 512 MB, 1 265 blocks,
+55 ms. Paid once a reader by time asks (the MCP tool time_range), then by the new blocks only.
+
+The rows of the table after the review of the stage (`Records` carries its format as
+`FormatFacets` and the blocks of the summary; `decode` reads the entry of a record once):
+`node scripts/build.mjs bench --against master`, the generator's DLT of 256 MB, 3 runs a side.
+Main view, no search: 126.8 ns a row (126–126.9) on master, 127.4 (127.2–129.2) here, +0.5 %;
+the rows of a search, with or without fragments, and the memory: noise (±0.7 %).

@@ -14,6 +14,18 @@ ptrdiff_t columnIndex(const(ColumnInfo)[] columns, string id) pure nothrow @nogc
     return -1;
 }
 
+//! @returns the index of the first Time column of `columns`, or -1: the main time of a log
+//!   (what the time summary of its index holds, what a time range reads when none is named)
+ptrdiff_t firstTimeColumn(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
+{
+    import log_core.log_format : ColumnKind;
+
+    foreach (i, ref column; columns)
+        if (column.kind == ColumnKind.Time)
+            return i;
+    return -1;
+}
+
 //! @returns the ids of `columns`, in order, joined by ", ": what an error of an unknown column lists
 string columnIdsText(const(ColumnInfo)[] columns) pure @safe
 {
@@ -39,6 +51,18 @@ unittest
     assert(columnIndex(testColumns, "Tag") == -1, "ids are exact");
     assert(columnIndex(testColumns, "") == -1);
     assert(columnIndex(null, "tag") == -1);
+}
+
+@("firstTimeColumn: the first Time column, not a duration; -1 without one")
+unittest
+{
+    immutable ColumnInfo[] two = [ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 1),
+        ColumnInfo("tag", "Tag", ColumnKind.Text, 0), ColumnInfo("time", "Time", ColumnKind.Time),
+        ColumnInfo("local", "Local", ColumnKind.Time)];
+    assert(firstTimeColumn(testColumns) == 0);
+    assert(firstTimeColumn(two) == 2, "a duration is no Time column");
+    assert(firstTimeColumn(testColumns[1 .. $]) == -1);
+    assert(firstTimeColumn(null) == -1);
 }
 
 @("columnIdsText: the ids in order")

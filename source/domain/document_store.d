@@ -130,6 +130,10 @@ private class NullDocument : Document
         return 0;
     }
 
+    override void wantTimeSummary()
+    {
+    }
+
     override RecordsLease leaseRecords()
     {
         return RecordsLease.init;

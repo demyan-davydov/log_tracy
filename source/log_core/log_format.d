@@ -1,5 +1,6 @@
 //! What a log format is to the rest of the program: LogFormat (records of bytes, their
-//! decoding) with the columns of the table it declares (ColumnInfo), FormatDetector with what
+//! decoding) and what more a format may tell of its records (MarkedFormat, PartedFormat,
+//! TransferringFormat, TimedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
 //! it tells of a format (FormatInfo, Detection), and the format a file was opened with
 //! (FormatChoice).
 module log_core.log_format;
@@ -200,9 +201,25 @@ interface PartedFormat : MarkedFormat
     //! @brief Decodes the parts of one message (as recordAt gives them, maxJoinedParts at most,
     //! in the order of the file, the head first) into one record: of numbered parts and pieces
     //! the fields of the first and the texts of all; ranges came in any order, the format lays
-    //! them out by their places
+    //! them out by their places. Its time is the time
+    //! of the first part (TimedFormat.timeOf of it): the time summary of the index takes a
+    //! joined message by its head
     //! @returns false if the first part is not a valid record
     bool decodeParts(ref LogMessage!wchar msg, const(ubyte[])[] parts) const nothrow @nogc;
+}
+
+//! A LogFormat that tells the time of a record without decoding it, for the time summary the
+//! index builds on request (domain/index/time_summary). Every format with a Time column is
+//! one (the contract test of formats/registry); one of none may be (every text format is),
+//! and is asked nothing: the index asks a format with a Time column only. Asked of a format
+//! by a cast; immutable like the LogFormat it is.
+interface TimedFormat
+{
+    //! @returns true and in `ns` and `kind` what decode puts into LogMessage.timeNs and
+    //!   timeKind of the record at `offset` of the data (as scanRecords found it); false if
+    //!   decode gives it no time (TimeKind.None). Asked of every record of a log whose summary
+    //!   is asked for, in parallel: keep it cheap
+    bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc;
 }
 
 //! What a record is to a file its writer sends in the log (TransferringFormat.transferOf)
@@ -306,10 +323,11 @@ enum FormatChange : ubyte
 
 //! @brief What changing the format choice of a document `from` to `to` asks of it. The records
 //! a format splits the data into, joins the parts of and catalogs the files of are told by its
-//! id, variant and encoding; its descriptions change the decoding only (a format that takes
-//! them must keep its records so: formats/registry, withDescriptions). The descriptions are
-//! compared by their path: `none` doesn't tell their content is the same (a FIBEX written
-//! again at its path), so loading descriptions again replaces the format all the same
+//! id, variant and encoding; its descriptions change the decoding only, not the records nor
+//! their time (TimedFormat): a format that takes them must keep them so (formats/registry,
+//! withDescriptions). The descriptions are compared by their path: `none` doesn't tell their
+//! content is the same (a FIBEX written again at its path), so loading descriptions again
+//! replaces the format all the same
 FormatChange formatChangeOf(const FormatChoice from, const FormatChoice to) pure nothrow @nogc @safe
 {
     if (!from.isSet || from.id != to.id || from.variant != to.variant || from.encoding != to.encoding)

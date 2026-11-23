@@ -118,10 +118,15 @@ ptable  ←  ptable_text  ←  ui
   (`archive_members`); `Records.columns` (of the format the records were
   given with); stores of records in memory for the tests of readers (`domain/index/test_store`,
   unittests only: a source that grows and may be lost, `storeOf`); the time of a record in a time column
-  (`domain/time_column`: `TimeColumn.find` by id or the first Time column, why there is none
-  as `NoTimeColumn`; `mcp/time_text.timeColumnOf` turns that into the model's error). Knows formats only through `LogFormat`,
+  (`domain/time_column`: `TimeColumn.find` by id or the first Time column, `log_core/column_lookup.firstTimeColumn`, why there is none
+  as `NoTimeColumn`; `mcp/time_text.timeColumnOf` turns that into the model's error); the search
+  of records by their time (`domain/time_search.TimeSearch`: in order or not, the first record at
+  or past a time, the runs of records that may hold a span, `RecordRun`), over the time summary
+  of the records when it is of the column asked (`Records.timeBlocks`, the times by
+  `Records.timeOf`, no decoding), over a sample and decoded records otherwise. What reads
+  records by time (`mcp/time_range`, the record sets) calls it. Knows formats only through `LogFormat`,
   `detectFormat` and the interfaces a format may add, asked by a cast (`PartedFormat`,
-  `TransferringFormat`, both a `MarkedFormat`).
+  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`).
 - `log_algebra/`: the engine of the record sets (`docs/stories/record-sets.md`, being built
   by the stages of its plan): pure D, no JS, Sciter or MCP. Its values so far: `LogRef` (a
   document and its generation, no lease) and `LogReading` (with the length of the log then),
@@ -251,9 +256,11 @@ ptable  ←  ptable_text  ←  ui
   `CountStates` (two at most, by `CountQuery.stateKey`: the key but `partial`), and the next
   count of the key, once more is loaded, takes it and counts only the records after it; its
   `fits` compares with the records loaded taken by the call before any lock), `SpanScan`
-  (time_range scanned exactly: a time since boot, a duration column, a log out of order or
-  with long runs without a time; a moment in order is a binary search on the call's thread,
-  no job).
+  (time_range scanned exactly: a time since boot, a duration column, a log out of order, or
+  with long runs without a time and no summary; only the runs of records `TimeSearch.crossing`
+  gives, runs closer than a block of a scan joined, the records with a time of the blocks
+  skipped merged in as outside; a moment in order is a binary search on the call's thread, no
+  job. time_range asks for the summary of the log: a call before it is built goes by a sample).
   `mcp/log_session.LogSession` makes the parts of one session and ends them in order (refuse
   the calls waiting for the store, end the calls, end the jobs, let what the counts left go,
   let the logs go); `close_log` cancels the jobs of the log, then forgets its count states. Locks: not
@@ -748,7 +755,17 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     is a `TransferringFormat` (files its writers send in the log, the file transfer of
     DLT) has them cataloged as their records are appended (`transfers`): `append`
     asks `transferOf` of the records marked a transfer and gives the catalog the message
-    with the number and offset of the record. The catalog keeps numbers only (the record
+    with the number and offset of the record. A format with a Time column (a `TimedFormat`)
+    may have the times of its records summarized by blocks (`time_summary.TimeSummary`, of the
+    first Time column, `TimeSummaryOptions`), kept by the store (its life is the store's, its
+    readers' the leases') and built by its holder on request (below: the time summary stage);
+    the load reads no time. The store gives the blocks to build (`timesBehind`,
+    `timesCovered`) and takes them built (`appendTimeBlock`, under the holder's lock). A summary
+    that can't grow is of no use from then on. A reader reads the blocks built below the length
+    of its `Records`, counted with them under the lock (`Records.timeBlocks`, a `TimeBlocks`:
+    none, or none yet), and the time of a record by `Records.timeOf` (`TimedFormat`, the
+    column's kind only: one place). What a `Records` reads of the format (`FormatFacets`: the
+    format, parted, transferring, marked, timed) is taken with it. The catalog keeps numbers only (the record
     that opened each transfer, the offsets of its packets in turn); `LogIndex.attachments`
     reads the opening record and the first packet of each (on the UI thread, without a hold: the
     trim is on that thread too) and `attachmentOf` makes the file of them, its name and its type, and `openAttachment` opens one to be read on any
@@ -796,7 +813,22 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     `utils/parallel_scan`), so nothing is decoded again on one thread. A reader apart from
     the window scans and folds on a pool of its own: on the shared one its blocks queue
     before those of an index, and closing a document waits for its index's scan;
-  - `ProgressReporter` (`progress`): publishes the `PassProgress` of a pass, throttled.
+  - `ProgressReporter` (`progress`): publishes the `PassProgress` of a pass, throttled;
+  - the time summary stage (`LogIndex.buildTimes`, over `foldTimeBlocks` of `time_scan`: a
+    block of the summary folded from the times of its records, `Records.timeOf`, in parallel,
+    delivered in order, a block of a lost file never). Only once asked for
+    (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
+    the MCP tool time_range asks it with its lease, `SessionLogs.leaseForTime`), and only in a
+    pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
+    `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
+    document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the
+    user: no progress, nothing told; a summary that can't grow ends it, only a lost file fails
+    the pass. A poll of the source due goes first: such a pass doesn't start until the source
+    was polled, and one running is stopped by it while the source is still written (not
+    complete: a quiet one has nothing new), the next pass of the summary going on from its
+    blocks. The summary grows with the log a pass of its
+    own after each load of new bytes, by whole blocks; a reader reads the records after them
+    by their time alone (`domain/time_search.summaryTail`, past it a sample and decoding).
 - The indexes grow over `utils/chunked_array` (`domain/index/`):
   - they grow by chunks (mmap / VirtualAlloc) up to 2^32 entries;
   - entries never move, which is what lets the indexing thread read the offset index without

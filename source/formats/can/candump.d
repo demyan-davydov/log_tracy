@@ -37,6 +37,16 @@ final class CandumpFormat : TextFormat
         return _columns;
     }
 
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        CandumpLine parsed;
+        if (!parseLine(line, parsed))
+            return false;
+        ns = parsed.timeNs;
+        kind = TimeKind.Absolute;
+        return kind != TimeKind.None;
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();

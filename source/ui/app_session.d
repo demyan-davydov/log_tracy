@@ -2064,6 +2064,7 @@ version (unittest)
         size_t messageCount() nothrow @nogc { return records; }
         ulong byteSize() nothrow @nogc { return bytes; }
         RecordsLease leaseRecords() { return RecordsLease.init; }
+        void wantTimeSummary() {}
         DocumentState shownState; // what state() tells, with `records` and `bytes`
         DocumentState state()
         {

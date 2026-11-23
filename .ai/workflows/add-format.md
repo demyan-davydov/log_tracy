@@ -12,6 +12,9 @@ Background: `.ai/knowledge/formats.md`.
    their record. Parsing helpers: `log_core/text/text_parsing`. `scanRecords`, `recordAt`
    and `decode` are final: UTF-16 logs are read past them (`inEncoding`), and a format that
    doesn't derive from `TextFormat` gets no UTF-16.
+   Implement `timeOfText` too (abstract): the time of a record by its first line, by the same
+   parsing of the line as `decodeText` (a line that doesn't parse has no time); a format of no
+   time returns false.
 3. One module in `formats/` (`formats/logcat.d`), or a package when it has several
    (`formats/syslog/`).
 4. Declare the format's `FormatInfo`: a stable `id` (never changed later: settings refer to
@@ -34,13 +37,19 @@ Background: `.ai/knowledge/formats.md`.
    A format decoded by a file of descriptions (a FIBEX) is composed by name in
    `withDescriptions` of `formats/registry`, next to `takesDescriptions`: a debug build asserts
    on one left out.
-8. Update `docs/formats.md`.
+8. A variant with a Time column gets a sample in `timedSamples` of `formats/registry` (lines
+   with a time, without one, of another kind): the contract test of `TimedFormat` fails
+   without it.
+9. Update `docs/formats.md`.
 
 ## Binary Format
 
 As above, deriving from `LogFormat` directly (`log_core/log_format`): split the bytes into
 records (`scanRecords`, resumable, leaving an incomplete last record for a later call) and
 decode one into a `LogMessage` without allocating. See `formats/dlt/` and `formats/can/`.
+With a Time column it is a `TimedFormat` too: `timeOf` reads the time of a record the scan
+found by its headers, the same rule as `decode` (one function for both, as
+`formats/dlt/parser.recordTime`), and a sample in `timedSamples` of `formats/registry`.
 
 ## Messages Cut into Parts
 

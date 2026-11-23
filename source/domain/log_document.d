@@ -99,9 +99,17 @@ class LogDocument : Document
     private size_t[] _pendingAnchors;
     // When each operation started, for the time OperationFinished tells
     private MonoTime[Operation.max + 1] _started;
-    // A pass of the index runs, as seen from the UI thread: cleared when its
-    // PassFinished is dispatched (the slot is idle by then)
-    private bool _passRunning;
+    //! What pass of the index runs, as seen from the UI thread
+    private enum PassKind : ubyte
+    {
+        none, // cleared when its PassFinished is dispatched (the slot is idle by then)
+        views, // of the load and the views: the operations of the user
+        times, // of the time summary only (LogIndex.buildsTimesOnly): what the source got goes first
+    }
+
+    private PassKind _pass;
+    // The time summary was asked for while a pass ran: the index is told once it ends
+    private bool _timesWanted;
     // The operations started and not finished yet: they overlap, see the
     // events in domain.document
     private bool _loading = true;
@@ -419,7 +427,7 @@ class LogDocument : Document
         _report = StreamReport(source.isStream, source.state.received);
         _openedTrimmed = source.state.head > 0;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
-        _passRunning = true;
+        _pass = PassKind.views;
         _mainView = new MainDocumentView();
         _searchView = new SearchDocumentView();
     }
@@ -475,7 +483,7 @@ class LogDocument : Document
     private void tellStreamWait()
     {
         StreamWait wait;
-        if (_report.takeWait(state, _passRunning || (detectPending && !_firstBytes.again), wait))
+        if (_report.takeWait(state, passRunning || (detectPending && !_firstBytes.again), wait))
             _events.publish(StreamWaitChanged(wait));
     }
 
@@ -487,7 +495,7 @@ class LogDocument : Document
     //! tells its source to take no more
     private void trimRing()
     {
-        if (trimsNoMore || _reopenWanted || (_passRunning && _trimCancelAsked))
+        if (trimsNoMore || _reopenWanted || (passRunning && _trimCancelAsked))
             return;
         const limit = _index.ringLimit;
         if (limit == 0)
@@ -498,7 +506,7 @@ class LogDocument : Document
         const cut = ringCut(limit, room.head, room.bound, room.tail, _trimPortion);
         if (cut.upTo == 0)
             return;
-        if (_passRunning)
+        if (passRunning)
         {
             if (cut.stopPass)
             {
@@ -541,11 +549,19 @@ class LogDocument : Document
     //! tell, is to be opened anew (ReopenWanted)
     private void pollSource()
     {
-        if (_passRunning || _failed || sourceLost || _reopenWanted)
+        if (_failed || sourceLost || _reopenWanted)
             return;
         const now = _clock();
         if (now - _polledAt < pollInterval)
             return;
+        if (passRunning)
+        {
+            // The time summary is no operation of the user: what a source still written got
+            // goes first. A quiet one has nothing new: the pass goes on
+            if (_pass == PassKind.times && !_index.sourceEnded)
+                _index.cancelCurrentOperation();
+            return;
+        }
         _polledAt = now;
         _index.poll();
         if (_index.sourceTruncated)
@@ -630,6 +646,19 @@ class LogDocument : Document
         return _index.byteSize;
     }
 
+    override void wantTimeSummary()
+    {
+        if (_failed || sourceLost)
+            return;
+        if (passRunning)
+        {
+            _timesWanted = true; // the pass running goes on: the summary comes after it anyway
+            return;
+        }
+        _index.wantTimes();
+        startPassIfBehind();
+    }
+
     override RecordsLease leaseRecords()
     {
         return _index.leaseRecords;
@@ -698,7 +727,7 @@ class LogDocument : Document
         if (!_pendingViewFilter.requested && !_pendingSearch.requested && _pendingFormat is null
             && _pendingAnchors.length == 0)
             return;
-        if (_passRunning)
+        if (passRunning)
         {
             _index.cancelCurrentOperation();
             return;
@@ -749,7 +778,7 @@ class LogDocument : Document
         startPassIfBehind();
         // Nothing to bring up to date (no record, no row to search): no pass
         // would tell their end
-        if (!_passRunning)
+        if (!passRunning)
         {
             finish(Operation.BuildFilterIndex, OperationFinished.Result.Completed);
             finish(Operation.BuildSearchIndex, OperationFinished.Result.Completed);
@@ -776,16 +805,31 @@ class LogDocument : Document
         }
     }
 
+    //! A pass of the index runs
+    private bool passRunning() const pure nothrow @nogc
+    {
+        return _pass != PassKind.none;
+    }
+
+    //! The source is to be polled (pollSource) once no pass runs
+    private bool pollDue()
+    {
+        return !_failed && !sourceLost && !_reopenWanted && _clock() - _polledAt >= pollInterval;
+    }
+
     //! Starts a pass of the index if it has something to bring up to date
     private void startPassIfBehind()
     {
-        if (_passRunning || _failed || sourceLost || !_index.behind)
+        if (passRunning || _failed || sourceLost || !_index.behind)
             return;
         if (_reopenWanted || detectPending)
             return; // not split by the format its name tells, while its bytes may tell another
-        _passRunning = _index.runPass();
-        if (_passRunning)
-            _progress.reset(); // its first progress is told
+        if (pollDue && _index.onlyTimesBehind)
+            return; // the poll first: dispatchEvents starts it after
+        if (!_index.runPass())
+            return;
+        _pass = _index.buildsTimesOnly ? PassKind.times : PassKind.views;
+        _progress.reset(); // its first progress is told
     }
 
     private ref bool running(Operation operation) return
@@ -860,8 +904,14 @@ class LogDocument : Document
     {
         alias Result = OperationFinished.Result;
 
-        _passRunning = false;
+        const timesPass = _pass == PassKind.times;
+        _pass = PassKind.none;
         _trimCancelAsked = false;
+        if (_timesWanted)
+        {
+            _timesWanted = false;
+            _index.wantTimes();
+        }
         // First: HeadTrimmed goes before the ends of the operations this pass ends with
         trimRing();
         const bool cancelFilter = _cancelFilter, cancelSearch = _cancelSearch;
@@ -925,7 +975,10 @@ class LogDocument : Document
         }
 
         applyPending();
-        startPassIfBehind(); // a pass stopped for a request, or to drop the search, goes on
+        // A pass stopped for a request, or to drop the search, goes on. One of the time
+        // summary waits for the source to be polled first (dispatchEvents): a poll due stopped it
+        if (!timesPass)
+            startPassIfBehind();
     }
 
     //! @brief Sets or clears the anchor of a message. An anchored message is
@@ -952,7 +1005,7 @@ class LogDocument : Document
             return AnchorChange(AnchorRefusal.limit);
 
         AnchorChange change;
-        if (!_passRunning)
+        if (!passRunning)
         {
             change.rows = _index.updateAnchor(index, value, Anchors(_anchors));
             return change;
@@ -1874,7 +1927,7 @@ unittest
     Document.Operation[] started;
     doc.events.subscribe((const OperationStarted e) { started ~= e.operation; });
     source.write("three seven five\nfour five\n");
-    dispatchUntil(doc, () => doc.messageCount == 4 && !doc._passRunning);
+    dispatchUntil(doc, () => doc.messageCount == 4 && !doc.passRunning);
     doc.dispatchEvents();
     assert(realIndexes(doc.mainView) == [0, 2] && realIndexes(doc.searchView) == [2]);
     assert(grown >= 1, "the views are told to count their rows");
@@ -3149,11 +3202,11 @@ version (unittest)
     /// Waits until no pass runs and the end of its operations was told
     private void waitIdle(LogDocument doc)
     {
-        dispatchUntil(doc, () => !doc._passRunning);
+        dispatchUntil(doc, () => !doc.passRunning);
         // The end of a pass is told by the document: delivered by the next
         // dispatch, where a pass that goes on may start
         doc.dispatchEvents();
-        dispatchUntil(doc, () => !doc._passRunning);
+        dispatchUntil(doc, () => !doc.passRunning);
         doc.dispatchEvents();
     }
 
@@ -3414,7 +3467,7 @@ version (unittest) private
         gate = new GateFilter(held);
         doc.applySearchFilter(gate);
         dispatchUntil(doc, () => gate.reached);
-        assert(gate.reached && doc._passRunning, "the search runs");
+        assert(gate.reached && doc.passRunning, "the search runs");
         return doc;
     }
 
@@ -4832,7 +4885,7 @@ unittest
     scope (exit)
         held.open(); // a failed test must not leave the worker held
     doc.applyViewFilter(held);
-    assert(doc._passRunning);
+    assert(doc.passRunning);
     atomicStore(ring.ringLimit, 9); // outgrown by far: the pass stops for a trim
     doc.dispatchEvents();
     held.open();
@@ -5054,4 +5107,96 @@ unittest
     // What a pass that can't take the source to its end tells (a store that can't append, say)
     doc.passFinished(PassFinished(OperationFinished.Result.Failed, uiText("the operation was terminated unexpectedly")));
     assert(doc._failed && ring.stopped, "nobody trims it any more");
+}
+
+@("LogDocument.wantTimeSummary: the summary is built by a pass of its own after the load, no operation told, and as the log grows")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import std.format : format;
+
+    string canLines(size_t from, size_t count)
+    {
+        string text;
+        foreach (i; from .. from + count)
+            text ~= format!"(%s.000000) can0 123#00\n"(i);
+        return text;
+    }
+
+    size_t timeBlocks(LogDocument doc) => doc.leaseRecords.records.timeBlocks.length;
+
+    auto source = new MemorySource(1 << 20);
+    source.stream = false; // a file being written: a stream has no time summary
+    source.write(canLines(1, 2 * 4096 + 5)); // the blocks of the summary are 4096 records
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc);
+    assert(timeBlocks(doc) == 0, "not asked: none");
+
+    Document.Operation[] started;
+    doc.events.subscribe((const OperationStarted e) { started ~= e.operation; });
+    doc.wantTimeSummary();
+    dispatchUntil(doc, () => timeBlocks(doc) == 2);
+    assert(timeBlocks(doc) == 2);
+    waitIdle(doc);
+    assert(started.length == 0, "no operation of the user");
+    assert(views.mainReady);
+
+    source.write(canLines(10_000, 4096));
+    dispatchUntil(doc, () => timeBlocks(doc) == 3);
+    assert(timeBlocks(doc) == 3 && doc.messageCount == 3 * 4096 + 5);
+}
+
+version (unittest)
+{
+    //! `count` lines of candump from the second `from` on, one a second: a Time column
+    private string canLines(size_t from, size_t count)
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; from .. from + count)
+            text ~= format!"(%s.000000) can0 123#00\n"(i);
+        return text;
+    }
+}
+
+@("LogDocument.wantTimeSummary: asked while a pass runs, the index is told once it ends")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto source = new MemorySource(1 << 20);
+    source.stream = false; // a file being written: a stream has no time summary
+    source.write(canLines(1, 2 * 4096 + 5));
+    auto doc = new LogDocument(source, new CandumpFormat());
+    assert(doc.passRunning, "the load runs: its end is told by a dispatch");
+    doc.wantTimeSummary();
+    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == 2);
+    assert(doc.leaseRecords.records.timeBlocks.length == 2);
+}
+
+@("LogDocument.wantTimeSummary: a pass of the time summary waits for a poll due, which goes first")
+unittest
+{
+    import core.time : seconds;
+    import formats.can.candump : CandumpFormat;
+
+    auto source = new MemorySource(1 << 20);
+    source.stream = false; // a file being written: a stream has no time summary
+    source.write(canLines(1, 2 * 4096 + 5));
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc);
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    testNow += 10.seconds; // a poll is due
+    doc.wantTimeSummary();
+    assert(!doc.passRunning, "the poll first");
+    doc.dispatchEvents(); // polls, then starts the pass of the summary
+    assert(doc._polledAt == testNow);
+    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == 2);
+    assert(doc.leaseRecords.records.timeBlocks.length == 2);
 }
