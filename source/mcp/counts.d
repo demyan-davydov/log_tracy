@@ -11,20 +11,19 @@ module mcp.counts;
 
 import core.time : Duration, seconds;
 import domain.index.match_scan : ScanProgress;
+import domain.time_column : TimeColumn;
 import log_core.log_format : ColumnInfo;
-import log_core.log_level : LogLevel;
 import log_core.log_message : LogMessage, TimeKind;
 import mcp.job_call : lookedText, ToolWork;
 import mcp.jobs : JobWork, Jobs;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.record_range : PreparedRange, RecordQuery;
 import mcp.session : CallContext, notedResult, Tool, ToolResult;
-import mcp.time_text : TimeColumn;
+import mcp.time_text : columnTimeText, timeColumnOf;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 import std.parallelism : TaskPool;
 import utils.group_table : Group, GroupTable;
-import utils.hash64 : Hash64;
 
 //! The most groups a count takes by default: more is an error that asks to narrow it
 enum size_t maxGroupsDefault = 1_000_000;
@@ -332,7 +331,7 @@ struct Grouping
             grouping.columns = chosenColumns(columns, [query.groupBy], log);
             break;
         case Counted.time:
-            grouping.time = TimeColumn.of(columns, null, log);
+            grouping.time = timeColumnOf(columns, null, log);
             grouping.step = query.step;
             break;
         case Counted.messages:
@@ -348,26 +347,20 @@ struct Grouping
     //! @returns the key of the group of the record `msg`; any thread
     ulong keyOf(ref const(LogMessage!wchar) msg) const
     {
-        import log_core.column_values : writeColumnValues;
+        import log_core.column_key : columnsKey, messageKey;
         import mcp.time_text : floorDiv;
-        import utils.text_template : hashTemplate;
 
         final switch (counted)
         {
         case Counted.column:
-            KeyWriter writer;
-            writeColumnValues(writer, msg, columns);
-            return writer.hash.value;
+            return columnsKey(msg, columns);
         case Counted.time:
             long t;
             if (!time.timeOf(msg, t))
                 return noTime;
             return cast(ulong) floorDiv(t + offset, step);
         case Counted.messages:
-            KeyWriter writer;
-            writeColumnValues(writer, msg, columns);
-            hashTemplate(writer.hash, msg.payloadText);
-            return writer.hash.value;
+            return messageKey(msg, columns);
         }
     }
 
@@ -375,48 +368,6 @@ struct Grouping
     long stepStart(ulong key) const pure nothrow @nogc
     {
         return cast(long) key * step - offset;
-    }
-}
-
-// Hashes the values of columns: each value after a tag of its kind, so that values of
-// different kinds, or texts split otherwise between columns, don't hash alike
-private struct KeyWriter
-{
-    Hash64 hash;
-
-    void nothing(size_t column) pure nothrow @nogc @safe
-    {
-        hash.put(ulong(1));
-    }
-
-    void time(size_t column, long nanoseconds, TimeKind kind) pure nothrow @nogc @safe
-    {
-        hash.put(ulong(10 + kind));
-        hash.put(cast(ulong) nanoseconds);
-    }
-
-    void level(size_t column, LogLevel level) pure nothrow @nogc @safe
-    {
-        hash.put(ulong(2));
-        hash.put(ulong(level));
-    }
-
-    void text(size_t column, const(wchar)[] value) pure nothrow @nogc @safe
-    {
-        hash.put(ulong(3));
-        hash.put(value);
-    }
-
-    void hex(size_t column, const(wchar)[] digits) pure nothrow @nogc @safe
-    {
-        hash.put(ulong(4));
-        hash.put(digits);
-    }
-
-    void number(size_t column, long value) pure nothrow @nogc @safe
-    {
-        hash.put(ulong(5));
-        hash.put(cast(ulong) value);
     }
 }
 
@@ -555,7 +506,6 @@ final class PreparedCount : ToolWork
     //! @throws ToolError for a query wrong for this log
     this(SessionLogs logs, in CountQuery query, immutable TimeZone zone, size_t maxGroups)
     {
-        import log_core.log_message : TimeKind;
         import mcp.record_range : Nothing;
 
         _lock = new Mutex;
@@ -842,7 +792,7 @@ final class PreparedCount : ToolWork
         {
             string label, sender, example;
             if (_grouping.counted == Counted.time)
-                label = group.key == noTime ? "(no time)" : _grouping.time.text(_grouping.stepStart(group.key), zone);
+                label = group.key == noTime ? "(no time)" : _grouping.time.columnTimeText(_grouping.stepStart(group.key), zone);
             else if (!records.decode(group.first, msg))
                 label = format!"(record #%s can't be read)"(group.first);
             else

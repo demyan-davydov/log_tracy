@@ -162,12 +162,12 @@ JSONValue chipsQuery(const(ColumnInfo)[] columns, const(SearchChip)[] chips)
 JSONValue conditionJson(const(ColumnInfo)[] columns, const ref Condition condition)
 {
     import log_core.log_format : ColumnKind;
+    import log_core.column_lookup : columnIndex;
     import log_core.rule_filter : Check;
-    import std.algorithm.searching : countUntil;
     import std.conv : to, ConvException;
 
     static immutable checkNames = ["equals", "contains", "regex", "range"];
-    const index = columns.countUntil!(c => c.id == condition.columnId);
+    const index = columnIndex(columns, condition.columnId);
     const column = index < 0 ? ColumnInfo.init : columns[index];
     const duration = index >= 0 && column.kind == ColumnKind.Duration;
     const units = column.unitsPerSecond > 0 ? column.unitsPerSecond : 1;
@@ -241,51 +241,52 @@ private Condition[] conditionsOf(const(ColumnInfo)[] columns, const JSONValue gr
     return conditions;
 }
 
-// A condition as the model wrote it, its values in the form of the rules: a level by its
-// number in a range, a duration in the units of its column
+// A condition as the model wrote it, its values in the form of the rules
+// (log_core/condition_values.modelCondition)
 private Condition conditionOf(const(ColumnInfo)[] columns, const JSONValue json)
 {
-    import log_core.log_format : ColumnKind;
+    import log_core.condition_values : ConditionValueError, ModelCondition, ModelValue, modelCondition;
     import log_core.rule_filter : Check, Condition;
     import mcp.arguments : Arguments;
     import mcp.session : ToolError;
     import std.algorithm.searching : countUntil;
 
     auto args = Arguments(json, ["column", "check", "value", "min", "max", "ignore_case"]);
-    Condition condition;
-    condition.columnId = args.text("column");
-    const check = args.text("check");
+    const columnId = args.text("column");
+    const checkName = args.text("check");
     static immutable checkNames = ["equals", "contains", "regex", "range"];
-    const at = checkNames.countUntil(check);
+    const at = checkNames.countUntil(checkName);
     if (at < 0)
-        throw new ToolError(`"check" is one of equals, contains, regex, range, not "` ~ check ~ `"`);
-    condition.check = cast(Check) at;
-    condition.ignoreCase = args.flag("ignore_case", true);
-
-    const index = columns.countUntil!(c => c.id == condition.columnId);
-    const kind = index < 0 ? ColumnKind.Text : columns[index].kind; // an unknown column: ruleError names it
-    const column = index < 0 ? ColumnInfo.init : columns[index];
-    if (condition.check == Check.Range)
+        throw new ToolError(`"check" is one of equals, contains, regex, range, not "` ~ checkName ~ `"`);
+    const check = cast(Check) at;
+    ModelValue value, min, max;
+    if (check == Check.Range)
     {
-        condition.min = boundOf(column, kind, json, "min");
-        condition.max = boundOf(column, kind, json, "max");
+        min = modelValueOf(json, "min");
+        max = modelValueOf(json, "max");
     }
     else
+        value = modelValueOf(json, "value");
+    try
+        return modelCondition(columns, ModelCondition(columnId, check, args.flag("ignore_case", true), value, min, max));
+    catch (ConditionValueError e)
+        throw new ToolError(e.msg);
+}
+
+// The member `name` as a value of a condition: its text, and its number if it is an integer; required
+private auto modelValueOf(const JSONValue json, string name)
+{
+    import log_core.condition_values : ModelValue;
+    import std.json : JSONType;
+
+    auto value = ModelValue(valueOf(json, name));
+    const type = json[name].type;
+    if (type == JSONType.integer || type == JSONType.uinteger)
     {
-        const value = valueOf(json, "value");
-        if (kind == ColumnKind.Duration)
-            condition.text = textOf(unitsOf(column, value));
-        else if (kind == ColumnKind.Hex && isNumber(json, "value")) // a JSON number is decimal
-        {
-            const number = numberOf(json, "value");
-            if (number < 0)
-                throw new ToolError(`"value" of a condition on ` ~ column.id ~ ` is a number from 0: ` ~ value);
-            condition.text = "0x" ~ hexOf(number);
-        }
-        else
-            condition.text = value;
+        value.isNumber = true;
+        value.number = type == JSONType.integer ? json[name].integer : cast(long) json[name].uinteger;
     }
-    return condition;
+    return value;
 }
 
 // The text of the member `name` (a string or a number); required
@@ -311,83 +312,6 @@ private string valueOf(const JSONValue json, string name)
     default:
         throw new ToolError(`"` ~ name ~ `" of a condition is a string or a number`);
     }
-}
-
-// A bound of a range: a level by name or number, a duration in seconds, a number (in hex
-// with 0x, or in a hex column)
-private long boundOf(const ref ColumnInfo column, ColumnKind kind, const JSONValue json, string name)
-{
-    import log_core.log_format : ColumnKind;
-    import log_core.rule_filter : levelNames, parseNumberText;
-    import mcp.session : ToolError;
-    import std.algorithm.searching : countUntil;
-    import std.uni : sicmp;
-    import utils.ui_text : english, uiTextOf;
-
-    const text = valueOf(json, name);
-    if (kind == ColumnKind.Duration)
-        return unitsOf(column, text);
-    if (isNumber(json, name)) // a JSON number is decimal, in a hex column too
-        return numberOf(json, name);
-    if (kind == ColumnKind.Level)
-    {
-        const level = levelNames.countUntil!(n => sicmp(n, text) == 0);
-        if (level >= 0)
-            return level;
-    }
-    try
-        return parseNumberText(text, kind == ColumnKind.Hex);
-    catch (Exception e)
-        throw new ToolError(`"` ~ name ~ `" of a condition on ` ~ column.id ~ ": " ~ english(uiTextOf(e))
-            ~ (kind == ColumnKind.Level ? "; a level is fatal, error, warn, info, debug, verbose or 1 to 6" : ""));
-}
-
-// Seconds, as read_records shows a duration, in the units of its column
-private long unitsOf(const ref ColumnInfo column, string seconds)
-{
-    import mcp.session : ToolError;
-    import std.conv : ConvException, to;
-    import std.math : isFinite, round;
-
-    double value;
-    try
-        value = seconds.to!double;
-    catch (ConvException)
-        throw new ToolError(`"` ~ seconds ~ `" is not a number of seconds for ` ~ column.id);
-    if (!isFinite(value))
-        throw new ToolError(`"` ~ seconds ~ `" is not a number of seconds for ` ~ column.id);
-    const units = column.unitsPerSecond > 0 ? column.unitsPerSecond : 1;
-    return cast(long) round(value * units);
-}
-
-private bool isNumber(const JSONValue json, string name)
-{
-    import std.json : JSONType;
-
-    const type = json[name].type;
-    return type == JSONType.integer || type == JSONType.uinteger;
-}
-
-private long numberOf(const JSONValue json, string name)
-{
-    import std.json : JSONType;
-
-    const value = json[name];
-    return value.type == JSONType.integer ? value.integer : cast(long) value.uinteger;
-}
-
-private string hexOf(long value)
-{
-    import std.format : format;
-
-    return format!"%X"(value);
-}
-
-private string textOf(long value)
-{
-    import std.conv : to;
-
-    return value.to!string;
 }
 
 version (unittest)

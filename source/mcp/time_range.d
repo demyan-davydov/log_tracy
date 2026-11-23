@@ -11,13 +11,14 @@ module mcp.time_range;
 import core.time : Duration, seconds;
 import domain.index.match_scan : ScanProgress;
 import domain.index.record_store : Records;
+import domain.time_column : TimeColumn;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage, TimeKind;
 import mcp.job_call : ToolWork;
 import mcp.jobs : JobWork, Jobs;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.session : CallContext, notedResult, Tool, ToolResult;
-import mcp.time_text : TimeColumn;
+import mcp.time_text : columnTimeText, readColumnTime, timeColumnOf;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 import std.parallelism : TaskPool;
@@ -277,7 +278,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     LogInfo info;
     auto lease = logs.lease(span.log, info); // a job takes a copy of its own
     auto records = lease.records;
-    span.column = TimeColumn.of(info.columns, args.text("column", null), span.log);
+    span.column = timeColumnOf(info.columns, args.text("column", null), span.log);
     const n = records.length;
     LogMessage!wchar msg;
     size_t sampledSoFar;
@@ -307,12 +308,12 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         dayKnown = span.column.timeAt(records, i * (n - 1) / (samples - 1), msg, day);
     }
     if (args.has("from_time"))
-        span.from = span.column.read(arguments["from_time"], "from_time", zone, day, span.dateOfLog);
+        span.from = span.column.readColumnTime(arguments["from_time"], "from_time", zone, day, span.dateOfLog);
     if (args.has("to_time"))
-        span.to = span.column.read(arguments["to_time"], "to_time", zone, day, span.dateOfLog);
+        span.to = span.column.readColumnTime(arguments["to_time"], "to_time", zone, day, span.dateOfLog);
     if (span.to < span.from)
-        throw new ToolError(format!"from_time %s is after to_time %s"(span.column.text(span.from, zone),
-            span.column.text(span.to, zone)));
+        throw new ToolError(format!"from_time %s is after to_time %s"(span.column.columnTimeText(span.from, zone),
+            span.column.columnTimeText(span.to, zone)));
 
     JSONValue data = ["log": cast(long) span.log];
     if (n == 0)
@@ -405,13 +406,13 @@ private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpa
     string timeAt(size_t record)
     {
         long time;
-        return span.column.timeAt(records, record, msg, time) ? span.column.text(time, zone) : "(no time)";
+        return span.column.timeAt(records, record, msg, time) ? span.column.columnTimeText(time, zone) : "(no time)";
     }
 
     const found = result.found;
     const ended = result.looked == result.total;
-    const spanText = (span.from == long.min ? "the start" : span.column.text(span.from, zone)) ~ " to "
-        ~ (span.to == long.max ? "the end" : span.column.text(span.to, zone));
+    const spanText = (span.from == long.min ? "the start" : span.column.columnTimeText(span.from, zone)) ~ " to "
+        ~ (span.to == long.max ? "the end" : span.column.columnTimeText(span.to, zone));
     JSONValue data = ["log": cast(long) span.log];
     data["records"] = cast(long) found.count;
     data["complete"] = ended;

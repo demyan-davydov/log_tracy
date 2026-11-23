@@ -1,0 +1,235 @@
+//! Spans of records: blocks, sessions, neighbourhoods, windows of time laid on a log. A span
+//! is a run of records of one log, with its time and, for a block, its key and status. A
+//! set of spans keeps them apart (blocks nest): they are joined only where records within
+//! them are asked for (mergedIntervals).
+module log_algebra.spans;
+
+import domain.document_id : DocumentId;
+import log_algebra.log_ref : LogReading;
+import utils.interval_set : Interval;
+
+//! A time not known: a span made by counting records has none until it is computed
+enum long noTime = long.min;
+
+//! What a span is, of a block mostly
+enum SpanStatus
+{
+    closed, //!< a run of records with its end: a block closed, a session, a neighbourhood
+    unclosed, //!< a block opened and not closed before the next opening or the end (on a growing log: still going)
+    orphanClose, //!< a close without an opening
+    overLimit, //!< a block longer than its limit, or with a pause in it longer than allowed
+}
+
+//! A run of records of one log
+struct Span
+{
+    DocumentId log;
+    Interval records; //!< first and last record, both included
+    long start = noTime; //!< the time of the first record on the common axis, or noTime
+    long end = noTime; //!< of the last one
+    ulong key; //!< of a block or a session by a key, if `keyed`: a hash; its text is read again from the first record by the Key
+    bool keyed;
+    SpanStatus status;
+}
+
+//! @brief Spans, ordered by their log, first record, and last record descending (a block
+//! before the ones nested in it), with the reading of each of their logs (its generation:
+//! spans of a log read anew no longer hold). Immutable: copies share the arrays
+struct SpanSet
+{
+    private immutable(Span)[] _spans;
+    private immutable(LogReading)[] _readings; // one per log, in the order of the logs
+
+    //! @returns the spans `spans`, in any order, ordered; `readings` has the reading of each of
+    //!   their logs (more are dropped)
+    //! @throws CoreException (internal) if a span's log has no reading
+    static SpanSet of(const(Span)[] spans, const(LogReading)[] readings)
+    {
+        import log_algebra.core_error : internalFault;
+        import std.algorithm.searching : countUntil;
+        import std.exception : assumeUnique;
+
+        auto set = ordered(spans);
+        LogReading[] kept;
+        foreach (ref span; set._spans)
+        {
+            if (kept.length && kept[$ - 1].log.log == span.log)
+                continue;
+            const at = readings.countUntil!(r => r.log.log == span.log);
+            if (at < 0)
+                throw internalFault("spans", "no reading of log " ~ span.log.toString ~ " of a span");
+            kept ~= readings[at];
+        }
+        set._readings = assumeUnique(kept);
+        return set;
+    }
+
+    //! @returns the reading of each log of the spans, in the order of the logs
+    immutable(LogReading)[] readings() const pure nothrow @nogc
+    {
+        return _readings;
+    }
+
+    //! @returns true and the reading of the log `log` in `reading` if the set has spans of it
+    bool readingOf(DocumentId log, out LogReading reading) const pure nothrow @nogc
+    {
+        foreach (ref one; _readings)
+            if (one.log.log == log)
+            {
+                reading = one;
+                return true;
+            }
+        return false;
+    }
+
+    private static SpanSet ordered(const(Span)[] spans) pure
+    {
+        import std.algorithm.sorting : sort;
+        import std.algorithm.mutation : SwapStrategy;
+
+        import std.exception : assumeUnique;
+
+        auto sorted = spans.dup;
+        sorted.sort!((a, b) => a.log.toInt != b.log.toInt ? a.log.toInt < b.log.toInt
+            : a.records.first != b.records.first ? a.records.first < b.records.first
+            : a.records.last > b.records.last, SwapStrategy.stable);
+        return SpanSet(assumeUnique(sorted));
+    }
+
+    //! @returns how many spans there are
+    size_t length() const pure nothrow @nogc
+    {
+        return _spans.length;
+    }
+
+    //! @returns the spans, in order
+    immutable(Span)[] spans() const pure nothrow @nogc
+    {
+        return _spans;
+    }
+
+    //! @returns the spans of the log `log`
+    SpanSet ofLog(DocumentId log) const pure nothrow @nogc
+    {
+        const first = firstOfLog(log.toInt), end = firstOfLog(log.toInt + 1L);
+        foreach (i, ref reading; _readings)
+            if (reading.log.log == log)
+                return SpanSet(_spans[first .. end], _readings[i .. i + 1]);
+        return SpanSet.init;
+    }
+
+    // The position of the first span of a log numbered `log` or more: they are ordered by log
+    private size_t firstOfLog(long log) const pure nothrow @nogc
+    {
+        size_t low = 0, high = _spans.length;
+        while (low < high)
+        {
+            const middle = low + (high - low) / 2;
+            if (_spans[middle].log.toInt < log)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        return low;
+    }
+
+    //! @returns the records of the spans of the log `log`, as the fewest disjoint intervals in order
+    Interval[] mergedIntervals(DocumentId log) const pure nothrow
+    {
+        Interval[] merged;
+        foreach (ref span; ofLog(log)._spans) // by their first record
+        {
+            if (merged.length && (merged[$ - 1].last == size_t.max || span.records.first <= merged[$ - 1].last + 1))
+            {
+                if (span.records.last > merged[$ - 1].last)
+                    merged[$ - 1].last = span.records.last;
+            }
+            else
+                merged ~= span.records;
+        }
+        return merged;
+    }
+}
+
+version (unittest)
+{
+    private Span span(uint log, size_t first, size_t last, SpanStatus status = SpanStatus.closed)
+    {
+        Span s;
+        s.log = DocumentId(log);
+        s.records = Interval(first, last);
+        s.status = status;
+        return s;
+    }
+
+    private SpanSet setOf(const(Span)[] spans)
+    {
+        import log_algebra.log_ref : LogRef;
+
+        LogReading[] readings;
+        foreach (log; [1u, 2u, 3u])
+            readings ~= LogReading(LogRef(DocumentId(log), 1), 100);
+        return SpanSet.of(spans, readings);
+    }
+
+    private Interval[] recordsOf(const SpanSet set)
+    {
+        Interval[] all;
+        foreach (ref s; set.spans)
+            all ~= s.records;
+        return all;
+    }
+}
+
+@("SpanSet.of: by log, first record, the outer of nested spans first; none joined")
+unittest
+{
+    const set = setOf([span(2, 0, 1), span(1, 10, 12), span(1, 5, 6), span(1, 5, 20), span(1, 5, 6)]);
+    assert(set.length == 5, "nested and equal spans are kept apart");
+    assert(set.spans[0].log == DocumentId(1) && set.spans[4].log == DocumentId(2));
+    assert(recordsOf(set)[0 .. 4] == [Interval(5, 20), Interval(5, 6), Interval(5, 6), Interval(10, 12)]);
+    assert(setOf(null).length == 0);
+}
+
+@("SpanSet.ofLog: the spans of one log, in their order")
+unittest
+{
+    const set = setOf([span(2, 0, 1), span(1, 10, 12), span(2, 4, 4), span(1, 5, 6)]);
+    assert(recordsOf(set.ofLog(DocumentId(2))) == [Interval(0, 1), Interval(4, 4)]);
+    assert(recordsOf(set.ofLog(DocumentId(1))) == [Interval(5, 6), Interval(10, 12)]);
+    assert(set.ofLog(DocumentId(3)).length == 0);
+}
+
+@("SpanSet.mergedIntervals: the records of a log's spans, overlapping and adjacent ones joined")
+unittest
+{
+    const set = setOf([span(1, 5, 20), span(1, 6, 7), span(1, 21, 25), span(1, 30, 31), span(2, 0, 100),
+        span(1, 28, 30)]);
+    assert(set.mergedIntervals(DocumentId(1)) == [Interval(5, 25), Interval(28, 31)]);
+    assert(set.mergedIntervals(DocumentId(2)) == [Interval(0, 100)]);
+    assert(set.mergedIntervals(DocumentId(3)) == null);
+}
+
+@("SpanSet.of: the reading of each log of the spans, kept; one missing is a fault")
+unittest
+{
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_algebra.log_ref : LogRef;
+    import std.exception : collectException;
+
+    const one = LogReading(LogRef(DocumentId(1), 3), 50), two = LogReading(LogRef(DocumentId(2), 1), 7);
+    const set = SpanSet.of([span(2, 0, 1), span(1, 4, 5)], [two, one, LogReading(LogRef(DocumentId(9), 1), 1)]);
+    assert(set.readings == [one, two], "the logs of the spans, in order");
+    LogReading reading;
+    assert(set.readingOf(DocumentId(1), reading) && reading == one);
+    assert(!set.readingOf(DocumentId(9), reading), "a log without spans");
+    assert(set.ofLog(DocumentId(2)).readings == [two], "a log's spans keep its reading");
+    auto e = collectException!CoreException(SpanSet.of([span(1, 0, 0)], null));
+    assert(e !is null && e.error.kind == CoreErrorKind.internal);
+}
+
+@("SpanSet.mergedIntervals: a span up to the last number joins the ones in it")
+unittest
+{
+    assert(setOf([span(1, 0, size_t.max), span(1, 5, 6)]).mergedIntervals(DocumentId(1)) == [Interval(0, size_t.max)]);
+}

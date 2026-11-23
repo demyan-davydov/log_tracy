@@ -38,7 +38,8 @@ import domain.index.record_holds : RecordHolds;
 import domain.index.transfers : Transfers;
 import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource, RingSource;
 
-import log_core.log_format : LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TransferringFormat;
+import log_core.log_format : ColumnInfo, LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult,
+    TransferringFormat;
 import log_core.log_message : LogMessage, maxRecordLength;
 import utils.chunked_array : lowerBoundBy;
 
@@ -609,6 +610,14 @@ struct Records
     size_t first() const pure nothrow @nogc
     {
         return _first;
+    }
+
+    //! The columns of the format it decodes by: the store's when they were given, whatever
+    //! format it has later; none for no records
+    const(ColumnInfo)[] columns() const pure nothrow @nogc
+    {
+        const format = _format.format.get;
+        return format is null ? null : format.columns;
     }
 
     //! The bytes can't be read any more: a record read may be zeros, see decode()
@@ -1725,4 +1734,16 @@ unittest
     auto file = new RecordStore(new TextSource("x\n"), new PartedText());
     assert(file.ringLimit == 0);
     file.stopTaking(); // nothing to stop
+}
+
+@("Records.columns: the columns of the format it decodes by; none for no records")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\n"), new PlainTextFormat());
+    scanAll(store, true);
+    assert(store.records.columns == store.format.columns && store.records.columns.length > 0);
+    assert(store.lease.records.columns == store.format.columns);
+    assert(Records.init.columns is null);
 }

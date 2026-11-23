@@ -1,0 +1,102 @@
+//! Stores of records over bytes in memory, for the tests of what reads records: a source that
+//! grows and may be lost, a store of lines of any format scanned to its end. Compiled for the
+//! unittests only.
+module domain.index.test_store;
+
+version (unittest):
+
+import domain.index.record_store : RecordStore;
+import log_core.byte_source : ByteSource;
+import log_core.log_format : LogFormat;
+
+//! @brief Bytes in memory that may grow and may be lost. A slice given stays readable: what
+//! is written later goes to a new array, the old one is kept by the GC
+final class TestSource : ByteSource
+{
+    private const(ubyte)[] _data;
+    private shared bool _complete = true;
+    private shared bool _lost;
+
+    this(string text = null)
+    {
+        _data = cast(const(ubyte)[]) text;
+    }
+
+    //! @brief Adds `text` at the end
+    void write(string text)
+    {
+        _data = _data ~ cast(const(ubyte)[]) text;
+    }
+
+    //! @brief Whether more bytes are waited for: false, a record cut by the end is waited for
+    void complete(bool done) nothrow @nogc
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(_complete, done);
+    }
+
+    //! @brief The bytes can't be read any more, from now on; any thread
+    void lose() nothrow @nogc
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(_lost, true);
+    }
+
+    override const(ubyte)[] data() const pure nothrow @nogc => _data;
+
+    override bool isStream() const pure nothrow @nogc => false;
+
+    override State state() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        // The flow before the bytes (ByteSource.state)
+        const flow = atomicLoad(_complete) ? Flow.ended : Flow.expectsMore;
+        const lost = atomicLoad(_lost);
+        return State(_data.length, flow, lost ? Link.disconnected : Link.online, lost);
+    }
+
+    override void close() nothrow @nogc {}
+}
+
+//! @brief Finds the records of the bytes `store` has not scanned yet and appends them
+void scanRest(RecordStore store)
+{
+    for (;;)
+    {
+        const bunch = store.findRecords(store.data, true);
+        if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes)
+            break; // no more: a bunch of none may have skipped bytes that are no record
+        assert(store.append(bunch));
+    }
+}
+
+//! @returns a store of the text of `source` read by `format` (plain text if null), scanned to its end
+RecordStore storeOf(TestSource source, LogFormat format = null)
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(source, format is null ? new PlainTextFormat() : format);
+    scanRest(store);
+    return store;
+}
+
+//! @returns a store of `lines` lines "line <i>", " seven" after those divisible by 7
+RecordStore storeOf(size_t lines)
+{
+    return storeOf(new TestSource(numberedLines(0, lines)));
+}
+
+//! @returns the lines `from` to `to` (excluded) as storeOf(size_t) writes them
+string numberedLines(size_t from, size_t to)
+{
+    import std.array : appender;
+    import std.format : formattedWrite;
+
+    auto text = appender!string;
+    foreach (i; from .. to)
+        text.formattedWrite("line %s%s\n", i, i % 7 == 0 ? " seven" : "");
+    return text[];
+}

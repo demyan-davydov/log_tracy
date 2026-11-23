@@ -75,6 +75,18 @@
   - `checksOf(kind)` names the checks a condition on a column of that kind may make (those
     `compileCondition` accepts): for another writer of conditions, such as the MCP tools
     (`get_columns`); the rule editor of the window has its own copy in `resources/rule-form.js`;
+  - one condition compiled alone is a `ColumnCondition` (`compileCondition`, its regular
+    expression in the engine's own syntax; `regexCondition` takes one compiled by the caller,
+    `TextRegex.of` for the portable dialect; `regexSetCondition` any of several on one column
+    in one pass; a condition holds its expressions as a `RegexSet`, of one or several): for whoever builds its own tree of conditions, the record sets
+    (`docs/stories/record-sets.md`, `log_algebra/predicate`); its errors are texts of the
+    window (`UiTextException`). A condition as a model writes it is read apart, in
+    `log_core/condition_values`, with English errors (`ConditionValueError`):
+    `modelCondition` of a `ModelCondition` (a value is a text or a JSON number, read by the kind of the column:
+    seconds of a duration, a decimal number in a hex column, a level by name) over
+    `readBound`, `secondsToUnits`, `hexDigits`; `mcp/query` reads its JSON into `ModelValue`s
+    and calls it, the predicates of the record sets too. A column is found by its id by
+    `log_core/column_lookup` (`columnIndex`; `columnIdsText` lists them for an error);
   - a `FilterSet` is what one filter file holds; `RuleFilter.compile` builds the view filter
     from the enabled rules of the enabled sets (shown: an include rule matches, or there is
     none, and no exclude rule does; markers don't filter);

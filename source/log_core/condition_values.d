@@ -1,0 +1,237 @@
+//! The values of a condition on a column as a model writes them (the MCP tools, the record
+//! sets): a bound of a range, a duration in seconds, the digits of a hex value, read into
+//! the form of the rules (log_core/rule_filter: a level by its number, a duration in the
+//! units of its column). Their errors are in English, for the model, not texts of the window.
+module log_core.condition_values;
+
+import log_core.log_format : ColumnInfo, ColumnKind;
+import log_core.rule_filter : Check, Condition;
+
+//! A value of a condition that can't be read: its message, in English, says why
+class ConditionValueError : Exception
+{
+    this(string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
+    {
+        super(msg, file, line);
+    }
+}
+
+//! @returns a bound of a range on a number or level column: a level by name (any case) or
+//!   number, a number in decimal or in hex with 0x (always hex in a hex column). A duration
+//!   is in seconds: secondsToUnits
+//! @throws ConditionValueError if it isn't one
+long readBound(ref const(ColumnInfo) column, string text)
+{
+    import log_core.rule_filter : levelNames, parseNumberText;
+    import std.algorithm.searching : countUntil;
+    import std.uni : sicmp;
+    import utils.ui_text : english, uiTextOf;
+
+    if (column.kind == ColumnKind.Level)
+    {
+        const level = levelNames.countUntil!(n => sicmp(n, text) == 0);
+        if (level >= 0)
+            return level;
+    }
+    try
+        return parseNumberText(text, column.kind == ColumnKind.Hex);
+    catch (Exception e)
+        throw new ConditionValueError(english(uiTextOf(e))
+            ~ (column.kind == ColumnKind.Level ? "; a level is fatal, error, warn, info, debug, verbose or 1 to 6" : ""));
+}
+
+//! @returns `seconds`, a number of them as text, in the units of the duration column `column`
+//! @throws ConditionValueError if it isn't a finite number
+long secondsToUnits(ref const(ColumnInfo) column, string seconds)
+{
+    import std.conv : ConvException, to;
+    import std.math : isFinite, round;
+
+    double value;
+    try
+        value = seconds.to!double;
+    catch (ConvException)
+        throw new ConditionValueError(`"` ~ seconds ~ `" is not a number of seconds for ` ~ column.id);
+    if (!isFinite(value))
+        throw new ConditionValueError(`"` ~ seconds ~ `" is not a number of seconds for ` ~ column.id);
+    const units = column.unitsPerSecond > 0 ? column.unitsPerSecond : 1;
+    return cast(long) round(value * units);
+}
+
+//! @returns the digits of `value` in hex, upper case, without 0x: a value of a hex column
+string hexDigits(long value)
+{
+    import std.format : format;
+
+    return format!"%X"(value);
+}
+
+//! A value of a condition as a model gives it: a text, or a number (as JSON writes one: decimal)
+struct ModelValue
+{
+    string text; //!< the value as text, a number too
+    bool isNumber; //!< an integer number: `number`
+    long number;
+}
+
+//! A condition on a column as a model writes it
+struct ModelCondition
+{
+    string column; //!< the id of the column
+    Check check;
+    bool ignoreCase;
+    ModelValue value; //!< Equals, Contains, Regex: the value
+    ModelValue min, max; //!< Range: its bounds
+}
+
+//! @returns the condition a model wrote, its values in the form of the rules: a level by its
+//!   number in a range, a duration in the units of its column (the model gives seconds), a
+//!   number in a hex column decimal and a text there hex. A column the log hasn't is kept: its
+//!   rule says it (log_core/rule_filter.ruleError)
+//! @throws ConditionValueError for a value that can't be read, saying which part of the condition
+Condition modelCondition(const(ColumnInfo)[] columns, in ModelCondition written)
+{
+    const columnId = written.column, check = written.check, ignoreCase = written.ignoreCase;
+    const value = written.value, min = written.min, max = written.max;
+    import log_core.column_lookup : columnIndex;
+    import std.conv : to;
+
+    Condition condition;
+    condition.columnId = columnId;
+    condition.check = check;
+    condition.ignoreCase = ignoreCase;
+    const index = columnIndex(columns, columnId);
+    const column = index < 0 ? ColumnInfo.init : columns[index];
+    const kind = index < 0 ? ColumnKind.Text : column.kind; // an unknown column: its rule names it
+
+    long bound(in ModelValue v, string name)
+    {
+        if (kind == ColumnKind.Duration)
+            return secondsToUnits(column, v.text);
+        if (v.isNumber) // a JSON number is decimal, in a hex column too
+            return v.number;
+        try
+            return readBound(column, v.text);
+        catch (ConditionValueError e)
+            throw new ConditionValueError(`"` ~ name ~ `" of a condition on ` ~ column.id ~ ": " ~ e.msg);
+    }
+
+    if (check == Check.Range)
+    {
+        condition.min = bound(min, "min");
+        condition.max = bound(max, "max");
+    }
+    else if (kind == ColumnKind.Duration)
+        condition.text = secondsToUnits(column, value.text).to!string;
+    else if (kind == ColumnKind.Hex && value.isNumber)
+    {
+        if (value.number < 0)
+            throw new ConditionValueError(`"value" of a condition on ` ~ column.id ~ ` is a number from 0: ` ~ value.text);
+        condition.text = "0x" ~ hexDigits(value.number);
+    }
+    else
+        condition.text = value.text;
+    return condition;
+}
+
+version (unittest)
+{
+    import log_core.log_message : TimeKind;
+}
+
+@("readBound: a level by name or number, a number in decimal or hex")
+unittest
+{
+    import std.exception : assertThrown, collectException;
+
+    const level = ColumnInfo("level", "Level", ColumnKind.Level);
+    const integer = ColumnInfo("pid", "PID", ColumnKind.Integer, 1);
+    const hex = ColumnInfo("id", "ID", ColumnKind.Hex, 2);
+    assert(readBound(level, "WARN") == 3);
+    assert(readBound(level, "3") == 3);
+    assert(readBound(integer, "12") == 12);
+    assert(readBound(integer, "0x10") == 16);
+    assert(readBound(hex, "ff") == 255);
+    auto e = collectException!ConditionValueError(readBound(level, "loud"));
+    assert(e !is null && e.msg == `"loud" is not a number; a level is fatal, error, warn, info, debug, verbose or 1 to 6`,
+        e is null ? "accepted" : e.msg);
+    e = collectException!ConditionValueError(readBound(hex, "zz"));
+    assert(e !is null && e.msg == `"zz" is not a hex number`, e is null ? "accepted" : e.msg);
+}
+
+@("secondsToUnits: seconds in the units of a duration column, a finite number only")
+unittest
+{
+    import std.exception : collectException;
+
+    const ts = ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 0, TimeKind.None, 10_000);
+    assert(secondsToUnits(ts, "1.5") == 15_000);
+    assert(secondsToUnits(ts, "0.00004") == 0, "rounded to a unit");
+    auto e = collectException!ConditionValueError(secondsToUnits(ts, "x"));
+    assert(e !is null && e.msg == `"x" is not a number of seconds for ts`, e is null ? "accepted" : e.msg);
+    assert(collectException!ConditionValueError(secondsToUnits(ts, "inf")) !is null);
+}
+
+@("hexDigits: upper case, without 0x")
+unittest
+{
+    assert(hexDigits(255) == "FF");
+    assert(hexDigits(0) == "0");
+}
+
+version (unittest)
+{
+    private immutable ColumnInfo[] modelColumns = [
+        ColumnInfo("level", "Level", ColumnKind.Level), ColumnInfo("id", "ID", ColumnKind.Hex, 0),
+        ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 1, TimeKind.None, 10_000),
+        ColumnInfo("tag", "Tag", ColumnKind.Text, 2),
+    ];
+
+    private ModelValue text(string value)
+    {
+        return ModelValue(value);
+    }
+
+    private ModelValue number(long value)
+    {
+        import std.conv : to;
+
+        return ModelValue(value.to!string, true, value);
+    }
+}
+
+@("modelCondition: values in the form of the rules, by the kind of the column")
+unittest
+{
+    auto c = modelCondition(modelColumns, ModelCondition("id", Check.Equals, true, number(255)));
+    assert(c.columnId == "id" && c.check == Check.Equals && c.ignoreCase && c.text == "0xFF", "a JSON number is decimal");
+    c = modelCondition(modelColumns, ModelCondition("id", Check.Equals, true, text("255")));
+    assert(c.text == "255", "a text in a hex column is hex, read by the rule");
+    c = modelCondition(modelColumns, ModelCondition("ts", Check.Equals, false, text("1.5")));
+    assert(c.text == "15000", "seconds in the units of the column");
+    c = modelCondition(modelColumns, ModelCondition("level", Check.Range, min: text("WARN"), max: number(1)));
+    assert(c.min == 3 && c.max == 1);
+    c = modelCondition(modelColumns, ModelCondition("ts", Check.Range, min: number(1), max: text("2")));
+    assert(c.min == 10_000 && c.max == 20_000);
+    c = modelCondition(modelColumns, ModelCondition("tag", Check.Contains, false, text("x")));
+    assert(c.text == "x");
+    c = modelCondition(modelColumns, ModelCondition("nope", Check.Equals, false, text("x")));
+    assert(c.columnId == "nope" && c.text == "x", "an unknown column is kept for its rule to say");
+}
+
+@("modelCondition: a value that can't be read says which part of the condition")
+unittest
+{
+    import std.exception : collectException;
+
+    auto e = collectException!ConditionValueError(modelCondition(modelColumns,
+        ModelCondition("level", Check.Range, min: text("loud"), max: number(1))));
+    assert(e !is null && e.msg == `"min" of a condition on level: "loud" is not a number; a level is fatal, error, `
+        ~ `warn, info, debug, verbose or 1 to 6`, e is null ? "accepted" : e.msg);
+    e = collectException!ConditionValueError(modelCondition(modelColumns,
+        ModelCondition("id", Check.Equals, false, number(-1))));
+    assert(e !is null && e.msg == `"value" of a condition on id is a number from 0: -1`, e is null ? "accepted" : e.msg);
+    e = collectException!ConditionValueError(modelCondition(modelColumns,
+        ModelCondition("ts", Check.Range, min: text("x"), max: number(1))));
+    assert(e !is null && e.msg == `"x" is not a number of seconds for ts`, e is null ? "accepted" : e.msg);
+}
