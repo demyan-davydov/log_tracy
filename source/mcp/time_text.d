@@ -13,6 +13,7 @@ import log_core.log_format : ColumnInfo;
 import log_core.log_message : TimeKind;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
+import utils.time_steps : floorDiv, floorMod;
 
 //! @returns a time of a record as text: an absolute one (nanoseconds since the epoch, UTC)
 //!   in `zone` with its UTC offset, `2025-11-03T10:19:51.123+01:00`; a local one as the log
@@ -44,18 +45,6 @@ string timeText(long nanoseconds, TimeKind kind, immutable TimeZone zone)
     const sign = offset < 0 ? '-' : '+';
     const magnitude = offset < 0 ? -offset : offset;
     return text ~ format!"%s%02d:%02d"(sign, magnitude / 60, magnitude % 60);
-}
-
-//! Division and remainder rounded down (for times before the epoch, buckets of time)
-long floorDiv(long a, long b) pure nothrow @nogc @safe
-{
-    return a / b - (a % b < 0 ? 1 : 0);
-}
-
-long floorMod(long a, long b) pure nothrow @nogc @safe
-{
-    const r = a % b;
-    return r < 0 ? r + b : r;
 }
 
 //! @returns a duration of `units` 1/unitsPerSecond of a second, in seconds with the digits

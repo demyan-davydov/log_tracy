@@ -45,13 +45,16 @@ struct GroupTable
     }
 
     //! @brief Counts the item `item` in the group `key`; items come in increasing order
-    void add(ulong key, size_t item) nothrow @nogc
+    //! @returns true if it is the first item of the group
+    bool add(ulong key, size_t item) nothrow @nogc
     {
         auto group = slotOf(key);
-        if (group.count++ == 0)
+        const fresh = group.count++ == 0;
+        if (fresh)
             group.first = item;
         group.last = item;
         ++_items;
+        return fresh;
     }
 
     //! @brief Adds the groups of `later`, counted over items after the ones of this table
@@ -260,4 +263,11 @@ unittest
     }
     assert(GC.allocatedInCurrentThread == before, "the GC was used");
     assert(all.length == 70_000 && all.items == 200_000);
+}
+
+@("GroupTable.add: true for the first item of a group")
+unittest
+{
+    GroupTable table;
+    assert(table.add(5, 0) && !table.add(5, 1) && table.add(6, 2));
 }

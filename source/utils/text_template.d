@@ -3,30 +3,23 @@
 //! `Retry # of # for id=#`. A word (ASCII letters and digits, `_`, any code unit past
 //! ASCII) of hex digits only with a digit among them, `0x` before them or not, is `#`; in
 //! another word each run of digits is `#` (`id48716` is `id#`, `eth0` is `eth#`); a word
-//! without digits stays (`deadbeef`, `added`). Read by code units, never decoded. Hashed
-//! as it is read (hashTemplate: no text is built per record), written out only for what is
-//! shown (templateText).
+//! without digits stays (`deadbeef`, `added`). Read by code units, never decoded. Given
+//! unit by unit as it is read (templateUnits: the key of a group writes it, no text built per
+//! record), written out only for what is shown (templateText).
 module utils.text_template;
-
-import utils.hash64 : Hash64;
-
-//! @brief Feeds the template of `text` into `hash`: the same as hashing templateText(text)
-void hashTemplate(ref Hash64 hash, scope const(wchar)[] text) pure nothrow @nogc @safe
-{
-    eachTemplateUnit!((wchar unit) { hash.put(unit); })(text);
-}
 
 //! @returns the template of `text`
 wstring templateText(scope const(wchar)[] text) pure nothrow @safe
 {
     wchar[] result;
     result.reserve(text.length);
-    eachTemplateUnit!((wchar unit) { result ~= unit; })(text);
+    templateUnits!((wchar unit) { result ~= unit; })(text);
     return (() @trusted => cast(wstring) result)();
 }
 
-// Gives `sink` the code units of the template of `text`, in order
-private void eachTemplateUnit(alias sink)(scope const(wchar)[] text)
+//! @brief Gives `sink` the code units of the template of `text`, in order: what templateText
+//! writes, without building it
+void templateUnits(alias sink)(scope const(wchar)[] text)
 {
     size_t i = 0;
     while (i < text.length)
@@ -112,14 +105,10 @@ unittest
     assert(templateText("😀1 x"w) == "😀# x"w);
 }
 
-@("hashTemplate: two texts of one template hash alike, as their template does")
+@("templateUnits: the units of the template, as templateText writes them")
 unittest
 {
-    Hash64 a, b, c, t;
-    hashTemplate(a, "Retry 3 of 5 for id=48716"w);
-    hashTemplate(b, "Retry 4 of 5 for id=1"w);
-    hashTemplate(c, "Retry 4 of 5 for ID=1"w);
-    t.put("Retry # of # for id=#"w);
-    assert(a.value == b.value && a.value == t.value);
-    assert(c.value != a.value);
+    wchar[] units;
+    templateUnits!((wchar unit) { units ~= unit; })("Retry 3 of 5 for id=48716"w);
+    assert(units == "Retry # of # for id=#"w && units == templateText("Retry 3 of 5 for id=48716"w));
 }

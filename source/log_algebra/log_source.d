@@ -11,9 +11,13 @@ import domain.document_id : DocumentId;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading;
 import domain.time_search : TimeInterval;
+import log_algebra.grouping : CompiledGrouping;
 import log_algebra.key : CompiledKey;
+import log_algebra.table : Cell;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
+import log_core.log_message : LogMessage;
+import utils.hash64 : KeyHash;
 
 //! Which way a scan goes
 enum Direction
@@ -34,8 +38,8 @@ struct MarkedRecord
     bool openKeyed; //!< it has a key as an opening record: openKey
     bool closeKeyed; //!< as a closing record: closeKey
     bool timed; //!< it has a time: ns
-    ulong openKey;
-    ulong closeKey;
+    KeyHash openKey;
+    KeyHash closeKey;
     long ns;
 }
 
@@ -51,7 +55,52 @@ struct KeyedTime
 {
     uint record;
     long ns;
-    ulong key;
+    KeyHash key;
+}
+
+//! A group of the records of a set (LogSource.group): its key, how many records, the first,
+//! the cells of its key read from that record
+struct RecordGroup
+{
+    KeyHash key;
+    size_t count;
+    uint first;
+    immutable(Cell)[] cells;
+}
+
+//! The groups of the records of a set, of the shorter reading of the set's and the log's; with
+//! the records asked for, each record with a key and its key (the numbers of each group:
+//! grouping.groupNumbers), and those without one
+struct RecordGroups
+{
+    LogReading reading;
+    RecordGroup[] groups; //!< in the order of their first records
+    size_t keyless; //!< how many records have no key (a group of an expression not found)
+    immutable(uint)[] keyedRecords; //!< the records with a key, ascending; none without the records
+    immutable(KeyHash)[] keys; //!< the key of each of them
+    immutable(uint)[] keylessRecords; //!< the records without one, ascending; ditto
+}
+
+//! A step of time (utils/time_steps.stepOf) and how many records of a set are in it
+struct StepCount
+{
+    long step;
+    size_t count;
+}
+
+//! The records of a set a step of time, of the shorter reading of the set's and the log's
+struct TimeCounts
+{
+    LogReading reading;
+    StepCount[] steps; //!< the steps with records, in order
+    size_t untimed; //!< how many records have no time
+}
+
+//! A row of cells made from a record (LogSource.rowsOf)
+struct RecordRow
+{
+    uint record;
+    immutable(Cell)[] cells;
 }
 
 //! A record and its time, in the log's own time (its clock not applied)
@@ -81,7 +130,7 @@ interface LogSource
         string where);
 
     //! @returns the records of `base` with a time in one of `intervals`, in the log's own time
-    //!   (in order, apart), its caveats kept; a record without a time is never one. Time is of
+    //!   (in order, apart); a record without a time is never one. Time is of
     //!   the first Time column of the log, the axis
     //! @throws CoreException: badArgument for a log without a time column or a base of another
     //!   log; logClosed, cancelled as for scan
@@ -103,16 +152,40 @@ interface LogSource
     //!   as for scan
     KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where);
 
+    //! @returns the groups of the records of `set` by `grouping`: their keys, counts, first
+    //!   records and the cells of their keys, read once a group by the block that meets it
+    //!   first; with `withRecords`, the key of each record too (12 bytes a record), else memory
+    //!   a group only. Each record decoded once
+    //! @throws CoreException: badArgument, logClosed, cancelled as for scan
+    RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, bool withRecords, string where);
+
+    //! @returns how many records of `set` are in each step of time `step` long from `origin`, in
+    //!   the log's own time (its clock not applied), and how many have no time; no record
+    //!   decoded, memory a step only
+    //! @throws CoreException: badArgument for a log without a time column; logClosed, cancelled
+    //!   as for scan
+    //! A step above 0 (its operation refuses others): in the implementations too, or theirs
+    //! checks nothing
+    TimeCounts timeCounts(const ComputedRecords set, long step, long origin, string where)
+    in (step > 0);
+
+    //! @returns a row a record of `set` (below the snapshot it shares with the log), made by
+    //!   `rowOf` from it decoded, in the order of their numbers; a record that can't be decoded
+    //!   has none. The records are decoded in parallel blocks: `rowOf` is called from many
+    //!   threads at once
+    //! @throws CoreException: badArgument, logClosed, cancelled as for scan
+    RecordRow[] rowsOf(const ComputedRecords set,
+        scope immutable(Cell)[] delegate(ref const(LogMessage!wchar) msg) rowOf, string where);
+
     //! @returns true if the times of the records of the log never decrease, as known by its
     //!   time summary; false if they do, or without the summary (no sample is trusted); ditto
     bool inOrder(string where);
 
-    //! @returns true and the time of the first record of the log with one in `ns`; ditto
-    bool firstTime(out long ns, string where);
-
-    //! @returns true and the time of the last record with one (not the most) among the records
-    //!   below `below` in `ns`; ditto
-    bool lastTime(out long ns, size_t below, string where);
+    //! @returns true and the time of the first (`forward`) or the last (`backward`) record of `set`
+    //!   with one (not the least or the most) in `ns`, of its records below the snapshot it
+    //!   shares with the log; false if none has one. Whole blocks of its runs by the time
+    //!   summary, its other records read by their time alone; ditto
+    bool edgeTime(const ComputedRecords set, Direction direction, out long ns, string where);
 }
 
 //! @brief The logs of an evaluation, by their documents: an operation asks for the log of its

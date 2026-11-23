@@ -1,8 +1,11 @@
-//! What a value of the record sets carries besides its records (Caveats): the logs it related
-//! by clocks not aligned (log_algebra/clock), and whether an operation over a growing log left
-//! records undecided in it. An operation joins the caveats of its operands into its result:
-//! a flag, not a count, so that a value joined with itself or cut keeps a true caveat (which
-//! records and how many: the operation again, asked for the undecided ones).
+//! What a value of the record sets carries besides itself (Caveats): the logs it related by
+//! clocks not aligned (log_algebra/clock), and whether an operation over a growing log left
+//! records undecided in it. They are about how an answer was found, so an empty value and no
+//! value have them too. A value and its caveats go together (Caveated): an operation takes its
+//! operands so and joins their caveats into its result; a flag, not a count, so that a value
+//! joined with itself or cut keeps a true caveat (which records and how many: the operation
+//! again, asked for the undecided ones). The log sources (log_algebra/log_source) see values
+//! without them.
 module log_algebra.caveats;
 
 import domain.document_id : DocumentId;
@@ -56,6 +59,13 @@ struct Caveats
         const second = first == a.log.log ? b.log.log : a.log.log;
         return Caveats([first, second]);
     }
+}
+
+//! @brief A value of the record sets with its caveats: what an operation takes and gives
+struct Caveated(T)
+{
+    T value;
+    Caveats caveats; //!< none mostly
 }
 
 @("Caveats.join: the logs of both, once each and in order; undecided if either is")

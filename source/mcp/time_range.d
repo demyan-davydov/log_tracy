@@ -14,7 +14,7 @@ import core.time : Duration, seconds;
 import domain.index.match_scan : ScanProgress;
 import domain.index.record_store : Records;
 import domain.time_column : TimeColumn;
-import domain.time_search : RecordRun, TimeSearch;
+import domain.time_search : Edge, RecordRun, TimeSearch;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage, TimeKind;
 import mcp.job_call : ToolWork;
@@ -330,7 +330,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     bool dayKnown;
     const bySummary = search.axis && search.summarized;
     if (bySummary)
-        dayKnown = search.firstTime(day, &sampled);
+        dayKnown = search.edgeTime(0, n, Edge.first, day, &sampled);
     else
     {
         foreach (record; 0 .. n < dateRecords ? n : dateRecords)
@@ -368,7 +368,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         long lastTime;
         bool known;
         if (bySummary)
-            known = search.lastTime(lastTime, &sampled);
+            known = search.edgeTime(0, n, Edge.last, lastTime, &sampled);
         else
             for (size_t record = n; record > 0 && n - record < 1000 && !known;)
             {

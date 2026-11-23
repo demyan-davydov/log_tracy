@@ -273,52 +273,71 @@ struct TimeSearch
         return at >= 0 && columns[at].id == _column.info.id;
     }
 
-    //! @brief The time of the first record with one: the blocks of the summary first, then the
-    //! records one by one (Records.timeOf), not decoded. Of the axis only (axis())
+    //! @brief The time of the first (Edge.first) or the last (Edge.last) record with one of the
+    //! records [from, to) (not the least or the most): the whole blocks of the summary among them
+    //! from the summary, the other records one by one (Records.timeOf), not decoded. Of the axis
+    //! only (axis())
     //! @param sampled - called before each record read: it may throw to stop
-    //! @returns false if no record has a time
-    bool firstTime(out long time, scope void delegate() sampled) const
+    //! @returns false if no record of them has a time
+    bool edgeTime(size_t from, size_t to, Edge edge, out long time, scope void delegate() sampled) const
     {
         assert(axis);
-        size_t from = 0;
+        if (to > _records.length)
+            to = _records.length;
+        if (from >= to)
+            return false;
+        // The whole blocks [firstBlock, endBlock) of the summary within them, the records around them one by one
+        size_t firstBlock, endBlock;
         if (summarized)
         {
-            foreach (i; 0 .. _blocks.length)
+            const length = _blocks.blockLength;
+            firstBlock = (from + length - 1) / length;
+            endBlock = (to < tailStart ? to : tailStart) / length;
+        }
+        if (firstBlock >= endBlock)
+            return recordTime(from, to, edge, time, sampled);
+        const blocksFrom = firstBlock * _blocks.blockLength, blocksTo = endBlock * _blocks.blockLength;
+        if (edge == Edge.first)
+        {
+            if (recordTime(from, blocksFrom, edge, time, sampled))
+                return true;
+            foreach (i; firstBlock .. endBlock)
                 if (_blocks[i].timed != 0)
                 {
                     time = _blocks[i].first;
                     return true;
                 }
-            from = tailStart;
+            return recordTime(blocksTo, to, edge, time, sampled);
         }
-        foreach (record; from .. _records.length)
-        {
-            sampled();
-            if (_records.timeOf(record, time))
-                return true;
-        }
-        return false;
-    }
-
-    //! @brief The time of the last record with one (not the most) of the records below
-    //! `below`: ditto, from there back
-    bool lastTime(out long time, scope void delegate() sampled, size_t below = size_t.max) const
-    {
-        assert(axis);
-        const end = below < _records.length ? below : _records.length;
-        // The blocks of the summary wholly below it are read from the summary, the rest record by record
-        const blocks = summarized ? (end < tailStart ? end : tailStart) / _blocks.blockLength : 0;
-        foreach_reverse (record; blocks * (summarized ? _blocks.blockLength : 0) .. end)
-        {
-            sampled();
-            if (_records.timeOf(record, time))
-                return true;
-        }
-        foreach_reverse (i; 0 .. blocks)
+        if (recordTime(blocksTo, to, edge, time, sampled))
+            return true;
+        foreach_reverse (i; firstBlock .. endBlock)
             if (_blocks[i].timed != 0)
             {
                 time = _blocks[i].last;
                 return true;
+            }
+        return recordTime(from, blocksFrom, edge, time, sampled);
+    }
+
+    // The time of the first or the last record of [from, to) with one, read one by one
+    private bool recordTime(size_t from, size_t to, Edge edge, out long time, scope void delegate() sampled) const
+    {
+        if (edge == Edge.first)
+        {
+            foreach (record; from .. to)
+            {
+                sampled();
+                if (_records.timeOf(record, time))
+                    return true;
+            }
+        }
+        else
+            foreach_reverse (record; from .. to)
+            {
+                sampled();
+                if (_records.timeOf(record, time))
+                    return true;
             }
         return false;
     }
@@ -328,6 +347,13 @@ struct TimeSearch
     {
         return _blocks.length * _blocks.blockLength;
     }
+}
+
+//! Which record of some a search by time takes: the first or the last one (by number)
+enum Edge
+{
+    first,
+    last,
 }
 
 //! A span of time: from `from` to `to`, both included, ns
@@ -513,49 +539,45 @@ unittest
     assert(!TimeSearch(store.records, column).summarized, "one more: a sample and decoding");
 }
 
-@("TimeSearch.firstTime: of the first record with a time, by the summary or without it")
-unittest
-{
-    foreach (summary; [true, false])
-    {
-        long time;
-        assert(searchOf([none, 4, 2, 9, none, 7, 6, none], summary).firstTime(time, () {}) && time == 4 * second);
-        assert(!searchOf([none, none, none], summary).firstTime(time, () {}));
-        assert(!searchOf([], summary).firstTime(time, () {}));
-    }
-}
-
-@("TimeSearch.firstTime: by the summary, the blocks without a time are not read")
-unittest
-{
-    size_t reads;
-    long time;
-    assert(searchOf([none, none, none, none, 5, 6, 7]).firstTime(time, () { ++reads; }) && time == 5 * second);
-    assert(reads == 0, "the first of a block is in the summary");
-}
-
-@("TimeSearch.lastTime: of the last record with a time below a record, not the most; by the summary or without it")
+@("TimeSearch.edgeTime: the first or the last timed record of a run, not the least or the most; summary or not")
 unittest
 {
     foreach (summary; [true, false])
     {
         const search = searchOf([none, 4, 2, 9, none, 7, 6, none], summary);
         long time;
-        assert(search.lastTime(time, () {}) && time == 6 * second, "the last one, not the most");
-        assert(search.lastTime(time, () {}, 6) && time == 7 * second, "below record 6");
-        assert(search.lastTime(time, () {}, 5) && time == 9 * second, "a block cut: its records read");
-        assert(search.lastTime(time, () {}, 4) && time == 9 * second, "below whole blocks");
-        assert(!search.lastTime(time, () {}, 1));
-        assert(!searchOf([none, none, none], summary).lastTime(time, () {}));
+        bool at(size_t from, size_t to, Edge edge, long seconds)
+        {
+            return search.edgeTime(from, to, edge, time, () {}) && time == seconds * second;
+        }
+
+        assert(at(0, 8, Edge.first, 4) && at(0, 8, Edge.last, 6), "the first and the last, not the least or the most");
+        assert(at(0, size_t.max, Edge.last, 6), "to past the records: to their end");
+        assert(at(3, 8, Edge.first, 9), "from the middle of a block");
+        assert(at(1, 3, Edge.last, 2), "to the middle of a block");
+        assert(at(0, 6, Edge.last, 7) && at(0, 5, Edge.last, 9) && at(0, 4, Edge.last, 9));
+        assert(at(5, 6, Edge.first, 7) && at(5, 6, Edge.last, 7), "one record");
+        assert(!search.edgeTime(0, 1, Edge.last, time, () {}) && !search.edgeTime(4, 5, Edge.first, time, () {}));
+        assert(!search.edgeTime(5, 5, Edge.first, time, () {}), "no record");
+        assert(!searchOf([none, none, none], summary).edgeTime(0, 3, Edge.first, time, () {}));
+        assert(!searchOf([], summary).edgeTime(0, 0, Edge.last, time, () {}));
     }
 }
 
-@("TimeSearch.lastTime: by the summary, only the records after the blocks are read")
+@("TimeSearch.edgeTime: by the summary, the whole blocks of a run are not read")
 unittest
 {
     size_t reads;
     long time;
-    assert(searchOf([1, 2, 3, 7, none, none, none]).lastTime(time, () { ++reads; }) && time == 7 * second);
+    const timeless = searchOf([none, none, none, none, 5, 6, 7]);
+    assert(timeless.edgeTime(0, 7, Edge.first, time, () { ++reads; }) && time == 5 * second);
+    assert(reads == 0, "the first of a block is in the summary");
+    reads = 0;
+    assert(timeless.edgeTime(1, 7, Edge.first, time, () { ++reads; }) && time == 5 * second);
+    assert(reads == 1, "the record of a block cut, then the summary");
+    reads = 0;
+    assert(searchOf([1, 2, 3, 7, none, none, none]).edgeTime(0, 7, Edge.last, time, () { ++reads; })
+        && time == 7 * second);
     assert(reads <= 3, "the records after the blocks");
 }
 

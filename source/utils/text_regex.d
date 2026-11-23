@@ -1641,3 +1641,18 @@ unittest
     const text = "a"w.replicate(64_000) ~ "x"w;
     assert(portable(`(.)*(x)`).capture(text, 2) == Capture(true, 64_000, 64_001));
 }
+
+@("TextRegex, RegexSet: a text of a lone surrogate is matched as if it were U+FFFD, not refused; places kept")
+unittest
+{
+    const wchar[] broken = ['c', 'o', 'd', 'e', '=', cast(wchar) 0xD800, '7', ' ', 'o', 'k'];
+    const code = portable(`code=(\S+)`);
+    assert(code.foundIn(broken));
+    assert(code.capture(broken, 1) == Capture(true, 5, 7), "the place of the group in the text as it is");
+    size_t[] starts;
+    portable(`\S+`).forEachMatch(broken, (size_t start, size_t end) { starts ~= start; return true; });
+    assert(starts == [0, 8], "each match once, from where it is");
+    assert(RegexSet([portable(`nope`), portable(`=\S7`)]).foundIn(broken));
+    assert(!RegexSet([portable(`nope`), portable(`zz`)]).foundIn(broken));
+    assert(portable(`ok`).foundIn(broken) && !portable(`no`).foundIn(broken));
+}

@@ -5,9 +5,9 @@
 module log_algebra.spans;
 
 import domain.document_id : DocumentId;
-import log_algebra.caveats : Caveats;
 import log_algebra.clock : LogClock;
 import log_algebra.log_ref : LogReading;
+import utils.hash64 : KeyHash;
 import utils.interval_set : Interval;
 
 //! A time not known: a span made by counting records has none until it is computed
@@ -29,7 +29,7 @@ struct Span
     Interval records; //!< first and last record, both included
     long start = noTime; //!< the time of the first record in the log's own time (its clock not applied), or noTime
     long end = noTime; //!< of the last one; of a run of records by gaps, the least and the most of their times
-    ulong key; //!< of a block or a run by gaps by a key, if `keyed`: a hash; its text is read again from the first record by the Key
+    KeyHash key; //!< of a block or a run by gaps by a key, if `keyed`; its text is read again from the first record
     bool keyed;
     SpanStatus status;
     uint depth; //!< of a block: how many blocks of its key it is nested in (0: none)
@@ -42,13 +42,12 @@ struct SpanSet
 {
     private immutable(Span)[] _spans;
     private immutable(LogReading)[] _readings; // one per log, in the order of the logs
-    private Caveats _caveats;
 
     //! @returns the spans `spans`, in any order, ordered; `readings` has the reading of each of
     //!   their logs (more are dropped; kept without their clocks: the times of spans are their
-    //!   logs' own, and hold whatever clock a log is read by later); `caveats` its caveats
+    //!   logs' own, and hold whatever clock a log is read by later)
     //! @throws CoreException (internal) if a span's log has no reading
-    static SpanSet of(const(Span)[] spans, const(LogReading)[] readings, const Caveats caveats = Caveats.init)
+    static SpanSet of(const(Span)[] spans, const(LogReading)[] readings)
     {
         import log_algebra.core_error : internalFault;
         import std.algorithm.searching : countUntil;
@@ -68,14 +67,7 @@ struct SpanSet
             kept ~= reading;
         }
         set._readings = assumeUnique(kept);
-        set._caveats = caveats;
         return set;
-    }
-
-    //! @returns its caveats
-    Caveats caveats() const pure nothrow @nogc
-    {
-        return _caveats;
     }
 
     //! @returns the reading of each log of the spans, in the order of the logs
@@ -128,7 +120,7 @@ struct SpanSet
         const first = firstOfLog(log.toInt), end = firstOfLog(log.toInt + 1L);
         foreach (i, ref reading; _readings)
             if (reading.log.log == log)
-                return SpanSet(_spans[first .. end], _readings[i .. i + 1], _caveats);
+                return SpanSet(_spans[first .. end], _readings[i .. i + 1]);
         return SpanSet.init;
     }
 

@@ -49,7 +49,8 @@
   refused; nothing rewrites them. The regex conditions of the rules are tried by turns, which
   costs no more than a join since one `MatchData` serves any expression. A text with a lone
   surrogate (a text of a log cut, or not the UTF-16 it says) is matched as if each were U+FFFD,
-  the places in it the same (`matchLossy`). An expression that runs out of the stack of the JIT
+  the places in it the same (`matchLossy`); the cells of the record sets write such a text the
+  same way (`log_algebra/cells.utf8Of`), never `to!string`, which throws. An expression that runs out of the stack of the JIT
   (1 MB, a group repeated by the character on a text past some 40 thousand units) is matched again by
   the interpreter (`Compiled.interpreted`); a runaway one ends at the limit of the engine
   (`Limits.match`, some 25 ms a text) as "not found" (`docs/backlog.md`).
