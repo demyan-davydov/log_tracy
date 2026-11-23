@@ -11,6 +11,7 @@ import domain.document_id : DocumentId;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading;
 import domain.time_search : TimeInterval;
+import log_algebra.key : CompiledKey;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 
@@ -23,6 +24,35 @@ enum Direction
 
 //! No limit to a scan
 enum size_t noLimit = size_t.max;
+
+//! A record of a base marked (LogSource.mark): which filters matched it, its keys as an
+//! opening and as a closing record, its time in the log's own time (its clock not applied)
+struct MarkedRecord
+{
+    uint record;
+    uint matched; //!< bit i: the filter i matched it
+    bool openKeyed; //!< it has a key as an opening record: openKey
+    bool closeKeyed; //!< as a closing record: closeKey
+    bool timed; //!< it has a time: ns
+    ulong openKey;
+    ulong closeKey;
+    long ns;
+}
+
+//! The records of a base marked, of the shorter reading of the base's and the log's
+struct MarkedRecords
+{
+    LogReading reading;
+    MarkedRecord[] rows; //!< in the order of their numbers
+}
+
+//! A record, its time in the log's own time and its key as an opening record
+struct KeyedTime
+{
+    uint record;
+    long ns;
+    ulong key;
+}
 
 //! A record and its time, in the log's own time (its clock not applied)
 struct TimedRecord
@@ -59,6 +89,19 @@ interface LogSource
 
     //! @returns each record of `set` that has a time, with it, in the order of their numbers; ditto
     TimedRecord[] timesOf(const ComputedRecords set, string where);
+
+    //! @returns the records of `base` some of `filters` (32 at most) matches, marked: the mask of
+    //!   the filters, the keys by `key`, the time on the axis; each record decoded once
+    //! @throws CoreException: internal for more than 32 filters; badArgument, logClosed,
+    //!   cancelled as for scan
+    MarkedRecords mark(const ComputedRecords base, const(LogFilter!wchar)[] filters, const CompiledKey key,
+        string where);
+
+    //! @returns each record of `set` with a time and a key as an opening record by `key`, with
+    //!   them, in the order of their numbers; each record decoded once
+    //! @throws CoreException: badArgument for a log without a time column; logClosed, cancelled
+    //!   as for scan
+    KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where);
 
     //! @returns true if the times of the records of the log never decrease, as known by its
     //!   time summary; false if they do, or without the summary (no sample is trusted); ditto

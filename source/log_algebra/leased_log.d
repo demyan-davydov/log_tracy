@@ -14,7 +14,8 @@ import domain.time_search : TimeSearch;
 import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading, LogRef;
-import log_algebra.log_source : Direction, LogSource, TimedRecord;
+import log_algebra.key : CompiledKey;
+import log_algebra.log_source : Direction, KeyedTime, LogSource, MarkedRecord, MarkedRecords, TimedRecord;
 import log_algebra.time_windows : TimeInterval;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
@@ -25,7 +26,7 @@ import std.parallelism : TaskPool;
 struct ScanResources
 {
     TaskPool pool; //!< the threads of the scans: required, no shared pool by default
-    ScanProgress progress; //!< counts the records scanned; may be null
+    ScanProgress progress; //!< counts the records read by every scan of the evaluation (one read twice, twice; not a share of a base); may be null
     bool delegate() cancelled; //!< called from many threads; once true, it stays true; null: never
 }
 
@@ -206,6 +207,71 @@ final class LeasedLog : LogSource
         return times;
     }
 
+    override MarkedRecords mark(const ComputedRecords base, const(LogFilter!wchar)[] filters, const CompiledKey key,
+        string where)
+    {
+        import domain.index.record_fold : foldRecords;
+        import log_algebra.core_error : internalFault;
+        import log_algebra.log_ref : sharedReading;
+        import log_core.log_message : LogMessage;
+
+        if (filters.length > 32)
+            throw internalFault(where, "more than 32 filters to mark records by");
+        checkOpen(where);
+        auto lease = _lease;
+        auto records = lease.records;
+        const reading = sharedReading(base.reading, readingOf(records), where);
+        const numbers = base.numbers.cut(0, reading.snapshot);
+        const time = AxisTime.of(records.columns);
+        MarkedRecord[] rows;
+        if (!foldRecords!(MarkedRecord[])(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
+                (ref MarkedRecord[] acc, size_t record, ref const(LogMessage!wchar) msg) {
+                    uint matched;
+                    foreach (i, filter; filters)
+                        if (filter.matches(msg))
+                            matched |= 1u << i;
+                    if (matched == 0)
+                        return;
+                    MarkedRecord row;
+                    row.record = cast(uint) record;
+                    row.matched = matched;
+                    row.openKeyed = key.openKey(msg, row.openKey);
+                    row.closeKeyed = key.closeKey(msg, row.closeKey);
+                    row.timed = time.timeOf(msg, row.ns);
+                    acc ~= row;
+                }, stopOf, (size_t, ref MarkedRecord[] acc) { rows ~= acc; return true; }, _resources.pool,
+                _resources.progress))
+            throw stopped(records, where);
+        return MarkedRecords(reading, rows);
+    }
+
+    override KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where)
+    {
+        import domain.index.record_fold : foldRecords;
+        import log_algebra.log_ref : sharedReading;
+        import log_core.log_message : LogMessage;
+
+        checkOpen(where);
+        auto lease = _lease;
+        auto records = lease.records;
+        const reading = sharedReading(set.reading, readingOf(records), where);
+        searchOf(records, where); // a log without a time column
+        const numbers = set.numbers.cut(0, reading.snapshot);
+        const time = AxisTime.of(records.columns);
+        KeyedTime[] keyed;
+        if (!foldRecords!(KeyedTime[])(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
+                (ref KeyedTime[] acc, size_t record, ref const(LogMessage!wchar) msg) {
+                    KeyedTime one;
+                    if (!time.timeOf(msg, one.ns) || !key.openKey(msg, one.key))
+                        return;
+                    one.record = cast(uint) record;
+                    acc ~= one;
+                }, stopOf, (size_t, ref KeyedTime[] acc) { keyed ~= acc; return true; }, _resources.pool,
+                _resources.progress))
+            throw stopped(records, where);
+        return keyed;
+    }
+
     override bool inOrder(string where)
     {
         checkOpen(where);
@@ -268,11 +334,37 @@ final class LeasedLog : LogSource
     }
 }
 
+// The time of a decoded record on the axis of a log, its first Time column: read from the
+// record decoded (reading the bytes again by Records.timeOf costs more; the same time, the
+// contract of TimedFormat)
+private struct AxisTime
+{
+    import domain.time_column : TimeColumn;
+    import log_core.log_message : LogMessage;
+
+    private TimeColumn _column;
+    private bool _exists;
+
+    static AxisTime of(const(ColumnInfo)[] columns)
+    {
+        import domain.time_column : NoTimeColumn;
+
+        AxisTime time;
+        time._exists = TimeColumn.find(columns, "", time._column) == NoTimeColumn.none;
+        return time;
+    }
+
+    bool timeOf(scope ref const(LogMessage!wchar) msg, out long ns) const
+    {
+        return _exists && _column.timeOf(msg, ns);
+    }
+}
+
 version (unittest)
 {
     import domain.document_id : DocumentId;
     import domain.index.record_store : RecordStore;
-    import domain.index.test_store : storeOf, TestSource, numberedLines;
+    import domain.index.test_store : scanRest, storeOf, TestSource, numberedLines;
     import log_algebra.core_error : CoreErrorKind, CoreException;
     import log_algebra.log_source : noLimit;
     import std.exception : collectException;
@@ -524,6 +616,93 @@ unittest
     const base = allOf(closed.log);
     closed.log.close();
     assert(errorOf(closed.log.inTimes(base, seconds(4, 6), "range")) == CoreErrorKind.logClosed);
+}
+
+@("LeasedLog.mark: the records of a base some filter matches, with the mask of the filters, keys and time")
+unittest
+{
+    import log_algebra.key : compile, Key;
+    import log_algebra.log_source : MarkedRecord;
+    import utils.portable_regex : PortableRegex;
+
+    auto t = TestLog(canStore([1, 2, noTime, 4]));
+    // candump lines: "(1.000000) can0 123#00", the data "00" their text
+    const all = SearchFilter.fromChips([SearchChip("00")]);
+    const none_ = SearchFilter.fromChips([SearchChip("zzz")]);
+    const key = compile(Key.byExtract(PortableRegex.parse(`can(\d)`), PortableRegex.parse(`can(\d)`), 1, "channel"),
+        t.log.columns, "blocks");
+    const marked = t.log.mark(allOf(t.log), [none_, all], key, "blocks");
+    assert(marked.reading == t.log.reading);
+    assert(marked.rows.length == 3, "the record of no time is no candump line: its text has no 00");
+    with (marked.rows[0])
+        assert(record == 0 && matched == 0b10 && openKeyed && closeKeyed && openKey == closeKey && timed
+            && ns == 1 * second);
+    assert(marked.rows[2].record == 3 && marked.rows[2].ns == 4 * second);
+    assert(t.log.mark(allOf(t.log), [none_], key, "blocks").rows.length == 0);
+}
+
+@("LeasedLog.keyedTimesOf: each record of a set with a time and an opening key, with them")
+unittest
+{
+    import log_algebra.key : compile, Key;
+    import utils.portable_regex : PortableRegex;
+
+    auto t = TestLog(canStore([1, 2, noTime, 4]));
+    const none = t.log.keyedTimesOf(allOf(t.log), compile(Key.none, t.log.columns, "gapRuns"), "gapRuns");
+    assert(none.length == 3 && none[2] == KeyedTime(3, 4 * second, 0), "the record of no time left out");
+    const byChannel = t.log.keyedTimesOf(allOf(t.log), compile(Key.byColumns(["channel"]), t.log.columns, "gapRuns"),
+        "gapRuns");
+    assert(byChannel.length == 3 && byChannel[0].key == byChannel[1].key);
+}
+
+@("LeasedLog.keyedTimesOf: the time of a record decoded is the one timesOf reads, of the kind of the time column only")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import formats.syslog.syslog : SyslogFormat;
+    import log_algebra.key : compile, Key;
+
+    auto t = TestLog(storeOf(new TestSource("2026-11-03T14:22:01.123456+01:00 host app[1]: a zone
+"
+        ~ "2026-11-03T14:22:01 host app: no zone
+no time
+2026-11-03T14:22:05+01:00 host app[1]: b
+"),
+        new SyslogFormat(SyslogFormat.Kind.Iso, false)));
+    const base = allOf(t.log);
+    long[uint] times;
+    foreach (timed; t.log.timesOf(base, "x"))
+        times[timed.record] = timed.ns;
+    const keyed = t.log.keyedTimesOf(base, compile(Key.none, t.log.columns, "x"), "x");
+    assert(keyed.length == times.length);
+    foreach (one; keyed)
+        assert(one.record in times && one.ns == times[one.record]);
+    assert(times.length >= 1 && times.length < 4, "a time of another kind is no time of the column");
+}
+
+@("LeasedLog.mark: the reading the shorter of the base's and the log's; more than 32 filters a fault; stopped as a scan")
+unittest
+{
+    import log_algebra.key : compile, Key;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto store = storeOf(source);
+    auto early = TestLog(store);
+    const base = allOf(early.log);
+    source.write(numberedLines(20, 50));
+    scanRest(store);
+    auto t = TestLog(store);
+    const none = compile(Key.none, t.log.columns, "blocks");
+    const marked = t.log.mark(base, [sevens], none, "blocks");
+    assert(marked.reading.snapshot == 20 && marked.rows.length == 3);
+    LogFilter!wchar[] many;
+    foreach (_; 0 .. 33)
+        many ~= cast(LogFilter!wchar) sevens;
+    auto e = collectException!CoreException(t.log.mark(base, many, none, "blocks"));
+    assert(e !is null && e.error.kind == CoreErrorKind.internal);
+    t.cancel.on = true;
+    assert(collectException!CoreException(t.log.mark(base, [sevens], none, "blocks")).error.kind
+        == CoreErrorKind.cancelled);
 }
 
 @("LeasedLog.scan: the records of a base a filter matches, forward and backward, with or without a limit")

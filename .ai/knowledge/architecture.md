@@ -142,12 +142,14 @@ ptable  ←  ptable_text  ←  ui
   `at` and `rank` by a binary search; every record of a log is one run); `NumberCursor.advance`
   leaps by an exponential search; `unite`, `intersect`, `subtract`, `complement` take either
   form and give the lighter one; `cut`; a slice shares the array of its set), `spans` (`Span` of one log with its records as a `utils/interval_set`
-  `Interval`, time, key, `SpanStatus`; `SpanSet` keeps nested spans apart and the reading of
+  `Interval`, its time in the log's own time (no clock: put on the axis when compared), key,
+  `SpanStatus`, `depth` of a nested block; `SpanSet` keeps nested spans apart and the reading of
   each of its logs, `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
   may be a set; `TableBuilder`; immutable, as every value: it may go to another thread),
   `computed_records` (`ComputedRecords`: numbers with the reading of their log), `value`
   (`Value`: records, spans, windows of time, a table, a scalar; `Scalar`), `key` (`Key`: none, columns, or a group extracted from the opening and
-  the closing record, checked when made), `core_error` (`CoreError`; `CoreException` inside,
+  the closing record, checked when made; `compile` against a log's columns → `CompiledKey`,
+  the hash of the key of a record as an opening and as a closing one), `core_error` (`CoreError`; `CoreException` inside,
   made by `badArgument`, `internalFault`, `logClosed`, `cancelled`; `coreErrorOf` turns the
   errors of the layers below into one: a text for the window by the kind its caller gives, it
   may mean a wrong argument or a log no longer there); `log_ref.sharedReading` (the reading
@@ -186,9 +188,22 @@ ptable  ←  ptable_text  ←  ui
   for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
   are pure; every number of a result below the shortest snapshot of its operands),
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
-  `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided count
+  `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided flag
   marked, `clockOffsets` → `Table`: times put on the common axis by the clocks of the
-  evaluation, a record without a time in no result).
+  evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
+  `unclosed` / `orphans` / `overLimit` / `atDepth`, `starts` / `ends`, `durations`,
+  `overlapping` / `containing` / `during`: a log scanned once into a small table of marked
+  records, `LogSource.mark` (`MarkedRecords`: the filters that matched, the keys, the time, of
+  the shorter reading; `blocks` marks once per filter and merges, `mergedMarks`: two regular
+  expressions in turn on a record make `std.regex` build its engine anew each time, until the
+  engine is our own, `docs/backlog.md`) or `keyedTimesOf` (the time and the opening key of each
+  record: `gapRuns` by a key), the spans built by pure functions: `blocks.pairBlocks`
+  (by key, by a stack; anomalies of the log are statuses, never errors), `gap_runs.gapRunsOf`,
+  `span_relations` (sorted once and searched); `within` over a block takes all the records of
+  its run, of other keys too: the records of its key are a `where` by the key's columns over
+  it; "undecided" when the log may grow past the value, `log_ref.mayGrow`). `LogSource` grows
+  by a method per kind of fold (`scan`, `inTimes`, `timesOf`, `mark`, `keyedTimesOf`),
+  not one `fold`: a template fold doesn't go into an interface.
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with

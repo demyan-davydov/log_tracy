@@ -1,11 +1,12 @@
-//! Spans of records: blocks, sessions, neighbourhoods, windows of time laid on a log. A span
-//! is a run of records of one log, with its time and, for a block, its key and status. A
+//! Spans of records: blocks, runs by gaps, neighbourhoods. A span is a run of records of one
+//! log, with its time in the log's own time and, for a block, its key, status and depth. A
 //! set of spans keeps them apart (blocks nest): they are joined only where records within
 //! them are asked for (mergedIntervals).
 module log_algebra.spans;
 
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveats;
+import log_algebra.clock : LogClock;
 import log_algebra.log_ref : LogReading;
 import utils.interval_set : Interval;
 
@@ -15,10 +16,10 @@ enum long noTime = long.min;
 //! What a span is, of a block mostly
 enum SpanStatus
 {
-    closed, //!< a run of records with its end: a block closed, a session, a neighbourhood
-    unclosed, //!< a block opened and not closed before the next opening or the end (on a growing log: still going)
+    closed, //!< a run of records with its end: a block closed, a run by gaps, a neighbourhood
+    unclosed, //!< a block opened and not closed to the end of its base (on a growing log: still going, its set marked undecided)
     orphanClose, //!< a close without an opening
-    overLimit, //!< a block longer than its limit, or with a pause in it longer than allowed
+    overLimit, //!< a closed block longer than its limit (maxSpan)
 }
 
 //! A run of records of one log
@@ -26,11 +27,12 @@ struct Span
 {
     DocumentId log;
     Interval records; //!< first and last record, both included
-    long start = noTime; //!< the time of the first record on the common axis, or noTime
-    long end = noTime; //!< of the last one
-    ulong key; //!< of a block or a session by a key, if `keyed`: a hash; its text is read again from the first record by the Key
+    long start = noTime; //!< the time of the first record in the log's own time (its clock not applied), or noTime
+    long end = noTime; //!< of the last one; of a run of records by gaps, the least and the most of their times
+    ulong key; //!< of a block or a run by gaps by a key, if `keyed`: a hash; its text is read again from the first record by the Key
     bool keyed;
     SpanStatus status;
+    uint depth; //!< of a block: how many blocks of its key it is nested in (0: none)
 }
 
 //! @brief Spans, ordered by their log, first record, and last record descending (a block
@@ -43,7 +45,8 @@ struct SpanSet
     private Caveats _caveats;
 
     //! @returns the spans `spans`, in any order, ordered; `readings` has the reading of each of
-    //!   their logs (more are dropped); `caveats` its caveats
+    //!   their logs (more are dropped; kept without their clocks: the times of spans are their
+    //!   logs' own, and hold whatever clock a log is read by later); `caveats` its caveats
     //! @throws CoreException (internal) if a span's log has no reading
     static SpanSet of(const(Span)[] spans, const(LogReading)[] readings, const Caveats caveats = Caveats.init)
     {
@@ -60,7 +63,9 @@ struct SpanSet
             const at = readings.countUntil!(r => r.log.log == span.log);
             if (at < 0)
                 throw internalFault("spans", "no reading of log " ~ span.log.toString ~ " of a span");
-            kept ~= readings[at];
+            LogReading reading = readings[at];
+            reading.clock = LogClock.init; // the times of spans are their log's own: no clock to hold
+            kept ~= reading;
         }
         set._readings = assumeUnique(kept);
         set._caveats = caveats;
@@ -242,3 +247,16 @@ unittest
 {
     assert(setOf([span(1, 0, size_t.max), span(1, 5, 6)]).mergedIntervals(DocumentId(1)) == [Interval(0, size_t.max)]);
 }
+
+@("SpanSet.of: the readings of its logs without their clocks: the times of spans are the logs' own")
+unittest
+{
+    import log_algebra.clock : LogClock;
+    import log_algebra.log_ref : LogRef;
+    import log_core.log_message : TimeKind;
+
+    const shifted = LogReading(LogRef(DocumentId(1), 3), 50, LogClock(TimeKind.Local, 5, true), true);
+    const set = SpanSet.of([span(1, 0, 1)], [shifted]);
+    assert(set.readings[0].clock == LogClock.init && set.readings[0].snapshot == 50 && set.readings[0].growing);
+}
+

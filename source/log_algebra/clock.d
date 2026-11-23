@@ -54,6 +54,16 @@ long plus(long a, long b) pure nothrow @nogc
     return overflow ? (b > 0 ? long.max : long.min) : sum;
 }
 
+//! @returns `a - b` saturated at the ends of long, not wrapped: the length between two times
+long minus(long a, long b) pure nothrow @nogc
+{
+    import core.checkedint : subs;
+
+    bool overflow;
+    const difference = subs(a, b, overflow);
+    return overflow ? (b < 0 ? long.max : long.min) : difference;
+}
+
 //! @returns true if the times of the logs `a` and `b` by their clocks are on one axis: one log,
 //!   or both clocks UTC or checked. Else an operation across them goes on, its result marked
 //!   (log_algebra/caveats)
@@ -83,6 +93,13 @@ unittest
 {
     assert(plus(1, 2) == 3 && plus(long.max, 1) == long.max && plus(long.min, -1) == long.min);
     assert(plus(long.max, long.min) == -1);
+}
+
+@("minus: a difference saturated at the ends of long")
+unittest
+{
+    assert(minus(5, 3) == 2 && minus(long.max, -1) == long.max && minus(long.min, 1) == long.min);
+    assert(minus(0, long.min) == long.max);
 }
 
 @("LogClock.of: a clock of no reading reads as the time column of its log")
