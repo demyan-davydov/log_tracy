@@ -25,11 +25,10 @@ struct TimeColumn
     //! @returns why there is none, NoTimeColumn.none and the column in `column` if there is
     static NoTimeColumn find(const(ColumnInfo)[] columns, string id, out TimeColumn column)
     {
-        import log_core.column_lookup : columnIndex;
+        import log_core.column_lookup : columnIndex, firstTimeColumn;
         import log_core.log_format : ColumnKind;
-        import std.algorithm.searching : countUntil;
 
-        const at = id.length == 0 ? columns.countUntil!(c => c.kind == ColumnKind.Time) : columnIndex(columns, id);
+        const at = id.length == 0 ? firstTimeColumn(columns) : columnIndex(columns, id);
         if (at < 0)
             return id.length == 0 ? NoTimeColumn.noTimeColumn : NoTimeColumn.unknownColumn;
         if (columns[at].kind != ColumnKind.Time && columns[at].kind != ColumnKind.Duration)

@@ -6,6 +6,7 @@ module domain.index.test_store;
 version (unittest):
 
 import domain.index.record_store : RecordStore;
+import domain.index.time_summary : TimeSummaryOptions;
 import log_core.byte_source : ByteSource;
 import log_core.log_format : LogFormat;
 
@@ -74,11 +75,11 @@ void scanRest(RecordStore store)
 }
 
 //! @returns a store of the text of `source` read by `format` (plain text if null), scanned to its end
-RecordStore storeOf(TestSource source, LogFormat format = null)
+RecordStore storeOf(TestSource source, LogFormat format = null, TimeSummaryOptions times = TimeSummaryOptions.init)
 {
     import formats.plain_text : PlainTextFormat;
 
-    auto store = new RecordStore(source, format is null ? new PlainTextFormat() : format);
+    auto store = new RecordStore(source, format is null ? new PlainTextFormat() : format, times);
     scanRest(store);
     return store;
 }
@@ -99,4 +100,17 @@ string numberedLines(size_t from, size_t to)
     foreach (i; from .. to)
         text.formattedWrite("line %s%s\n", i, i % 7 == 0 ? " seven" : "");
     return text[];
+}
+
+//! @brief Builds the time summary of the full blocks of the records of `store` it doesn't
+//! cover, as the stage of the index does (domain/index/time_scan)
+void summarizeTimes(RecordStore store)
+{
+    import domain.index.time_scan : foldTimeBlocks;
+    import domain.index.time_summary : TimeBlock;
+
+    const range = store.timesToBuild;
+    if (range[0] < range[1])
+        foldTimeBlocks(store.records, range[0], range[1], store.timeBlockLength, () => false,
+            (ref const TimeBlock block) => store.appendTimeBlock(block));
 }

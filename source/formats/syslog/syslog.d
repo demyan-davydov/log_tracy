@@ -83,6 +83,16 @@ final class SyslogFormat : TextFormat
         }
     }
 
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        SyslogLine parsed;
+        if (!parseLine(_kind, line, parsed))
+            return false;
+        ns = parsed.timeNs;
+        kind = parsed.timeKind;
+        return kind != TimeKind.None;
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();

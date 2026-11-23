@@ -50,7 +50,7 @@ LogFormat withServices(const(LogFormat) format, immutable SomeipServices service
     return pcap is null ? null : new PcapFormat(pcap._settings, services, pcap._interfaces);
 }
 
-final class PcapFormat : LogFormat, PartedFormat
+final class PcapFormat : LogFormat, PartedFormat, TimedFormat
 {
     private immutable CaptureSettings _settings; // read concurrently: never changed
     private immutable SomeipServices _services; // read concurrently: never changed
@@ -103,6 +103,16 @@ final class PcapFormat : LogFormat, PartedFormat
     override const(ubyte)[] recordAt(const(ubyte)[] data, size_t offset) const nothrow @nogc
     {
         return captureRecordAt(_settings, data, offset);
+    }
+
+    override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        CapturedFrame captured;
+        if (!readFrame(_settings, recordAt(data, offset), captured, _interfaces) || !captured.hasTime)
+            return false;
+        ns = captured.timeNs;
+        kind = TimeKind.Absolute; // the services don't change it: decoding only
+        return true;
     }
 
     override ubyte marksOf(const(ubyte)[] data, size_t offset) const nothrow @nogc

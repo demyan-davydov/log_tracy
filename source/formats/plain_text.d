@@ -2,7 +2,7 @@
 module formats.plain_text;
 
 import log_core.log_format;
-import log_core.log_message : LogMessage;
+import log_core.log_message : LogMessage, TimeKind;
 import log_core.text.text_format;
 
 //! How the user and the settings know PlainTextFormat
@@ -29,6 +29,11 @@ final class PlainTextFormat : TextFormat
     override const(ColumnInfo)[] columns() const pure nothrow @nogc
     {
         return _columns;
+    }
+
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        return false; // a line of plain text has no time
     }
 
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc

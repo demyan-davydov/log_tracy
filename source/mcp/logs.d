@@ -249,6 +249,23 @@ final class SessionLogs
         return lease;
     }
 
+    //! @brief lease(id, info) for a reader by time: the time summary of the log is asked for
+    //! too (Document.wantTimeSummary), in the same work on the store's thread. The lease has
+    //! what of it is built; a later one, more
+    RecordsLease leaseForTime(uint id, out LogInfo info)
+    {
+        RecordsLease lease;
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        letTabsGoUnlessShared();
+        info = infoOf(_logs[indexOf(id)], (Document doc) {
+            doc.wantTimeSummary();
+            lease = doc.leaseRecords();
+        });
+        return lease;
+    }
+
     //! @returns the files sent in the log `id` found so far (Document.attachments), and the log at
     //!   the same moment; `carriesFiles`: its format may send files at all
     //! @throws ToolError if the session has no such log

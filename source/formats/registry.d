@@ -36,7 +36,8 @@ bool takesDescriptions(const(LogFormat) format) pure nothrow @nogc
 }
 
 //! @brief `format` decoding by the file of descriptions at `path` (FormatChoice.descriptions),
-//! by none for an empty one: the same records, decoded another way
+//! by none for an empty one: the same records, decoded another way, of the same times
+//! (TimedFormat) and the same columns of time
 //! @param stop - asked while the file is read: true gives the read up
 //! @returns null if `format` takes no descriptions (takesDescriptions) or `stop` gave the read up
 //! @throws UiTextException if the file can't be read, isn't one of descriptions or describes
@@ -901,4 +902,187 @@ unittest
     }
     assert(detectedFormatId("x.pcap", buildDltMessage()) != pcapFormatInfo.id);
     assert(detectedFormatId("x.pcap", cast(const(ubyte)[]) "notes\n") != pcapFormatInfo.id);
+}
+
+// ─── The contract of TimedFormat ────────────────────────────────────────────
+
+version (unittest)
+{
+    import log_core.log_message : TimeKind;
+
+    //! Records of a format and variant: lines with a time, lines with none or of another
+    //! kind, continuation lines; a text one is read in UTF-16 too
+    private struct TimedSample
+    {
+        string id; // of the detector
+        int variant;
+        const(ubyte)[] data;
+    }
+
+    private TimedSample[] timedSamples()
+    {
+        import formats.access_log : AccessLogFormat, accessLogFormatInfo;
+        import formats.can.candump : candumpFormatInfo;
+        import formats.can.vector_asc : ascFormatInfo;
+        import formats.dlt.format : DltDetector, dltFormatInfo;
+        import formats.dlt.testing_utils : buildDltMessage, BuildV2, sampleV2Message, storageV2;
+        import formats.dmesg : DmesgFormat, dmesgFormatInfo;
+        import formats.logcat : LogcatFormat, logcatFormatInfo;
+        import formats.pcap.format : PcapDetector, pcapFormatInfo;
+        import formats.pcap.testing_utils : enhancedPacket, interfaceDescription, pcapHeader, pcapRecord,
+            sectionHeader, simplePacket;
+        import formats.syslog.syslog : SyslogFormat, syslogFormatInfo;
+
+        alias Kind = SyslogFormat.Kind;
+        const(ubyte)[] text(string s) => cast(const(ubyte)[]) s;
+
+        TimedSample[] all;
+        all ~= TimedSample(logcatFormatInfo.id, LogcatFormat.Variant.Threadtime,
+            text("11-03 14:22:01.123  1234  1250 I Tag: no year\n--------- beginning of main\n"
+                ~ "2026-11-03 14:22:01.123  1234  1250 W Tag: a year\n"));
+        all ~= TimedSample(dmesgFormatInfo.id, DmesgFormat.Variant.Monotonic,
+            text("[    3.141592] usb 1-1: new\n<6>[    4.5] x\nno time\n"));
+        all ~= TimedSample(dmesgFormatInfo.id, DmesgFormat.Variant.Decoded,
+            text("kern  :info  : [    0.000001] Linux version 6.1\nno time\n"));
+        all ~= TimedSample(dmesgFormatInfo.id, DmesgFormat.Variant.WallClock,
+            text("[Tue Nov  3 14:22:01 2026] eth0: link up\nno time\n"));
+        all ~= TimedSample(dmesgFormatInfo.id, DmesgFormat.Variant.Raw,
+            text("<6>[    0.000001] Linux version\n<30>[    4.5] systemd[1]: x\n[    5.0] no prefix\n"));
+        all ~= TimedSample(dmesgFormatInfo.id, DmesgFormat.Variant.Kmsg,
+            text("6,1,100,-;first\n SUBSYSTEM=usb\n DEVICE=c189:1\n6,2,200,-;second\nno time\n"
+                ~ "6,3,300,-\n SUBSYSTEM=a;b\n")); // a header without its ';': none in a continuation line counts
+        foreach (priority; [false, true])
+        {
+            const pri = priority ? "<34>" : "";
+            all ~= TimedSample(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.Bsd, priority),
+                text(pri ~ "Nov  3 14:22:01 host sshd[812]: a\n" ~ pri ~ "Nov 03 14:22:01.123456 host systemd[1]: b\n"
+                    ~ "no time\n"));
+            all ~= TimedSample(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.Iso, priority),
+                text(pri ~ "2026-11-03T14:22:01.123456+01:00 host app[1]: a zone\n" ~ pri
+                    ~ "2026-11-03T14:22:01 host app: no zone\nno time\n"));
+            all ~= TimedSample(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.Rfc5424, priority),
+                text("<34>1 2026-11-03T22:14:15Z host su 77 - - failed\n<14>1 2026-11-03T22:14:15.5+02:00 host app - - -\n"
+                    ~ "no time\n"));
+        }
+        const request = `127.0.0.1 - frank [10/Oct/2026:13:55:36 -0700] "GET / HTTP/1.0" `;
+        all ~= TimedSample(accessLogFormatInfo.id, AccessLogFormat.Variant.Common,
+            text(request ~ "200 2326\n" ~ request ~ "abc 2326\nno time\n"));
+        all ~= TimedSample(accessLogFormatInfo.id, AccessLogFormat.Variant.Combined,
+            text(request ~ `200 2326 "http://a/" "agent"` ~ "\n" ~ request ~ "200 2326\nno time\n"));
+        all ~= TimedSample(candumpFormatInfo.id, 0,
+            text("(1762179721.123456) can0 123#DEADBEEF\n(1762179721.2) can0 7FF#\nno time\n"));
+        all ~= TimedSample(ascFormatInfo.id, 0, text("date Tue Nov 3 02:22:01.123 pm 2026\nbase hex  timestamps absolute\n"
+                ~ "   0.000000 Start of measurement\n   0.001234 1  123  Rx   d 1 00\n"));
+        all ~= TimedSample(ascFormatInfo.id, 0, text("base hex  timestamps absolute\n   0.001234 1  123  Rx   d 1 00\n"));
+
+        const storage = storageV2("STOR", 1_700_000_000, 5_000);
+        BuildV2 utc, zero;
+        utc.seconds = 1_800_000_000;
+        utc.nanoseconds = 250_000_000;
+        // A record whose length doesn't cover the headers it announces (an ECU ID it hasn't):
+        // the scan skips it, the times of the records around it stay theirs
+        const broken = buildDltMessage("ECU1", 2000, 0, 1 << 2);
+        all ~= TimedSample(dltFormatInfo.id, 0, buildDltMessage() ~ storage ~ utc.bytes() ~ broken ~ storage
+                ~ sampleV2Message ~ storage ~ zero.bytes());
+        all ~= TimedSample(dltFormatInfo.id, DltDetector.Variant.noStorageHeader,
+            utc.bytes() ~ sampleV2Message ~ buildDltMessage()[16 .. $]);
+        // The units of time of the captures, and a packet of no time (a simple packet block)
+        const frame = cast(const(ubyte)[]) "a frame";
+        foreach (data; [
+                pcapHeader() ~ pcapRecord(frame, 1_700_000_000, 123_456),
+                pcapHeader(1, true, true) ~ pcapRecord(frame, 1_700_000_000, 123_456_789, true),
+                sectionHeader() ~ interfaceDescription(1, 9) ~ enhancedPacket(frame, 1_700_000_000_123_456_789)
+                    ~ simplePacket(frame),
+                sectionHeader() ~ interfaceDescription(1, 0x80 | 10) ~ enhancedPacket(frame, 1024 * 5 + 512),
+            ])
+            all ~= TimedSample(pcapFormatInfo.id, new PcapDetector().detect("x.pcap", data).variant, data);
+        return all;
+    }
+
+    //! Asserts that `format` tells the time of every record of `data` as decode gives it
+    private void assertTimesAsDecoded(const LogFormat format, const(ubyte)[] data, string what)
+    {
+        auto timed = cast(const TimedFormat) format;
+        assert(timed !is null, what ~ ": a format with a Time column is a TimedFormat");
+        size_t[64] offsets;
+        const r = format.scanRecords(data, 0, offsets[], true);
+        assert(r.next == data.length, what ~ ": the sample is scanned at once");
+        size_t timedRecords;
+        LogMessage!wchar msg;
+        foreach (i, offset; offsets[0 .. r.count])
+        {
+            import std.conv : text;
+
+            format.decode(msg, format.recordAt(data, offset));
+            long ns;
+            TimeKind kind;
+            const has = timed.timeOf(data, offset, ns, kind);
+            const at = text(what, ", record ", i);
+            assert(has == (msg.timeKind != TimeKind.None), at ~ ": a time as decode tells it");
+            assert(!has || (ns == msg.timeNs && kind == msg.timeKind), at ~ ": the time of decode");
+            timedRecords += has;
+        }
+        assert(timedRecords > 0, what ~ ": a sample with a time");
+    }
+}
+
+@("TimedFormat: a joined message of DLT has the time of its first part, as decodeParts gives it")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : argument, BuildV1, bytesOf;
+
+    ubyte[] part(string text, ubyte counter, uint seconds)
+    {
+        BuildV1 r;
+        r.counter = counter;
+        r.storageSeconds = seconds;
+        r.numberOfArguments = 1;
+        r.payload = argument(0x200, bytesOf(cast(ushort)(text.length + 1)) ~ cast(const(ubyte)[]) text ~ cast(ubyte) 0);
+        return r.bytes();
+    }
+
+    auto format = new DltFormat();
+    const first = part("1/2: he", 1, 1000), second = part("2/2: llo", 2, 2000);
+    const data = first ~ second;
+    LogMessage!wchar msg;
+    assert(format.decodeParts(msg, [format.recordAt(data, 0), format.recordAt(data, first.length)]));
+    long ns;
+    TimeKind kind;
+    assert(format.timeOf(data, 0, ns, kind) && ns == msg.timeNs && kind == msg.timeKind);
+    assert(ns == 1000 * 1_000_000_000L, "the first part's");
+}
+
+@("TimedFormat: every format with a Time column tells the time of a record as decode gives it")
+unittest
+{
+    import formats.pcap.format : pcapFormatInfo;
+    import log_core.text_encoding : utf16Bytes;
+    import std.conv : text;
+
+    const samples = timedSamples();
+    foreach (detector; detectors())
+        foreach (variant; detector.variants())
+        {
+            const what = text(detector.info.id, " ", variant);
+            // The variants of a capture are the settings of its head, over a thousand, read by
+            // one class: samples of its units of time stand for them all
+            const anyVariant = detector.info.id == pcapFormatInfo.id;
+            if (detector.create(variant, null).columns.canFind!(c => c.kind == ColumnKind.Time))
+                assert(samples.canFind!(s => s.id == detector.info.id && (anyVariant || s.variant == variant)),
+                    what ~ ": no sample");
+        }
+
+    foreach (sample; samples)
+    {
+        const what = text(sample.id, " ", sample.variant);
+        auto detector = detectors().filter!(d => d.info.id == sample.id).front;
+        auto format = detector.create(sample.variant, sample.data);
+        assertTimesAsDecoded(format, sample.data, what);
+        if (cast(TextFormat) format is null)
+            continue;
+        foreach (encoding; [TextEncoding.utf16le, TextEncoding.utf16be])
+            assertTimesAsDecoded(withEncoding(format, encoding), utf16Bytes(cast(string) sample.data, encoding),
+                text(what, " in ", encoding));
+    }
 }

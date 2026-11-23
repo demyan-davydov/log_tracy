@@ -1,17 +1,20 @@
 //! The tool time_range: the records of a log in a span of time, as a range of record numbers
 //! with the exact time of its first and last record ("what was there from 10:19 to 10:25" →
 //! records #120,455-#131,002), for search or read_records to take on. A time the model gives
-//! is read by mcp/time_text. When the time of the column is a moment (absolute or local) and
-//! goes in order (a sample of the log tells), the range is found by binary search, at once;
-//! otherwise (a time since boot, a duration, a log out of order) by an exact parallel scan,
-//! a background job (mcp/job_call) that also says how many records between the first and the
-//! last are outside the span.
+//! is read by mcp/time_text. The records are found by their time through domain/time_search:
+//! when the time of the column is a moment (absolute or local) and goes in order (the time
+//! summary of the log tells, or a sample of it), the range is found by binary search, at once;
+//! otherwise (a time since boot, a duration, a log out of order) by an exact parallel scan of
+//! the records that may lie in the span (the blocks of the summary that may hold it, or all of
+//! them), a background job (mcp/job_call) that also says how many records between the first and
+//! the last are outside the span.
 module mcp.time_range;
 
 import core.time : Duration, seconds;
 import domain.index.match_scan : ScanProgress;
 import domain.index.record_store : Records;
 import domain.time_column : TimeColumn;
+import domain.time_search : RecordRun, TimeSearch;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage, TimeKind;
 import mcp.job_call : ToolWork;
@@ -106,6 +109,14 @@ struct SpanFound
     size_t pending; // outside the span after last
     size_t outside; // outside the span, all of them
 
+    //! @returns what records with a time all outside the span tell, `count` of them
+    static SpanFound skipped(size_t count) pure nothrow @nogc
+    {
+        SpanFound found;
+        found.outside = count;
+        return found;
+    }
+
     //! @brief Adds the record `record`, in the span or not
     void add(size_t record, bool inSpan) pure nothrow @nogc
     {
@@ -153,7 +164,8 @@ struct SpanFound
     }
 }
 
-//! @brief An exact scan of a span over the records of a log, the work of a job
+//! @brief An exact scan of a span over the records of a log, the work of a job: the runs of
+//! records that may lie in it (TimeSearch.crossing), the records skipped between them outside
 final class SpanScan : ToolWork
 {
     import core.sync.mutex : Mutex;
@@ -162,20 +174,20 @@ final class SpanScan : ToolWork
     private RecordsLease _lease;
     private LogInfo _info;
     private TimeSpan _span;
-    private size_t _end; // the records scanned: [0, _end)
+    private const(RecordRun)[] _runs; // in order; an empty last one: the records with a time skipped after the others
     private Mutex _lock; // over what is below
     private SpanFound _found;
-    private size_t _scanned;
+    private size_t _scanned; // the records of the runs merged, in order
     private bool _ended;
     private ScanProgress _looked; // the records folded in any order, ahead of _scanned
 
-    this(RecordsLease lease, LogInfo info, TimeSpan span, size_t end)
+    this(RecordsLease lease, LogInfo info, TimeSpan span, const(RecordRun)[] runs)
     {
         _looked = new ScanProgress;
         _lease = lease;
         _info = info;
         _span = span;
-        _end = end;
+        _runs = runs;
         _lock = new Mutex;
     }
 
@@ -184,24 +196,42 @@ final class SpanScan : ToolWork
         import domain.index.record_fold : foldRecords;
 
         const span = _span;
-        const ended = foldRecords!SpanFound(_lease.records, 0, _end, (size_t p) => p,
-            (ref SpanFound acc, size_t record, ref const(LogMessage!wchar) msg) {
-                long time;
-                if (span.column.timeOf(msg, time))
-                    acc.add(record, time >= span.from && time <= span.to);
-            },
-            cancelled,
-            (size_t done, ref SpanFound block) {
-                synchronized (_lock)
-                {
-                    _found.merge(block);
-                    _scanned = done;
-                }
-                return true;
-            }, pool, _looked);
-        if (ended)
+        size_t before; // the records of the runs before
+        foreach (run; _runs)
+        {
+            const skipped = SpanFound.skipped(run.outsideBefore);
             synchronized (_lock)
-                _ended = true;
+                _found.merge(skipped);
+            const ended = foldRecords!SpanFound(_lease.records, run.begin, run.end, (size_t p) => p,
+                (ref SpanFound acc, size_t record, ref const(LogMessage!wchar) msg) {
+                    long time;
+                    if (span.column.timeOf(msg, time))
+                        acc.add(record, time >= span.from && time <= span.to);
+                },
+                cancelled,
+                (size_t done, ref SpanFound block) {
+                    synchronized (_lock)
+                    {
+                        _found.merge(block);
+                        _scanned = before + done - run.begin;
+                    }
+                    return true;
+                }, pool, _looked);
+            if (!ended)
+                return;
+            before += run.end - run.begin;
+        }
+        synchronized (_lock)
+            _ended = true;
+    }
+
+    //! The records of the runs: those the scan reads
+    private size_t total() const pure nothrow @nogc
+    {
+        size_t sum;
+        foreach (run; _runs)
+            sum += run.end - run.begin;
+        return sum;
     }
 
     bool finished()
@@ -215,7 +245,7 @@ final class SpanScan : ToolWork
         import std.algorithm.comparison : max;
 
         synchronized (_lock)
-            return [max(_scanned, _looked.positions), _end];
+            return [max(_scanned, _looked.positions), total];
     }
 
     bool closing()
@@ -251,7 +281,7 @@ final class SpanScan : ToolWork
 
         const looked = max(scanned, _looked.positions); // read after: never behind it
         // While the log loads, records yet to come may fall in the span: a log out of order
-        return spanAnswer(_lease.records, _info, _span, zone, SpanResult(found, false, ended ? _end : scanned, _end,
+        return spanAnswer(_lease.records, _info, _span, zone, SpanResult(found, false, ended ? total : scanned, total,
             !_info.state.loaded, looked));
     }
 }
@@ -276,7 +306,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         throw new ToolError("give from_time, to_time or both");
 
     LogInfo info;
-    auto lease = logs.lease(span.log, info); // a job takes a copy of its own
+    auto lease = logs.leaseForTime(span.log, info); // a job takes a copy of its own
     auto records = lease.records;
     span.column = timeColumnOf(info.columns, args.text("column", null), span.log);
     const n = records.length;
@@ -296,7 +326,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     // ones, or else of a sample of all of it
     long day;
     bool dayKnown;
-    foreach (record; 0 .. n < probeRecords ? n : probeRecords)
+    foreach (record; 0 .. n < dateRecords ? n : dateRecords)
     {
         sampled();
         if ((dayKnown = span.column.timeAt(records, record, msg, day)) == true)
@@ -344,10 +374,11 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         }
     }
 
+    const search = TimeSearch(records, span.column);
     size_t first, end;
-    if (span.column.moment && inOrder(records, span.column, samples, &sampled)
-        && firstAfter(records, span.column, span.from, false, first, &sampled)
-        && firstAfter(records, span.column, span.to, true, end, &sampled))
+    if (span.column.moment && search.inOrder(samples, &sampled)
+        && search.firstReaching(span.from, false, first, &sampled)
+        && search.firstReaching(span.to, true, end, &sampled))
     {
         SpanFound found;
         if (first < end)
@@ -365,7 +396,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     return callJob(jobs, call, context, &fits,
         (out ToolResult early) {
             jobs.cancelUnheld((string key) => TimeSpan.isKey(key), "another span was asked for");
-            return cast(ToolWork) new SpanScan(lease, info, span, n);
+            return cast(ToolWork) new SpanScan(lease, info, span, search.crossing(span.from, span.to));
         },
         (ToolWork work, bool ended, out Answered answered) {
             auto scan = cast(SpanScan) work;
@@ -443,7 +474,8 @@ private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpa
     {
         import mcp.logs : loadStatus;
 
-        text ~= format!"\nOnly the %,d records loaded so far were looked at: %s"(result.total, loadStatus(info));
+        // The records loaded, not result.total: a scan of the runs of a summary looks at fewer
+        text ~= format!"\nOnly the %,d records loaded so far were looked at: %s"(records.length, loadStatus(info));
         data["partial"] = true;
     }
     if (!ended)
@@ -458,70 +490,8 @@ private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpa
     return notedResult(text, null, null, data); // no rows: all of the text is notes
 }
 
-// true if the times of a sample of `samples` records, evenly spread, are in order. `sampled`
-// is called before each record read (it throws to stop)
-private bool inOrder(ref const Records records, in TimeColumn column, size_t samples, scope void delegate() sampled)
-{
-    const n = records.length;
-    LogMessage!wchar msg;
-    long previous = long.min;
-    foreach (i; 0 .. samples < n ? samples : n)
-    {
-        const record = samples < n ? i * (n - 1) / (samples - 1) : i;
-        sampled();
-        long time;
-        if (!column.timeAt(records, record, msg, time))
-            continue;
-        if (time < previous)
-            return false;
-        previous = time;
-    }
-    return true;
-}
-
-// Sets `found` to the first record whose time is at or past `time` (`after`: past it) of a
-// log in order; records.length if none. A record without a time is passed for the next one
-// with a time, up to probeRecords of them: false past that (a long run without a time would
-// make the search a scan on the call's thread: an exact scan, a job, does it then)
-private bool firstAfter(ref const Records records, in TimeColumn column, long time, bool after, out size_t found,
-    scope void delegate() sampled)
-{
-    LogMessage!wchar msg;
-    size_t lo = 0, hi = records.length;
-    found = records.length;
-    while (lo < hi)
-    {
-        const mid = lo + (hi - lo) / 2;
-        size_t at = mid;
-        long t;
-        for (;; ++at)
-        {
-            if (at == hi)
-                break;
-            sampled();
-            if (column.timeAt(records, at, msg, t))
-                break;
-            if (at + 1 - mid == probeRecords)
-                return false;
-        }
-        if (at == hi)
-        {
-            hi = mid; // no time in [mid, hi): the answer, if any, is before
-            continue;
-        }
-        if (after ? t > time : t >= time)
-        {
-            found = at;
-            hi = mid;
-        }
-        else
-            lo = at + 1;
-    }
-    return true;
-}
-
-// The most records without a time a binary search passes for one with a time
-private enum size_t probeRecords = 1000;
+// The first records of a log the date of a time of day is looked for in
+private enum size_t dateRecords = 1000;
 
 // The records sampled on the call's thread between its checks of a cancel
 private enum size_t stopCheckSamples = 64;
@@ -537,6 +507,7 @@ version (unittest)
         ToolFixture base;
         alias base this;
         Duration wait = 20.seconds;
+        size_t samples = 4096; // to tell whether a log without a summary is in order
 
         static Fixture make(Duration wait = 20.seconds)
         {
@@ -552,7 +523,7 @@ version (unittest)
             import std.json : parseJSON;
 
             bool never() => false;
-            return timeRange(logs, jobs, UTC(), wait, 4096, parseJSON(arguments), CallContext.init,
+            return timeRange(logs, jobs, UTC(), wait, samples, parseJSON(arguments), CallContext.init,
                 cancelled !is null ? cancelled : &never);
         }
 
@@ -619,6 +590,85 @@ unittest
     assert(result.text.canFind("\n1 record between them is outside the span: the time of the log is not in order"),
         result.text);
     assert(!result.structured["in_order"].boolean && result.structured["outside"].integer == 1);
+}
+
+@("time_range: a log out of order where a sample would not tell is scanned: the summary tells")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    f.samples = 2; // the first record and the last only
+    const id = f.openDlt([moment, moment + 10, moment + 5, moment + 20]);
+    const result = f.call(`{"log": ` ~ id ~ `, "from_time": "10:19:08", "to_time": "10:19:15"}`);
+    assert(!result.structured["in_order"].boolean, result.text);
+    assert(result.text.canFind(": records #1-#1,"), result.text);
+}
+
+@("time_range: a log out of order scans the blocks of its summary that may hold the span, and the records after them")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs, MonoTime;
+    import std.conv : to;
+    import std.algorithm.searching : canFind;
+
+    auto f = Fixture.make(0.seconds);
+    scope (exit)
+        f.close();
+    uint[] seconds;
+    foreach (block; 0 .. 3)
+        foreach (i; 0 .. 4096)
+            seconds ~= moment + block * 10_000 + i;
+    seconds ~= moment + 5; // out of order, after the blocks
+    const id = f.openDlt(seconds);
+
+    ToolResult whole(string call)
+    {
+        ToolResult result;
+        foreach (_; 0 .. 500)
+        {
+            result = f.call(call);
+            if (result.structured["complete"].boolean)
+                break;
+            Thread.sleep(10.msecs);
+        }
+        return result;
+    }
+
+    const second = `{"log": ` ~ id ~ `, "from_time": "13:05:40", "to_time": "13:05:50"}`; // block 1
+    // The first call asks for the summary of the log: a pass of the document builds it
+    whole(second);
+    const deadline = MonoTime.currTime + 10.seconds;
+    while (MonoTime.currTime < deadline)
+    {
+        auto lease = f.logs.lease(cast(uint) id.to!int);
+        if (lease.records.timeBlocks.length == 3)
+            break;
+        f.store.dispatchEvents();
+        Thread.sleep(1.msecs);
+    }
+    assert(f.logs.lease(cast(uint) id.to!int).records.timeBlocks.length == 3, "the summary built");
+
+    auto turn = new TurnHeld(f.scans);
+    scope (exit)
+        turn.release(); // a failed assert doesn't leave the scans held
+    f.call(second);
+    const progress = (cast(SpanScan) f.jobs.onlyWork).progress;
+    turn.release();
+    // Block 1 and the record after the blocks, block 2 between them: closer than a block of a
+    // scan (TimeSearch.crossing), it is scanned with them; block 0 is skipped
+    assert(progress == [0, 2 * 4096 + 1], "blocks 1 and 2 and the record after the blocks");
+    const inSecond = whole(second);
+    assert(inSecond.text.canFind(": records #4096-#4106,") && inSecond.structured["outside"].integer == 0,
+        inSecond.text);
+
+    // Block 0 and the record after the blocks: the blocks skipped between are outside
+    const first = whole(`{"log": ` ~ id ~ `, "from_time": "10:19:00", "to_time": "10:19:05"}`);
+    assert(first.text.canFind(": records #0-#12288,") && first.text.canFind(": 7 records from"), first.text);
+    assert(first.structured["outside"].integer == 4090 + 2 * 4096, first.text);
 }
 
 @("time_range: a scan not done in time answers how far it got; the same call picks it up")
@@ -777,7 +827,7 @@ unittest
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "from_time": "10:19"}`); }).canFind("counts seconds"));
 }
 
-@("time_range: a long run of records without a time is no binary search on the call's thread, but a scan")
+@("time_range: a long run of records without a time is searched by the summary, without decoding")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -797,7 +847,8 @@ unittest
     const id = f.open("gap.logcat", cast(const(ubyte)[]) text).to!string;
     const result = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:05", "to_time": "10:20:25"}`);
     assert(result.text.canFind(": records #3006-#3007,"), result.text);
-    assert(!result.structured["in_order"].boolean, "searched by a scan");
+    assert(result.structured["in_order"].boolean,
+        "by binary search: the summary reads the times of a block without decoding (domain/time_search)");
 }
 
 @("time_range: the data says in notes how the times were read")

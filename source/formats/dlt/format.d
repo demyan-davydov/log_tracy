@@ -5,7 +5,7 @@ module formats.dlt.format;
 import formats.dlt.protocol;
 import formats.dlt.fibex : Fibex;
 import formats.someip.services : SomeipServices;
-import formats.dlt.parser : parseDltItem;
+import formats.dlt.parser : dltTimeOf, parseDltItem;
 import formats.dlt.file_transfer : dltMayBeTransferAt, dltTransferOf;
 import formats.dlt.parser : VerboseStart, findVerboseStart, storageSizeOf;
 import formats.dlt.parts : dltMayBePartAt, dltPartOf, parseDltParts;
@@ -45,7 +45,7 @@ LogFormat withFibex(const(LogFormat) format, immutable Fibex fibex, immutable So
 //! messages of a file sent in the log are told (formats/dlt/file_transfer). Non-verbose
 //! messages are decoded by the FIBEX of the format, if it has one (formats/dlt/fibex), and the
 //! payloads of SOME/IP in network traces by the services of it (formats/someip/payload).
-final class DltFormat : LogFormat, PartedFormat, TransferringFormat
+final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
 {
     private immutable bool _hasStorageHeader;
     private immutable Fibex _fibex; // read concurrently: never changed
@@ -191,6 +191,16 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat
     override bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc
     {
         return parseDltItem!wchar(msg, record, _hasStorageHeader, _fibex, _services);
+    }
+
+    override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        // By the headers alone, not recordAt: the scan found the record sound (its length covers
+        // its headers), and recordAt would look for the next header in all of its payload again
+        if (offset >= data.length || !dltTimeOf(data[offset .. $], _hasStorageHeader, ns))
+            return false;
+        kind = TimeKind.Absolute; // the descriptions don't change it: decoding only
+        return true;
     }
 
     override ubyte marksOf(const(ubyte)[] data, size_t offset) const nothrow @nogc
@@ -622,6 +632,24 @@ unittest
 }
 
 // ─── DltFormat.scanRecords tests ──────────────────────────────────────────
+
+@("DltFormat.timeOf: a record of a lost file, read as zeros, has no time, as decode gives it")
+unittest
+{
+    import log_core.log_message : TimeKind;
+
+    const zeros = new ubyte[64];
+    long ns;
+    TimeKind kind;
+    LogMessage!wchar msg;
+    foreach (storage; [true, false])
+    {
+        auto format = new DltFormat(storage);
+        format.decode(msg, format.recordAt(zeros, 0));
+        assert(msg.timeKind == TimeKind.None);
+        assert(!format.timeOf(zeros, 0, ns, kind));
+    }
+}
 
 @("DltFormat.scanRecords: finds every message at its offset")
 unittest

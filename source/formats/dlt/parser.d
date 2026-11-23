@@ -152,7 +152,7 @@ bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasSt
     {
         // Only the storage header is known: the rest has another layout
         auto builder = msg.beginDltRecord(storage.ecuId, "", "");
-        setStorageTime(msg, storage);
+        setTime(msg, storage, null);
         msg.level = LogLevel.None;
 
         ShortText!48 text;
@@ -202,7 +202,7 @@ bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasSt
     auto builder = msg.beginDltRecord(ecuId, appId, ctxId);
 
     // ── scalar metadata ─────────────────────────────────────────────────────
-    setStorageTime(msg, storage);
+    setTime(msg, storage, null);
     msg.setNumber(DltField.Counter, headers.standard.messageCounter);
     if (headers.standard.withTimestamp)
         msg.setNumber(DltField.Timestamp, headers.extraTimestamp);
@@ -243,7 +243,7 @@ private bool decodeV2(Char)(ref LogMessage!Char msg, ref const StorageInfo stora
     if (readHeaderV2(message, h) != HeaderV2Status.ok)
     {
         auto builder = msg.beginDltRecord(storage.ecuId, "", "");
-        setStorageTime(msg, storage);
+        setTime(msg, storage, null);
         msg.level = LogLevel.None;
         builder.appendAscii("[invalid DLT version 2 header]");
         return true;
@@ -259,21 +259,10 @@ private bool decodeV2(Char)(ref LogMessage!Char msg, ref const StorageInfo stora
 
     auto builder = msg.beginDltRecord(ecuIdOf(h, storage), appId, ctxId);
 
-    setStorageTime(msg, storage);
+    setTime(msg, storage, &h);
     msg.setNumber(DltField.Counter, h.counter);
-    if (h.hasTimestamp)
-    {
-        long utc;
-        if (h.sinceStartup) // in the 0.1 ms of version 1
-            msg.setNumber(DltField.Timestamp, h.seconds * 10_000 + h.nanoseconds / 100_000);
-        else if ((h.seconds != 0 || h.nanoseconds != 0) && toTimeNs(h.seconds, h.nanoseconds, utc))
-        {
-            // The time of the message wins over the time it was stored, as DLT
-            // viewers commonly do; a logger that leaves it at zero keeps the stored time
-            msg.timeNs = utc;
-            msg.timeKind = TimeKind.Absolute;
-        }
-    }
+    if (h.hasTimestamp && h.sinceStartup) // in the 0.1 ms of version 1
+        msg.setNumber(DltField.Timestamp, h.seconds * 10_000 + h.nanoseconds / 100_000);
     if (h.hasSessionId)
         msg.setNumber(DltField.SessionId, h.sessionId);
     msg.level = h.hasMessageInfo ? h.messageInfo.logLevel() : LogLevel.None;
@@ -354,13 +343,53 @@ private void appendSegment(Builder)(ref Builder builder, ref const HeaderV2 h) n
     builder.appendAscii(text.text);
 }
 
-//! Sets the time of the storage header, if the record has one
-private void setStorageTime(Char)(ref LogMessage!Char msg, ref const StorageInfo storage) nothrow @nogc
+//! @brief The time of a DLT record by its headers alone: what parseDltItem gives it
+//! (TimeKind.Absolute), for DltFormat.timeOf
+//! @param data - from the start of a record as DltFormat.scanRecords found it (sound: its
+//!   length covers its headers), as far as the data goes or to its end (recordAt)
+//! @returns false if parseDltItem gives it no time or doesn't read it
+bool dltTimeOf(const(ubyte)[] data, bool hasStorageHeader, out long ns) pure nothrow @nogc
 {
-    long timeNs;
-    if (storage.size == 0 || !toTimeNs(storage.seconds, storage.nanoseconds, timeNs))
+    StorageInfo storage;
+    const(ubyte)[] message = data;
+    if (hasStorageHeader)
+    {
+        storage = readStorageHeader(data);
+        if (storage.size == 0)
+            return false;
+        message = data[storage.size .. $];
+    }
+    if (protocolVersion(message) == 2)
+    {
+        HeaderV2 h;
+        return recordTime(storage, readHeaderV2(message, h) == HeaderV2Status.ok ? &h : null, ns);
+    }
+    if (findHeaders(message).standard is null)
+        return false;
+    return recordTime(storage, null, ns);
+}
+
+//! @brief The time of a DLT record: of its storage header, but a version 2 message with a
+//! UTC time of its own (not since startup) has that one, as DLT viewers commonly do; a
+//! logger that leaves it at zero keeps the stored time
+//! @param v2 - the header of a version 2 message, null for another version or a header
+//!   that can't be read
+//! @returns false if it has none (no storage header, or a time out of range)
+private bool recordTime(ref const StorageInfo storage, scope const(HeaderV2)* v2, out long ns) pure nothrow @nogc
+{
+    if (v2 !is null && v2.hasTimestamp && !v2.sinceStartup && (v2.seconds != 0 || v2.nanoseconds != 0)
+        && toTimeNs(v2.seconds, v2.nanoseconds, ns))
+        return true;
+    return storage.size != 0 && toTimeNs(storage.seconds, storage.nanoseconds, ns);
+}
+
+//! Sets the time of the record (recordTime), if it has one
+private void setTime(Char)(ref LogMessage!Char msg, ref const StorageInfo storage, scope const(HeaderV2)* v2) nothrow @nogc
+{
+    long ns;
+    if (!recordTime(storage, v2, ns))
         return;
-    msg.timeNs = timeNs;
+    msg.timeNs = ns;
     msg.timeKind = TimeKind.Absolute;
 }
 
@@ -2390,6 +2419,32 @@ unittest
     BuildV2 b;
     assert(parseDltItem(msg, storageV2("STOR", 0xFF_FFFF_FFFF, 0) ~ b.bytes()));
     assert(msg.timeKind == TimeKind.None, "a time out of range is no time");
+}
+
+@("dltTimeOf: the time parseDltItem gives, by the headers alone")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+
+    long ns;
+    assert(dltTimeOf(buildDltMessage("ECU1", 1000, 500), true, ns) && ns == 1000 * 1_000_000_000L + 500_000,
+        "version 1: the storage header");
+    assert(!dltTimeOf(buildDltMessage()[0 .. 15], true, ns), "a cut storage header: no record");
+    assert(!dltTimeOf(buildDltMessage()[16 .. $], false, ns), "version 1 without a storage header: none");
+    assert(!dltTimeOf(buildDltMessage()[0 .. 18], true, ns), "a cut standard header: no record");
+
+    const storage = storageV2("STOR", 1_700_000_000, 5_000);
+    BuildV2 utc;
+    utc.seconds = 1_800_000_000;
+    utc.nanoseconds = 250_000_000;
+    assert(dltTimeOf(storage ~ utc.bytes(), true, ns) && ns == 1_800_000_000_250_000_000, "a UTC time wins");
+    assert(dltTimeOf(utc.bytes(), false, ns) && ns == 1_800_000_000_250_000_000, "without a storage header too");
+    assert(dltTimeOf(storage ~ sampleV2Message, true, ns) && ns == 1_700_000_000_000_005_000,
+        "a time since startup: the storage header");
+    assert(!dltTimeOf(sampleV2Message, false, ns), "since startup, no storage header: none");
+    BuildV2 empty;
+    assert(dltTimeOf(storage ~ empty.bytes(), true, ns) && ns == 1_700_000_000_000_005_000, "a zero UTC time");
+    assert(!dltTimeOf(storageV2("STOR", 0xFF_FFFF_FFFF, 0) ~ empty.bytes(), true, ns), "out of range");
 }
 
 // ─── get_log_info ─────────────────────────────────────────────────────────────

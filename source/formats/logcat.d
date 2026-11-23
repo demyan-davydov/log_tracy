@@ -78,13 +78,22 @@ final class LogcatFormat : TextFormat
         }
     }
 
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        LogcatLine parsed;
+        if (!parse(line, parsed))
+            return false;
+        ns = parsed.timeNs;
+        kind = parsed.timeKind;
+        return kind != TimeKind.None;
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();
 
         LogcatLine line;
-        const bool parsed = _variant == Variant.Brief ? parseBrief(text, line) : parseThreadtime(text, line);
-        if (!parsed)
+        if (!parse(text, line))
             return decodeAsPlainText(msg, text);
 
         msg.timeNs = line.timeNs;
@@ -96,6 +105,12 @@ final class LogcatFormat : TextFormat
         auto builder = msg.payloadBuilder();
         builder.appendUtf8(line.message);
         return true;
+    }
+
+    //! Parses a line of the variant: decodeText and timeOfText read it alike
+    private bool parse(const(char)[] text, out LogcatLine line) const nothrow @nogc
+    {
+        return _variant == Variant.Brief ? parseBrief(text, line) : parseThreadtime(text, line);
     }
 }
 

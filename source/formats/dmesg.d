@@ -103,6 +103,16 @@ final class DmesgFormat : TextFormat
         }
     }
 
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        DmesgLine parsed;
+        if (!parseLine(_variant, line, parsed))
+            return false;
+        ns = parsed.timeNs;
+        kind = parsed.timeKind;
+        return kind != TimeKind.None;
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();
@@ -211,7 +221,9 @@ private bool parseKmsg(const(char)[] s, ref DmesgLine line) pure nothrow @nogc @
     ulong microseconds;
     if (!readNumber64(s, line.seq) || !readChar(s, ',') || !readNumber64(s, microseconds) || !readChar(s, ','))
         return false;
-    const semicolon = s.indexOf(';');
+    // The header is the first line: a ';' of a dictionary line after it ends nothing
+    const lineEnd = s.indexOf('\n');
+    const semicolon = (lineEnd < 0 ? s : s[0 .. lineEnd]).indexOf(';');
     if (semicolon < 0)
         return false; // the flags and further fields end with ';'
     line.timeNs = cast(long) microseconds * 1000;
