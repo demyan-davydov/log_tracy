@@ -92,7 +92,7 @@ node scripts/utils/backtrace.mjs [pid]          # stacks of every thread of a ru
 A package imports only the packages to its left (unittests may import more):
 
 ```
-utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
+utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  mcp  ←  ui  ←  app.d
 utils  ←  sciter  ←  ui
 ptable  ←  ptable_text  ←  ui     (ptable imports only std: a package of its own; ptable_text, the text columns, only ptable and std)
 ```

@@ -1,0 +1,168 @@
+//! A small table of the record sets: what an aggregate gives (counts by group, the lengths of
+//! blocks, a histogram). Its fields are named and typed; a cell may be a set, so that a
+//! partition reads as `key | count | records`. Built row by row, immutable once built.
+module log_algebra.table;
+
+import log_algebra.computed_records : ComputedRecords;
+import log_algebra.spans : SpanSet;
+import std.sumtype : SumType;
+
+//! The type of the values of a field
+enum CellType
+{
+    integer, //!< a number: long
+    time, //!< a time on the common axis, nanoseconds: long
+    duration, //!< nanoseconds: long
+    text, //!< string
+    records, //!< ComputedRecords
+    spans, //!< SpanSet
+}
+
+//! A field of a table: its name and the type of its values
+struct Field
+{
+    string name;
+    CellType type;
+}
+
+//! No value: a cell of any type may have none
+struct NoValue
+{
+}
+
+//! A cell of a table
+alias Cell = SumType!(NoValue, long, string, ComputedRecords, SpanSet);
+
+//! @brief A table: fields and rows of cells of their types. Immutable: copies share it
+struct Table
+{
+    private immutable(Field)[] _fields;
+    private immutable(Cell[])[] _rows;
+
+    //! @returns the fields, in order
+    immutable(Field)[] fields() const pure nothrow @nogc
+    {
+        return _fields;
+    }
+
+    //! @returns the index of the field named `name`, or -1
+    ptrdiff_t fieldIndex(string name) const pure nothrow @nogc
+    {
+        foreach (i, ref field; _fields)
+            if (field.name == name)
+                return i;
+        return -1;
+    }
+
+    //! @returns how many rows there are
+    size_t rowCount() const pure nothrow @nogc
+    {
+        return _rows.length;
+    }
+
+    //! @returns the cell of the row `row` in the field `field`
+    ref const(Cell) cell(size_t row, size_t field) const pure nothrow @nogc return
+    {
+        return _rows[row][field];
+    }
+}
+
+//! @brief Builds a table row by row
+struct TableBuilder
+{
+    private immutable(Field)[] _fields;
+    private immutable(Cell[])[] _rows;
+
+    //! @throws CoreException (internal) if two fields have one name
+    this(immutable(Field)[] fields)
+    {
+        foreach (i, ref field; fields)
+            foreach (ref before; fields[0 .. i])
+                if (before.name == field.name)
+                    throw fault("two fields of a table are named " ~ field.name);
+        _fields = fields;
+    }
+
+    //! @brief Adds a row of a cell per field, each of the field's type or NoValue
+    //! @throws CoreException (internal) if it is not
+    void addRow(Cell[] cells)
+    {
+        import std.format : format;
+        import std.sumtype : match;
+
+        if (cells.length != _fields.length)
+            throw fault(format!"a row of %s cells in a table of %s fields"(cells.length, _fields.length));
+        foreach (i, ref cell; cells)
+        {
+            const type = _fields[i].type;
+            const fits = cell.match!(
+                (NoValue _) => true,
+                (long _) => type == CellType.integer || type == CellType.time || type == CellType.duration,
+                (string _) => type == CellType.text,
+                (ref ComputedRecords _) => type == CellType.records,
+                (ref SpanSet _) => type == CellType.spans);
+            if (!fits)
+                throw fault(format!"a cell of the wrong type in the field %s (%s)"(_fields[i].name, type));
+        }
+        _rows ~= cells.idup;
+    }
+
+    //! @returns the table; the builder is left empty
+    Table build() pure nothrow
+    {
+        auto table = Table(_fields, _rows);
+        _rows = null;
+        return table;
+    }
+}
+
+private Exception fault(string message)
+{
+    import log_algebra.core_error : internalFault;
+
+    return internalFault("table", message);
+}
+
+version (unittest)
+{
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+
+    private immutable Field[] testFields = [Field("ecu", CellType.text), Field("count", CellType.integer),
+        Field("records", CellType.records)];
+
+    private CoreErrorKind errorOf(lazy void action)
+    {
+        import std.exception : collectException;
+
+        auto e = collectException!CoreException(action());
+        assert(e !is null, "no error");
+        return e.error.kind;
+    }
+}
+
+@("TableBuilder: rows of cells of the types of the fields, read by row and field")
+unittest
+{
+    import std.sumtype : match;
+
+    auto builder = TableBuilder(testFields);
+    builder.addRow([Cell("ECU1"), Cell(3L), Cell(ComputedRecords.init)]);
+    builder.addRow([Cell("ECU2"), Cell(NoValue()), Cell(NoValue())]);
+    const table = builder.build();
+    assert(table.rowCount == 2);
+    assert(table.fields == testFields);
+    assert(table.fieldIndex("count") == 1 && table.fieldIndex("nope") == -1);
+    assert(table.cell(0, 0).match!((string s) => s == "ECU1", _ => false));
+    assert(table.cell(0, 1).match!((long n) => n == 3, _ => false));
+    assert(table.cell(1, 1).match!((NoValue _) => true, _ => false), "a cell may have no value");
+    assert(builder.build().rowCount == 0, "the builder is left empty");
+}
+
+@("TableBuilder: a cell of another type, a row of another length or a name twice is a fault")
+unittest
+{
+    auto builder = TableBuilder(testFields);
+    assert(errorOf(builder.addRow([Cell(1L), Cell(3L), Cell(NoValue())])) == CoreErrorKind.internal);
+    assert(errorOf(builder.addRow([Cell("x"), Cell(3L)])) == CoreErrorKind.internal);
+    assert(errorOf(TableBuilder([Field("a", CellType.text), Field("a", CellType.integer)])) == CoreErrorKind.internal);
+}

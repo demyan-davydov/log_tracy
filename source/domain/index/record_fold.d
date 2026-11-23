@@ -65,7 +65,7 @@ bool foldRecords(A)(Records records, size_t from, size_t to, scope size_t delega
 
 version (unittest)
 {
-    import domain.index.match_scan : storeOf;
+    import domain.index.test_store : storeOf;
 
     //! Of the lines that have "seven": how many, the first and the last
     private struct Sevens

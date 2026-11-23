@@ -91,45 +91,7 @@ bool scanMatches(T)(Records records, size_t from, size_t to, scope size_t delega
 
 version (unittest)
 {
-    import domain.index.record_store : RecordStore;
-    import log_core.byte_source : ByteSource;
-
-    private final class Lines : ByteSource
-    {
-        override bool isStream() const pure nothrow @nogc => false;
-
-        private const(ubyte)[] _data;
-
-        this(string text)
-        {
-            _data = cast(const(ubyte)[]) text;
-        }
-
-        override const(ubyte)[] data() const pure nothrow @nogc => _data;
-        override State state() const nothrow @nogc => State(_data.length, Flow.ended, Link.online);
-        override void close() nothrow @nogc {}
-    }
-
-    //! A store of `lines` lines "line <i>", " seven" after those divisible by 7
-    package RecordStore storeOf(size_t lines)
-    {
-        import formats.plain_text : PlainTextFormat;
-        import std.array : appender;
-        import std.format : formattedWrite;
-
-        auto text = appender!string;
-        foreach (i; 0 .. lines)
-            text.formattedWrite("line %s%s\n", i, i % 7 == 0 ? " seven" : "");
-        auto store = new RecordStore(new Lines(text[]), new PlainTextFormat());
-        for (;;)
-        {
-            const bunch = store.findRecords(store.data, true);
-            if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes)
-                break; // no more: a bunch of none may have skipped bytes that are no record
-            assert(store.append(bunch));
-        }
-        return store;
-    }
+    import domain.index.test_store : storeOf;
 }
 
 @("scanMatches: the anchored and the matching records of a range, in order, over many blocks")
@@ -258,39 +220,13 @@ unittest
 @("scanMatches: the blocks of records that are lost give up at their next check")
 unittest
 {
-    import core.atomic : atomicLoad, atomicStore;
-    import formats.plain_text : PlainTextFormat;
+    import core.atomic : atomicLoad;
+    import domain.index.test_store : TestSource;
     import log_core.search_filter : SearchChip, SearchFilter;
-
-    static final class Losable : ByteSource
-    {
-        override bool isStream() const pure nothrow @nogc => false;
-
-        private const(ubyte)[] _data;
-        shared bool isLost;
-
-        this(string text) { _data = cast(const(ubyte)[]) text; }
-
-        override const(ubyte)[] data() const pure nothrow @nogc => _data;
-        override State state() const nothrow @nogc
-        {
-            const lost = atomicLoad(isLost);
-            return State(_data.length, Flow.ended, lost ? Link.disconnected : Link.online, lost);
-        }
-        override void close() nothrow @nogc {}
-    }
-
     import std.array : replicate;
 
-    auto source = new Losable("line\n".replicate(4 * scanBlockLength));
-    auto store = new RecordStore(source, new PlainTextFormat());
-    for (;;)
-    {
-        const bunch = store.findRecords(store.data, true);
-        if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes)
-            break;
-        assert(store.append(bunch));
-    }
+    auto source = new TestSource("line\n".replicate(4 * scanBlockLength));
+    auto store = storeOf(source);
     Anchors anchors;
     shared size_t scanned;
     uint[] found;
@@ -298,7 +234,7 @@ unittest
             import core.atomic : atomicOp;
 
             if (atomicOp!"+="(scanned, 1) == 1)
-                atomicStore(source.isLost, true);
+                source.lose();
             return p;
         },
         SearchFilter.fromChips([SearchChip("line")]), anchors, () => false,

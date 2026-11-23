@@ -6,6 +6,9 @@
 //! there is none) and no enabled exclude rule. Marker rules don't change what
 //! is shown: they are for highlighting. A rule matches when all its conditions
 //! do; a rule without conditions matches every record.
+//!
+//! One condition compiled alone (ColumnCondition: compileCondition, regexCondition) is open
+//! to whoever builds a tree of conditions of its own, the record sets.
 module log_core.rule_filter;
 
 import log_core.log_filter;
@@ -14,7 +17,7 @@ import log_core.log_message;
 
 import std.algorithm.searching : countUntil;
 import std.format : format;
-import utils.text_regex : PlainText, TextRegex;
+import utils.text_regex : PlainText, RegexSet, TextRegex;
 import std.typecons : Nullable;
 import std.uni : icmp, sicmp;
 import std.utf : toUTF16;
@@ -86,9 +89,11 @@ UiText ruleError(const(ColumnInfo)[] columns, ref const(FilterRule) rule)
         return uiTextOf(e);
 }
 
-//! A condition resolved against the columns of the format. Immutable once compiled: the copies of
-//! a filter share the conditions, their expressions with them
-private struct CompiledCondition
+//! @brief A condition resolved against the columns of the format: a check of one column of a
+//! record, cheap enough for every row shown and every record a scan goes through. Made by
+//! compileCondition, regexCondition or regexSetCondition; checking only reads it, from any thread.
+//! A plain value: a filter keeps its conditions immutable, and its copies share them
+struct ColumnCondition
 {
     ColumnKind kind;
     int field = -1;
@@ -98,7 +103,7 @@ private struct CompiledCondition
     bool ignoreCase;
     //! Contains on texts: found as a text chip of the search is (one case folding for both)
     PlainText substring;
-    TextRegex regex;
+    RegexSet regexes; // Regex: one, or any of several (regexSetCondition)
 
     //! How much a check costs, roughly: a number, a field, the payload, a
     //! regular expression
@@ -150,7 +155,7 @@ private struct CompiledCondition
         case Check.Contains:
             return substring.foundIn(value);
         case Check.Regex:
-            return regex.foundIn(value);
+            return regexes.foundIn(value);
         default:
             assert(false, "rejected by compileCondition");
         }
@@ -163,15 +168,28 @@ private struct CompiledCondition
     }
 }
 
-//! @throws Exception if the condition can't be applied to the columns
-private CompiledCondition compileCondition(const(ColumnInfo)[] columns, ref const(Condition) condition)
+//! @returns `condition` resolved against `columns`; a regular expression in the engine's
+//!   own syntax (utils/text_regex.TextRegex), as the rules of the window write it
+//! @throws UiTextException if the condition can't be applied to the columns: a text for the
+//!   user, translated (english(uiTextOf(e)) for a model). The values a model writes are read
+//!   apart, with English errors: log_core/condition_values
+ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(Condition) condition)
 {
-    const index = columns.countUntil!(c => c.id == condition.columnId);
+    return compileCondition(columns, condition, Nullable!RegexSet.init);
+}
+
+//! @param regexes - Regex: the expressions, compiled; none: one compiled from `condition.text`
+private ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(Condition) condition,
+    Nullable!RegexSet regexes)
+{
+    import log_core.column_lookup : columnIndex;
+
+    const index = columnIndex(columns, condition.columnId);
     if (index < 0)
         throw new UiTextException(uiText("no column \"{column}\" in this log", "column", condition.columnId));
     const column = &columns[index];
 
-    CompiledCondition compiled;
+    ColumnCondition compiled;
     compiled.kind = column.kind;
     compiled.field = column.field;
     compiled.check = condition.check;
@@ -204,7 +222,8 @@ private CompiledCondition compileCondition(const(ColumnInfo)[] columns, ref cons
         else
             compiled.text = condition.text.toUTF16;
         if (condition.check == Check.Regex)
-            compiled.regex = TextRegex(compiled.text, condition.ignoreCase); // throws
+            compiled.regexes = regexes.isNull ? RegexSet([TextRegex(compiled.text, condition.ignoreCase)]) // throws
+                : regexes.get;
         else if (condition.check == Check.Range)
             throw unsupported();
         break;
@@ -236,6 +255,31 @@ private CompiledCondition compileCondition(const(ColumnInfo)[] columns, ref cons
             throw unsupported();
         break;
     }
+    return compiled;
+}
+
+//! @returns a condition that `regex`, compiled by the caller in a syntax of its choice
+//!   (TextRegex.of for the portable dialect), is found in the text column `columnId`
+//! @throws UiTextException if the log has no such column, or it is no text: a text for the
+//!   user, as compileCondition
+ColumnCondition regexCondition(const(ColumnInfo)[] columns, string columnId, TextRegex regex)
+{
+    Condition condition;
+    condition.columnId = columnId;
+    condition.check = Check.Regex;
+    auto compiled = compileCondition(columns, condition, Nullable!RegexSet(RegexSet([regex])));
+    return compiled;
+}
+
+//! @returns a condition that any of `regexes` is found in the text column `columnId`, in one
+//!   pass (utils/text_regex.RegexSet): an `or` of regular expressions on one column
+//! @throws UiTextException if the log has no such column, or it is no text, as compileCondition
+ColumnCondition regexSetCondition(const(ColumnInfo)[] columns, string columnId, RegexSet regexes)
+{
+    Condition condition;
+    condition.columnId = columnId;
+    condition.check = Check.Regex;
+    auto compiled = compileCondition(columns, condition, Nullable!RegexSet(regexes));
     return compiled;
 }
 
@@ -348,7 +392,7 @@ UiText[] conditionErrors(const(ColumnInfo)[] columns, ref const(FilterRule) rule
 //! A rule that can be applied, resolved against the columns of the format
 private struct CompiledRule
 {
-    immutable(CompiledCondition)[] conditions; // the cheapest first, see CompiledCondition.cost
+    immutable(ColumnCondition)[] conditions; // the cheapest first, see ColumnCondition.cost
     RuleKind kind;
     RuleId id;
 }
@@ -370,7 +414,7 @@ private CompiledRule[] compileApplicable(alias take)(const(ColumnInfo)[] columns
         {
             if (!rule.enabled || !take(rule))
                 continue;
-            CompiledCondition[] conditions;
+            ColumnCondition[] conditions;
             try
                 foreach (ref condition; rule.conditions)
                     conditions ~= compileCondition(columns, condition);
@@ -385,7 +429,7 @@ private CompiledRule[] compileApplicable(alias take)(const(ColumnInfo)[] columns
 }
 
 //! @returns true if the record matches all the conditions
-private bool allMatch(const(CompiledCondition)[] conditions, scope ref const(LogMessage!wchar) item)
+private bool allMatch(const(ColumnCondition)[] conditions, scope ref const(LogMessage!wchar) item)
 {
     foreach (ref condition; conditions)
         if (!condition.matches(item))
@@ -397,7 +441,7 @@ private bool allMatch(const(CompiledCondition)[] conditions, scope ref const(Log
 //! sets; rules with an error (see ruleError) are skipped. Its rules are immutable: the copies share them
 final class RuleFilter : LogFilter!wchar
 {
-    private alias Rule = immutable(CompiledCondition)[];
+    private alias Rule = immutable(ColumnCondition)[];
 
     private immutable(Rule)[] _includes;
     private immutable(Rule)[] _excludes;
@@ -1110,4 +1154,50 @@ unittest
         }
     }
     assert(checksOf(ColumnKind.Time).length == 0);
+}
+
+@("regexCondition: a regular expression compiled by the caller, on a text column")
+unittest
+{
+    import utils.portable_regex : PortableRegex;
+
+    auto digits = TextRegex.of(PortableRegex.parse(`\d+`));
+    LogMessage!wchar msg;
+    const onTag = regexCondition(testColumns, "tag", digits);
+    make(msg, Record("a42"));
+    assert(onTag.matches(msg));
+    make(msg, Record("٣"));
+    assert(!onTag.matches(msg), "the dialect's \\d is ASCII");
+    const onPayload = regexCondition(testColumns, "payload", digits);
+    make(msg, Record("x", 1, 2, 0, LogLevel.Info, "code 7"));
+    assert(onPayload.matches(msg));
+}
+
+@("regexCondition: a column that is no text, or that the log hasn't, is an error")
+unittest
+{
+    import std.exception : assertThrown;
+    import utils.portable_regex : PortableRegex;
+
+    auto any = TextRegex.of(PortableRegex.parse(`x`));
+    assertThrown(regexCondition(testColumns, "pid", any));
+    assertThrown(regexCondition(testColumns, "nope", any));
+}
+
+@("regexSetCondition: any of several expressions on a text column, in one pass")
+unittest
+{
+    import std.exception : assertThrown;
+    import utils.portable_regex : PortableRegex;
+
+    auto set = RegexSet([TextRegex.of(PortableRegex.parse(`^a\d`)), TextRegex.of(PortableRegex.parse(`z$`))]);
+    const onTag = regexSetCondition(testColumns, "tag", set);
+    LogMessage!wchar msg;
+    make(msg, Record("a1x"));
+    assert(onTag.matches(msg));
+    make(msg, Record("xyz"));
+    assert(onTag.matches(msg));
+    make(msg, Record("b1y"));
+    assert(!onTag.matches(msg));
+    assertThrown(regexSetCondition(testColumns, "pid", set));
 }

@@ -36,7 +36,7 @@ A package imports only the packages to its left (unittests may import more, e.g.
 build test data):
 
 ```
-utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
+utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  mcp  ←  ui  ←  app.d
 utils  ←  sciter  ←  ui
 ptable  ←  ptable_text  ←  ui
 ```
@@ -100,7 +100,9 @@ ptable  ←  ptable_text  ←  ui
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
   column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source`, `stream_source` (a stream spooled to a file), `archive_source` (a file of an archive unpacked as it is read) and `temp_folder` (where their temporary files go), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
-  through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
+  through it, `ui/row_cells`), the key of a record by the values of some columns, what records
+  are grouped by: `column_key`, the values of a condition as a model writes them:
+  `condition_values`, the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
   (`formats/dlt/`, `formats/can/`, `formats/syslog/`). `formats/registry.d` lists them.
@@ -113,9 +115,42 @@ ptable  ←  ptable_text  ←  ui
   `formats/generator/` is not a format: the test log generator, compiled only for the
   unittests and the `gen_log` tool (`.ai/knowledge/formats.md`, The Log Generator).
 - `domain/`: documents, indexes, anchors, the files of an archive a log can be opened of
-  (`archive_members`). Knows formats only through `LogFormat`,
+  (`archive_members`); `Records.columns` (of the format the records were
+  given with); stores of records in memory for the tests of readers (`domain/index/test_store`,
+  unittests only: a source that grows and may be lost, `storeOf`); the time of a record in a time column
+  (`domain/time_column`: `TimeColumn.find` by id or the first Time column, why there is none
+  as `NoTimeColumn`; `mcp/time_text.timeColumnOf` turns that into the model's error). Knows formats only through `LogFormat`,
   `detectFormat` and the interfaces a format may add, asked by a cast (`PartedFormat`,
   `TransferringFormat`, both a `MarkedFormat`).
+- `log_algebra/`: the engine of the record sets (`docs/stories/record-sets.md`, being built
+  by the stages of its plan): pure D, no JS, Sciter or MCP. Its values so far: `LogRef` (a
+  document and its generation, no lease) and `LogReading` (with the length of the log then),
+  `numbers` (`RecordNumbers`, sorted and each once, written out or as runs (`Run`, counted:
+  `at` and `rank` by a binary search; every record of a log is one run); `NumberCursor.advance`
+  leaps by an exponential search; `unite`, `intersect`, `subtract`, `complement` take either
+  form and give the lighter one; `cut`; a slice shares the array of its set), `spans` (`Span` of one log with its records as a `utils/interval_set`
+  `Interval`, time, key, `SpanStatus`; `SpanSet` keeps nested spans apart and the reading of
+  each of its logs, `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
+  may be a set; `TableBuilder`; immutable, as every value: it may go to another thread),
+  `computed_records` (`ComputedRecords`: numbers with the reading of their log), `value`
+  (`Value`, `Scalar`), `key` (`Key`: none, columns, or a group extracted from the opening and
+  the closing record, checked when made), `core_error` (`CoreError`; `CoreException` inside,
+  made by `badArgument`, `internalFault`, `logClosed`, `cancelled`; `coreErrorOf` turns the
+  errors of the layers below into one: a text for the window by the kind its caller gives, it
+  may mean a wrong argument or a log no longer there); `log_ref.sharedReading` (the reading
+  of a result of two values: one log, one generation, the shorter snapshot); `log_source`
+  (`LogSource`: reading, columns, `scan` of a computed set as its base, with a limit and a
+  `Direction`), `leased_log` (`LeasedLog`: a `RecordsLease` taken with its generation by the
+  caller, scanned by `scanMatches` on the `ScanResources` of an evaluation: a pool of its own,
+  progress, cancel; a scan holds its own copy of the lease; a scan cut short is no error at
+  its limit, `logClosed` for records lost or closing or the log let go by `close`, else
+  `cancelled`), `predicate` (`Predicate`, a description: and, or, not over conditions
+  (`ModelCondition`) and regexes of the portable dialect, checked when made and again by
+  `compile`, which resolves it against a log's columns into `CompiledPredicate`, a
+  `LogFilter`: the cheap checks first in and and in or), `operations` (run at once over
+  computed values: `all` (one run), `where` / `first` / `last`, the algebra of one log,
+  `within`, `below` / `after` / `before`, slices and positions; every number of a result
+  below the shortest snapshot of its operands).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
@@ -203,7 +238,8 @@ ptable  ←  ptable_text  ←  ui
   errors, answer); the work of a job is a `ToolWork` with a lock of its own over what it found:
   `PreparedSearch` (numbers found, keyed by `SearchQuery.scanKey`, answered from any start
   within it: a continuation picks it up), `PreparedCount` (a count: records folded by
-  `domain/index/record_fold` into tables of groups, `utils/group_table`, keyed by the count
+  `domain/index/record_fold` into tables of groups, `utils/group_table`, a group by
+  `log_core/column_key` or a step of time, keyed by the count
   and its whole range; one count of a session at a time, `Jobs.cancelUnheld`; a count of all
   of a range cut by the load leaves its table, when its job goes, in the session's
   `CountStates` (two at most, by `CountQuery.stateKey`: the key but `partial`), and the next

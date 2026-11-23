@@ -233,22 +233,30 @@ enum size_t answerBudget = 40_000;
 //! @throws ToolError for an id the log has no column of, naming those it has
 const(ColumnInfo)[] chosenColumns(return const(ColumnInfo)[] columns, const(string)[] ids, uint log)
 {
-    import mcp.session : ToolError;
-    import std.algorithm.iteration : map;
-    import std.algorithm.searching : countUntil;
-    import std.format : format;
+    import log_core.column_lookup : columnIndex;
 
     if (ids.length == 0)
         return columns;
     const(ColumnInfo)[] chosen;
     foreach (id; ids)
     {
-        const at = columns.countUntil!(c => c.id == id);
+        const at = columnIndex(columns, id);
         if (at < 0)
-            throw new ToolError(format!`no column "%s" in log %s; its columns: %-(%s, %)`(id, log, columns.map!(c => c.id)));
+            throw noColumnError(columns, id, log);
         chosen ~= columns[at];
     }
     return chosen;
+}
+
+//! @returns the error (a ToolError) of a column `id` the log `log` of `columns` hasn't,
+//!   naming those it has
+Exception noColumnError(const(ColumnInfo)[] columns, string id, uint log)
+{
+    import log_core.column_lookup : columnIdsText;
+    import mcp.session : ToolError;
+    import std.format : format;
+
+    return new ToolError(format!`no column "%s" in log %s; its columns: %s`(id, log, columnIdsText(columns)));
 }
 
 //! @brief Writes the record `record` < records.length as a line of `line` and as data

@@ -30,11 +30,21 @@ class RegexError : Exception
 //! A compiled expression: by the JIT where the library has it, and by the interpreter for the
 //! texts the stack of the JIT is too small for. The binding gives the JIT 1 MB, and a group
 //! repeated by the character (`(.)*x`, `"(?:\\.|[^"])*"`) takes it all at some 40 thousand units:
-//! the interpreter keeps its frames on the heap and goes on (`Limits.heap`)
-private struct Compiled
+//! the interpreter keeps its frames on the heap and goes on (`Limits.heap`).
+//! A class: its copies in a `TextRegex` are references, so no struct that holds one has a
+//! postblit or a destructor to infer. Those of `pcre2.Regex` are `pure`, but the compiler infers
+//! the purity of the generated ones in the order it meets the types, and with
+//! `log_algebra/predicate` (a recursive `Node` with a `pure` copy) that order broke them: a build
+//! of the program refused, or an expression released twice
+private final class Compiled
 {
     Regex regex;
     Regex interpreted; // only if `regex` runs by the JIT
+
+    this(Regex regex) nothrow
+    {
+        this.regex = regex;
+    }
 }
 
 //! What a group of an expression took of a text, in UTF-16 units
@@ -99,6 +109,8 @@ struct TextRegex
     //!   match in `text`
     Capture capture(const(wchar)[] text, size_t group) const
     {
+        if (_compiled is null)
+            return Capture.init;
         auto scratch = Scratch.take();
         if (matched(scratch, _compiled, text) != MatchStatus.match || group > uint.max)
             return Capture.init;
@@ -110,6 +122,8 @@ struct TextRegex
     //! not overlapping, empty ones too, until it returns false.
     void forEachMatch(const(wchar)[] text, scope bool delegate(size_t start, size_t end) sink) const
     {
+        if (_compiled is null)
+            return;
         auto scratch = Scratch.take();
         size_t given; // the matches given to the sink
         // A lone surrogate is read as U+FFFD: of the same length, the offsets are those of `text`
@@ -581,7 +595,7 @@ private Compiled tryCompile(const(wchar)[] pattern, bool ignoreCase, bool dialec
     // script, not so in the portable dialect
     const flags = Flags.utf | (dialect ? Flags.none : Flags.ucp) | Flags.dollarEndOnly
         | (ignoreCase ? Flags.caseless : Flags.none);
-    Compiled compiled = {regex: Regex.compile(pattern, flags, error)};
+    auto compiled = new Compiled(Regex.compile(pattern, flags, error));
     if (compiled.regex.valid && compiled.regex.jitEnabled)
     {
         CompileError none; // it compiled once: it does again
@@ -614,15 +628,17 @@ private immutable(wchar)[] escaped(const(wchar)[] text) pure
 //!   that runs out of its limits (a runaway one, `Limits` of the binding) matches nothing.
 //!   A lone surrogate is read as U+FFFD (a text cut, a log that is not what it says); a text
 //!   with no surrogate at all is not checked by the engine (`matchLossy` of the binding)
-private bool found(ref const Compiled compiled, const(wchar)[] text)
+private bool found(const Compiled compiled, const(wchar)[] text)
 {
+    if (compiled is null) // a TextRegex that was never compiled finds nothing
+        return false;
     auto scratch = Scratch.take();
     return matched(scratch, compiled, text) == MatchStatus.match;
 }
 
 //! @return how the first match in `text` ended, its groups in `scratch`: by the interpreter
 //!   if the stack of the JIT ran out
-private MatchStatus matched(ref Scratch scratch, ref const Compiled compiled, const(wchar)[] text)
+private MatchStatus matched(ref Scratch scratch, const Compiled compiled, const(wchar)[] text)
 {
     const status = scratch.data.matchLossy(compiled.regex, text);
     if (status == MatchStatus.jitStackLimit && compiled.interpreted.valid)

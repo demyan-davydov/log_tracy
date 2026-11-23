@@ -4,13 +4,13 @@
 //! and a time the model gives, read back into what a record stores (readTime, readSeconds:
 //! log_core/log_message.TimeKind; a local time is stored as if it were UTC, one without a
 //! year in the year 2000). Both ways in one place, so that what an answer shows reads back;
-//! and the time of a record in a time column (TimeColumn: a record whose time is of another
-//! kind than its column's has none there).
+//! and the time column a tool names, its times written and read (domain/time_column finds
+//! the time of a record in it).
 module mcp.time_text;
 
-import domain.index.record_store : Records;
+import domain.time_column : TimeColumn;
 import log_core.log_format : ColumnInfo;
-import log_core.log_message : LogMessage, TimeKind;
+import log_core.log_message : TimeKind;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 
@@ -80,119 +80,74 @@ string durationText(long units, long unitsPerSecond)
     return format!"%s%s.%0*d"(units < 0 ? "-" : "", magnitude / unitsPerSecond, digits, magnitude % unitsPerSecond);
 }
 
-//! @brief The time of a record in a time column of a log: the time of a Time column (when the
-//! record's is of the column's kind), the number of a Duration column. Read from any thread
-struct TimeColumn
+//! @returns the column of a log named `id`, or its first Time column if `id` is empty
+//!   (domain/time_column)
+//! @throws ToolError if there is none
+TimeColumn timeColumnOf(const(ColumnInfo)[] columns, string id, uint log)
 {
-    private const(ColumnInfo)[] _column; // the one
+    import domain.time_column : NoTimeColumn;
+    import mcp.record_text : noColumnError;
+    import mcp.session : ToolError;
+    import std.format : format;
 
-    //! @returns the column
-    ref const(ColumnInfo) info() const return pure nothrow @nogc
+    TimeColumn column;
+    final switch (TimeColumn.find(columns, id, column))
     {
-        return _column[0];
+    case NoTimeColumn.none:
+        return column;
+    case NoTimeColumn.noTimeColumn:
+        throw new ToolError(format!"log %s has no time column"(log));
+    case NoTimeColumn.unknownColumn:
+        throw noColumnError(columns, id, log);
+    case NoTimeColumn.notTime:
+        throw new ToolError(format!"column %s of log %s is no time: give a time or duration column"(id, log));
     }
+}
 
-    //! @returns the column of a log named `id`, or its first Time column if `id` is empty
-    //! @throws ToolError if there is none
-    static TimeColumn of(const(ColumnInfo)[] columns, string id, uint log)
+//! @returns a time of the column `column` as the answers write it
+string columnTimeText(in TimeColumn column, long time, immutable TimeZone zone)
+{
+    import log_core.log_format : ColumnKind;
+
+    return column.info.kind == ColumnKind.Time ? timeText(time, column.info.timeKind, zone)
+        : durationText(time, column.info.unitsPerSecond);
+}
+
+//! @returns a time the model gave, in the terms of the column `column`; `dateOfLog` set if it
+//!   named the time of day only. `day`: a time of the log, for that date
+//! @throws ToolError for a wrong one
+long readColumnTime(in TimeColumn column, const JSONValue value, string name, immutable TimeZone zone, long day,
+    ref bool dateOfLog)
+{
+    import log_core.log_format : ColumnKind;
+    import mcp.session : ToolError;
+    import std.conv : to;
+    import std.json : JSONType;
+
+    string text;
+    switch (value.type)
     {
-        import log_core.log_format : ColumnKind;
-        import mcp.record_text : chosenColumns;
-        import mcp.session : ToolError;
-        import std.algorithm.searching : countUntil;
-        import std.format : format;
-
-        if (id.length == 0)
-        {
-            const at = columns.countUntil!(c => c.kind == ColumnKind.Time);
-            if (at < 0)
-                throw new ToolError(format!"log %s has no time column"(log));
-            return TimeColumn(columns[at .. at + 1]);
-        }
-        const column = chosenColumns(columns, [id], log);
-        if (column[0].kind != ColumnKind.Time && column[0].kind != ColumnKind.Duration)
-            throw new ToolError(format!"column %s of log %s is no time: give a time or duration column"(id, log));
-        return TimeColumn(column);
+    case JSONType.string:
+        text = value.str;
+        break;
+    case JSONType.integer:
+    case JSONType.uinteger:
+    case JSONType.float_:
+        text = value.toString;
+        break;
+    default:
+        throw new ToolError(`"` ~ name ~ `" is a time as a text, or seconds as a number`);
     }
-
-    //! @returns true if the column holds a moment (absolute or local), not a time since boot
-    //!   or a duration: a time of day means something, binary search may apply
-    bool moment() const pure nothrow @nogc
+    if (column.moment)
     {
-        import log_core.log_format : ColumnKind;
-
-        return info.kind == ColumnKind.Time && (info.timeKind == TimeKind.Absolute || info.timeKind == TimeKind.Local
-            || info.timeKind == TimeKind.LocalNoYear);
+        const read = readTime(text, column.info.timeKind, zone, day);
+        dateOfLog |= read.dateOfLog;
+        return read.nanoseconds;
     }
-
-    //! @returns true and its time in `time` if the record `msg` has one in the column
-    bool timeOf(ref const(LogMessage!wchar) msg, out long time) const pure nothrow @nogc
-    {
-        import log_core.log_format : ColumnKind;
-
-        if (info.kind == ColumnKind.Time)
-        {
-            if (msg.timeKind != info.timeKind)
-                return false;
-            time = msg.timeNs;
-            return true;
-        }
-        if (!msg.hasField(info.field))
-            return false;
-        time = msg.number(info.field);
-        return true;
-    }
-
-    //! @returns true and the time of the record `record` in `time` if it can be read and has one
-    bool timeAt(ref const Records records, size_t record, ref LogMessage!wchar msg, out long time) const
-    {
-        return records.decode(record, msg) && timeOf(msg, time);
-    }
-
-    //! @returns a time of the column as the answers write it
-    string text(long time, immutable TimeZone zone) const
-    {
-        import log_core.log_format : ColumnKind;
-
-        return info.kind == ColumnKind.Time ? timeText(time, info.timeKind, zone) : durationText(time,
-            info.unitsPerSecond);
-    }
-
-    //! @returns a time the model gave, in the column's terms; `dateOfLog` set if it named the
-    //!   time of day only. `day`: a time of the log, for that date
-    //! @throws ToolError for a wrong one
-    long read(const JSONValue value, string name, immutable TimeZone zone, long day, ref bool dateOfLog) const
-    {
-        import log_core.log_format : ColumnKind;
-        import mcp.session : ToolError;
-        import std.conv : to;
-        import std.json : JSONType;
-
-        string text;
-        switch (value.type)
-        {
-        case JSONType.string:
-            text = value.str;
-            break;
-        case JSONType.integer:
-        case JSONType.uinteger:
-        case JSONType.float_:
-            text = value.toString;
-            break;
-        default:
-            throw new ToolError(`"` ~ name ~ `" is a time as a text, or seconds as a number`);
-        }
-        if (moment)
-        {
-            const read = readTime(text, info.timeKind, zone, day);
-            dateOfLog |= read.dateOfLog;
-            return read.nanoseconds;
-        }
-        try
-            return readSeconds(text, info.kind == ColumnKind.Time ? 1_000_000_000 : info.unitsPerSecond);
-        catch (ToolError e)
-            throw new ToolError(`"` ~ name ~ `": ` ~ e.msg ~ ": the column " ~ info.id ~ " counts seconds");
-    }
+    try
+        return readSeconds(text, column.info.kind == ColumnKind.Time ? 1_000_000_000 : column.info.unitsPerSecond);
+    catch (ToolError e)
+        throw new ToolError(`"` ~ name ~ `": ` ~ e.msg ~ ": the column " ~ column.info.id ~ " counts seconds");
 }
 
 //! A time the model gave, read
