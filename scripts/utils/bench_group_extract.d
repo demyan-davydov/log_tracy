@@ -2,11 +2,10 @@
 //! record) against a scan by the same expression, a group by template, and a where then a group
 //! (two passes): the store of a log loaded whole, a LeasedLog over it, a pool of all the cores
 //! but one (or the threads given), the best of 3 (docs/experiments/2026-11-23-group-extract.md;
-//! the log of DLT of `gen-log`, with its `id=<n>` and `failed`).
+//! the log of DLT of `gen-log`, with its `id=<n>` and `failed`); what each case found on its line
+//! "answer:", which `bench` checks is the same on both sides.
 //!
-//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
-//!     -I ~/.dub/packages/dxml/0.4.5/dxml/source -J. -Jresources \
-//!     scripts/utils/bench_group_extract.d -of=/tmp/bench_group_extract && /tmp/bench_group_extract <log> [threads]
+//! node scripts/build.mjs bench --bench group-extract --against <rev> <log> [threads]
 import core.time : MonoTime;
 import std.stdio : writefln;
 import std.parallelism : TaskPool, totalCPUs;
@@ -74,27 +73,34 @@ void main(string[] args)
     const byTemplate = compile(Grouping.byTemplate(), columns, reading.clock, "topMessages");
 
     size_t found, groups;
-    writefln("where id=\\d+ (one regex): %s ms, %s records", best({
+    writefln("where id=\\d+ (one regex): %s ms", best({
         found = log.scan(all, idFilter, noLimit, Direction.forward, "where").numbers.length;
-    }), found);
-    writefln("where failed: %s ms, %s records", best({
+    }));
+    writefln("  answer: %s records", found);
+    writefln("where failed: %s ms", best({
         found = log.scan(all, failedFilter, noLimit, Direction.forward, "where").numbers.length;
-    }), found);
-    writefln("group by extract id, no records (distinct): %s ms, %s groups", best({
+    }));
+    writefln("  answer: %s records", found);
+    writefln("group by extract id, no records (distinct): %s ms", best({
         groups = log.group(all, byId, false, "distinct").groups.length;
-    }), groups);
-    writefln("group by extract id, with records (groupBy): %s ms, %s groups", best({
+    }));
+    writefln("  answer: %s groups", groups);
+    writefln("group by extract id, with records (groupBy): %s ms", best({
         groups = log.group(all, byId, true, "groupBy").groups.length;
-    }), groups);
-    writefln("group by template, with records (topMessages): %s ms, %s groups", best({
+    }));
+    writefln("  answer: %s groups", groups);
+    writefln("group by template, with records (topMessages): %s ms", best({
         groups = log.group(all, byTemplate, true, "topMessages").groups.length;
-    }), groups);
-    writefln("where failed, then group by extract id (two passes): %s ms, %s groups", best({
+    }));
+    writefln("  answer: %s groups", groups);
+    writefln("where failed, then group by extract id (two passes): %s ms", best({
         const base = log.scan(all, failedFilter, noLimit, Direction.forward, "where");
         groups = log.group(base, byId, true, "groupBy").groups.length;
-    }), groups);
-    writefln("group by extract (failed) on all, with records: %s ms, %s groups", best({
+    }));
+    writefln("  answer: %s groups", groups);
+    writefln("group by extract (failed) on all, with records: %s ms", best({
         groups = log.group(all, compile(Grouping.byExtract(failedRe, 1), columns, reading.clock, "groupBy"), true,
             "groupBy").groups.length;
-    }), groups);
+    }));
+    writefln("  answer: %s groups", groups);
 }

@@ -1,13 +1,11 @@
 //! Measures the cost of the key of a record (log_core/column_key: columnsKey of the columns of
 //! a sender, messageKey of the template and the sender), what count_by and top_messages of MCP
 //! pay on every record: decoding every record of a log alone, then with each key, on one
-//! thread, the best of 3 (docs/experiments/2026-11-24-key-bytes.md). Built against the sources
-//! of two revisions (`git archive <rev> source resources VERSION` into a folder, -I and -J there)
-//! to compare them.
+//! thread, the best of 3 (docs/experiments/2026-11-24-key-bytes.md); the records decoded and the
+//! sum of the hashes of each key on its line "answer:", which `bench` checks is the same on both
+//! sides (a hash changed on purpose differs too).
 //!
-//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
-//!     -I ~/.dub/packages/dxml/0.4.5/dxml/source -J. -Jresources \
-//!     scripts/utils/bench_key_bytes.d -of=/tmp/bench_key_bytes && /tmp/bench_key_bytes <log> <sender column>...
+//! node scripts/build.mjs bench --bench key-bytes --against <rev> <log> <sender column>...
 import core.time : MonoTime;
 import std.stdio : writefln;
 import domain.index.record_store : RecordStore;
@@ -35,27 +33,34 @@ void main(string[] args)
             if (c.id == id)
                 sender ~= c;
     LogMessage!wchar msg;
+    ulong decoded, sum;
     long best(scope ulong delegate() key)
     {
         long least = long.max;
         foreach (_; 0 .. 3)
         {
             const at = MonoTime.currTime;
-            ulong sum;
+            ulong n, s; // here, not in the frame key() shares: kept in registers
             foreach (i; 0 .. records.length)
                 if (records.decode(i, msg))
-                    sum += key();
+                {
+                    ++n;
+                    s += key();
+                }
+            decoded = n;
+            sum = s;
             const ms = (MonoTime.currTime - at).total!"msecs";
             if (ms < least)
                 least = ms;
-            if (sum == 42)
-                writefln("!");
         }
         return least;
     }
 
     writefln("%s: %s records, sender %s", args[1], records.length, args[2 .. $]);
     writefln("decode only: %s ms", best(() => 0UL));
+    writefln("  answer: %s records", decoded);
     writefln("decode + columnsKey: %s ms", best(() => columnsKey(msg, sender)));
+    writefln("  answer: %s records, key sum %s", decoded, sum);
     writefln("decode + messageKey: %s ms", best(() => messageKey(msg, sender)));
+    writefln("  answer: %s records, key sum %s", decoded, sum);
 }

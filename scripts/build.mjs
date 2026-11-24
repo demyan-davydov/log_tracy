@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { brotliCompress, brotliDecompressSync, constants as zlibConstants } from "node:zlib";
 
-import { BenchError, benchCompileArgs, benchUsage, compareRuns, defaultBenchArgs, formatComparison,
-    parseBenchArgs, runOrder } from "./utils/bench.mjs";
+import { BenchError, benchCompileArgs, benchFile as benchFileOf, benchStem, benchUsage, compareAnswers, compareRuns,
+    defaultBenchArgs, formatAnswerDifference, formatComparison, parseBenchArgs, runOrder } from "./utils/bench.mjs";
 import { filterBuildOutput } from "./build-output-filter.mjs";
 
 export const commands = ["build", "test", "dist", "gen-log", "bench", "pack-libs"];
@@ -48,8 +48,9 @@ Commands:
                   generate a test log (scripts/utils/gen_log.d, built into build/tools/):
                   everything after gen-log is its own, see gen-log --help
   bench [log] [options]
-                  measure this working tree against master with scripts/utils/bench_rows.d
-                  or bench_index.d (scripts/utils/bench.mjs), see bench --help
+                  measure this working tree against master with scripts/utils/bench_rows.d,
+                  bench_index.d or a benchmark of the record sets (scripts/utils/bench.mjs),
+                  see bench --help
   pack-libs       pack the Sciter libraries of libs/ into the archives kept in Git LFS
                   (<library>.br), after an update of Sciter
 
@@ -883,7 +884,7 @@ function benchAgainst(toolArgs, callerDir) {
     if (commit.status !== 0) throw new BuildError(`no commit "${options.against}" in this repository`);
     const ref = commit.stdout.trim();
 
-    const benchFile = `scripts/utils/bench_${options.bench}.d`;
+    const benchFile = benchFileOf(options.bench);
     const sides = [{ name: options.against, tree: mkdtempSync(join(tmpdir(), "dlt-bench-")) },
         { name: "this tree", tree: process.cwd() }];
     const base = sides[0];
@@ -904,7 +905,7 @@ function benchAgainst(toolArgs, callerDir) {
         // the same benchmark on both sides: the working tree's (it builds against older code too)
         copyFileSync(benchFile, join(base.tree, benchFile));
         sides.forEach((side, i) => {
-            const id = `bench_${options.bench}_${i === 0 ? "base" : "change"}`;
+            const id = `${benchStem(options.bench)}_${i === 0 ? "base" : "change"}`;
             side.program = resolve("build/tools", `${id}${process.platform === "win32" ? ".exe" : ""}`);
             const args = benchCompileArgs(dubCompilerFlags(side.tree), options.bench, side.program,
                 resolve("build/tools/obj", id));
@@ -913,7 +914,7 @@ function benchAgainst(toolArgs, callerDir) {
                 throw new BuildError(`Building ${benchFile} of ${side.name} failed.`);
             side.outputs = [];
         });
-        console.log(`Measuring ${log} ${benchArgs.join(" ")}: ${options.runs} runs a side, by turns`);
+        console.log(`Measuring ${[log, ...benchArgs].join(" ")}: ${options.runs} runs a side, by turns`);
         warmPageCache(log);
         for (const [r, order] of runOrder(options.runs).entries()) {
             for (const side of order.map((i) => sides[i])) {
@@ -934,10 +935,16 @@ function benchAgainst(toolArgs, callerDir) {
     console.log(`\n${options.against} (${ref.slice(0, 7)}) against this tree, median (spread) of ${options.runs}; `
         + "less is better:\n");
     process.stdout.write(formatComparison(rows, options.against));
+    // what the sides found: a difference is a failure (exit code 1), the numbers are still told
+    const difference = compareAnswers(base.outputs, sides[1].outputs);
+    if (difference !== null) {
+        process.stdout.write(`\n${formatAnswerDifference(difference, options.against)}`);
+        process.exitCode = 1;
+    }
     if (options.json !== null) {
         const file = resolve(callerDir, options.json);
         writeFileSync(file, JSON.stringify({ against: options.against, commit: ref, bench: options.bench, log,
-            args: benchArgs, runs: options.runs, rows,
+            args: benchArgs, runs: options.runs, rows, answers: difference ?? "same",
             outputs: { base: base.outputs, change: sides[1].outputs } }, null, 2) + "\n");
         console.log(`\nThe numbers: ${file}`);
     }

@@ -386,7 +386,8 @@ ptable  ←  ptable_text  ←  ui
   a running app),
   `app.mjs` (drives a copy of the app through the debug channel), `mcp-smoke.mjs` (the MCP
   adapter over stdio, as a client), `screenshot.mjs`,
-  i18n extraction, benchmarks (`bench_rows.d`, `bench_index.d`). They run from the project
+  i18n extraction, benchmarks (`bench_rows.d`, `bench_index.d`, those of the record sets:
+  `bench_exact_keys.d`, `bench_group_extract.d`, `bench_key_bytes.d`). They run from the project
   root wherever they are called from (`gen-log` runs the generator in the caller's folder:
   the path of a log is the user's). The pure part of `build.mjs` is tested by
   `tests/js/build-script.test.mjs`, the filter of `--brief` by `tests/js/build-output-filter.test.mjs`; Linux and Windows `dist` were not tried on those systems
