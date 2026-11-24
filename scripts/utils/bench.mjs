@@ -1,6 +1,7 @@
 // The pure part of `node scripts/build.mjs bench`, which measures the working tree against a
-// ref (master) with one benchmark of scripts/utils/ (bench_rows.d, bench_index.d): its command line,
-// the numbers read from what a benchmark prints, their comparison and its table. The running
+// ref (master) with one benchmark of scripts/utils/ (bench_rows.d, bench_index.d and those of the record
+// sets): its command line, the numbers read from what a benchmark prints, their comparison and its table,
+// the check that both sides answer alike (its lines "answer:"). The running
 // (a worktree of the ref, the builds, the runs): benchAgainst in build.mjs.
 // Tests: tests/js/bench-script.test.mjs.
 
@@ -19,26 +20,46 @@ Usage: node scripts/build.mjs bench [log] [benchmark arguments] [options] [-- mo
                   ("error&&timeout"; a ref without it takes them for ||); after -- --ignore-case
                   searches all of them in any case;
                   index: [query] [text|regex] [ic|cs] (by default: error);
+                  exact-keys: <case> [threads] (by default: template; the cases:
+                  distinct-id groupby-id template blocks-cols blocks-id);
+                  group-extract: [threads];
+                  key-bytes: <sender column>... (by default: ecu app);
                   after -- the benchmark's own options too: -- --rounds=5
 
 Options:
   --against REF   what to measure against (master): a branch, a tag, a commit
-  --bench rows|index
-                  scripts/utils/bench_rows.d (scrolling, the default) or scripts/utils/bench_index.d
-                  (building the indexes); the working tree's file measures both sides
+  --bench rows|index|exact-keys|group-extract|key-bytes
+                  scripts/utils/bench_rows.d (scrolling, the default), bench_index.d (building
+                  the indexes), or one of the record sets: bench_exact_keys.d (group, blocks),
+                  bench_group_extract.d (where, group), bench_key_bytes.d (the key of a record);
+                  the working tree's file measures both sides, so the ref must have what it
+                  calls (those of the record sets: a commit of the branch record-sets or later)
   --runs N        runs of each side (3), by turns: the median and the spread of each
   --json FILE     also writes the numbers of every run to FILE
   -h, --help      this help
 
 A number met several times in one run (the rounds of bench_index) counts by its best. The
 sides take turns going first, after the log is read once into the page cache; a difference
-within the spreads of both sides is marked "~ noise".
+within the spreads of both sides is marked "~ noise". The lines "answer: …" a benchmark prints
+(the record sets) must be the same in every run of both sides: the first that differs is told.
 `;
 
-export const benches = ["rows", "index"];
+export const benches = ["rows", "index", "exact-keys", "group-extract", "key-bytes"];
 
 /// The arguments of a benchmark when none are given.
-export const defaultBenchArgs = { rows: ["failed", "value"], index: ["error"] };
+export const defaultBenchArgs = { rows: ["failed", "value"], index: ["error"], "exact-keys": ["template"],
+    "group-extract": [], "key-bytes": ["ecu", "app"] };
+
+/// The name of the file of the benchmark `bench` without its folder and extension: its dashes
+/// are underscores there (bench_exact_keys); the programs built of it are named after it too.
+export function benchStem(bench) {
+    return `bench_${bench.replaceAll("-", "_")}`;
+}
+
+/// The source of the benchmark `bench`.
+export function benchFile(bench) {
+    return `scripts/utils/${benchStem(bench)}.d`;
+}
 
 /// A command line not understood: told without a stack (build.mjs's BuildError is the same).
 export class BenchError extends Error {}
@@ -96,17 +117,9 @@ const numberPattern = /\d+(?:\.\d+)?/g;
 /// same step of two searches has two names.
 export function parseMetrics(output) {
     const metrics = [];
-    let header = null;
-    for (const line of output.split(/\r?\n/)) {
-        if (line.trim() === "") continue;
-        const indented = /^\s/.test(line);
-        const text = line.trim().replace(/\s+/g, " ");
-        const colon = text.indexOf(":");
-        const head = colon < 0 ? null : text.slice(0, colon);
-        // a header without a colon is the whole line, its numbers as "…": the same in every run
-        if (!indented) header = head ?? text.replace(numberPattern, "…");
-        const prefix = (indented && header !== null ? `${header} › ` : "") + (head === null ? "" : `${head}: `);
-        for (const part of (colon < 0 ? text : text.slice(colon + 1)).split(/[,;()]/)) {
+    for (const { text, head, prefix, answer } of linesOf(output)) {
+        if (answer) continue;
+        for (const part of (head === null ? text : text.slice(head.length + 1)).split(/[,;()]/)) {
             const numbers = [...part.matchAll(numberPattern)];
             numbers.forEach((match, k) => {
                 const after = part.slice(match.index + match[0].length).trimStart();
@@ -125,6 +138,57 @@ export function parseMetrics(output) {
         }
     }
     return metrics;
+}
+
+/// The lines of an output that aren't empty: `{ text, head, prefix, answer }`, the text with its
+/// spaces collapsed, its head (up to the first colon; null without one), the prefix that names
+/// its numbers (the header above an indented line, then the head) and whether it is an answer
+/// ("answer: …", nothing to measure). The header is the head of the last unindented line, or
+/// that whole line with its numbers as "…" when it has no colon: the same in every run.
+function* linesOf(output) {
+    let header = null;
+    for (const line of output.split(/\r?\n/)) {
+        if (line.trim() === "") continue;
+        const indented = /^\s/.test(line);
+        const text = line.trim().replace(/\s+/g, " ");
+        const colon = text.indexOf(":");
+        const head = colon < 0 ? null : text.slice(0, colon);
+        if (!indented) header = head ?? text.replace(numberPattern, "…");
+        const prefix = (indented && header !== null ? `${header} › ` : "") + (head === null ? "" : `${head}: `);
+        yield { text, head, prefix, answer: head === "answer" };
+    }
+}
+
+/// The answers of a run: its lines "answer: …", each after the header above it.
+function answersOf(output) {
+    return [...linesOf(output)].filter((line) => line.answer)
+        .map(({ text, prefix }) => prefix.slice(0, -"answer: ".length) + text);
+}
+
+/// The first answer of the runs of both sides (`baseOutputs` the ref's, `changeOutputs` the
+/// working tree's) that differs from the answers of the ref's first run: `{ side ("base" or
+/// "change"), run (from 1), expected, got }`, an answer missing or more as null; null when all
+/// agree. An answer is a line "answer: …" (answersOf): the benchmark prints what it found there.
+export function compareAnswers(baseOutputs, changeOutputs) {
+    const expected = answersOf(baseOutputs[0] ?? "");
+    for (const [side, outputs] of [["base", baseOutputs], ["change", changeOutputs]]) {
+        for (const [i, output] of outputs.entries()) {
+            const got = answersOf(output);
+            for (let k = 0; k < Math.max(expected.length, got.length); k++) {
+                if (expected[k] !== got[k])
+                    return { side, run: i + 1, expected: expected[k] ?? null, got: got[k] ?? null };
+            }
+        }
+    }
+    return null;
+}
+
+/// What compareAnswers found, told: the run that differs, the ref's answer and its own.
+export function formatAnswerDifference(difference, against) {
+    const where = `${difference.side === "base" ? against : "this tree"}, run ${difference.run}`;
+    return `answers differ: ${where} against ${against}, run 1\n`
+        + `  expected: ${difference.expected ?? "(none)"}\n`
+        + `  got:      ${difference.got ?? "(none)"}\n`;
 }
 
 function median(values) {
@@ -207,11 +271,11 @@ export function formatComparison(rows, against) {
     return [format(header), ...lines.map(format)].join("\n") + "\n";
 }
 
-/// The arguments of ldc2 for a benchmark (`bench` rows or index) of one side, `dubFlags`
+/// The arguments of ldc2 for a benchmark (`bench`, one of benches) of one side, `dubFlags`
 /// the flags and import paths of dub.sdl as dub describes them in that side's tree: optimized
 /// as docs/performance.md measures, the program at `program`, its objects in `objects`.
 export function benchCompileArgs(dubFlags, bench, program, objects) {
-    return ["-O3", "-release", "-enable-inlining", "-i", ...dubFlags, `scripts/utils/bench_${bench}.d`,
+    return ["-O3", "-release", "-enable-inlining", "-i", ...dubFlags, benchFile(bench),
         `-of=${program}`, `-od=${objects}`, "-oq"];
 }
 

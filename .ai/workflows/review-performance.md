@@ -70,7 +70,9 @@ a reused buffer will do.
    content of a row between frames and makes no garbage in a steady frame (a test); a change of one row repaints that row only.
 6. **The cost is measured, not guessed,** when the change is on a hot path:
    `scripts/utils/bench_rows.d` (per-row work against decode), `scripts/utils/bench_index.d` (indexing),
-   against `master` by `node scripts/build.mjs bench` (`--bench index`). A finding without a
+   against `master` by `node scripts/build.mjs bench` (`--bench index`); the record sets
+   (`log_algebra`, the keys of `log_core/column_key`) by `--bench exact-keys|group-extract|key-bytes`
+   against a commit of `record-sets` or later, their answers checked alike. A finding without a
    measurement is **suspected**.
 
 ## Not This Lens

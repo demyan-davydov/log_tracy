@@ -3,7 +3,8 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseBenchArgs, parseMetrics, compareRuns, formatComparison, benchCompileArgs, benchUsage, runOrder }
+import { parseBenchArgs, parseMetrics, compareRuns, formatComparison, benchCompileArgs, benchUsage, runOrder,
+    benchFile, benchStem, defaultBenchArgs, compareAnswers, formatAnswerDifference }
     from "../../scripts/utils/bench.mjs";
 
 test("bench measures bench_rows against master three times by default, on a generated log", () => {
@@ -132,4 +133,52 @@ test("a difference that rounds to nothing has no sign", () => {
         changeMedian: 99.99, diff: -0.0001, noise: false }], "master");
     assert.match(table, / 0\.0%/);
     assert.doesNotMatch(table, /-0\.0%/);
+});
+
+test("the benchmarks of the record sets are named with dashes, their files with underscores", () => {
+    for (const [bench, file] of [["exact-keys", "bench_exact_keys.d"], ["group-extract", "bench_group_extract.d"],
+        ["key-bytes", "bench_key_bytes.d"], ["rows", "bench_rows.d"]]) {
+        assert.equal(parseBenchArgs(["--bench", bench]).bench, bench);
+        assert.equal(benchFile(bench), `scripts/utils/${file}`);
+        assert.match(benchUsage, new RegExp(bench));
+    }
+    assert.ok(benchCompileArgs([], "exact-keys", "x", "y").includes("scripts/utils/bench_exact_keys.d"));
+    assert.equal(benchStem("exact-keys"), "bench_exact_keys");
+    assert.deepEqual(defaultBenchArgs["exact-keys"], ["template"]);
+    assert.deepEqual(defaultBenchArgs["group-extract"], []);
+    assert.deepEqual(defaultBenchArgs["key-bytes"], ["ecu", "app"]);
+});
+
+const exactKeysRun = (ms, answer) => `template, 9 threads: ${ms} ms, peak 9400 MB, loaded 1000 MB\n`
+    + `  answer: ${answer}\n`;
+
+test("an answer line has no numbers to measure, its case line has", () => {
+    assert.deepEqual(parseMetrics(exactKeysRun(1234, "77 groups, 5 MB keys")), [
+        { name: "template, 9 threads: # ms", unit: "ms", value: 1234 },
+        { name: "template, 9 threads: peak # MB", unit: "MB", value: 9400 },
+        { name: "template, 9 threads: loaded # MB", unit: "MB", value: 1000 },
+    ]);
+});
+
+test("the answers of every run of both sides agree: no difference", () => {
+    assert.equal(compareAnswers([exactKeysRun(10, "77 groups"), exactKeysRun(12, "77 groups")],
+        [exactKeysRun(5, "77 groups"), exactKeysRun(6, "77 groups")]), null);
+    assert.equal(compareAnswers(["a: 1 ms\nlast third / first third: 1.02\n"],
+        ["a: 1 ms\nlast third / first third: 0.97\n"]), null, "only the lines of answer are compared");
+});
+
+test("an answer that differs is told by its side, its run and its header, against the first run of the ref", () => {
+    const difference = compareAnswers([exactKeysRun(10, "77 groups"), exactKeysRun(12, "77 groups")],
+        [exactKeysRun(5, "77 groups"), exactKeysRun(6, "78 groups")]);
+    assert.deepEqual(difference, { side: "change", run: 2, expected: "template, 9 threads › answer: 77 groups",
+        got: "template, 9 threads › answer: 78 groups" });
+    const text = formatAnswerDifference(difference, "master");
+    assert.match(text, /answers differ/);
+    assert.match(text, /this tree, run 2/);
+    assert.match(text, /77 groups/);
+    assert.match(text, /78 groups/);
+    assert.deepEqual(compareAnswers(["a: 1 ms\n  answer: 1\n", "a: 1 ms\n"], ["a: 1 ms\n  answer: 1\n"]),
+        { side: "base", run: 2, expected: "a › answer: 1", got: null }, "an answer missing differs too");
+    assert.match(formatAnswerDifference({ side: "base", run: 2, expected: "a › answer: 1", got: null }, "master"),
+        /master, run 2[\s\S]*none/);
 });

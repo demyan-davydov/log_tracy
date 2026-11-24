@@ -2,15 +2,12 @@
 //! LogSource.group by a value extracted (`id=(\d+)`, with the records or not) and by template,
 //! blocks from `started` to `stopped` by the columns `ecu`, `app` or by the value extracted. The
 //! store of a log loaded whole, a LeasedLog over it; one case a process (its peak memory, by
-//! getrusage, is its own), the best of 3, GC.collect before each. Built against the sources of
-//! two revisions (`git archive <rev> source resources VERSION` into a folder, -I and -J there)
-//! to compare them.
+//! getrusage, is its own), the best of 3, GC.collect before each; what it found on its line
+//! "answer:", which `bench` checks is the same on both sides.
 //!
-//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
-//!     -I ~/.dub/packages/dxml/0.4.5/dxml/source -J. -Jresources \
-//!     scripts/utils/bench_exact_keys.d -of=/tmp/bench_exact_keys && /tmp/bench_exact_keys <log> <case> [threads]
+//! node scripts/build.mjs bench --bench exact-keys --against <rev> <log> <case> [threads]
 //!
-//! Cases: distinct-id groupby-id template blocks-cols blocks-id
+//! Cases: distinct-id groupby-id template blocks-cols blocks-id (scripts/utils/bench.mjs)
 import core.memory : GC;
 import core.time : MonoTime;
 import std.stdio : writefln;
@@ -138,6 +135,6 @@ void main(string[] args)
         if (ms < least)
             least = ms;
     }
-    writefln("%s, %s threads\t%s ms\tpeak %s MB (loaded %s MB)\t%s", kase, threads, least, peakMb(), loadedMb,
-        answer);
+    writefln("%s, %s threads: %s ms, peak %s MB, loaded %s MB", kase, threads, least, peakMb(), loadedMb);
+    writefln("  answer: %s", answer);
 }
