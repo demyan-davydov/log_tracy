@@ -223,6 +223,10 @@ ptable  ←  ptable_text  ←  ui
   `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `materialize` (a page by `slice`,
   read by `rowsOf`), `sortBy` (stable, no value last) and `slice` of a table, in memory; no
   limit on an aggregate that needs every record: a cut one is a wrong answer),
+  `log_algebra/utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
+  numbers from 0 in the order keys come, counts, first and last items; `merge` of a later part
+  gives its numbers in this table; memory of its own, malloc, its bytes in an arena of blocks;
+  the utilities of the engine only live in `log_algebra/utils/`),
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
   `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided flag
   marked, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
