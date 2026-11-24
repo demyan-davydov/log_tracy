@@ -45,7 +45,6 @@
 
         main { size: *; overflow-y: auto; padding: 16dip 20dip; }
         .section { flow: vertical; border-spacing: 12dip; }
-        .section:not(.active) { display: none; }
         .section-title { font-size: 12pt; font-weight: 600; } /* a title, as the others of the app */
 
         .setting-group { margin-bottom: 0; }
@@ -333,8 +332,10 @@
         function showSection(id) {
             for (const tab of $$(".section-tab"))
                 setClass(tab, "active", tab.getAttribute("section") === id);
-            for (const section of $$(".section"))
+            for (const section of $$(".section")) {
                 setClass(section, "active", section.id === id);
+                section.style.display = section.id === id ? "" : "none"; // not by a `:not(.active)` rule: the window hangs (.ai/knowledge/sciter.md)
+            }
         }
 
         document.on("click", ".section-tab", (evt, tab) => {
