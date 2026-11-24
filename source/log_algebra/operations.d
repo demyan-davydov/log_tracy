@@ -186,6 +186,7 @@ version (unittest)
 {
     import domain.document_id : DocumentId;
     import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_algebra.key : Key;
     import log_algebra.log_ref : LogReading, LogRef;
     import log_algebra.caveats : Caveats;
     import log_algebra.spans : Span;
@@ -245,14 +246,15 @@ unittest
     const reading = LogReading(LogRef(DocumentId(1), 1), 40);
     const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(5, 12)), Span(DocumentId(1), Interval(6, 7)),
         Span(DocumentId(1), Interval(30, 35)), Span(DocumentId(2), Interval(0, 100))],
-        [reading, LogReading(LogRef(DocumentId(2), 1), 200)]));
+        [reading, LogReading(LogRef(DocumentId(2), 1), 200)], Key.none));
     const inside = within(a, spans);
     assert(inside.value.numbers.array == [5, 6, 12, 31]);
     assert(inside.value.reading.snapshot == 40, "the shorter snapshot");
     const elsewhere = bare(SpanSet.of([Span(DocumentId(2), Interval(0, 100))],
-        [LogReading(LogRef(DocumentId(2), 1), 200)]));
+        [LogReading(LogRef(DocumentId(2), 1), 200)], Key.none));
     assert(within(a, elsewhere).value.numbers.empty, "no spans of its log");
-    const anew = bare(SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [LogReading(LogRef(DocumentId(1), 2), 40)]));
+    const anew = bare(SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [LogReading(LogRef(DocumentId(1), 2), 40)],
+        Key.none));
     assert(errorOf(within(a, anew)) == CoreErrorKind.logClosed);
 }
 
@@ -269,7 +271,7 @@ unittest
         assert(cut.caveats == a.caveats);
     assert(at(a, 0).caveats == a.caveats && at(a, 9).caveats == a.caveats && rank(a, 7).caveats == a.caveats);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
-    const spans = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [reading]),
+    const spans = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [reading], Key.none),
         Caveats([DocumentId(5)]));
     assert(within(a, spans).caveats == Caveats([DocumentId(2), DocumentId(5)]));
 }
@@ -282,7 +284,7 @@ unittest
 
     const a = set(100, 1, 5, 6);
     LogReading byOther = LogReading(LogRef(DocumentId(1), 1), 100, LogClock(TimeKind.Local, 5, true));
-    const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(5, 6))], [byOther]));
+    const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(5, 6))], [byOther], Key.none));
     const inside = within(a, spans);
     assert(inside.value.numbers.array == [5, 6] && inside.value.reading.clock == a.value.reading.clock);
 }
@@ -313,7 +315,7 @@ unittest
     assert(rest.value.numbers.byRuns && rest.value.numbers.length == 98);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
     const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(10, 19)), Span(DocumentId(1), Interval(40, 44))],
-        [reading]));
+        [reading], Key.none));
     const inside = within(everything, spans);
     assert(inside.value.numbers.byRuns
         && inside.value.numbers.array == RecordNumbers.ofRuns([Run(10, 19), Run(40, 44)]).array);
@@ -373,7 +375,7 @@ unittest
     auto t = TestEvaluation([DocumentId(1): storeOf(4 * scanBlockLength)]);
     const everyRecord = all(t.evaluation, DocumentId(1));
     const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(100, 129)), Span(DocumentId(1), Interval(3000, 3009))],
-        [everyRecord.value.reading]));
+        [everyRecord.value.reading], Key.none));
     const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
     const found = where(t.evaluation, within(everyRecord, spans), sevens);
     assert(found.value.numbers.array == [105, 112, 119, 126, 3003], "the records of the spans only");

@@ -5,8 +5,8 @@
 //! of a record.
 module log_algebra.key;
 
+import log_algebra.clock : LogClock;
 import log_core.log_format : ColumnInfo;
-import utils.hash64 : KeyHash;
 import utils.portable_regex : PortableRegex;
 
 //! What a key is made of
@@ -84,11 +84,12 @@ struct Key
     }
 }
 
-//! @returns `key` resolved against the columns `columns` of a log
+//! @returns `key` resolved against the columns `columns` of a log, its times read by `clock`
+//!   (the bytes of a key of a time column hold the time on the common axis)
 //! @param what - what the key is to its operation, in its errors: a key, a grouping
 //! @throws CoreException (badArgument, named by `where`): a column of the key not there, or
 //!   one to extract from that holds no text
-CompiledKey compile(const Key key, const(ColumnInfo)[] columns, string where, string what = "key")
+CompiledKey compile(const Key key, const(ColumnInfo)[] columns, in LogClock clock, string where, string what = "key")
 {
     import log_algebra.core_error : badArgument;
     import log_core.column_lookup : columnIdsText, columnIndex;
@@ -107,6 +108,7 @@ CompiledKey compile(const Key key, const(ColumnInfo)[] columns, string where, st
     alias Extract = CompiledKey.Extract;
     auto compiled = new CompiledKey;
     compiled._kind = key.kind;
+    compiled._timeOffset = clock.offset;
     final switch (key.kind)
     {
     case KeyKind.none:
@@ -131,10 +133,12 @@ CompiledKey compile(const Key key, const(ColumnInfo)[] columns, string where, st
     return compiled;
 }
 
-//! @brief A key resolved against the columns of a log: the hash of the key of a record as an
-//! opening one and as a closing one (equal for a key of columns). Read from many threads at once
+//! @brief A key resolved against the columns of a log: the key of a record as an opening one and
+//! as a closing one (equal for a key of columns), as its bytes (log_core/column_key: the values
+//! as they are shown; two keys are one when their bytes are). Read from many threads at once
 final class CompiledKey
 {
+    import log_core.column_key : KeyBytes;
     import log_core.log_message : LogMessage;
     import utils.text_regex : TextRegex;
 
@@ -149,49 +153,23 @@ final class CompiledKey
     private const(ColumnInfo)[] _columns; // columns: the ones of the key
     private Extract _open, _close; // extract
     private int _field = -1; // extract: the text field; -1: the text of the record
+    private long _timeOffset; // columns: puts a time of the log on the common axis
 
     private this() pure nothrow @nogc
     {
     }
 
-    //! @returns true and the hash of the key of `msg` as an opening record in `hash`; false if
-    //!   it has none (a group not found). No key (Key.none): true, 0
-    bool openKey(scope ref const(LogMessage!wchar) msg, out KeyHash hash) const
+    //! @returns true and the bytes of the key of `msg` as an opening record in `key` (cleared
+    //!   first); false if it has none (a group not found). No key (Key.none): true, no bytes
+    bool openBytes(scope ref const(LogMessage!wchar) msg, ref KeyBytes key) const
     {
-        return keyOf(msg, _open, hash);
+        return bytesOf(msg, _open, key);
     }
 
     //! @returns ditto, as a closing record
-    bool closeKey(scope ref const(LogMessage!wchar) msg, out KeyHash hash) const
+    bool closeBytes(scope ref const(LogMessage!wchar) msg, ref KeyBytes key) const
     {
-        return keyOf(msg, _close, hash);
-    }
-
-    //! @returns true and the text the key of an extract finds in `msg` as an opening record in
-    //!   `text`; false if it finds none
-    bool openText(scope ref const(LogMessage!wchar) msg, out string text) const
-    in (_kind == KeyKind.extract)
-    {
-        import log_algebra.cells : utf8Of;
-
-        const(wchar)[] found;
-        if (!captured(msg, _open, found))
-            return false;
-        text = utf8Of(found);
-        return true;
-    }
-
-    //! @returns ditto, as a closing record
-    bool closeText(scope ref const(LogMessage!wchar) msg, out string text) const
-    in (_kind == KeyKind.extract)
-    {
-        import log_algebra.cells : utf8Of;
-
-        const(wchar)[] found;
-        if (!captured(msg, _close, found))
-            return false;
-        text = utf8Of(found);
-        return true;
+        return bytesOf(msg, _close, key);
     }
 
     //! @returns what the key is made of
@@ -206,25 +184,23 @@ final class CompiledKey
         return _columns;
     }
 
-    private bool keyOf(scope ref const(LogMessage!wchar) msg, ref const Extract extract, out KeyHash hash) const
+    private bool bytesOf(scope ref const(LogMessage!wchar) msg, ref const Extract extract, ref KeyBytes key) const
     {
-        import log_core.column_key : columnsKey;
-        import utils.hash64 : Hash64;
+        import log_core.column_key : writeColumnsKey;
 
+        key.clear();
         final switch (_kind)
         {
         case KeyKind.none:
             return true;
         case KeyKind.columns:
-            hash = columnsKey(msg, _columns);
+            writeColumnsKey(key, msg, _columns, _timeOffset);
             return true;
         case KeyKind.extract:
             const(wchar)[] found;
             if (!captured(msg, extract, found))
                 return false;
-            Hash64 h;
-            h.put(found);
-            hash = h.value;
+            key.text(found);
             return true;
         }
     }
@@ -313,6 +289,7 @@ unittest
 version (unittest)
 {
     import log_core.log_message : LogMessage;
+    import std.typecons : Nullable;
 
     // The records of `lines` decoded by `format` (plain text if null)
     private LogMessage!wchar[] decoded(string lines, imported!"log_core.log_format".LogFormat format = null)
@@ -326,6 +303,23 @@ version (unittest)
         return all;
     }
 
+    // The bytes of the key of `msg` as an opening (a closing) record by `key`, a copy; none if it has none
+    private Nullable!(immutable(ubyte)[]) opening(const CompiledKey key, ref const(LogMessage!wchar) msg)
+    {
+        import log_core.column_key : KeyBytes;
+
+        KeyBytes bytes;
+        return key.openBytes(msg, bytes) ? typeof(return)(bytes.bytes.idup) : typeof(return).init;
+    }
+
+    private Nullable!(immutable(ubyte)[]) closing(const CompiledKey key, ref const(LogMessage!wchar) msg)
+    {
+        import log_core.column_key : KeyBytes;
+
+        KeyBytes bytes;
+        return key.closeBytes(msg, bytes) ? typeof(return)(bytes.bytes.idup) : typeof(return).init;
+    }
+
     private const(imported!"log_core.log_format".ColumnInfo)[] canColumns()
     {
         import formats.can.candump : CandumpFormat;
@@ -334,19 +328,18 @@ version (unittest)
     }
 }
 
-@("CompiledKey: by columns, the same hash for the same values, as an opening and as a closing record")
+@("CompiledKey: by columns, the same bytes for the same values, as an opening and as a closing record")
 unittest
 {
     import formats.can.candump : CandumpFormat;
 
     auto msgs = decoded("(1.0) can0 123#00\n(2.0) can1 123#00\n(3.0) can0 456#00\n", new CandumpFormat());
-    const key = compile(Key.byColumns(["channel"]), canColumns, "blocks");
-    ulong a, b, c, closing;
-    assert(key.openKey(msgs[0], a) && key.openKey(msgs[1], b) && key.openKey(msgs[2], c));
+    const key = compile(Key.byColumns(["channel"]), canColumns, LogClock.init, "blocks");
+    const a = opening(key, msgs[0]), b = opening(key, msgs[1]), c = opening(key, msgs[2]);
     assert(a == c && a != b);
-    assert(key.closeKey(msgs[0], closing) && closing == a);
-    const both = compile(Key.byColumns(["channel", "id"]), canColumns, "blocks");
-    assert(both.openKey(msgs[0], a) && both.openKey(msgs[2], c) && a != c);
+    assert(closing(key, msgs[0]) == a);
+    const both = compile(Key.byColumns(["channel", "id"]), canColumns, LogClock.init, "blocks");
+    assert(opening(both, msgs[0]) != opening(both, msgs[2]));
 }
 
 @("CompiledKey: by extract, the group of its own expression in each record; none found, no key")
@@ -354,12 +347,12 @@ unittest
 {
     auto msgs = decoded("start 42\nend 42\nstart x\nend 7\n");
     const key = compile(Key.byExtract(PortableRegex.parse(`start (\d+)`), PortableRegex.parse(`end (\d+)`), 1), null,
-        "blocks");
-    ulong opened, closed, other;
-    assert(key.openKey(msgs[0], opened) && key.closeKey(msgs[1], closed) && opened == closed);
-    assert(!key.openKey(msgs[2], other), "no group: no key");
-    assert(!key.closeKey(msgs[0], other), "the closing expression on an opening record");
-    assert(key.closeKey(msgs[3], other) && other != opened);
+        LogClock.init, "blocks");
+    const opened = opening(key, msgs[0]);
+    assert(!opened.isNull && closing(key, msgs[1]) == opened);
+    assert(opening(key, msgs[2]).isNull, "no group: no key");
+    assert(closing(key, msgs[0]).isNull, "the closing expression on an opening record");
+    assert(!closing(key, msgs[3]).isNull && closing(key, msgs[3]) != opened);
 }
 
 @("CompiledKey: by extract in a text column")
@@ -369,9 +362,58 @@ unittest
 
     auto msgs = decoded("(1.0) can0 123#00\n(2.0) can1 123#00\n", new CandumpFormat());
     const key = compile(Key.byExtract(PortableRegex.parse(`can(\d)`), PortableRegex.parse(`can(\d)`), 1, "channel"),
-        canColumns, "blocks");
-    ulong a, b;
-    assert(key.openKey(msgs[0], a) && key.openKey(msgs[1], b) && a != b);
+        canColumns, LogClock.init, "blocks");
+    assert(!opening(key, msgs[0]).isNull && opening(key, msgs[0]) != opening(key, msgs[1]));
+}
+
+@("CompiledKey: the bytes of a key of columns are the values as they are shown, the time on the axis by the clock")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_algebra.clock : LogClock;
+    import log_core.column_key : KeyBytes, writeColumnsKey;
+    import log_core.log_message : TimeKind;
+
+    auto msgs = decoded("(1.0) can0 123#00\n(2.0) can1 123#00\n", new CandumpFormat());
+    const clock = LogClock(TimeKind.None, 5_000, true);
+    const key = compile(Key.byColumns(["time", "channel"]), canColumns, clock, "blocks");
+    KeyBytes bytes, expected;
+    assert(key.openBytes(msgs[1], bytes));
+    writeColumnsKey(expected, msgs[1], key.columns, clock.offset);
+    assert(bytes.bytes == expected.bytes);
+    assert(key.closeBytes(msgs[1], bytes) && bytes.bytes == expected.bytes, "the same as a closing record");
+    writeColumnsKey(expected, msgs[1], key.columns);
+    assert(bytes.bytes != expected.bytes, "the time of the log's own, not of the axis");
+}
+
+@("CompiledKey: the bytes of a key extracted are the text of the group of its own expression; none found, no key")
+unittest
+{
+    import log_algebra.clock : LogClock;
+    import log_core.column_key : KeyBytes;
+
+    auto msgs = decoded("start 42\nend 42\nstart x\n");
+    const key = compile(Key.byExtract(PortableRegex.parse(`start (\d+)`), PortableRegex.parse(`end (\d+)`), 1), null,
+        LogClock.init, "blocks");
+    KeyBytes opened, closed, expected;
+    assert(key.openBytes(msgs[0], opened) && key.closeBytes(msgs[1], closed));
+    expected.clear();
+    expected.text("42"w);
+    assert(opened.bytes == expected.bytes && closed.bytes == expected.bytes);
+    assert(!key.openBytes(msgs[2], opened), "no group: no key");
+    assert(!key.closeBytes(msgs[0], closed), "the closing expression on an opening record");
+}
+
+@("CompiledKey: no key, no bytes: every record pairs with every other")
+unittest
+{
+    import log_algebra.clock : LogClock;
+    import log_core.column_key : KeyBytes;
+
+    auto msgs = decoded("x\n");
+    KeyBytes bytes;
+    bytes.text("old"w);
+    assert(compile(Key.none, null, LogClock.init, "blocks").openBytes(msgs[0], bytes) && bytes.bytes.length == 0);
 }
 
 @("compile: no key pairs every record; a column not there or not of text is a wrong argument, named by the operation")
@@ -381,13 +423,12 @@ unittest
     import std.exception : collectException;
 
     auto msgs = decoded("x\n");
-    ulong hash;
-    assert(compile(Key.none, null, "blocks").openKey(msgs[0], hash));
+    assert(opening(compile(Key.none, null, LogClock.init, "blocks"), msgs[0]) == [], "every record: one key, no bytes");
     foreach (bad; [Key.byColumns(["nope"]),
             Key.byExtract(PortableRegex.parse(`(\d)`), PortableRegex.parse(`(\d)`), 1, "id"),
             Key.byExtract(PortableRegex.parse(`(\d)`), PortableRegex.parse(`(\d)`), 1, "nope")])
     {
-        auto e = collectException!CoreException(compile(bad, canColumns, "gapRuns"));
+        auto e = collectException!CoreException(compile(bad, canColumns, LogClock.init, "gapRuns"));
         assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "gapRuns");
     }
 }

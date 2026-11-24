@@ -16,7 +16,6 @@ import log_algebra.spans : SpanSet;
 import log_algebra.table : Table;
 import log_algebra.value : Elapsed, Moment, Number;
 import std.typecons : Nullable;
-import utils.hash64 : KeyHash;
 import utils.portable_regex : PortableRegex;
 
 //! @returns how many records `a` has; the log is not read
@@ -61,10 +60,7 @@ private Caveated!Table grouped(string op, LogSources logs, const Caveated!Comput
     if (withRecords)
         fields ~= Field("records", CellType.records);
     auto builder = TableBuilder(fields.idup);
-    KeyHash[] keys;
-    foreach (ref g; groups.groups)
-        keys ~= g.key;
-    const numbers = withRecords ? groupNumbers(groups.keyedRecords, groups.keys, keys) : null;
+    const numbers = withRecords ? groupNumbers(groups.keyedRecords, groups.groupOf, groups.groups.length) : null;
     // Rows made not to be changed: the builder takes them without a copy
     foreach (i, ref g; groups.groups)
     {
@@ -84,6 +80,15 @@ private Caveated!Table grouped(string op, LogSources logs, const Caveated!Comput
     return Caveated!Table(builder.build(), a.caveats);
 }
 
+// The numbers of `count` groups, in order
+private uint[] allGroups(size_t count) pure nothrow
+{
+    auto ids = new uint[count];
+    foreach (i, ref id; ids)
+        id = cast(uint) i;
+    return ids;
+}
+
 //! @returns the `n` most frequent templates of the texts of the records of `a` (the least
 //!   frequent ones with `least`), apart for each sender by the columns `per`: a row each, the
 //!   template and the sender, `count`, `records`; the same count by their first records
@@ -94,7 +99,6 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
 {
     import log_algebra.core_error : badArgument;
     import log_algebra.grouping : compile, groupNumbers;
-    import log_algebra.log_source : RecordGroup;
     import log_algebra.table : Cell, CellType, Field, TableBuilder;
     import std.algorithm.mutation : SwapStrategy;
     import std.algorithm.sorting : sort;
@@ -109,18 +113,17 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
     auto source = logs.of(a.value.reading.log.log, op);
     const compiled = compile(Grouping.byTemplate(per), source.columns, source.reading.clock, op);
     const groups = source.group(a.value, compiled, true, op);
-    auto chosen = groups.groups.dup; // in the order of their first records: a stable sort keeps it for a tie
-    chosen.sort!((x, y) => least ? x.count < y.count : x.count > y.count, SwapStrategy.stable);
+    // The numbers of the groups, in the order of their first records: a stable sort keeps it for a tie
+    auto chosen = allGroups(groups.groups.length);
+    const all = groups.groups;
+    chosen.sort!((x, y) => least ? all[x].count < all[y].count : all[x].count > all[y].count, SwapStrategy.stable);
     if (chosen.length > n)
         chosen = chosen[0 .. n];
-    KeyHash[] keys;
-    foreach (ref g; chosen)
-        keys ~= g.key;
-    const numbers = groupNumbers(groups.keyedRecords, groups.keys, keys);
+    const numbers = groupNumbers(groups.keyedRecords, groups.groupOf, chosen, all.length);
     auto builder = TableBuilder((compiled.fields ~ [Field("count", CellType.integer), Field("records",
         CellType.records)]).idup);
-    foreach (i, ref g; chosen)
-        builder.addRow(g.cells ~ [immutable Cell(cast(long) g.count),
+    foreach (i, id; chosen)
+        builder.addRow(all[id].cells ~ [immutable Cell(cast(long) all[id].count),
             immutable Cell(ComputedRecords(groups.reading, numbers[i]))]);
     return Caveated!Table(builder.build(), a.caveats);
 }
@@ -152,13 +155,10 @@ private Caveated!Table extracted(LogSources logs, const Caveated!ComputedRecords
     auto source = logs.of(a.value.reading.log.log, op);
     const compiled = compile(byValue, source.columns, source.reading.clock, op);
     const groups = source.group(a.value, compiled, true, op);
-    immutable(Cell)[][KeyHash] cellsOf;
-    foreach (ref g; groups.groups)
-        cellsOf[g.key] = g.cells;
     static immutable fields = [Field("record", CellType.integer), Field("value", CellType.text)];
     auto builder = TableBuilder(fields);
     foreach (i, record; groups.keyedRecords) // in the order of their numbers; a row not copied by the builder
-        builder.addRow([immutable Cell(long(record)), cellsOf[groups.keys[i]][0]]);
+        builder.addRow([immutable Cell(long(record)), groups.groups[groups.groupOf[i]].cells[0]]);
     return Caveated!Table(builder.build(), a.caveats);
 }
 
@@ -326,6 +326,7 @@ version (unittest)
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.core_error : CoreErrorKind, CoreException;
     import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.key : Key;
     import log_algebra.operations : all, numbers;
     import log_algebra.table : CellType, NoValue;
     import log_core.log_message : TimeKind;
@@ -395,7 +396,7 @@ unittest
     a.caveats = Caveats(null, true);
     assert(count(a).value == Number(7) && count(a).caveats == a.caveats);
     const spans = Caveated!SpanSet(SpanSet.of([Span(one, Interval(0, 1)), Span(one, Interval(4, 9))],
-        [LogReading(LogRef(one, 1), 30)]));
+        [LogReading(LogRef(one, 1), 30)], Key.none));
     assert(count(spans).value == Number(2));
 }
 

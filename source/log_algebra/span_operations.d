@@ -18,7 +18,6 @@ import domain.time_search : TimeInterval;
 import log_algebra.spans : Span, SpanSet, SpanStatus;
 import log_algebra.table : Table;
 import log_algebra.value : Elapsed;
-import utils.hash64 : KeyHash;
 
 //! No limit to the length of a block
 enum Elapsed noMaxSpan = Elapsed(long.max);
@@ -39,6 +38,7 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
     import P = log_algebra.predicate;
     import log_algebra.log_ref : mayGrow;
     import log_algebra.spans : noTime;
+    import log_algebra.utils.key_table : KeyTable;
     import log_core.column_lookup : firstTimeColumn;
 
     enum op = "blocks";
@@ -55,24 +55,25 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
     // 2026-11-23-blocks-two-regexes.md). One scan again, without mergedMarks, once the engine
     // of regular expressions is our own: docs/backlog.md, the item of our own copy of
     // std.regex. The progress of the evaluation counts the records of the base twice
-    const compiledKey = K.compile(key, columns, op);
-    const opening = source.mark(set, [P.compile(open, columns, op)], compiledKey, op);
-    const closing = source.mark(set, [P.compile(close, columns, op)], compiledKey, op);
+    const compiledKey = K.compile(key, columns, source.reading.clock, op);
+    KeyTable!() keys; // of both scans: a key has one number in both
+    const opening = source.mark(set, [P.compile(open, columns, op)], compiledKey, keys, op);
+    const closing = source.mark(set, [P.compile(close, columns, op)], compiledKey, keys, op);
     const reading = opening.reading.snapshot <= closing.reading.snapshot ? opening.reading : closing.reading;
     const numbers = set.numbers.cut(0, reading.snapshot);
     if (numbers.empty)
-        return Caveated!SpanSet(SpanSet.of(null, [reading]), base.caveats);
+        return Caveated!SpanSet(SpanSet.of(null, [reading], key), base.caveats);
     const lastRecord = numbers.at(numbers.length - 1);
     // The closings as bit 2: a filter of its own was bit 1 in its scan
     auto closings = closing.rows.dup;
     foreach (ref row; closings)
         row.matched = 2;
     auto spans = pairBlocks(reading.log.log, mergedMarks(opening.rows, closings),
-        BlockRules(1, 2, key.kind != KeyKind.none, maxSpan.ns),
+        BlockRules(1, 2, maxSpan.ns),
         lastRecord);
     bool unclosed;
     foreach (ref span; spans)
-        unclosed |= span.status == SpanStatus.unclosed;
+        unclosed |= span.block.status == SpanStatus.unclosed;
     Caveats caveats = base.caveats;
     if (unclosed)
     {
@@ -81,19 +82,19 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
         const hasEnd = firstTimeColumn(columns) >= 0
             && source.edgeTime(ComputedRecords.allBelow(reading, lastRecord + 1), Direction.backward, end, op);
         foreach (ref span; spans)
-            if (span.status == SpanStatus.unclosed && hasEnd)
+            if (span.block.status == SpanStatus.unclosed && hasEnd)
             {
-                span.end = end;
-                if (span.start != noTime && span.end < span.start) // a clock gone back
+                span.time.end = end;
+                if (span.time.start != noTime && span.time.end < span.time.start) // a clock gone back
                 {
-                    span.end = span.start;
-                    span.start = end;
+                    span.time.end = span.time.start;
+                    span.time.start = end;
                 }
             }
         // The next records of a growing log may close them
         caveats = caveats.join(Caveats(null, mayGrow(reading, source.reading)));
     }
-    return Caveated!SpanSet(SpanSet.of(spans, [reading]), caveats);
+    return Caveated!SpanSet(SpanSet.of(spans, [reading], key), caveats);
 }
 
 //! @returns the rows of `a` and `b` (each in the order of their numbers) in that order, a
@@ -146,35 +147,35 @@ Caveated!SpanSet gapRuns(LogSources logs, const Caveated!ComputedRecords a, Elap
             points ~= GapPoint(timed.record, timed.ns);
     }
     else
-        points = source.keyedTimesOf(set, compile(key, source.columns, op), op);
+        points = source.keyedTimesOf(set, compile(key, source.columns, source.reading.clock, op), op);
     // Its last runs may go on with the next records of a growing log
     const caveats = a.caveats.join(Caveats(null, points.length && mayGrow(reading, source.reading)));
     return Caveated!SpanSet(SpanSet.of(gapRunsOf(reading.log.log, points, gap.ns, key.kind != KeyKind.none),
-        [reading]), caveats);
+        [reading], key), caveats);
 }
 
 //! @returns the spans of `s` a block left unclosed
 Caveated!SpanSet unclosed(const Caveated!SpanSet s)
 {
-    return picked(s, (ref const Span span) => span.status == SpanStatus.unclosed);
+    return picked(s, (ref const Span span) => span.block.status == SpanStatus.unclosed);
 }
 
 //! @returns the spans of `s` of a closing without an opening
 Caveated!SpanSet orphans(const Caveated!SpanSet s)
 {
-    return picked(s, (ref const Span span) => span.status == SpanStatus.orphanClose);
+    return picked(s, (ref const Span span) => span.block.status == SpanStatus.orphanClose);
 }
 
 //! @returns the spans of `s` over the limit of their length
 Caveated!SpanSet overLimit(const Caveated!SpanSet s)
 {
-    return picked(s, (ref const Span span) => span.status == SpanStatus.overLimit);
+    return picked(s, (ref const Span span) => span.block.status == SpanStatus.overLimit);
 }
 
 //! @returns the spans of `s` nested from `min` to `max` deep (Span.depth: 0, 0 the outer ones)
 Caveated!SpanSet atDepth(const Caveated!SpanSet s, uint min, uint max)
 {
-    return picked(s, (ref const Span span) => span.depth >= min && span.depth <= max);
+    return picked(s, (ref const Span span) => span.block.depth >= min && span.block.depth <= max);
 }
 
 // The spans of `s` `keep` keeps, with its readings and caveats: in memory, no log read
@@ -184,7 +185,7 @@ private Caveated!SpanSet picked(const Caveated!SpanSet s, scope bool delegate(re
     foreach (ref span; s.value.spans)
         if (keep(span))
             kept ~= span;
-    return Caveated!SpanSet(SpanSet.of(kept, s.value.readings), s.caveats);
+    return Caveated!SpanSet(s.value.withSpans(kept), s.caveats);
 }
 
 //! @returns the first record of each span of `s` of the log `log`, as the evaluation reads it
@@ -222,12 +223,12 @@ private Caveated!ComputedRecords bounds(string op, LogSources logs, const Caveat
 
 //! @returns a row a span of `s`, in its order: log, first and last records, start (on the
 //!   common axis, by the clock of the evaluation), duration, status, depth; no start and
-//!   duration for a span without time; then the cells of its key by `key` (none: no fields),
-//!   as groupBy has them: read from the first record of the span (of a closing alone, by the
-//!   closing expression), no value if it is not the key the span was paired by. The caveats of `s`
+//!   duration for a span without time; then the cells of the key its spans were made by
+//!   (SpanSet.key; none: no fields), as groupBy has them: read from the first record of the span
+//!   (of a closing alone, by the closing expression). The caveats of `s`
 //! @throws CoreException: badArgument for a key the log can't take, or of columns of other
 //!   kinds in the logs of `s`; logClosed, cancelled
-Caveated!Table durations(LogSources logs, const Caveated!SpanSet s, const Key key = Key.none)
+Caveated!Table durations(LogSources logs, const Caveated!SpanSet s)
 {
     import log_algebra.clock : minus;
     import log_algebra.spans : noTime;
@@ -237,6 +238,7 @@ Caveated!Table durations(LogSources logs, const Caveated!SpanSet s, const Key ke
     static immutable fields = [Field("log", CellType.integer), Field("first", CellType.integer),
         Field("last", CellType.integer), Field("start", CellType.time), Field("duration", CellType.duration),
         Field("status", CellType.text), Field("depth", CellType.integer)];
+    const key = s.value.key;
     SpanKeys keys;
     if (key.kind != KeyKind.none)
         keys = spanKeys(logs, s.value, key);
@@ -244,11 +246,11 @@ Caveated!Table durations(LogSources logs, const Caveated!SpanSet s, const Key ke
     foreach (ref span; s.value.spans)
     {
         const clock = logs.of(span.log, "durations").reading.clock;
-        const timed = span.start != noTime && span.end != noTime;
+        const start = span.time.start;
         Cell[] row = [Cell(long(span.log.toInt)), Cell(cast(long) span.records.first),
-            Cell(cast(long) span.records.last), span.start != noTime ? Cell(clock.onAxis(span.start)) : Cell(NoValue()),
-            timed ? Cell(minus(span.end, span.start)) : Cell(NoValue()), Cell(span.status.to!string),
-            Cell(long(span.depth))];
+            Cell(cast(long) span.records.last), start != noTime ? Cell(clock.onAxis(start)) : Cell(NoValue()),
+            span.time.known ? Cell(minus(span.time.end, start)) : Cell(NoValue()), Cell(span.block.status.to!string),
+            Cell(long(span.block.depth))];
         if (key.kind != KeyKind.none)
             row ~= keys.cellsOf(span);
         builder.addRow(row);
@@ -257,54 +259,42 @@ Caveated!Table durations(LogSources logs, const Caveated!SpanSet s, const Key ke
 }
 
 // The cells of the keys of spans, read from their first records: for each first record, its
-// key as an opening and as a closing record (a hash and cells), by its log
+// key as an opening and as a closing record (no value where it has none), by its log
 private struct SpanKeys
 {
     import log_algebra.table : Cell, Field;
 
     immutable(Field)[] fields;
-    RoleKeys[uint][DocumentId] byRecord;
+    immutable(Cell)[][uint][DocumentId] byRecord; // the cells of both roles, one after the other
 
-    // The cells of the key of `span`; no value if its first record has not the key it was paired by
+    // The cells of the key of `span`, read from its first record in its role
     Cell[] cellsOf(ref const Span span) const
     {
         import log_algebra.table : NoValue;
 
-        auto none = new Cell[fields.length];
-        none[] = Cell(NoValue());
-        if (!span.keyed)
-            return none;
         const ofLog = span.log in byRecord;
-        const keys = ofLog is null ? null : cast(uint) span.records.first in *ofLog;
-        if (keys is null)
+        const both = ofLog is null ? null : cast(uint) span.records.first in *ofLog;
+        if (both is null)
+        {
+            auto none = new Cell[fields.length];
+            none[] = Cell(NoValue());
             return none;
-        const closing = span.status == SpanStatus.orphanClose; // its first record is the closing one
-        const keyed = closing ? keys.closeKeyed : keys.openKeyed;
-        if (!keyed || (closing ? keys.closeKey : keys.openKey) != span.key)
-            return none;
-        return (closing ? keys.closeCells : keys.openCells).dup;
+        }
+        const closing = span.block.status == SpanStatus.orphanClose; // its first record is the closing one
+        return (closing ? (*both)[fields.length .. $] : (*both)[0 .. fields.length]).dup;
     }
-}
-
-// The key of a record as an opening and as a closing one
-private struct RoleKeys
-{
-    import log_algebra.table : Cell;
-
-    bool openKeyed, closeKeyed;
-    KeyHash openKey, closeKey;
-    immutable(Cell)[] openCells, closeCells;
 }
 
 // The keys of the first records of the spans of `s` by `key`, each log read once (rowsOf)
 private SpanKeys spanKeys(LogSources logs, const SpanSet s, const Key key)
 {
-    import log_algebra.cells : columnCells, columnFields;
+    import log_algebra.cells : columnFields, keyCells;
     import log_algebra.core_error : badArgument;
     import K = log_algebra.key;
     import log_algebra.log_ref : LogReading;
     import log_algebra.numbers : RecordNumbers;
     import log_algebra.table : Cell, CellType, Field, NoValue;
+    import log_core.column_key : KeyBytes;
     import log_core.log_message : LogMessage;
     import std.exception : assumeUnique;
 
@@ -315,7 +305,7 @@ private SpanKeys spanKeys(LogSources logs, const SpanSet s, const Key key)
     {
         const log = spansReading.log.log;
         auto source = logs.of(log, op);
-        const compiled = K.compile(key, source.columns, op);
+        const compiled = K.compile(key, source.columns, source.reading.clock, op);
         const fields = key.kind == KeyKind.columns ? columnFields(compiled.columns)
             : [immutable Field("value", CellType.text)];
         if (hasFields && fields != keys.fields)
@@ -329,43 +319,24 @@ private SpanKeys spanKeys(LogSources logs, const SpanSet s, const Key key)
         foreach (ref span; s.ofLog(log).spans)
             if (span.records.first < reading.snapshot)
                 firsts ~= cast(uint) span.records.first;
-        const clock = reading.clock;
-        // A row: [open key or no value, its cells..., close key or no value, its cells...]. The
-        // hash goes as a cell (an integer): rowsOf gives cells only; read back below, nowhere else
+        const width = fields.length;
+        // A row: the cells of the key as an opening record, then as a closing one; no value for
+        // a role it has no key in. Called on the threads of the fold: a buffer of each thread
         immutable(Cell)[] rowOf(ref const(LogMessage!wchar) msg)
         {
-            Cell[] row;
-            static foreach (closing; [false, true])
-            {{ // a scope of its own a role
-                KeyHash hash;
-                const keyed = closing ? compiled.closeKey(msg, hash) : compiled.openKey(msg, hash);
-                row ~= keyed ? Cell(cast(long) hash) : Cell(NoValue());
-                if (key.kind == KeyKind.columns)
-                    row ~= columnCells(msg, compiled.columns, clock);
-                else
-                {
-                    string text;
-                    const found = closing ? compiled.closeText(msg, text) : compiled.openText(msg, text);
-                    row ~= found ? Cell(text) : Cell(NoValue());
-                }
-            }}
+            static KeyBytes bytes;
+            auto row = new Cell[2 * width];
+            row[] = Cell(NoValue());
+            if (compiled.openBytes(msg, bytes))
+                row[0 .. width] = keyCells(bytes.bytes);
+            if (compiled.closeBytes(msg, bytes))
+                row[width .. $] = keyCells(bytes.bytes);
             return assumeUnique(row);
         }
 
-        RoleKeys[uint] ofLog;
-        const width = fields.length;
+        immutable(Cell)[][uint] ofLog;
         foreach (ref row; source.rowsOf(ComputedRecords(reading, RecordNumbers.of(firsts)), &rowOf, op))
-        {
-            import std.sumtype : match;
-
-            RoleKeys role;
-            role.openKeyed = row.cells[0].match!((long h) { role.openKey = cast(KeyHash) h; return true; }, _ => false);
-            role.openCells = row.cells[1 .. 1 + width];
-            role.closeKeyed = row.cells[1 + width].match!((long h) { role.closeKey = cast(KeyHash) h; return true; },
-                _ => false);
-            role.closeCells = row.cells[2 + width .. $];
-            ofLog[row.record] = role;
-        }
+            ofLog[row.record] = row.cells;
         keys.byRecord[log] = ofLog;
     }
     return keys;
@@ -417,10 +388,10 @@ private Caveated!SpanSet related(string op, LogSources logs, const Caveated!Span
     void onAxis(const SpanSet set, out TimeInterval[] intervals, out size_t[] at)
     {
         foreach (i, ref span; set.spans)
-            if (span.start != noTime && span.end != noTime)
+            if (span.time.known)
             {
                 const clock = readingOf(span.log).clock;
-                intervals ~= TimeInterval(clock.onAxis(span.start), clock.onAxis(span.end));
+                intervals ~= TimeInterval(clock.onAxis(span.time.start), clock.onAxis(span.time.end));
                 at ~= i;
             }
     }
@@ -444,7 +415,7 @@ private Caveated!SpanSet related(string op, LogSources logs, const Caveated!Span
     foreach (log, _; keptLogs)
         foreach (ref other; ts.readings)
             caveats = caveats.join(Caveats.relating(readingOf(log), readingOf(other.log.log)));
-    return Caveated!SpanSet(SpanSet.of(kept, ss.readings), caveats);
+    return Caveated!SpanSet(ss.withSpans(kept), caveats);
 }
 
 version (unittest)
@@ -511,9 +482,9 @@ unittest
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can0 AA", "3 can0 BB", "4 can0 BB", "5 can0 BB"])]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
     assert(recordsOf(s) == [Interval(0, 3), Interval(1, 2), Interval(4, 4)]);
-    assert(s.value.spans[0].depth == 0 && s.value.spans[1].depth == 1
-        && s.value.spans[2].status == SpanStatus.orphanClose);
-    assert(s.value.spans[0].start == 1 * second && s.value.spans[0].end == 4 * second);
+    assert(s.value.spans[0].block.depth == 0 && s.value.spans[1].block.depth == 1
+        && s.value.spans[2].block.status == SpanStatus.orphanClose);
+    assert(s.value.spans[0].time.start == 1 * second && s.value.spans[0].time.end == 4 * second);
     assert(s.caveats.empty);
 }
 
@@ -524,8 +495,8 @@ unittest
 
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can0 CC", "3 can0 CC", "4 can0 CC"])]);
     const s = blocks(t.evaluation, numbers(all(t.evaluation, one), 0, 2), data("AA"), data("BB"));
-    assert(recordsOf(s) == [Interval(0, 2)] && s.value.spans[0].status == SpanStatus.unclosed);
-    assert(s.value.spans[0].end == 3 * second && !s.caveats.undecided, "a log not growing: decided");
+    assert(recordsOf(s) == [Interval(0, 2)] && s.value.spans[0].block.status == SpanStatus.unclosed);
+    assert(s.value.spans[0].time.end == 3 * second && !s.caveats.undecided, "a log not growing: decided");
 }
 
 @("blocks: on a growing log, a block still open to its end is undecided")
@@ -543,8 +514,8 @@ unittest
 {
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can1 AA", "3 can0 BB", "4 can1 BB"])]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"), Key.byColumns(["channel"]));
-    assert(recordsOf(s) == [Interval(0, 2), Interval(1, 3)] && s.value.spans[0].keyed
-        && s.value.spans[0].key != s.value.spans[1].key);
+    assert(recordsOf(s) == [Interval(0, 2), Interval(1, 3)], "each closing closes the opening of its channel");
+    assert(s.value.key.kind == KeyKind.columns && s.value.key.columns == ["channel"], "the key it was made by");
 }
 
 @("blocks: longer than maxSpan, over the limit; maxSpan on a log without time, or negative, a wrong argument")
@@ -552,7 +523,7 @@ unittest
 {
     auto t = TestEvaluation([one: frames(["1 can0 AA", "9 can0 BB", "10 can0 AA", "11 can0 BB"]), two: storeOf(5)]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"), Key.none, Elapsed(5 * second));
-    assert(s.value.spans[0].status == SpanStatus.overLimit && s.value.spans[1].status == SpanStatus.closed);
+    assert(s.value.spans[0].block.status == SpanStatus.overLimit && s.value.spans[1].block.status == SpanStatus.closed);
     const plain = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
     const timeless = blocks(t.evaluation, all(t.evaluation, two), plain, plain);
     assert(timeless.value.length > 0, "blocks need no time");
@@ -740,7 +711,7 @@ unittest
     auto t = TestEvaluation([one: storeOf(new TestSource("(1.000000) can0 123#AA\n(2.000000) can0 123#CC\nno time\n"),
         new CandumpFormat())]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
-    assert(s.value.spans[0].records == Interval(0, 2) && s.value.spans[0].end == 2 * second);
+    assert(s.value.spans[0].records == Interval(0, 2) && s.value.spans[0].time.end == 2 * second);
 }
 
 @("blocks: a closing earlier in time than its opening: the least and the most of their times; durations not negative")
@@ -751,7 +722,7 @@ unittest
 
     auto t = TestEvaluation([one: frames(["50 can0 AA", "30 can0 BB"])]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
-    assert(s.value.spans[0].start == 30 * second && s.value.spans[0].end == 50 * second);
+    assert(s.value.spans[0].time.start == 30 * second && s.value.spans[0].time.end == 50 * second);
     const table = durations(t.evaluation, s).value;
     assert(table.cell(0, table.fieldIndex("duration")).match!((long v) => v, _ => -1) == 20 * second);
 }
@@ -782,7 +753,7 @@ unittest
     const u2 = blocks(t.evaluation, all(t.evaluation, two), data("AA"), data("BB"));
     const u3 = blocks(t.evaluation, all(t.evaluation, DocumentId(3)), data("AA"), data("BB"));
     Span[] both = u2.value.spans.dup ~ u3.value.spans.dup;
-    const u = Caveated!SpanSet(SpanSet.of(both, u2.value.readings ~ u3.value.readings));
+    const u = Caveated!SpanSet(SpanSet.of(both, u2.value.readings ~ u3.value.readings, Key.none));
     const found = overlapping(t.evaluation, s, u);
     assert(recordsOf(found) == [Interval(0, 1)] && found.caveats.unaligned == [one, DocumentId(3)]);
 }
@@ -793,7 +764,7 @@ unittest
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can0 AABB", "3 can0 AABB"])]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
     assert(recordsOf(s) == [Interval(0, 1), Interval(2, 2)]);
-    assert(s.value.spans[0].status == SpanStatus.closed && s.value.spans[1].status == SpanStatus.unclosed);
+    assert(s.value.spans[0].block.status == SpanStatus.closed && s.value.spans[1].block.status == SpanStatus.unclosed);
 }
 
 @("mergedMarks: the rows of two marks in the order of their numbers, a record of both once with both bits")
@@ -830,9 +801,9 @@ unittest
     Span span;
     span.log = one;
     span.records = Interval(0, 0);
-    span.start = long.min + 1;
-    span.end = long.max;
-    const spans = Caveated!SpanSet(SpanSet.of([span], [all(t.evaluation, one).value.reading]));
+    span.time.start = long.min + 1;
+    span.time.end = long.max;
+    const spans = Caveated!SpanSet(SpanSet.of([span], [all(t.evaluation, one).value.reading], Key.none));
     const table = durations(t.evaluation, spans).value;
     assert(table.cell(0, table.fieldIndex("duration")).match!((long v) => v, _ => -1) == long.max);
 }
@@ -873,13 +844,24 @@ unittest
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can1 AA", "3 can0 BB", "4 can1 BB"])]);
     const key = Key.byColumns(["channel"]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"), key);
-    const table = durations(t.evaluation, s, key).value;
+    const table = durations(t.evaluation, s).value;
     assert(table.fieldIndex("col.channel") == table.fields.length - 1, "the key last");
     assert(textsOf(table, "col.channel") == ["can0", "can1"]);
-    assert(durations(t.evaluation, s).value.fieldIndex("col.channel") < 0, "no key, no field of it");
+    assert(textsOf(durations(t.evaluation, atDepth(s, 0, 0)).value, "col.channel") == ["can0", "can1"],
+        "spans picked keep the key of their set");
+    const unkeyed = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
+    assert(durations(t.evaluation, unkeyed).value.fieldIndex("col.channel") < 0, "no key, no field of it");
 }
 
-@("durations: a key extracted, a closing alone read by the closing expression; a key not the spans' no value")
+@("durations: of runs by gaps with a key, the key of the opening role of their first records")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can1 AA", "30 can0 AA"])]);
+    const s = gapRuns(t.evaluation, all(t.evaluation, one), Elapsed(5 * second), Key.byColumns(["channel"]));
+    assert(textsOf(durations(t.evaluation, s).value, "col.channel") == ["can0", "can1", "can0"]);
+}
+
+@("durations: a key extracted, a closing alone read by the closing expression")
 unittest
 {
     import log_core.condition_values : ModelValue;
@@ -891,11 +873,8 @@ unittest
     const close = Predicate.condition("payload", Check.Contains, ModelValue("end"));
     const key = Key.byExtract(PortableRegex.parse(`start (\d+)`), PortableRegex.parse(`end (\d+)`), 1);
     const s = blocks(t.evaluation, all(t.evaluation, one), open, close, key);
-    assert(s.value.spans[1].status == SpanStatus.orphanClose);
-    assert(textsOf(durations(t.evaluation, s, key).value, "value") == ["42", "7"]);
-    const other = Key.byExtract(PortableRegex.parse(`start (\d)`), PortableRegex.parse(`end (\d)`), 1);
-    assert(textsOf(durations(t.evaluation, s, other).value, "value") == ["-", "7"],
-        "42 read as 4: not the key of the span; 7 is");
+    assert(s.value.spans[1].block.status == SpanStatus.orphanClose);
+    assert(textsOf(durations(t.evaluation, s).value, "value") == ["42", "7"]);
 }
 
 @("durations: spans of two logs, one of which can't take the key: a wrong argument")
@@ -910,6 +889,7 @@ unittest
     const s1 = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
     const plain = Predicate.condition("payload", Check.Contains, ModelValue("AA"));
     const s2 = blocks(t.evaluation, all(t.evaluation, two), plain, plain);
-    const both = Caveated!SpanSet(SpanSet.of(s1.value.spans ~ s2.value.spans, s1.value.readings ~ s2.value.readings));
-    assert(errorOf(durations(t.evaluation, both, Key.byColumns(["channel"]))).error.kind == CoreErrorKind.badArgument);
+    const both = Caveated!SpanSet(SpanSet.of(s1.value.spans ~ s2.value.spans, s1.value.readings ~ s2.value.readings,
+        Key.byColumns(["channel"])));
+    assert(errorOf(durations(t.evaluation, both)).error.kind == CoreErrorKind.badArgument);
 }

@@ -5,12 +5,11 @@
 module log_algebra.gap_runs;
 
 import domain.document_id : DocumentId;
-import log_algebra.spans : Span;
-import utils.hash64 : KeyHash;
+import log_algebra.spans : Span, SpanTime;
 
 import log_algebra.log_source : KeyedTime;
 
-//! A record with a time (in the log's own time), and its key
+//! A record with a time (in the log's own time), and the number of its key
 alias GapPoint = KeyedTime;
 
 //! @returns the runs of the records `points` (with a time, in the order of their numbers) of
@@ -19,26 +18,34 @@ alias GapPoint = KeyedTime;
 Span[] gapRunsOf(DocumentId log, const(GapPoint)[] points, long gap, bool keyed) pure
 {
     import log_algebra.clock : minus;
-
     import utils.interval_set : Interval;
 
+    // The run going of each key, by its number (0 without one): grown as keys come
+    static struct Going
+    {
+        bool going;
+        Span run;
+    }
 
-    Span[KeyHash] going; // by key (0 without one)
+    Going[] going;
     Span[] spans;
     foreach (ref point; points)
     {
         const key = keyed ? point.key : 0;
-        if (auto run = key in going)
+        if (key >= going.length)
+            going.length = key + 1;
+        if (going[key].going)
         {
+            auto run = &going[key].run;
             // Judged by the most the run reached: a time going back makes no gap, nor does the
             // record after one far back
-            if (minus(point.ns, run.end) <= gap)
+            if (minus(point.ns, run.time.end) <= gap)
             {
                 run.records.last = point.record;
-                if (point.ns < run.start)
-                    run.start = point.ns;
-                if (point.ns > run.end)
-                    run.end = point.ns;
+                if (point.ns < run.time.start)
+                    run.time.start = point.ns;
+                if (point.ns > run.time.end)
+                    run.time.end = point.ns;
                 continue;
             }
             spans ~= *run;
@@ -46,13 +53,12 @@ Span[] gapRunsOf(DocumentId log, const(GapPoint)[] points, long gap, bool keyed)
         Span span;
         span.log = log;
         span.records = Interval(point.record, point.record);
-        span.start = span.end = point.ns;
-        span.key = key;
-        span.keyed = keyed;
-        going[key] = span;
+        span.time = SpanTime(point.ns, point.ns);
+        going[key] = Going(true, span);
     }
-    foreach (ref run; going.byValue)
-        spans ~= run;
+    foreach (ref one; going)
+        if (one.going)
+            spans ~= one.run;
     return spans;
 }
 
@@ -75,8 +81,8 @@ unittest
 {
     const spans = runsOf([GapPoint(0, 10), GapPoint(1, 12), GapPoint(3, 20), GapPoint(4, 24), GapPoint(7, 27)], 5);
     assert(spans.length == 2);
-    assert(spans[0].records == Interval(0, 1) && spans[0].start == 10 && spans[0].end == 12);
-    assert(spans[1].records == Interval(3, 7) && spans[1].start == 20 && spans[1].end == 27);
+    assert(spans[0].records == Interval(0, 1) && spans[0].time.start == 10 && spans[0].time.end == 12);
+    assert(spans[1].records == Interval(3, 7) && spans[1].time.start == 20 && spans[1].time.end == 27);
     assert(runsOf(null, 5).length == 0);
 }
 
@@ -84,7 +90,7 @@ unittest
 unittest
 {
     const spans = runsOf([GapPoint(0, 10), GapPoint(1, 12), GapPoint(2, 9), GapPoint(3, 13)], 5);
-    assert(spans.length == 1 && spans[0].start == 9 && spans[0].end == 13);
+    assert(spans.length == 1 && spans[0].time.start == 9 && spans[0].time.end == 13);
 }
 
 @("gapRunsOf: by key, the runs of each key apart, the records of others between them")
@@ -93,8 +99,8 @@ unittest
     const spans = runsOf([GapPoint(0, 10, 1), GapPoint(1, 11, 2), GapPoint(2, 12, 1), GapPoint(3, 30, 2),
         GapPoint(4, 31, 1)], 5, true);
     assert(spans.length == 4);
-    assert(spans[0].records == Interval(0, 2) && spans[0].key == 1 && spans[0].keyed);
-    assert(spans[1].records == Interval(1, 1) && spans[1].key == 2);
+    assert(spans[0].records == Interval(0, 2), "a run of its key");
+    assert(spans[1].records == Interval(1, 1), "the other key apart");
     assert(spans[2].records == Interval(3, 3) && spans[3].records == Interval(4, 4));
 }
 
@@ -102,7 +108,7 @@ unittest
 unittest
 {
     const spans = runsOf([GapPoint(0, 10), GapPoint(1, 12), GapPoint(2, 0), GapPoint(3, 14)], 5);
-    assert(spans.length == 1 && spans[0].start == 0 && spans[0].end == 14);
+    assert(spans.length == 1 && spans[0].time.start == 0 && spans[0].time.end == 14);
 }
 
 @("gapRunsOf: times at the ends of the axis: a gap not wrapped")

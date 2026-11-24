@@ -2,19 +2,19 @@
 //! extracted by a regular expression (a Key in one role: of the opening record), or the
 //! template of the text of a record (utils/text_template), apart for each sender by some
 //! columns. Checked when made, resolved against the columns of a log by compile
-//! (CompiledGrouping): the hash of the key of a record, and the cells of the key read from it,
-//! once per group. The groups of a set, their numbers laid out by group from the keys of its
-//! records (groupNumbers): a pure function, the fold that gives the keys is the log's
+//! (CompiledGrouping): the bytes of the key of a record (log_core/column_key: the values as they
+//! are shown, its cells read back from them by log_algebra/cells.keyCells, once per group). The
+//! groups of a set, their numbers laid out by group from the group of each of its records
+//! (groupNumbers): a pure function, the fold that gives the groups is the log's
 //! (LogSource.group). What groupBy, distinct, topMessages and extract stand on.
 module log_algebra.grouping;
 
 import log_algebra.clock : LogClock;
 import log_algebra.key : CompiledKey, Key;
 import log_algebra.numbers : RecordNumbers;
-import log_algebra.table : Cell, Field;
+import log_algebra.table : Field;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
-import utils.hash64 : KeyHash;
 import utils.portable_regex : PortableRegex;
 
 //! What a grouping is made of
@@ -89,12 +89,12 @@ CompiledGrouping compile(const Grouping grouping, const(ColumnInfo)[] columns, i
     final switch (grouping.kind)
     {
     case GroupingKind.columns:
-        compiled._key = K.compile(grouping.key, columns, where, "grouping");
+        compiled._key = K.compile(grouping.key, columns, clock, where, "grouping");
         compiled._columns = compiled._key.columns;
         compiled._fields = columnFields(compiled._columns);
         break;
     case GroupingKind.extract:
-        compiled._key = K.compile(grouping.key, columns, where, "grouping");
+        compiled._key = K.compile(grouping.key, columns, clock, where, "grouping");
         compiled._fields = [Field("value", CellType.text)];
         break;
     case GroupingKind.templates:
@@ -115,10 +115,13 @@ CompiledGrouping compile(const Grouping grouping, const(ColumnInfo)[] columns, i
     return compiled;
 }
 
-//! @brief A grouping resolved against the columns of a log: the key of a record, and the cells
-//! of the key read from it. Read from many threads at once
+//! @brief A grouping resolved against the columns of a log: the bytes of the key of a record (the
+//! cells of the key are log_algebra/cells.keyCells of them, of the fields). Read from many
+//! threads at once
 final class CompiledGrouping
 {
+    import log_core.column_key : KeyBytes;
+
     private GroupingKind _kind;
     private CompiledKey _key; // columns, extract
     private const(ColumnInfo)[] _columns; // columns: of the key; templates: of the sender
@@ -135,77 +138,81 @@ final class CompiledGrouping
         return _fields;
     }
 
-    //! @returns true and the hash of the key of `msg` in `key`; false if it has none (a group
-    //!   of an expression not found)
-    bool keyOf(ref const(LogMessage!wchar) msg, out KeyHash key) const
+    //! @returns true and the bytes of the key of `msg` in `key` (cleared first); false if it has
+    //!   none (a group of an expression not found)
+    bool keyOf(ref const(LogMessage!wchar) msg, ref KeyBytes key) const
     {
-        import log_core.column_key : messageKey;
+        import log_core.column_key : writeMessageKey;
 
         final switch (_kind)
         {
         case GroupingKind.columns:
         case GroupingKind.extract:
-            return _key.openKey(msg, key);
+            return _key.openBytes(msg, key);
         case GroupingKind.templates:
-            key = messageKey(msg, _columns);
+            writeMessageKey(key, msg, _columns, _clock.offset);
             return true;
-        }
-    }
-
-    //! @returns the cells of the key of `msg`, of the fields; a record with a key only
-    immutable(Cell)[] cellsOf(ref const(LogMessage!wchar) msg) const
-    {
-        import log_algebra.cells : columnCells, utf8Of;
-        import log_algebra.table : NoValue;
-        import utils.text_template : templateText;
-
-        final switch (_kind)
-        {
-        case GroupingKind.columns:
-            return columnCells(msg, _columns, _clock);
-        case GroupingKind.extract:
-            string text;
-            return [_key.openText(msg, text) ? immutable Cell(text) : immutable Cell(NoValue())];
-        case GroupingKind.templates:
-            return [immutable Cell(utf8Of(templateText(msg.payloadText)))] ~ columnCells(msg, _columns, _clock);
         }
     }
 }
 
-//! @returns the numbers of the records of each group of `chosen` (distinct keys), in its
-//!   order: `records` (ascending) are of the groups `keys` (one each); the records of the groups
-//!   not chosen left out. One buffer for all, each group a slice of it: 4 bytes a record
-RecordNumbers[] groupNumbers(const(uint)[] records, const(KeyHash)[] keys, const(KeyHash)[] chosen) pure nothrow
-in (records.length == keys.length)
+//! @returns the numbers of the records of each group of `chosen` (distinct numbers of groups,
+//!   below `groupCount`), in its order: `records` (ascending) are of the groups `groupOf` (one
+//!   each); the records of the groups not chosen left out. One buffer for all, each group a
+//!   slice of it: 4 bytes a record
+RecordNumbers[] groupNumbers(const(uint)[] records, const(uint)[] groupOf, const(uint)[] chosen,
+    size_t groupCount) pure nothrow
+in (records.length == groupOf.length)
+{
+    auto placeOf = new size_t[groupCount]; // the place of a group in `chosen`, by its number
+    placeOf[] = notChosen;
+    foreach (i, g; chosen)
+    {
+        assert(g < groupCount, "a group chosen that is not there");
+        placeOf[g] = i;
+    }
+    return laidOut!(g => placeOf[g])(records, groupOf, chosen.length);
+}
+
+//! @returns ditto, of every group of `groupCount`, by its number
+RecordNumbers[] groupNumbers(const(uint)[] records, const(uint)[] groupOf, size_t groupCount) pure nothrow
+in (records.length == groupOf.length)
+{
+    return laidOut!(g => size_t(g))(records, groupOf, groupCount);
+}
+
+private enum size_t notChosen = size_t.max;
+
+// The records laid out by the places `placeOf` gives their groups (notChosen: left out), `places` of them
+private RecordNumbers[] laidOut(alias placeOf)(const(uint)[] records, const(uint)[] groupOf, size_t places)
 {
     import std.exception : assumeUnique;
 
-    size_t[KeyHash] indexOf;
-    foreach (i, key; chosen)
-        indexOf[key] = i;
-    auto starts = new size_t[chosen.length + 1]; // first a count a group, then where each starts
-    foreach (key; keys)
-        if (auto i = key in indexOf)
-            ++starts[*i + 1];
+    auto starts = new size_t[places + 1]; // first a count a place, then where each starts
+    foreach (g; groupOf)
+        if (placeOf(g) != notChosen)
+            ++starts[placeOf(g) + 1];
     foreach (i; 1 .. starts.length)
         starts[i] += starts[i - 1];
     auto buffer = new uint[starts[$ - 1]];
     auto next = starts[0 .. $ - 1].dup;
-    foreach (k, key; keys)
-        if (auto i = key in indexOf)
-            buffer[next[*i]++] = records[k];
+    foreach (k, g; groupOf)
+        if (placeOf(g) != notChosen)
+            buffer[next[placeOf(g)]++] = records[k];
     immutable all = assumeUnique(buffer);
-    auto numbers = new RecordNumbers[chosen.length];
-    foreach (i; 0 .. chosen.length)
+    auto numbers = new RecordNumbers[places];
+    foreach (i; 0 .. places)
         numbers[i] = RecordNumbers.ofSorted(all[starts[i] .. starts[i + 1]]);
     return numbers;
 }
 
 version (unittest)
 {
+    import log_algebra.cells : keyCells;
     import log_algebra.core_error : CoreErrorKind, CoreException;
-    import log_algebra.table : CellType, NoValue;
+    import log_algebra.table : Cell, CellType, NoValue;
     import std.sumtype : match;
+    import std.typecons : Nullable;
 
     // The records of `lines` decoded by `format` (plain text if null), and its columns
     private LogMessage!wchar[] decoded(string lines, out const(imported!"log_core.log_format".ColumnInfo)[] columns,
@@ -219,6 +226,17 @@ version (unittest)
         foreach (i, ref msg; all)
             assert(store.records.decode(i, msg));
         return all;
+    }
+
+    // The bytes of the key of `msg` by `g`, a copy; none if it has no key
+    private Nullable!(immutable(ubyte)[]) keyBytes(const CompiledGrouping g, ref const(LogMessage!wchar) msg)
+    {
+        import log_core.column_key : KeyBytes;
+
+        KeyBytes key;
+        if (!g.keyOf(msg, key))
+            return typeof(return).init;
+        return typeof(return)(key.bytes.idup);
     }
 
     private string textOf(const Cell cell)
@@ -259,11 +277,24 @@ unittest
     const(imported!"log_core.log_format".ColumnInfo)[] columns;
     auto msgs = decoded("(1.0) can0 123#00\n(2.0) can1 123#00\n(3.0) can0 456#00\n", columns, new CandumpFormat());
     const g = compile(Grouping.byColumns(["channel"]), columns, LogClock.init, "groupBy");
-    ulong a, b, c;
-    assert(g.keyOf(msgs[0], a) && g.keyOf(msgs[1], b) && g.keyOf(msgs[2], c));
-    assert(a == c && a != b);
+    const a = keyBytes(g, msgs[0]), b = keyBytes(g, msgs[1]), c = keyBytes(g, msgs[2]);
+    assert(!a.isNull && !b.isNull && a == c && a != b);
     assert(g.fields == [Field("col.channel", CellType.text)]);
-    assert(g.cellsOf(msgs[1]).length == 1 && textOf(g.cellsOf(msgs[1])[0]) == "can1");
+    const cells = keyCells(b.get);
+    assert(cells.length == 1 && textOf(cells[0]) == "can1");
+}
+
+@("CompiledGrouping: by a time column, the key and its cell on the common axis by the clock")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_core.log_message : TimeKind;
+
+    const(imported!"log_core.log_format".ColumnInfo)[] columns;
+    auto msgs = decoded("(1.0) can0 123#00\n", columns, new CandumpFormat());
+    const g = compile(Grouping.byColumns(["time"]), columns, LogClock(TimeKind.None, 5, true), "groupBy");
+    assert(g.fields == [Field("col.time", CellType.time)]);
+    assert(keyCells(keyBytes(g, msgs[0]).get)[0].match!((long ns) => ns, _ => 0L) == 1_000_000_005);
 }
 
 @("CompiledGrouping: by extract, the text of the group its value; a record without it has no key")
@@ -272,12 +303,11 @@ unittest
     const(imported!"log_core.log_format".ColumnInfo)[] columns;
     auto msgs = decoded("fail code=17\nfail code=3\nfine\nagain code=17\n", columns);
     const g = compile(Grouping.byExtract(PortableRegex.parse(`code=(\d+)`), 1), columns, LogClock.init, "groupBy");
-    ulong a, b, none, d;
-    assert(g.keyOf(msgs[0], a) && g.keyOf(msgs[1], b) && g.keyOf(msgs[3], d));
+    const a = keyBytes(g, msgs[0]), b = keyBytes(g, msgs[1]), d = keyBytes(g, msgs[3]);
     assert(a == d && a != b);
-    assert(!g.keyOf(msgs[2], none), "no group found: no key");
+    assert(keyBytes(g, msgs[2]).isNull, "no group found: no key");
     assert(g.fields == [Field("value", CellType.text)]);
-    assert(textOf(g.cellsOf(msgs[0])[0]) == "17");
+    assert(keyCells(a.get) == [immutable Cell("17")]);
 }
 
 @("CompiledGrouping: by template, the same message with other numbers one key, apart for each sender")
@@ -288,18 +318,19 @@ unittest
     const(imported!"log_core.log_format".ColumnInfo)[] plain;
     auto msgs = decoded("retry 3 of 5\nretry 4 of 5\nboot done\n", plain);
     const g = compile(Grouping.byTemplate(), plain, LogClock.init, "topMessages");
-    ulong a, b, c;
-    assert(g.keyOf(msgs[0], a) && g.keyOf(msgs[1], b) && g.keyOf(msgs[2], c));
+    const a = keyBytes(g, msgs[0]), b = keyBytes(g, msgs[1]), c = keyBytes(g, msgs[2]);
     assert(a == b && a != c);
     assert(g.fields == [Field("template", CellType.text)]);
-    assert(textOf(g.cellsOf(msgs[0])[0]) == "retry # of #");
+    assert(keyCells(a.get) == [immutable Cell("retry # of #")]);
 
     const(imported!"log_core.log_format".ColumnInfo)[] can;
     auto frames = decoded("(1.0) can0 123#00\n(2.0) can1 123#00\n", can, new CandumpFormat());
     const per = compile(Grouping.byTemplate(["channel"]), can, LogClock.init, "topMessages");
-    assert(per.keyOf(frames[0], a) && per.keyOf(frames[1], b) && a != b, "the same text of two senders");
+    const x = keyBytes(per, frames[0]), y = keyBytes(per, frames[1]);
+    assert(x != y, "the same text of two senders");
     assert(per.fields == [Field("template", CellType.text), Field("col.channel", CellType.text)]);
-    assert(textOf(per.cellsOf(frames[1])[1]) == "can1");
+    const cells = keyCells(y.get);
+    assert(cells.length == 2 && textOf(cells[1]) == "can1");
 }
 
 @("compile: a column not there, or a template of a log without a text column, a wrong argument of the operation")
@@ -324,14 +355,27 @@ unittest
 unittest
 {
     immutable uint[] records = [1, 4, 5, 9, 12, 20];
-    immutable ulong[] keys = [7, 3, 7, 7, 5, 3];
-    const all = groupNumbers(records, keys, [7, 3, 5]);
+    immutable uint[] groupOf = [0, 1, 0, 0, 2, 1];
+    const all = groupNumbers(records, groupOf, [0, 1, 2], 3);
     assert(all.length == 3);
     assert(all[0].array == [1, 5, 9] && all[1].array == [4, 20] && all[2].array == [12]);
-    const some = groupNumbers(records, keys, [3]);
+    const some = groupNumbers(records, groupOf, [1], 3);
     assert(some.length == 1 && some[0].array == [4, 20], "the records of the groups not chosen left out");
-    assert(groupNumbers(records, keys, [99])[0].empty, "a group without records");
-    assert(groupNumbers(null, null, [1])[0].empty && groupNumbers(records, keys, null).length == 0);
+    const reversed = groupNumbers(records, groupOf, [2, 0], 3);
+    assert(reversed[0].array == [12] && reversed[1].array == [1, 5, 9], "in the order chosen");
+    assert(groupNumbers(records, groupOf, [3], 4)[0].empty, "a group without records");
+    assert(groupNumbers(null, null, [0], 1)[0].empty && groupNumbers(records, groupOf, null, 3).length == 0);
+}
+
+@("groupNumbers: the records of every group, by the number of the group")
+unittest
+{
+    immutable uint[] records = [1, 4, 5, 9, 12, 20];
+    immutable uint[] groupOf = [0, 1, 0, 0, 2, 1];
+    const all = groupNumbers(records, groupOf, 4);
+    assert(all.length == 4);
+    assert(all[0].array == [1, 5, 9] && all[1].array == [4, 20] && all[2].array == [12] && all[3].empty);
+    assert(groupNumbers(null, null, 0).length == 0);
 }
 
 @("CompiledGrouping: the cells of a key of broken UTF-16 are written with U+FFFD, not refused")
@@ -347,8 +391,8 @@ unittest
 
     const columns = [ColumnInfo("payload", "Payload", ColumnKind.Payload)];
     const byTemplate = compile(Grouping.byTemplate(), columns, LogClock.init, "topMessages");
-    assert(textOf(byTemplate.cellsOf(msg)[0]) == "code=� at #");
+    assert(textOf(keyCells(keyBytes(byTemplate, msg).get)[0]) == "code=� at #");
     const byExtract = compile(Grouping.byExtract(PortableRegex.parse(`code=(\S+)`), 1), columns, LogClock.init,
         "groupBy");
-    assert(textOf(byExtract.cellsOf(msg)[0]) == "�");
+    assert(textOf(keyCells(keyBytes(byExtract, msg).get)[0]) == "�");
 }
