@@ -487,6 +487,12 @@ was removed with the move to 6.0.5.7.
   the background of the row (it shows through) and under the text.
 - `:empty` is not re-evaluated when a script changes `innerText`: set `style.display` from the
   script instead.
+- Hide and show the panes of a script-switched container (the sections of the Settings dialog) by
+  `style.display` from the script, not by a `:not(.active) { display: none }` rule (6.0.5.5, macOS,
+  2026-11-24): with three sections the dialog hung on a switch (its window waited in
+  `-[CAMetalLayer nextDrawable]`, ~25% of a core); two sections were fine, what was in the sections
+  made no difference. The cause inside Sciter is not known; `#mcp-restart:not(.shown)` of the same
+  dialog is the same kind of rule and has not hung.
 - While any CSS animation runs, Sciter redraws the whole window every frame (~60 a second on a 60 Hz display),
   the painted log tables with it, whatever the animation changes and however rarely: an opacity held by its
   keyframes and switched twice a period, `linear` (6.0.5.5, macOS, 2026-11-21). Sciter knows no `step-end` (the
