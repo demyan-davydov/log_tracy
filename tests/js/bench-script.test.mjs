@@ -137,7 +137,8 @@ test("a difference that rounds to nothing has no sign", () => {
 
 test("the benchmarks of the record sets are named with dashes, their files with underscores", () => {
     for (const [bench, file] of [["exact-keys", "bench_exact_keys.d"], ["group-extract", "bench_group_extract.d"],
-        ["key-bytes", "bench_key_bytes.d"], ["rows", "bench_rows.d"]]) {
+        ["key-bytes", "bench_key_bytes.d"], ["rows", "bench_rows.d"],
+        ["time-summary", "bench_time_summary.d"]]) {
         assert.equal(parseBenchArgs(["--bench", bench]).bench, bench);
         assert.equal(benchFile(bench), `scripts/utils/${file}`);
         assert.match(benchUsage, new RegExp(bench));
@@ -147,6 +148,7 @@ test("the benchmarks of the record sets are named with dashes, their files with 
     assert.deepEqual(defaultBenchArgs["exact-keys"], ["template"]);
     assert.deepEqual(defaultBenchArgs["group-extract"], []);
     assert.deepEqual(defaultBenchArgs["key-bytes"], ["ecu", "app"]);
+    assert.deepEqual(defaultBenchArgs["time-summary"], ["search"]);
 });
 
 const exactKeysRun = (ms, answer) => `template, 9 threads: ${ms} ms, peak 9400 MB, loaded 1000 MB\n`

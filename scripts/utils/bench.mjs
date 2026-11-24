@@ -23,15 +23,18 @@ Usage: node scripts/build.mjs bench [log] [benchmark arguments] [options] [-- mo
                   exact-keys: <case> [threads] (by default: template; the cases:
                   distinct-id groupby-id template blocks-cols blocks-id);
                   group-extract: [threads];
+                  time-summary: <case> [blockLength] [mergeGap] [threads] (by default: search; the cases:
+                  build search scan-all; the log is its own, the log argument is not read);
                   key-bytes: <sender column>... (by default: ecu app);
                   after -- the benchmark's own options too: -- --rounds=5
 
 Options:
   --against REF   what to measure against (master): a branch, a tag, a commit
-  --bench rows|index|exact-keys|group-extract|key-bytes
+  --bench rows|index|exact-keys|group-extract|key-bytes|time-summary
                   scripts/utils/bench_rows.d (scrolling, the default), bench_index.d (building
                   the indexes), or one of the record sets: bench_exact_keys.d (group, blocks),
-                  bench_group_extract.d (where, group), bench_key_bytes.d (the key of a record);
+                  bench_group_extract.d (where, group), bench_key_bytes.d (the key of a record),
+                  bench_time_summary.d (the time summary: its pass, the search over it);
                   the working tree's file measures both sides, so the ref must have what it
                   calls (those of the record sets: a commit of the branch record-sets or later)
   --runs N        runs of each side (3), by turns: the median and the spread of each
@@ -44,11 +47,11 @@ within the spreads of both sides is marked "~ noise". The lines "answer: …" a 
 (the record sets) must be the same in every run of both sides: the first that differs is told.
 `;
 
-export const benches = ["rows", "index", "exact-keys", "group-extract", "key-bytes"];
+export const benches = ["rows", "index", "exact-keys", "group-extract", "key-bytes", "time-summary"];
 
 /// The arguments of a benchmark when none are given.
 export const defaultBenchArgs = { rows: ["failed", "value"], index: ["error"], "exact-keys": ["template"],
-    "group-extract": [], "key-bytes": ["ecu", "app"] };
+    "group-extract": [], "key-bytes": ["ecu", "app"], "time-summary": ["search"] };
 
 /// The name of the file of the benchmark `bench` without its folder and extension: its dashes
 /// are underscores there (bench_exact_keys); the programs built of it are named after it too.
