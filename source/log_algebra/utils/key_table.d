@@ -11,7 +11,9 @@ static import utils.hash64;
 import utils.hash64 : KeyHash;
 
 //! @brief The keys added, exactly, by their bytes; each a number from 0 in the order they came.
-//! Items are added in increasing order; later() tables merge in order. Not thread-safe
+//! Items are added in increasing order and later tables merged in order, else the first and
+//! the last items of a key are not those (the numbers and the counts still hold: the two scans
+//! of blocks merge into one table). Not thread-safe
 //! @param hash - the hash of the bytes of a key: where it is looked for (a test gives one hash
 //!   to every key: the bytes still tell them apart)
 struct KeyTable(alias hash = utils.hash64.hashOf)

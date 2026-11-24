@@ -14,10 +14,10 @@ import domain.time_search : TimeInterval;
 import log_algebra.grouping : CompiledGrouping;
 import log_algebra.key : CompiledKey;
 import log_algebra.table : Cell;
+import log_algebra.utils.key_table : KeyTable;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
-import utils.hash64 : KeyHash;
 
 //! Which way a scan goes
 enum Direction
@@ -29,8 +29,9 @@ enum Direction
 //! No limit to a scan
 enum size_t noLimit = size_t.max;
 
-//! A record of a base marked (LogSource.mark): which filters matched it, its keys as an
-//! opening and as a closing record, its time in the log's own time (its clock not applied)
+//! A record of a base marked (LogSource.mark): which filters matched it, the numbers of its
+//! keys as an opening and as a closing record (in the table of keys of the mark), its time in
+//! the log's own time (its clock not applied)
 struct MarkedRecord
 {
     uint record;
@@ -38,8 +39,8 @@ struct MarkedRecord
     bool openKeyed; //!< it has a key as an opening record: openKey
     bool closeKeyed; //!< as a closing record: closeKey
     bool timed; //!< it has a time: ns
-    KeyHash openKey;
-    KeyHash closeKey;
+    uint openKey;
+    uint closeKey;
     long ns;
 }
 
@@ -50,34 +51,42 @@ struct MarkedRecords
     MarkedRecord[] rows; //!< in the order of their numbers
 }
 
-//! A record, its time in the log's own time and its key as an opening record
+//! A record, its time in the log's own time and the number of its key as an opening record
+//! (keys numbered by their first records)
 struct KeyedTime
 {
     uint record;
+    uint key; // before the time: 16 bytes, not 24 (a record each of a log, millions)
     long ns;
-    KeyHash key;
+
+    //! @brief Made of its record, time and key, in that order, whatever the order of the fields
+    this(uint record, long ns, uint key = 0) pure nothrow @nogc @safe
+    {
+        this.record = record;
+        this.ns = ns;
+        this.key = key;
+    }
 }
 
-//! A group of the records of a set (LogSource.group): its key, how many records, the first,
-//! the cells of its key read from that record
+//! A group of the records of a set (LogSource.group): how many records, the first, the cells
+//! of its key
 struct RecordGroup
 {
-    KeyHash key;
     size_t count;
     uint first;
     immutable(Cell)[] cells;
 }
 
 //! The groups of the records of a set, of the shorter reading of the set's and the log's; with
-//! the records asked for, each record with a key and its key (the numbers of each group:
+//! the records asked for, each record with a key and its group (the numbers of each group:
 //! grouping.groupNumbers), and those without one
 struct RecordGroups
 {
     LogReading reading;
-    RecordGroup[] groups; //!< in the order of their first records
+    RecordGroup[] groups; //!< in the order of their first records: the number of a group is its place
     size_t keyless; //!< how many records have no key (a group of an expression not found)
     immutable(uint)[] keyedRecords; //!< the records with a key, ascending; none without the records
-    immutable(KeyHash)[] keys; //!< the key of each of them
+    immutable(uint)[] groupOf; //!< the group of each of them, its place in `groups`
     immutable(uint)[] keylessRecords; //!< the records without one, ascending; ditto
 }
 
@@ -140,22 +149,28 @@ interface LogSource
     TimedRecord[] timesOf(const ComputedRecords set, string where);
 
     //! @returns the records of `base` some of `filters` (32 at most) matches, marked: the mask of
-    //!   the filters, the keys by `key`, the time on the axis; each record decoded once
+    //!   the filters, the numbers of their keys by `key` in `keys`, the time on the axis; each
+    //!   record decoded once
+    //! @param keys - the keys met, told apart by their bytes; of the same log and `key` for every
+    //!   mark given it: a key has one number in all of them (the openings and the closings of
+    //!   blocks, marked apart). Its first and last items are not kept in order across marks
     //! @throws CoreException: internal for more than 32 filters; badArgument, logClosed,
     //!   cancelled as for scan
     MarkedRecords mark(const ComputedRecords base, const(LogFilter!wchar)[] filters, const CompiledKey key,
-        string where);
+        ref KeyTable!() keys, string where);
 
     //! @returns each record of `set` with a time and a key as an opening record by `key`, with
-    //!   them, in the order of their numbers; each record decoded once
+    //!   them (keys told apart by their bytes, numbered by their first records), in the order of
+    //!   their numbers; each record decoded once
     //! @throws CoreException: badArgument for a log without a time column; logClosed, cancelled
     //!   as for scan
     KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where);
 
-    //! @returns the groups of the records of `set` by `grouping`: their keys, counts, first
-    //!   records and the cells of their keys, read once a group by the block that meets it
-    //!   first; with `withRecords`, the key of each record too (12 bytes a record), else memory
-    //!   a group only. Each record decoded once
+    //! @returns the groups of the records of `set` by `grouping`, keys told apart by their bytes
+    //!   (log_algebra/utils/key_table: the hash only picks a place): counts, first records and
+    //!   the cells of their keys, read from the bytes once a group after the fold; with
+    //!   `withRecords`, the group of each record too (8 bytes a record), else memory a group
+    //!   only. Each record decoded once
     //! @throws CoreException: badArgument, logClosed, cancelled as for scan
     RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, bool withRecords, string where);
 
@@ -197,4 +212,13 @@ interface LogSources
     //! @throws CoreException: logClosed for a log no longer there or the evaluation over;
     //!   cancelled
     LogSource of(DocumentId log, string where);
+}
+
+@("KeyedTime: made of its record, time and key, in that order whatever the order of its fields; 16 bytes")
+unittest
+{
+    const timed = KeyedTime(3, 7, 2);
+    assert(timed.record == 3 && timed.ns == 7 && timed.key == 2);
+    assert(KeyedTime(3, 7).key == 0, "no key: 0");
+    assert(KeyedTime.sizeof == 16 && MarkedRecord.sizeof == 32, "millions of them: no padding");
 }

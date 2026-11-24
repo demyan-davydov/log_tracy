@@ -1,19 +1,20 @@
 //! Spans of records: blocks, runs by gaps, neighbourhoods. A span is a run of records of one
-//! log, with its time in the log's own time and, for a block, its key, status and depth. A
-//! set of spans keeps them apart (blocks nest): they are joined only where records within
-//! them are asked for (mergedIntervals).
+//! log; the computation that made it puts beside it its time (in the log's own time) and, for
+//! a block, its status and depth. Its key is not there: a set of spans keeps the key it was
+//! made by. A set of spans keeps them apart (blocks nest): they are joined only where records
+//! within them are asked for (mergedIntervals).
 module log_algebra.spans;
 
 import domain.document_id : DocumentId;
 import log_algebra.clock : LogClock;
+import log_algebra.key : Key;
 import log_algebra.log_ref : LogReading;
-import utils.hash64 : KeyHash;
 import utils.interval_set : Interval;
 
 //! A time not known: a span made by counting records has none until it is computed
 enum long noTime = long.min;
 
-//! What a span is, of a block mostly
+//! What a span is, of a block mostly (Block)
 enum SpanStatus
 {
     closed, //!< a run of records with its end: a block closed, a run by gaps, a neighbourhood
@@ -22,32 +23,54 @@ enum SpanStatus
     overLimit, //!< a closed block longer than its limit (maxSpan)
 }
 
-//! A run of records of one log
+//! The time of a span in its log's own time (its clock not applied): the least and the most of
+//! the times its computation read (a clock may go back); noTime where none is known
+struct SpanTime
+{
+    long start = noTime;
+    long end = noTime;
+
+    //! @returns true if both its ends are known
+    bool known() const pure nothrow @nogc @safe
+    {
+        return start != noTime && end != noTime;
+    }
+}
+
+//! What a block has of its own; of a run by gaps or a neighbourhood, Block.init (closed, 0)
+struct Block
+{
+    SpanStatus status;
+    uint depth; //!< how many blocks of its key it is nested in (0: none)
+}
+
+//! A run of records of one log, the core of a span, with the parts its computation put beside it:
+//! its time (what relations in time compare; of a run by gaps it is not found again from its
+//! records) and what it has of a block
 struct Span
 {
     DocumentId log;
     Interval records; //!< first and last record, both included
-    long start = noTime; //!< the time of the first record in the log's own time (its clock not applied), or noTime
-    long end = noTime; //!< of the last one; of a run of records by gaps, the least and the most of their times
-    KeyHash key; //!< of a block or a run by gaps by a key, if `keyed`; its text is read again from the first record
-    bool keyed;
-    SpanStatus status;
-    uint depth; //!< of a block: how many blocks of its key it is nested in (0: none)
+    SpanTime time;
+    Block block;
 }
 
 //! @brief Spans, ordered by their log, first record, and last record descending (a block
 //! before the ones nested in it), with the reading of each of their logs (its generation:
-//! spans of a log read anew no longer hold). Immutable: copies share the arrays
+//! spans of a log read anew no longer hold) and the key they were made by (blocks, runs by
+//! gaps: what durations reads of their first records). Immutable: copies share the arrays
 struct SpanSet
 {
     private immutable(Span)[] _spans;
     private immutable(LogReading)[] _readings; // one per log, in the order of the logs
+    private Key _key;
 
     //! @returns the spans `spans`, in any order, ordered; `readings` has the reading of each of
     //!   their logs (more are dropped; kept without their clocks: the times of spans are their
-    //!   logs' own, and hold whatever clock a log is read by later)
+    //!   logs' own, and hold whatever clock a log is read by later); `key`: the key they were
+    //!   made by (Key.none: none)
     //! @throws CoreException (internal) if a span's log has no reading
-    static SpanSet of(const(Span)[] spans, const(LogReading)[] readings)
+    static SpanSet of(const(Span)[] spans, const(LogReading)[] readings, const Key key)
     {
         import log_algebra.core_error : internalFault;
         import std.algorithm.searching : countUntil;
@@ -67,7 +90,21 @@ struct SpanSet
             kept ~= reading;
         }
         set._readings = assumeUnique(kept);
+        set._key = key;
         return set;
+    }
+
+    //! @returns the spans `spans` (some of these, in any order) with the readings of their logs
+    //!   and the key of this set: what an operation that picks spans of a set gives
+    SpanSet withSpans(const(Span)[] spans) const
+    {
+        return of(spans, _readings, _key);
+    }
+
+    //! @returns the key the spans were made by
+    Key key() const pure nothrow @nogc
+    {
+        return _key;
     }
 
     //! @returns the reading of each log of the spans, in the order of the logs
@@ -120,7 +157,7 @@ struct SpanSet
         const first = firstOfLog(log.toInt), end = firstOfLog(log.toInt + 1L);
         foreach (i, ref reading; _readings)
             if (reading.log.log == log)
-                return SpanSet(_spans[first .. end], _readings[i .. i + 1]);
+                return SpanSet(_spans[first .. end], _readings[i .. i + 1], _key);
         return SpanSet.init;
     }
 
@@ -164,7 +201,7 @@ version (unittest)
         Span s;
         s.log = DocumentId(log);
         s.records = Interval(first, last);
-        s.status = status;
+        s.block.status = status;
         return s;
     }
 
@@ -175,7 +212,7 @@ version (unittest)
         LogReading[] readings;
         foreach (log; [1u, 2u, 3u])
             readings ~= LogReading(LogRef(DocumentId(log), 1), 100);
-        return SpanSet.of(spans, readings);
+        return SpanSet.of(spans, readings, Key.none);
     }
 
     private Interval[] recordsOf(const SpanSet set)
@@ -195,6 +232,22 @@ unittest
     assert(set.spans[0].log == DocumentId(1) && set.spans[4].log == DocumentId(2));
     assert(recordsOf(set)[0 .. 4] == [Interval(5, 20), Interval(5, 6), Interval(5, 6), Interval(10, 12)]);
     assert(setOf(null).length == 0);
+}
+
+@("SpanSet: the key it was made by kept by ofLog and withSpans; withSpans keeps the readings of its logs")
+unittest
+{
+    import log_algebra.key : KeyKind;
+    import log_algebra.log_ref : LogRef;
+
+    const readings = [LogReading(LogRef(DocumentId(1), 1), 100), LogReading(LogRef(DocumentId(2), 3), 50)];
+    const set = SpanSet.of([span(1, 0, 1), span(2, 3, 4)], readings, Key.byColumns(["ecu"]));
+    assert(set.key.kind == KeyKind.columns && set.key.columns == ["ecu"]);
+    assert(set.ofLog(DocumentId(1)).key.columns == ["ecu"]);
+    const some = set.withSpans([set.spans[1]]);
+    assert(some.length == 1 && some.key.columns == ["ecu"]);
+    assert(some.readings.length == 1 && some.readings[0] == readings[1], "the readings of the logs of its spans");
+    assert(SpanSet.init.key.kind == KeyKind.none);
 }
 
 @("SpanSet.ofLog: the spans of one log, in their order")
@@ -224,13 +277,14 @@ unittest
     import std.exception : collectException;
 
     const one = LogReading(LogRef(DocumentId(1), 3), 50), two = LogReading(LogRef(DocumentId(2), 1), 7);
-    const set = SpanSet.of([span(2, 0, 1), span(1, 4, 5)], [two, one, LogReading(LogRef(DocumentId(9), 1), 1)]);
+    const set = SpanSet.of([span(2, 0, 1), span(1, 4, 5)], [two, one, LogReading(LogRef(DocumentId(9), 1), 1)],
+        Key.none);
     assert(set.readings == [one, two], "the logs of the spans, in order");
     LogReading reading;
     assert(set.readingOf(DocumentId(1), reading) && reading == one);
     assert(!set.readingOf(DocumentId(9), reading), "a log without spans");
     assert(set.ofLog(DocumentId(2)).readings == [two], "a log's spans keep its reading");
-    auto e = collectException!CoreException(SpanSet.of([span(1, 0, 0)], null));
+    auto e = collectException!CoreException(SpanSet.of([span(1, 0, 0)], null, Key.none));
     assert(e !is null && e.error.kind == CoreErrorKind.internal);
 }
 
@@ -248,7 +302,7 @@ unittest
     import log_core.log_message : TimeKind;
 
     const shifted = LogReading(LogRef(DocumentId(1), 3), 50, LogClock(TimeKind.Local, 5, true), true);
-    const set = SpanSet.of([span(1, 0, 1)], [shifted]);
+    const set = SpanSet.of([span(1, 0, 1)], [shifted], Key.none);
     assert(set.readings[0].clock == LogClock.init && set.readings[0].snapshot == 50 && set.readings[0].growing);
 }
 

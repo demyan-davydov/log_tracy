@@ -21,30 +21,45 @@ import log_algebra.log_source : Direction, KeyedTime, LogSource, MarkedRecord, M
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
 import log_algebra.time_windows : TimeInterval;
+import log_algebra.utils.key_table : KeyTable;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : TimeKind;
 import std.parallelism : TaskPool;
-import utils.hash64 : KeyHash;
 
-// What a block of LogSource.group folds into: its groups (GroupTable, its memory its own), the
-// cells of the keys it met first, and with the records asked for, the key of each record
+// What a block of LogSource.group folds into: its keys (KeyTable, its memory its own, numbered
+// in the block), the bytes of the key of a record, and with the records asked for, the number
+// of the key of each record
 private struct GroupFold
 {
-    import utils.group_table : GroupTable;
+    import log_core.column_key : KeyBytes;
 
-    GroupTable table;
-    FirstCells[] fresh;
+    KeyTable!() table;
+    KeyBytes key; // of the record being folded: a buffer reused
     uint[] keyed, keyless;
-    KeyHash[] keys;
+    uint[] keys; // of each record of `keyed`: its number in `table`
     size_t keylessCount;
 }
 
-// The cells of the key of a group, read from the first record of it a block met
-private struct FirstCells
+// What a block of LogSource.mark or keyedTimesOf folds into: its keys (numbered in the block),
+// the bytes of the key of a record, its rows
+private struct KeyedFold(Row)
 {
-    KeyHash key;
-    immutable(Cell)[] cells;
+    import log_core.column_key : KeyBytes;
+
+    KeyTable!() table;
+    KeyBytes key; // of the record being folded: a buffer reused
+    Row[] rows;
+}
+
+// Merges the keys of a block into `all` (blocks in order); returns the number in `all` of each
+// key of the block, in `map` (grown if short, reused block after block)
+private const(uint)[] mergedKeys(ref KeyTable!() all, ref const KeyTable!() block, ref uint[] map) nothrow
+{
+    if (map.length < block.length)
+        map.length = block.length;
+    all.merge(block, map[0 .. block.length]);
+    return map[0 .. block.length];
 }
 
 //! What an evaluation scans with: given by its caller, the same for all its logs
@@ -233,7 +248,7 @@ final class LeasedLog : LogSource
     }
 
     override MarkedRecords mark(const ComputedRecords base, const(LogFilter!wchar)[] filters, const CompiledKey key,
-        string where)
+        ref KeyTable!() keys, string where)
     {
         import domain.index.record_fold : foldRecords;
         import log_algebra.core_error : internalFault;
@@ -249,8 +264,10 @@ final class LeasedLog : LogSource
         const numbers = base.numbers.cut(0, reading.snapshot);
         const time = AxisTime.of(records.columns);
         MarkedRecord[] rows;
-        if (!foldRecords!(MarkedRecord[])(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
-                (ref MarkedRecord[] acc, size_t record, ref const(LogMessage!wchar) msg) {
+        uint[] map;
+        if (!foldRecords!(KeyedFold!MarkedRecord)(records, 0, numbers.length,
+                (size_t p) => cast(size_t) numbers.at(p),
+                (ref KeyedFold!MarkedRecord acc, size_t record, ref const(LogMessage!wchar) msg) {
                     uint matched;
                     foreach (i, filter; filters)
                         if (filter.matches(msg))
@@ -260,12 +277,28 @@ final class LeasedLog : LogSource
                     MarkedRecord row;
                     row.record = cast(uint) record;
                     row.matched = matched;
-                    row.openKeyed = key.openKey(msg, row.openKey);
-                    row.closeKeyed = key.closeKey(msg, row.closeKey);
+                    bool fresh;
+                    row.openKeyed = key.openBytes(msg, acc.key);
+                    if (row.openKeyed)
+                        row.openKey = acc.table.add(acc.key.bytes, record, fresh);
+                    row.closeKeyed = key.closeBytes(msg, acc.key);
+                    if (row.closeKeyed)
+                        row.closeKey = acc.table.add(acc.key.bytes, record, fresh);
                     row.timed = time.timeOf(msg, row.ns);
-                    acc ~= row;
-                }, stopOf, (size_t, ref MarkedRecord[] acc) { rows ~= acc; return true; }, _resources.pool,
-                _resources.progress))
+                    acc.rows ~= row;
+                }, stopOf,
+                (size_t, ref KeyedFold!MarkedRecord acc) {
+                    const ids = mergedKeys(keys, acc.table, map);
+                    foreach (ref row; acc.rows) // the numbers of the block in keys
+                    {
+                        if (row.openKeyed)
+                            row.openKey = ids[row.openKey];
+                        if (row.closeKeyed)
+                            row.closeKey = ids[row.closeKey];
+                    }
+                    rows ~= acc.rows;
+                    return true;
+                }, _resources.pool, _resources.progress))
             throw stopped(records, where);
         return MarkedRecords(reading, rows);
     }
@@ -274,25 +307,23 @@ final class LeasedLog : LogSource
         string where)
     {
         import domain.index.record_fold : foldRecords;
+        import log_algebra.cells : keyCells;
         import log_algebra.log_ref : sharedReading;
         import log_core.log_message : LogMessage;
         import std.exception : assumeUnique;
-        import utils.group_table : Group, GroupTable;
 
         checkOpen(where);
         auto lease = _lease;
         auto records = lease.records;
         const reading = sharedReading(set.reading, readingOf(records), where);
         const numbers = set.numbers.cut(0, reading.snapshot);
-        GroupTable all;
-        immutable(Cell)[][KeyHash] cells; // of each group, from the block that met it first
-        uint[] keyed, keyless;
-        KeyHash[] keys;
+        KeyTable!() all; // numbered by first records: blocks merge in order, keys numbered as they come
+        uint[] map; // the numbers in `all` of the keys of a block; reused
+        uint[] keyed, keyless, groupOf;
         size_t keylessCount;
         if (!foldRecords!GroupFold(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
                 (ref GroupFold acc, size_t record, ref const(LogMessage!wchar) msg) {
-                    KeyHash key;
-                    if (!grouping.keyOf(msg, key))
+                    if (!grouping.keyOf(msg, acc.key))
                     {
                         ++acc.keylessCount;
                         if (withRecords)
@@ -303,8 +334,8 @@ final class LeasedLog : LogSource
                         }
                         return;
                     }
-                    if (acc.table.add(key, record))
-                        acc.fresh ~= FirstCells(key, grouping.cellsOf(msg));
+                    bool fresh;
+                    const id = acc.table.add(acc.key.bytes, record, fresh);
                     if (withRecords)
                     {
                         if (acc.keys.capacity == 0) // a block at once: not one allocation a record from every thread
@@ -313,25 +344,28 @@ final class LeasedLog : LogSource
                             acc.keys.reserve(scanBlockLength);
                         }
                         acc.keyed ~= cast(uint) record;
-                        acc.keys ~= key;
+                        acc.keys ~= id;
                     }
                 }, stopOf,
                 (size_t, ref GroupFold acc) {
-                    all.merge(acc.table);
-                    foreach (ref first; acc.fresh)
-                        if (first.key !in cells)
-                            cells[first.key] = first.cells;
+                    const ids = mergedKeys(all, acc.table, map);
+                    foreach (ref id; acc.keys) // the numbers of the block in all of them
+                        id = ids[id];
                     keyed ~= acc.keyed;
-                    keys ~= acc.keys;
+                    groupOf ~= acc.keys;
                     keyless ~= acc.keyless;
                     keylessCount += acc.keylessCount;
                     return true;
                 }, _resources.pool, _resources.progress))
             throw stopped(records, where);
+        // The cells of a key read back from its bytes, once a group: its record not decoded again
         auto groups = new RecordGroup[all.length];
-        foreach (i, ref g; all.select(all.length, (ref const Group a, ref const Group b) => a.first < b.first))
-            groups[i] = RecordGroup(g.key, g.count, cast(uint) g.first, cells[g.key]);
-        return RecordGroups(reading, groups, keylessCount, assumeUnique(keyed), assumeUnique(keys),
+        foreach (i, ref g; groups)
+        {
+            const id = cast(uint) i;
+            g = RecordGroup(all.count(id), cast(uint) all.first(id), keyCells(all.bytes(id)));
+        }
+        return RecordGroups(reading, groups, keylessCount, assumeUnique(keyed), assumeUnique(groupOf),
             assumeUnique(keyless));
     }
 
@@ -399,16 +433,24 @@ final class LeasedLog : LogSource
         searchOf(records, where); // a log without a time column
         const numbers = set.numbers.cut(0, reading.snapshot);
         const time = AxisTime.of(records.columns);
+        KeyTable!() keys; // numbered by first records: blocks merge in order
+        uint[] map;
         KeyedTime[] keyed;
-        if (!foldRecords!(KeyedTime[])(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
-                (ref KeyedTime[] acc, size_t record, ref const(LogMessage!wchar) msg) {
-                    KeyedTime one;
-                    if (!time.timeOf(msg, one.ns) || !key.openKey(msg, one.key))
+        if (!foldRecords!(KeyedFold!KeyedTime)(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
+                (ref KeyedFold!KeyedTime acc, size_t record, ref const(LogMessage!wchar) msg) {
+                    long ns;
+                    if (!time.timeOf(msg, ns) || !key.openBytes(msg, acc.key))
                         return;
-                    one.record = cast(uint) record;
-                    acc ~= one;
-                }, stopOf, (size_t, ref KeyedTime[] acc) { keyed ~= acc; return true; }, _resources.pool,
-                _resources.progress))
+                    bool fresh;
+                    acc.rows ~= KeyedTime(cast(uint) record, ns, acc.table.add(acc.key.bytes, record, fresh));
+                }, stopOf,
+                (size_t, ref KeyedFold!KeyedTime acc) {
+                    const ids = mergedKeys(keys, acc.table, map);
+                    foreach (ref one; acc.rows)
+                        one.key = ids[one.key];
+                    keyed ~= acc.rows;
+                    return true;
+                }, _resources.pool, _resources.progress))
             throw stopped(records, where);
         return keyed;
     }
@@ -803,9 +845,36 @@ unittest
     assert(plain.first == 1 && textOf(plain.cells[0]) == "line #");
     const n = 3 * scanBlockLength;
     assert(seven.count == (n + 6) / 7 && plain.count == n - seven.count);
-    assert(groups.keyedRecords.length == n && groups.keys.length == n);
-    const numbers = groupNumbers(groups.keyedRecords, groups.keys, [seven.key]);
+    assert(groups.keyedRecords.length == n && groups.groupOf.length == n);
+    assert(groups.groupOf[0] == 0 && groups.groupOf[1] == 1 && groups.groupOf[7] == 0, "the group of each record");
+    const numbers = groupNumbers(groups.keyedRecords, groups.groupOf, [0], groups.groups.length);
     assert(numbers[0].length == seven.count && numbers[0].at(1) == 7);
+}
+
+@("LeasedLog.group: a group is one over the blocks of the fold; groups numbered by their first records")
+unittest
+{
+    import utils.portable_regex : PortableRegex;
+
+    // Keys by tens of thousands: none below 10 000; 1 and 2 over the end of a block (16 384,
+    // 32 768); 2, 3, 4 first met in a later block than the first
+    const n = 3 * scanBlockLength;
+    auto t = TestLog(storeOf(n));
+    const byTens = groupingOf(t.log, Grouping.byExtract(PortableRegex.parse(`line (\d+)\d{4}`), 1));
+    const groups = t.log.group(allOf(t.log), byTens, true, "groupBy");
+    assert(groups.keyless == 10_000 && groups.groups.length == 4);
+    foreach (i, ref g; groups.groups)
+    {
+        import std.conv : to;
+
+        assert(textOf(g.cells[0]) == (i + 1).to!string && g.first == (i + 1) * 10_000, "by their first records");
+        assert(g.count == (i < 3 ? 10_000 : n - 40_000));
+    }
+    assert(groups.keyedRecords.length == n - 10_000 && groups.keyedRecords[0] == 10_000);
+    foreach (k, record; groups.keyedRecords)
+        assert(groups.groupOf[k] == record / 10_000 - 1, "one number a group, in every block");
+    const numbers = groupNumbers(groups.keyedRecords, groups.groupOf, [1], groups.groups.length);
+    assert(numbers[0].length == 10_000 && numbers[0].at(0) == 20_000 && numbers[0].at(9_999) == 29_999);
 }
 
 @("LeasedLog.group: records without a key apart; without the records, the counts only")
@@ -821,7 +890,7 @@ unittest
     assert(groups.keyedRecords == [0, 7, 14, 21, 28]);
     const counts = t.log.group(allOf(t.log), byWord, false, "distinct");
     assert(counts.groups.length == 1 && counts.groups[0].count == 5 && counts.keyless == 25);
-    assert(counts.keyedRecords.length == 0 && counts.keys.length == 0 && counts.keylessRecords.length == 0,
+    assert(counts.keyedRecords.length == 0 && counts.groupOf.length == 0 && counts.keylessRecords.length == 0,
         "no memory a record");
 }
 
@@ -939,15 +1008,40 @@ unittest
     const all = SearchFilter.fromChips([SearchChip("00")]);
     const none_ = SearchFilter.fromChips([SearchChip("zzz")]);
     const key = compile(Key.byExtract(PortableRegex.parse(`can(\d)`), PortableRegex.parse(`can(\d)`), 1, "channel"),
-        t.log.columns, "blocks");
-    const marked = t.log.mark(allOf(t.log), [none_, all], key, "blocks");
+        t.log.columns, t.log.reading.clock, "blocks");
+    KeyTable!() keys;
+    const marked = t.log.mark(allOf(t.log), [none_, all], key, keys, "blocks");
     assert(marked.reading == t.log.reading);
     assert(marked.rows.length == 3, "the record of no time is no candump line: its text has no 00");
     with (marked.rows[0])
         assert(record == 0 && matched == 0b10 && openKeyed && closeKeyed && openKey == closeKey && timed
             && ns == 1 * second);
     assert(marked.rows[2].record == 3 && marked.rows[2].ns == 4 * second);
-    assert(t.log.mark(allOf(t.log), [none_], key, "blocks").rows.length == 0);
+    assert(t.log.mark(allOf(t.log), [none_], key, keys, "blocks").rows.length == 0);
+}
+
+@("LeasedLog.mark: marks of one table of keys share the number of a key, over blocks, as an opening and a closing")
+unittest
+{
+    import log_algebra.key : compile, Key;
+    import log_algebra.log_source : MarkedRecord;
+    import utils.portable_regex : PortableRegex;
+
+    // Keys by tens of thousands, over the blocks of the fold: the openings every line, the closings the sevens
+    const n = 3 * scanBlockLength;
+    auto t = TestLog(storeOf(n));
+    const key = compile(Key.byExtract(PortableRegex.parse(`line (\d+)\d{4}`),
+        PortableRegex.parse(`line (\d+)\d{4} seven`), 1), t.log.columns, t.log.reading.clock, "blocks");
+    KeyTable!() keys;
+    const opening = t.log.mark(allOf(t.log), [SearchFilter.fromChips([SearchChip("line")])], key, keys, "blocks");
+    const closing = t.log.mark(allOf(t.log), [sevens], key, keys, "blocks");
+    assert(keys.length == 4, "the keys 1 to 4 of both marks");
+    assert(opening.rows.length == n && !opening.rows[9_999].openKeyed && opening.rows[10_000].openKeyed);
+    foreach (ref row; opening.rows[10_000 .. $])
+        assert(row.openKey == row.record / 10_000 - 1, "numbered by first records, one over the blocks");
+    foreach (ref row; closing.rows)
+        if (row.record >= 10_000)
+            assert(row.closeKeyed && row.closeKey == opening.rows[row.record].openKey, "one number in both marks");
 }
 
 @("LeasedLog.keyedTimesOf: each record of a set with a time and an opening key, with them")
@@ -957,11 +1051,32 @@ unittest
     import utils.portable_regex : PortableRegex;
 
     auto t = TestLog(canStore([1, 2, noTime, 4]));
-    const none = t.log.keyedTimesOf(allOf(t.log), compile(Key.none, t.log.columns, "gapRuns"), "gapRuns");
+    const clock = t.log.reading.clock;
+    const none = t.log.keyedTimesOf(allOf(t.log), compile(Key.none, t.log.columns, clock, "gapRuns"), "gapRuns");
     assert(none.length == 3 && none[2] == KeyedTime(3, 4 * second, 0), "the record of no time left out");
-    const byChannel = t.log.keyedTimesOf(allOf(t.log), compile(Key.byColumns(["channel"]), t.log.columns, "gapRuns"),
-        "gapRuns");
+    const byChannel = t.log.keyedTimesOf(allOf(t.log),
+        compile(Key.byColumns(["channel"]), t.log.columns, clock, "gapRuns"), "gapRuns");
     assert(byChannel.length == 3 && byChannel[0].key == byChannel[1].key);
+}
+
+@("LeasedLog.keyedTimesOf: the number of a key one over the blocks of the fold, keys numbered by first records")
+unittest
+{
+    import domain.index.test_store : canStore;
+    import log_algebra.key : compile, Key;
+    import std.format : format;
+
+    // A channel by tens of thousands of records: can0 to can4 over three blocks of the fold
+    const n = 3 * scanBlockLength;
+    string lines;
+    foreach (i; 0 .. n)
+        lines ~= format!"(%d.000000) can%d 123#00\n"(i, i / 10_000);
+    auto t = TestLog(canStore(new TestSource(lines), scanBlockLength));
+    const keyed = t.log.keyedTimesOf(allOf(t.log),
+        compile(Key.byColumns(["channel"]), t.log.columns, t.log.reading.clock, "gapRuns"), "gapRuns");
+    assert(keyed.length == n);
+    foreach (one; keyed)
+        assert(one.key == one.record / 10_000 && one.ns == one.record * second);
 }
 
 @("LeasedLog.keyedTimesOf: the time of a record decoded is the one timesOf reads, of the kind of the time column only")
@@ -982,7 +1097,7 @@ no time
     long[uint] times;
     foreach (timed; t.log.timesOf(base, "x"))
         times[timed.record] = timed.ns;
-    const keyed = t.log.keyedTimesOf(base, compile(Key.none, t.log.columns, "x"), "x");
+    const keyed = t.log.keyedTimesOf(base, compile(Key.none, t.log.columns, t.log.reading.clock, "x"), "x");
     assert(keyed.length == times.length);
     foreach (one; keyed)
         assert(one.record in times && one.ns == times[one.record]);
@@ -1001,16 +1116,17 @@ unittest
     source.write(numberedLines(20, 50));
     scanRest(store);
     auto t = TestLog(store);
-    const none = compile(Key.none, t.log.columns, "blocks");
-    const marked = t.log.mark(base, [sevens], none, "blocks");
+    const none = compile(Key.none, t.log.columns, t.log.reading.clock, "blocks");
+    KeyTable!() keys;
+    const marked = t.log.mark(base, [sevens], none, keys, "blocks");
     assert(marked.reading.snapshot == 20 && marked.rows.length == 3);
     LogFilter!wchar[] many;
     foreach (_; 0 .. 33)
         many ~= cast(LogFilter!wchar) sevens;
-    auto e = collectException!CoreException(t.log.mark(base, many, none, "blocks"));
+    auto e = collectException!CoreException(t.log.mark(base, many, none, keys, "blocks"));
     assert(e !is null && e.error.kind == CoreErrorKind.internal);
     t.cancel.on = true;
-    assert(collectException!CoreException(t.log.mark(base, [sevens], none, "blocks")).error.kind
+    assert(collectException!CoreException(t.log.mark(base, [sevens], none, keys, "blocks")).error.kind
         == CoreErrorKind.cancelled);
 }
 
