@@ -148,17 +148,21 @@ ptable  ←  ptable_text  ←  ui
   `at` and `rank` by a binary search; every record of a log is one run); `NumberCursor.advance`
   leaps by an exponential search; `unite`, `intersect`, `subtract`, `complement` take either
   form and give the lighter one; `cut`; a slice shares the array of its set), `spans` (`Span` of one log with its records as a `utils/interval_set`
-  `Interval`, its time in the log's own time (no clock: put on the axis when compared), key,
-  `SpanStatus`, `depth` of a nested block; `SpanSet` keeps nested spans apart and the reading of
-  each of its logs, `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
+  `Interval`, and the parts its computation puts beside them: `SpanTime`, in the log's own time
+  (no clock: put on the axis when compared; `known`), `Block` (`SpanStatus`, `depth` of a nested
+  block; `Block.init` for a run by gaps); no key: `SpanSet` keeps the `Key` it was made by, nested
+  spans apart and the reading of each of its logs (`withSpans`: some of its spans, its readings
+  and key kept), `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
   may be a set; `TableBuilder`; immutable, as every value: it may go to another thread),
   `computed_records` (`ComputedRecords`: numbers with the reading of their log), `value`
   (`Value` = `Caveated!Datum`: one wrapper of caveats outside records, spans, windows of
   time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
   for the data; `toValue` makes one of what an operation gives: a `Nullable` without a value
   is `NoValue`), `key` (`Key`: none, columns, or a group extracted from the opening and
-  the closing record, checked when made; `compile` against a log's columns → `CompiledKey`,
-  the hash of the key of a record as an opening and as a closing one), `core_error` (`CoreError`; `CoreException` inside,
+  the closing record, checked when made; `compile` against a log's columns and clock → `CompiledKey`,
+  the bytes of the key of a record as an opening and as a closing one, `log_core/column_key`: the
+  values as cells show them, a time on the axis; two keys are one when their bytes are, a hash
+  never their equality), `core_error` (`CoreError`; `CoreException` inside,
   made by `badArgument`, `internalFault`, `logClosed`, `cancelled`; `coreErrorOf` turns the
   errors of the layers below into one: a text for the window by the kind its caller gives, it
   may mean a wrong argument or a log no longer there); `log_ref.sharedReading` (the reading
@@ -181,9 +185,10 @@ ptable  ←  ptable_text  ←  ui
   (`LogSource`: reading, columns, `scan` of a computed set as its base, with a limit and a
   `Direction`, named by the operation of the script that scans; by time on the axis, the
   log's own time: `inTimes` (windows in order and apart, else `internalFault`), `timesOf`
-  (`TimedRecord`), `group` (`RecordGroups`: one fold, the cells of a key read by the block
-  that meets it first (`GroupTable.add` tells a new group), the key of each record only if the
-  records are asked for), `timeCounts` (`TimeCounts`: the records of a set a step of time from
+  (`TimedRecord`), `group` (`RecordGroups`: one fold, keys told apart by their bytes in a
+  `KeyTable` a block, merged in order into one: groups numbered by their first records, the cells
+  of a key read back from its bytes once a group after the fold (`cells.keyCells`), the group of
+  each record (`groupOf`) only if the records are asked for), `timeCounts` (`TimeCounts`: the records of a set a step of time from
   an origin, `utils/time_steps.stepOf`, by `foldTimes` into a `GroupTable`, no record decoded;
   those without a time a count), `rowsOf` (`RecordRow`: a row of cells a record of a set, made
   by a delegate on the threads of a fold from the record decoded, given in the order of the
@@ -213,8 +218,9 @@ ptable  ←  ptable_text  ←  ui
   `col.<id>` a field, typed by the kind of the column, times on the axis by the clock), `grouping`
   (`Grouping`: by columns, a group of an expression (a `Key` in one role) or the template of the
   text with the columns of a sender `per`, checked when made; `compile` → `CompiledGrouping`:
-  `keyOf`, the cells of a key and their fields; `groupNumbers`, the records of the groups
-  chosen laid out by their keys, one buffer, pure),
+  `keyOf`, the bytes of the key of a record, and the fields of its cells; `groupNumbers`, the
+  records of the groups chosen (or of all) laid out by the numbers of their groups, one buffer,
+  pure),
   `aggregates` (`count` of records or spans, the log not read; `groupBy` / `distinct` by a
   `Grouping` (rows by first records, the records without a key a last row of no key; `distinct`
   keeps no records), `topMessages` (templates, the most or the least, ties by first records, the
@@ -224,7 +230,8 @@ ptable  ←  ptable_text  ←  ui
   read by `rowsOf`), `sortBy` (stable, no value last) and `slice` of a table, in memory; no
   limit on an aggregate that needs every record: a cut one is a wrong answer),
   `log_algebra/utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
-  numbers from 0 in the order keys come, counts, first and last items; `merge` of a later part
+  numbers from 0 in the order keys come, counts, first and last items (in order only when items
+  come in order: `blocks` merges its two scans into one for the numbers); `merge` of a later part
   gives its numbers in this table; memory of its own, malloc, its bytes in an arena of blocks;
   the utilities of the engine only live in `log_algebra/utils/`),
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
@@ -233,16 +240,17 @@ ptable  ←  ptable_text  ←  ui
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
   `unclosed` / `orphans` / `overLimit` / `atDepth`, `starts` / `ends`, `durations` (the caveats
-  of its spans; with a key, its cells as groupBy has them, read by `rowsOf` from the first record
-  of each span, of a closing alone by the closing expression, no value if the hash is not the
-  span's),
+  of its spans; with the key of their set, its cells as groupBy has them, read by `rowsOf` from
+  the first record of each span, of a closing alone by the closing expression),
   `overlapping` / `containing` / `during`: a log scanned once into a small table of marked
-  records, `LogSource.mark` (`MarkedRecords`: the filters that matched, the keys, the time, of
-  the shorter reading; `blocks` marks once per filter and merges, `mergedMarks`: two regular
+  records, `LogSource.mark` (`MarkedRecords`: the filters that matched, the numbers of the keys
+  in a `KeyTable` of the caller, the time, of the shorter reading; `blocks` marks once per filter
+  into one table of keys and merges, `mergedMarks`: two regular
   expressions in turn on a record make `std.regex` build its engine anew each time, until the
-  engine is our own, `docs/backlog.md`) or `keyedTimesOf` (the time and the opening key of each
-  record: `gapRuns` by a key), the spans built by pure functions: `blocks.pairBlocks`
-  (by key, by a stack; anomalies of the log are statuses, never errors), `gap_runs.gapRunsOf`,
+  engine is our own, `docs/backlog.md`) or `keyedTimesOf` (the time and the number of the opening key of
+  each record, keys numbered by first records: `gapRuns` by a key), the spans built by pure
+  functions over the numbers of keys, their state in arrays by number: `blocks.pairBlocks` (by a
+  stack a key; anomalies of the log are statuses, never errors), `gap_runs.gapRunsOf`,
   `span_relations` (sorted once and searched); `within` over a block takes all the records of
   its run, of other keys too: the records of its key are a `where` by the key's columns over
   it; "undecided" when the log may grow past the value, `log_ref.mayGrow`). `LogSource` grows
