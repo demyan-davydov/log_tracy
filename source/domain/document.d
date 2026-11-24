@@ -279,8 +279,8 @@ interface Document
 
     //! @brief The time summary of the records is asked for (Records.timeBlocks): the document
     //! builds it from now on, after what its views need (a pass of its own), and as the log
-    //! grows. A reader of leases asks it once, by time (the MCP tool time_range); the views
-    //! don't need it. Taken on the thread of the document's store
+    //! grows. A reader of the records by their time asks it once; the views don't need it. Taken
+    //! on the thread of the document's store
     void wantTimeSummary();
 
     //! How far the document has got with its log now: what was loaded, whether the load

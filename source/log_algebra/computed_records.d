@@ -26,3 +26,21 @@ struct ComputedRecords
         return ComputedRecords(cut, RecordNumbers.ofRuns(runs));
     }
 }
+
+@("ComputedRecords.allBelow: every record below an end, of a reading cut to it; none of an empty log")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.log_ref : LogRef;
+
+    const reading = LogReading(LogRef(DocumentId(1), 1), 10);
+    const some = ComputedRecords.allBelow(reading, 4);
+    assert(some.reading.snapshot == 4 && some.numbers.array == [0, 1, 2, 3], "an end inside the snapshot cuts it");
+    const every = ComputedRecords.allBelow(reading, 99);
+    assert(every.reading.snapshot == 10 && every.numbers.length == 10, "an end past it: the snapshot holds");
+    const none = ComputedRecords.allBelow(reading, 0);
+    assert(none.numbers.empty && none.reading.snapshot == 0);
+    LogReading empty = reading;
+    empty.snapshot = 0;
+    assert(ComputedRecords.allBelow(empty, 5).numbers.empty, "an empty log");
+}

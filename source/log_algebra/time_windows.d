@@ -7,7 +7,7 @@ module log_algebra.time_windows;
 
 import log_algebra.log_ref : LogReading;
 
-public import domain.time_search : TimeInterval; // a window: from, to, both included, ns
+import domain.time_search : TimeInterval; // a window: from, to, both included, ns
 
 //! @brief Windows of time on the common axis, in order and apart (those that overlapped are
 //! joined), with the readings of the logs whose times made them. Immutable: copies share the arrays

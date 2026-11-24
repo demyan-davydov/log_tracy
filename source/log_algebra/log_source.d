@@ -2,9 +2,10 @@
 //! of its records for those a filter matches, with a limit and a direction. What is scanned
 //! is a base: a computed set, its numbers written out or as runs (every record of the log is
 //! one run, log_algebra/operations.all). And its records by time: those in windows of time,
-//! the time of each record of a set, the first and the last time. One implementation reads a log of domain
-//! (log_algebra/leased_log); the engine knows no type of domain. The operations ask an
-//! evaluation for the log of their values (LogSources, log_algebra/evaluation).
+//! the time of each record of a set, the first and the last time. One implementation reads a
+//! log of domain (log_algebra/leased_log); of domain the engine knows only what names a log
+//! (DocumentId) and a window of time (TimeInterval), not its records or leases. The operations
+//! ask an evaluation for the log of their values (LogSources, log_algebra/evaluation).
 module log_algebra.log_source;
 
 import domain.document_id : DocumentId;

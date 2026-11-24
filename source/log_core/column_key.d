@@ -1,11 +1,12 @@
 //! The key of a record by the values of some of its columns, or by the template of its text and
 //! the values of its sender: what records are grouped by (a count by a column, the groups and
-//! the blocks of the record sets). The key is the values as they are shown (log_algebra/cells):
-//! the time on the common axis, the label of an enum, the name of a level, a duration in ns,
-//! hex digits, texts; equal values shown are an equal key, in one log or two. Written as bytes
-//! (KeyBytes) into a buffer of the caller, reused, nothing allocated once it has grown: a tag
-//! before each value, a length before each text (no text can mimic a tag). Two keys are equal
-//! when their bytes are; their hash (utils/hash64.hashOf) only picks a place for them.
+//! the blocks of the record sets). The key is the values as they are shown, and this is the one
+//! writer of them (the cells of the record sets are read back from these bytes): the time on the
+//! common axis, the label of an enum, the name of a level, a duration in ns, hex digits, texts;
+//! equal values shown are an equal key, in one log or two. Written as bytes (KeyBytes) into a
+//! buffer of the caller, reused, nothing allocated once it has grown: a tag before each value, a
+//! length before each text (no text can mimic a tag). Two keys are equal when their bytes are;
+//! their hash (utils/hash64.hashOf) only picks a place for them.
 module log_core.column_key;
 
 import log_core.log_format : ColumnInfo;
@@ -205,11 +206,9 @@ private struct ValueWriter
 
     void time(size_t column, long ns, TimeKind kind)
     {
-        import core.checkedint : adds;
+        import utils.saturated : saturatedAdd;
 
-        bool overflow;
-        const onAxis = adds(ns, timeOffset, overflow);
-        key.time(overflow ? (timeOffset > 0 ? long.max : long.min) : onAxis);
+        key.time(saturatedAdd(ns, timeOffset)); // as log_algebra/clock puts a time on the axis
     }
 
     void level(size_t column, LogLevel level)

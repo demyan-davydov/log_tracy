@@ -47,21 +47,17 @@ struct LogClock
 //!   offset given by a script may be anything
 long plus(long a, long b) pure nothrow @nogc
 {
-    import core.checkedint : adds;
+    import utils.saturated : saturatedAdd;
 
-    bool overflow;
-    const sum = adds(a, b, overflow);
-    return overflow ? (b > 0 ? long.max : long.min) : sum;
+    return saturatedAdd(a, b);
 }
 
 //! @returns `a - b` saturated at the ends of long, not wrapped: the length between two times
 long minus(long a, long b) pure nothrow @nogc
 {
-    import core.checkedint : subs;
+    import utils.saturated : saturatedSub;
 
-    bool overflow;
-    const difference = subs(a, b, overflow);
-    return overflow ? (b < 0 ? long.max : long.min) : difference;
+    return saturatedSub(a, b);
 }
 
 //! @returns true if the times of the logs `a` and `b` by their clocks are on one axis: one log,

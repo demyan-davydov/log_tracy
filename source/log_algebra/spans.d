@@ -113,13 +113,16 @@ struct SpanSet
         return _readings;
     }
 
-    //! @returns true and the reading of the log `log` in `reading` if the set has spans of it
-    bool readingOf(DocumentId log, out LogReading reading) const pure nothrow @nogc
+    //! @returns true and the reading of the log `log` in `reading` if the set has spans of it,
+    //!   with the clock `clock` the evaluation reads the log by: the spans keep none (their times
+    //!   are the log's own), what puts them with records or a log of the evaluation agrees on it
+    bool readingOf(DocumentId log, in LogClock clock, out LogReading reading) const pure nothrow @nogc
     {
         foreach (ref one; _readings)
             if (one.log.log == log)
             {
                 reading = one;
+                reading.clock = clock;
                 return true;
             }
         return false;
@@ -250,6 +253,21 @@ unittest
     assert(SpanSet.init.key.kind == KeyKind.none);
 }
 
+@("SpanSet.readingOf: the reading of a log of its spans with the clock an evaluation reads it by")
+unittest
+{
+    import log_algebra.log_ref : LogRef;
+    import log_core.log_message : TimeKind;
+
+    const clock = LogClock(TimeKind.Local, 3_600, true);
+    LogReading given = LogReading(LogRef(DocumentId(1), 2), 100);
+    given.clock = clock;
+    const set = SpanSet.of([span(1, 0, 1)], [given], Key.none);
+    LogReading reading;
+    assert(set.readingOf(DocumentId(1), clock, reading) && reading == given, "its clock put back");
+    assert(!set.readingOf(DocumentId(2), clock, reading), "no spans of the log");
+}
+
 @("SpanSet.ofLog: the spans of one log, in their order")
 unittest
 {
@@ -281,8 +299,8 @@ unittest
         Key.none);
     assert(set.readings == [one, two], "the logs of the spans, in order");
     LogReading reading;
-    assert(set.readingOf(DocumentId(1), reading) && reading == one);
-    assert(!set.readingOf(DocumentId(9), reading), "a log without spans");
+    assert(set.readingOf(DocumentId(1), LogClock.init, reading) && reading == one);
+    assert(!set.readingOf(DocumentId(9), LogClock.init, reading), "a log without spans");
     assert(set.ofLog(DocumentId(2)).readings == [two], "a log's spans keep its reading");
     auto e = collectException!CoreException(SpanSet.of([span(1, 0, 0)], null, Key.none));
     assert(e !is null && e.error.kind == CoreErrorKind.internal);

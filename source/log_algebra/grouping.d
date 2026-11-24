@@ -89,13 +89,10 @@ CompiledGrouping compile(const Grouping grouping, const(ColumnInfo)[] columns, i
     final switch (grouping.kind)
     {
     case GroupingKind.columns:
-        compiled._key = K.compile(grouping.key, columns, clock, where, "grouping");
-        compiled._columns = compiled._key.columns;
-        compiled._fields = columnFields(compiled._columns);
-        break;
     case GroupingKind.extract:
         compiled._key = K.compile(grouping.key, columns, clock, where, "grouping");
-        compiled._fields = [Field("value", CellType.text)];
+        compiled._columns = compiled._key.columns;
+        compiled._fields = compiled._key.fields;
         break;
     case GroupingKind.templates:
         if (!columns.canFind!(c => c.kind == ColumnKind.Payload))

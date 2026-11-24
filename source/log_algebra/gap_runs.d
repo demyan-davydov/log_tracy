@@ -15,7 +15,10 @@ alias GapPoint = KeyedTime;
 //! @returns the runs of the records `points` (with a time, in the order of their numbers) of
 //!   the log `log` where none comes more than `gap` ns after the most time of the run so far
 //!   (of its key if `keyed`); in any order
-Span[] gapRunsOf(DocumentId log, const(GapPoint)[] points, long gap, bool keyed) pure
+//! @param points - GapPoint (with a key), or any record with a time (`record`, `ns`: TimedRecord),
+//!   not keyed then
+Span[] gapRunsOf(Point)(DocumentId log, const(Point)[] points, long gap, bool keyed = false) pure
+in (keyed ? is(typeof(Point.init.key)) : true, "a run by a key of points without one")
 {
     import log_algebra.clock : minus;
     import utils.interval_set : Interval;
@@ -31,7 +34,10 @@ Span[] gapRunsOf(DocumentId log, const(GapPoint)[] points, long gap, bool keyed)
     Span[] spans;
     foreach (ref point; points)
     {
-        const key = keyed ? point.key : 0;
+        static if (is(typeof(point.key)))
+            const uint key = keyed ? point.key : 0;
+        else
+            const uint key = 0;
         if (key >= going.length)
             going.length = key + 1;
         if (going[key].going)
@@ -102,6 +108,15 @@ unittest
     assert(spans[0].records == Interval(0, 2), "a run of its key");
     assert(spans[1].records == Interval(1, 1), "the other key apart");
     assert(spans[2].records == Interval(3, 3) && spans[3].records == Interval(4, 4));
+}
+
+@("gapRunsOf: records with their time alone (no key), as timesOf gives them")
+unittest
+{
+    import log_algebra.log_source : TimedRecord;
+
+    auto spans = gapRunsOf(DocumentId(1), [TimedRecord(0, 10), TimedRecord(1, 12), TimedRecord(3, 30)], 5);
+    assert(spans.length == 2);
 }
 
 @("gapRunsOf: a record far back in time doesn't split a run: the next is judged by the most the run reached")

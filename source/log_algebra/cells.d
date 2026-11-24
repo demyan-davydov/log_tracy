@@ -1,9 +1,10 @@
 //! The values of the columns of a record as cells of a table of the record sets: a field
-//! `col.<id>` per column, of a type by its kind, its value read by log_core/column_values (the
-//! one reader of the values of a decoded record). Times of the log are put on the common axis
-//! by its clock (the Time column is the time of the record: the axis); a duration is in
-//! nanoseconds; a level, a text, the hex digits and the label of an enum are texts. What
-//! materialize writes, and the cells of the key of a group by columns.
+//! `col.<id>` per column, of a type by its kind. The cells are read back from the bytes of a key
+//! (log_core/column_key: the values as they are shown, the one writer of them): times of the log
+//! on the common axis by its clock (the Time column is the time of the record: the axis), a
+//! duration in nanoseconds, a level, a text, the hex digits and the label of an enum as texts.
+//! So the cells of a key are the cells of its columns. What materialize writes, and the cells
+//! of the keys of groups and spans.
 module log_algebra.cells;
 
 import log_algebra.clock : LogClock;
@@ -49,12 +50,11 @@ immutable(Field)[] columnFields(const(ColumnInfo)[] columns) pure nothrow
 //!   columnFields; its time on the common axis by `clock`
 immutable(Cell)[] columnCells(ref const(LogMessage!wchar) msg, const(ColumnInfo)[] columns, in LogClock clock)
 {
-    import log_core.column_values : writeColumnValues;
-    import std.exception : assumeUnique;
+    import log_core.column_key : KeyBytes, writeColumnsKey;
 
-    auto writer = CellWriter(columns, clock, new Cell[columns.length]);
-    writeColumnValues(writer, msg, columns);
-    return assumeUnique(writer.cells);
+    KeyBytes key;
+    writeColumnsKey(key, msg, columns, clock.offset);
+    return keyCells(key.bytes);
 }
 
 //! @returns the cells of the bytes of a key (log_core/column_key): a key is the values as they
@@ -92,10 +92,10 @@ immutable(Cell)[] keyCells(const(ubyte)[] bytes)
             uint units;
             (cast(ubyte*)&units)[0 .. 4] = bytes[at .. at + 4];
             at += 4;
-            auto text = new wchar[units];
-            (cast(ubyte*) text.ptr)[0 .. 2 * units] = bytes[at .. at + 2 * units];
+            // The units read in place, not copied (unaligned loads are fine on the machines we build for)
+            assert(at + 2 * units <= bytes.length, "a text past the bytes of its key");
+            cells ~= Cell(utf8Of((cast(const(wchar)*)(bytes.ptr + at))[0 .. units]));
             at += 2 * units;
-            cells ~= Cell(utf8Of(text));
             break;
         }
     }
@@ -124,61 +124,6 @@ string utf8Of(scope const(wchar)[] text) pure nothrow @safe
         utf8 ~= buffer[0 .. encode!(Yes.useReplacementDchar)(buffer, c)];
     }
     return (() @trusted => cast(string) utf8)();
-}
-
-// Writes the values of the columns as cells (log_core/column_values.isColumnValueWriter)
-private struct CellWriter
-{
-    import log_core.log_level : LogLevel;
-    import log_core.log_message : TimeKind;
-    import log_algebra.table : NoValue;
-
-    const(ColumnInfo)[] columns;
-    LogClock clock;
-    Cell[] cells;
-
-    void nothing(size_t column)
-    {
-        cells[column] = Cell(NoValue());
-    }
-
-    void time(size_t column, long ns, TimeKind kind)
-    {
-        cells[column] = Cell(clock.onAxis(ns));
-    }
-
-    void level(size_t column, LogLevel level)
-    {
-        import log_core.rule_filter : levelNames;
-        import std.conv : to;
-
-        cells[column] = Cell(level < levelNames.length ? levelNames[level] : (cast(int) level).to!string);
-    }
-
-    void text(size_t column, const(wchar)[] value)
-    {
-        cells[column] = Cell(utf8Of(value));
-    }
-
-    void hex(size_t column, const(wchar)[] digits)
-    {
-        cells[column] = Cell(utf8Of(digits));
-    }
-
-    void number(size_t column, long value)
-    {
-        import log_core.column_values : durationNanoseconds;
-        import log_core.log_format : ColumnKind;
-        import std.conv : to;
-
-        const info = columns[column];
-        if (info.kind == ColumnKind.Duration)
-            cells[column] = Cell(durationNanoseconds(value, info.unitsPerSecond));
-        else if (info.kind == ColumnKind.Enum)
-            cells[column] = Cell(value >= 0 && value < info.labels.length ? info.labels[value] : value.to!string);
-        else
-            cells[column] = Cell(value);
-    }
 }
 
 version (unittest)

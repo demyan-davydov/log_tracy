@@ -101,9 +101,8 @@ Caveated!ComputedRecords within(const Caveated!ComputedRecords a, const Caveated
     const caveats = a.caveats.join(spans.caveats);
     const log = a.value.reading.log.log;
     LogReading spansReading;
-    if (!spans.value.readingOf(log, spansReading))
+    if (!spans.value.readingOf(log, a.value.reading.clock, spansReading))
         return made(a.value.reading, RecordNumbers.init, caveats);
-    spansReading.clock = a.value.reading.clock; // the times of spans are their log's own: no clock to agree on
     const reading = sharedReading(a.value.reading, spansReading, "within");
     Run[] runs;
     foreach (interval; spans.value.mergedIntervals(log))
