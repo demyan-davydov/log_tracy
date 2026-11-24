@@ -97,6 +97,9 @@ utils  ←  sciter  ←  ui
 ptable  ←  ptable_text  ←  ui     (ptable imports only std: a package of its own; ptable_text, the text columns, only ptable and std)
 ```
 
+`log_algebra/utils/` holds the utilities of the engine only (`key_table`): they go with the engine
+and MCP if those become a module of their own; what the window shares with them stays in `utils`.
+
 The script reaches the backend only through `resources/backend.js` (one function per xcall,
 done by `ui/app_session`) and Sciter's services only through `resources/platform.js`. Logic
 worth a test lives in Sciter-free modules, D and JS alike.
