@@ -10,17 +10,16 @@ module log_algebra.leased_log;
 import domain.index.match_scan : ScanProgress;
 import domain.index.match_scan : scanBlockLength;
 import domain.index.record_store : Records, RecordsLease;
-import domain.time_search : TimeSearch;
+import domain.time_search : TimeInterval, TimeSearch;
 import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading, LogRef;
-import log_algebra.key : CompiledKey;
+import log_algebra.key : CompiledKey, KeyKind;
 import log_algebra.grouping : CompiledGrouping;
 import log_algebra.log_source : Direction, KeyedTime, LogSource, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
     RecordRow, StepCount, TimeCounts, TimedRecord;
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
-import log_algebra.time_windows : TimeInterval;
 import log_algebra.utils.key_table : KeyTable;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
@@ -265,6 +264,7 @@ final class LeasedLog : LogSource
         const time = AxisTime.of(records.columns);
         MarkedRecord[] rows;
         uint[] map;
+        const unkeyed = key.kind == KeyKind.none;
         if (!foldRecords!(KeyedFold!MarkedRecord)(records, 0, numbers.length,
                 (size_t p) => cast(size_t) numbers.at(p),
                 (ref KeyedFold!MarkedRecord acc, size_t record, ref const(LogMessage!wchar) msg) {
@@ -277,19 +277,24 @@ final class LeasedLog : LogSource
                     MarkedRecord row;
                     row.record = cast(uint) record;
                     row.matched = matched;
-                    bool fresh;
-                    row.openKeyed = key.openBytes(msg, acc.key);
-                    if (row.openKeyed)
-                        row.openKey = acc.table.add(acc.key.bytes, record, fresh);
-                    row.closeKeyed = key.closeBytes(msg, acc.key);
-                    if (row.closeKeyed)
-                        row.closeKey = acc.table.add(acc.key.bytes, record, fresh);
+                    if (unkeyed) // one key for all, 0: no table of keys
+                        row.openKeyed = row.closeKeyed = true;
+                    else
+                    {
+                        bool fresh;
+                        row.openKeyed = key.openBytes(msg, acc.key);
+                        if (row.openKeyed)
+                            row.openKey = acc.table.add(acc.key.bytes, record, fresh);
+                        row.closeKeyed = key.closeBytes(msg, acc.key);
+                        if (row.closeKeyed)
+                            row.closeKey = acc.table.add(acc.key.bytes, record, fresh);
+                    }
                     row.timed = time.timeOf(msg, row.ns);
                     acc.rows ~= row;
                 }, stopOf,
                 (size_t, ref KeyedFold!MarkedRecord acc) {
                     const ids = mergedKeys(keys, acc.table, map);
-                    foreach (ref row; acc.rows) // the numbers of the block in keys
+                    foreach (ref row; unkeyed ? null : acc.rows) // the numbers of the block in keys
                     {
                         if (row.openKeyed)
                             row.openKey = ids[row.openKey];
@@ -435,18 +440,26 @@ final class LeasedLog : LogSource
         const time = AxisTime.of(records.columns);
         KeyTable!() keys; // numbered by first records: blocks merge in order
         uint[] map;
+        const unkeyed = key.kind == KeyKind.none;
         KeyedTime[] keyed;
         if (!foldRecords!(KeyedFold!KeyedTime)(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
                 (ref KeyedFold!KeyedTime acc, size_t record, ref const(LogMessage!wchar) msg) {
                     long ns;
-                    if (!time.timeOf(msg, ns) || !key.openBytes(msg, acc.key))
+                    if (!time.timeOf(msg, ns))
+                        return;
+                    if (unkeyed) // one key for all, 0: no table of keys
+                    {
+                        acc.rows ~= KeyedTime(cast(uint) record, ns);
+                        return;
+                    }
+                    if (!key.openBytes(msg, acc.key))
                         return;
                     bool fresh;
                     acc.rows ~= KeyedTime(cast(uint) record, ns, acc.table.add(acc.key.bytes, record, fresh));
                 }, stopOf,
                 (size_t, ref KeyedFold!KeyedTime acc) {
                     const ids = mergedKeys(keys, acc.table, map);
-                    foreach (ref one; acc.rows)
+                    foreach (ref one; unkeyed ? null : acc.rows)
                         one.key = ids[one.key];
                     keyed ~= acc.rows;
                     return true;
@@ -1120,6 +1133,9 @@ unittest
     KeyTable!() keys;
     const marked = t.log.mark(base, [sevens], none, keys, "blocks");
     assert(marked.reading.snapshot == 20 && marked.rows.length == 3);
+    assert(keys.length == 0, "no key: no table of keys asked");
+    foreach (ref row; marked.rows)
+        assert(row.openKeyed && row.closeKeyed && row.openKey == 0 && row.closeKey == 0, "one key, 0, for all");
     LogFilter!wchar[] many;
     foreach (_; 0 .. 33)
         many ~= cast(LogFilter!wchar) sevens;

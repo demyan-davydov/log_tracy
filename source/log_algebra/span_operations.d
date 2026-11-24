@@ -65,10 +65,7 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
         return Caveated!SpanSet(SpanSet.of(null, [reading], key), base.caveats);
     const lastRecord = numbers.at(numbers.length - 1);
     // The closings as bit 2: a filter of its own was bit 1 in its scan
-    auto closings = closing.rows.dup;
-    foreach (ref row; closings)
-        row.matched = 2;
-    auto spans = pairBlocks(reading.log.log, mergedMarks(opening.rows, closings),
+    auto spans = pairBlocks(reading.log.log, mergedMarks(opening.rows, closing.rows, 2),
         BlockRules(1, 2, maxSpan.ns),
         lastRecord);
     bool unclosed;
@@ -97,9 +94,9 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
     return Caveated!SpanSet(SpanSet.of(spans, [reading], key), caveats);
 }
 
-//! @returns the rows of `a` and `b` (each in the order of their numbers) in that order, a
-//!   record of both once, the bits of both
-MarkedRecord[] mergedMarks(const(MarkedRecord)[] a, const(MarkedRecord)[] b) pure nothrow
+//! @returns the rows of `a` and `b` (each in the order of their numbers) in that order, those
+//!   of `b` with the bits `bBits` in place of their own, a record of both once, the bits of both
+MarkedRecord[] mergedMarks(const(MarkedRecord)[] a, const(MarkedRecord)[] b, uint bBits) pure nothrow
 {
     auto merged = new MarkedRecord[](0);
     merged.reserve(a.length + b.length);
@@ -108,11 +105,16 @@ MarkedRecord[] mergedMarks(const(MarkedRecord)[] a, const(MarkedRecord)[] b) pur
         if (j == b.length || (i < a.length && a[i].record < b[j].record))
             merged ~= a[i++];
         else if (i == a.length || b[j].record < a[i].record)
-            merged ~= b[j++];
+        {
+            MarkedRecord one = b[j++];
+            one.matched = bBits;
+            merged ~= one;
+        }
         else
         {
             MarkedRecord both = a[i++];
-            both.matched |= b[j++].matched;
+            both.matched |= bBits;
+            ++j;
             merged ~= both;
         }
     return merged;
@@ -127,7 +129,7 @@ MarkedRecord[] mergedMarks(const(MarkedRecord)[] a, const(MarkedRecord)[] b) pur
 Caveated!SpanSet gapRuns(LogSources logs, const Caveated!ComputedRecords a, Elapsed gap, const Key key = Key.none)
 {
     import log_algebra.core_error : badArgument;
-    import log_algebra.gap_runs : GapPoint, gapRunsOf;
+    import log_algebra.gap_runs : gapRunsOf;
     import log_algebra.key : compile;
     import log_algebra.log_ref : mayGrow, sharedReading;
 
@@ -137,21 +139,23 @@ Caveated!SpanSet gapRuns(LogSources logs, const Caveated!ComputedRecords a, Elap
     const set = a.value;
     auto source = logs.of(set.reading.log.log, op);
     const reading = sharedReading(set.reading, source.reading, op);
-    GapPoint[] points;
+    Span[] runs;
+    size_t points;
     if (key.kind == KeyKind.none)
     {
-        // Time alone: no record decoded
-        const times = source.timesOf(set, op);
-        points.reserve(times.length);
-        foreach (timed; times)
-            points ~= GapPoint(timed.record, timed.ns);
+        const times = source.timesOf(set, op); // time alone: no record decoded
+        points = times.length;
+        runs = gapRunsOf(reading.log.log, times, gap.ns);
     }
     else
-        points = source.keyedTimesOf(set, compile(key, source.columns, source.reading.clock, op), op);
+    {
+        const keyed = source.keyedTimesOf(set, compile(key, source.columns, source.reading.clock, op), op);
+        points = keyed.length;
+        runs = gapRunsOf(reading.log.log, keyed, gap.ns, true);
+    }
     // Its last runs may go on with the next records of a growing log
-    const caveats = a.caveats.join(Caveats(null, points.length && mayGrow(reading, source.reading)));
-    return Caveated!SpanSet(SpanSet.of(gapRunsOf(reading.log.log, points, gap.ns, key.kind != KeyKind.none),
-        [reading], key), caveats);
+    const caveats = a.caveats.join(Caveats(null, points && mayGrow(reading, source.reading)));
+    return Caveated!SpanSet(SpanSet.of(runs, [reading], key), caveats);
 }
 
 //! @returns the spans of `s` a block left unclosed
@@ -207,10 +211,10 @@ private Caveated!ComputedRecords bounds(string op, LogSources logs, const Caveat
     import log_algebra.log_ref : LogReading;
     import log_algebra.numbers : RecordNumbers;
 
+    const now = logs.of(log, op).reading;
     LogReading reading;
-    if (!s.value.readingOf(log, reading))
-        return Caveated!ComputedRecords(ComputedRecords(logs.of(log, op).reading, RecordNumbers.init), s.caveats);
-    reading.clock = logs.of(log, op).reading.clock; // the spans hold no time of the axis: no clock to keep
+    if (!s.value.readingOf(log, now.clock, reading))
+        return Caveated!ComputedRecords(ComputedRecords(now, RecordNumbers.init), s.caveats);
     uint[] numbers;
     foreach (ref span; s.value.ofLog(log).spans)
     {
@@ -288,12 +292,12 @@ private struct SpanKeys
 // The keys of the first records of the spans of `s` by `key`, each log read once (rowsOf)
 private SpanKeys spanKeys(LogSources logs, const SpanSet s, const Key key)
 {
-    import log_algebra.cells : columnFields, keyCells;
+    import log_algebra.cells : keyCells;
     import log_algebra.core_error : badArgument;
     import K = log_algebra.key;
     import log_algebra.log_ref : LogReading;
     import log_algebra.numbers : RecordNumbers;
-    import log_algebra.table : Cell, CellType, Field, NoValue;
+    import log_algebra.table : Cell, NoValue;
     import log_core.column_key : KeyBytes;
     import log_core.log_message : LogMessage;
     import std.exception : assumeUnique;
@@ -306,15 +310,14 @@ private SpanKeys spanKeys(LogSources logs, const SpanSet s, const Key key)
         const log = spansReading.log.log;
         auto source = logs.of(log, op);
         const compiled = K.compile(key, source.columns, source.reading.clock, op);
-        const fields = key.kind == KeyKind.columns ? columnFields(compiled.columns)
-            : [immutable Field("value", CellType.text)];
+        const fields = compiled.fields;
         if (hasFields && fields != keys.fields)
             throw badArgument(op, "the columns of the key are of other kinds in the logs of the spans",
                 "take the durations of the spans of each log apart");
         keys.fields = fields;
         hasFields = true;
-        LogReading reading = spansReading;
-        reading.clock = source.reading.clock; // the spans hold no time of the axis: no clock to keep
+        LogReading reading;
+        s.readingOf(log, source.reading.clock, reading);
         uint[] firsts;
         foreach (ref span; s.ofLog(log).spans)
             if (span.records.first < reading.snapshot)
@@ -767,7 +770,7 @@ unittest
     assert(s.value.spans[0].block.status == SpanStatus.closed && s.value.spans[1].block.status == SpanStatus.unclosed);
 }
 
-@("mergedMarks: the rows of two marks in the order of their numbers, a record of both once with both bits")
+@("mergedMarks: the rows of two marks by their numbers, the second's with its bits, a record of both once with both")
 unittest
 {
     import log_algebra.log_source : MarkedRecord;
@@ -780,7 +783,7 @@ unittest
         return r;
     }
 
-    const merged = mergedMarks([row(1, 1), row(4, 1), row(6, 1)], [row(2, 2), row(4, 2), row(7, 2)]);
+    const merged = mergedMarks([row(1, 1), row(4, 1), row(6, 1)], [row(2, 1), row(4, 1), row(7, 1)], 2);
     uint[] records, bits;
     foreach (ref r; merged)
     {

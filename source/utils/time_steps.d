@@ -6,6 +6,8 @@
 //! ends of long, never wraps.
 module utils.time_steps;
 
+import utils.saturated : saturatedAdd, saturatedMul, saturatedSub;
+
 //! @returns `a / b` rounded down (for times before the epoch, steps of time); `b` above 0
 long floorDiv(long a, long b) pure nothrow @nogc @safe
 in (b > 0)
@@ -26,38 +28,16 @@ in (b > 0)
 long stepOf(long t, long origin, long step) pure nothrow @nogc @safe
 in (step > 0)
 {
-    return floorDiv(saturated!"-"(t, origin), step);
+    return floorDiv(saturatedSub(t, origin), step);
 }
 
 //! @returns the start of the step `n` of steps `step` long from `origin`; `step` above 0
 long stepStart(long n, long origin, long step) pure nothrow @nogc @safe
 in (step > 0)
 {
-    return saturated!"+"(saturated!"*"(n, step), origin);
+    return saturatedAdd(saturatedMul(n, step), origin);
 }
 
-// `a op b` saturated at the ends of long
-private long saturated(string op)(long a, long b) pure nothrow @nogc @safe
-{
-    import core.checkedint : adds, muls, subs;
-
-    bool overflow;
-    static if (op == "+")
-    {
-        const result = adds(a, b, overflow);
-        return overflow ? (b > 0 ? long.max : long.min) : result;
-    }
-    else static if (op == "-")
-    {
-        const result = subs(a, b, overflow);
-        return overflow ? (b < 0 ? long.max : long.min) : result;
-    }
-    else
-    {
-        const result = muls(a, b, overflow);
-        return overflow ? ((a < 0) != (b < 0) ? long.min : long.max) : result;
-    }
-}
 
 @("floorDiv, floorMod: rounded down, below zero too")
 unittest

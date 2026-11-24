@@ -13,7 +13,8 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading;
 import log_algebra.log_source : Direction, LogSources;
 import log_algebra.table : Table;
-import log_algebra.time_windows : TimeInterval, TimeWindows;
+import domain.time_search : TimeInterval;
+import log_algebra.time_windows : TimeWindows;
 import log_algebra.value : Elapsed, Moment;
 
 //! Which records of a set a neighbourhood gives: those it decided, or those it couldn't yet
@@ -240,11 +241,9 @@ Caveated!Table clockOffsets(LogSources logs, const Caveated!ComputedRecords a, c
     long[] differences;
     foreach (timed; as.timesOf(aSet, op))
     {
-        const n = nearestOf(TimePoint(timed.ns, aSet.reading.log.log, timed.record), points);
-        if (n.hasBefore && (!n.hasAfter || timed.ns - n.before <= n.after - timed.ns))
-            differences ~= n.before - timed.ns;
-        else if (n.hasAfter)
-            differences ~= n.after - timed.ns;
+        long difference;
+        if (offsetTo(timed.ns, nearestOf(TimePoint(timed.ns, aSet.reading.log.log, timed.record), points), difference))
+            differences ~= difference;
     }
     differences.sort();
 
@@ -269,6 +268,21 @@ private long medianOf(const(long)[] d) pure nothrow @nogc
 {
     const middle = d.length / 2;
     return d.length % 2 ? d[middle] : d[middle - 1] + (d[middle] - d[middle - 1]) / 2;
+}
+
+// The difference (the neighbour less `t`) to the nearer neighbour of `t` in `n`, the one before on a
+// tie; false if it has none. Distances and difference saturated: times at the ends of long don't wrap
+private bool offsetTo(long t, in imported!"log_algebra.time_join".Nearest n, out long difference) pure nothrow @nogc
+{
+    import log_algebra.clock : minus;
+
+    if (n.hasBefore && (!n.hasAfter || minus(t, n.before) <= minus(n.after, t)))
+        difference = minus(n.before, t);
+    else if (n.hasAfter)
+        difference = minus(n.after, t);
+    else
+        return false;
+    return true;
 }
 
 version (unittest)
@@ -569,6 +583,21 @@ unittest
     assert(value("median") == 3600_250_000_000L, "the mean of the middle two");
     assert(value("min") == 3600 * second && value("max") == 3601 * second);
     assert(value("q1") == 3600 * second && value("q3") == 3600_750_000_000L);
+}
+
+@("offsetTo: the nearer neighbour of a time and the difference to it, saturated at the ends of long, not wrapped")
+unittest
+{
+    import log_algebra.time_join : Nearest;
+
+    long d;
+    assert(offsetTo(10, Nearest(true, 7, true, 12), d) && d == 2, "the nearer one");
+    assert(offsetTo(10, Nearest(true, 8, true, 12), d) && d == -2, "a tie: the one before");
+    assert(offsetTo(10, Nearest(false, 0, true, 15), d) && d == 5);
+    assert(!offsetTo(10, Nearest.init, d), "no neighbour");
+    assert(offsetTo(long.min + 1, Nearest(true, long.min + 1, true, long.max), d) && d == 0,
+        "the one before, far nearer: a distance of the one after wrapped would make it nearer");
+    assert(offsetTo(long.min + 1, Nearest(false, 0, true, long.max), d) && d == long.max, "saturated");
 }
 
 @("clockOffsets: the caveats of its operands, none of its own though it relates logs of clocks not aligned")

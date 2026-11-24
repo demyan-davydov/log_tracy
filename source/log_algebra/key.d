@@ -138,6 +138,7 @@ CompiledKey compile(const Key key, const(ColumnInfo)[] columns, in LogClock cloc
 //! as they are shown; two keys are one when their bytes are). Read from many threads at once
 final class CompiledKey
 {
+    import log_algebra.table : Field;
     import log_core.column_key : KeyBytes;
     import log_core.log_message : LogMessage;
     import utils.text_regex : TextRegex;
@@ -170,6 +171,26 @@ final class CompiledKey
     bool closeBytes(scope ref const(LogMessage!wchar) msg, ref KeyBytes key) const
     {
         return bytesOf(msg, _close, key);
+    }
+
+    //! @returns the fields of the cells of a key (log_algebra/cells.keyCells of its bytes): of a
+    //!   key of columns `col.<id>` each, of an extract `value`, of no key none. What every
+    //!   operation that shows a key names its fields by (groupBy, durations)
+    immutable(Field)[] fields() const pure nothrow
+    {
+        import log_algebra.cells : columnFields;
+        import log_algebra.table : CellType;
+
+        final switch (_kind)
+        {
+        case KeyKind.none:
+            return null;
+        case KeyKind.columns:
+            return columnFields(_columns);
+        case KeyKind.extract:
+            static immutable value = [Field("value", CellType.text)];
+            return value;
+        }
     }
 
     //! @returns what the key is made of
@@ -414,6 +435,18 @@ unittest
     KeyBytes bytes;
     bytes.text("old"w);
     assert(compile(Key.none, null, LogClock.init, "blocks").openBytes(msgs[0], bytes) && bytes.bytes.length == 0);
+}
+
+@("CompiledKey.fields: the fields of the cells of a key: col.<id> of its columns, value of an extract, none of no key")
+unittest
+{
+    import log_algebra.table : CellType, Field;
+
+    assert(compile(Key.byColumns(["time", "channel"]), canColumns, LogClock.init, "x").fields
+        == [Field("col.time", CellType.time), Field("col.channel", CellType.text)]);
+    const re = PortableRegex.parse(`(\d+)`);
+    assert(compile(Key.byExtract(re, re, 1), null, LogClock.init, "x").fields == [Field("value", CellType.text)]);
+    assert(compile(Key.none, null, LogClock.init, "x").fields.length == 0);
 }
 
 @("compile: no key pairs every record; a column not there or not of text is a wrong argument, named by the operation")

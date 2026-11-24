@@ -77,7 +77,9 @@ ptable  ←  ptable_text  ←  ui
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), a 64-bit hash of a
   stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), steps of time from an origin
-  rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a descriptor
+  rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), arithmetic
+  of times saturated at the ends of long (`utils/saturated`: the steps, the clock of the record
+  sets, the time of a key), a descriptor
   of the process taken for one writer (`utils/stdio_divert`), the kind of
   a file by its magic bytes or name (`utils/file_kind`), a file written whole or not at all, or
   its owner's only besides (`utils/whole_file`), what tells a file changed (`utils/file_stamp`:
@@ -215,7 +217,8 @@ ptable  ←  ptable_text  ←  ui
   for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
   are pure; every number of a result below the shortest snapshot of its operands),
   `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
-  `col.<id>` a field, typed by the kind of the column, times on the axis by the clock), `grouping`
+  `col.<id>` a field, typed by the kind of the column, times on the axis by the clock, read back
+  from the bytes of a key, `keyCells`: `column_key` is the one writer of values as shown), `grouping`
   (`Grouping`: by columns, a group of an expression (a `Key` in one role) or the template of the
   text with the columns of a sender `per`, checked when made; `compile` → `CompiledGrouping`:
   `keyOf`, the bytes of the key of a record, and the fields of its cells; `groupNumbers`, the
@@ -254,8 +257,9 @@ ptable  ←  ptable_text  ←  ui
   `span_relations` (sorted once and searched); `within` over a block takes all the records of
   its run, of other keys too: the records of its key are a `where` by the key's columns over
   it; "undecided" when the log may grow past the value, `log_ref.mayGrow`). `LogSource` grows
-  by a method per kind of fold (`scan`, `inTimes`, `timesOf`, `mark`, `keyedTimesOf`),
-  not one `fold`: a template fold doesn't go into an interface.
+  by a method per kind of fold (`scan`, `inTimes`, `timesOf`, `mark`, `keyedTimesOf`, `group`,
+  `timeCounts`, `rowsOf`; `edgeTime` and `inOrder` by time), not one `fold`: a template fold
+  doesn't go into an interface.
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
