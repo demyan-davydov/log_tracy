@@ -5200,3 +5200,29 @@ unittest
     dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == 2);
     assert(doc.leaseRecords.records.timeBlocks.length == 2);
 }
+
+@("LogDocument.wantTimeSummary: a poll due while the pass of the summary runs over a source still written: the new bytes come, the summary is whole after")
+unittest
+{
+    import core.time : seconds;
+    import formats.can.candump : CandumpFormat;
+
+    enum blocks = 40; // a pass long enough to be met running; the end state holds if it isn't
+    auto source = new MemorySource(1 << 24);
+    source.stream = false; // a file being written: a stream has no time summary
+    source.write(canLines(1, blocks * 4096));
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc);
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    doc.wantTimeSummary(); // the pass of the summary starts at once
+    source.write(canLines(1_000_000, 4096));
+    testNow += 10.seconds; // a poll is due: the pass, if it still runs, gives way to the new bytes
+    doc.dispatchEvents();
+    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == blocks + 1);
+    waitIdle(doc);
+    assert(doc.messageCount == (blocks + 1) * 4096);
+    assert(doc.leaseRecords.records.timeBlocks.length == blocks + 1, "the blocks of the old bytes and of the new");
+}
