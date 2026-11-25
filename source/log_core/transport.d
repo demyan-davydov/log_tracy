@@ -1,6 +1,8 @@
 //! Transport: where the bytes of a stream (UART, TCP) come from, for a StreamSource.
 module log_core.transport;
 
+import core.atomic : atomicLoad, atomicStore;
+import core.time : Duration, MonoTime, msecs;
 import log_core.byte_source : ByteSource;
 
 //! @brief Where the bytes of a stream come from: a connection that may drop and be tried
@@ -20,9 +22,113 @@ interface Transport
     //! Makes a read that waits return 0, and every one after it. Idempotent. It must break
     //! every wait of the transport: a connection being made, a connection being tried again,
     //! a read of a port. close() of the source waits for the thread of the transport, and the
-    //! interface that calls it must not hang (a resolver that can't be interrupted is the one
-    //! exception, to be written in the transport). It doesn't release the handle of the port or the
+    //! interface that calls it must not hang (a resolver or the open of a device that can't be
+    //! interrupted are the exceptions, to be written in the transport). It doesn't release the handle of the port or the
     //! socket while a read waits on it: the transport does that itself once its read has
     //! returned 0
     void stop() nothrow;
+}
+
+//! @brief What every transport keeps: that it was asked to stop, and the link it tells. Of any
+//! thread
+struct TransportState
+{
+    private shared bool _stopped;
+    private shared int _link = cast(int) ByteSource.Link.retrying;
+
+    //! stop() was called
+    bool stopped() const nothrow @nogc
+    {
+        return atomicLoad(_stopped);
+    }
+
+    //! The transport is asked to stop: the link is gone
+    void stop() nothrow @nogc
+    {
+        atomicStore(_stopped, true);
+        atomicStore(_link, cast(int) ByteSource.Link.disconnected);
+    }
+
+    ByteSource.Link link() const nothrow @nogc
+    {
+        return cast(ByteSource.Link) atomicLoad(_link);
+    }
+
+    //! The link of a connection made or lost; not once the transport was asked to stop
+    void setLink(ByteSource.Link link) nothrow @nogc
+    {
+        if (!stopped)
+            atomicStore(_link, cast(int) link);
+    }
+
+    //! The transport ends: read() returns 0
+    void finish() nothrow @nogc
+    {
+        atomicStore(_link, cast(int) ByteSource.Link.disconnected);
+    }
+}
+
+//! @brief The rate of attempts to connect again: one per delay at most, counted from the start
+//! of the last one, whatever ended it. Of one thread (the one that reads)
+struct RetryPace
+{
+    Duration delay;
+    private MonoTime _last; // MonoTime.init before the first attempt
+
+    //! @param delayMsecs - at least a millisecond: an attempt that fails at once is not a loop
+    this(long delayMsecs)
+    {
+        delay = (delayMsecs > 1 ? delayMsecs : 1).msecs;
+    }
+
+    //! How long until an attempt may start: nothing before the first one
+    Duration untilNext() const nothrow @nogc
+    {
+        if (_last == MonoTime.init)
+            return Duration.zero;
+        const left = _last + delay - MonoTime.currTime;
+        return left > Duration.zero ? left : Duration.zero;
+    }
+
+    //! An attempt starts now
+    void started() nothrow @nogc
+    {
+        _last = MonoTime.currTime;
+    }
+}
+
+@("TransportState: the link is told until the transport is asked to stop, then it is gone for good")
+unittest
+{
+    TransportState state;
+    assert(state.link == ByteSource.Link.retrying && !state.stopped);
+    state.setLink(ByteSource.Link.online);
+    assert(state.link == ByteSource.Link.online);
+    state.stop();
+    assert(state.stopped && state.link == ByteSource.Link.disconnected);
+    state.setLink(ByteSource.Link.online);
+    assert(state.link == ByteSource.Link.disconnected, "a connection made after stop() is not told");
+
+    TransportState ended;
+    ended.setLink(ByteSource.Link.online);
+    ended.finish();
+    assert(ended.link == ByteSource.Link.disconnected);
+}
+
+@("RetryPace: the first attempt at once, the next ones one delay after the start of the last")
+unittest
+{
+    auto pace = RetryPace(200);
+    assert(pace.untilNext == Duration.zero, "the first attempt waits for nothing");
+    pace.started();
+    const left = pace.untilNext;
+    assert(left > Duration.zero && left <= 200.msecs);
+}
+
+@("RetryPace: a delay of nothing or less is a millisecond")
+unittest
+{
+    assert(RetryPace(0).delay == 1.msecs);
+    assert(RetryPace(-5).delay == 1.msecs);
+    assert(RetryPace(30).delay == 30.msecs);
 }

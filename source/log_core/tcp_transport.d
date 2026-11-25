@@ -1,12 +1,11 @@
 //! TcpTransport: a TCP connection as the Transport of a StreamSource (DLT from a device, text).
 module log_core.tcp_transport;
 
-import core.atomic : atomicLoad, atomicStore;
 import core.sync.condition : Condition;
 import core.sync.mutex : Mutex;
 import core.time : Duration, MonoTime, msecs, seconds;
 import log_core.byte_source : ByteSource;
-import log_core.transport : Transport;
+import log_core.transport : RetryPace, Transport, TransportState;
 import std.socket : Address, getAddress, Socket, SocketOption, SocketOptionLevel, SocketSet, SocketShutdown,
     SocketType;
 
@@ -29,13 +28,11 @@ final class TcpTransport : Transport
     }
 
     private Endpoint _endpoint;
-    private Duration _retryDelay;
+    private RetryPace _pace;
+    private TransportState _state;
     private Mutex _mutex; // guards _socket and is what the pause of a retry waits on
     private Condition _wake;
     private Socket _socket; // the connection now: made by read(), shut down by stop()
-    private MonoTime _lastAttempt; // of read(); MonoTime.init before the first one
-    private shared bool _stopped;
-    private shared int _link = cast(int) ByteSource.Link.retrying;
 
     //! @param host - a name or an address; resolved at every attempt (a resolver that is slow
     //! is waited for: stop() can't break it, an address is not resolved at all)
@@ -43,7 +40,7 @@ final class TcpTransport : Transport
     this(string host, ushort port, long retryDelayMsecs = 1000)
     {
         _endpoint = Endpoint(host, port);
-        _retryDelay = retryDelayMsecs.msecs;
+        _pace = RetryPace(retryDelayMsecs);
         _mutex = new Mutex;
         _wake = new Condition(_mutex);
     }
@@ -58,7 +55,7 @@ final class TcpTransport : Transport
                     break;
                 if (!connect())
                     continue;
-                atomicStore(_link, cast(int) ByteSource.Link.online);
+                _state.setLink(ByteSource.Link.online);
             }
             // Waits in the system: stop() shuts the connection down, and this returns
             const n = _socket.receive(buffer);
@@ -66,23 +63,21 @@ final class TcpTransport : Transport
                 return n;
             // Closed by the server, or broken
             dropConnection();
-            if (!stopped)
-                atomicStore(_link, cast(int) ByteSource.Link.retrying);
+            _state.setLink(ByteSource.Link.retrying);
         }
         dropConnection();
-        atomicStore(_link, cast(int) ByteSource.Link.disconnected);
+        _state.finish();
         return 0;
     }
 
     override ByteSource.Link link() const nothrow @nogc
     {
-        return cast(ByteSource.Link) atomicLoad(_link);
+        return _state.link;
     }
 
     override void stop() nothrow
     {
-        atomicStore(_stopped, true);
-        atomicStore(_link, cast(int) ByteSource.Link.disconnected);
+        _state.stop();
         try
         {
             synchronized (_mutex)
@@ -99,7 +94,7 @@ final class TcpTransport : Transport
 
     private bool stopped() const nothrow @nogc
     {
-        return atomicLoad(_stopped);
+        return _state.stopped;
     }
 
     //! Waits until an attempt may start: one retry delay after the start of the last one
@@ -108,19 +103,16 @@ final class TcpTransport : Transport
     {
         synchronized (_mutex)
         {
-            if (_lastAttempt != MonoTime.init)
+            for (;;)
             {
-                for (;;)
-                {
-                    const left = _lastAttempt + _retryDelay - MonoTime.currTime;
-                    if (stopped || left <= Duration.zero)
-                        break;
-                    _wake.wait(left);
-                }
+                const left = _pace.untilNext;
+                if (stopped || left <= Duration.zero)
+                    break;
+                _wake.wait(left);
             }
             if (stopped)
                 return false;
-            _lastAttempt = MonoTime.currTime;
+            _pace.started();
         }
         return true;
     }
@@ -409,4 +401,11 @@ unittest
     const count = server.accepted(500.msecs, true);
     assert(count >= 2, "the transport doesn't try again");
     assert(count <= 8, "the retry delay is not kept");
+}
+
+@("TcpTransport: a retry delay of nothing is a millisecond, a server that refuses is not tried in a loop")
+unittest
+{
+    assert(new TcpTransport("127.0.0.1", 1, 0)._pace.delay >= 1.msecs);
+    assert(new TcpTransport("127.0.0.1", 1, -5)._pace.delay >= 1.msecs);
 }

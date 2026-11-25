@@ -77,9 +77,10 @@ ptable  ←  ptable_text  ←  ui
   (`utils/objc`), the boundary of callbacks of foreign code (`utils/foreign_callback`), the
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
   (`utils/file_url`), standard streams a program started without
-  (`utils/std_streams`).
+  (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
+  a tty or a COM port).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
-  column layout, `transport`, `tcp_transport` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
+  column layout, `transport`, `tcp_transport`, `uart_transport` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
   through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
@@ -321,12 +322,15 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   length. A stream (`log_core/stream_source`: `StreamSource`, still opened by nothing) is a
   `Transport` (`log_core/transport`: blocking `read`, `link`, `stop`; it reconnects by itself,
   and `stop` must break every wait of it) read by a thread of the source into a spool file,
-  which the reader maps as a growing file (`PolledSource`). The thread touches only the spool
-  and two atomics (`_written`, `_closed`, set whatever ends the thread); `state()` tells the
-  bytes counted (`tail` = the least of the mapping and `_written`: a write that failed halfway
-  leaves bytes past it), is `ended` only once the last bytes are polled in, and `unreadable`
-  when the mapping can't follow the spool (no room to grow). The spool is made for its owner
-  only (0600, no symlink) and a closed source keeps its last tail.
+  which the reader maps as a growing file (`PolledSource`). The writing side is `SpoolWriter`
+  (the thread, the file, two atomics `_written` and `_done`, set whatever ends the thread);
+  `state()` tells the bytes counted (`tail` = the least of the mapping and `written`: a write
+  that failed halfway leaves bytes past it), is `ended` only once the last bytes are polled in,
+  and `unreadable` when the mapping can never follow the spool (`MappedFile.room`: used up or
+  never there; a failed map that may pass is tried again by the next poll). The spool is made
+  for its owner only (0600, no symlink) and a closed source keeps its last tail. A transport
+  keeps its `TransportState` (stop asked, link told) and `RetryPace` (one attempt per delay at
+  most) from `log_core/transport`.
   `close()` stops and joins the thread and removes the
   spool: the holder calls it once no pass reads `data()` (the slices are gone), never from a
   finalizer, and always (a source not closed leaves a thread and its spool).
@@ -334,6 +338,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   connects again at every loss (`retrying`, at most one attempt per retry delay) and never ends
   by itself; `stop()` shuts the connection down and breaks the waits of a connection under way
   and of the pause (not the resolver of a host name).
+  `UartTransport` (`log_core/uart_transport`, over `utils/serial_port`: a tty of Posix, a COM
+  port of Windows, 8N1 raw) opens the port again when it is gone or not there yet, with the same
+  rate of attempts; it reads in slices of 50 ms, so `stop()` needs no wake-up and the port is
+  closed by the thread that reads it.
   A file truncated (`PolledSource.truncated`), or empty
   when opened and of another format than its name told by its first bytes
   (`LogDocument.detectAnew`; passes wait for them), is opened anew: the document publishes

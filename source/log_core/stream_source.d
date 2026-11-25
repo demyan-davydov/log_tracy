@@ -7,7 +7,7 @@ import log_core.byte_source : ByteSource, PolledSource;
 import log_core.transport : Transport;
 import std.algorithm : min;
 import std.conv : octal;
-import std.file : remove;
+import std.file : fileRemove = remove;
 import std.stdio : File;
 import utils.mapped_file : Growth, MappedFile;
 
@@ -30,114 +30,59 @@ private File openSpool(string path)
         return File(path, "wb");
 }
 
-//! @brief A stream read as a growing file: a thread takes the bytes of the transport into a spool
-//! file on disk, and the reader sees the file through the same mapping as FileSource. A stream
-//! is never read from the memory of the thread: what the reader took stays where it is.
-//! The source has no timers: its holder polls it (PolledSource) and stops it (close()).
-final class StreamSource : ByteSource, PolledSource
+//! @brief The thread that takes the bytes of a transport into the spool file: all the state of
+//! the writing side of a StreamSource, which the reader sees only through written() and done()
+final class SpoolWriter
 {
     //! What the thread takes from the transport at once
     private enum size_t chunkSize = 64 << 10;
 
     private Transport _transport;
-    private string _spoolPath;
+    private string _path;
     private File _spool; // written by the thread only
-    private MappedFile _file; // the spool as the reader sees it: polled from one thread
     private Thread _thread;
-    private shared size_t _written; // the bytes in the spool file, by the thread
-    private shared bool _closed; // the thread is done: _written is final
-    private size_t _tailAtClose; // what state() tells after close(): the tail never gets smaller
-    private bool _shut;
-    private bool _stalled; // the mapping can't follow the spool (no room to grow, a failed map)
-    private bool _truncated;
+    private shared size_t _written; // the bytes in the spool file, counted by the thread
+    private shared bool _done; // the thread is finished: _written is final
 
-    //! @param spoolPath - the file the bytes are spooled to, made anew; the source removes it
-    //! on close()
+    //! @param path - the file the bytes are spooled to, made anew
     //! @throws Exception if the spool can't be made
-    this(Transport transport, string spoolPath)
+    this(Transport transport, string path)
     {
         _transport = transport;
-        _spoolPath = spoolPath;
-        _spool = openSpool(spoolPath);
-        scope (failure)
-        {
-            // Closed first: Windows doesn't remove a file that is open
-            try
-            {
-                _spool.close();
-                remove(spoolPath);
-            }
-            catch (Exception)
-            {
-            }
-        }
-        _file = MappedFile(spoolPath);
+        _path = path;
+        _spool = openSpool(path);
+    }
+
+    //! Starts the thread. Once
+    void start()
+    {
         _thread = new Thread(&run);
         _thread.isDaemon = true;
         _thread.start();
     }
 
-    ~this()
+    //! The bytes in the file, all of them flushed: the file holds at least so many
+    size_t written() const nothrow @nogc
     {
-        // The thread holds this object while it runs: this runs once it is done. A source nobody
-        // closed leaves its spool on disk, and only the mapping is released here
-        _file.close();
+        return atomicLoad!(MemoryOrder.acq)(_written);
     }
 
-    override const(ubyte)[] data() const pure nothrow @nogc
+    //! The thread is finished, whatever ended it: written() is final. Read it before written()
+    bool done() const nothrow @nogc
     {
-        return _file.data;
+        return atomicLoad!(MemoryOrder.acq)(_done);
     }
 
-    override State state() const nothrow @nogc
+    //! Stops the transport, waits for the thread and closes the file: it has no more bytes to
+    //! come. Idempotent
+    void stop() nothrow
     {
-        // In this order: once the thread is seen done, its count is final
-        const closed = atomicLoad!(MemoryOrder.acq)(_closed);
-        const written = atomicLoad!(MemoryOrder.acq)(_written);
-        const mapped = _file.data.length;
-        // A source that was closed has no bytes to wait for, and keeps the tail it had
-        if (_shut)
-            return State(_tailAtClose, Flow.ended, Link.disconnected);
-        // The bytes counted only: the file may hold more (a write that failed halfway), and
-        // the mapping may have taken them in before the thread counted them
-        const tail = min(mapped, written);
-        // Ended only with the last bytes taken in: a reader that took the state lets a record cut
-        // by its end out, so it must have every byte. A mapping that can't follow the spool
-        // never will: what it has is all the reader gets
-        const ended = closed && (mapped >= written || _stalled);
-        return State(tail, ended ? Flow.ended : Flow.expectsMore,
-            closed ? Link.disconnected : _transport.link, _file.lost || _stalled);
-    }
-
-    //! Takes the bytes the thread has spooled since the last poll
-    override void poll()
-    {
-        // What the file holds at least: counted before it is mapped
-        const written = atomicLoad!(MemoryOrder.acq)(_written);
-        const growth = _file.grow();
-        if (growth == Growth.shrank)
-            _truncated = true;
-        else if (growth == Growth.none && _file.data.length < written)
-            _stalled = true; // the file has the bytes, and the mapping doesn't take them
-    }
-
-    override bool truncated() const nothrow @nogc
-    {
-        return _truncated;
-    }
-
-    //! Stops the transport and the thread, releases the bytes and removes the spool. Idempotent.
-    //! It waits for the thread: it is called by the holder once no pass reads data() (what it
-    //! gave is gone), and never from a finalizer. Without it the thread and the spool stay
-    override void close() nothrow
-    {
-        if (_shut)
-            return;
-        _tailAtClose = state().tail;
-        _shut = true;
         _transport.stop();
         try
-            _thread.join(false);
+        {
+            if (_thread !is null)
+                _thread.join(false);
+        }
         catch (Throwable)
         {
         }
@@ -146,9 +91,13 @@ final class StreamSource : ByteSource, PolledSource
         catch (Exception)
         {
         }
-        _file.close();
+    }
+
+    //! Removes the file (not while it is open or mapped on Windows). Idempotent
+    void remove() nothrow
+    {
         try
-            remove(_spoolPath);
+            fileRemove(_path);
         catch (Exception)
         {
         }
@@ -160,7 +109,7 @@ final class StreamSource : ByteSource, PolledSource
     {
         // Whatever ends the thread, the stream is ended: nobody would tell it otherwise
         scope (exit)
-            atomicStore!(MemoryOrder.rel)(_closed, true);
+            atomicStore!(MemoryOrder.rel)(_done, true);
         try
         {
             auto buffer = new ubyte[chunkSize];
@@ -177,6 +126,106 @@ final class StreamSource : ByteSource, PolledSource
         catch (Throwable)
         {
         }
+    }
+}
+
+//! @brief A stream read as a growing file: a SpoolWriter takes the bytes of the transport into a
+//! spool file on disk, and the reader sees the file through the same mapping as FileSource. A
+//! stream is never read from the memory of the thread: what the reader took stays where it is.
+//! The source has no timers: its holder polls it (PolledSource) and stops it (close()).
+final class StreamSource : ByteSource, PolledSource
+{
+    private Transport _transport;
+    private SpoolWriter _writer;
+    private MappedFile _file; // the spool as the reader sees it: polled from one thread
+    private size_t _tailAtClose; // what state() tells after close(): the tail never gets smaller
+    private bool _shut;
+    private bool _stalled; // the mapping can never follow the spool (it has no room to grow)
+    private bool _truncated;
+
+    //! @param spoolPath - the file the bytes are spooled to, made anew; the source removes it
+    //! on close()
+    //! @throws Exception if the spool can't be made
+    this(Transport transport, string spoolPath)
+    {
+        _transport = transport;
+        _writer = new SpoolWriter(transport, spoolPath);
+        scope (failure)
+        {
+            _writer.stop(); // closes the file first: Windows doesn't remove a file that is open
+            _writer.remove();
+        }
+        _file = MappedFile(spoolPath);
+        _writer.start();
+    }
+
+    ~this()
+    {
+        // The thread holds its writer while it runs: this runs once it is done. A source nobody
+        // closed leaves its spool on disk, and only the mapping is released here
+        _file.close();
+    }
+
+    override const(ubyte)[] data() const pure nothrow @nogc
+    {
+        return _file.data;
+    }
+
+    override State state() const nothrow @nogc
+    {
+        // In this order: once the thread is seen done, its count is final
+        const done = _writer.done;
+        const written = _writer.written;
+        const mapped = _file.data.length;
+        // A source that was closed has no bytes to wait for, and keeps the tail it had
+        if (_shut)
+            return State(_tailAtClose, Flow.ended, Link.disconnected);
+        // The bytes counted only: the file may hold more (a write that failed halfway), and
+        // the mapping may have taken them in before the thread counted them
+        const tail = min(mapped, written);
+        // Ended only with the last bytes taken in: a reader that took the state lets a record cut
+        // by its end out, so it must have every byte. A mapping that can never follow the spool
+        // won't: what it has is all the reader gets
+        const ended = done && (mapped >= written || _stalled);
+        return State(tail, ended ? Flow.ended : Flow.expectsMore,
+            done ? Link.disconnected : _transport.link, _file.lost || _stalled);
+    }
+
+    //! Takes the bytes the thread has spooled since the last poll
+    override void poll()
+    {
+        // What the file holds at least: counted before it is mapped
+        const written = _writer.written;
+        const growth = _file.grow();
+        if (growth == Growth.shrank)
+            _truncated = true;
+        else if (growth == Growth.none && _file.data.length < written)
+        {
+            // The file has the bytes and the mapping doesn't take them. A failure that may pass
+            // (a map that failed once) is tried again by the next poll; the room used up, or
+            // never there, is for good
+            if (_file.room == 0 || _file.data.length >= _file.room)
+                _stalled = true;
+        }
+    }
+
+    override bool truncated() const nothrow @nogc
+    {
+        return _truncated;
+    }
+
+    //! Stops the transport and the thread, releases the bytes and removes the spool. Idempotent.
+    //! It waits for the thread: it is called by the holder once no pass reads data() (what it
+    //! gave is gone), and never from a finalizer. Without it the thread and the spool stay
+    override void close() nothrow
+    {
+        if (_shut)
+            return;
+        _tailAtClose = state().tail;
+        _shut = true;
+        _writer.stop();
+        _file.close();
+        _writer.remove();
     }
 }
 
@@ -405,4 +454,39 @@ unittest
         Thread.sleep(1.msecs);
     }
     assert(cast(const(char)[]) source.data == "one\n");
+}
+
+@("SpoolWriter: the bytes it spooled are counted, it is done once the transport ends, the file has them")
+unittest
+{
+    import std.file : readText;
+
+    auto transport = new FakeTransport;
+    const path = spoolPathOf("writer");
+    auto writer = new SpoolWriter(transport, path);
+    writer.start();
+    scope (exit)
+    {
+        writer.stop();
+        writer.remove();
+    }
+
+    transport.feed("one\n");
+    const deadline = MonoTime.currTime + 5.seconds;
+    while (writer.written < 4)
+    {
+        assert(MonoTime.currTime < deadline, "the writer didn't take the bytes");
+        Thread.sleep(1.msecs);
+    }
+    assert(!writer.done, "the transport is still there");
+
+    transport.end();
+    while (!writer.done)
+    {
+        assert(MonoTime.currTime < deadline, "the writer didn't end");
+        Thread.sleep(1.msecs);
+    }
+    assert(writer.written == 4);
+    writer.stop();
+    assert(readText(path) == "one\n");
 }

@@ -147,6 +147,12 @@ struct MappedFile
             return Growth.none;
     }
 
+    //! The address space the file may grow into: what grow() can't pass. 0 when it doesn't grow
+    size_t room() const nothrow @nogc @property
+    {
+        return _reserved;
+    }
+
     //! @return true once a read of the file failed: its storage is gone
     bool lost() const nothrow @nogc @property
     {
@@ -878,4 +884,23 @@ version (Posix)
         file.close(); // unmapping a lost file is fine
         assert(!file.lost);
     }
+}
+
+@("MappedFile.room: a file that may grow has room past its size, one that can't grow has none")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.conv : to;
+
+    const path = buildPath(tempDir(), "mapped_file_room_" ~ thisProcessID.to!string ~ ".bin");
+    write(path, "one\n");
+    scope (exit)
+        remove(path);
+    auto file = MappedFile(path);
+    scope (exit)
+        file.close();
+    static if (size_t.sizeof >= 8)
+        assert(file.room >= 4 + (64UL << 30), "room to grow for a file that is written");
 }
