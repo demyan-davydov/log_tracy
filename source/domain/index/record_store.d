@@ -139,10 +139,10 @@ final class RecordStore
 
     //! Asks a source that learns of its bytes when asked (PolledSource) for those written
     //! since: while nothing scans its data
-    void poll(MonoTime now)
+    void poll()
     {
         if (auto polled = cast(PolledSource) _source)
-            polled.poll(now);
+            polled.poll();
     }
 
     //! The source got shorter than its data (PolledSource.truncated)
@@ -152,16 +152,16 @@ final class RecordStore
         return polled !is null && polled.truncated;
     }
 
-    //! No more bytes will come (ByteSource.complete): asked before data(), see there
-    bool complete() const nothrow @nogc
+    //! What the source tells of itself (ByteSource.state): take the bytes by its tail
+    ByteSource.State state() const nothrow @nogc
     {
-        return _source.complete;
+        return _source.state;
     }
 
-    //! The bytes can't be read any more (ByteSource.lost): what was read may be zeros
+    //! The bytes can't be read any more (ByteSource.State.unreadable): what was read may be zeros
     bool lost() const nothrow @nogc
     {
-        return _source.lost;
+        return _source.state.unreadable;
     }
 
     //! The records found so far that can be read: those before the head of a message
@@ -254,7 +254,7 @@ final class RecordStore
     //! without changing the store (LogFormat.scanRecords). Nothing found, and `next` where
     //! it started: the bytes left are the start of a record still to come (not `final_`).
     //! @param data - the bytes of the source, as data() gave them
-    //! @param final_ - no more bytes will come (complete())
+    //! @param final_ - the source ended (state().ended)
     Bunch findRecords(const(ubyte)[] data, bool final_) const nothrow @nogc
     {
         Bunch bunch;
@@ -589,8 +589,7 @@ version (unittest)
         }
 
         override const(ubyte)[] data() const pure nothrow @nogc => _room[0 .. _length];
-        override bool complete() const nothrow @nogc => false;
-        override bool lost() const nothrow @nogc => false;
+        override State state() const nothrow @nogc => State(_length, Flow.expectsMore, Link.online);
         override void close() nothrow @nogc { closed = true; }
     }
 

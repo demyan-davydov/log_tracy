@@ -202,8 +202,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     scrolling (End, the wheel, the bar) does not turn it on, and a new list (another filter or search,
     a file opened anew), however short, starts at its top and not following: a load never starts it
     by chance. The selection has nothing to do with it. The other table doesn't follow these moves. A
-    line cut by the end of the file is shown once the file is quiet for a second; a file emptied by a
-    rotation is opened anew in its tab.
+    file emptied by a rotation is opened anew in its tab.
 
 ## Search
 
@@ -380,3 +379,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     a `<span class="text-link">` (`behavior: button`: the click, the focus, Enter and Space), not
     a `<button>` with its look taken off: what is left of a button's style (the height, the font
     of the control, the baseline) shows as a link that does not sit in its line.
+54. **A record cut by the end of a file is shown when it is whole.** A log being written shows
+    a line, or a record of another format, once its end has come; a file is never taken as
+    finished, so what is cut by its end waits for as long as the file does not grow. Known
+    limitation, the user accepted it: the last line of a file with no line break after it stays
+    out (so does the last record of a format whose record ends where the next begins: kmsg), and
+    nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.

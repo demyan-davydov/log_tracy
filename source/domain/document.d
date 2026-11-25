@@ -101,6 +101,18 @@ struct DocumentState
     size_t records;
     bool loaded; /// the load reached the end of the log once (a source may grow after)
     bool sourceLost; /// its file can't be read any more (Document.sourceLost)
+    bool expectsMore; /// bytes of the log are on their way (a stream that is connected)
+    //! Every record of the bytes taken is found: a record cut by their end waits for its rest,
+    //! and so do the records held for the parts of a message that is still open (a source that
+    //! ended lets them out). Nothing is left to split, not "all of it can be read"
+    bool indexed;
+    //! The log is complete now: nothing is on its way and every record of what came is found.
+    //! Not `loaded`, which is once for good: a log that grows is not complete until it is
+    //! caught up with again
+    bool complete() const pure nothrow @nogc @safe
+    {
+        return !expectsMore && indexed;
+    }
     //! Why the document is done for: its load, or a pass over what came later, failed (the
     //! file was lost meanwhile, say); empty if it isn't
     UiText error;

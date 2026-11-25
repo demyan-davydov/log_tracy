@@ -77,8 +77,7 @@ version (unittest)
         }
 
         override const(ubyte)[] data() const pure nothrow @nogc => _data;
-        override bool complete() const nothrow @nogc => true;
-        override bool lost() const nothrow @nogc => false;
+        override State state() const nothrow @nogc => State(_data.length, Flow.ended, Link.online);
         override void close() nothrow @nogc {}
     }
 
@@ -184,8 +183,11 @@ unittest
         this(string text) { _data = cast(const(ubyte)[]) text; }
 
         override const(ubyte)[] data() const pure nothrow @nogc => _data;
-        override bool complete() const nothrow @nogc => true;
-        override bool lost() const nothrow @nogc => atomicLoad(isLost);
+        override State state() const nothrow @nogc
+        {
+            const lost = atomicLoad(isLost);
+            return State(_data.length, Flow.ended, lost ? Link.disconnected : Link.online, lost);
+        }
         override void close() nothrow @nogc {}
     }
 

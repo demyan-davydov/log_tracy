@@ -3,8 +3,8 @@
 //! indexes, the filter, search and format requests given to the passes of the index (a
 //! format replaced keeps the records and builds the views again), the operations they
 //! run as its events tell them, and its anchors. It follows a file being written: polls
-//! it, lets its cut record out once it is quiet, and asks its holder to open it anew when it
-//! is truncated or its first bytes tell another format (ReopenWanted).
+//! it (a record cut by its end waits for its rest), and asks its holder to open it anew when
+//! it is truncated or its first bytes tell another format (ReopenWanted).
 module domain.log_document;
 
 import domain.document;
@@ -368,9 +368,9 @@ class LogDocument : Document
     }
 
     //! @brief Asks the source for the bytes written since, every pollInterval while no
-    //! pass runs (LogIndex.poll): a file being written grows, its record cut by the end is
-    //! let out once it is quiet. A file truncated, or empty when opened and of a format its
-    //! first bytes tell, is to be opened anew (ReopenWanted)
+    //! pass runs (LogIndex.poll): a file being written grows, its record cut by the end waits
+    //! for its rest. A file truncated, or empty when opened and of a format its first bytes
+    //! tell, is to be opened anew (ReopenWanted)
     private void pollSource()
     {
         if (_passRunning || _failed || sourceLost || _reopenWanted)
@@ -379,7 +379,7 @@ class LogDocument : Document
         if (now - _polledAt < pollInterval)
             return;
         _polledAt = now;
-        _index.poll(now);
+        _index.poll();
         if (_index.sourceTruncated)
             wantReopen(ReopenWanted.Why.truncated);
         else
@@ -387,9 +387,9 @@ class LogDocument : Document
     }
 
     //! @brief The format of a file empty when opened, by its first bytes, before a pass
-    //! splits them: once enough came, the source is quiet, or they came slower than
-    //! detectWait. Another format than its name told opens it anew by that format
-    //! (ReopenWanted): its holders know the columns of the format they opened it with
+    //! splits them: once enough came, or they came slower than detectWait. Another format than
+    //! its name told opens it anew by that format (ReopenWanted): its holders know the columns
+    //! of the format they opened it with
     private void detectAnew(MonoTime now)
     {
         if (_detectPath is null)
@@ -399,7 +399,7 @@ class LogDocument : Document
             return;
         if (_firstBytesAt == MonoTime.init)
             _firstBytesAt = now;
-        if (bytes.length < detectBytes && !_index.sourceComplete && now - _firstBytesAt < detectWait)
+        if (bytes.length < detectBytes && now - _firstBytesAt < detectWait)
             return; // too few to tell yet
         const path = _detectPath;
         _detectPath = null;
@@ -983,6 +983,12 @@ version (unittest)
             atomicStore(_length, length + text.length);
         }
 
+        /// No more bytes will come: it is ended
+        void end()
+        {
+            _complete = true;
+        }
+
         bool closed() const
         {
             import core.atomic : atomicLoad;
@@ -997,13 +1003,13 @@ version (unittest)
             return _room[0 .. atomicLoad(_length)];
         }
 
-        override bool complete() const nothrow @nogc { return _complete; }
-
-        override bool lost() const nothrow @nogc
+        override State state() const nothrow @nogc
         {
             import core.atomic : atomicLoad;
 
-            return atomicLoad(isLost);
+            const lost = atomicLoad(isLost);
+            return State(data.length, _complete ? Flow.ended : Flow.expectsMore,
+                lost ? Link.disconnected : Link.online, lost);
         }
 
         override void close() nothrow @nogc
@@ -1786,7 +1792,7 @@ version (unittest)
     }
 }
 
-@("LogDocument: a file being written grows in the views, its cut line let out after a pause")
+@("LogDocument: a file being written grows in the views, its cut line waits for its end")
 unittest
 {
     import core.time : msecs;
@@ -1805,20 +1811,60 @@ unittest
     assert(doc.messageCount == 1, "the cut line waits while the file may be written");
 
     pollAfter(doc, 300.msecs);
-    assert(doc.messageCount == 1, "not quiet long enough");
-    pollAfter(doc, FileSource.quietPeriod);
-    assert(doc.messageCount == 2 && realIndexes(doc.mainView) == [0, 1], "quiet: the cut line is a record");
+    pollAfter(doc, 10_000.msecs);
+    assert(doc.messageCount == 1, "a file is never ended: no pause lets the cut line out");
 
     appendTo(path, "o\nthree\n");
     pollAfter(doc, 300.msecs);
-    assert(doc.messageCount == 4);
+    assert(doc.messageCount == 3 && realIndexes(doc.mainView) == [0, 1, 2]);
     import std.conv : to;
 
     DocumentItem item;
-    assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "tw",
-        "a row shown doesn't change when the line goes on");
+    assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two",
+        "the line is a record once it is whole");
     assert(grown >= 1, "the views are told to count their rows");
     assert(views.mainReady, "no operation: the view stays ready");
+}
+
+@("LogDocument: a file is complete once it is loaded, a line cut by its end doesn't change that")
+unittest
+{
+    import core.time : msecs;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_complete_file.log");
+    write(path, "one\ntwo\n");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    assert(doc.state.complete, "no bytes are on their way, all of them are split");
+
+    appendTo(path, "th");
+    pollAfter(doc, 300.msecs);
+    assert(doc.messageCount == 2 && doc.state.complete, "the cut line waits where it is");
+    appendTo(path, "ree\n");
+    pollAfter(doc, 300.msecs);
+    assert(doc.messageCount == 3 && doc.state.complete);
+}
+
+@("LogDocument: a source with bytes on their way is not complete until it ends, then its cut line is let out")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new MemorySource(1024);
+    source.write("one\ntw");
+    auto doc = new LogDocument(source, new PlainTextFormat());
+    waitIdle(doc);
+    assert(doc.messageCount == 1);
+    assert(!doc.state.complete && doc.state.indexed && doc.state.expectsMore);
+
+    source.end();
+    assert(!doc.state.complete && !doc.state.indexed, "ended: the cut line is not let out yet");
+    waitIdle(doc);
+    assert(doc.messageCount == 2 && doc.state.complete);
 }
 
 @("LogDocument: a file made shorter is told truncated, once")
@@ -2946,8 +2992,8 @@ unittest
     doc.events.subscribe((const AttachmentsChanged e) { ++changed; });
     dispatchUntil(doc, () => views.mainReady);
     assert(changed > 0, "the files were told");
-    // A file without its end is incomplete once the log is quiet: before, it may still come
-    pollAfter(doc, FileSource.quietPeriod);
+    // A file without its end is incomplete: nothing is waited for once the log is loaded
+    waitIdle(doc);
 
     const list = doc.attachments();
     assert(list.length == 3);

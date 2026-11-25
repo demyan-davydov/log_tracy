@@ -299,14 +299,26 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   polls it every `pollInterval` while no pass runs, through `LogIndex.poll` (the store owns
   the source; the index asserts no pass runs), then starts a pass when the index is
   `behind`; the views stay ready and `ContentGrown` tells them to count their rows.
-  `ByteSource.complete` is "no byte is waited for now", not "never more": `FileSource` is
-  complete once it didn't grow for `quietPeriod`, and not again when it grows. A record cut
-  by the end waits while it isn't; once it is, the record is let out (`final_`: a text line
-  is taken as it is, an incomplete DLT record dropped, the open messages of a
-  `PartedFormat` closed), and `LogIndex.behind` starts a pass for it without new bytes. What
-  was taken stays: `Records.decode` gives the format the data up to the next record (the
-  last one: up to the bytes split when the `Records` was given), so a text record doesn't
-  take the bytes written after it. A file truncated (`PolledSource.truncated`), or empty
+  What a source tells of itself is one value, `ByteSource.state()` (`ByteSource.State`:
+  `tail` where its bytes end, `flow` idle / expectsMore / ended, `link` online / retrying /
+  disconnected, `unreadable` the bytes can't be read any more); a pass takes it once and the
+  bytes up to its `tail`. A connection gone is not an unreadable source: what a stream gave
+  stays readable, only `unreadable` (a file whose disk is gone) stops the index. A file is
+  never expected to grow and never ended: it is found grown when it is
+  polled, and a record cut by its end waits for its rest where it is (the scan stops at its
+  start, `LogIndex._tailWaitedAt`), a text line without its line break and the last record of a
+  multiline format (dmesg kmsg) included. A source that ended (a stream whose connection is
+  gone for good, a source whole in memory) lets the record out (`final_`: a text line is
+  taken as it is, an incomplete DLT record dropped, the open messages of a `PartedFormat`
+  closed), and `LogIndex.behind` starts a pass for it without new bytes. What was taken
+  stays: `Records.decode` gives the format the data up to the next record (the last one: up
+  to the bytes split when the `Records` was given), so a text record doesn't take the bytes
+  written after it. The document is complete (`DocumentState.complete`, computed:
+  `!expectsMore && indexed`, no event yet: the interface will tell it when it shows it) when
+  nothing is on its way and every record of the bytes taken is found; `loaded` is once for good,
+  complete is not. A DLT record whose length runs past the end of the data waits for its rest,
+  a corrupt length too: a damaged file hides the records after it until it grows past that
+  length. A file truncated (`PolledSource.truncated`), or empty
   when opened and of another format than its name told by its first bytes
   (`LogDocument.detectAnew`; passes wait for them), is opened anew: the document publishes
   `ReopenWanted` and builds nothing more, `AppSession` opens it in its tab by the format
@@ -418,8 +430,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     start it left is replaced. At most `maxAppend` records an append (a bunch). A template,
     so that reads are inlined into `record_store`.
 - `scanRecords` can resume and leaves an incomplete last record for a later call, unless
-  `final_` (the source is complete now): a growing file relies on it, and a stream will, so
-  keep that contract.
+  `final_` (the source ended: `ByteSource.State.ended`): a growing file relies on it, and a
+  stream will, so keep that contract.
 - The view status shown to the user comes from the state machines `ui/main_view_fsm` and
   `ui/search_view_fsm` (on `utils/fsm`), free of Sciter so they can be unit-tested.
 - A view shows its rows while an operation fills it. The contract is `dataVersion` of the

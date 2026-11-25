@@ -3,44 +3,90 @@ module log_core.byte_source;
 
 import utils.mapped_file : Growth, MappedFile;
 
-import core.time : MonoTime, seconds;
-
 //! Where the bytes of a log come from: a file now, later a growing file or a
 //! stream spooled to disk. Records are addressed by their offset in data().
 interface ByteSource
 {
     //! All bytes available so far. The slice stays valid until close(). A
-    //! source that isn't complete may give more later: a longer slice with
+    //! source that isn't ended may give more later: a longer slice with
     //! the same bytes at the same place, so what was read stays readable.
     const(ubyte)[] data() const pure nothrow @nogc;
 
-    //! true if no more bytes are waited for now: a record cut by the end of
-    //! data() is let out (LogFormat.scanRecords, final_). false for a source
-    //! being written (a growing file, a stream): such a record is waited for.
-    //! A source may be complete for a while and get more bytes later (a file
-    //! written again after a pause, see PolledSource): it is not complete
-    //! then, and what was taken stays as it was taken.
-    //! A reader asks complete() first, then data(): the other way round, bytes
-    //! that came in between would make it take the end of the data it holds
-    //! for the end of the source.
-    bool complete() const nothrow @nogc;
+    //! The connection to the source: where the bytes come from, not whether they can be read
+    enum Link
+    {
+        online, //! the bytes are read from it
+        retrying, //! it is gone, a new connection is being tried: more bytes may come
+        disconnected, //! it is gone for good: what was read is all there is, whether more bytes
+        //! are on their way is told by flow (a stream that was closed is ended; a stream a
+        //! person disconnected by hand may stay idle)
+    }
 
-    //! true once the bytes can't be read any more (e.g. the disk of the file
-    //! was removed); data() reads as zeros from then on
-    bool lost() const nothrow @nogc;
+    //! Whether bytes are on their way
+    enum Flow
+    {
+        //! None are expected, the source may still give more when it is polled: a file. A record
+        //! cut by its end waits where it is
+        idle,
+        //! A stream that is connected or being reconnected: the record cut by the end waits
+        expectsMore,
+        //! No byte will ever come: a record cut by the end of the data is let out (LogFormat.
+        //! scanRecords, final_), the open messages of parts are closed
+        ended,
+    }
+
+    //! What a source tells of itself, taken together
+    struct State
+    {
+        //! Where its bytes end: data()[0 .. tail] is what a reader of this state takes. It never
+        //! gets smaller (a file made shorter is opened anew, PolledSource.truncated)
+        size_t tail;
+        Flow flow;
+        Link link;
+        //! The bytes can't be read any more (the disk of the file was removed): data() reads as
+        //! zeros. Not the same as a connection gone: what a stream gave stays readable
+        bool unreadable;
+
+        //! @param flow - retrying only while bytes are expected
+        this(size_t tail, Flow flow, Link link, bool unreadable = false) pure nothrow @nogc @safe
+        {
+            assert(link != Link.retrying || flow == Flow.expectsMore, "retrying means bytes are expected");
+            this.tail = tail;
+            this.flow = flow;
+            this.link = link;
+            this.unreadable = unreadable;
+        }
+
+        //! Bytes are on their way
+        bool expectsMore() const pure nothrow @nogc @safe
+        {
+            return flow == Flow.expectsMore;
+        }
+
+        //! No byte will ever come
+        bool ended() const pure nothrow @nogc @safe
+        {
+            return flow == Flow.ended;
+        }
+    }
+
+    //! The source as it is now. The bytes of data() that are not past `tail` are the ones this
+    //! state tells of: a reader takes data()[0 .. tail], so that bytes that came in between
+    //! are not taken for the end of the source. data() is never shorter than a `tail` given
+    //! (a source that spools to disk publishes its bytes before it tells of them)
+    State state() const nothrow @nogc;
 
     //! Releases the bytes. Idempotent; data() is empty afterwards.
     void close() nothrow @nogc;
 }
 
 //! @brief A source that learns of its new bytes when asked: a file being written. Its
-//! holder polls it now and then, from one thread, while nothing reads complete() or scans
+//! holder polls it now and then, from one thread, while nothing reads its state() or scans
 //! its data (data() may be read meanwhile: it only gets longer)
 interface PolledSource
 {
-    //! Takes the bytes written since the last poll; tells it complete once no byte came
-    //! for a while. `now` is the time of the poll
-    void poll(MonoTime now);
+    //! Takes the bytes written since the last poll
+    void poll();
 
     //! The source got shorter than its data (a file truncated: rotated by copying it
     //! and emptying it). Its data can't be trusted past the new end: its holder opens it
@@ -48,23 +94,17 @@ interface PolledSource
     bool truncated() const nothrow @nogc;
 }
 
-//! @brief A file mapped into memory, which grows as the file is written (PolledSource):
-//! complete once it didn't grow for quietPeriod
+//! @brief A file mapped into memory, which grows as the file is written (PolledSource).
+//! It is not expected to grow and never ends: a record cut by its end waits for its rest
 final class FileSource : ByteSource, PolledSource
 {
-    //! A file that didn't grow that long is taken as complete: its last record is let out
-    enum quietPeriod = 1.seconds;
-
     private MappedFile _file;
-    private shared bool _complete; // read by the indexing thread
     private bool _truncated;
-    private MonoTime _grewAt; // when the file was opened or last grew
 
     //! @throws Exception if the file can't be opened
-    this(string path, MonoTime now = MonoTime.currTime)
+    this(string path)
     {
         _file = MappedFile(path);
-        _grewAt = now;
     }
 
     ~this()
@@ -77,41 +117,21 @@ final class FileSource : ByteSource, PolledSource
         return _file.data;
     }
 
-    override bool complete() const nothrow @nogc
+    override State state() const nothrow @nogc
     {
-        import core.atomic : atomicLoad;
-
-        return atomicLoad(_complete);
+        const lost = _file.lost;
+        return State(_file.data.length, Flow.idle, lost ? Link.disconnected : Link.online, lost);
     }
 
-    override void poll(MonoTime now)
+    override void poll()
     {
-        import core.atomic : atomicStore;
-
-        final switch (_file.grow())
-        {
-        case Growth.grew:
-            atomicStore(_complete, false);
-            _grewAt = now;
-            break;
-        case Growth.shrank:
+        if (_file.grow() == Growth.shrank)
             _truncated = true;
-            break;
-        case Growth.none:
-            if (now - _grewAt >= quietPeriod)
-                atomicStore(_complete, true);
-            break;
-        }
     }
 
     override bool truncated() const nothrow @nogc
     {
         return _truncated;
-    }
-
-    override bool lost() const nothrow @nogc
-    {
-        return _file.lost;
     }
 
     override void close() nothrow @nogc
@@ -120,42 +140,37 @@ final class FileSource : ByteSource, PolledSource
     }
 }
 
-@("FileSource.poll: complete once the file didn't grow for a while, not after it grew")
+@("FileSource.state: it is not expected to grow and never ends, its tail follows the file")
 unittest
 {
-    import core.time : msecs;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
     import std.stdio : File;
 
-    const path = buildPath(tempDir(), "byte_source_poll.txt");
-    write(path, "one\ntw");
+    const path = buildPath(tempDir(), "byte_source_state_tail.txt");
+    write(path, "one\n");
     scope (exit)
         remove(path);
 
-    const t0 = MonoTime.currTime;
-    auto source = new FileSource(path, t0);
+    auto source = new FileSource(path);
     scope (exit)
         source.close();
-    assert(!source.complete, "it may be being written");
-    source.poll(t0 + 500.msecs);
-    assert(!source.complete);
-    source.poll(t0 + FileSource.quietPeriod);
-    assert(source.complete, "quiet for a while");
+    auto state = source.state;
+    assert(state.tail == 4 && state.flow == ByteSource.Flow.idle && state.link == ByteSource.Link.online);
+    assert(!state.expectsMore && !state.ended && !state.unreadable);
 
-    File(path, "ab").rawWrite("o\n");
-    source.poll(t0 + 2 * FileSource.quietPeriod);
-    assert(!source.complete, "written again");
-    assert(cast(const(char)[]) source.data == "one\ntwo\n");
-    source.poll(t0 + 3 * FileSource.quietPeriod);
-    assert(source.complete);
+    File(path, "ab").rawWrite("two\n");
+    assert(source.state.tail == 4, "not before it is polled");
+    source.poll();
+    state = source.state;
+    assert(state.tail == 8 && source.data.length == 8);
+    assert(!state.expectsMore && !state.ended, "written again: a file is never waited for");
     assert(!source.truncated);
 }
 
 @("FileSource.poll: a file made shorter is truncated")
 unittest
 {
-    import core.time : msecs;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
     import std.stdio : File;
@@ -165,15 +180,40 @@ unittest
     scope (exit)
         remove(path);
 
-    const t0 = MonoTime.currTime;
-    auto source = new FileSource(path, t0);
+    auto source = new FileSource(path);
     scope (exit)
         source.close();
     // Emptied, as a rotation by copying does; not by std.file.write, which opens it shared
     // with no one and Windows refuses while it is open here
     File(path, "wb");
-    source.poll(t0 + 10.msecs);
+    source.poll();
     assert(source.truncated);
+}
+
+version (Posix)
+@("FileSource.state: a file whose storage is gone is disconnected")
+unittest
+{
+    import core.sys.posix.unistd : truncate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.string : toStringz;
+
+    const path = buildPath(tempDir(), "byte_source_state_lost.bin");
+    auto content = new ubyte[](1024 * 1024);
+    content[] = 0xAB;
+    write(path, content);
+    scope (exit)
+        remove(path);
+
+    auto source = new FileSource(path);
+    scope (exit)
+        source.close();
+    assert(source.state.link == ByteSource.Link.online);
+    assert(truncate(path.toStringz, 0) == 0);
+    const value = (cast(const(ubyte)*) source.data.ptr)[content.length / 2]; // the fault is the loss
+    assert(value == 0);
+    assert(source.state.link == ByteSource.Link.disconnected && source.state.unreadable);
 }
 
 @("FileSource: maps the content of a file")
@@ -189,9 +229,36 @@ unittest
 
     auto source = new FileSource(path);
     assert(source.data == cast(const(ubyte)[]) "content");
-    assert(!source.lost);
+    assert(source.state.link == ByteSource.Link.online);
 
     source.close();
     assert(source.data.length == 0);
     source.close(); // idempotent
+}
+
+@("ByteSource.State: the flow tells expectsMore and ended, a connection gone is not unreadable")
+unittest
+{
+    alias State = ByteSource.State;
+    alias Flow = ByteSource.Flow;
+    alias Link = ByteSource.Link;
+
+    const idle = State(10, Flow.idle, Link.online);
+    assert(!idle.expectsMore && !idle.ended && !idle.unreadable);
+    const coming = State(10, Flow.expectsMore, Link.retrying);
+    assert(coming.expectsMore && !coming.ended);
+    const closed = State(10, Flow.ended, Link.disconnected);
+    assert(!closed.expectsMore && closed.ended && !closed.unreadable, "what a closed stream gave is readable");
+    assert(State(10, Flow.idle, Link.disconnected, true).unreadable);
+}
+
+@("ByteSource.State: retrying is only possible while bytes are expected")
+unittest
+{
+    import core.exception : AssertError;
+    import std.exception : assertThrown;
+
+    alias State = ByteSource.State;
+    assertThrown!AssertError(State(0, ByteSource.Flow.idle, ByteSource.Link.retrying));
+    assertThrown!AssertError(State(0, ByteSource.Flow.ended, ByteSource.Link.retrying));
 }
