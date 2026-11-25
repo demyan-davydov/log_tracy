@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCommand, dubArgs, distArch, infoPlist, desktopEntry, sciterLibrary, sciterLibraries, sciterArchive, unpackLibrary,
     packLibrary, packLibs, isLfsPointer, lfsPullArgs, jsTestArgs,
-    compilerArgs, genLogArgs, moduleTestArgs, commands, buildUsage, runUsage, testUsage, dmgName, debName, debControl, zipName, zipCommand,
+    compilerArgs, linkerArgs, genLogArgs, moduleTestArgs, commands, buildUsage, runUsage, testUsage, dmgName, debName, debControl, zipName, zipCommand,
     makeDebRoot, signScript, dmgCommand } from "../../scripts/build.mjs";
 
 test("build in debug for the machine by default", () => {
@@ -223,6 +223,19 @@ test("the JS tests are named by a pattern: node 22 takes no folder", () => {
 test("the compiler arguments dub describes, separated by zeros", () => {
     const described = "-preview=in\0-preview=dip1000\0\0-I/p/source/\0-I/d/source/\0\0";
     assert.deepEqual(compilerArgs(described), ["-preview=in", "-preview=dip1000", "-I/p/source/", "-I/d/source/"]);
+});
+
+test("what the dependencies link: the folders of their libraries and the libraries, not the frameworks", () => {
+    // macOS and Linux: the -L folders of dub's lflags go to ldc2 as -L-L..., the libs as -L-l...
+    assert.deepEqual(linkerArgs(["-framework", "Cocoa", "-L/usr/lib", "-L/p/pcre2/build/lib"], ["pcre2d"], "darwin"),
+        ["-L-L/usr/lib", "-L-L/p/pcre2/build/lib", "-L-lpcre2d"]);
+    assert.deepEqual(linkerArgs(["-L/p/build/lib"], ["pcre2d", "z"], "linux"), ["-L-L/p/build/lib", "-L-lpcre2d", "-L-lz"]);
+    // Windows: the folder is /LIBPATH:, the library a .lib file
+    assert.deepEqual(linkerArgs(["/LIBPATH:C:\\p\\build\\lib"], ["pcre2d"], "win32"),
+        ["-L/LIBPATH:C:\\p\\build\\lib", "-Lpcre2d.lib"]);
+    // nothing to link: nothing added (the list of dub of no dependency with a library)
+    assert.deepEqual(linkerArgs([], [], "darwin"), []);
+    assert.deepEqual(linkerArgs(["-framework", "Cocoa"], [], "darwin"), []);
 });
 
 test("--help or -h asks for the help, whatever else is given", () => {

@@ -752,11 +752,24 @@ function dubCompilerFlags(cwd, configuration) {
     const library = sciterLibrary(process.platform, process.arch);
     if (cwd === undefined || resolve(cwd) === process.cwd()) checkSciterLibrary(process.arch);
     else if (!existsSync(join(cwd, library))) writeFileSync(join(cwd, library), "");
-    const described = run("dub", ["describe", "--compiler=ldc2", ...(configuration ? [`--config=${configuration}`] : []),
-        "--data=dflags,import-paths", "--data-0"],
-        { capture: true, cwd });
-    if (described.status !== 0) throw new BuildError(`dub describe failed:\n${described.stderr}`);
-    return compilerArgs(described.stdout);
+    const describeData = (data) => {
+        const described = run("dub", ["describe", "--compiler=ldc2", ...(configuration ? [`--config=${configuration}`] : []),
+            `--data=${data}`, "--data-0"],
+            { capture: true, cwd });
+        if (described.status !== 0) throw new BuildError(`dub describe failed:\n${described.stderr}`);
+        return compilerArgs(described.stdout);
+    };
+    return [...describeData("dflags,import-paths"), ...linkerArgs(describeData("lflags"), describeData("libs"), process.platform)];
+}
+
+/// The arguments of ldc2 that link what the dependencies of dub.sdl bring (the C library of
+/// `pcre2`): the folders of their libraries (`-L` of the lflags of dub, `/LIBPATH:` on Windows)
+/// and the libraries (`libs`). The other lflags (frameworks of macOS) a program of the scripts
+/// doesn't need. The libraries themselves are built by the dub build (its preGenerateCommands).
+export function linkerArgs(lflags, libs, platform) {
+    const folders = lflags.filter((flag) => flag.startsWith("-L") || flag.startsWith("/LIBPATH:"));
+    return [...folders.map((flag) => `-L${flag}`),
+        ...libs.map((lib) => platform === "win32" ? `-L${lib}.lib` : `-L-l${lib}`)];
 }
 
 /// Builds and runs the unittests of one module, `file` relative to `callerDir` (the folder the
