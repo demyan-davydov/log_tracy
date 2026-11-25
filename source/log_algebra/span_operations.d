@@ -12,7 +12,7 @@ import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.key : Key, KeyKind;
-import log_algebra.log_source : Direction, LogSources, MarkedRecord;
+import log_algebra.log_source : Direction, LogSources;
 import log_algebra.predicate : Predicate;
 import domain.time_search : TimeInterval;
 import log_algebra.spans : Span, SpanSet, SpanStatus;
@@ -49,25 +49,19 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
     const columns = source.columns;
     if (maxSpan != noMaxSpan && firstTimeColumn(columns) < 0)
         throw badArgument(op, "maxSpan on a log without a time column", "leave maxSpan out");
-    // Two scans, one per filter: in one scan the regular expressions of the two would take
-    // turns on every record, and std.regex made its engine anew at each turn under the lock
-    // of the GC (12.6 s against 0.5 s on a DLT log of 1 GB: docs/experiments/
-    // 2026-11-23-blocks-two-regexes.md). The engine is PCRE2 now, which has no such cost: one
-    // scan again, without mergedMarks, is to be measured (docs/backlog.md, the item of mergedMarks).
-    // The progress of the evaluation counts the records of the base twice
+    // One scan marks both: the openings are bit 1 of a record, the closings bit 2, a record of both
+    // has both. (Two scans, one per filter, were the way round std.regex, which made its engine
+    // anew at each turn of two expressions: docs/experiments/2026-11-23-blocks-two-regexes.md,
+    // docs/experiments/2026-11-25-merged-marks.md)
     const compiledKey = K.compile(key, columns, source.reading.clock, op);
-    KeyTable!() keys; // of both scans: a key has one number in both
-    const opening = source.mark(set, [P.compile(open, columns, op)], compiledKey, keys, op);
-    const closing = source.mark(set, [P.compile(close, columns, op)], compiledKey, keys, op);
-    const reading = opening.reading.snapshot <= closing.reading.snapshot ? opening.reading : closing.reading;
+    KeyTable!() keys;
+    const marked = source.mark(set, [P.compile(open, columns, op), P.compile(close, columns, op)], compiledKey, keys, op);
+    const reading = marked.reading;
     const numbers = set.numbers.cut(0, reading.snapshot);
     if (numbers.empty)
         return Caveated!SpanSet(SpanSet.of(null, [reading], key), base.caveats);
     const lastRecord = numbers.at(numbers.length - 1);
-    // The closings as bit 2: a filter of its own was bit 1 in its scan
-    auto spans = pairBlocks(reading.log.log, mergedMarks(opening.rows, closing.rows, 2),
-        BlockRules(1, 2, maxSpan.ns),
-        lastRecord);
+    auto spans = pairBlocks(reading.log.log, marked.rows, BlockRules(1, 2, maxSpan.ns), lastRecord);
     bool unclosed;
     foreach (ref span; spans)
         unclosed |= span.block.status == SpanStatus.unclosed;
@@ -92,32 +86,6 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
         caveats = caveats.join(Caveats(null, mayGrow(reading, source.reading)));
     }
     return Caveated!SpanSet(SpanSet.of(spans, [reading], key), caveats);
-}
-
-//! @returns the rows of `a` and `b` (each in the order of their numbers) in that order, those
-//!   of `b` with the bits `bBits` in place of their own, a record of both once, the bits of both
-MarkedRecord[] mergedMarks(const(MarkedRecord)[] a, const(MarkedRecord)[] b, uint bBits) pure nothrow
-{
-    auto merged = new MarkedRecord[](0);
-    merged.reserve(a.length + b.length);
-    size_t i, j;
-    while (i < a.length || j < b.length)
-        if (j == b.length || (i < a.length && a[i].record < b[j].record))
-            merged ~= a[i++];
-        else if (i == a.length || b[j].record < a[i].record)
-        {
-            MarkedRecord one = b[j++];
-            one.matched = bBits;
-            merged ~= one;
-        }
-        else
-        {
-            MarkedRecord both = a[i++];
-            both.matched |= bBits;
-            ++j;
-            merged ~= both;
-        }
-    return merged;
 }
 
 //! @returns the runs of the records of `a` (by `key`, or all together) where none comes more
@@ -491,6 +459,38 @@ unittest
     assert(s.caveats.empty);
 }
 
+@("blocks: the openings and the closings are marked in one scan of the base")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can0 AA", "3 can0 BB", "4 can0 BB", "5 can0 BB"])]);
+    const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
+    assert(recordsOf(s) == [Interval(0, 3), Interval(1, 2), Interval(4, 4)], "the same blocks as ever");
+    assert(t.progress.positions == 5, "each record read once, not once for each of the two filters");
+}
+
+@("blocks: by an extracted key in one scan: a closing alone first, a record of both filters closes first")
+unittest
+{
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+    import utils.portable_regex : PortableRegex;
+
+    // Record 0 closes key 9 that was never opened, so its key comes before any opening one in the
+    // numbers of the table; record 4 matches both: it closes key 1 (a closing first) and opens
+    // nothing, so "end 5" after it is a closing alone
+    auto t = TestEvaluation([one: storeOf(new TestSource("end 9\nstart 1\nstart 2\nend 2\nend 1 start 5\nend 5\n"))]);
+    const open = Predicate.condition("payload", Check.Contains, ModelValue("start"));
+    const close = Predicate.condition("payload", Check.Contains, ModelValue("end"));
+    const key = Key.byExtract(PortableRegex.parse(`start (\d+)`), PortableRegex.parse(`end (\d+)`), 1);
+    const s = blocks(t.evaluation, all(t.evaluation, one), open, close, key);
+    assert(recordsOf(s) == [Interval(0, 0), Interval(1, 4), Interval(2, 3), Interval(5, 5)]);
+    assert(s.value.spans[0].block.status == SpanStatus.orphanClose, "key 9: a closing alone");
+    assert(s.value.spans[1].block.status == SpanStatus.closed && s.value.spans[2].block.status == SpanStatus.closed,
+        "keys 1 and 2 closed by their own closings");
+    assert(s.value.spans[3].block.status == SpanStatus.orphanClose, "key 5 was never opened");
+    assert(t.progress.positions == 6, "each record read once");
+}
+
 @("blocks: an opening never closed lasts to the last record of the base, its end the time of that record")
 unittest
 {
@@ -761,36 +761,13 @@ unittest
     assert(recordsOf(found) == [Interval(0, 1)] && found.caveats.unaligned == [one, DocumentId(3)]);
 }
 
-@("blocks: a record both an opening and a closing, found by the two scans, closes a block or opens one")
+@("blocks: a record both an opening and a closing, found by the one scan with two filters, closes a block or opens one")
 unittest
 {
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can0 AABB", "3 can0 AABB"])]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
     assert(recordsOf(s) == [Interval(0, 1), Interval(2, 2)]);
     assert(s.value.spans[0].block.status == SpanStatus.closed && s.value.spans[1].block.status == SpanStatus.unclosed);
-}
-
-@("mergedMarks: the rows of two marks by their numbers, the second's with its bits, a record of both once with both")
-unittest
-{
-    import log_algebra.log_source : MarkedRecord;
-
-    MarkedRecord row(uint record, uint matched)
-    {
-        MarkedRecord r;
-        r.record = record;
-        r.matched = matched;
-        return r;
-    }
-
-    const merged = mergedMarks([row(1, 1), row(4, 1), row(6, 1)], [row(2, 1), row(4, 1), row(7, 1)], 2);
-    uint[] records, bits;
-    foreach (ref r; merged)
-    {
-        records ~= r.record;
-        bits ~= r.matched;
-    }
-    assert(records == [1, 2, 4, 6, 7] && bits == [1, 2, 3, 1, 2]);
 }
 
 @("durations: a span across the whole axis has the longest duration, not a negative one")

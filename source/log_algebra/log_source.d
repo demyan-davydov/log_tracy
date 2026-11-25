@@ -153,8 +153,8 @@ interface LogSource
     //!   the filters, the numbers of their keys by `key` in `keys`, the time on the axis; each
     //!   record decoded once
     //! @param keys - the keys met, told apart by their bytes; of the same log and `key` for every
-    //!   mark given it: a key has one number in all of them (the openings and the closings of
-    //!   blocks, marked apart). Its first and last items are not kept in order across marks
+    //!   mark given it: a key has one number in all of them (marks of the same records by other
+    //!   filters, one after another). Its first and last items are not kept in order across marks
     //! @throws CoreException: internal for more than 32 filters; badArgument, logClosed,
     //!   cancelled as for scan
     MarkedRecords mark(const ComputedRecords base, const(LogFilter!wchar)[] filters, const CompiledKey key,

@@ -105,15 +105,20 @@ unittest
 unittest
 {
     import std.algorithm.searching : canFind;
-    import std.regex : ctRegex, matchAll;
+    import std.conv : to;
+    import utils.text_regex : TextRegex;
 
     enum css = import("table.css");
     const names = minWidthVariables();
+    const text = css.to!wstring;
+    // The name only: the lookahead leaves the colon out of the match
+    const variable = TextRegex(`--column-min-width[\w-]*(?=\s*:)`w, false);
     size_t found;
-    foreach (m; matchAll(css, ctRegex!`--(column-min-width[\w-]*)\s*:`))
-    {
+    variable.forEachMatch(text, (size_t start, size_t end) {
         ++found;
-        assert(names.canFind(m[1]), "table.css gives --" ~ m[1] ~ ", a name D does not read");
-    }
+        const name = text[start + 2 .. end].to!string; // after the two dashes
+        assert(names.canFind(name), "table.css gives --" ~ name ~ ", a name D does not read");
+        return true;
+    });
     assert(found > 0, "the variables are found in table.css");
 }
