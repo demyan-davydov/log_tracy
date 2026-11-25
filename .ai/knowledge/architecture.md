@@ -73,7 +73,7 @@ ptable  ←  ptable_text  ←  ui
   array, a set of numbers as intervals (`utils/interval_set`), mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
   (`utils/event_bus/`), parallel scan, single instance, `ui_text`, regular expressions and texts
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
-  uses PCRE2; only `ui/log_table/column_widths` reads its CSS by a `ctRegex` of `std.regex`),
+  uses PCRE2; no `std.regex` left in `source/`),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), a 64-bit hash of a
   stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), steps of time from an origin
@@ -247,10 +247,8 @@ ptable  ←  ptable_text  ←  ui
   the first record of each span, of a closing alone by the closing expression),
   `overlapping` / `containing` / `during`: a log scanned once into a small table of marked
   records, `LogSource.mark` (`MarkedRecords`: the filters that matched, the numbers of the keys
-  in a `KeyTable` of the caller, the time, of the shorter reading; `blocks` marks once per filter
-  into one table of keys and merges, `mergedMarks`: two regular
-  expressions in turn on a record made `std.regex` build its engine anew each time; PCRE2 doesn't,
-  so this way of two scans can go, `docs/backlog.md`) or `keyedTimesOf` (the time and the number of the opening key of
+  in a `KeyTable` of the caller, the time, of the shorter reading; `blocks` marks its openings and
+  closings in one scan with two filters: bit 1 and bit 2 of a row) or `keyedTimesOf` (the time and the number of the opening key of
   each record, keys numbered by first records: `gapRuns` by a key), the spans built by pure
   functions over the numbers of keys, their state in arrays by number: `blocks.pairBlocks` (by a
   stack a key; anomalies of the log are statuses, never errors), `gap_runs.gapRunsOf`,

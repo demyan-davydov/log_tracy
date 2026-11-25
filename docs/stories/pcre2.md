@@ -76,6 +76,10 @@ PCRE2 с JIT не выделяет память в куче GC при сопос
 Движок наборов записей (`mcp-squash-pcre2`, DLT 1 ГБ): запросы с регуляркой на 25–30 % быстрее, без
 регулярок — без изменений (`docs/experiments/2026-11-25-log-algebra-pcre2.md`).
 
+`blocks` вернулся к одному проходу (`mergedMarks` убран, ветка `merged-marks`): на 25–34 % быстрее
+(`docs/experiments/2026-11-25-merged-marks.md`). Последний `std.regex` в `source/`, `ctRegex` в тесте
+CSS, заменен на `TextRegex`.
+
 ## После перебазирования на `master` (2026-11-29)
 
 - **`\d \w \s \b` по Unicode** (`Flags.ucp`): ASCII выбирали под диалект `mcp-squash`, но в окне
@@ -182,7 +186,7 @@ PCRE2 с JIT не выделяет память в куче GC при сопос
 
 ## Что осталось
 
-- Подключение `bench_regex.d` к `bench.mjs`.
+- Подключение `bench_regex.d` к `bench.mjs` (`compareAnswers`).
 - Сообщение пользователю, что выражение сдалось на лимите (backlog).
 - Тест у автора библиотеки, что быстрый путь `matchLossy` действительно выбирается (его
   CHANGELOG 0.1.2 держит это открытым).
