@@ -50,11 +50,11 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
     if (maxSpan != noMaxSpan && firstTimeColumn(columns) < 0)
         throw badArgument(op, "maxSpan on a log without a time column", "leave maxSpan out");
     // Two scans, one per filter: in one scan the regular expressions of the two would take
-    // turns on every record, and std.regex makes its engine anew at each turn under the lock
+    // turns on every record, and std.regex made its engine anew at each turn under the lock
     // of the GC (12.6 s against 0.5 s on a DLT log of 1 GB: docs/experiments/
-    // 2026-11-23-blocks-two-regexes.md). One scan again, without mergedMarks, once the engine
-    // of regular expressions is our own: docs/backlog.md, the item of our own copy of
-    // std.regex. The progress of the evaluation counts the records of the base twice
+    // 2026-11-23-blocks-two-regexes.md). The engine is PCRE2 now, which has no such cost: one
+    // scan again, without mergedMarks, is to be measured (docs/backlog.md, the item of mergedMarks).
+    // The progress of the evaluation counts the records of the base twice
     const compiledKey = K.compile(key, columns, source.reading.clock, op);
     KeyTable!() keys; // of both scans: a key has one number in both
     const opening = source.mark(set, [P.compile(open, columns, op)], compiledKey, keys, op);
