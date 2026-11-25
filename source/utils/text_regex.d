@@ -1656,3 +1656,10 @@ unittest
     assert(!RegexSet([portable(`nope`), portable(`zz`)]).foundIn(broken));
     assert(portable(`ok`).foundIn(broken) && !portable(`no`).foundIn(broken));
 }
+
+@("TextRegex: under i the Kelvin sign is a k, as the folding of Unicode says")
+unittest
+{
+    assert(portable(`k`, `i`).foundIn("K"w), "a known difference from JS without u, kept from the engine before");
+    assert(!portable(`k`).foundIn("K"w));
+}

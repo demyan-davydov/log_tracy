@@ -249,8 +249,8 @@ ptable  ←  ptable_text  ←  ui
   records, `LogSource.mark` (`MarkedRecords`: the filters that matched, the numbers of the keys
   in a `KeyTable` of the caller, the time, of the shorter reading; `blocks` marks once per filter
   into one table of keys and merges, `mergedMarks`: two regular
-  expressions in turn on a record make `std.regex` build its engine anew each time, until the
-  engine is our own, `docs/backlog.md`) or `keyedTimesOf` (the time and the number of the opening key of
+  expressions in turn on a record made `std.regex` build its engine anew each time; PCRE2 doesn't,
+  so this way of two scans can go, `docs/backlog.md`) or `keyedTimesOf` (the time and the number of the opening key of
   each record, keys numbered by first records: `gapRuns` by a key), the spans built by pure
   functions over the numbers of keys, their state in arrays by number: `blocks.pairBlocks` (by a
   stack a key; anomalies of the log are statuses, never errors), `gap_runs.gapRunsOf`,
