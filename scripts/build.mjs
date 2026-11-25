@@ -759,17 +759,18 @@ function dubCompilerFlags(cwd, configuration) {
         if (described.status !== 0) throw new BuildError(`dub describe failed:\n${described.stderr}`);
         return compilerArgs(described.stdout);
     };
-    return [...describeData("dflags,import-paths"), ...linkerArgs(describeData("lflags"), describeData("libs"), process.platform)];
+    return [...describeData("dflags,import-paths"), ...linkerArgs(describeData("lflags,libs"))];
 }
 
 /// The arguments of ldc2 that link what the dependencies of dub.sdl bring (the C library of
-/// `pcre2`): the folders of their libraries (`-L` of the lflags of dub, `/LIBPATH:` on Windows)
-/// and the libraries (`libs`). The other lflags (frameworks of macOS) a program of the scripts
-/// doesn't need. The libraries themselves are built by the dub build (its preGenerateCommands).
-export function linkerArgs(lflags, libs, platform) {
-    const folders = lflags.filter((flag) => flag.startsWith("-L") || flag.startsWith("/LIBPATH:"));
-    return [...folders.map((flag) => `-L${flag}`),
-        ...libs.map((lib) => platform === "win32" ? `-L${lib}.lib` : `-L-l${lib}`)];
+/// `pcre2`), out of what `dub describe --compiler=ldc2 --data=lflags,libs` gives, already in the
+/// form of ldc2 (`-L-L/folder`, `-L-lpcre2d`): the folders of the libraries and the libraries. The rest
+/// of the lflags (the frameworks of macOS, the subsystem of Windows) belongs to the program of the
+/// application, not to a tool of the scripts. The libraries themselves are built by the dub build
+/// (the preGenerateCommands of the package).
+export function linkerArgs(described) {
+    return described.filter((arg) => arg.startsWith("-L-L") || arg.startsWith("-L-l") || arg.startsWith("-L/LIBPATH:")
+        || (arg.startsWith("-L") && arg.endsWith(".lib")));
 }
 
 /// Builds and runs the unittests of one module, `file` relative to `callerDir` (the folder the

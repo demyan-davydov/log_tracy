@@ -225,17 +225,16 @@ test("the compiler arguments dub describes, separated by zeros", () => {
     assert.deepEqual(compilerArgs(described), ["-preview=in", "-preview=dip1000", "-I/p/source/", "-I/d/source/"]);
 });
 
-test("what the dependencies link: the folders of their libraries and the libraries, not the frameworks", () => {
-    // macOS and Linux: the -L folders of dub's lflags go to ldc2 as -L-L..., the libs as -L-l...
-    assert.deepEqual(linkerArgs(["-framework", "Cocoa", "-L/usr/lib", "-L/p/pcre2/build/lib"], ["pcre2d"], "darwin"),
-        ["-L-L/usr/lib", "-L-L/p/pcre2/build/lib", "-L-lpcre2d"]);
-    assert.deepEqual(linkerArgs(["-L/p/build/lib"], ["pcre2d", "z"], "linux"), ["-L-L/p/build/lib", "-L-lpcre2d", "-L-lz"]);
-    // Windows: the folder is /LIBPATH:, the library a .lib file
-    assert.deepEqual(linkerArgs(["/LIBPATH:C:\\p\\build\\lib"], ["pcre2d"], "win32"),
+test("what the dependencies link: the folders of their libraries and the libraries, as dub describes them for ldc2", () => {
+    // as `dub describe --compiler=ldc2 --data=lflags,libs` prints them on macOS (taken from a run)
+    const macos = ["-L-framework", "-LCocoa", "-L-L/usr/lib", "-L-L/h/.dub/packages/pcre2/0.1.3/pcre2/build/lib", "-L-lpcre2d"];
+    assert.deepEqual(linkerArgs(macos), ["-L-L/usr/lib", "-L-L/h/.dub/packages/pcre2/0.1.3/pcre2/build/lib", "-L-lpcre2d"]);
+    // Windows (the form dub gives there, not run: the lflags of the program stay out)
+    assert.deepEqual(linkerArgs(["-L/SUBSYSTEM:WINDOWS", "-L/ENTRY:wmainCRTStartup", "-L/LIBPATH:C:\\p\\build\\lib", "-Lpcre2d.lib"]),
         ["-L/LIBPATH:C:\\p\\build\\lib", "-Lpcre2d.lib"]);
-    // nothing to link: nothing added (the list of dub of no dependency with a library)
-    assert.deepEqual(linkerArgs([], [], "darwin"), []);
-    assert.deepEqual(linkerArgs(["-framework", "Cocoa"], [], "darwin"), []);
+    // nothing to link: nothing added
+    assert.deepEqual(linkerArgs([]), []);
+    assert.deepEqual(linkerArgs(["-L-framework", "-LCocoa"]), []);
 });
 
 test("--help or -h asks for the help, whatever else is given", () => {
