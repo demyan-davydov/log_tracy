@@ -6,12 +6,18 @@
   threads at once (the blocks of `utils/parallel_scan` and the UI thread): a filter doesn't
   change once built.
 - Regular expressions go through `utils/text_regex` only (`TextRegex`, `RegexSet`): it is the one
-  module that imports the engine (`std.regex`), so the engine can be replaced there alone.
-  `std.regex` keeps one matcher per thread (the last expression): two expressions tried by
-  turns on each record rebuild it every time, under the GC lock, and the scan gets slower with
-  more threads (`docs/experiments/2026-11-10-regex-matcher-cache.md`). `RegexSet` joins the
-  regex chips of a search into one alternation, each with its case; the regex conditions of
-  the rules are still tried by turns (`docs/backlog.md`).
+  module that imports the engine (PCRE2 by the `pcre2` package of DUB, the 16-bit library with
+  the JIT; what was found about it: `docs/experiments/2026-11-25-pcre2-d.md`), so the engine can be replaced there
+  alone. Its settings are ours: UTF mode, `\d \w \s \b` ASCII (the binding has no UCP), `.` any
+  but `\n`, `$` only at the very end of a text, `i` by simple case folding of Unicode.
+  One `MatchData` serves a whole thread and any expression (`threadScratch`, freed when the thread
+  ends; a nested call from a `sink` gets a temporary one), so expressions tried by turns don't
+  rebuild anything and nothing is allocated on the GC at a match.
+  `RegexSet` joins the regex chips of a search into one alternation, each with its case; the
+  regex conditions of the rules are still tried by turns (`docs/backlog.md`). A text with a lone
+  surrogate (a text of a log cut, or not the UTF-16 it says) is matched as if each were U+FFFD,
+  the places in it the same (`matchLossy`). A runaway expression ends at the limit of the engine as "not
+  found".
 - The filters of the main view are rules, the same for every format
   (`log_core/rule_filter`):
   - a `FilterRule` (include / exclude / marker) is a set of `Condition`s on **column ids** of
@@ -62,6 +68,6 @@
   colors until the new search starts; the color is the `extra` of a match fragment (`DocumentColumns.matchesOf`).
 - `SearchFilter.matchRanges` gives what the chips found in the payload, `[[start, end, chip]]`
   in UTF-16 units; `AppSession.matchesOf` computes nothing for a row the search didn't find.
-- `std.regex` supports lookaheads `(?=…)`, `(?!…)`.
+- PCRE2 supports lookaheads `(?=…)`, `(?!…)` (and lookbehinds of a fixed length).
 - The search runs in parallel blocks like the filter (`utils/parallel_scan`); its results are
   the search index of the document.

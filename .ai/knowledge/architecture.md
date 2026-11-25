@@ -72,7 +72,7 @@ ptable  ←  ptable_text  ←  ui
   array, mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
   (`utils/event_bus/`), parallel scan, single instance, `ui_text`, substrings in any case
   (`utils/text_search`), regular expressions (`utils/text_regex`, the only module that uses
-  `std.regex`), keys by name (`utils/keys`,
+  PCRE2), keys by name (`utils/keys`,
   whatever the system) and their codes of macOS (`utils/mac_keys`), Objective-C calls
   (`utils/objc`), the boundary of callbacks of foreign code (`utils/foreign_callback`), the
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
