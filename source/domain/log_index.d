@@ -467,7 +467,7 @@ struct LogIndex
 
     //! @brief A lease of the records found so far, to read on any thread (RecordsLease):
     //! they stay open while it is held, the index closed meanwhile marks them closing
-    RecordsLease leaseRecords() nothrow @nogc
+    RecordsLease leaseRecords() nothrow
     {
         auto lock = LockGuard(mutex);
         return _store.lease();
@@ -1257,7 +1257,9 @@ unittest
     import std.path : buildPath;
     import std.stdio : File;
 
-    const path = buildPath(tempDir(), "log_index_cut_tail.log");
+    import std.conv : to;
+    import std.process : thisProcessID;
+    const path = buildPath(tempDir(), "log_index_cut_tail_" ~ thisProcessID.to!string ~ ".log");
     write(path, "one\ntwo\nth");
     scope (exit)
         remove(path);
@@ -1318,6 +1320,53 @@ unittest
     assert(index.complete);
 }
 
+@("LogIndex: a StreamSource polled by the index: the cut line waits, the end of the stream lets it out")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import formats.plain_text : PlainTextFormat;
+    import log_core.stream_source : FakeTransport, spoolPathOf, StreamSource;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    // Polls and runs the passes until `until` holds, as the document does while it is open
+    static void settle(ref LogIndex index, scope bool delegate() until)
+    {
+        const deadline = MonoTime.currTime + 10.seconds;
+        for (;;)
+        {
+            waitForOperation(index, () => true);
+            if (until())
+                return;
+            assert(MonoTime.currTime < deadline, "the index didn't follow the stream");
+            index.poll();
+            if (index.behind)
+                waitForOperation(index, () => index.runPass());
+            Thread.sleep(1.msecs);
+        }
+    }
+
+    auto transport = new FakeTransport;
+    auto index = LogIndex(new StreamSource(transport, spoolPathOf("log_index")), new PlainTextFormat(),
+        new EventBusAsync());
+    scope (exit)
+        transport.end();
+
+    transport.feed("one\ntw");
+    settle(index, () => index.messageCount == 1 && index.bytes.length == 6);
+    assert(index.sourceExpectsMore && !index.complete, "the cut line waits for its rest");
+
+    transport.feed("o\n");
+    settle(index, () => index.messageCount == 2);
+    assert(!index.complete, "more may come");
+
+    transport.feed("thr");
+    transport.end();
+    settle(index, () => index.complete);
+    assert(index.messageCount == 3, "the stream ended: the cut line is a record");
+    assert(!index.sourceExpectsMore && !index.sourceLost);
+}
+
 @("LogIndex: the files told at the end of a pass are those of a log whose last record is cut")
 unittest
 {
@@ -1332,7 +1381,9 @@ unittest
     data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
     const cut = VerboseArgs().str("FLDA").u32(7).u32(2).raw([4, 5, 6]).str("FLDA").record();
     data ~= cut[0 .. $ - 3]; // the last record is cut by the end of the file
-    const path = buildPath(tempDir(), "log_index_attachments_cut.dlt");
+    import std.conv : to;
+    import std.process : thisProcessID;
+    const path = buildPath(tempDir(), "log_index_attachments_cut_" ~ thisProcessID.to!string ~ ".dlt");
     write(path, data);
     scope (exit)
         remove(path);

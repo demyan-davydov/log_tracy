@@ -5,7 +5,7 @@
 From bytes to the table:
 
 ```
-ByteSource (log_core/byte_source)          bytes of a log, addressed by offset (FileSource = mmap, grows)
+ByteSource (log_core/byte_source)          bytes of a log, addressed by offset (FileSource = mmap, grows; StreamSource = a stream spooled to a file)
   └ LogFormat (log_core/log_format)        splits bytes into records, decodes one into a LogMessage,
        │                                   declares the table columns (ColumnInfo)
        ├ DltFormat (formats/dlt/format)    binary DLT; parser in formats/dlt/parser
@@ -79,7 +79,7 @@ ptable  ←  ptable_text  ←  ui
   (`utils/file_url`), standard streams a program started without
   (`utils/std_streams`).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
-  column layout, the values of the columns of a record (`column_values`: the one place the
+  column layout, `transport` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
   through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
@@ -318,7 +318,18 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   nothing is on its way and every record of the bytes taken is found; `loaded` is once for good,
   complete is not. A DLT record whose length runs past the end of the data waits for its rest,
   a corrupt length too: a damaged file hides the records after it until it grows past that
-  length. A file truncated (`PolledSource.truncated`), or empty
+  length. A stream (`log_core/stream_source`: `StreamSource`, still opened by nothing) is a
+  `Transport` (`log_core/transport`: blocking `read`, `link`, `stop`; it reconnects by itself,
+  and `stop` must break every wait of it) read by a thread of the source into a spool file,
+  which the reader maps as a growing file (`PolledSource`). The thread touches only the spool
+  and two atomics (`_written`, `_closed`, set whatever ends the thread); `state()` tells the
+  bytes counted (`tail` = the least of the mapping and `_written`: a write that failed halfway
+  leaves bytes past it), is `ended` only once the last bytes are polled in, and `unreadable`
+  when the mapping can't follow the spool (no room to grow). The spool is made for its owner
+  only (0600, no symlink) and a closed source keeps its last tail. `close()` stops and joins the thread and removes the
+  spool: the holder calls it once no pass reads `data()` (the slices are gone), never from a
+  finalizer, and always (a source not closed leaves a thread and its spool).
+  A file truncated (`PolledSource.truncated`), or empty
   when opened and of another format than its name told by its first bytes
   (`LogDocument.detectAnew`; passes wait for them), is opened anew: the document publishes
   `ReopenWanted` and builds nothing more, `AppSession` opens it in its tab by the format

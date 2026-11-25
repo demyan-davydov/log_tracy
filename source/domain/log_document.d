@@ -1007,9 +1007,11 @@ version (unittest)
         {
             import core.atomic : atomicLoad;
 
+            // The flow before the length (ByteSource.state): bytes that came in between are not
+            // taken for the end of the source
+            const flow = _complete ? Flow.ended : Flow.expectsMore;
             const lost = atomicLoad(isLost);
-            return State(data.length, _complete ? Flow.ended : Flow.expectsMore,
-                lost ? Link.disconnected : Link.online, lost);
+            return State(data.length, flow, lost ? Link.disconnected : Link.online, lost);
         }
 
         override void close() nothrow @nogc
@@ -1833,7 +1835,9 @@ unittest
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
 
-    const path = buildPath(tempDir(), "log_document_complete_file.log");
+    import std.conv : to;
+    import std.process : thisProcessID;
+    const path = buildPath(tempDir(), "log_document_complete_file_" ~ thisProcessID.to!string ~ ".log");
     write(path, "one\ntwo\n");
     scope (exit)
         remove(path);

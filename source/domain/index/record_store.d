@@ -216,7 +216,7 @@ final class RecordStore
     //! @brief A lease of the records found so far (records()): they stay open while it is
     //! held, after the holder released the store too. Taken the way records() is: by the
     //! holder, not while a record is being appended
-    RecordsLease lease() nothrow @nogc
+    RecordsLease lease() nothrow
     {
         return RecordsLease(this, records);
     }
@@ -232,7 +232,7 @@ final class RecordStore
 
     //! @brief The holder or a lease lets the store go: the last one closes it (close()).
     //! Any thread
-    void release() nothrow @nogc
+    void release() nothrow
     {
         import core.atomic : atomicOp;
 
@@ -386,7 +386,7 @@ final class RecordStore
     //! memory of its own, which the GC neither sees nor would free soon. Called by the last
     //! release() only: no reader reads them any more (see the module). No records and
     //! data() empty afterwards.
-    private void close() nothrow @nogc
+    private void close() nothrow
     {
         _source.close();
         _offsets.clear();
@@ -544,7 +544,7 @@ struct RecordsLease
             _store.retain();
     }
 
-    ~this() nothrow @nogc
+    ~this() nothrow
     {
         import core.memory : GC;
 

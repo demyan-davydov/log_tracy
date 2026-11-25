@@ -73,11 +73,15 @@ interface ByteSource
     //! The source as it is now. The bytes of data() that are not past `tail` are the ones this
     //! state tells of: a reader takes data()[0 .. tail], so that bytes that came in between
     //! are not taken for the end of the source. data() is never shorter than a `tail` given
-    //! (a source that spools to disk publishes its bytes before it tells of them)
+    //! (a source that spools to disk publishes its bytes before it tells of them). An
+    //! implementer reads its flow before its tail: a source that ended meanwhile is then
+    //! never told ended with the tail of before, which would let a record cut by that end out
     State state() const nothrow @nogc;
 
-    //! Releases the bytes. Idempotent; data() is empty afterwards.
-    void close() nothrow @nogc;
+    //! Releases the bytes. Idempotent; data() is empty afterwards, and a slice taken before is
+    //! gone: the holder closes a source once no pass reads it. A stream stops its thread here
+    //! (it waits for it), so it isn't called from a finalizer.
+    void close() nothrow;
 }
 
 //! @brief A source that learns of its new bytes when asked: a file being written. Its
@@ -147,7 +151,9 @@ unittest
     import std.path : buildPath;
     import std.stdio : File;
 
-    const path = buildPath(tempDir(), "byte_source_state_tail.txt");
+    import std.conv : to;
+    import std.process : thisProcessID;
+    const path = buildPath(tempDir(), "byte_source_state_tail_" ~ thisProcessID.to!string ~ ".txt");
     write(path, "one\n");
     scope (exit)
         remove(path);
@@ -199,7 +205,9 @@ unittest
     import std.path : buildPath;
     import std.string : toStringz;
 
-    const path = buildPath(tempDir(), "byte_source_state_lost.bin");
+    import std.conv : to;
+    import std.process : thisProcessID;
+    const path = buildPath(tempDir(), "byte_source_state_lost_" ~ thisProcessID.to!string ~ ".bin");
     auto content = new ubyte[](1024 * 1024);
     content[] = 0xAB;
     write(path, content);
