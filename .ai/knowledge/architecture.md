@@ -79,7 +79,7 @@ ptable  ←  ptable_text  ←  ui
   (`utils/file_url`), standard streams a program started without
   (`utils/std_streams`).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
-  column layout, `transport` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
+  column layout, `transport`, `tcp_transport` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
   through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
@@ -326,9 +326,14 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   bytes counted (`tail` = the least of the mapping and `_written`: a write that failed halfway
   leaves bytes past it), is `ended` only once the last bytes are polled in, and `unreadable`
   when the mapping can't follow the spool (no room to grow). The spool is made for its owner
-  only (0600, no symlink) and a closed source keeps its last tail. `close()` stops and joins the thread and removes the
+  only (0600, no symlink) and a closed source keeps its last tail.
+  `close()` stops and joins the thread and removes the
   spool: the holder calls it once no pass reads `data()` (the slices are gone), never from a
   finalizer, and always (a source not closed leaves a thread and its spool).
+  `TcpTransport` (`log_core/tcp_transport`, `std.socket`) is the first transport: a client that
+  connects again at every loss (`retrying`, at most one attempt per retry delay) and never ends
+  by itself; `stop()` shuts the connection down and breaks the waits of a connection under way
+  and of the pause (not the resolver of a host name).
   A file truncated (`PolledSource.truncated`), or empty
   when opened and of another format than its name told by its first bytes
   (`LogDocument.detectAnew`; passes wait for them), is opened anew: the document publishes

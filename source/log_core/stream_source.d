@@ -285,7 +285,7 @@ version (unittest)
     }
 
     //! Polls until the source has `length` bytes: the thread of the source takes its time
-    private void pollUntil(StreamSource source, size_t length)
+    void pollUntil(StreamSource source, size_t length)
     {
         const deadline = MonoTime.currTime + 5.seconds;
         while (source.state.tail < length)

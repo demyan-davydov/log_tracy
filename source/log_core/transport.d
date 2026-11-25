@@ -20,7 +20,8 @@ interface Transport
     //! Makes a read that waits return 0, and every one after it. Idempotent. It must break
     //! every wait of the transport: a connection being made, a connection being tried again,
     //! a read of a port. close() of the source waits for the thread of the transport, and the
-    //! interface that calls it must not hang. It doesn't release the handle of the port or the
+    //! interface that calls it must not hang (a resolver that can't be interrupted is the one
+    //! exception, to be written in the transport). It doesn't release the handle of the port or the
     //! socket while a read waits on it: the transport does that itself once its read has
     //! returned 0
     void stop() nothrow;
