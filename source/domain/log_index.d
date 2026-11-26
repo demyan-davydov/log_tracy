@@ -1326,7 +1326,7 @@ unittest
     import core.thread : Thread;
     import core.time : MonoTime, msecs, seconds;
     import formats.plain_text : PlainTextFormat;
-    import log_core.stream_source : FakeTransport, spoolPathOf, StreamSource;
+    import log_core.stream_source : FakeTransport, StreamSource;
     import utils.event_bus.event_bus_async : EventBusAsync;
 
     // Polls and runs the passes until `until` holds, as the document does while it is open
@@ -1347,7 +1347,7 @@ unittest
     }
 
     auto transport = new FakeTransport;
-    auto index = LogIndex(new StreamSource(transport, spoolPathOf("log_index")), new PlainTextFormat(),
+    auto index = LogIndex(new StreamSource(transport), new PlainTextFormat(),
         new EventBusAsync());
     scope (exit)
         transport.end();

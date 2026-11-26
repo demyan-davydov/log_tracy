@@ -2,7 +2,6 @@
 module log_core.source_open;
 
 import log_core.byte_source : ByteSource, FileSource;
-import log_core.spool_dir : newSpoolPath;
 import log_core.stream_address : parseStreamAddress, StreamAddress;
 import log_core.stream_source : StreamSource;
 import log_core.tcp_transport : TcpTransport;
@@ -21,21 +20,19 @@ ByteSource openByteSource(string path)
     final switch (address.kind)
     {
     case StreamAddress.Kind.tcp:
-        return new StreamSource(new TcpTransport(address.host, address.port), newSpoolPath());
+        return new StreamSource(new TcpTransport(address.host, address.port));
     case StreamAddress.Kind.serial:
-        return new StreamSource(new UartTransport(address.device, address.baud), newSpoolPath());
+        return new StreamSource(new UartTransport(address.device, address.baud));
     }
 }
 
-@("openByteSource: a path is a file, a tcp address is a stream with a spool that goes with it")
+@("openByteSource: a path is a file, a tcp address is a stream that gives the bytes of the server")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : msecs;
-    import log_core.spool_dir : spoolFolder;
+    import log_core.stream_source : pollUntil;
     import log_core.tcp_transport : LocalServer, send;
     import std.conv : to;
-    import std.file : dirEntries, remove, SpanMode, tempDir, write;
+    import std.file : remove, tempDir, write;
     import std.path : buildPath;
     import std.process : thisProcessID;
 
@@ -47,26 +44,18 @@ unittest
     assert(cast(FileSource) plain !is null && plain.state.tail == 4);
     plain.close();
 
-    size_t spools()
-    {
-        size_t count;
-        foreach (entry; dirEntries(spoolFolder, thisProcessID.to!string ~ "-*.spool", SpanMode.shallow))
-            ++count;
-        return count;
-    }
-
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    const before = spools();
     auto stream = openByteSource("tcp://127.0.0.1:" ~ server.port.to!string);
-    assert(cast(StreamSource) stream !is null);
-    assert(spools() == before + 1);
+    scope (exit)
+        stream.close();
+    auto polled = cast(StreamSource) stream;
+    assert(polled !is null);
     auto client = server.accept();
     send(client, "one\n");
-    client.close();
-    stream.close();
-    assert(spools() == before, "the spool goes with the source");
+    pollUntil(polled, 4);
+    assert(cast(const(char)[]) stream.data == "one\n");
 }
 
 @("openByteSource: a serial address is a stream too, a port that is not there is tried again")

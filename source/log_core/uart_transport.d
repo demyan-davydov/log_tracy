@@ -111,7 +111,7 @@ version (unittest)
 version (Posix)
 {
     import core.time : seconds;
-    import log_core.stream_source : pollUntil, spoolPathOf, StreamSource;
+    import log_core.stream_source : pollUntil, StreamSource;
     import utils.serial_port : Pty;
 
     private void waitForLink(StreamSource source, ByteSource.Link link)
@@ -130,7 +130,7 @@ version (Posix)
 unittest
 {
     auto pty = Pty.make();
-    auto source = new StreamSource(new UartTransport(pty.slavePath, 115_200, 20), spoolPathOf("uart_bytes"));
+    auto source = new StreamSource(new UartTransport(pty.slavePath, 115_200, 20));
     scope (exit)
         source.close();
 
@@ -148,7 +148,7 @@ version (Posix)
 unittest
 {
     auto pty = Pty.make();
-    auto source = new StreamSource(new UartTransport(pty.slavePath, 9600, 20), spoolPathOf("uart_quiet"));
+    auto source = new StreamSource(new UartTransport(pty.slavePath, 9600, 20));
     waitForLink(source, ByteSource.Link.online);
 
     const started = MonoTime.currTime;
@@ -161,8 +161,7 @@ version (Posix)
 @("UartTransport: a port that is not there is shown as retrying, close() breaks the pause")
 unittest
 {
-    auto source = new StreamSource(new UartTransport("/dev/log_tracy_no_such_port", 9600, 20),
-        spoolPathOf("uart_missing"));
+    auto source = new StreamSource(new UartTransport("/dev/log_tracy_no_such_port", 9600, 20));
     Thread.sleep(60.msecs);
     assert(source.state.link == ByteSource.Link.retrying && source.state.expectsMore);
 
@@ -176,7 +175,7 @@ version (Posix)
 unittest
 {
     auto pty = Pty.make();
-    auto source = new StreamSource(new UartTransport(pty.slavePath, 115_200, 20), spoolPathOf("uart_gone"));
+    auto source = new StreamSource(new UartTransport(pty.slavePath, 115_200, 20));
     scope (exit)
         source.close();
 

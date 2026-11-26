@@ -6,51 +6,59 @@ import core.thread : Thread;
 import log_core.byte_source : ByteSource, PolledSource;
 import log_core.transport : Transport;
 import std.algorithm : min;
-import std.conv : octal;
-import std.file : fileRemove = remove;
-import std.stdio : File;
-import utils.mapped_file : Growth, MappedFile;
+import utils.anon_file : AnonFile, AnonFileException;
+import utils.mapped_file : FileHandle, Growth, MappedFile;
+import utils.ui_text : UiTextException, uiText;
 
-//! The spool of a stream: made anew, for its owner only and not through a link
-private File openSpool(string path)
+//! @brief The folder the spools are made in (AnonFile), a place on a disk: a stream has no end
+//! and no size limit, and the temp folder of some Linux systems is memory (tmpfs). The temp folder
+//! of the user (macOS and Windows have it on a disk, one for each user); on Linux `/var/tmp`, which
+//! is meant for the big and the long-lived and is a disk, unless TMPDIR names a folder
+private string spoolFolder()
 {
-    version (Posix)
-    {
-        import core.sys.posix.fcntl : O_CREAT, O_NOFOLLOW, O_TRUNC, O_WRONLY, open;
-        import std.exception : errnoEnforce;
-        import std.string : toStringz;
+    import std.file : exists, isDir, tempDir;
+    import std.process : environment;
 
-        const fd = open(path.toStringz, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, octal!600);
-        errnoEnforce(fd != -1, "Can't make the spool " ~ path);
-        File spool;
-        spool.fdopen(fd, "wb");
-        return spool;
-    }
-    else
-        return File(path, "wb");
+    bool linux;
+    version (linux)
+        linux = true;
+    return spoolFolderOf(linux, environment.get("TMPDIR", ""), f => exists(f) && isDir(f), tempDir());
+}
+
+//! spoolFolder() of a system: @param systemTemp - what the system calls its temp folder
+private string spoolFolderOf(bool linux, string tmpdir, scope bool delegate(string) isFolder, string systemTemp)
+{
+    if (!linux || (tmpdir.length && isFolder(tmpdir)))
+        return systemTemp; // a TMPDIR that is a folder is what the system tells
+    return isFolder("/var/tmp") ? "/var/tmp" : systemTemp;
 }
 
 //! @brief The thread that takes the bytes of a transport into the spool file: all the state of
-//! the writing side of a StreamSource, which the reader sees only through written() and done()
+//! the writing side of a StreamSource, which the reader sees only through written() and done().
+//! The spool is an AnonFile: no name, gone with the last handle of it
 final class SpoolWriter
 {
     //! What the thread takes from the transport at once
     private enum size_t chunkSize = 64 << 10;
 
     private Transport _transport;
-    private string _path;
-    private File _spool; // written by the thread only
+    private AnonFile _file; // written by the thread only
     private Thread _thread;
     private shared size_t _written; // the bytes in the spool file, counted by the thread
     private shared bool _done; // the thread is finished: _written is final
 
-    //! @param path - the file the bytes are spooled to, made anew
+    //! @param folder - where the spool is made
     //! @throws Exception if the spool can't be made
-    this(Transport transport, string path)
+    this(Transport transport, string folder)
     {
         _transport = transport;
-        _path = path;
-        _spool = openSpool(path);
+        _file.create(folder);
+    }
+
+    //! The handle of the spool, for the reader to map it (MappedFile.of makes its own copy)
+    FileHandle handle()
+    {
+        return _file.handle;
     }
 
     //! Starts the thread. Once
@@ -61,7 +69,7 @@ final class SpoolWriter
         _thread.start();
     }
 
-    //! The bytes in the file, all of them flushed: the file holds at least so many
+    //! The bytes in the file: it holds at least so many
     size_t written() const nothrow @nogc
     {
         return atomicLoad!(MemoryOrder.acq)(_written);
@@ -73,8 +81,8 @@ final class SpoolWriter
         return atomicLoad!(MemoryOrder.acq)(_done);
     }
 
-    //! Stops the transport, waits for the thread and closes the file: it has no more bytes to
-    //! come. Idempotent
+    //! Stops the transport, waits for the thread and lets go of the file: it has no more bytes to
+    //! come (a mapping of it keeps the file). Idempotent
     void stop() nothrow
     {
         _transport.stop();
@@ -86,21 +94,7 @@ final class SpoolWriter
         catch (Throwable)
         {
         }
-        try
-            _spool.close();
-        catch (Exception)
-        {
-        }
-    }
-
-    //! Removes the file (not while it is open or mapped on Windows). Idempotent
-    void remove() nothrow
-    {
-        try
-            fileRemove(_path);
-        catch (Exception)
-        {
-        }
+        _file.close();
     }
 
     //! The thread: the bytes of the transport into the spool, until it is closed for good. A
@@ -118,8 +112,7 @@ final class SpoolWriter
                 const n = _transport.read(buffer);
                 if (n == 0)
                     break;
-                _spool.rawWrite(buffer[0 .. n]);
-                _spool.flush(); // the mapping sees the page cache, not the buffer of stdio
+                _file.writeAt(_written, buffer[0 .. n]); // the mapping sees it at once
                 atomicStore!(MemoryOrder.rel)(_written, _written + n);
             }
         }
@@ -143,26 +136,39 @@ final class StreamSource : ByteSource, PolledSource
     private bool _stalled; // the mapping can never follow the spool (it has no room to grow)
     private bool _truncated;
 
-    //! @param spoolPath - the file the bytes are spooled to, made anew; the source removes it
-    //! on close()
-    //! @throws Exception if the spool can't be made
-    this(Transport transport, string spoolPath)
+    //! @param folder - where the spool is made (a file nobody can find by a name); none: the folder
+    //! of the spools (spoolFolder)
+    //! @throws UiTextException if the spool can't be made
+    this(Transport transport, string folder = null)
     {
         _transport = transport;
-        _writer = new SpoolWriter(transport, spoolPath);
-        scope (failure)
+        try
         {
-            _writer.stop(); // closes the file first: Windows doesn't remove a file that is open
-            _writer.remove();
+            _writer = new SpoolWriter(transport, folder.length ? folder : spoolFolder());
+            scope (failure)
+                _writer.stop();
+            _file = MappedFile.of(_writer.handle);
+            _writer.start();
         }
-        _file = MappedFile(spoolPath);
-        _writer.start();
+        catch (AnonFileException e)
+            throw new UiTextException(uiText("can't make a temporary file of a stream in {folder}: {reason}",
+                "folder", e.folder, "reason", e.reason));
+        catch (Exception e)
+            throw new UiTextException(uiText("can't make the temporary file of a stream: {reason}", "reason", e.msg));
+        // The mapping got no room to grow into (an address space limit): it would take nothing in
+        if (_file.room == 0)
+        {
+            _writer.stop();
+            _file.close();
+            throw new UiTextException(uiText("not enough address space to follow a stream (a limit of the system)"));
+        }
     }
 
     ~this()
     {
-        // The thread holds its writer while it runs: this runs once it is done. A source nobody
-        // closed leaves its spool on disk, and only the mapping is released here
+        // The thread holds its writer while it runs: this runs once it is done. The spool has no
+        // name, it goes with its last handle: this mapping's, and the writer's (its finalizer, or
+        // the end of the program)
         _file.close();
     }
 
@@ -214,22 +220,21 @@ final class StreamSource : ByteSource, PolledSource
         return _truncated;
     }
 
-    //! Stops the transport and the thread, releases the bytes and removes the spool. Idempotent.
+    //! Stops the transport and the thread and releases the bytes: the spool goes with them. Idempotent.
     //! It waits for the thread: it is called by the holder once no pass reads data() (what it
     //! gave is gone), and never from a finalizer. Without it the thread and the spool stay
     override void close() nothrow
     {
         import core.memory : GC;
 
-        // A collection can't wait for a thread: the source is leaked, its spool is cleaned at
-        // the next start. A holder closes its source itself
+        // A collection can't wait for a thread: the source is leaked, its spool is gone with the
+        // program. A holder closes its source itself
         if (_shut || GC.inFinalizer)
             return;
         _tailAtClose = state().tail;
         _shut = true;
         _writer.stop();
-        _file.close();
-        _writer.remove();
+        _file.close(); // the file is gone with the last handle
     }
 }
 
@@ -325,18 +330,6 @@ version (unittest)
         }
     }
 
-    string spoolPathOf(string name)
-    {
-        import std.path : buildPath;
-        import std.file : tempDir;
-
-        import std.conv : to;
-        import std.process : thisProcessID;
-
-        // The pid: two runs of the tests at once (two worktrees) don't share a spool
-        return buildPath(tempDir(), "stream_source_" ~ thisProcessID.to!string ~ "_" ~ name ~ ".spool");
-    }
-
     //! Polls until the source has `length` bytes: the thread of the source takes its time
     void pollUntil(StreamSource source, size_t length)
     {
@@ -354,7 +347,7 @@ version (unittest)
 unittest
 {
     auto transport = new FakeTransport;
-    auto source = new StreamSource(transport, spoolPathOf("bytes"));
+    auto source = new StreamSource(transport);
     scope (exit)
         source.close();
 
@@ -375,7 +368,7 @@ unittest
 unittest
 {
     auto transport = new FakeTransport;
-    auto source = new StreamSource(transport, spoolPathOf("retrying"));
+    auto source = new StreamSource(transport);
     scope (exit)
         source.close();
 
@@ -396,7 +389,7 @@ unittest
 unittest
 {
     auto transport = new FakeTransport;
-    auto source = new StreamSource(transport, spoolPathOf("ended"));
+    auto source = new StreamSource(transport);
     scope (exit)
         source.close();
 
@@ -417,25 +410,29 @@ unittest
     assert(cast(const(char)[]) source.data == "one\ntwo", "what a stream gave stays readable");
 }
 
-@("StreamSource.close: stops a transport that waits and removes the spool")
+@("StreamSource.close: stops a transport that waits, and no spool is left in its folder")
 unittest
 {
-    import std.file : exists;
+    import std.file : rmdirRecurse;
+    import utils.anon_file : entriesOf, testFolder;
 
-    auto transport = new FakeTransport;
-    const path = spoolPathOf("close");
-    auto source = new StreamSource(transport, path);
+    const folder = testFolder("stream_close");
     scope (exit)
-        source.close(); // idempotent: a failed assert below doesn't leave the thread and the spool
+        rmdirRecurse(folder);
+    auto transport = new FakeTransport;
+    auto source = new StreamSource(transport, folder);
+    scope (exit)
+        source.close(); // idempotent: a failed assert below doesn't leave the thread
     transport.feed("one\n");
     pollUntil(source, 4);
-    assert(exists(path));
+    version (Posix)
+        assert(entriesOf(folder) == 0, "the spool has no name");
 
     source.close();
     assert(source.data.length == 0, "data() is empty after close");
     assert(source.state.ended, "closed: no byte will come, though the mapping is gone");
     assert(source.state.tail == 4, "the tail never gets smaller, a closed source keeps the last one");
-    assert(!exists(path), "the spool is the source's: it goes with it");
+    assert(entriesOf(folder) == 0, "the spool is the source's: it goes with it");
     source.close(); // idempotent
 }
 
@@ -443,7 +440,7 @@ unittest
 unittest
 {
     auto transport = new FakeTransport;
-    auto source = new StreamSource(transport, spoolPathOf("broken"));
+    auto source = new StreamSource(transport);
     scope (exit)
         source.close();
 
@@ -463,17 +460,17 @@ unittest
 @("SpoolWriter: the bytes it spooled are counted, it is done once the transport ends, the file has them")
 unittest
 {
-    import std.file : readText;
+    import std.file : rmdirRecurse;
+    import utils.anon_file : testFolder;
 
+    const folder = testFolder("writer");
+    scope (exit)
+        rmdirRecurse(folder);
     auto transport = new FakeTransport;
-    const path = spoolPathOf("writer");
-    auto writer = new SpoolWriter(transport, path);
+    auto writer = new SpoolWriter(transport, folder);
     writer.start();
     scope (exit)
-    {
         writer.stop();
-        writer.remove();
-    }
 
     transport.feed("one\n");
     const deadline = MonoTime.currTime + 5.seconds;
@@ -491,6 +488,38 @@ unittest
         Thread.sleep(1.msecs);
     }
     assert(writer.written == 4);
+    auto mapped = MappedFile.of(writer.handle);
+    assert(cast(const(char)[]) mapped.data == "one\n");
     writer.stop();
-    assert(readText(path) == "one\n");
+    assert(cast(const(char)[]) mapped.data == "one\n", "a mapping keeps the file");
+}
+
+@("spoolFolderOf: on Linux the disk folder unless TMPDIR names a folder, elsewhere the temp folder of the system")
+unittest
+{
+    bool there(string folder)
+    {
+        return folder == "/var/tmp" || folder == "/home/u/tmp";
+    }
+
+    assert(spoolFolderOf(true, "", &there, "/tmp") == "/var/tmp", "no TMPDIR: the disk, not /tmp");
+    assert(spoolFolderOf(true, "/home/u/tmp", &there, "/home/u/tmp") == "/home/u/tmp", "TMPDIR is the user's");
+    assert(spoolFolderOf(true, "/home/u/gone", &there, "/tmp") == "/var/tmp", "a TMPDIR that is no folder");
+    assert(spoolFolderOf(true, "", f => false, "/tmp") == "/tmp", "no /var/tmp");
+    assert(spoolFolderOf(false, "", &there, "/var/folders/x/T") == "/var/folders/x/T", "macOS, Windows");
+}
+
+@("StreamSource: a spool that can't be made is refused with a text for the user")
+unittest
+{
+    import std.exception : collectException;
+    import utils.ui_text : UiTextException;
+
+    import std.algorithm : canFind, startsWith;
+
+    auto transport = new FakeTransport;
+    const e = collectException(new StreamSource(transport, "/log_tracy/no/such/folder"));
+    assert(cast(const UiTextException) e !is null, e is null ? "nothing thrown" : e.msg);
+    assert(e.msg.startsWith("can't make a temporary file of a stream in /log_tracy/no/such/folder: "), e.msg);
+    assert(!e.msg.canFind("Can't make"), "the reason is the system's, not a sentence of its own: " ~ e.msg);
 }

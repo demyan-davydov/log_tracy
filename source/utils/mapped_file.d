@@ -17,6 +17,15 @@ module utils.mapped_file;
 
 import core.atomic : atomicLoad, atomicStore, cas, MemoryOrder;
 
+version (Posix)
+    alias FileHandle = int; //! An open file: a descriptor
+else version (Windows)
+{
+    import core.sys.windows.windows : HANDLE;
+
+    alias FileHandle = HANDLE; //! An open file: a handle
+}
+
 //! What MappedFile.grow found
 enum Growth
 {
@@ -52,6 +61,49 @@ struct MappedFile
     }
 
     @disable this(this);
+
+    //! @brief Maps the file of an open descriptor (Posix) or handle (Windows), which may grow as
+    //! the one that made it writes to it. It keeps a copy of it: the caller's stays the caller's
+    //! (and the file lives while either is open)
+    //! @throws Exception if it can't be copied or mapped
+    static MappedFile of(FileHandle handle)
+    {
+        MappedFile file;
+        version (Posix)
+        {
+            import core.sys.posix.fcntl : fcntl;
+            import std.exception : errnoEnforce;
+
+            // Not in druntime for either (sys/fcntl.h of macOS, fcntl-linux.h of glibc)
+            version (OSX)
+                enum F_DUPFD_CLOEXEC = 67;
+            else version (linux)
+                enum F_DUPFD_CLOEXEC = 1030;
+            else
+                import core.sys.posix.fcntl : F_DUPFD_CLOEXEC;
+
+            // The copy closed on exec from the start, as the file itself (AnonFile)
+            const copy = fcntl(handle, F_DUPFD_CLOEXEC, 0);
+            errnoEnforce(copy != -1, "Can't copy the descriptor of the file");
+            file.mapDescriptor(copy, "the file");
+        }
+        else version (Windows)
+        {
+            import core.sys.windows.windows;
+            import std.exception : enforce;
+            import std.windows.syserror : sysErrorString;
+
+            HANDLE copy;
+            auto process = GetCurrentProcess();
+            enforce(DuplicateHandle(process, handle, process, &copy, 0, false, DUPLICATE_SAME_ACCESS),
+                "Can't copy the handle of the file: " ~ sysErrorString(GetLastError()));
+            file._file = copy;
+            file.mapOpened("the file");
+        }
+        if (file._length > 0 || file._reserved > 0)
+            file._slot = registerRange(file._ptr, file.guardedLength);
+        return file;
+    }
 
     //! @brief Maps the whole file `path` for reading.
     //! @throws Exception if the file can't be opened or mapped
@@ -177,15 +229,25 @@ struct MappedFile
         private void mapFile(string path)
         {
             import core.sys.posix.fcntl : open, O_RDONLY;
-            import core.sys.posix.sys.mman : mmap, munmap, MAP_ANON, MAP_FAILED, MAP_FIXED, MAP_PRIVATE,
-                MAP_SHARED, PROT_NONE, PROT_READ;
-            import core.sys.posix.sys.stat : fstat, stat_t;
-            import core.sys.posix.unistd : posixClose = close;
             import std.exception : errnoEnforce;
             import std.string : toStringz;
 
             const fd = open(path.toStringz, O_RDONLY);
             errnoEnforce(fd != -1, "Can't open " ~ path);
+            mapDescriptor(fd, path);
+        }
+
+        //! Maps the file of `fd`, which it owns from now on: closed unless the file may grow
+        //! (`what` names it in an error)
+        private void mapDescriptor(int fd, string what)
+        {
+            import core.sys.posix.sys.mman : mmap, munmap, MAP_ANON, MAP_FAILED, MAP_FIXED, MAP_PRIVATE,
+                MAP_SHARED, PROT_NONE, PROT_READ;
+            import core.sys.posix.sys.stat : fstat, stat_t;
+            import core.sys.posix.unistd : posixClose = close;
+            import std.exception : errnoEnforce;
+
+            alias path = what;
             bool keep = false; // the file may grow: the descriptor stays open
             scope (exit)
                 if (!keep)
@@ -245,15 +307,24 @@ struct MappedFile
             import std.utf : toUTF16z;
             import std.windows.syserror : sysErrorString;
 
+            _file = CreateFileW(path.toUTF16z, GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null,
+                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, null);
+            enforce(_file != INVALID_HANDLE_VALUE, "Can't open " ~ path ~ ": " ~ sysErrorString(GetLastError()));
+            mapOpened(path);
+        }
+
+        //! Maps the file of `_file` (open, which it owns from now on); `path` names it in an error
+        private void mapOpened(string path)
+        {
+            import core.sys.windows.windows;
+            import std.exception : enforce;
+            import std.windows.syserror : sysErrorString;
+
             string error(string what)
             {
                 return what ~ " " ~ path ~ ": " ~ sysErrorString(GetLastError());
             }
-
-            _file = CreateFileW(path.toUTF16z, GENERIC_READ,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null,
-                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, null);
-            enforce(_file != INVALID_HANDLE_VALUE, error("Can't open"));
 
             LARGE_INTEGER size;
             enforce(GetFileSizeEx(_file, &size), error("Can't get the size of"));

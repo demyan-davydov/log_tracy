@@ -78,9 +78,9 @@ ptable  ←  ptable_text  ←  ui
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
   (`utils/file_url`), standard streams a program started without
   (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
-  a tty or a COM port).
+  a tty or a COM port), a temporary file with no name (`utils/anon_file`).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
-  column layout, `transport`, `tcp_transport`, `uart_transport`, `stream_address`, `source_open`, `spool_dir` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
+  column layout, `transport`, `tcp_transport`, `uart_transport`, `stream_address`, `source_open` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
   through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
@@ -327,13 +327,17 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `state()` tells the bytes counted (`tail` = the least of the mapping and `written`: a write
   that failed halfway leaves bytes past it), is `ended` only once the last bytes are polled in,
   and `unreadable` when the mapping can never follow the spool (`MappedFile.room`: used up or
-  never there; a failed map that may pass is tried again by the next poll). The spool is made
-  for its owner only (0600, no symlink) and a closed source keeps its last tail. A transport
-  keeps its `TransportState` (stop asked, link told) and `RetryPace` (one attempt per delay at
-  most) from `log_core/transport`.
-  `close()` stops and joins the thread and removes the
-  spool: the holder calls it once no pass reads `data()` (the slices are gone), never from a
-  finalizer, and always (a source not closed leaves a thread and its spool).
+  never there; a failed map that may pass is tried again by the next poll). The spool is an
+  `AnonFile` (`utils/anon_file`): a file made in `spoolFolder()` of `log_core/stream_source` whose name is
+  removed at once on Posix (`mkstemp`, `unlink`), deleted on the close of the last handle on
+  Windows (`FILE_FLAG_DELETE_ON_CLOSE`), so that nothing is left on the disk after a crash or a
+  kill and nothing is cleaned at the start; the writer writes at offsets (`pwrite`, `WriteFile`
+  with an offset) and the reader maps a copy of the handle (`MappedFile.of`). A closed source
+  keeps its last tail. A transport keeps its `TransportState` (stop asked, link told) and
+  `RetryPace` (one attempt per delay at most) from `log_core/transport`.
+  `close()` stops and joins the thread: the holder calls it once no pass reads `data()` (the
+  slices are gone), never from a finalizer, and always (a source not closed leaves a thread, and
+  its spool until the process ends).
   `TcpTransport` (`log_core/tcp_transport`, `std.socket`) is the first transport: a client that
   connects again at every loss (`retrying`, at most one attempt per retry delay) and never ends
   by itself; `stop()` shuts the connection down and breaks the waits of a connection under way
@@ -349,13 +353,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   recent list, the open documents), `sourceExists` and `sourceDisplayName` (the name of a tab),
   and the same address opened twice shows its tab, not a second capture.
   `log_core/source_open.openByteSource(path)` is the one place that makes a source of a "path"
-  (`LogDocument` opens through it): a file, or a stream with its transport and a spool named by
-  `log_core/spool_dir` (`<temp>/log_tracy-spool-<uid>/<pid>-<n>.spool`, the folder for the user
-  only). The app removes every spool of the folder at its start (`cleanSpoolsAtStart`), after the check for
-  a running copy in a release build (a debug build has none): what a running copy has open stays
-  open (on Posix the file only loses its name, on Windows it can't be removed), and a spool that
-  another copy is making at that moment may be lost: its open fails with the error of the open
-  ("Can't open <spool>") and can be tried again; a source removes its own on `close()`. The format
+  (`LogDocument` opens through it): a file, or a stream with its transport and an anonymous spool
+  (`spoolFolder()`: a disk, `/var/tmp` on Linux unless TMPDIR is set, the temp folder of the user
+  elsewhere; the temp folder of some Linux systems is memory). The format
   of a stream is detected by its first bytes, as of a file empty when opened. Opened anew (retry,
   "open as") a stream is a new capture: a new connection and a new spool, and the anchors (numbers
   of records) of an address are not kept (`isStreamAddress`). A new kind of stream is four places:

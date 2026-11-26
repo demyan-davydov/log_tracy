@@ -202,7 +202,7 @@ final class TcpTransport : Transport
 
 version (unittest)
 {
-    import log_core.stream_source : pollUntil, spoolPathOf, StreamSource;
+    import log_core.stream_source : pollUntil, StreamSource;
     import std.socket : InternetAddress, TcpSocket;
 
     //! A server on the loopback to talk to, on a port the system gave (the tests of the document
@@ -283,7 +283,7 @@ unittest
     scope (exit)
         server.close();
     auto transport = new TcpTransport("127.0.0.1", server.port, 20);
-    auto source = new StreamSource(transport, spoolPathOf("tcp_bytes"));
+    auto source = new StreamSource(transport);
     scope (exit)
         source.close();
 
@@ -303,7 +303,7 @@ unittest
     scope (exit)
         server.close();
     auto transport = new TcpTransport("127.0.0.1", server.port, 20);
-    auto source = new StreamSource(transport, spoolPathOf("tcp_reconnect"));
+    auto source = new StreamSource(transport);
     scope (exit)
         source.close();
 
@@ -330,7 +330,7 @@ unittest
     server.close();
 
     auto transport = new TcpTransport("127.0.0.1", port, 20);
-    auto source = new StreamSource(transport, spoolPathOf("tcp_refused"));
+    auto source = new StreamSource(transport);
     const started = MonoTime.currTime;
     assert(source.state.link == ByteSource.Link.retrying && source.state.expectsMore);
     source.close();
@@ -347,7 +347,7 @@ unittest
     scope (exit)
         server.close();
     auto transport = new TcpTransport("127.0.0.1", server.port, 20);
-    auto source = new StreamSource(transport, spoolPathOf("tcp_silent"));
+    auto source = new StreamSource(transport);
     auto client = server.accept();
     scope (exit)
         client.close();
@@ -370,7 +370,7 @@ unittest
     scope (exit)
         server.close();
     auto transport = new TcpTransport("127.0.0.1", server.port, 20);
-    auto source = new StreamSource(transport, spoolPathOf("tcp_chunks"));
+    auto source = new StreamSource(transport);
     scope (exit)
         source.close();
 
@@ -394,7 +394,7 @@ unittest
     scope (exit)
         server.close();
     auto transport = new TcpTransport("127.0.0.1", server.port, 100);
-    auto source = new StreamSource(transport, spoolPathOf("tcp_storm"));
+    auto source = new StreamSource(transport);
     scope (exit)
         source.close();
 
