@@ -4,7 +4,7 @@
 
 import { SearchEditor } from "search-editor.js";
 import * as backend from "backend.js";
-import { noSearch, runSearch, searchActive, searchPending } from "pane-commands.js";
+import { noSearch, rerunSearch, runSearch, searchActive, searchPending } from "pane-commands.js";
 
 export class SearchBar {
     // @param root - the element of the bar (.search-bar of the search page), its events bound here
@@ -34,8 +34,18 @@ export class SearchBar {
     // see runSearch
     run() {
         const editor = this.editor;
-        const run = runSearch(this.search, editor.searchChips(), () => editor.searchChipColors(),
-            () => editor.firstError(), chips => backend.startChipSearch(this.docId, chips));
+        this.show(runSearch(this.search, editor.searchChips(), () => editor.searchChipColors(),
+            () => editor.firstError(), chips => backend.startChipSearch(this.docId, chips)));
+    }
+
+    // The document was opened anew over the same log (its first bytes told another format):
+    // the query it was searched by runs again, what is typed meanwhile stays typed
+    rerun() {
+        this.show(rerunSearch(this.search, chips => backend.startChipSearch(this.docId, chips)));
+    }
+
+    // Takes up the outcome of a run ({ search, message })
+    show(run) {
         this.search = run.search;
         const message = this.root.$(".chip-search-message");
         message.innerText = run.message;

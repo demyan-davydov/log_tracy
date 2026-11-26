@@ -678,12 +678,14 @@ export class DocumentPane {
         });
     }
 
-    // The file was opened anew in this tab (Retry, or a file truncated by a rotation):
-    // a new document with the same id. Its first rows start at the top, its filters are
-    // restored (no message of a command before), it has no search and no anchors yet
-    reopened() {
+    // The file was opened anew in this tab (Retry, a file truncated by a rotation, a log of
+    // another format told by its first bytes): a new document with the same id. Its first rows
+    // start at the top, its filters are restored (no message of a command before), it has no
+    // search yet unless `sameLog` (the same bytes read another way): the query runs again
+    reopened(sameLog = false) {
         for (const table of this.tables) table.reset();
-        this.searchBar.reset();
+        if (sameLog) this.searchBar.rerun();
+        else this.searchBar.reset();
         this.filterPanel.reopened();
         this.host.refreshTabs(); // the reopened document starts loading
     }

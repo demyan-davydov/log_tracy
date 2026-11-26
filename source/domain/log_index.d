@@ -461,6 +461,7 @@ struct LogIndex
         state.records = _store.length;
         const source = _store.state;
         state.expectsMore = source.expectsMore;
+        state.link = source.link;
         state.indexed = allRecordsIndexed(source);
         return state;
     }

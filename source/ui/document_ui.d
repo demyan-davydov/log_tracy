@@ -11,6 +11,7 @@ import log_core.log_message : LogMessage;
 import log_core.rule_filter : RuleId;
 import ui.filter_commands : DocumentFilters;
 import ui.search_chips : SearchColors;
+import domain.document : StreamWaitChanged;
 import ui.main_view_fsm;
 import ui.search_view_fsm;
 
@@ -50,6 +51,12 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         _searchView.process(e);
     }
 
+    /// Why a stream has no record is said by the main view alone
+    void process(in StreamWaitChanged e)
+    {
+        _mainView.process(e);
+    }
+
     /// The filter sets of the main view of the document, created on first use
     DocumentFilters filters()
     {
@@ -87,15 +94,26 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         _searchView.process(SearchCancelPressed());
     }
 
+    //! Whether `now` shows complete the content that `before` showed being built (a load, a
+    //! filter): the boxes of the filters are then what the view has
+    private static bool builtNow(in MainViewModel before, in MainViewModel now)
+    {
+        // A wait of a stream is shown instead of the content: it says whether that is built yet
+        const building = before.match!((in FilteringView _) => true, (in LoadingFileView _) => true,
+            (in StreamConnectingView v) => v.loading, (in StreamWaitingView v) => v.loading, (in _) => false);
+        const complete = now.match!((in ReadyView _) => true, (in StreamConnectingView v) => !v.loading,
+            (in StreamWaitingView v) => !v.loading, (in _) => false);
+        return building && complete;
+    }
+
     void show(in MainViewModel vm)
     {
-        // A load or a filter that just ended: the boxes are what the view shows. Not a ready view that
-        // only grew, a switch may have come since
-        const built = mainViewShown.match!((in FilteringView _) => true, (in LoadingFileView _) => true, (in _) => false);
-        const ready = vm.match!((in ReadyView _) => true, (in _) => false);
+        // A load or a filter that just ended: not a ready view that only grew, a switch may have
+        // come since
+        const built = builtNow(mainViewShown, vm);
         mainViewShown = vm;
         mainViewChanged = true;
-        if (built && ready && _filters !is null)
+        if (built && _filters !is null)
             _filters.markApplied();
     }
 
@@ -117,4 +135,21 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     {
         return _documents.doc(_docId).requestCancel(Document.Operation.BuildSearchIndex);
     }
+}
+
+@("DocumentUi.builtNow: a load or a filter that ends, a wait of a stream shown over it too")
+unittest
+{
+    import ui.main_view_fsm : FilteringView, LoadingFileView, ReadyView, StreamConnectingView,
+        StreamWaitingView;
+
+    alias built = DocumentUi.builtNow;
+    assert(built(MainViewModel(FilteringView()), MainViewModel(ReadyView(1))));
+    assert(built(MainViewModel(LoadingFileView()), MainViewModel(ReadyView(1))));
+    assert(built(MainViewModel(FilteringView()), MainViewModel(StreamWaitingView())), "a filter on an empty stream");
+    assert(built(MainViewModel(StreamConnectingView(true)), MainViewModel(StreamConnectingView(false))),
+        "the load of a stream that waits");
+    assert(!built(MainViewModel(ReadyView(1)), MainViewModel(ReadyView(1))), "grown only");
+    assert(!built(MainViewModel(StreamWaitingView()), MainViewModel(ReadyView(1))), "built before the wait");
+    assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamWaitingView(true))), "still loading");
 }

@@ -211,10 +211,14 @@ version (unittest)
     {
         TcpSocket listener;
 
-        this()
+        this(ushort port = InternetAddress.PORT_ANY)
         {
+            import std.socket : SocketOption, SocketOptionLevel;
+
             listener = new TcpSocket;
-            listener.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
+            // A port used a moment ago by another server of the test: taken again at once
+            listener.setOption(SocketOptionLevel.SOCKET, SocketOption.REUSEADDR, true);
+            listener.bind(new InternetAddress("127.0.0.1", port));
             listener.listen(4);
             listener.blocking = false;
         }

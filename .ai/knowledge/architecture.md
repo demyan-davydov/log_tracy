@@ -80,7 +80,7 @@ ptable  ←  ptable_text  ←  ui
   (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
   a tty or a COM port), a temporary file with no name (`utils/anon_file`).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
-  column layout, `transport`, `tcp_transport`, `uart_transport`, `stream_address`, `source_open` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
+  column layout, `transport`, `tcp_transport`, `uart_transport`, `stream_address`, `source_open`, `shared_source` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
   through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
@@ -217,7 +217,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   one they were taken in. A document may decode its records by another format of the same
   records (`Document.loadDescriptions`: a FIBEX loaded or dropped, read in the background,
   the last request winning): the numbers, the anchors and the generation stay, the values
-  change; `FormatReplaced` tells any change of the choice (`decodedAnew`: the records decoded
+  change; `FormatReplaced` tells any change of the choice, and a guess confirmed by the first bytes (`decodedAnew`: the records decoded
   anew; false for a document that can't be read, or descriptions dropped that weren't
   taken), and the filter and the search are built again (a request of its own,
   `LogDocument._pendingFormat`, given to the index once no pass runs). `DescriptionsChanged`
@@ -356,16 +356,23 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (`LogDocument` opens through it): a file, or a stream with its transport and an anonymous spool
   (`spoolFolder()`: a disk, `/var/tmp` on Linux unless TMPDIR is set, the temp folder of the user
   elsewhere; the temp folder of some Linux systems is memory). The format
-  of a stream is detected by its first bytes, as of a file empty when opened. Opened anew (retry,
-  "open as") a stream is a new capture: a new connection and a new spool, and the anchors (numbers
-  of records) of an address are not kept (`isStreamAddress`). A new kind of stream is four places:
+  of a stream is detected by its first bytes, as of a file empty when opened. Opened anew in another format (the first
+  bytes tell it, "Reopen as") a stream keeps its capture, which can't be had again:
+  `Document.reopenedOver` gives a document over the same source (`log_core/shared_source`:
+  closed by the last holder); Retry (the source lost) has the source anew, a new capture. A format
+  guessed before the first bytes (`Document.formatTentative`) is not remembered for the log. The
+  anchors (numbers of records) of an address are not kept (`isStreamAddress`). A new kind of stream is:
   `StreamAddress.Kind` with its scheme in `parseStreamAddress`, `toString`, `sourceDisplayName`
-  (`log_core/stream_address`) and the `final switch` of `openByteSource` (`log_core/source_open`).
+  (`log_core/stream_address`), the `final switch` of `openByteSource` (`log_core/source_open`)
+  and of `streamFields` (`ui/recent_files`), and the window: `resources/stream-form.js` and
+  `resources/stream-dialog.htm`.
   A file truncated (`PolledSource.truncated`), or empty
   when opened and of another format than its name told by its first bytes
   (`LogDocument.detectAnew`; passes wait for them), is opened anew: the document publishes
-  `ReopenWanted` and builds nothing more, `AppSession` opens it in its tab by the format
-  choice of the document (`reopen`, the path of Retry; the script's `onDocumentReopened`).
+  `ReopenWanted` (with the format the bytes tell) and builds nothing more, going on as it is, so
+  that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its
+  capture, above; the script's `onDocumentReopened`). First bytes that confirm the guess publish
+  `FormatReplaced`, so the format is remembered.
   The user may pick a format (`AppSession.reopenAs`, `openFileAs(path, formatId)`, an empty id
   detects the format again, `openFile(path)` opens as it was last time: the factory
   gets `byHand`, `LogDocument` takes the variant and encoding of `registry.choiceFor` and no

@@ -180,7 +180,7 @@ string sourceKey(string path)
     import std.path : absolutePath, buildNormalizedPath;
 
     StreamAddress address;
-    if (tryParse(path, address))
+    if (tryParseStreamAddress(path, address))
         return address.toString();
     return isStreamAddress(path) ? path : buildNormalizedPath(absolutePath(path));
 }
@@ -192,7 +192,7 @@ bool sourceExists(string path)
     import std.file : exists;
 
     StreamAddress address;
-    if (tryParse(path, address))
+    if (tryParseStreamAddress(path, address))
         return true;
     return !isStreamAddress(path) && exists(path);
 }
@@ -205,7 +205,7 @@ string sourceDisplayName(string path)
     import std.path : baseName;
 
     StreamAddress address;
-    if (tryParse(path, address))
+    if (tryParseStreamAddress(path, address))
     {
         final switch (address.kind)
         {
@@ -220,7 +220,7 @@ string sourceDisplayName(string path)
 
 //! @return true if `path` is a good address of a stream; false for a path of a file and for an
 //! address that is not a good one (no exception)
-private bool tryParse(string path, out StreamAddress address)
+bool tryParseStreamAddress(string path, out StreamAddress address)
 {
     try
         return parseStreamAddress(path, address);

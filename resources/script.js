@@ -1,6 +1,7 @@
 import { $ } from "@sciter";
 import { logTableLookChanged } from "log-table-view.js";
 import { plusShown, failureNote } from "new-tab.js";
+import { lastStream } from "stream-form.js";
 import {
     initialWindow, workspaceChanged, newTabRequested, newTabPressed, newTabClosed, documentPressed,
     documentOpened, openFailed, documentClosed, recentFileRemoved, shown, activeDocId
@@ -18,7 +19,7 @@ import { menuOpensByMouse, watchMenuInput } from "menu-gate.js";
 import { applyTheme } from "theme.js";
 import { showMainMenu } from "main-menu.js";
 import { shortcutTextOf } from "menu-shortcuts.js";
-import { currentCatalog, pseudoLocale, setCatalog, tr, trParts } from "i18n/i18n.js";
+import { currentCatalog, pseudoLocale, setCatalog, tr, trc, trParts } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { logFileFilter } from "file-types.js";
 import { requestedLocale } from "i18n/languages.js";
@@ -141,11 +142,6 @@ function getRecentFiles() {
     }
 }
 
-function splitPath(path) {
-    const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    return { dir: path.slice(0, cut + 1), name: path.slice(cut + 1) };
-}
-
 // Fills the placeholder: the start screen while no document is open, the
 // content of the New Tab otherwise
 function renderPlaceholder() {
@@ -159,6 +155,10 @@ function renderPlaceholder() {
             ? trParts("{open} a log with {shortcut}", { open, shortcut: <kbd>{openShortcut}</kbd> })
             : trParts("{open} a log", { open })}
         </div>
+        <div class="placeholder-hint">{trParts("Or {open} a stream (TCP or serial port)", {
+            open: <button class="inline-button" id="btn-placeholder-stream">{trc("stream", "open")}</button>
+        })}
+        </div>
     </div>);
     const recentFiles = getRecentFiles();
     if (!recentFiles.length) return;
@@ -170,8 +170,7 @@ function renderPlaceholder() {
     </div>);
     const list = placeholder.$(".recent-files");
     const now = Date.now();
-    for (const { path, exists, opened, format, lastUsed, detected } of recentFiles) {
-        const { dir, name } = splitPath(path);
+    for (const { path, name, dir, stream, exists, opened, format, lastUsed, detected } of recentFiles) {
         // The badge of the format the file opens in; an empty one keeps the names aligned
         const badge = format
             ? <div class="recent-file-badge" title={format.name}>{format.shortName}</div>
@@ -184,7 +183,7 @@ function renderPlaceholder() {
                 </div>
                 <div class="recent-file-dir">{dir}</div>
             </div>
-            {recentFileMenuButton({ exists, opened, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, formats })}
+            {recentFileMenuButton({ exists, opened, stream, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, formats })}
         </div>;
         list.append(item);
         const added = list.lastElementChild;
@@ -385,6 +384,16 @@ function goToMessageAction() {
     if (Number.isFinite(index) && pane === shownPane && !pane.destroyed) pane.goToMessage(index);
 }
 
+// Open Stream...: its window asks where the stream comes from, starting with the one
+// opened last; the address is opened as a file is
+function openStreamAction() {
+    const last = lastStream(getRecentFiles());
+    const address = platform.showModal("stream-dialog.htm", {
+        theme: currentTheme, catalog: currentCatalog(), last
+    });
+    if (typeof address === "string") openFile(address);
+}
+
 function openFileAction() {
     const fn = platform.chooseFileToOpen(logFileFilter(platform.isMac()));
     if (fn) {
@@ -401,6 +410,9 @@ globalThis.onMenuCommand = function (id) {
             break;
         case "file.open":
             openFileAction();
+            break;
+        case "file.openStream":
+            openStreamAction();
             break;
         case "app.quit": // Windows, Linux (macOS: terminate: of the native menu)
             platform.closeWindow();
@@ -424,6 +436,7 @@ globalThis.onMenuCommand = function (id) {
 
 function setupEvents() {
     document.on("click", "#btn-placeholder-open", openFileAction);
+    document.on("click", "#btn-placeholder-stream", openStreamAction);
 
     document.on("click", ".recent-file", (evt, item) => {
         if (clickOpensRecentFile(evt.target)) openFile(item.getAttribute("path"));
@@ -685,11 +698,12 @@ globalThis.onAnchorApplied = function (docId, json) {
     panes.get(docId)?.followAnchorRows(JSON.parse(json));
 };
 
-// Native: the file of a document was truncated (a rotation by copying it and emptying it)
-// and opened anew in its tab, from its start
-globalThis.onDocumentReopened = function (docId) {
-    console.log("Native: onDocumentReopened", docId);
-    panes.get(docId)?.reopened();
+// Native: a document was opened anew in its tab, from its start: its file was truncated (a
+// rotation by copying it and emptying it), or its first bytes told another format (json "true":
+// the same log read another way)
+globalThis.onDocumentReopened = function (docId, json) {
+    console.log("Native: onDocumentReopened", docId, json);
+    panes.get(docId)?.reopened(json === "true");
 };
 
 // Native: a file was opened, in a new document or in the one that had it open

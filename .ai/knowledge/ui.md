@@ -14,6 +14,20 @@ behaviour: `.ai/knowledge/sciter.md`.
 - Logic worth a test goes into a module free of both, tested by `tests/js` (it imports its
   neighbours with `./`).
 
+## Opening a Stream
+
+- File → Open Stream... and the link of the start screen open `resources/stream-dialog.htm`
+  (a modal like Settings): TCP or a serial port. What its fields give is decided by the pure
+  `resources/stream-form.js` (`streamAddress`: spaces cut, the host in lower case, what is wrong
+  in which field), which also starts it with the stream opened last (the first address of the
+  recent list). The window closes with the address, opened by `openFile` as a path is.
+- The recent list takes the name, the line under it and whether it is a stream from the backend
+  (`recentFilesJson`); a stream has no "Show in Folder".
+- A stream with no record says why over its empty table: states of the main view
+  (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, texts in `status-view.js`), told by
+  the document (`domain.document.streamWaitOf`, `StreamWaitChanged`); the states with a cover of
+  their own (a cancelled or failed filter, a lost source) stay on top.
+
 ## Document Panels
 
 - Every open document has its own panel, `DocumentPane` (`resources/document-pane.js`): it
@@ -91,7 +105,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   the keys), `SelectionFollower` (`row-selection.js`) waits where it must, `jumpStep` decides where to scroll, `scrollTo` and the quiet
   `pickRow` do it (`ViewTable.showMessage`). Go to Message is `MainViewTable.goToMessage`.
 - A document opened anew in its tab (Retry, a file truncated or of a format its first bytes
-  tell: the backend's `onDocumentReopened`) resets the tab by `DocumentPane.reopened()`. The progress and Cancel of a filter or a search filling a table
+  tell: the backend's `onDocumentReopened`) resets the tab by `DocumentPane.reopened()`; told that the log is the same, read another way (its first bytes told the format), it runs the search again (`SearchBar.rerun`). The progress and Cancel of a filter or a search filling a table
   are in the strip under it (`.view-progress`, `showProgress` of `status-view.js`).
 
 ## Table Columns

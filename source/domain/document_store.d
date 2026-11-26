@@ -30,7 +30,7 @@ struct DocumentEvent(E)
 
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationProgress, OperationFinished, ContentGrown,
-    SourceLost, ReopenWanted, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied);
+    SourceLost, ReopenWanted, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged);
 
 private class NullDocumentView : DocumentView
 {
@@ -77,6 +77,16 @@ private class NullDocument : Document
     }
 
     override const(LogFormat) format()
+    {
+        return null;
+    }
+
+    override bool formatTentative() const
+    {
+        return false;
+    }
+
+    override Document reopenedOver(FormatChoice choice, bool byHand)
     {
         return null;
     }

@@ -24,6 +24,15 @@ export const mainViewStatus = {
             detail: () => tr("Change or clear the filters to show messages again"),
         },
         filterFailed: { title: () => tr("Filter failed"), detail: (vm) => vm.error || "" },
+        // A stream with no record yet (the server is not there, or is silent)
+        streamConnecting: {
+            title: () => tr("Connecting..."),
+            detail: () => tr("The connection is tried again until it succeeds"),
+        },
+        streamWaiting: {
+            title: () => tr("Waiting for the first message..."),
+            detail: () => tr("Connected, no complete message yet"),
+        },
     },
     // The text of the progress under the table
     progress: {

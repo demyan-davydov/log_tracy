@@ -54,7 +54,8 @@ export const setColumnLayouts = layouts => xcall("setColumnLayouts", JSON.string
 
 // ── Files and tabs ───────────────────────────────────────────────────────────
 
-// The recent files, the newest first: [{ path, exists, opened, format, lastUsed }]
+// The recent files, the newest first: [{ path, name, dir, stream, fields (of a stream), exists,
+// opened, format, lastUsed, detected }]
 export const recentFiles = () => parsed(xcall("getRecentFiles"), []);
 // Removes a file from the recent files, with its saved filters and searches:
 // whether it was removed (an open file isn't)

@@ -76,6 +76,8 @@ private enum string[] builtIn = [
     "slider-value.js",
     "slider.js",
     "status-view.js",
+    "stream-dialog.htm",
+    "stream-form.js",
     "style.css",
     "tab-content.css",
     "log-table-look.js",

@@ -23,6 +23,7 @@ import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
 import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
 import log_core.byte_source;
+import log_core.shared_source : SharedSource;
 import log_core.source_open : openByteSource;
 import log_core.log_format : ColumnInfo, FormatChoice, LogFormat;
 
@@ -105,6 +106,8 @@ class LogDocument : Document
     private bool _cancelFilter;
     private bool _cancelSearch;
     private bool _sourceLost; // SourceLost was published
+    private bool _isStream; // bytes were on their way when it was made: a stream
+    private StreamWait _toldWait; // what StreamWaitChanged last told
 
     // ── Following a file being written (PolledSource) ──
     //! How often the source is asked for its new bytes
@@ -116,6 +119,9 @@ class LogDocument : Document
     private MonoTime function() nothrow @nogc @safe _clock = &currentTime; // tests move it
     private MonoTime _polledAt; // the last poll of the source
     private string _detectPath; // of a file empty when opened, its format not chosen: detected by its first bytes
+    private string _path; // the "path" the document was opened by
+    private bool _guess; // the format was told by no byte (formatTentative)
+    private SharedSource _shared; // the source of a stream, which a document opened anew may hold too
     private MonoTime _firstBytesAt; // when the first bytes of a file empty when opened came
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
 
@@ -129,6 +135,15 @@ class LogDocument : Document
     this(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
     {
         auto source = openByteSource(path);
+        // A stream: its bytes are kept for a document opened anew over them (reopenedOver)
+        if (source.state.expectsMore)
+            source = new SharedSource(source);
+        this(path, source, choice, byHand);
+    }
+
+    //! As the public one, over the source of `path` already made, which it owns
+    private this(string path, ByteSource source, FormatChoice choice, bool byHand)
+    {
         scope (failure)
             source.close();
         // Told by its name only: the first bytes written to it tell it again
@@ -158,13 +173,27 @@ class LogDocument : Document
         if (descriptions.length && !takesDescriptions(format))
             choice.descriptions = null;
         this(source, format);
+        _path = path;
         if (detectLater)
+        {
             _detectPath = path;
+            _guess = true;
+        }
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
         // they can't be read too: the next open tries again
         _formatChoice = choice;
         if (choice.descriptions.length)
             loadDescriptions(choice.descriptions);
+    }
+
+    override bool formatTentative() const pure nothrow @nogc
+    {
+        return _guess;
+    }
+
+    override Document reopenedOver(FormatChoice choice, bool byHand)
+    {
+        return _shared is null ? null : new LogDocument(_path, _shared.another(), choice, byHand);
     }
 
     override FormatChoice formatChoice() const pure nothrow @nogc
@@ -337,6 +366,8 @@ class LogDocument : Document
         // Before the index starts its first pass, so it precedes any progress event
         _started[Operation.BuildOffsetIndex] = MonoTime.currTime;
         _events.publish(OperationStarted(Operation.BuildOffsetIndex));
+        _isStream = source.state.expectsMore; // a file is never waited for
+        _shared = cast(SharedSource) source;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
         _passRunning = true;
         _mainView = new MainDocumentView();
@@ -366,6 +397,25 @@ class LogDocument : Document
         // A source that got more bytes since the last pass (a file being
         // written, a stream): the next pass takes them
         startPassIfBehind();
+        tellStreamWait();
+    }
+
+    //! Why a stream shows no record, told when it changes (StreamWaitChanged): delivered by
+    //! the next dispatch
+    private void tellStreamWait()
+    {
+        if (!_isStream)
+            return;
+        // Not while bytes are being split or the format of the first ones is waited for: the wait
+        // would flicker with every poll of a stream that sends no whole record
+        const now = state;
+        if (!streamWaitSettled(now, _passRunning || (_detectPath !is null && _index.bytes.length > 0)))
+            return;
+        const wait = streamWaitOf(now);
+        if (wait == _toldWait)
+            return;
+        _toldWait = wait;
+        _events.publish(StreamWaitChanged(wait));
     }
 
     //! @brief Asks the source for the bytes written since, every pollInterval while no
@@ -409,20 +459,28 @@ class LogDocument : Document
             detectFormat(path, bytes, choice);
         catch (Exception)
             return; // the format by its name stays
+        // The descriptions are no part of what the bytes tell: those of the user stay
+        choice.descriptions = _formatChoice.descriptions;
         if (choice == _formatChoice)
+        {
+            // The guess was right: told by the bytes now, to be remembered
+            _guess = false;
+            _events.publish(FormatReplaced(false));
             return;
-        _formatChoice = choice; // the file is opened anew by it
-        wantReopen(ReopenWanted.Why.formatTold);
+        }
+        // This document goes on as it is, a guess still, so that its holder sees the format
+        // change and remembers none if opening anew fails
+        wantReopen(ReopenWanted.Why.formatTold, choice);
     }
 
     //! The file is to be opened anew by its holder (ReopenWanted): this document builds
     //! nothing more meanwhile
-    private void wantReopen(ReopenWanted.Why why)
+    private void wantReopen(ReopenWanted.Why why, FormatChoice told = FormatChoice.init)
     {
         _reopenWanted = true;
         _pendingViewFilter = PendingRequest.init;
         _pendingSearch = PendingRequest.init;
-        _events.publish(ReopenWanted(why));
+        _events.publish(ReopenWanted(why, told));
     }
 
     override bool sourceLost()
@@ -1864,6 +1922,146 @@ unittest
     assert(doc.messageCount == 3 && doc.state.expectsMore, "a stream that reconnects is not ended");
 }
 
+@("LogDocument: a stream with no record tells why: no server, then connected and silent, then none")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    StreamWait[] told;
+
+    auto server = new LocalServer;
+    const port = server.port;
+    server.close(); // nobody listens: refused
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), true);
+    scope (exit)
+        doc.destroy();
+    doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
+    dispatchUntil(doc, () => told.length >= 1);
+    assert(told == [StreamWait.connecting], told.to!string);
+    assert(streamWaitOf(doc.state) == StreamWait.connecting);
+
+    auto listening = new LocalServer(port);
+    scope (exit)
+        listening.close();
+    auto client = listening.accept();
+    dispatchUntil(doc, () => told.length >= 2);
+    assert(told == [StreamWait.connecting, StreamWait.waiting], told.to!string);
+
+    send(client, "one\n");
+    dispatchUntil(doc, () => told.length >= 3);
+    assert(told[$ - 1] == StreamWait.none && doc.messageCount == 1, told.to!string);
+}
+
+@("LogDocument: bytes with no whole record leave why a stream waits as it is, told once")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    scope (exit)
+        doc.destroy();
+    StreamWait[] told;
+    doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
+    auto client = server.accept();
+    dispatchUntil(doc, () => told.length >= 1 && told[$ - 1] == StreamWait.waiting);
+    const before = told.length;
+    foreach (i; 0 .. 4)
+    {
+        send(client, "no end of line");
+        foreach (_; 0 .. 30) // a poll every 250 ms: a pass starts for the new bytes
+        {
+            doc.dispatchEvents();
+            Thread.sleep(10.msecs);
+        }
+    }
+    assert(told.length == before, "the wait flapped: " ~ told.to!string);
+}
+
+@("LogDocument: a stream opened anew by a format keeps what was captured, a file has nothing to keep")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    auto client = server.accept();
+    send(client, "one\ntwo\n");
+    client.close(); // the server sends once and goes: what it sent can't be had again
+    dispatchUntil(doc, () => doc.messageCount == 2);
+
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), true);
+    assert(anew !is null);
+    doc.destroy(); // the one before lets the capture go, the new one holds it
+    scope (exit)
+        anew.destroy();
+    waitIdle(anew);
+    DocumentItem item;
+    assert(anew.messageCount == 2 && anew.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two");
+
+    const path = buildPath(tempDir(), "log_document_over_" ~ thisProcessID.to!string ~ ".log");
+    write(path, "one\n");
+    scope (exit)
+        remove(path);
+    auto file = new LogDocument(path);
+    scope (exit)
+        file.destroy();
+    assert(file.reopenedOver(FormatChoice("text"), true) is null, "a file is opened by its path");
+}
+
+@("LogDocument: first bytes that confirm the guessed format tell it, to be remembered")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    size_t replaced;
+    doc.events.subscribe((const FormatReplaced e) { ++replaced; });
+    auto client = server.accept();
+    foreach (i; 0 .. 20)
+        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+    dispatchUntil(doc, () => replaced > 0);
+    assert(replaced == 1 && !doc.formatTentative, "told by its bytes: no longer a guess");
+}
+
+@("LogDocument: the format of a stream with no byte yet is a guess, not one to remember")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    assert(doc.formatTentative, "told by nothing yet");
+    auto client = server.accept();
+    foreach (i; 0 .. 20)
+        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+    dispatchUntil(doc, () => doc.messageCount == 20);
+    assert(!doc.formatTentative, "its first bytes told");
+}
+
 @("LogDocument: a tcp stream with no format chosen is detected by its first bytes")
 unittest
 {
@@ -1973,8 +2171,11 @@ unittest
     assert(doc.format.info.id != "dlt", "detected by its name: a text log");
 
     size_t wanted;
+    FormatChoice told;
+    const guess = doc.formatChoice;
     doc.events.subscribe((const ReopenWanted e) {
         assert(e.why == ReopenWanted.Why.formatTold);
+        told = e.told;
         ++wanted;
     });
     const bytes = testDlt(20);
@@ -1985,7 +2186,9 @@ unittest
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
     assert(wanted == 1);
-    assert(doc.formatChoice.id == "dlt", "the choice it is opened anew by");
+    assert(told.id == "dlt", "the choice it is opened anew by");
+    assert(doc.formatChoice == guess, "this document goes on as it is: its holder sees the format change");
+    assert(doc.formatTentative, "still a guess till it is opened anew: not to be remembered, if that fails too");
     assert(doc.messageCount == 0, "nothing built meanwhile");
 }
 
@@ -3211,6 +3414,41 @@ unittest
     assert((cast(const(DltFormat)) doc.format).fibex is null, "the last request wins");
     assert(doc.descriptions == DescriptionsState.init && doc.formatChoice.descriptions.length == 0);
     assert(replaced.length == 0, "nothing was taken: the choice the same");
+}
+
+@("LogDocument: first bytes that confirm the format keep the FIBEX loaded while it was a guess")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.conv : to;
+
+    const path = buildPath(tempDir(), "log_document_empty_fibex_" ~ thisProcessID.to!string ~ ".dlt");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    const fibexPath = writeTestFibex("dlt_document_guess.xml");
+    scope (exit)
+        remove(fibexPath);
+    auto doc = openWithTestClock(path);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc.formatTentative && doc.format.info.id == "dlt", "by its name");
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    doc.loadDescriptions(fibexPath);
+    waitDescriptions(doc);
+    waitIdle(doc);
+
+    appendTo(path, cast(string) testDlt(20));
+    pollAfter(doc, 300.msecs);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    waitIdle(doc);
+    assert(wanted == 0, "the same format: nothing to open anew");
+    assert(!doc.formatTentative && doc.formatChoice.descriptions == fibexPath, "its FIBEX kept");
 }
 
 @("LogDocument.loadDescriptions: two asked one after the other, the second taken")

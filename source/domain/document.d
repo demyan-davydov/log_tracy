@@ -17,6 +17,7 @@ import domain.document_item;
 import domain.anchors;
 
 import utils.event_bus.event_bus_interface : SignalConsumer;
+import log_core.byte_source : ByteSource;
 
 //! Why Document.setAnchor changed nothing
 enum AnchorRefusal
@@ -91,6 +92,30 @@ interface DocumentView
     bool nearestPositionOf(size_t realIndex, out size_t position);
 }
 
+//! Why a stream shows no record yet: what the window says over its empty table
+enum StreamWait
+{
+    none, //! not a stream, or its records are there (or no more will come)
+    connecting, //! the server or the port is not there yet, or gone: tried again
+    waiting, //! connected, no whole record came yet (bytes may have: a line without its end)
+}
+
+//! @brief StreamWait of a document: of one that expects bytes and has no record
+StreamWait streamWaitOf(in DocumentState state) pure nothrow @nogc @safe
+{
+    // Not while bytes taken are being split (a capture opened anew): there is nothing to wait for
+    if (!state.expectsMore || state.records > 0 || !state.indexed)
+        return StreamWait.none;
+    return state.link == ByteSource.Link.online ? StreamWait.waiting : StreamWait.connecting;
+}
+
+//! Whether why a stream waits (streamWaitOf) can be told while its bytes are `splitting`
+bool streamWaitSettled(in DocumentState state, bool splitting) pure nothrow @nogc @safe
+{
+    // Records leave nothing to wait for; without them the pass may yet bring the first one
+    return state.records > 0 || !splitting;
+}
+
 //! How far a document has got with its log, at one moment (Document.state)
 struct DocumentState
 {
@@ -102,6 +127,7 @@ struct DocumentState
     bool loaded; /// the load reached the end of the log once (a source may grow after)
     bool sourceLost; /// its file can't be read any more (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (a stream that is connected)
+    ByteSource.Link link = ByteSource.Link.online; /// the connection to the source
     //! Every record of the bytes taken is found: a record cut by their end waits for its rest,
     //! and so do the records held for the parts of a message that is still open (a source that
     //! ended lets them out). Nothing is left to split, not "all of it can be read"
@@ -144,6 +170,18 @@ interface Document
     //! The format the document was opened with, to open its file the same
     //! way again; unset for a document without one
     FormatChoice formatChoice() const;
+
+    //! Whether the format is a guess made before the bytes came (a log empty when opened): it
+    //! is not the format to remember for the log, its first bytes tell it
+    bool formatTentative() const;
+
+    //! @brief The same log opened anew in the format `choice` (`byHand`: picked by the user)
+    //! over the same bytes, when they can't be had again (a stream: a new connection would
+    //! be a new capture); null where the log is opened anew by its path. The caller puts the new
+    //! document in the place of this one and destroys this one before its next dispatchEvents():
+    //! only one of the two may poll the source they share
+    //! @throws Exception if the format can't read it
+    Document reopenedOver(FormatChoice choice, bool byHand);
 
     //! What the descriptions of its format are: those the records are decoded by, those being
     //! read or that couldn't be (DescriptionsChanged tells a change)
@@ -309,8 +347,9 @@ struct AttachmentsChanged
     enum isOverridable = true;
 }
 
-//! The format choice of the document took other descriptions (Document.loadDescriptions):
-//! formatChoice is other than told before
+//! The format choice of the document is to be remembered anew: it took other descriptions
+//! (Document.loadDescriptions), or the first bytes confirmed a guessed format (the same choice,
+//! no guess any more)
 struct FormatReplaced
 {
     //! The records are decoded by another format from now on: the same records, other
@@ -335,10 +374,11 @@ struct AnchorApplied
     AnchorRows rows;
 }
 
-//! The file of the document is to be opened anew by its holder, by formatChoice: it got
-//! shorter than what was read of it (truncated: a rotation by copying it and emptying it),
-//! or it was empty when opened and its first bytes tell another format than its name did.
-//! Published once; the document builds nothing more meanwhile
+//! The file of the document is to be opened anew by its holder: it got shorter than what was
+//! read of it (truncated: a rotation by copying it and emptying it; by formatChoice), or it was
+//! empty when opened and its first bytes tell another format than guessed (formatTold: by
+//! `told`; formatChoice stays the guess). Published once; the document builds nothing more
+//! meanwhile
 struct ReopenWanted
 {
     enum Why
@@ -348,12 +388,19 @@ struct ReopenWanted
     }
 
     Why why;
+    FormatChoice told; //! formatTold: the format the first bytes tell, to open anew by
 }
 
 //! The file of the document can't be read any more (its disk was removed, a
 //! read failed). Published once; the document stays unusable afterwards.
 struct SourceLost
 {
+}
+
+//! Why a stream shows no record is other than told before (streamWaitOf)
+struct StreamWaitChanged
+{
+    StreamWait wait;
 }
 
 struct OperationFinished
@@ -369,4 +416,37 @@ struct OperationFinished
     Result result;
     UiText error; // set when result == Failed: for the user, translated where it is shown
     Duration elapsed; /// from its start to its end, as the document saw them (for profiling)
+}
+
+@("streamWaitSettled: not while bytes are split, unless there are records already")
+unittest
+{
+    DocumentState state;
+    assert(streamWaitSettled(state, false));
+    assert(!streamWaitSettled(state, true), "the pass may yet bring the first record");
+    state.records = 1;
+    assert(streamWaitSettled(state, true), "nothing to wait for, whatever the pass brings");
+}
+
+@("streamWaitOf: a stream with no record waits to connect, then for bytes; a file, or records, none")
+unittest
+{
+    DocumentState state;
+    assert(streamWaitOf(state) == StreamWait.none, "a file: nothing is on its way");
+    state.expectsMore = true;
+    state.indexed = true;
+    state.link = ByteSource.Link.retrying;
+    assert(streamWaitOf(state) == StreamWait.connecting);
+    state.link = ByteSource.Link.disconnected;
+    assert(streamWaitOf(state) == StreamWait.connecting);
+    state.link = ByteSource.Link.online;
+    assert(streamWaitOf(state) == StreamWait.waiting);
+    state.records = 1;
+    assert(streamWaitOf(state) == StreamWait.none, "there is something to show");
+    state.records = 0;
+    state.expectsMore = false;
+    assert(streamWaitOf(state) == StreamWait.none, "no more will come: an empty log");
+    state.expectsMore = true;
+    state.indexed = false;
+    assert(streamWaitOf(state) == StreamWait.none, "bytes taken, not split yet: nothing to wait for");
 }

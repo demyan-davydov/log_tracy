@@ -385,3 +385,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     limitation, the user accepted it: the last line of a file with no line break after it stays
     out (so does the last record of a format whose record ends where the next begins: kmsg), and
     nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.
+55. **A log read another way keeps its search.** When a log opens anew by itself because its first
+    bytes told another format (a stream, a log empty when opened), the query it was searched by
+    runs again on the new rows; the user did nothing and loses nothing. The reopens the user asks
+    for or a rotation makes (Retry, Reopen as, a file truncated) start with no search, as before.
