@@ -23,6 +23,7 @@ import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
 import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
 import log_core.byte_source;
+import log_core.source_open : openByteSource;
 import log_core.log_format : ColumnInfo, FormatChoice, LogFormat;
 
 import utils.lock_guard;
@@ -127,7 +128,7 @@ class LogDocument : Document
     //! @throws Exception if the file can't be opened or its format is unknown
     this(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
     {
-        auto source = new FileSource(path);
+        auto source = openByteSource(path);
         scope (failure)
             source.close();
         // Told by its name only: the first bytes written to it tell it again
@@ -1826,6 +1827,62 @@ unittest
         "the line is a record once it is whole");
     assert(grown >= 1, "the views are told to count their rows");
     assert(views.mainReady, "no operation: the view stays ready");
+}
+
+@("LogDocument: a tcp stream is a document: its lines are records, a cut one waits, the end lets it out")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+    import std.file : exists;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    const address = "tcp://127.0.0.1:" ~ server.port.to!string;
+    auto doc = new LogDocument(address, FormatChoice("text"), true);
+    scope (exit)
+        doc.destroy();
+    auto client = server.accept();
+    send(client, "one\ntw");
+    dispatchUntil(doc, () => doc.messageCount == 1);
+    assert(doc.messageCount == 1, "the cut line waits while the stream goes on");
+    assert(doc.state.expectsMore && !doc.state.complete);
+
+    send(client, "o\nthree\n");
+    dispatchUntil(doc, () => doc.messageCount == 3);
+    assert(doc.messageCount == 3);
+    DocumentItem item;
+    assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two");
+
+    send(client, "fo");
+    client.close(); // the server goes away, and the transport goes on trying: not the end
+    Thread.sleep(300.msecs);
+    doc.dispatchEvents();
+    assert(doc.messageCount == 3 && doc.state.expectsMore, "a stream that reconnects is not ended");
+}
+
+@("LogDocument: a tcp stream with no format chosen is detected by its first bytes")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    auto client = server.accept();
+    foreach (i; 0 .. 20)
+        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+    dispatchUntil(doc, () => doc.messageCount == 20);
+    assert(doc.messageCount == 20, "the records of the stream: " ~ doc.messageCount.to!string);
 }
 
 @("LogDocument: a file is complete once it is loaded, a line cut by its end doesn't change that")

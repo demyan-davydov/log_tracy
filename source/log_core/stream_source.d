@@ -219,7 +219,11 @@ final class StreamSource : ByteSource, PolledSource
     //! gave is gone), and never from a finalizer. Without it the thread and the spool stay
     override void close() nothrow
     {
-        if (_shut)
+        import core.memory : GC;
+
+        // A collection can't wait for a thread: the source is leaked, its spool is cleaned at
+        // the next start. A holder closes its source itself
+        if (_shut || GC.inFinalizer)
             return;
         _tailAtClose = state().tail;
         _shut = true;

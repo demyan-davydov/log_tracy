@@ -18,6 +18,7 @@ import domain.document;
 import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.document_store;
+import log_core.stream_address : isStreamAddress, sourceDisplayName;
 import formats.registry : formatInfo;
 import ui.detected_formats : DetectedFormats;
 import log_core.log_format : ColumnInfo, FormatChange, FormatChoice, formatChangeOf, FormatException, LogFormat;
@@ -553,8 +554,6 @@ final class AppSession
     /// The open documents for the tabs: id, name, path, active, the views shown
     string workspaceInfoJson()
     {
-        import std.path : baseName;
-
         JSONValue[] docs;
         foreach (docId; _tabs.ids)
         {
@@ -562,7 +561,7 @@ final class AppSession
             const path = _documents.sourcePath(docId);
             docs ~= JSONValue([
                 "id": JSONValue(docId.toInt()),
-                "name": JSONValue(path.baseName),
+                "name": JSONValue(sourceDisplayName(path)),
                 "path": JSONValue(path),
                 "active": JSONValue(docId == _tabs.active),
                 "mainView": ui is null ? JSONValue(null) : toJson(ui.mainViewShown, &textForUser),
@@ -719,7 +718,8 @@ final class AppSession
     private void saveAnchors(DocumentId docId)
     {
         const path = sourcePathOf(docId);
-        if (path.length == 0)
+        // A capture begins anew at every open: the numbers of its records mean other messages
+        if (path.length == 0 || isStreamAddress(path))
             return;
         auto anchors = withAnchors(_settings.recentFiles, path, _documents.doc(docId).exportAnchors);
         if (anchors == _settings.recentFiles)
@@ -743,6 +743,8 @@ final class AppSession
     {
         import std.stdio : writeln;
 
+        if (isStreamAddress(path))
+            return; // see saveAnchors
         try
             _documents.doc(docId).importAnchors(savedAnchors(_settings.recentFiles, path));
         catch (Exception e)
@@ -837,7 +839,6 @@ final class AppSession
     string documentInfoJson(DocumentId docId)
     {
         import formats.registry : takesDescriptions;
-        import std.path : baseName;
 
         const path = sourcePathOf(docId);
         if (!path.length)
@@ -858,7 +859,7 @@ final class AppSession
             ]);
         }
         return JSONValue([
-            "name": JSONValue(path.baseName),
+            "name": JSONValue(sourceDisplayName(path)),
             "path": JSONValue(path),
             "format": JSONValue(format is null ? "" : format.info.name),
             "formatId": JSONValue(document.formatChoice.id),
@@ -1706,6 +1707,24 @@ unittest
     assert(f.session.openFile(testPath("/logs/a.log")).docId == first);
     assert(parseJSON(f.session.workspaceInfoJson()).array.length == 2);
     assert(f.session.takeScriptCalls()[0] == ScriptCall("onDocumentOpened", cast(int) first.toInt()));
+}
+
+@("AppSession: a stream has its address as its path, is named host:port, is shown again by the same address, and stays in the recent list as an address")
+unittest
+{
+    auto f = Fixture.make();
+    const address = "tcp://127.0.0.1:3490";
+    const id = f.session.openFile(address).docId;
+    assert(id.isValid);
+    const tab = parseJSON(f.session.workspaceInfoJson())[0];
+    assert(tab["path"].str == address && tab["name"].str == "127.0.0.1:3490");
+    assert(parseJSON(f.session.documentInfoJson(id))["name"].str == "127.0.0.1:3490");
+    assert(f.session.openFile("TCP://127.0.0.1:3490").docId == id, "the same stream: its tab");
+    assert(f.session.settings.recentFiles[0].path == address, "kept as an address, not as a path of a file");
+
+    const serial = f.session.openFile("serial:///dev/ttyUSB0?baud=9600").docId;
+    assert(parseJSON(f.session.workspaceInfoJson())[1]["name"].str == "ttyUSB0 @ 9600");
+    assert(parseJSON(f.session.documentInfoJson(serial))["name"].str == "ttyUSB0 @ 9600");
 }
 
 @("AppSession: a document whose file was truncated is opened anew in its tab, the script told")
@@ -2675,6 +2694,21 @@ unittest
     f.session.closeTab(cast(int) id.toInt());
     id = f.session.openFile(path).docId;
     assert(f.docOf(path).anchored == [4], "opened again, with its anchors");
+}
+
+@("AppSession: the anchors of a stream are not kept: every open of it is a new capture, other messages")
+unittest
+{
+    auto f = Fixture.make();
+    const address = "tcp://127.0.0.1:3490";
+    auto id = f.session.openFile(address).docId;
+    f.session.setAnchor(id, 4, true);
+    assert(f.docOf(address).anchored == [4], "the document has it while it is open");
+    assert(savedAnchors(f.session.settings.recentFiles, address).length == 0, "not kept for the next open");
+
+    f.session.closeTab(cast(int) id.toInt());
+    id = f.session.openFile(address).docId;
+    assert(f.docOf(address).anchored.length == 0, "a new capture: no marks on its lines");
 }
 
 @("AppSession: a document opened anew because its file asks it loses its anchors, truncated or told another format")

@@ -12,6 +12,7 @@ import log_core.search_filter : SearchChip;
 import log_core.text_encoding : encodingByName, encodingName, TextEncoding;
 import ui.search_chips : chipsFromJson, chipsToJson;
 
+import log_core.stream_address : sourceExists, sourceKey;
 import std.algorithm;
 import std.array;
 import std.conv : to;
@@ -22,10 +23,11 @@ import std.path;
 /// Length of the recent files list
 enum recentFilesMax = 8;
 
-/// The spelling of `path` in the recent list: absolute and normalized
+/// The spelling of `path` in the recent list: a file absolute and normalized, a stream by its
+/// address written the one way (log_core.stream_address.sourceKey)
 string recentFilePath(string path)
 {
-    return buildNormalizedPath(absolutePath(path));
+    return sourceKey(path);
 }
 
 /// Whether two paths name the same file of the recent list: compared
@@ -305,7 +307,7 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
     foreach (file; list)
     {
         JSONValue item = ["path": file.path];
-        const there = exists(file.path);
+        const there = sourceExists(file.path);
         item.object["exists"] = JSONValue(there);
         if (there && detectedOf !is null) // what "Detect automatically" would open it as, marked in its menu
         {
@@ -616,6 +618,20 @@ unittest
 {
     assert(recentFilePath(testPath("/logs/./x/../a.dlt")) == testPath("/logs/a.dlt"));
     assert(withRecentFile([], testPath("/logs/./x/../a.dlt")).pathsOf == [recentFilePath(testPath("/logs/./x/../a.dlt"))]);
+}
+
+@("recentFilePath: the address of a stream is kept as an address, and is there")
+unittest
+{
+    const address = "tcp://127.0.0.1:3490";
+    assert(recentFilePath(address) == address, "not a path of the folder it was opened from");
+    assert(recentFilePath("TCP://127.0.0.1:3490") == address);
+    assert(sameRecentFile("TCP://h:1", "tcp://h:1") && !sameRecentFile("tcp://h:1", "tcp://h:2"));
+    assert(withRecentFile([], address).pathsOf == [address]);
+
+    auto j = parseJSON(recentFilesJson(withRecentFile([], address), [address]));
+    assert(j[0]["path"].str == address && j[0]["exists"].boolean, "a stream is not a missing file");
+    assert(j[0]["opened"].boolean);
 }
 
 @("withRecentFile: a file opened again keeps its format, unless it was opened in another one")

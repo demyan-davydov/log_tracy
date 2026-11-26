@@ -80,7 +80,7 @@ ptable  ←  ptable_text  ←  ui
   (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
   a tty or a COM port).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
-  column layout, `transport`, `tcp_transport`, `uart_transport` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
+  column layout, `transport`, `tcp_transport`, `uart_transport`, `stream_address`, `source_open`, `spool_dir` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
   through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
@@ -319,7 +319,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   nothing is on its way and every record of the bytes taken is found; `loaded` is once for good,
   complete is not. A DLT record whose length runs past the end of the data waits for its rest,
   a corrupt length too: a damaged file hides the records after it until it grows past that
-  length. A stream (`log_core/stream_source`: `StreamSource`, still opened by nothing) is a
+  length. A stream (`log_core/stream_source`: `StreamSource`) is a
   `Transport` (`log_core/transport`: blocking `read`, `link`, `stop`; it reconnects by itself,
   and `stop` must break every wait of it) read by a thread of the source into a spool file,
   which the reader maps as a growing file (`PolledSource`). The writing side is `SpoolWriter`
@@ -342,6 +342,25 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   port of Windows, 8N1 raw) opens the port again when it is gone or not there yet, with the same
   rate of attempts; it reads in slices of 50 ms, so `stop()` needs no wake-up and the port is
   closed by the thread that reads it.
+  A stream is a document by its address, written as a "path" (`log_core/stream_address`:
+  `tcp://host:port`, `serial://<port>?baud=N`; a bad one is refused with a reason), so tabs,
+  recent files, the format chosen for it and `findBySourcePath` take it as they take a file;
+  what differs between a file and an address is in `sourceKey` (the spelling used as a key: the
+  recent list, the open documents), `sourceExists` and `sourceDisplayName` (the name of a tab),
+  and the same address opened twice shows its tab, not a second capture.
+  `log_core/source_open.openByteSource(path)` is the one place that makes a source of a "path"
+  (`LogDocument` opens through it): a file, or a stream with its transport and a spool named by
+  `log_core/spool_dir` (`<temp>/log_tracy-spool-<uid>/<pid>-<n>.spool`, the folder for the user
+  only). The app removes every spool of the folder at its start (`cleanSpoolsAtStart`), after the check for
+  a running copy in a release build (a debug build has none): what a running copy has open stays
+  open (on Posix the file only loses its name, on Windows it can't be removed), and a spool that
+  another copy is making at that moment may be lost: its open fails with the error of the open
+  ("Can't open <spool>") and can be tried again; a source removes its own on `close()`. The format
+  of a stream is detected by its first bytes, as of a file empty when opened. Opened anew (retry,
+  "open as") a stream is a new capture: a new connection and a new spool, and the anchors (numbers
+  of records) of an address are not kept (`isStreamAddress`). A new kind of stream is four places:
+  `StreamAddress.Kind` with its scheme in `parseStreamAddress`, `toString`, `sourceDisplayName`
+  (`log_core/stream_address`) and the `final switch` of `openByteSource` (`log_core/source_open`).
   A file truncated (`PolledSource.truncated`), or empty
   when opened and of another format than its name told by its first bytes
   (`LogDocument.detectAnew`; passes wait for them), is opened anew: the document publishes

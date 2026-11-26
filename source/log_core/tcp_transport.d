@@ -205,8 +205,9 @@ version (unittest)
     import log_core.stream_source : pollUntil, spoolPathOf, StreamSource;
     import std.socket : InternetAddress, TcpSocket;
 
-    //! A server on the loopback to talk to, on a port the system gave
-    private final class LocalServer
+    //! A server on the loopback to talk to, on a port the system gave (the tests of the document
+    //! use it too)
+    final class LocalServer
     {
         TcpSocket listener;
 
@@ -269,7 +270,7 @@ version (unittest)
         }
     }
 
-    private void send(Socket client, string text)
+    void send(Socket client, string text)
     {
         client.send(cast(const(ubyte)[]) text);
     }

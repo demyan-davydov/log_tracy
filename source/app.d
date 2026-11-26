@@ -107,6 +107,20 @@ int main()
 		}
 	}
 
+	// The spools of streams (a clean exit removes its own, a crash leaves them): all of the folder go,
+	// what a copy running now has open stays open. Not by a second copy of a release build that
+	// only brings the first one forward; a debug build has no such check
+	try
+	{
+		import log_core.spool_dir : cleanSpoolsAtStart;
+
+		const removed = cleanSpoolsAtStart();
+		if (removed)
+			writeln("Removed ", removed, " spool files of streams");
+	}
+	catch (Exception e)
+		writeln("Can't clean the spools of streams: ", e.msg);
+
 	sciterApplication().start();
 
 	// The script gets none of the runtime features of Sciter: it reads no files (the backend
