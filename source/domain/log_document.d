@@ -21,7 +21,8 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
-import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
+import formats.registry : choiceFor, createFormat, detectFormat, detectedFormatId, detectionHeadSize, takesDescriptions,
+    withDescriptions;
 import domain.detected_stream_format : DetectedStreamFormat;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
@@ -126,6 +127,10 @@ class LogDocument : Document
     private MonoTime function() nothrow @nogc @safe _clock = &currentTime; // tests move it
     private MonoTime _polledAt; // the last poll of the source
     private string _detectPath; // of a file empty when opened, its format not chosen: detected by its first bytes
+    private string _detectId; // ...or chosen by hand (its id): its variant told by them
+    private bool _detectAgain; // the first bytes told nothing: detected again as more come
+    private size_t _detectTried; // the bytes the last detection that told nothing had
+    private MonoTime _detectGrewAt; // when they last grew past those: no more for detectWait, given up
     private string _path; // the "path" the document was opened by
     private bool _guess; // the format was told by no byte (formatTentative)
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
@@ -154,8 +159,9 @@ class LogDocument : Document
     {
         scope (failure)
             source.close();
-        // Told by its name only: the first bytes written to it tell it again
-        const detectLater = !choice.isSet && source.data.length == 0;
+        // Told by its name only, or a format picked by hand that no byte told a variant of yet:
+        // the first bytes written to it tell it again
+        const detectLater = (!choice.isSet || byHand) && source.data.length == 0;
         // A choice this build can't make (a format it doesn't know, a broken
         // variant) is detected again instead of locking the file out
         LogFormat format;
@@ -185,13 +191,22 @@ class LogDocument : Document
         if (detectLater)
         {
             _detectPath = path;
-            _guess = true;
+            _detectId = byHand ? choice.id : null;
+            _guess = !byHand;
         }
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
         // they can't be read too: the next open tries again
         _formatChoice = choice;
         if (choice.descriptions.length)
             loadDescriptions(choice.descriptions);
+    }
+
+    //! @brief Whether the bytes wait for the format their first ones tell before they are split,
+    //! which have started to come. A format picked by hand splits them meanwhile: only its variant
+    //! is told by them (a document opened anew by another one)
+    private bool detectPending()
+    {
+        return _detectPath !is null && _detectId is null && _index.bytes.length > 0;
     }
 
     override bool formatTentative() const pure nothrow @nogc
@@ -446,7 +461,7 @@ class LogDocument : Document
         // Not while bytes are being split or the format of the first ones is waited for: the wait
         // would flicker with every poll of a stream that sends no whole record
         const now = state;
-        if (!streamWaitSettled(now, _passRunning || (_detectPath !is null && _index.bytes.length > 0)))
+        if (!streamWaitSettled(now, _passRunning || (detectPending && !_detectAgain)))
             return;
         const wait = streamWaitOf(now);
         if (wait == _toldWait)
@@ -474,6 +489,25 @@ class LogDocument : Document
             detectAnew(now);
     }
 
+    //! @brief The choice the first bytes `bytes` tell (detectAnew): by detection, or the variant of
+    //! the format picked by hand. A format picked that doesn't read them stays as it was picked,
+    //! unless no format reads them at all
+    //! @returns false if no format reads them
+    private bool toldBy(const(ubyte)[] bytes, out FormatChoice choice)
+    {
+        if (_detectId is null)
+        {
+            try
+                detectFormat(_detectPath, bytes, choice);
+            catch (Exception)
+                return false;
+            return true;
+        }
+        bool reads;
+        choice = choiceFor(_detectId, _detectPath, bytes, reads);
+        return reads || detectedFormatId(_detectPath, bytes).length != 0;
+    }
+
     //! @brief The format of a file empty when opened, by its first bytes, before a pass
     //! splits them: once enough came, or they came slower than detectWait. Another format than
     //! its name told opens it anew by that format (ReopenWanted): its holders know the columns
@@ -489,13 +523,23 @@ class LogDocument : Document
             _firstBytesAt = now;
         if (bytes.length < detectBytes && now - _firstBytesAt < detectWait)
             return; // too few to tell yet
-        const path = _detectPath;
-        _detectPath = null;
         FormatChoice choice;
-        try
-            detectFormat(path, bytes, choice);
-        catch (Exception)
-            return; // the format by its name stays
+        if (!toldBy(bytes, choice))
+        {
+            // No format reads them yet (a first message cut by a slow stream): more may tell one
+            // while they come, till the head the formats are told by is full
+            if (bytes.length > _detectTried)
+            {
+                _detectTried = bytes.length;
+                _detectGrewAt = now;
+            }
+            _detectAgain = bytes.length < detectionHeadSize && now - _detectGrewAt < detectWait;
+            if (!_detectAgain)
+                _detectPath = null; // the format by its name stays, or the one picked
+            return;
+        }
+        _detectPath = null;
+        _detectAgain = false;
         // The descriptions are no part of what the bytes tell: those of the user stay
         choice.descriptions = _formatChoice.descriptions;
         if (choice == _formatChoice)
@@ -695,7 +739,7 @@ class LogDocument : Document
     {
         if (_passRunning || _failed || sourceLost || !_index.behind)
             return;
-        if (_reopenWanted || _detectPath !is null && _index.bytes.length > 0)
+        if (_reopenWanted || detectPending)
             return; // not split by the format its name tells, while its bytes may tell another
         _passRunning = _index.runPass();
         if (_passRunning)
@@ -1867,9 +1911,9 @@ version (unittest)
     }
 
     //! Opens the file at `path` with the test clock, set to now: after the file was opened
-    private LogDocument openWithTestClock(string path)
+    private LogDocument openWithTestClock(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
     {
-        auto doc = new LogDocument(path);
+        auto doc = new LogDocument(path, choice, byHand);
         testNow = MonoTime.currTime;
         doc._clock = &testClock;
         return doc;
@@ -2361,6 +2405,171 @@ unittest
     assert(doc.formatChoice == guess, "this document goes on as it is: its holder sees the format change");
     assert(doc.formatTentative, "still a guess till it is opened anew: not to be remembered, if that fails too");
     assert(doc.messageCount == 0, "nothing built meanwhile");
+}
+
+@("LogDocument: a slow stream of DLT without storage header is told by its first message")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_then_headerless_dlt.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) { told = e.told; });
+    BuildV1 one;
+    one.storage = false;
+    appendTo(path, cast(string) one.bytes());
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader));
+}
+
+@("LogDocument: a stream whose first bytes tell no format yet is detected again as more come")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_cut_then_headerless_dlt.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+
+    size_t wanted;
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) {
+        told = e.told;
+        ++wanted;
+    });
+    BuildV1 one;
+    one.storage = false;
+    const bytes = one.bytes();
+    appendTo(path, cast(string) bytes[0 .. $ - 1]); // a slow serial port: the first message is cut
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 0, "no format in them yet");
+
+    appendTo(path, cast(string) bytes[$ - 1 .. $]);
+    pollAfter(doc, LogDocument.pollInterval);
+    doc.dispatchEvents();
+    assert(wanted == 1 && told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader));
+}
+
+@("LogDocument: a stream whose first bytes tell no format gives up when they stop coming")
+unittest
+{
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_cut_and_stalled.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    const guess = doc.formatChoice;
+
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    BuildV1 one;
+    one.storage = false;
+    const bytes = one.bytes();
+    appendTo(path, cast(string) bytes[0 .. $ - 1]);
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait); // tried: nothing reads them
+    pollAfter(doc, LogDocument.detectWait); // nothing more came: given up
+    appendTo(path, cast(string) bytes[$ - 1 .. $]);
+    pollAfter(doc, LogDocument.pollInterval);
+    doc.dispatchEvents();
+    assert(wanted == 0 && doc.formatChoice == guess, "the format by its name stays, not detected again");
+}
+
+@("LogDocument: a format picked by hand splits the first bytes at once, even when no format reads them")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_noise_by_hand.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), true);
+    waitIdle(doc);
+
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    appendTo(path, "\x01\x00abc\n\x01\x00def\n"); // binary noise: no format reads it
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 0 && doc.messageCount == 2, "split by the format the user picked");
+}
+
+@("LogDocument: a format picked by hand for a file empty when opened gets its variant by its first bytes")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_dlt_by_hand.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("dlt"), true);
+    waitIdle(doc);
+    assert(doc.formatChoice == FormatChoice("dlt", DltDetector.Variant.storageHeader), "no byte tells another yet");
+
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) { told = e.told; });
+    BuildV1 one;
+    one.storage = false;
+    appendTo(path, cast(string) one.bytes());
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader), "the format the user picked, its variant by the bytes");
+}
+
+@("LogDocument: a format picked by hand that its first bytes don't show stays as it was picked")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_logcat_by_hand.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), true);
+    waitIdle(doc);
+    const picked = doc.formatChoice;
+
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    appendTo(path, "just notes\nnothing else\n");
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 0 && doc.formatChoice == picked, "never another format than the user's");
+    assert(doc.messageCount > 0, "split by it, not waited for: the bytes are of a format, another one");
 }
 
 @("LogDocument: a new search cancels the running one and replaces it")

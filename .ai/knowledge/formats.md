@@ -81,6 +81,20 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   version 1 and by ref: a record is not cleared first) and takes one of the looks by the number of arguments,
   `dltMayBePartAt` (one) or `dltMayBeTransferAt` (three or more): it is asked of every record,
   measure a change of it (`bench --bench index`). The catalog is the index's; the story: `docs/stories/file-transfer.md`.
+- `DltDetector` has two variants (`DltDetector.Variant`): `storageHeader` (files) and
+  `noStorageHeader` (streams: a DLT daemon over TCP, an ECU over UDP), which creates
+  `DltFormat(false)`. Without storage headers the format can only trust the lengths, so the
+  detector takes a chain of messages from offset 0, each where the length of the one before
+  ends (`headerlessChain`), each read as the split into records reads it (`messageHeadOf`,
+  `coversOf`, shared with `DltFormat.layoutOf`) and stricter (`knownTypeV1`: no reserved MSTP,
+  an MTIN in the range of its type). One whole message is enough: a stream document detects by
+  its first bytes (`LogDocument.detectBytes`, `detectWait`), and again as more come while no
+  format reads them (a first message cut), till the head (`detectionHeadSize`) is full or no
+  more came for `detectWait`. A format picked by hand for a source with no byte yet splits
+  them at once and gets its variant by the first ones (`choiceFor(..., reads)`): another
+  variant opens it anew. A chain of two or more messages up to the end of the head wins over a
+  storage header found after "garbage" (one in a payload: a DLT file sent in the log). Text
+  never fits (no zero byte).
 - DLT records for unittests are built by `formats/dlt/testing_utils` (`BuildV1`, `BuildV2`,
   `buildDltMessage`, `VerboseArgs` for the arguments of a verbose record), also for the
   tests of other packages.

@@ -230,50 +230,73 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat
                 return layout; // cut
         }
 
-        // A corrupt length shorter than the base header still moves on
         const message = buffer[storage .. $];
-        const version_ = protocolVersion(message);
-        size_t length;
-        size_t baseHeader;
-        if (version_ == 2)
-        {
-            baseHeader = baseHeaderV2Size;
-            if (message.length < baseHeader)
-                return layout;
-            length = max(messageLengthV2(message), baseHeader);
-        }
-        else
-        {
-            baseHeader = StandardHeader.sizeof;
-            if (message.length < baseHeader)
-                return layout;
-            length = max((cast(const(StandardHeader)*) message.ptr).nativeLength, baseHeader);
-        }
+        const head = messageHeadOf(message);
+        if (head.baseHeader == 0)
+            return layout;
+        // A corrupt length shorter than the base header still moves on
+        size_t length = max(head.length, head.baseHeader);
         if (storage + length > buffer.length)
             return layout;
         if (_hasStorageHeader)
-            length = cutAtNextHeader(buffer, storage + baseHeader, storage + length) - storage;
+            length = cutAtNextHeader(buffer, storage + head.baseHeader, storage + length) - storage;
 
-        const record = message[0 .. length];
-        if (version_ == 2)
-        {
-            HeaderV2 header;
-            // Reserved values: shown as an invalid header, the length is right
-            layout.coversHeaders = readHeaderV2(record, header) != HeaderV2Status.cut;
-        }
-        else if (version_ <= 1)
-        {
-            auto standardHeader = cast(const(StandardHeader)*) record.ptr;
-            // The length may have been cut short of the one in the header
-            layout.coversHeaders = min(standardHeader.nativeLength, length)
-                >= standardHeader.fullHeaderAndExtendedHeaderSize();
-        }
-        else
-            layout.coversHeaders = true;
-
+        // Reserved values of version 2: shown as an invalid header, the length is right
+        layout.coversHeaders = coversOf(message[0 .. length], head.version_) != Covers.no;
         layout.length = storage + length;
         return layout;
     }
+}
+
+//! The base header of a message (no storage header) at the start of a buffer: what both the
+//! split into records (DltFormat.layoutOf) and the detection without storage headers
+//! (headerlessChain) read a message by
+private struct MessageHead
+{
+    ubyte version_; // of the protocol
+    size_t baseHeader; // its size; 0: the buffer ends before it does
+    size_t length; // of the message, as the base header tells it
+}
+
+//! @returns the base header of the message at the start of `message`. Versions 0 (old loggers)
+//! and 1 share their headers; a version 3..7 is read as version 1
+private MessageHead messageHeadOf(const(ubyte)[] message) pure nothrow @nogc
+{
+    MessageHead head;
+    head.version_ = protocolVersion(message);
+    const baseHeader = head.version_ == 2 ? baseHeaderV2Size : StandardHeader.sizeof;
+    if (message.length < baseHeader)
+        return head;
+    head.baseHeader = baseHeader;
+    head.length = head.version_ == 2 ? messageLengthV2(message)
+        : (cast(const(StandardHeader)*) message.ptr).nativeLength;
+    return head;
+}
+
+//! Whether the length of a message covers the headers it announces (coversOf)
+private enum Covers
+{
+    no,
+    yes,
+    reserved, // version 2 with a reserved value: the headers are covered, their content unknown
+}
+
+//! @param record - a message (no storage header), as long as its length (or cut shorter)
+//! @returns how its length covers its headers; a version 3..7 is left to the decoder: yes
+private Covers coversOf(const(ubyte)[] record, ubyte version_) pure nothrow @nogc
+{
+    if (version_ == 2)
+    {
+        HeaderV2 header;
+        const status = readHeaderV2(record, header);
+        return status == HeaderV2Status.cut ? Covers.no : status == HeaderV2Status.reserved ? Covers.reserved : Covers.yes;
+    }
+    if (version_ > 1)
+        return Covers.yes;
+    auto standardHeader = cast(const(StandardHeader)*) record.ptr;
+    // The length may have been cut short of the one in the header
+    return min(standardHeader.nativeLength, record.length) >= standardHeader.fullHeaderAndExtendedHeaderSize()
+        ? Covers.yes : Covers.no;
 }
 
 //! Where the record at the start of a buffer ends, and if it is sound
@@ -283,12 +306,20 @@ private struct RecordLayout
     bool coversHeaders; // the length covers the headers the record announces
 }
 
-//! Recognises DLT files by their storage header
+//! Recognises DLT by its storage headers (files), or by messages without them that follow one
+//! another (streams: a DLT daemon over TCP, an ECU over UDP)
 final class DltDetector : FormatDetector
 {
+    //! Whether the records start with a storage header
+    enum Variant : int
+    {
+        storageHeader = 0,
+        noStorageHeader = 1,
+    }
+
     override const(int)[] variants() const pure nothrow
     {
-        return [0]; // one, whatever the variant
+        return [Variant.storageHeader, Variant.noStorageHeader];
     }
 
     override FormatInfo info() const pure nothrow @nogc
@@ -303,8 +334,16 @@ final class DltDetector : FormatDetector
 
         if (startsWithStorageHeader(head))
             return Detection(1.0f);
+        const headerless = Detection(headerlessScore(head), Variant.noStorageHeader);
+        // Messages without storage header that follow one another up to the end of the head
+        // are surer than a storage header found after "garbage": that one is in a payload (a
+        // DLT file sent in the log)
+        if (headerless.score >= wholeChainScore)
+            return headerless;
         if (findNextStorageHeader(head).length != 0)
             return Detection(0.8f); // garbage before the first message
+        if (headerless.score > 0)
+            return headerless;
         // Only decides for binary data: below the plain text fallback, so
         // text in a .dlt file opens as text
         if (sicmp(extension(path), ".dlt") == 0)
@@ -314,7 +353,93 @@ final class DltDetector : FormatDetector
 
     override LogFormat create(int variant, const(ubyte)[] head) const
     {
-        return new DltFormat(true);
+        import std.conv : to;
+
+        return new DltFormat(variant.to!Variant != Variant.noStorageHeader); // throws for a variant it has not
+    }
+
+    //! The least score of messages without storage header (two or more) that follow one another
+    //! up to the end of the head
+    private enum float wholeChainScore = 0.5f;
+
+    //! @brief How sure `head` is messages without storage header: a format can only trust their
+    //! lengths, so each is to be where the length of the one before ends. The first bytes of a
+    //! stream are few (one message of a slow one is enough) and stop anywhere (a cut last one
+    //! counts none). Text has no zero byte: its first byte may look like a header of version 1
+    //! or 2 (a digit, a capital letter)
+    //! @returns 0 if not; above the plain text fallback and below a storage header after garbage
+    private static float headerlessScore(const(ubyte)[] head) pure nothrow @nogc
+    {
+        import log_core.text.text_format : looksLikeText;
+
+        if (head.length == 0 || looksLikeText(head))
+            return 0;
+        const chain = headerlessChain(head);
+        if (!chain.reachesEnd)
+            return chain.messages >= 3 ? 0.4f : 0; // a message broken later in the head
+        static immutable float[4] byCount = [0, 0.3f, wholeChainScore, 0.7f];
+        return byCount[min(chain.messages, byCount.length - 1)];
+    }
+}
+
+//! Messages without storage header that follow one another from the start of a buffer
+private struct HeaderlessChain
+{
+    size_t messages; // whole ones
+    bool reachesEnd; // up to the end of the buffer, the last one may be cut there
+}
+
+//! @returns the chain of messages without storage header at the start of `data`: each read as
+//! the split into records reads it (messageHeadOf, coversOf), and stricter: of version 0..2, a
+//! length no shorter than the base header, no reserved value
+private HeaderlessChain headerlessChain(const(ubyte)[] data) pure nothrow @nogc
+{
+    HeaderlessChain chain;
+    size_t pos = 0;
+    while (pos < data.length)
+    {
+        const message = data[pos .. $];
+        const head = messageHeadOf(message);
+        if (head.version_ > 2)
+            return chain;
+        if (head.baseHeader == 0)
+            break; // cut by the end
+        if (head.length < head.baseHeader)
+            return chain;
+        if (head.length > message.length)
+            break; // cut by the end
+        const record = message[0 .. head.length];
+        if (coversOf(record, head.version_) != Covers.yes || !knownTypeV1(record, head.version_))
+            return chain;
+        chain.messages++;
+        pos += head.length;
+    }
+    chain.reachesEnd = true;
+    return chain;
+}
+
+//! @param record - a message of `version_` whose length covers its headers (coversOf)
+//! @returns false if it is of version 0 or 1 with an extended header whose message type is a
+//! reserved one, or whose type info is out of the range of its type; true for any other
+private bool knownTypeV1(const(ubyte)[] record, ubyte version_) pure nothrow @nogc
+{
+    auto standardHeader = cast(const(StandardHeader)*) record.ptr;
+    if (version_ > 1 || !standardHeader.useExtendedHeader)
+        return true;
+    const info = MessageInfo(record[standardHeader.fullHeaderSize()]);
+    const mtin = info.messageTypeInfo;
+    switch (info.messageType)
+    {
+    case MessageType.Log:
+        return mtin >= LogLevel.Fatal && mtin <= LogLevel.Verbose;
+    case MessageType.AppTrace:
+        return mtin >= AppTraceType.Variable && mtin <= AppTraceType.Vfb;
+    case MessageType.NwTrace:
+        return mtin != 0; // 1..15: some kinds are the user's own
+    case MessageType.Control:
+        return mtin >= ControlType.Request && mtin <= ControlType.Time;
+    default:
+        return false; // MSTP 4..7
     }
 }
 
@@ -708,6 +833,145 @@ unittest
     assert(detector.detect("x.log", cast(ubyte[])[0x01, 0x02] ~ msg).score == 0.8f);
     assert(detector.detect("x.DLT", text).score == 0.04f);
     assert(detector.detect("x.log", text).score == 0);
+    assert(detector.detect("x.log", msg).variant == DltDetector.Variant.storageHeader);
+}
+
+version (unittest)
+{
+    /// `count` messages of version 1 without storage header, one after another
+    private ubyte[] headerlessV1(size_t count, ubyte protocolVersion = 1)
+    {
+        ubyte[] data;
+        foreach (i; 0 .. count)
+        {
+            BuildV1 b;
+            b.storage = false;
+            b.protocolVersion = protocolVersion;
+            b.counter = cast(ubyte) i;
+            b.payload = [0x42, 0x43];
+            data ~= b.bytes();
+        }
+        return data;
+    }
+
+    /// `count` messages of version 2 (no storage header in it), one after another
+    private ubyte[] headerlessV2(size_t count)
+    {
+        import formats.dlt.testing_utils : BuildV2;
+
+        ubyte[] data;
+        foreach (i; 0 .. count)
+        {
+            BuildV2 b;
+            b.counter = cast(ubyte) i;
+            b.ecuId = "ECU1";
+            b.payload = [0x42, 0x43];
+            data ~= b.bytes();
+        }
+        return data;
+    }
+}
+
+@("DltDetector: messages without storage header that follow one another are the variant without it")
+unittest
+{
+    auto detector = new DltDetector();
+    foreach (data; [headerlessV1(3), headerlessV2(3), headerlessV1(3, 0)])
+    {
+        const d = detector.detect("tcp://h:3490", data);
+        assert(d.score > 0 && d.variant == DltDetector.Variant.noStorageHeader);
+        assert(d.score < 0.8f, "below a storage header after garbage");
+        assert(d.score > 0.05f, "above the plain text fallback");
+    }
+    assert(detector.detect("", headerlessV1(3)) == detector.detect("x.log", headerlessV1(3)),
+        "the path tells nothing");
+}
+
+@("DltDetector: without storage header, one whole message is enough, more are surer, a cut last one counts none")
+unittest
+{
+    auto detector = new DltDetector();
+    const one = detector.detect("x", headerlessV1(1));
+    const two = detector.detect("x", headerlessV2(2));
+    const three = detector.detect("x", headerlessV1(3));
+    assert(one.score > 0 && one.variant == DltDetector.Variant.noStorageHeader, "a slow stream: one came");
+    assert(one.score < two.score && two.score < three.score);
+
+    auto four = headerlessV1(4);
+    assert(detector.detect("x", four[0 .. $ - 3]) == three, "the bytes of a stream stop anywhere");
+    assert(detector.detect("x", headerlessV1(1)[0 .. $ - 1]).score == 0, "no whole message");
+}
+
+@("DltDetector: text, zeros, a version above 2 and lengths that don't hold are no messages without storage header")
+unittest
+{
+    auto detector = new DltDetector();
+    // Text starts with bytes of versions 1 and 2 ("1", "N"): no zero byte in it
+    assert(detector.detect("x", cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n").score == 0);
+    assert(detector.detect("x", cast(const(ubyte)[]) "Nov  3 14:22:01 host sshd[812]: a\n").score == 0);
+    assert(detector.detect("x", new ubyte[100]).score == 0, "zeros: a length of 0");
+
+    auto v3 = headerlessV1(3);
+    v3[0] = (v3[0] & 0x1F) | (3 << 5);
+    assert(detector.detect("x", v3).score == 0, "version 3");
+
+    BuildV1 short_; // the length doesn't cover the extended header the flags announce
+    short_.storage = false;
+    short_.length = 8;
+    assert(detector.detect("x", short_.bytes() ~ headerlessV1(3)).score == 0);
+
+    BuildV1 reservedType; // MSTP 4..7 are reserved
+    reservedType.storage = false;
+    reservedType.type = 5;
+    assert(detector.detect("x", reservedType.bytes() ~ headerlessV1(3)).score == 0, "a reserved message type");
+    BuildV1 noLevel; // a log message of no level: MTIN 0
+    noLevel.storage = false;
+    noLevel.typeInfo = 0;
+    assert(detector.detect("x", noLevel.bytes() ~ headerlessV1(3)).score == 0, "a message type info out of its range");
+    BuildV1 control;
+    control.storage = false;
+    control.type = MessageType.Control;
+    control.typeInfo = ControlType.Response;
+    assert(detector.detect("x", control.bytes() ~ headerlessV1(2)).score > 0, "a control message is one");
+
+    auto reserved = headerlessV2(3);
+    reserved[0] |= 0x03; // CNTI 3
+    assert(detector.detect("x", reserved).score == 0, "a reserved value of version 2");
+
+    ubyte[] garbage = [0x20, 0x00, 0x00, 0x02, 0x01, 0xFF, 0xFF]; // a length shorter than a header
+    assert(detector.detect("x", headerlessV1(2) ~ garbage).score == 0, "a chain broken early");
+    const broken = detector.detect("x", headerlessV1(3) ~ garbage);
+    assert(broken.score > 0 && broken.score < detector.detect("x", headerlessV1(3)).score,
+        "broken after three: less sure");
+}
+
+@("DltDetector: messages without storage header that cover the head win over a storage header inside them")
+unittest
+{
+    BuildV1 carrier; // a file of DLT sent in the log: a storage header in its payload
+    carrier.storage = false;
+    carrier.payload = buildDltMessage();
+    auto data = headerlessV1(1) ~ carrier.bytes() ~ headerlessV1(2);
+    const d = new DltDetector().detect("tcp://h:3490", data);
+    assert(d.variant == DltDetector.Variant.noStorageHeader && d.score > 0);
+
+    ubyte[] garbage = [0x01, 0x02];
+    assert(new DltDetector().detect("x", garbage ~ buildDltMessage()) == Detection(0.8f),
+        "garbage, then a storage header: still a file");
+}
+
+@("DltDetector.create: the variant without storage header splits messages without it, an unknown one is an error")
+unittest
+{
+    import std.exception : assertThrown;
+
+    auto detector = new DltDetector();
+    assert(detector.variants() == [int(DltDetector.Variant.storageHeader), DltDetector.Variant.noStorageHeader]);
+    auto stream = cast(DltFormat) detector.create(DltDetector.Variant.noStorageHeader, null);
+    assert(!stream.hasStorageHeader && scanAll(stream, headerlessV2(3)).length == 3);
+    assert((cast(DltFormat) detector.create(DltDetector.Variant.storageHeader, null)).hasStorageHeader);
+    assertThrown(detector.create(2, null));
+    assertThrown(detector.create(-1, null));
 }
 
 @("DltFormat.scanRecords: a record shorter than its own headers is skipped")
