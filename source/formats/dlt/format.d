@@ -444,26 +444,9 @@ private TypeV1 typeOfV1(const(ubyte)[] record, ubyte version_) pure nothrow @nog
     if (version_ > 1 || !standardHeader.useExtendedHeader)
         return TypeV1.known;
     const info = MessageInfo(record[standardHeader.fullHeaderSize()]);
-    const mtin = info.messageTypeInfo;
-    bool inRange;
-    switch (info.messageType)
-    {
-    case MessageType.Log:
-        inRange = mtin >= LogLevel.Fatal && mtin <= LogLevel.Verbose;
-        break;
-    case MessageType.AppTrace:
-        inRange = mtin >= AppTraceType.Variable && mtin <= AppTraceType.Vfb;
-        break;
-    case MessageType.NwTrace:
-        inRange = mtin != 0; // 1..15: some kinds are the user's own
-        break;
-    case MessageType.Control:
-        inRange = mtin >= ControlType.Request && mtin <= ControlType.Time;
-        break;
-    default:
-        return TypeV1.reserved; // MSTP 4..7
-    }
-    return inRange ? TypeV1.known : TypeV1.odd;
+    if (info.reservedType)
+        return TypeV1.reserved;
+    return info.typeInfoKnown ? TypeV1.known : TypeV1.odd;
 }
 
 //! @returns true if `buffer` starts with a storage header pattern and holds
