@@ -406,7 +406,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   when opened and of another format (or, a format chosen, another variant) than it was opened
   with by its first bytes (`LogDocument.detectAnew` over `domain/first_bytes.FirstBytes`: told
   once enough came or after `detectWait`, again while no format reads them and they come, given up
-  when the head is full or nothing more came for `detectWait`; passes wait for them unless a
+  when the head is full, nothing more came for `detectWait`, or `detectLimit` (5 s) passed; passes wait for them unless a
   format was chosen), is opened anew: the document publishes
   `ReopenWanted` (with the format the bytes tell) and builds nothing more, going on as it is, so
   that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its

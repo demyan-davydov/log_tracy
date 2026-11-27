@@ -2,7 +2,7 @@
 //! (LogDocument.detectAnew): when to tell it, when to try again, when to give up.
 module domain.first_bytes;
 
-import core.time : Duration, MonoTime, msecs;
+import core.time : Duration, MonoTime, msecs, seconds;
 import formats.registry : choiceFor, detectFormat, detectedFormatId, detectionHeadSize;
 import log_core.log_format : FormatChoice;
 
@@ -10,7 +10,8 @@ import log_core.log_format : FormatChoice;
 //! none was chosen (told by its name meanwhile), or the variant of the format chosen for it (by
 //! hand, or remembered). Told once enough came (detectBytes), or they came slower (detectWait);
 //! told again while no format reads them and they come (a first message cut by a slow stream),
-//! till the head the formats are told by is full or nothing more came for detectWait.
+//! till the head the formats are told by is full, nothing more came for detectWait, or
+//! detectLimit passed since the first ones.
 //! Sciter-free, of one thread
 struct FirstBytes
 {
@@ -18,6 +19,9 @@ struct FirstBytes
     enum detectBytes = 4096;
     //! ...or the time the first ones are waited with, when they come slower
     enum detectWait = 500.msecs;
+    //! The longest the first bytes are tried again from when they came, though they go on coming
+    //! (a slow port sending what no format reads would fill the head in about a minute)
+    enum detectLimit = 5.seconds;
 
     //! What a step tells
     enum Step
@@ -80,7 +84,7 @@ struct FirstBytes
             _tried = bytes.length;
             _grewAt = now;
         }
-        _again = bytes.length < detectionHeadSize && now - _grewAt < detectWait;
+        _again = bytes.length < detectionHeadSize && now - _grewAt < detectWait && now - _firstAt < detectLimit;
         if (_again)
             return Step.wait;
         _path = null;
@@ -167,6 +171,26 @@ unittest
     noise[] = 0;
     noise[0] = 1;
     assert(full.step(noise, at(1), choice) == FirstBytes.Step.gaveUp, "the head is full: no more can tell");
+}
+
+@("FirstBytes: bytes no format reads that go on coming are given up once detectLimit passed")
+unittest
+{
+    FormatChoice choice;
+    auto noise = FirstBytes("serial:///dev/ttyUSB0", null);
+    // Not DLT (version 7), not text, not UTF-16 either (a unit of two zero bytes)
+    const ubyte[] piece = [0xFF, 0x13, 0x00, 0x00];
+    ubyte[] bytes = piece.dup;
+    const wait = FirstBytes.detectWait.total!"msecs";
+    assert(noise.step(bytes, at(1), choice) == FirstBytes.Step.wait);
+    long now = 1 + wait;
+    for (; now < 1 + FirstBytes.detectLimit.total!"msecs"; now += 250)
+    {
+        bytes ~= piece; // a slow port: they grow, but never fill the head
+        assert(noise.step(bytes, at(now), choice) == FirstBytes.Step.wait, "tried again while they come");
+    }
+    bytes ~= piece;
+    assert(noise.step(bytes, at(now), choice) == FirstBytes.Step.gaveUp, "split by the format it has, at last");
 }
 
 @("FirstBytes: a format chosen splits meanwhile, its variant told by the bytes, another format never")
