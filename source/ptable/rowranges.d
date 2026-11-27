@@ -110,6 +110,28 @@ struct RowRanges
         _ranges = ranges.dup;
     }
 
+    /// The rows before `gone` went from the top of the list: they leave the set, the others are `gone` lower. True if the set
+    /// lost a row
+    bool dropHead(size_t gone)
+    {
+        if (gone == 0)
+            return false;
+        bool lost;
+        size_t kept;
+        foreach (range; _ranges)
+        {
+            if (range.last < gone)
+            {
+                lost = true;
+                continue;
+            }
+            lost |= range.first < gone;
+            _ranges[kept++] = RowRange(range.first < gone ? 0 : range.first - gone, range.last - gone);
+        }
+        _ranges.length = kept;
+        return lost;
+    }
+
     /// No row is in the set
     bool clear()
     {
@@ -147,6 +169,20 @@ struct RowRanges
     {
         return last < size_t.max && range.first > last + 1;
     }
+}
+
+@("RowRanges.dropHead: the rows gone leave the set, the others are as many lower")
+unittest
+{
+    RowRanges set;
+    set.add(1, 2);
+    set.add(5, 8);
+    set.add(20, 20);
+    assert(set.dropHead(6) && set.ranges == [RowRange(0, 2), RowRange(14, 14)], "a range cut by the top keeps its rows left");
+    assert(!set.dropHead(0), "nothing went");
+    assert(set.dropHead(1), "row 0 was in it");
+    assert(set.ranges == [RowRange(0, 1), RowRange(13, 13)]);
+    assert(set.dropHead(100) && set.empty);
 }
 
 @("RowRanges: nothing at first, one row, only replaces the set")

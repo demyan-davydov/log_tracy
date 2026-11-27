@@ -87,7 +87,7 @@ export function showsRowsOf(shown, vm) {
 // view and where it is brought to is the table's (`reveal`, ptable).
 // @param shown - what that table shows (see tableStep)
 // @param vm - the view of that table
-// @param positionOf - () => the row of the message there, null if none (the backend)
+// @param positionOf - () => the row of the message there, null if none (the table: rowOf)
 export function jumpStep(shown, vm, positionOf) {
     if (!showsRowsOf(shown, vm)) return null;
     const position = positionOf();

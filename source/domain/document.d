@@ -86,6 +86,11 @@ interface DocumentView
     //! @return false if the view doesn't show that message
     bool positionOf(size_t realIndex, out size_t position);
 
+    //! The first position of the view: the rows before it went with the head of the log (the
+    //! ring of a stream), the positions of the others stay. A view built anew (a filter, a search)
+    //! begins at its own first, lower too
+    size_t firstPosition() nothrow @nogc;
+
     //! @brief The position in the view of the message `realIndex`, or of the first
     //! message after it the view shows, else of its last row (Go to Message)
     //! @return false if the view is empty
@@ -409,12 +414,11 @@ struct AnchorApplied
 
 //! The ring of a stream let the head of the log go (the records before the first left, their rows
 //! from the top of the views): the positions of the rows left stay, each view begins at its first
-//! now. Published before any event that follows the trim (the ends of the operations its pass ends
-//! with, the events of later passes); not overridden, each tells its cut
+//! now (DocumentView.firstPosition: read there, not kept here, since a view built anew meanwhile
+//! begins at its own). Published before any event that follows the trim (the ends of the operations
+//! its pass ends with, the events of later passes) and delivered in the round of the trim
 struct HeadTrimmed
 {
-    size_t mainFirst; // the first row left of the main view
-    size_t searchFirst; // of the search view
 }
 
 //! The file of the document is to be opened anew by its holder: it got shorter than what was

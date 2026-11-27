@@ -106,18 +106,40 @@ final class CellMemos
     /// The ring has `capacity` places (a power of two, `RowGeometry.capacity`); the memos of the rows that keep a place stay
     void fit(size_t capacity)
     {
-        import core.lifetime : move;
-
         if (capacity == _slots.length)
             return;
+        relocate(capacity, 0);
+    }
+
+    /// The rows before `gone` went from the top: their memos go, the others are the memos of the rows they are now (`gone` lower)
+    void dropHead(size_t gone)
+    {
+        if (gone > 0 && _slots.length > 0)
+            relocate(_slots.length, gone);
+    }
+
+    // A ring of `capacity` places with the memos kept, less those of the first `gone` rows (the others renumbered)
+    private void relocate(size_t capacity, size_t gone)
+    {
+        import core.lifetime : move;
+
         auto fresh = new Slot[capacity];
         foreach (ref slot; _slots)
         {
             if (slot.tag == size_t.max)
                 continue;
-            auto into = &fresh[slot.tag & (capacity - 1)];
+            if (slot.tag < gone)
+            {
+                drop(slot);
+                continue;
+            }
+            const tag = slot.tag - gone;
+            auto into = &fresh[tag & (capacity - 1)];
             if (into.tag == size_t.max)
+            {
                 move(slot, *into);
+                into.tag = tag;
+            }
             else
                 drop(slot); // of two rows at one place in a smaller ring, one stays
         }
@@ -258,6 +280,17 @@ unittest
     assert(memos.of(5, 2).marks == [PlaceMark(5, 50)] && memos.of(100, 2).marks == [PlaceMark(100, 1000)]);
     memos.fit(64);
     assert(memos.of(5, 2).marks.length == 1);
+}
+
+@("CellMemos.dropHead: the memos of the rows gone go, the others are of the rows they are now")
+unittest
+{
+    auto memos = ringOf(64);
+    foreach (row; 3 .. 8)
+        mark(memos.of(row, 2), row);
+    memos.dropHead(5);
+    assert(memos.count == 3);
+    assert(memos.of(0, 2).marks == [PlaceMark(5, 50)] && memos.of(2, 2).marks == [PlaceMark(7, 70)]);
 }
 
 @("CellMemos: no memo without a ring, nor for more cells of a row than `ways`")

@@ -56,13 +56,11 @@ struct RingRoom
     size_t tail; // where the bytes counted end
 }
 
-//! What LogIndex.trim let go: the rows gone from the top of each view, where each begins now
+//! What LogIndex.trim let go. Where each view begins now is read of it (mainViewFirst,
+//! searchViewFirst): a view without a row before the cut loses none, and its records went all the same
 struct TrimmedRows
 {
-    size_t main; // rows gone from the top of the main view
-    size_t search; // of the search view
-    size_t mainFirst; // the first row left of the main view: the positions stay
-    size_t searchFirst; // of the search view
+    size_t records; // the records gone from the head: 0, nothing went
     bool attachments; // files sent in the log went (AttachmentsChanged)
 }
 
@@ -405,8 +403,8 @@ struct LogIndex
             if (cut.records == 0)
                 return rows;
             const first = _store.first;
-            const gone = _views.trim(first);
-            rows = TrimmedRows(gone.main, gone.search, _views.mainFirst, _views.searchFirst, cut.transfers);
+            _views.trim(first);
+            rows = TrimmedRows(cut.records, cut.transfers);
             // What the stages are built over starts later: a pass goes on from there
             _view.dropBefore(first);
             _search.dropBefore(_views.mainFirst);
@@ -908,6 +906,20 @@ struct LogIndex
     {
         auto lock = LockGuard(mutex);
         return _views.mainLength(_store.length);
+    }
+
+    //! The first position of the main view: those before it went with the head of the log
+    size_t mainViewFirst() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        return _views.mainFirst;
+    }
+
+    //! The first position of the search view
+    size_t searchViewFirst() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        return _views.searchFirst;
     }
 
     //! @brief The position in the main view of the message `realIndex`
@@ -1843,7 +1855,8 @@ unittest
     assert(index.mainViewItemsCount == 3 && index.searchViewItemsCount == 1);
 
     const rows = index.trim(9);
-    assert(rows == TrimmedRows(1, 0, 1, 0), "a record at the offset or after it is the first left");
+    assert(rows == TrimmedRows(2), "a record at the offset or after it is the first left");
+    assert(index.mainViewFirst == 1 && index.searchViewFirst == 0, "the row of the first record gone from the main view");
     assert(index.firstMessage == 2 && index.messageCount == 5);
     assert(index.mainViewItemsCount == 3, "the positions stay");
     DocumentItem item;

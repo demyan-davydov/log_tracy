@@ -31,7 +31,7 @@ struct DocumentEvent(E)
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationProgress, OperationFinished, ContentGrown,
     SourceLost, ReopenWanted, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
-    StreamStatusChanged);
+    StreamStatusChanged, HeadTrimmed);
 
 private class NullDocumentView : DocumentView
 {
@@ -53,6 +53,11 @@ private class NullDocumentView : DocumentView
     override bool nearestPositionOf(size_t realIndex, out size_t position)
     {
         return false;
+    }
+
+    override size_t firstPosition() nothrow @nogc
+    {
+        return 0;
     }
 }
 

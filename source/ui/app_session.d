@@ -242,7 +242,8 @@ final class AppSession
     }
 
     /// The tables drawn by D hear the views of `docId` at the moment the script is told of them (and not
-    /// through the script), and a change of the columns of any document. Returns the handle for `unsubscribeViews`.
+    /// through the script), the head of its log gone at the dispatch of the trim (before the views of the round), and a change of
+    /// the columns of any document. Returns the handle for `unsubscribeViews`.
     size_t subscribeViews(DocumentId docId, ViewListener listener)
     {
         return _viewListeners.subscribe(docId, listener);
@@ -691,31 +692,6 @@ final class AppSession
         return ui is null ? "" : ui.ruleColorOf(rule);
     }
 
-    /// The row of view (the search view if `searchView`, else the main one) of
-    /// the document that shows the message `messageIndex` (a script number:
-    /// negative when the script has none)
-    /// @return false if that view doesn't show it
-    bool viewPosition(DocumentId docId, bool searchView, double messageIndex, out size_t position)
-    {
-        // a double: a message index above 2^31 doesn't fit an int
-        if (!(messageIndex >= 0) || messageIndex >= size_t.max)
-            return false;
-        auto doc = _documents.doc(docId);
-        auto view = searchView ? doc.searchView : doc.mainView;
-        return view.positionOf(cast(size_t) messageIndex, position);
-    }
-
-    /// The row of the main view nearest to the message `messageIndex` (see
-    /// DocumentView.nearestPositionOf): where Go to Message lands
-    /// @return false for no message index or an empty view
-    bool nearestMainViewPosition(DocumentId docId, double messageIndex, out size_t position)
-    {
-        if (!(messageIndex >= 0))
-            return false;
-        const index = messageIndex >= size_t.max ? size_t.max : cast(size_t) messageIndex;
-        return _documents.doc(docId).mainView.nearestPositionOf(index, position);
-    }
-
     /// What the chips of the search found in the payload of a row of either
     /// view; nothing for a row the search didn't find (DocumentItem.found), so
     /// the rows of the main view it didn't find cost nothing.
@@ -897,7 +873,8 @@ final class AppSession
     }
 
     /// What the File Info page shows of the document: {name, path, format, formatId, detectedId,
-    /// bytes, records, descriptions}, null if it isn't open. descriptions: null for a log that
+    /// bytes, records, firstRecord, descriptions}, null if it isn't open: bytes and records of the
+    /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went). descriptions: null for a log that
     /// takes none, else {taken, folder, choice, read, reading, problem} (Document.descriptions;
     /// choice: those formatChoice names, problem translated), "" for none
     string documentInfoJson(DocumentId docId)
@@ -932,6 +909,7 @@ final class AppSession
             "detectedId": JSONValue(isStreamAddress(path) ? document.detectedStreamFormat : _detected.of(path)),
             // The live part: the ring of a stream let the head go
             "records": JSONValue(live.records - live.firstRecord),
+            "firstRecord": JSONValue(live.firstRecord), // the index of the first message left: Go to Message starts there
             "bytes": JSONValue(live.totalBytes - live.head),
             "descriptions": descriptions
         ]).toString();
@@ -963,7 +941,7 @@ final class AppSession
     /// size, packets, received, inTurn, state, record, serial, error, osError}], [] if it
     /// isn't open. state: "sending", "complete", "incomplete", "failed"; serial null if
     /// unknown; record: the index of the message that opened the transfer, as
-    /// mainViewPosition takes it (not a row of the main view: a filter hides rows)
+    /// a table's rowOf takes it (not a row of the main view: a filter hides rows)
     string attachmentsJson(DocumentId docId)
     {
         import std.conv : to;
@@ -1261,6 +1239,13 @@ final class AppSession
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
+        // The ring let the head of a stream's log go: its tables hear it at once, before the views shown of the round (each view
+        // begins at its first now), and File Info shows the live part
+        events.subscribe((const DocumentEvent!HeadTrimmed e) {
+            _viewListeners.headTrimmed(e.docId);
+            if (auto ui = _documentUis.get(e.docId, null))
+                ui.fileInfoChanged = true;
+        });
         events.subscribe((const DocumentEvent!SourceLost e) {
             writeln("Source lost, doc ", e.docId.toInt(), ": ", _documents.sourcePath(e.docId));
             processDocumentEvent(e.docId, e.event);
@@ -1424,12 +1409,25 @@ version (unittest)
         assert(false, call ~ ": " ~ shown);
     }
 
+    // A view whose positions are the numbers of the messages from `first` to `end` (none unless a test sets them)
     private final class FakeView : DocumentView
     {
-        size_t itemsCount() nothrow @nogc { return 0; }
+        size_t first, end;
+        size_t itemsCount() nothrow @nogc { return end; }
         bool fetchItem(size_t index, scope ref DocumentItem item) { return false; }
-        bool positionOf(size_t realIndex, out size_t position) { return false; }
-        bool nearestPositionOf(size_t realIndex, out size_t position) { return false; }
+        bool positionOf(size_t realIndex, out size_t position)
+        {
+            position = realIndex;
+            return realIndex >= first && realIndex < end;
+        }
+        bool nearestPositionOf(size_t realIndex, out size_t position)
+        {
+            import std.algorithm.comparison : clamp;
+
+            position = end > first ? clamp(realIndex, first, end - 1) : 0;
+            return end > first;
+        }
+        size_t firstPosition() nothrow @nogc { return first; }
     }
 
     /// A document whose events the test publishes; it records the searches asked
@@ -2336,7 +2334,7 @@ unittest
     assert(info["bytes"].integer == 5_000_000_000);
 }
 
-@("AppSession: the info of a stream whose head went tells the records and the bytes it keeps")
+@("AppSession: the info of a stream whose head went tells the records and the bytes it keeps, and its first message")
 unittest
 {
     auto f = Fixture.make();
@@ -2348,6 +2346,7 @@ unittest
     doc.shownState.head = 4_000;
     const info = parseJSON(f.session.documentInfoJson(id));
     assert(info["records"].integer == 234 && info["bytes"].integer == 1_000);
+    assert(info["firstRecord"].integer == 1000, "Go to Message starts there");
 }
 
 @("AppSession.loadDescriptions: a FIBEX asked of a DLT log, dropped by unloadDescriptions; refused for a text log")
@@ -2490,6 +2489,57 @@ unittest
     const calls = f.session.takeScriptCalls();
     assert(calls.canFind(ScriptCall("onAttachmentsChanged", cast(int) id.toInt())));
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentsChanged"), "told once");
+}
+
+@("AppSession: the head of a stream's log gone is heard by the tables of its document at the dispatch, before the views shown; File Info is told")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    string[] heard;
+    ViewListener listener;
+    listener.viewShown = (bool search, ViewVersion v) { heard ~= "shown"; };
+    listener.headTrimmed = () { heard ~= "trimmed"; };
+    f.session.subscribeViews(id, listener);
+
+    f.docOf(testPath("/logs/a.log")).bus.publish(HeadTrimmed());
+    f.docOf(testPath("/logs/a.log")).bus.publish(OperationFinished(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    assert(heard == ["trimmed"], "at once");
+    const calls = f.session.takeScriptCalls();
+    assert(heard[0] == "trimmed" && calls.canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())), "the live numbers changed");
+}
+
+@("DocumentRows: the head of a log gone is rows gone from the top of the table; its rows are the positions from the first left, a table made later too")
+unittest
+{
+    import ptable.model : ModelChange;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
+    auto doc = f.docOf(testPath("/logs/a.log"));
+    doc.view.end = 10;
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto rows = new DocumentRows(f.session, id, false);
+    ModelChange[] heard;
+    const handle = rows.subscribe((const ModelChange c) { heard ~= c; });
+    assert(rows.count == 10);
+
+    doc.view.first = 4;
+    doc.bus.publish(HeadTrimmed());
+    f.session.dispatchEvents();
+    assert(heard == [ModelChange(ModelChange.Kind.headGone, 0, 4)] && rows.count == 6);
+    size_t row;
+    assert(rows.rowOf(7, row) && row == 3 && !rows.rowOf(2, row), "a message gone has no row");
+    assert(rows.nearestRowOf(1, row) && row == 0, "nearest to one gone: the first row left");
+    auto later = new DocumentRows(f.session, id, false);
+    later.subscribe((const ModelChange c) {});
+    assert(later.count == 6, "a table made after the trim begins where the view does");
+    rows.unsubscribe(handle);
 }
 
 @("AppSession: an attachment is saved where the script says, whole or not at all")
@@ -2734,19 +2784,6 @@ unittest
     assert(main.fetchItem(0, item) && session.matchesOf(id, item, buffer[]) == [MatchRange(2, 9, 0)]);
     assert(main.fetchItem(1, item) && session.matchesOf(id, item, buffer[]).length == 0, "not found");
     assert(main.fetchItem(2, item) && session.matchesOf(id, item, buffer[]) == [MatchRange(8, 15, 0)]);
-
-    // The rows of a message in both views, as a double click asks for them
-    size_t position;
-    assert(session.viewPosition(id, false, 2, position) && position == 2);
-    assert(session.viewPosition(id, true, 2, position) && position == 2, "the third result");
-    assert(session.viewPosition(id, true, 1, position) && position == 1, "listed by its anchor");
-    assert(!session.viewPosition(id, true, 3, position), "not found by the search");
-    assert(!session.viewPosition(id, false, -1, position), "no message index");
-    assert(!session.viewPosition(id, false, 1e12, position), "past the end of the log");
-    assert(session.nearestMainViewPosition(id, 1e12, position) && position == session.doc(id).mainView.itemsCount - 1,
-        "past the end of the log: its last row");
-    assert(session.nearestMainViewPosition(id, 2, position) && position == 2);
-    assert(!session.nearestMainViewPosition(id, -1, position), "no message index");
 
     auto results = session.doc(id).searchView;
     assert(results.itemsCount == 3);

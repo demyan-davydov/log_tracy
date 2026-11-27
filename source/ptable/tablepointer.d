@@ -131,6 +131,46 @@ final class TablePointer
         return cancel();
     }
 
+    /// The rows before `gone` went from the top. A press on a cell that went is cancelled (as `reset`), the mouse over one is over
+    /// nothing until the table asks again; the rest are the same things, `gone` lower, and so are those of the messages the host has
+    /// not heard yet (of a cell gone it hears a leave or a cancel as it was entered or pressed, nothing else)
+    Capture dropHead(size_t gone)
+    {
+        static bool goneCell(PointerTarget target, size_t gone)
+        {
+            return target.kind == TargetKind.cell && target.row < gone;
+        }
+
+        if (gone == 0)
+            return Capture.same;
+        Capture capture = Capture.same;
+        if (_dispatch.pressed && goneCell(_dispatch.pressedTarget, gone))
+            capture = reset();
+        else if (goneCell(_dispatch.over, gone))
+            _dispatch.feed(PointerInput.move, PointerTarget.init);
+        _dispatch.dropHead(gone);
+        if (goneCell(_hostOver, gone))
+            _hostOver = PointerTarget.init;
+        else if (_hostOver.kind == TargetKind.cell)
+            _hostOver.row -= gone;
+        size_t kept;
+        foreach (m; _told)
+        {
+            if (goneCell(m.target, gone))
+            {
+                if (m.action == PointerAction.leave || m.action == PointerAction.cancel)
+                    _told[kept++] = m;
+                continue;
+            }
+            if (m.target.kind == TargetKind.cell)
+                m.target.row -= gone;
+            _told[kept++] = m;
+        }
+        _told.length = kept;
+        _told.assumeSafeAppend();
+        return capture;
+    }
+
     // ---- what the painter reads ----
 
     /// The thing under the mouse
@@ -276,6 +316,31 @@ unittest
     p.moveTo(cell(5, 0));
     assert(told(p) == ["enter cell5"], "the table asks again: what is under the mouse now");
     assert(p.reset() == Capture.same && told(p) == ["leave cell5"], "no press: the mouse leaves what it was over");
+}
+
+@("TablePointer.dropHead: a press on a row left goes on, lower; one on a row gone is cancelled; the mouse over a row gone leaves it")
+unittest
+{
+    auto p = new TablePointer;
+    p.hostHearsOver(OverKinds.all);
+    p.moveTo(cell(8, 0));
+    p.press(cell(8, 0), true);
+    told(p);
+    assert(p.dropHead(3) == Capture.same && p.pressed && p.heldRow == 5 && p.overRow == 5);
+    p.release(cell(5, 0), false);
+    assert(told(p) == ["up cell5", "click cell5", "enter cell5"], "the same row, as it is numbered now: a click");
+
+    p.press(cell(5, 0), true);
+    told(p);
+    assert(p.dropHead(6) == Capture.letGo && !p.pressed && p.overRow == -1);
+    assert(told(p) == ["cancel cell5"], "the press on a row gone, cancelled as it was pressed");
+
+    p.moveTo(cell(2, 0));
+    p.moveTo(cell(4, 0));
+    assert(p.dropHead(3) == Capture.same && p.overRow == 1);
+    assert(told(p) == ["enter cell1"], "not told yet: the row as it is now");
+    p.dropHead(2);
+    assert(p.overRow == -1 && told(p) == ["leave cell1"], "a row gone: left, as it was entered");
 }
 
 @("TablePointer: an enter not yet told and the leave of the same thing cancel out, so the host hears where the mouse ended up")

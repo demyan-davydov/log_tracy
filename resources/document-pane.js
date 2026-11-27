@@ -18,7 +18,7 @@ import { tr, trc } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { fileInfoRows } from "file-info.js";
 import { openAsButtonText, openAsListItems } from "open-as-menu.js";
-import { rememberJump } from "go-to-message.js";
+import { jumpRemembered, rememberJump } from "go-to-message.js";
 import { showNotice } from "notice.js";
 import { FilterPanel } from "filter-panel.js";
 import { SearchBar } from "search-bar.js";
@@ -590,10 +590,12 @@ export class DocumentPane {
         return this.main.followedMessage();
     }
 
-    // Go to Message, see MainViewTable.goToMessage()
+    // Go to Message, see MainViewTable.goToMessage(). A message that went with the head of a stream's log while its window was open is
+    // gone to as the first one left, and remembered so
     goToMessage(index) {
         if (!this.main.goToMessage(index)) return;
-        this.jumps = rememberJump(this.jumps, index);
+        const first = backend.documentInfo(this.docId)?.firstRecord ?? 0;
+        this.jumps = rememberJump(this.jumps, jumpRemembered(index, this.main.followedMessage(), first));
         this.follower.changed(this.main, false); // the search table follows it as a click
     }
 

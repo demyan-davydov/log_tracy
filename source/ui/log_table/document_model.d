@@ -158,7 +158,9 @@ Extra rowExtraOf(ref const LogRow row)
 }
 
 /// A view of a document as the rows of a table; tells the changes of the document by the rule of
-/// ReadyView.dataVersion: rows appended under one version, everything for a new one
+/// ReadyView.dataVersion: rows appended under one version, rows gone from the top when the ring of a stream let them go, everything
+/// for a new one. Its rows are the positions of the view from the first one it was told (`ViewChangeTracker`): until a trim is told,
+/// the rows gone read as none, nothing moves
 final class DocumentRows : RowSource!LogRow
 {
     private AppSession _session;
@@ -184,13 +186,13 @@ final class DocumentRows : RowSource!LogRow
 
     size_t count()
     {
-        return view().itemsCount();
+        return _tracker.rows(view().itemsCount());
     }
 
     /// The record at `index` and its marks: the filter rule it matches is looked for here, once a row
     bool fetch(size_t index, ref LogRow row)
     {
-        if (!view().fetchItem(index, row.item))
+        if (!view().fetchItem(_tracker.positionOf(index), row.item))
             return false;
         row.marks = logMarksOf(row.item, _session.ruleOf(_docId, row.item));
         return true;
@@ -203,7 +205,22 @@ final class DocumentRows : RowSource!LogRow
 
     bool indexOf(ulong rowId, out size_t position)
     {
-        return view().positionOf(cast(size_t) rowId, position);
+        return rowOf(cast(size_t) rowId, position);
+    }
+
+    /// The row of the message `message`; false if the view doesn't show it (a message gone with the head of the log too)
+    bool rowOf(size_t message, out size_t row)
+    {
+        size_t position;
+        return view().positionOf(message, position) && _tracker.rowOf(position, row);
+    }
+
+    /// The row nearest to the message `message` (DocumentView.nearestPositionOf: Go to Message): its own, of the first message
+    /// after it the view shows, else the last; false for an empty view
+    bool nearestRowOf(size_t message, out size_t row)
+    {
+        size_t position;
+        return view().nearestPositionOf(message, position) && _tracker.rowOf(position, row);
     }
 
     // The session is listened to while somebody listens to the rows
@@ -212,7 +229,13 @@ final class DocumentRows : RowSource!LogRow
         if (!_hearing)
         {
             _hearing = true;
-            _sessionHandle = _session.subscribeViews(_docId, ViewListener(&viewShown, &columnsChanged, &rulesChanged));
+            _tracker.begin(view().firstPosition); // a table made after a trim begins where the view does
+            ViewListener ears;
+            ears.viewShown = &viewShown;
+            ears.columnsChanged = &columnsChanged;
+            ears.rulesChanged = &rulesChanged;
+            ears.headTrimmed = &headTrimmed;
+            _sessionHandle = _session.subscribeViews(_docId, ears);
         }
         return _listeners.add(listener);
     }
@@ -234,11 +257,20 @@ final class DocumentRows : RowSource!LogRow
         ModelChange change;
         if (search == _search)
         {
-            if (_tracker.next(shown, count(), change))
+            if (_tracker.next(shown, view().itemsCount(), view().firstPosition(), change))
                 tell(change);
         }
         else if (search)
             tell(ModelChange(ModelChange.Kind.looks));
+    }
+
+    // The ring let the head of the log go: the rows before the first one of the view now went from the top. Read of the view, not
+    // told: a view built anew meanwhile begins at its own first
+    private void headTrimmed()
+    {
+        ModelChange change;
+        if (_tracker.headTrimmed(view().firstPosition(), change))
+            tell(change);
     }
 
     // The rule a row matches with a color may be another one: the rows look another way
@@ -257,12 +289,12 @@ final class DocumentRows : RowSource!LogRow
     /// start of the view on
     void messageChanged(size_t message, bool moved)
     {
-        size_t position;
-        const found = view().positionOf(message, position);
+        size_t row;
+        const found = rowOf(message, row);
         if (moved)
-            tell(ModelChange(ModelChange.Kind.count, found ? position : 0, count()));
+            tell(ModelChange(ModelChange.Kind.count, found ? row : 0, count()));
         else if (found)
-            tell(ModelChange(ModelChange.Kind.rows, position, position + 1));
+            tell(ModelChange(ModelChange.Kind.rows, row, row + 1));
     }
 
     private void tell(const ModelChange change)

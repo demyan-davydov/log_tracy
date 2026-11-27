@@ -26,6 +26,7 @@ import { requestedLocale } from "i18n/languages.js";
 import { showNotice } from "notice.js";
 import { restorableFrame } from "window-frame.js";
 import { defaultRows, savedSizesOf, splittersOf } from "panel-sizes.js";
+import { liveJumps } from "go-to-message.js";
 
 
 let currentTheme = "light";
@@ -372,13 +373,19 @@ function openSettingsAction(section = "appearance") {
 
 // Go to Message of the active document: its window asks for the index of a
 // message, its main table goes to it (DocumentPane.goToMessage). Nothing
-// without a document, or before a record is found
+// without a document, or before a record is found. The indexes go from the
+// first message left (the head of a stream's log goes); the jumps to messages
+// gone leave the history. A message that goes while the window is open is
+// gone to as the nearest one left (the first)
 function goToMessageAction() {
     const pane = shownPane;
-    const count = pane ? backend.documentInfo(pane.docId)?.records : 0;
+    const info = pane ? backend.documentInfo(pane.docId) : null;
+    const count = info?.records ?? 0; // the live ones
     if (!count) return;
+    const first = info.firstRecord ?? 0;
+    pane.jumps = liveJumps(pane.jumps, first, Infinity);
     const index = platform.showModal("go-to-message.htm", {
-        theme: currentTheme, catalog: currentCatalog(), count, current: pane.currentMessageIndex(),
+        theme: currentTheme, catalog: currentCatalog(), first, end: first + count, current: pane.currentMessageIndex(),
         jumps: pane.jumps
     });
     if (Number.isFinite(index) && pane === shownPane && !pane.destroyed) pane.goToMessage(index);

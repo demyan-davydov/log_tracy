@@ -73,6 +73,11 @@ interface TableControl
     /// The current row, the one the other table follows, as JSON `{"row": item, "id": message}`; `null` if no row is picked
     wstring currentRow();
 
+    /// The row of the message `message`, -1 if the table shows none; `nearest`: else of the first message after it the table shows,
+    /// else its last row (Go to Message), -1 for no rows. The rows are the table's: the head of a stream's log gone, they are the
+    /// positions of its view less its first (ui/log_table/document_model `DocumentRows`)
+    long rowOf(size_t message, bool nearest);
+
     /// The top of the row `row` stands `dy` and the left of the column `column` `dx` from the corner of the room of the rows (`CellPosition`); `smooth`:
     /// the rows glide to it on the frames, else they are moved at once
     void scrollTo(size_t row, size_t column, double dy, double dx, bool smooth);
@@ -109,7 +114,9 @@ interface TableControl
 
     /// The text a copy takes: whole cells with their heads (the date with the time), as Cmd+C, unless `wholeCellsInFull` is false
     wstring copyText(bool wholeCellsInFull);
-    void copy(CopyTarget target, size_t row, size_t column); /// the text, the rows or the cell of the address go to the clipboard
+    /// The text, the rows or the cell of the message `message` in the column `column` go to the clipboard (a message, not a row: the
+    /// rows of a menu open may move under it, a message gone copies nothing)
+    void copy(CopyTarget target, size_t message, size_t column);
     wstring hitTest(double x, double y); /// what is at the point, JSON (`TableHit.toJson`)
     void anchorApplied(size_t message, bool moved); /// an anchor was set or cleared on the message `message`; `moved`: its row came into the view or left it
     void updateRow(size_t item); /// only the place of the row `item` is painted again (for the checks; what an animation does)
@@ -142,6 +149,12 @@ bool dispatch(TableControl control, const(char)[] method, ScriptArgs args, out S
     case "currentRow":
         result = ScriptResult.ofText(control.currentRow());
         return true;
+    case "rowOf":
+        // logTableCall("rowOf", message, nearest): the row of the message in the table, -1 if none
+        const message = args.number(0, -1); // a double: past size_t, past every message
+        result = ScriptResult.ofNumber(message >= 0
+            ? control.rowOf(message >= size_t.max ? size_t.max : cast(size_t) message, args.number(1) != 0) : -1);
+        return true;
     case "pan":
         control.pan(args.number(0), args.number(1, 0));
         return true;
@@ -149,10 +162,12 @@ bool dispatch(TableControl control, const(char)[] method, ScriptArgs args, out S
         control.panEnd();
         return true;
     case "copy":
-        // logTableCall("copy", 0): the text or the rows as Cmd+C; 1: the rows; 2, row, column: the cell of the address
-        const kind = args.number(0, 0), row = args.number(1, 0), column = args.number(2, 0);
-        if (kind >= 0 && kind <= CopyTarget.max && row >= 0 && column >= 0) // an address that is none copies nothing
-            control.copy(cast(CopyTarget) kind, cast(size_t) row, cast(size_t) column);
+        // logTableCall("copy", 0): the text or the rows as Cmd+C; 1: the rows; 2, message, column: the cell of the address. Only a
+        // cell needs the message: the others copy without one (a cell of no message, -1)
+        const kind = args.number(0, 0), message = args.number(1, 0), column = args.number(2, 0);
+        const cell = kind == CopyTarget.cell;
+        if (kind >= 0 && kind <= CopyTarget.max && (!cell || (message >= 0 && column >= 0))) // a cell that is none copies nothing
+            control.copy(cast(CopyTarget) kind, cell ? cast(size_t) message : 0, cell ? cast(size_t) column : 0);
         return true;
     case "hitTest":
         result = ScriptResult.ofText(control.hitTest(args.number(0), args.number(1)));
@@ -300,6 +315,7 @@ version (unittest)
         void pickRow(size_t row) { calls ~= "pickRow " ~ row.to!string; }
         void reveal(size_t row, bool smooth) { calls ~= "reveal " ~ row.to!string ~ " " ~ smooth.to!string; }
         wstring currentRow() { calls ~= "currentRow"; return `{"row":3,"id":30}`w; }
+        long rowOf(size_t message, bool nearest) { calls ~= "rowOf " ~ message.to!string ~ " " ~ nearest.to!string; return 7; }
         void scrollTo(size_t row, size_t column, double dy, double dx, bool smooth)
         {
             calls ~= "scrollTo " ~ row.to!string ~ " " ~ column.to!string ~ " " ~ dy.to!string ~ " " ~ dx.to!string ~ " " ~ smooth.to!string;
@@ -315,7 +331,7 @@ version (unittest)
         void select(double x1, double y1, double x2, double y2) { calls ~= "select " ~ [x1, y1, x2, y2].to!string; }
         void selectWord(double x, double y, bool word) { calls ~= "selectWord " ~ x.to!string ~ " " ~ y.to!string ~ " " ~ word.to!string; }
         wstring copyText(bool wholeCellsInFull) { calls ~= "copyText " ~ wholeCellsInFull.to!string; return "text"w; }
-        void copy(CopyTarget target, size_t row, size_t column) { calls ~= "copy " ~ target.to!string ~ " " ~ row.to!string ~ " " ~ column.to!string; }
+        void copy(CopyTarget target, size_t message, size_t column) { calls ~= "copy " ~ target.to!string ~ " " ~ message.to!string ~ " " ~ column.to!string; }
         wstring hitTest(double x, double y) { calls ~= "hitTest " ~ x.to!string ~ " " ~ y.to!string; return `{"row":1}`w; }
         void contextPick(size_t row) { calls ~= "contextPick " ~ row.to!string; }
         void detach() { calls ~= "detach"; }
@@ -350,9 +366,24 @@ unittest
     assert(dispatch(control, "updateRow", ScriptArgs([4]), result) && dispatch(control, "updateCell", ScriptArgs([4, 2]), result));
     assert(dispatch(control, "anchorApplied", ScriptArgs([9, 1]), result) && dispatch(control, "anchorApplied", ScriptArgs([8]), result));
     assert(dispatch(control, "copy", ScriptArgs([7, 1, 1]), result) && dispatch(control, "copy", ScriptArgs([2, -1, 1]), result), "no kind or row like that: known call, nothing copied");
+    assert(dispatch(control, "copy", ScriptArgs([1, -1, 3]), result), "the rows of a cell of no message");
     assert(control.calls == ["jump 500 true", "scrollBy -80 false", "render", "copyText true", "stats", "select [1, 2, 3, 4]",
         "pan -7.5 0", "pan 1 4", "panEnd", "copyText false",
-        "copy text 0 0", "copy cell 7 3", "hitTest 5 6", "contextPick 4", "hearOver true false", "updateRow 4", "updateCell 4 2", "anchorApplied 9 true", "anchorApplied 8 false"]);
+        "copy text 0 0", "copy cell 7 3", "hitTest 5 6", "contextPick 4", "hearOver true false", "updateRow 4", "updateCell 4 2", "anchorApplied 9 true", "anchorApplied 8 false",
+        "copy rows 0 0"]);
+}
+
+@("dispatch: rowOf answers the row of a message, exact or nearest; no message is no row")
+unittest
+{
+    auto control = new Noting;
+    ScriptResult result;
+    assert(dispatch(control, "rowOf", ScriptArgs([42]), result) && result == ScriptResult.ofNumber(7));
+    assert(dispatch(control, "rowOf", ScriptArgs([42, 1]), result) && result == ScriptResult.ofNumber(7));
+    assert(dispatch(control, "rowOf", ScriptArgs(), result) && result == ScriptResult.ofNumber(-1), "none asked: none, the table not asked");
+    assert(dispatch(control, "rowOf", ScriptArgs([-3]), result) && result == ScriptResult.ofNumber(-1), "no message");
+    assert(dispatch(control, "rowOf", ScriptArgs([1e30, 1]), result), "past every message: the last row");
+    assert(control.calls == ["rowOf 42 false", "rowOf 42 true", "rowOf " ~ size_t.max.to!string ~ " true"]);
 }
 
 @("dispatch: detach and attach take the table out of its column host and back, in every build")

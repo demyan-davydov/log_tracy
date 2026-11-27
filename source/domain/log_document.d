@@ -143,6 +143,7 @@ class LogDocument : Document
     private bool _stoppedTaking; // told the source to take no more: it trims no more
     private bool _givenUp; // its holder follows it no more (stopTaking)
     private bool _trimCancelAsked; // the running pass was asked to stop for a trim
+    private bool _trimToTell; // a trim of this round is to be delivered in it (dispatchEvents)
 
     this() @disable;
 
@@ -442,6 +443,14 @@ class LogDocument : Document
         _events.dispatch();
         pollSource();
         trimRing();
+        // A trim, here or at the end of a pass, is told in its round: the tables don't draw the rows
+        // gone meanwhile, nor does the script take positions the tables don't have yet. Again while
+        // one is told: a pass that ended meanwhile may trim at its end, in the dispatch that tells it
+        while (_trimToTell)
+        {
+            _trimToTell = false;
+            _events.dispatch();
+        }
         // A source that got more bytes since the last pass (a file being
         // written, a stream): the next pass takes them
         startPassIfBehind();
@@ -491,7 +500,7 @@ class LogDocument : Document
     //! @brief The head of the log of a stream that keeps only some of its bytes goes, once they
     //! outgrew its limit (ringCut): between passes, with the anchors of its records; told by
     //! HeadTrimmed (and AttachmentsChanged if files sent in it went), before the view events of
-    //! the round. A pass that runs is stopped once they outgrew it by much and the trim frees
+    //! the round, delivered in it. A pass that runs is stopped once they outgrew it by much and the trim frees
     //! something: the trim is made when it ends (passFinished). A document that trims no more
     //! tells its source to take no more
     private void trimRing()
@@ -517,10 +526,11 @@ class LogDocument : Document
             return;
         }
         const rows = _index.trim(cut.upTo);
-        if (rows == TrimmedRows.init)
-            return;
+        if (rows.records == 0)
+            return; // leased, or nothing to cut: a view may lose no row while its records go
         _anchors.dropBefore(_index.firstMessage);
-        _events.publish(HeadTrimmed(rows.mainFirst, rows.searchFirst));
+        _events.publish(HeadTrimmed());
+        _trimToTell = true;
         if (rows.attachments)
             _events.publish(AttachmentsChanged());
     }
@@ -1072,6 +1082,11 @@ class LogDocument : Document
         {
             return this.outer._index.mainViewNearestPositionOf(realIndex, position);
         }
+
+        override size_t firstPosition() nothrow @nogc
+        {
+            return this.outer._index.mainViewFirst();
+        }
     }
 
     private class SearchDocumentView : DocumentView
@@ -1098,6 +1113,11 @@ class LogDocument : Document
         override bool nearestPositionOf(size_t realIndex, out size_t position)
         {
             return this.outer._index.searchViewNearestPositionOf(realIndex, position);
+        }
+
+        override size_t firstPosition() nothrow @nogc
+        {
+            return this.outer._index.searchViewFirst();
         }
     }
 }
@@ -4479,7 +4499,7 @@ unittest
     assert(doc._index.firstMessage == 2, "to the first record at 108 - 90 = 18");
     assert(ring.head == 18 && doc.state.head == 18 && doc.state.firstRecord == 2, "its bytes go too");
     // The search view lists the anchors: the one of record 1 went with it
-    assert(trimmed == [HeadTrimmed(2, 1)]);
+    assert(trimmed.length == 1 && doc.mainView.firstPosition == 2 && doc.searchView.firstPosition == 1);
     assert(doc.exportAnchors == [5], "the anchor of a record gone goes");
 
     {
@@ -4491,6 +4511,50 @@ unittest
     doc.dispatchEvents();
     doc.dispatchEvents();
     assert(doc._index.firstMessage == 4 && ring.head == 36, "the lease is gone");
+}
+
+@("LogDocument: a trim is told in the round it is made: the tables don't draw the rows gone meanwhile")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12));
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    size_t trimmed;
+    doc.events.subscribe((const HeadTrimmed e) { ++trimmed; });
+    waitIdle(doc);
+
+    atomicStore(ring.ringLimit, 90);
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 2 && trimmed == 1, "told by the dispatch that trimmed");
+}
+
+@("LogDocument: a trim that takes no row of a filtered view is told")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12));
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    size_t trimmed;
+    doc.events.subscribe((const HeadTrimmed e) { ++trimmed; });
+    doc.applyViewFilter(new ConstFilter(false)); // no row: nothing goes from the top of the view
+    waitIdle(doc);
+    // No anchor (the search view would list it), no search, no file sent: only the records go
+    assert(views.mainReady && doc.mainView.itemsCount == 0 && doc.searchView.itemsCount == 0);
+
+    atomicStore(ring.ringLimit, 90);
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 2, "the records went");
+    assert(trimmed == 1, "told");
 }
 
 @("LogDocument: a pass is stopped once the stream outgrew its limit by much, trimmed, and goes on")

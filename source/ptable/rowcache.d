@@ -172,6 +172,14 @@ final class RowCache
         _window.clear();
     }
 
+    /// The items before `gone` went from the top: what is known of the others stays, as the items they are now (`gone` lower)
+    void dropHead(size_t gone)
+    {
+        _geometry.dropHead(gone);
+        _memos.dropHead(gone);
+        _window.clear();
+    }
+
     /// A frame begins: what the last pass read is let go
     void beginPass()
     {

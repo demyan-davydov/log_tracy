@@ -12,6 +12,7 @@ import ptable.scrollbar : ScrollBar;
 import ptable.scrolledtable : ScrolledTable;
 import ptable.table : Table, TableEvents;
 import ptable.selection : CopyFormat;
+import ptable.tablehit : CopyTarget;
 import ptable.tableports : TablePorts;
 import ptable_text.measurer : TextMeasurer;
 import std.meta : AliasSeq;
@@ -121,6 +122,24 @@ final class LogTable
         if (moved)
             _table.forgetPicks();
         _table.updateHover(); // the sign under the mouse depends on whether there is room: it may have changed with this anchor
+    }
+
+    /// The row of the message `message` in the table; false if it shows none. `nearest`: else of the first message after it the
+    /// table shows, else its last row (Go to Message); false for no rows
+    bool rowOf(size_t message, bool nearest, out size_t row)
+    {
+        return nearest ? _rows.nearestRowOf(message, row) : _rows.rowOf(message, row);
+    }
+
+    /// What a copy from the context menu takes (`CopyTarget`): the text or the rows picked, or the cell of the message `message` in
+    /// the column `column` of the model; empty for a cell of a message the table doesn't show (gone with the head of a stream's log
+    /// while the menu was open)
+    wstring copyOf(CopyTarget target, size_t message, size_t column)
+    {
+        size_t row;
+        if (target == CopyTarget.cell && !_rows.rowOf(message, row))
+            return null;
+        return _table.textToCopy(target, row, column);
     }
 
     Table table() { return _table; }
@@ -288,6 +307,27 @@ unittest
     look.setSpacing(spacing);
     assert(log.table.rowsArea.x == 5 && log.table.rowsArea.w == 375);
     log.dispose();
+}
+
+@("LogTable: the row of a message is the table's; a copy from the menu takes the cell of its message, none of a message not shown")
+unittest
+{
+    import ptable.painter : RecordingCanvas;
+    import ptable_text.testing : FakeMeasurer;
+    import ui.log_table.log_look : defaultLogLook;
+
+    auto opened = openTestLog("log_tracy_log_table_copy_of.log", 5);
+    scope (exit) opened.close();
+    auto log = new LogTable(TableSource(opened.session, opened.id, false, new ColumnHost), defaultLogLook(), new FakeMeasurer);
+    scope (exit) log.dispose();
+    log.table.resize(400, 300);
+    size_t row;
+    assert(log.rowOf(3, false, row) && row == 3);
+    assert(!log.rowOf(9, false, row) && log.rowOf(9, true, row) && row == 4, "past the end: none, the nearest is the last row");
+    enum index = 1; // the Index column: the number of the message
+    log.table.paint(new RecordingCanvas); // the columns are read
+    assert(log.table.columnId(index) == "index" && log.copyOf(CopyTarget.cell, 2, index) == "2"w);
+    assert(log.copyOf(CopyTarget.cell, 9, index).length == 0, "a message the table doesn't show copies nothing");
 }
 
 @("LogTable: a disposed table leaves its column host silently: the other table of the host is not told to lay out anew")

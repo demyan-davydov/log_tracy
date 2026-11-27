@@ -80,8 +80,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   Events). A panel remembers its focus by `focus`/`focusin`, not in `hide()`: the press has moved it to
   the strip by then.
 - The calls of a document's views, filters and search take its id first
-  (`backend.mainViewPosition(docId, message)`, ...); only the menu and Settings use the active
-  document.
+  (`backend.columns(docId)`, ...); only the menu and Settings use the active document. The row of
+  a message in a table is the table's (`LogTableView.rowOf`): the rows of a stream's table move
+  when the head of its log goes, so the script keeps messages, never rows.
 - The panel has one splitter, between the main table and the bottom panel (no side panel
   since the filters moved to the Filters page). Its size follows from the panel shown before
   and is written with the rest of `getAppState()` (`AppSettings.searchPanelHeight`; the
@@ -217,9 +218,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   slider drawn like a switch, with marks under it; its `RangeSlider` (two knobs) sets the
   levels of a rule (`rule-editor.htm`; the places to levels: `levelRange`, `levelsOfRange` of
   `rule-form.js`)
-- Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`;
-  the row it lands on (the nearest shown when filtered out) is
-  `backend.mainViewNearestPosition`, `MainViewTable.goToMessage`
+- Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`
+  (the indexes from the first message left, `documentInfo.firstRecord`); the row it lands on (the
+  nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `nearest`),
+  `MainViewTable.goToMessage`
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
 - Recent files: `recent-time.js`, `recent-file-menu.js`

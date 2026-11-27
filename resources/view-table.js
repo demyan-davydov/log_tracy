@@ -81,9 +81,9 @@ export class ViewTable {
         return this.covers.find(view => view.style.display === "block") ?? null;
     }
 
-    // The position of message `index` in the view (backend), null if it hasn't it
+    // The row of message `index` in the table of the view, null if it hasn't it: the table's row (a row is valid only now)
     positionOf(index) {
-        throw new Error("ViewTable.positionOf: of a subclass");
+        return this.logTable.rowOf(index);
     }
 
     // Shows the view as its machine shows it: the table (with the progress of
@@ -198,10 +198,6 @@ export class MainViewTable extends ViewTable {
         this.lostView.$(".source-lost-error").innerText = text;
     }
 
-    positionOf(index) {
-        return backend.mainViewPosition(this.docId, index);
-    }
-
     cancel() {
         backend.cancelMainView(this.docId);
         this.cancelled(); // the filter boxes changed
@@ -211,7 +207,7 @@ export class MainViewTable extends ViewTable {
     // the keyboard in the table, brought into view when it is not (jumpStep); the search table follows it as a click (the panel's).
     // Nothing while the table shows no rows (a status view covers it). @returns true if it went
     goToMessage(index) {
-        const step = jumpStep(this.shown, this.currentView(), () => backend.mainViewNearestPosition(this.docId, index));
+        const step = jumpStep(this.shown, this.currentView(), () => this.logTable.rowOf(index, true));
         if (!step) return false;
         this.logTable.showRow(step);
         this.logTable.element.state.focus = true;
@@ -228,10 +224,6 @@ export class SearchViewTable extends ViewTable {
 
     currentView() {
         return this.view ?? { status: "ready", canCancel: false, dataVersion: null };
-    }
-
-    positionOf(index) {
-        return backend.searchViewPosition(this.docId, index);
     }
 
     cancel() {

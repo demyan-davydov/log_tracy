@@ -168,6 +168,27 @@ struct PointerDispatch
         }
     }
 
+    /// The rows before `gone` went from the top: the cells of the others are `gone` lower, under the mouse, pressed, and as each
+    /// listener was told. None of them is a cell gone (the table cancels a press on one, moves the mouse off one first)
+    void dropHead(size_t gone)
+    {
+        static void shift(ref PointerTarget target, size_t gone)
+        {
+            if (target.kind != TargetKind.cell)
+                return;
+            assert(target.row >= gone, "a cell gone");
+            target.row -= gone;
+        }
+
+        shift(_over, gone);
+        shift(_pressed, gone);
+        foreach (ref l; _listeners)
+            if (l.told.kind == TargetKind.cell && l.told.row < gone)
+                l.told = PointerTarget.init; // a listener that holds was told it left with the press: nothing to leave
+            else
+                shift(l.told, gone);
+    }
+
     private void endPress()
     {
         _pressOn = false;
