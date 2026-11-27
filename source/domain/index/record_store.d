@@ -1,16 +1,18 @@
 //! RecordStore: the records of a log. The bytes of its source, the format that splits and
-//! decodes them, and the offset index of the records found so far, which only grows. The
+//! decodes them, and the offset index of the records found so far, which grows at its end and
+//! loses its head only when told (trim: a stream keeps its last bytes, RingSource). The
 //! numbered parts of a message (PartedFormat) are one record of it (domain/index/part_joiner);
 //! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers).
 //!
-//! Not thread-safe, but for one promise: the records below a length a reader was given
+//! Not thread-safe, but for one promise: the records from first to a length a reader was given
 //! (Records, records()) may be read by any number of threads at once while one writer
-//! appends after them. Their entries never move (utils/chunked_array) and none is removed.
-//! The rest is the holder's to synchronize (LogIndex): reading length() while a record is
-//! appended, appending, and release(). The holder gives a reader its Records so that the
-//! reader sees the records below its length (a lock both take, or starting the thread or
-//! the task that reads), and closes the store only once no reader reads it any more: the
-//! bytes of a closed store are gone, and a reader of them crashes.
+//! appends after them. Their entries never move (utils/chunked_array) and none is removed
+//! while they are read. The rest is the holder's to synchronize (LogIndex): reading length()
+//! while a record is appended, appending, trim() (while no reader but itself reads), and
+//! release(). The holder gives a reader its Records so that the reader sees the records below
+//! its length (a lock both take, or starting the thread or the task that reads), and closes the
+//! store only once no reader reads it any more: the bytes of a closed store are gone, and a
+//! reader of them crashes.
 //!
 //! The format that decodes the records may be replaced by one that splits them the same way
 //! (replaceFormat(): a format decoding them another way), by the holder while no record is
@@ -27,13 +29,13 @@ module domain.index.record_store;
 import domain.index.offset_index : OffsetIndex, OffsetIndexItem;
 import domain.index.part_joiner : PartJoiner, StepKind;
 import domain.index.transfers : Transfers;
-import log_core.byte_source : ByteSource, PolledSource;
+import log_core.byte_source : ByteSource, PolledSource, RingSource;
 
 import core.time : MonoTime;
 import log_core.log_format : LogFormat, MarkedFormat, PartedFormat, RecordMark, RecordPart, ScanResult,
     TransferringFormat;
 import log_core.log_message : LogMessage;
-import utils.chunked_array : ChunkedArray;
+import utils.chunked_array : ChunkedArray, lowerBoundBy;
 
 import std.typecons : Rebindable;
 
@@ -53,6 +55,14 @@ struct Bunch
     {
         return offsets[0 .. found.count];
     }
+}
+
+//! What RecordStore.trim let go
+struct StoreTrim
+{
+    size_t records; // gone from the head: 0, nothing went
+    size_t head; // the offset of the first record left: the bytes before it are read by nobody
+    bool transfers; // transfers went from the catalog (Transfers.trim)
 }
 
 //! A record that is the head of a message cut into parts: its other parts are a list of
@@ -80,9 +90,12 @@ final class RecordStore
 {
     //! Records found and appended at a time
     enum bunchSize = 32;
+    //! The records a store numbers in its life at most
+    enum size_t maxRecords = OffsetIndex.maxLength;
     static assert(bunchSize <= OffsetIndex.maxAppend, "a bunch is appended to the offset index at once");
 
     private ByteSource _source;
+    private RingSource _ring; // the source, if it keeps only some of its bytes: null for a file
     private LogFormat _format;
     private Rebindable!(const PartedFormat) _parted; // the format, if its records may be parts
     private OffsetIndex _offsets;
@@ -95,6 +108,8 @@ final class RecordStore
     private ChunkedArray!Join _joins;
     private ChunkedArray!Fragment _fragments;
     private bool _broken; // an append failed half done: the joins may not match the records
+    private size_t _maxRecords; // numbered in its life at most
+    private bool _full; // see full()
 
     private Rebindable!(const TransferringFormat) _transferring; // the format, if its records may send files
     private Rebindable!(const MarkedFormat) _marked; // the format, if it is either: what each record may be
@@ -104,10 +119,13 @@ final class RecordStore
     private shared bool _closing; // its holder is done with it: the readers of leases stop
 
     //! @param source - owned by the store from now on: released when the store is closed (release())
-    this(ByteSource source, LogFormat format)
+    //! @param maxRecords - the records it numbers in its life at most (maxRecords); less for a test
+    this(ByteSource source, LogFormat format, size_t maxRecords = RecordStore.maxRecords)
     {
         _source = source;
+        _ring = cast(RingSource) source;
         _format = format;
+        _maxRecords = maxRecords;
         _parted = cast(const(PartedFormat)) format;
         _transferring = cast(const(TransferringFormat)) format;
         _marked = cast(const(MarkedFormat)) format;
@@ -141,6 +159,8 @@ final class RecordStore
     //! since: while nothing scans its data
     void poll()
     {
+        if (_full && _ring !is null)
+            _ring.stopTaking(); // idempotent
         if (auto polled = cast(PolledSource) _source)
             polled.poll();
     }
@@ -162,6 +182,54 @@ final class RecordStore
     bool lost() const nothrow @nogc
     {
         return _source.state.unreadable;
+    }
+
+    //! The first record left (trim): those before it are gone, the numbers of the others stay
+    size_t first() const pure nothrow @nogc
+    {
+        return _offsets.first;
+    }
+
+    //! A limit of the log's life is reached (an index numbers no more) on a source that keeps only
+    //! some of its bytes (RingSource): the store takes no more records, the bytes after the last
+    //! one are not taken (not waited for), and the source is told to take no more (poll()). A bunch
+    //! that doesn't fit is refused whole: a stream ends up to bunchSize - 1 records short of the limit
+    bool full() const pure nothrow @nogc
+    {
+        return _full;
+    }
+
+    //! @brief The head of the log before `upToOffset` goes: the records before the first one at it
+    //! or after, but the last record found that can be read (length()) stays; their joins, the
+    //! transfers they opened. Nothing goes while the records are leased (RecordsLease): a reader of
+    //! a lease is not waited for. By the holder, while no reader but itself reads the store
+    //! @return what went; nothing (StoreTrim.init) if no record did
+    StoreTrim trim(size_t upToOffset) nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        const from = _offsets.first;
+        const readable = length;
+        if (atomicLoad(_users) != 1 || readable <= from + 1)
+            return StoreTrim.init; // leased, or no record before the last one readable
+        // The offsets of the records ascend
+        size_t record = lowerBoundBy!((OffsetIndexItem item) => item.offset)(_offsets, from, readable, upToOffset);
+        if (record > readable - 1)
+            record = readable - 1;
+        if (record == from)
+            return StoreTrim.init;
+
+        StoreTrim trimmed;
+        trimmed.records = record - from;
+        trimmed.head = _offsets[record].offset;
+        _offsets.releaseBefore(record);
+        // The joins are in the order of their records, the fragments of the file: a fragment of
+        // a join left is after its head, at the head of the bytes or after it
+        _joins.releaseBefore(lowerBoundBy!((const Join j) => j.record)(_joins, _joins.first, _joins.length, record));
+        _fragments.releaseBefore(lowerBoundBy!((const Fragment f) => f.offset)(_fragments, _fragments.first,
+            _fragments.length, trimmed.head));
+        trimmed.transfers = _transfers.trim(record, trimmed.head);
+        return trimmed;
     }
 
     //! The records found so far that can be read: those before the head of a message
@@ -210,7 +278,8 @@ final class RecordStore
     Records records() const pure nothrow @nogc
     {
         const open = _joiner.firstOpenJoin;
-        return Records(this, _format, _parted, length, open == PartJoiner.none ? _joins.length : open, _scannedBytes);
+        return Records(this, _format, _parted, _offsets.first, length, _joins.first,
+            open == PartJoiner.none ? _joins.length : open, _scannedBytes);
     }
 
     //! @brief A lease of the records found so far (records()): they stay open while it is
@@ -279,8 +348,18 @@ final class RecordStore
     //! nothing changes then; for a PartedFormat the store takes nothing more from then on
     bool append(ref const Bunch bunch) nothrow @nogc
     {
-        if (_broken)
+        if (_broken || _full)
             return false;
+        if (!fits(bunch.found.count))
+        {
+            // A limit of the log's life: a stream ends with what it has, the records held go out
+            if (_ring !is null)
+            {
+                _full = true;
+                _joiner.flush();
+            }
+            return false;
+        }
         OffsetIndexItem[bunchSize] items;
         size_t count = 0;
         if (_parted.get is null)
@@ -306,6 +385,19 @@ final class RecordStore
         if (_transferring.get !is null && (bunch.anyMarks & RecordMark.transfer))
             addTransfers(bunch, items[0 .. count], first);
         return true;
+    }
+
+    //! Every index it numbers in has room for `count` records more: as records, joins, fragments,
+    //! messages of transfers (OffsetIndex keeps its far offsets and blocks within its room). The
+    //! catalog of a file that has none keeps none more (Transfers): it doesn't stop the records
+    private bool fits(size_t count) const nothrow @nogc
+    {
+        if (count > _maxRecords - _offsets.length || !_offsets.fits(count))
+            return false;
+        if (_parted.get !is null
+            && (count > _joins.maxLength - _joins.length || count > _fragments.maxLength - _fragments.length))
+            return false;
+        return _transferring.get is null || _ring is null || _transfers.fits(count);
     }
 
     //! Catalogs the messages of transfers among the records of a bunch appended as `items`,
@@ -407,17 +499,21 @@ struct Records
     // The format of the store when they were given: the store may decode by another one later
     private Rebindable!(const LogFormat) _format;
     private Rebindable!(const PartedFormat) _parted; // the format, if its records may be parts
+    private size_t _first; // the records before it are gone (RecordStore.trim)
     private size_t _length;
+    private size_t _firstJoin; // of RecordStore._joins: those before it are gone
     private size_t _joins; // the joined records below _length: RecordStore._joins
     private size_t _scanned; // the bytes split into records when they were given: the end of the last one
 
     private this(const RecordStore store, const LogFormat format, const PartedFormat parted,
-        size_t length, size_t joins, size_t scanned) pure nothrow @nogc
+        size_t first, size_t length, size_t firstJoin, size_t joins, size_t scanned) pure nothrow @nogc
     {
         _store = store;
         _format = format;
         _parted = parted;
+        _first = first;
         _length = length;
+        _firstJoin = firstJoin;
         _joins = joins;
         _scanned = scanned;
     }
@@ -426,6 +522,12 @@ struct Records
     size_t length() const pure nothrow @nogc
     {
         return _length;
+    }
+
+    //! The first record it reads: those before it are gone (RecordStore.trim)
+    size_t first() const pure nothrow @nogc
+    {
+        return _first;
     }
 
     //! The bytes can't be read any more: a record read may be zeros, see decode()
@@ -455,7 +557,7 @@ struct Records
     //! The offset of the record `record` < length in the data of the source
     size_t offsetOf(size_t record) const pure nothrow @nogc
     {
-        assert(record < _length);
+        assert(record >= _first && record < _length);
         return _store._offsets[record].offset;
     }
 
@@ -464,7 +566,7 @@ struct Records
     //! as zeros (lost())
     bool decode(size_t record, ref LogMessage!wchar msg) const nothrow @nogc
     {
-        assert(record < _length);
+        assert(record >= _first && record < _length);
         const format = _format.get;
         const data = _store._source.data;
         const item = _store._offsets[record];
@@ -498,31 +600,25 @@ struct Records
     //! tells which part of how many it is)
     size_t partsOf(size_t record) const pure nothrow @nogc
     {
-        assert(record < _length);
+        assert(record >= _first && record < _length);
         return _store._offsets[record].joined ? 1 + joinOf(record).fragments : 1;
     }
 
     //! The parts of the head `record`: the joins are in the order of their records
     private Join joinOf(size_t record) const pure nothrow @nogc
     {
-        size_t lo = 0, hi = _joins;
-        while (lo < hi)
-        {
-            const mid = lo + (hi - lo) / 2;
-            if (_store._joins[mid].record < record)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
+        const lo = lowerBoundBy!((const Join j) => j.record)(_store._joins, _firstJoin, _joins, record);
         assert(lo < _joins && _store._joins[lo].record == record);
         return _store._joins[lo];
     }
 }
 
 //! @brief A lease of the records of a RecordStore (RecordStore.lease): they stay open while
-//! a copy of it lives, wherever the store's holder is. Read records() on any thread, and
-//! stop once they are closing() (the holder is done with them). Empty when not given by a
-//! store (RecordsLease.init): no records.
+//! a copy of it lives, wherever the store's holder is. Read records() on any thread, from
+//! Records.first on (a lease taken after a trim has its head gone: a record below it is freed
+//! memory, and the assert that guards it is not in a release build), and stop once they are
+//! closing() (the holder is done with them). Empty when not given by a store
+//! (RecordsLease.init): no records.
 //! Let it go deterministically (a scope, destroy()): one the GC collects in an object it
 //! finalizes never lets the store go, so the store and its file stay open for good (on
 //! Windows the file can't be deleted or renamed then until the program exits).
@@ -570,7 +666,7 @@ struct RecordsLease
 version (unittest)
 {
     //! Bytes in memory that may come in parts: the bytes of before don't move
-    private final class TextSource : ByteSource
+    private class TextSource : ByteSource
     {
         private ubyte[] _room;
         private size_t _length;
@@ -591,6 +687,22 @@ version (unittest)
         override const(ubyte)[] data() const pure nothrow @nogc => _room[0 .. _length];
         override State state() const nothrow @nogc => State(_length, Flow.expectsMore, Link.online);
         override void close() nothrow @nogc { closed = true; }
+    }
+
+    //! TextSource that keeps only some of its bytes: counts what it is told
+    private final class RingText : TextSource, RingSource
+    {
+        size_t released; // the head
+        bool stopped; // takes no more
+
+        this(string text)
+        {
+            super(text);
+        }
+
+        override size_t limit() const nothrow @nogc => 1;
+        override void release(size_t head) nothrow @nogc { released = head; }
+        override void stopTaking() nothrow { stopped = true; }
     }
 
     //! Finds and appends the records of the bytes not split yet
@@ -1006,4 +1118,108 @@ unittest
     assert(payloadOf(before, 1) == "[3]" && payloadOf(lease.records, 1) == "[3]",
         "Records given before decode as they did");
     assert(store.length == 2, "the records stay");
+}
+
+@("RecordStore.trim: the records before the cut go, those after read as before, joined ones too")
+unittest
+{
+    // x@0, A1@2 joined with A2@15, B@13, C1@27 joined with C2@39, D@37, y@49
+    const text = "x\nA1 1/2: he\nB\nA2 2/2: llo\nC1 1/2: c\nD\nC2 2/2: d\ny\n";
+    auto store = new RecordStore(new TextSource(text), new PartedText());
+    scanAll(store, true);
+    assert(store.length == 6 && payloadOf(store.records, 3) == "c|d");
+
+    assert(store.trim(26) == StoreTrim(3, 27), "to the first record at the offset or after it");
+    assert(store.first == 3 && store.length == 6);
+    assert(store._joins.first == 1 && store._fragments.first == 1, "the join before it and its part go");
+    const records = store.records;
+    assert(records.first == 3 && records.length == 6);
+    assert(payloadOf(records, 3) == "c|d" && records.partsOf(3) == 2);
+    assert(payloadOf(records, 4) == "D" && payloadOf(records, 5) == "y");
+    assert(records.offsetOf(5) == 49);
+
+    assert(store.trim(1000) == StoreTrim(2, 49), "the last record stays");
+    assert(store.first == 5 && payloadOf(store.records, 5) == "y");
+    assert(store.trim(1000) == StoreTrim.init, "nothing more goes");
+}
+
+@("RecordStore.trim: a message still open stays whole, its parts join it after the cut")
+unittest
+{
+    auto source = new TextSource("x\ny\nA1 1/2: he\nz\n");
+    auto store = new RecordStore(source, new PartedText());
+    scanAll(store, false);
+    assert(store.length == 2, "the records from the open message on wait");
+    assert(store.trim(1000) == StoreTrim(1, 2), "not past what can be read");
+
+    source.add("A2 2/2: llo\n");
+    scanAll(store, false);
+    assert(store.length == 4 && payloadOf(store.records, 2) == "he|llo" && payloadOf(store.records, 3) == "z");
+}
+
+@("RecordStore.trim: nothing goes while the records are leased")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\n"), new PlainTextFormat());
+    scanAll(store, true);
+    {
+        auto lease = store.lease();
+        assert(store.trim(100) == StoreTrim.init && store.first == 0);
+    }
+    assert(store.trim(100) == StoreTrim(2, 8), "the lease is gone");
+}
+
+@("RecordStore.trim: the transfers the records gone opened go with them")
+unittest
+{
+    const text = "FLST 7\nFLDA 7 1\nFLDA 7 2\nx\nFLST 8\n";
+    auto store = new RecordStore(new TextSource(text), new TransferText());
+    scanAll(store, true);
+    assert(store.transfers.length == 2);
+    const trimmed = store.trim(store.records.offsetOf(4));
+    assert(trimmed.records == 4 && trimmed.transfers);
+    assert(store.transfers.first == 1);
+}
+
+@("RecordStore: a store of a ring source that numbers no more takes nothing, lets the records held out")
+unittest
+{
+    auto source = new RingText("x\nA1 1/2: he\ny\nz\n");
+    auto store = new RecordStore(source, new PartedText(), 3);
+    const bunch = store.findRecords(store.data, false);
+    assert(!store.append(bunch), "4 records, 3 numbered");
+    assert(store.full && store.length == 0 && store.scannedBytes == 0);
+
+    source.add("w\n");
+    store.poll();
+    assert(source.stopped, "the source is told to take no more");
+    const more = store.findRecords(store.data, false);
+    assert(!store.append(more), "nothing more is taken");
+}
+
+@("RecordStore: a store that numbers no more lets the records of an open message out")
+unittest
+{
+    auto source = new RingText("x\nA1 1/2: he\ny\n");
+    auto store = new RecordStore(source, new PartedText(), 4);
+    scanAll(store, false);
+    assert(store.length == 1 && store.holding);
+    source.add("z\nw\n");
+    const more = store.findRecords(store.data, false);
+    assert(!store.append(more));
+    assert(store.full && !store.holding && store.length == 3, "the open message is let out as it is");
+    assert(payloadOf(store.records, 1) == "A1 1/2: he");
+}
+
+@("RecordStore: a store of a file that numbers no more fails, it is not full")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("a\nb\nc\n"), new PlainTextFormat(), 2);
+    const bunch = store.findRecords(store.data, true);
+    assert(!store.append(bunch));
+    assert(!store.full && store.length == 0);
 }

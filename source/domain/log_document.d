@@ -854,7 +854,8 @@ class LogDocument : Document
     {
         import std.algorithm : canFind;
 
-        if (sourceLost || index >= _index.messageCount)
+        // Past the messages, or gone with the head of the log
+        if (sourceLost || index >= _index.messageCount || index < _index.firstMessage)
             return AnchorChange(AnchorRefusal.unavailable);
         if (_anchors.has(index) == value)
             return AnchorChange.init;
@@ -4221,4 +4222,16 @@ unittest
         doc.destroy();
     assert(doc.formatChoice.descriptions.length == 0, "a text log takes no FIBEX: not named for it");
     assert(doc.descriptions == DescriptionsState.init, "nothing read");
+}
+
+@("LogDocument.setAnchor: a message gone with the head of the log is unavailable")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto doc = new LogDocument(new MemorySource(cast(const(ubyte)[]) "a\nb\nc\n"), new PlainTextFormat());
+    waitIdle(doc);
+    doc._index.trim(2);
+    assert(doc.setAnchor(0, true).refusal == AnchorRefusal.unavailable);
+    assert(doc.setAnchor(1, true));
 }

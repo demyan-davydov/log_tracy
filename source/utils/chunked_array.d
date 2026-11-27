@@ -1,4 +1,5 @@
 //! ChunkedArray: an array that grows by chunks; its elements never move, its head may be let go.
+//! lowerBoundBy: a binary search of an array by a key of its elements.
 module utils.chunked_array;
 
 //! An array that grows by chunks of memory: elements never move once written,
@@ -198,6 +199,23 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
             unmapPages(_chunks[i], chunkLength * T.sizeof);
         _takenChunks = 0;
     }
+}
+
+//! @brief The first position of [from, to) whose element's `key` is not below `value`, `to` if there
+//! is none: a binary search of anything indexed by position whose keys ascend over the range (a
+//! ChunkedArray from its first element on, an index of offsets)
+size_t lowerBoundBy(alias key, Array, Value)(ref const Array array, size_t from, size_t to, Value value)
+{
+    size_t lo = from, hi = to;
+    while (lo < hi)
+    {
+        const mid = lo + (hi - lo) / 2;
+        if (key(array[mid]) < value)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
 }
 
 // ─── Pages ──────────────────────────────────────────────────────────────────
@@ -440,4 +458,19 @@ unittest
         assert(a.append(cast(uint) i));
     assert(a.allocatedChunks == 2);
     assert(a[Index.chunkLength] == Index.chunkLength);
+}
+
+@("lowerBoundBy: the first element of a range whose key is not below the value, the end past them all")
+unittest
+{
+    Small a;
+    assert(a.append([1, 3, 3, 7, 9, 11]));
+    assert(lowerBoundBy!(x => x)(a, 0, a.length, 3) == 1, "the first of equal ones");
+    assert(lowerBoundBy!(x => x * 2)(a, 0, a.length, 14) == 3, "by a key of the element");
+    assert(lowerBoundBy!(x => x)(a, 0, 3, 5) == 3, "past the range: its end");
+
+    a.releaseBefore(4);
+    assert(lowerBoundBy!(x => x)(a, a.first, a.length, 0) == 4, "below them all: the first left, not a freed one");
+    assert(lowerBoundBy!(x => x)(a, a.first, a.length, 10) == 5);
+    assert(lowerBoundBy!(x => x)(a, a.first, a.length, 12) == 6);
 }

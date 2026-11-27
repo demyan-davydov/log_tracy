@@ -6,7 +6,7 @@
 module domain.index.transfers;
 
 import log_core.log_format : TransferKind, TransferMessage;
-import utils.chunked_array : ChunkedArray;
+import utils.chunked_array : ChunkedArray, lowerBoundBy;
 
 //! What the catalog knows of a transfer
 struct Transfer
@@ -50,6 +50,8 @@ struct Transfers
     enum size_t maxOpen = 64;
 
     private ChunkedArray!(Transfer, 10) _transfers;
+    //! The transfers it numbers in a log's life
+    enum size_t maxTransfers = typeof(_transfers).maxLength;
     private ChunkedArray!Packet _packets;
     private size_t[maxOpen] _open; // the transfers whose next messages may come, oldest first
     private size_t _openCount;
@@ -237,6 +239,43 @@ struct Transfers
     size_t[] inTurnOffsets(size_t i) const pure nothrow
     {
         return offsetsOf(inTurnOf(i));
+    }
+
+    //! The first transfer left (trim): those before it are gone, the numbers of the others stay
+    size_t first() const pure nothrow @nogc
+    {
+        return _transfers.first;
+    }
+
+    //! @brief The head of the log before the record `record` (at `offset`) goes: the transfers it
+    //! opened go, open ones too (their next packets open a transfer of their own, as for a log
+    //! begun during the transfer), and the packets before `offset`. Nobody reads what went
+    //! from now on: called while no other thread reads the catalog
+    //! @return true if a transfer went
+    bool trim(size_t record, size_t offset) nothrow @nogc
+    {
+        // Both in the order of the file: the transfers by the records that opened them, the
+        // packets by their offsets. A transfer left opened at `record` or after, so its packets
+        // are at `offset` or after
+        const bound = lowerBoundBy!((const Transfer t) => t.record)(_transfers, _transfers.first,
+            _transfers.length, record);
+        size_t open = 0;
+        foreach (i; 0 .. _openCount)
+            if (_open[i] >= bound)
+                _open[open++] = _open[i];
+        _openCount = open;
+        _packets.releaseBefore(lowerBoundBy!((const Packet p) => p.offset)(_packets, _packets.first,
+            _packets.length, offset));
+        const gone = bound != _transfers.first;
+        _transfers.releaseBefore(bound);
+        return gone;
+    }
+
+    //! The catalog has room for the transfers and the packets of `messages` messages more:
+    //! past its room it keeps none (a limit of a log's life, the numbers are never reused)
+    bool fits(size_t messages) const pure nothrow @nogc
+    {
+        return messages <= maxTransfers - _transfers.length && messages <= typeof(_packets).maxLength - _packets.length;
     }
 
     //! Forgets every transfer
@@ -464,4 +503,45 @@ unittest
     assert(log.t.length == 0);
     log.add(data(7, 1));
     assert(log.t.length == 1 && !log.t[0].started, "nothing open is left");
+}
+
+@("Transfers.trim: the transfers opened before the cut go, open ones too; their next packets open one of their own")
+unittest
+{
+    Log log;
+    log.add(start(1, 1), data(1, 1), end(1)); // records 0 .. 2: closed
+    log.add(start(2, 3), data(2, 1)); // 3, 4: open
+    log.add(start(3, 1)); // 5, at 600
+    auto t = &log.t;
+    assert(t.trim(5, 600));
+    assert(t.first == 2 && t.length == 3, "the numbers stay");
+    assert(t._packets.first == 2, "the packets before the cut go");
+
+    log.add(data(3, 1), data(2, 2), end(2)); // 6 .. 8
+    assert(t.length == 4, "a packet of a transfer gone opens one");
+    const x = (*t)[3];
+    assert(x.serial == 2 && !x.started && x.record == 7 && x.received == 1 && x.inTurn == 0 && x.ended,
+        "incomplete: its start is not in the log");
+    assert(t.inTurnOffsets(2) == [700], "a transfer after the cut is whole");
+    assert(!t.trim(5, 600), "nothing more goes");
+}
+
+@("Transfers.trim: a transfer the cut doesn't reach stays as it was, open and taking its packets")
+unittest
+{
+    Log log;
+    log.add(start(1, 1), data(1, 1)); // 0, 1
+    log.add(start(2, 2), data(2, 1)); // 2, 3: from 300
+    auto t = &log.t;
+    assert(t.trim(2, 300));
+    log.add(data(2, 2), end(2));
+    assert(t.length == 2 && (*t)[1].ended && t.inTurnOffsets(1) == [400, 500]);
+}
+
+@("Transfers.fits: room for the transfers and the packets of the messages asked for")
+unittest
+{
+    Transfers t;
+    assert(t.fits(32));
+    assert(!t.fits(Transfers.maxTransfers + 1), "past the transfers it can number");
 }
