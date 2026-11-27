@@ -2535,6 +2535,30 @@ unittest
     assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader));
 }
 
+@("LogDocument: a format remembered with its variant stays so when its first bytes are of another format")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_dlt_banner.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    const remembered = FormatChoice("dlt", DltDetector.Variant.noStorageHeader);
+    auto doc = openWithTestClock(path, remembered);
+    waitIdle(doc);
+
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    appendTo(path, "Booting the ECU\nversion 1.2\n"); // a banner before the DLT
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 0 && doc.formatChoice == remembered, "the variant remembered, not the first one");
+}
+
 @("LogDocument: a format picked by hand that its first bytes don't show stays as it was picked")
 unittest
 {

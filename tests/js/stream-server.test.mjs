@@ -14,6 +14,11 @@ test("parseServerArgs: the defaults, then every option", () => {
         { file: "a.log", port: 4000, rate: 500, head: 0, loop: true, udp: true, noStorageHeader: true, help: false });
 });
 
+test("parseServerArgs: a flag takes no value", () => {
+    assert.throws(() => parseServerArgs(["--no-storage-header=false"]), /--no-storage-header/);
+    assert.throws(() => parseServerArgs(["--loop=1"]), /--loop/);
+});
+
 test("parseServerArgs: refuses what it doesn't know", () => {
     assert.throws(() => parseServerArgs(["--speed", "1"]), /unknown option/);
     assert.throws(() => parseServerArgs(["--rate", "fast"]), /--rate/);
@@ -231,4 +236,17 @@ test("createFeed: over records without storage headers, a halved record joins ba
     } finally {
         rmSync(folder, { recursive: true });
     }
+});
+
+test("fileSource: by records, a last record before a few stray bytes is whole, its payload not searched", () => {
+    const carrier = dltRecord("x DLT\x01 inside"); // a storage pattern in its payload
+    const stray = Buffer.from([0x11, 0x22]);
+    const taken = recordsOf(Buffer.concat([carrier, stray]), 2);
+    assert.deepEqual(taken, [carrier, Buffer.alloc(0)]);
+});
+
+test("fileSource: by records in a loop, a last record before a few stray bytes is sent on every pass", () => {
+    const one = dltRecord("first"), last = dltRecord("last");
+    const taken = recordsOf(Buffer.concat([one, last, Buffer.from([0x11, 0x22])]), 4, true);
+    assert.deepEqual(taken, [one, last, one, last]);
 });

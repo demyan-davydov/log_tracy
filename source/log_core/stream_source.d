@@ -131,9 +131,16 @@ final class SpoolWriter
         const life = atomicLoad(_life);
         if (life == Life.left || life == Life.leftEnded)
             return; // left by an earlier stop(): not waited for again
-        const until = MonoTime.currTime + stopWait;
-        while (!done && MonoTime.currTime < until)
-            Thread.sleep(1.msecs);
+        // A thread woken by its transport ends at once: yielded to first, not slept through a tick
+        // of the system's timer (about 15 ms on Windows); a slow one is slept for
+        const started = MonoTime.currTime;
+        for (MonoTime now = started; !done && now - started < stopWait; now = MonoTime.currTime)
+        {
+            if (now - started < 2.msecs)
+                Thread.yield();
+            else
+                Thread.sleep(1.msecs);
+        }
         if (cas(&_life, cast(int) Life.running, cast(int) Life.left))
             return; // it runs still: left, it closes the file
         try

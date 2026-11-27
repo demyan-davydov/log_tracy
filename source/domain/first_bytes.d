@@ -27,7 +27,8 @@ struct FirstBytes
     enum Step
     {
         wait, // not yet: more may come
-        gaveUp, // nothing to tell: the format it was opened with stays
+        gaveUp, // nothing to tell: the format it was opened with stays (a format chosen the bytes
+        // don't show too)
         told, // the choice the bytes tell
     }
 
@@ -73,11 +74,18 @@ struct FirstBytes
             _firstAt = now;
         if (bytes.length < detectBytes && now - _firstAt < detectWait)
             return Step.wait; // too few to tell yet
-        if (toldBy(bytes, choice))
+        final switch (toldBy(bytes, choice))
         {
+        case Told.choice:
             _path = null;
             _again = false;
             return Step.told;
+        case Told.another:
+            _path = null; // what was chosen stays, its variant too: the bytes tell none of it
+            _again = false;
+            return Step.gaveUp;
+        case Told.nothing:
+            break;
         }
         if (bytes.length > _tried)
         {
@@ -91,22 +99,32 @@ struct FirstBytes
         return Step.gaveUp;
     }
 
-    //! @brief The choice `bytes` tell: by detection, or the variant of the format chosen. A format
-    //! chosen that doesn't read them stays as it was chosen, unless no format reads them at all
-    //! @returns false if no format reads them
-    private bool toldBy(const(ubyte)[] bytes, out FormatChoice choice)
+    //! What the bytes tell (toldBy)
+    private enum Told
+    {
+        choice, // the format, or the variant of the one chosen
+        another, // the format chosen doesn't read them, another does: what was chosen stays
+        nothing, // no format reads them (yet)
+    }
+
+    //! @brief What `bytes` tell: by detection, or the variant of the format chosen, in `choice`
+    //! when it is Told.choice. A format chosen that doesn't read them stays as it was chosen, its
+    //! variant too, unless no format reads them at all
+    private Told toldBy(const(ubyte)[] bytes, out FormatChoice choice)
     {
         if (_id is null)
         {
             try
                 detectFormat(_path, bytes, choice);
             catch (Exception)
-                return false;
-            return true;
+                return Told.nothing;
+            return Told.choice;
         }
         bool reads;
         choice = choiceFor(_id, _path, bytes, reads);
-        return reads || detectedFormatId(_path, bytes).length != 0;
+        if (reads)
+            return Told.choice;
+        return detectedFormatId(_path, bytes).length != 0 ? Told.another : Told.nothing;
     }
 }
 
@@ -205,9 +223,11 @@ unittest
     assert(dlt.step(headerless(), later, choice) == FirstBytes.Step.told);
     assert(choice == told);
 
-    auto logcat = FirstBytes("x.log", "logcat");
+    // Text the chosen format doesn't read, another one does: what was chosen stays, its variant
+    // too (DLT remembered without storage header, a device printing a banner first)
+    auto banner = FirstBytes("udp://:1", "dlt");
     const notes = cast(const(ubyte)[]) "just notes\nnothing else\n";
-    assert(logcat.step(notes, at(1), choice) == FirstBytes.Step.wait);
-    assert(logcat.step(notes, later, choice) == FirstBytes.Step.told);
-    assert(choice.id == "logcat", "text another format reads: the one chosen stays");
+    assert(banner.step(notes, at(1), choice) == FirstBytes.Step.wait);
+    assert(banner.step(notes, later, choice) == FirstBytes.Step.gaveUp, "no variant told: none to change to");
+    assert(!banner.active);
 }

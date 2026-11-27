@@ -55,6 +55,8 @@ final class SharedSource : ByteSource, PolledSource
 
     override void poll()
     {
+        if (_closed) // as data(): this holder let it go
+            return;
         if (auto polled = cast(PolledSource) _core.source)
             polled.poll();
     }
@@ -119,6 +121,8 @@ unittest
 
     first.close();
     first.close(); // a holder closes once
+    first.poll();
+    assert(counting.polls == 1, "a holder that let go polls nothing");
     assert(counting.closes == 0, "the other holds it");
     assert(second.data == [1, 2, 3]);
     assert(first.data.length == 0, "closed for this holder");

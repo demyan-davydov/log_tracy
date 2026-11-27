@@ -70,10 +70,12 @@ export function parseServerArgs(argv) {
     const least = { port: 1, rate: 1, head: 0 };
     for (let i = 0; i < argv.length; i++) {
         const [name, inline] = argv[i].split(/=(.*)/s);
-        if (name === "--help" || name === "-h") options.help = true;
-        else if (name === "--loop") options.loop = true;
-        else if (name === "--udp") options.udp = true;
-        else if (name === "--no-storage-header") options.noStorageHeader = true;
+        const flag = { "--help": "help", "-h": "help", "--loop": "loop", "--udp": "udp",
+            "--no-storage-header": "noStorageHeader" }[name];
+        if (flag) {
+            if (inline !== undefined) throw new Error(`${name} takes no value`);
+            options[flag] = true;
+        }
         else if (name.startsWith("--") && name.slice(2) in least) {
             const key = name.slice(2);
             const value = inline ?? argv[++i];
@@ -252,7 +254,8 @@ function recordFrom(bytes, from, final) {
     }
     const after = bytes.length - end;
     if (after > 0 && after < 4 && !final) return null; // what follows can't be told yet
-    if (after > 0 && storageHeaderFrom(bytes, end, end + 4) !== end) {
+    // A few bytes at the end of the file are no header to look for: the record is as it is
+    if (after >= 4 && storageHeaderFrom(bytes, end, end + 4) !== end) {
         const inside = storageHeaderFrom(bytes, start + storage, end);
         if (inside >= 0) end = inside;
     }
@@ -267,14 +270,20 @@ export function fileSource(path, loop, { records = false, noStorageHeader = fals
     const block = Buffer.alloc(64 << 10);
     let position = 0, rest = Buffer.alloc(0);
     let unitsThisPass = 0; // a file whose pass gives none is not read again (no whole record)
+    // The last record of a pass, whole, that waited for what follows it: sent before the next pass
+    let passTail = null;
     const more = () => {
         let read = readSync(fd, block, 0, block.length, position);
         if (read === 0 && loop && position > 0) {
-            if (byRecords && unitsThisPass === 0) return false; // the rest of a text file is a line
+            const last = byRecords ? recordFrom(rest, 0, true) : null;
+            if (byRecords && unitsThisPass === 0 && !last) return false; // the rest of a text file is a line
             unitsThisPass = 0;
             // A last line with no line break: not to be one with the first of the next pass
             if (!dlt && rest.length) rest = Buffer.concat([rest, Buffer.from("\n")]);
-            else if (byRecords) rest = Buffer.alloc(0); // a record cut by the end is no record
+            else if (byRecords) { // a record cut by the end is no record
+                passTail = last ? rest.subarray(last.start, last.end) : null;
+                rest = Buffer.alloc(0);
+            }
             position = 0;
             read = readSync(fd, block, 0, block.length, position);
         }
@@ -338,6 +347,12 @@ export function fileSource(path, loop, { records = false, noStorageHeader = fals
             rest = rest.subarray(start >= 0 ? start : Math.max(from, rest.length - 3));
             from = 0;
             if (!more()) final = true;
+            if (passTail) {
+                parts.push(noStorageHeader ? passTail.subarray(storageSizeAt(passTail, 0)) : passTail);
+                passTail = null;
+                taken++;
+                unitsThisPass++;
+            }
         }
         rest = rest.subarray(from);
         return Buffer.concat(parts);
