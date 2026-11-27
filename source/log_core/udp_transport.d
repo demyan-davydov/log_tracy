@@ -5,6 +5,7 @@ import core.time : msecs;
 import log_core.byte_source : ByteSource;
 import log_core.datagram_framer : DatagramFramer;
 import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt;
+import utils.wake_signal : WakeSignal;
 import std.socket : InternetAddress, Socket, SocketSet, UdpSocket;
 
 //! @brief What a UdpTransport listens on (a group of multicast and its interface go here)
@@ -18,12 +19,10 @@ struct UdpEndpoint
 //! anyone sends can't be told. A port that can't be bound (taken by another program) is tried
 //! again once per retry delay; it never gives up by itself, only stop() ends it. Datagrams
 //! are made into bytes by a DatagramFramer. Everything of the socket is done by the thread of
-//! read(): a non-blocking socket waited on in slices, so stop() needs no wake-up and the
-//! socket is never closed while a read waits on it. IPv4 only.
+//! read(): a non-blocking socket waited on with a WakeSignal that stop() fires, so the socket is
+//! never closed while a read waits on it. IPv4 only.
 final class UdpTransport : Transport
 {
-    //! The longest a wait for a datagram lasts before it looks at stop(), and the slice of a pause
-    private enum slice = 100.msecs;
     //! What the system is asked to keep of datagrams not read yet; it may give less
     private enum receiveBufferSize = 4 << 20;
 
@@ -31,6 +30,7 @@ final class UdpTransport : Transport
     private RetryPace _pace;
     private TransportState _state;
     private Socket _socket; // of read() only
+    private WakeSignal _wake; // fired by stop(): wakes the waits of read()
     private SocketSet _readable; // of read() only, made once
     private DatagramFramer _framer; // of read() only
 
@@ -39,7 +39,8 @@ final class UdpTransport : Transport
     {
         _endpoint = endpoint;
         _pace = RetryPace(retryDelayMsecs);
-        _readable = new SocketSet(1);
+        _readable = new SocketSet(2);
+        _wake = new WakeSignal;
     }
 
     override size_t read(ubyte[] buffer)
@@ -50,7 +51,7 @@ final class UdpTransport : Transport
                 return fill(buffer);
             if (_socket is null)
             {
-                if (!waitForAttempt(_pace, _state, slice) || !openSocket())
+                if (!waitForAttempt(_pace, _state, _wake) || !openSocket())
                     continue;
                 _state.setLink(ByteSource.Link.online);
             }
@@ -58,6 +59,7 @@ final class UdpTransport : Transport
                 receiveOne();
         }
         dropSocket();
+        _wake.close();
         _state.finish();
         return 0;
     }
@@ -70,6 +72,7 @@ final class UdpTransport : Transport
     override void stop() nothrow
     {
         _state.stop();
+        _wake.fire();
     }
 
     private bool stopped() const nothrow @nogc
@@ -118,7 +121,7 @@ final class UdpTransport : Transport
         }
     }
 
-    //! Waits a slice for a datagram
+    //! Waits for a datagram, or stop()
     //! @return true if one may be there
     private bool waitReadable()
     {
@@ -126,8 +129,9 @@ final class UdpTransport : Transport
         {
             _readable.reset();
             _readable.add(_socket);
+            _readable.add(_wake.socket);
             // -1: a signal broke the wait (EINTR)
-            return Socket.select(_readable, null, null, slice) > 0;
+            return Socket.select(_readable, null, null) > 0 && _readable.isSet(_socket);
         }
         catch (Exception)
         {
@@ -291,7 +295,7 @@ unittest
 
     const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 3.seconds, "close() waited for the port");
+    assert(MonoTime.currTime - started < 50.msecs, "stop() wakes the wait: no slice is waited out");
     assert(source.state.ended);
 }
 

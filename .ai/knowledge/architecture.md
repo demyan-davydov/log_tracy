@@ -335,24 +335,27 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   kill and nothing is cleaned at the start; the writer writes at offsets (`pwrite`, `WriteFile`
   with an offset) and the reader maps a copy of the handle (`MappedFile.of`). A closed source
   keeps its last tail. A transport keeps its `TransportState` (stop asked, link told) and
-  `RetryPace` (one attempt per delay at most) from `log_core/transport`.
+  `RetryPace` (one attempt per delay at most) from `log_core/transport`, and a `WakeSignal`
+  (`utils/wake_signal`: a pair of sockets, fired once for good) that its `stop()` fires: every
+  wait of the thread that reads waits on it too (`waitForAttempt`, `select`, `poll`), so a stop
+  breaks it at once, with no slices to wait out.
   `close()` stops and joins the thread: the holder calls it once no pass reads `data()` (the
   slices are gone), never from a finalizer, and always (a source not closed leaves a thread, and
   its spool until the process ends).
   `TcpTransport` (`log_core/tcp_transport`, `std.socket`) is the first transport: a client that
   connects again at every loss (`retrying`, at most one attempt per retry delay) and never ends
-  by itself; `stop()` shuts the connection down and breaks the waits of a connection under way
-  and of the pause (not the resolver of a host name).
+  by itself; `stop()` shuts the connection down and fires the signal that the wait of a connection
+  under way and the pause wait on (not the resolver of a host name).
   `UartTransport` (`log_core/uart_transport`, over `utils/serial_port`: a tty of Posix, a COM
   port of Windows, 8N1 raw) opens the port again when it is gone or not there yet, with the same
-  rate of attempts; it reads in slices of 50 ms, so `stop()` needs no wake-up and the port is
-  closed by the thread that reads it.
+  rate of attempts; a read of the port waits on the port and the signal (`SerialPort.read` with a
+  wake handle, `poll`), on Windows in slices of 50 ms (a `ReadFile` the signal can't break), and
+  the port is closed by the thread that reads it.
   `UdpTransport` (`log_core/udp_transport`, `std.socket`, IPv4) listens on a local port of every
   address (`UdpEndpoint`; the tests bind the loopback): `online` once the port is bound (whether
   anyone sends can't be told), `retrying` while it can't be (another program holds it), with the
-  same rate of attempts; a non-blocking socket waited on in slices of 100 ms by the thread that
-  reads, as UART (both pause by `waitForAttempt` of `log_core/transport`; TCP waits on a
-  condition its `stop()` notifies). A datagram is made bytes by `DatagramFramer`
+  same rate of attempts; a non-blocking socket waited on with the signal by the thread that
+  reads (all three pause by `waitForAttempt` of `log_core/transport`). A datagram is made bytes by `DatagramFramer`
   (`log_core/datagram_framer`, socket-free): an empty one is skipped (a read of 0 ends a
   stream), the stream is text or binary by its first datagram with more than NULs
   (`looksLikeText`, decided once), a text one loses its trailing NULs and gets a "\n" when it

@@ -7,16 +7,18 @@ import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt
 import std.conv : to;
 import std.exception : enforce;
 import utils.serial_port : isSupportedBaud, SerialPort;
+import utils.wake_signal : WakeSignal;
 
 //! @brief A serial port, 8N1 raw bytes, opened again when it is gone (a USB adapter pulled out
 //! and plugged in) or can't be opened yet. It never gives up by itself: only stop() ends it.
 //! It tries to open it once per retry delay at most. Everything of the port is done by the
-//! thread of read(): it waits in slices, so stop() needs no wake-up and the port is never
-//! closed while a read waits on it. Opening a port is not interrupted by stop() (a driver that
-//! hangs in it holds close() of the source).
+//! thread of read(): it waits with a WakeSignal that stop() fires, so the port is never closed
+//! while a read waits on it. On Windows a read of the port waits in slices instead (a read of
+//! the system that a signal can't break). Opening a port is not interrupted by stop() (a driver
+//! that hangs in it holds close() of the source).
 final class UartTransport : Transport
 {
-    //! The longest a read of the port waits before it looks at stop(), and the slice of a pause
+    //! Windows: the longest a read of the port waits before it looks at stop()
     private enum slice = 50;
 
     private string _port;
@@ -24,6 +26,7 @@ final class UartTransport : Transport
     private RetryPace _pace;
     private TransportState _state;
     private SerialPort _serial; // of read() only
+    private WakeSignal _wake; // fired by stop(): wakes the pause of a retry and a read of the port
 
     //! @param port - `/dev/ttyUSB0`, `/dev/cu.usbserial-1`, `COM3`
     //! @param retryDelayMsecs - the least between the starts of two attempts to open it
@@ -33,6 +36,7 @@ final class UartTransport : Transport
         enforce(isSupportedBaud(baud), "the speed " ~ baud.to!string ~ " is not supported");
         _port = port;
         _baud = baud;
+        _wake = new WakeSignal;
         _pace = RetryPace(retryDelayMsecs);
     }
 
@@ -42,11 +46,14 @@ final class UartTransport : Transport
         {
             if (!_serial.isOpen)
             {
-                if (!waitForAttempt(_pace, _state, slice.msecs) || !tryOpen())
+                if (!waitForAttempt(_pace, _state, _wake) || !tryOpen())
                     continue;
                 _state.setLink(ByteSource.Link.online);
             }
-            const n = _serial.read(buffer, slice);
+            version (Posix)
+                const n = _serial.read(buffer, -1, _wake.handle);
+            else
+                const n = _serial.read(buffer, slice);
             if (n > 0)
                 return n;
             if (n < 0) // the device is gone
@@ -56,6 +63,7 @@ final class UartTransport : Transport
             }
         }
         _serial.close();
+        _wake.close();
         _state.finish();
         return 0;
     }
@@ -68,6 +76,7 @@ final class UartTransport : Transport
     override void stop() nothrow
     {
         _state.stop();
+        _wake.fire();
     }
 
     private bool stopped() const nothrow @nogc
@@ -136,7 +145,7 @@ unittest
 
     const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 3.seconds, "close() waited for the port");
+    assert(MonoTime.currTime - started < 25.msecs, "stop() wakes the read: no slice is waited out");
     assert(source.state.ended);
 }
 
@@ -144,13 +153,13 @@ version (Posix)
 @("UartTransport: a port that is not there is shown as retrying, close() breaks the pause")
 unittest
 {
-    auto source = new StreamSource(new UartTransport("/dev/log_tracy_no_such_port", 9600, 20));
+    auto source = new StreamSource(new UartTransport("/dev/log_tracy_no_such_port", 9600, 10_000));
     Thread.sleep(60.msecs);
     assert(source.state.link == ByteSource.Link.retrying && source.state.expectsMore);
 
     const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 3.seconds, "close() waited for the pause");
+    assert(MonoTime.currTime - started < 25.msecs, "stop() wakes the pause: no slice is slept out");
 }
 
 version (Posix)

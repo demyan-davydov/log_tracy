@@ -5,6 +5,7 @@ import core.atomic : atomicLoad, atomicStore;
 import core.thread : Thread;
 import core.time : Duration, MonoTime, msecs;
 import log_core.byte_source : ByteSource;
+import utils.wake_signal : WakeSignal;
 
 //! @brief Where the bytes of a stream come from: a connection that may drop and be tried
 //! again. It reconnects by itself; the source only reads. Called from the thread of the
@@ -21,12 +22,13 @@ interface Transport
     ByteSource.Link link() const nothrow @nogc;
 
     //! Makes a read that waits return 0, and every one after it. Idempotent. It must break
-    //! every wait of the transport: a connection being made, a connection being tried again,
-    //! a read of a port. close() of the source waits for the thread of the transport, and the
-    //! interface that calls it must not hang (a resolver or the open of a device that can't be
-    //! interrupted are the exceptions, to be written in the transport). It doesn't release the handle of the port or the
-    //! socket while a read waits on it: the transport does that itself once its read has
-    //! returned 0
+    //! every wait of the transport at once: a connection being made, a connection being tried
+    //! again, a read of a port (a WakeSignal fired with the waits on it, or a shutdown of the
+    //! socket). close() of the source waits for the thread of the transport, and the interface
+    //! that calls it must not hang (a resolver or the open of a device that can't be interrupted
+    //! are the exceptions, to be written in the transport). It doesn't release the handle of the
+    //! port or the socket while a read waits on it: the transport does that itself once its read
+    //! has returned 0
     void stop() nothrow;
 }
 
@@ -98,17 +100,20 @@ struct RetryPace
     }
 }
 
-//! Waits until an attempt may start by `pace`, sleeping in slices to look at stop() (for a
-//! transport whose stop() wakes nothing up), and counts the attempt as started
+//! Waits until an attempt may start by `pace`, on `wake` (what stop() of the transport fires),
+//! and counts the attempt as started
 //! @return false when stop() came
-bool waitForAttempt(ref RetryPace pace, ref const TransportState state, Duration slice)
+bool waitForAttempt(ref RetryPace pace, ref const TransportState state, WakeSignal wake)
 {
     for (;;)
     {
         const left = pace.untilNext;
         if (state.stopped || left <= Duration.zero)
             break;
-        Thread.sleep(left < slice ? left : slice);
+        try
+            wake.wait(left);
+        catch (Exception) // the signal can't be waited on: slept, in short steps
+            Thread.sleep(left < 10.msecs ? left : 10.msecs);
     }
     if (state.stopped)
         return false;
@@ -147,14 +152,43 @@ unittest
 @("waitForAttempt: the first attempt at once, the next after the delay, none once stopped")
 unittest
 {
+    import utils.wake_signal : WakeSignal;
+
     auto pace = RetryPace(30);
     TransportState state;
-    assert(waitForAttempt(pace, state, 5.msecs));
+    auto wake = new WakeSignal;
+    scope (exit)
+        wake.close();
+    assert(waitForAttempt(pace, state, wake));
     const started = MonoTime.currTime;
-    assert(waitForAttempt(pace, state, 5.msecs));
+    assert(waitForAttempt(pace, state, wake));
     assert(MonoTime.currTime - started >= 25.msecs, "the second attempt waits for the delay");
     state.stop();
-    assert(!waitForAttempt(pace, state, 5.msecs));
+    assert(!waitForAttempt(pace, state, wake));
+}
+
+@("waitForAttempt: stop() and its signal from another thread end a long pause at once")
+unittest
+{
+    import core.time : seconds;
+    import utils.wake_signal : WakeSignal;
+
+    auto pace = RetryPace(10_000);
+    TransportState state;
+    auto wake = new WakeSignal;
+    scope (exit)
+        wake.close();
+    assert(waitForAttempt(pace, state, wake));
+    auto stopping = new Thread({
+        Thread.sleep(20.msecs);
+        state.stop();
+        wake.fire();
+    });
+    stopping.start();
+    const started = MonoTime.currTime;
+    assert(!waitForAttempt(pace, state, wake));
+    assert(MonoTime.currTime - started < 1.seconds, "woken, not slept through the delay");
+    stopping.join();
 }
 
 @("RetryPace: a delay of nothing or less is a millisecond")

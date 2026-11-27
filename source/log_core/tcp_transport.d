@@ -1,11 +1,11 @@
 //! TcpTransport: a TCP connection as the Transport of a StreamSource (DLT from a device, text).
 module log_core.tcp_transport;
 
-import core.sync.condition : Condition;
 import core.sync.mutex : Mutex;
 import core.time : Duration, MonoTime, msecs, seconds;
 import log_core.byte_source : ByteSource;
-import log_core.transport : RetryPace, Transport, TransportState;
+import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt;
+import utils.wake_signal : WakeSignal;
 import std.socket : Address, getAddress, Socket, SocketOption, SocketOptionLevel, SocketSet, SocketShutdown,
     SocketType;
 
@@ -15,10 +15,8 @@ import std.socket : Address, getAddress, Socket, SocketOption, SocketOptionLevel
 //! on after it (the format finds the next record).
 final class TcpTransport : Transport
 {
-    //! The longest an attempt waits for one address, and the slice it waits in between looks
-    //! at stop()
+    //! The longest an attempt waits for one address
     private enum connectTimeout = 5.seconds;
-    private enum slice = 100.msecs;
 
     //! Where to connect
     private struct Endpoint
@@ -30,8 +28,8 @@ final class TcpTransport : Transport
     private Endpoint _endpoint;
     private RetryPace _pace;
     private TransportState _state;
-    private Mutex _mutex; // guards _socket and is what the pause of a retry waits on
-    private Condition _wake;
+    private Mutex _mutex; // guards _socket
+    private WakeSignal _wake; // fired by stop(): wakes the pause of a retry and a connection being made
     private Socket _socket; // the connection now: made by read(), shut down by stop()
 
     //! @param host - a name or an address; resolved at every attempt (a resolver that is slow
@@ -42,7 +40,7 @@ final class TcpTransport : Transport
         _endpoint = Endpoint(host, port);
         _pace = RetryPace(retryDelayMsecs);
         _mutex = new Mutex;
-        _wake = new Condition(_mutex);
+        _wake = new WakeSignal;
     }
 
     override size_t read(ubyte[] buffer)
@@ -51,7 +49,7 @@ final class TcpTransport : Transport
         {
             if (_socket is null)
             {
-                if (!waitForAttempt())
+                if (!waitForAttempt(_pace, _state, _wake))
                     break;
                 if (!connect())
                     continue;
@@ -66,6 +64,7 @@ final class TcpTransport : Transport
             _state.setLink(ByteSource.Link.retrying);
         }
         dropConnection();
+        _wake.close();
         _state.finish();
         return 0;
     }
@@ -78,11 +77,11 @@ final class TcpTransport : Transport
     override void stop() nothrow
     {
         _state.stop();
+        _wake.fire();
         try
         {
             synchronized (_mutex)
             {
-                _wake.notifyAll();
                 if (_socket !is null)
                     _socket.shutdown(SocketShutdown.BOTH); // the read that waits on it returns
             }
@@ -97,29 +96,8 @@ final class TcpTransport : Transport
         return _state.stopped;
     }
 
-    //! Waits until an attempt may start: one retry delay after the start of the last one
-    //! @return false when stop() came
-    private bool waitForAttempt()
-    {
-        synchronized (_mutex)
-        {
-            for (;;)
-            {
-                const left = _pace.untilNext;
-                if (stopped || left <= Duration.zero)
-                    break;
-                _wake.wait(left);
-            }
-            if (stopped)
-                return false;
-            _pace.started();
-        }
-        return true;
-    }
-
     //! One attempt, through the addresses of the host in turn: true with `_socket` the
-    //! connection. It waits in slices to look at stop(): a connection of the system is not
-    //! interrupted otherwise
+    //! connection. A connection being made is waited for with the signal stop() fires
     private bool connect()
     {
         try
@@ -147,15 +125,19 @@ final class TcpTransport : Transport
             socket.blocking = false;
             socket.connect(address); // returns while it is under way
             const deadline = MonoTime.currTime + connectTimeout;
+            auto woken = new SocketSet;
             auto writable = new SocketSet;
             auto failed = new SocketSet;
             while (!stopped && MonoTime.currTime < deadline)
             {
+                woken.reset();
                 writable.reset();
                 failed.reset();
+                woken.add(_wake.socket);
                 writable.add(socket);
                 failed.add(socket);
-                if (Socket.select(null, writable, failed, slice) > 0)
+                if (Socket.select(woken, writable, failed, deadline - MonoTime.currTime) > 0
+                    && (writable.isSet(socket) || failed.isSet(socket)))
                 {
                     int error;
                     socket.getOption(SocketOptionLevel.SOCKET, SocketOption.ERROR, error);
@@ -339,6 +321,21 @@ unittest
     assert(source.state.link == ByteSource.Link.retrying && source.state.expectsMore);
     source.close();
     assert(MonoTime.currTime - started < 3.seconds, "close() waited for the transport");
+    assert(source.state.ended);
+}
+
+@("TcpTransport: close() breaks a connection being made at once")
+unittest
+{
+    import core.thread : Thread;
+
+    // An address nobody answers: the attempt waits for it (a network that refuses it at once
+    // tells nothing here)
+    auto source = new StreamSource(new TcpTransport("10.255.255.1", 3490, 10_000));
+    Thread.sleep(30.msecs);
+    const started = MonoTime.currTime;
+    source.close();
+    assert(MonoTime.currTime - started < 50.msecs, "stop() wakes the attempt: no slice is waited out");
     assert(source.state.ended);
 }
 

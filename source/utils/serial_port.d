@@ -56,11 +56,23 @@ struct SerialPort
         if (!isOpen)
             return -1;
         version (Posix)
-            return readPosix(buffer, timeoutMsecs);
+            return readPosix(buffer, timeoutMsecs > 0 ? timeoutMsecs : 0, -1);
         else version (Windows)
             return readWindows(buffer, timeoutMsecs);
         else
             return -1;
+    }
+
+    //! @brief Waits for bytes, or until `wakeHandle` is readable (a WakeSignal of the reader,
+    //! fired by its stop), and takes what there is (POSIX)
+    //! @param timeoutMsecs - the longest wait; less than 0: no limit
+    //! @return as read(): 0 when woken or none came in time
+    version (Posix) ptrdiff_t read(ubyte[] buffer, int timeoutMsecs, int wakeHandle) nothrow @nogc
+    {
+        assert(buffer.length > 0, "a read into nothing would read as a port that is gone");
+        if (!isOpen)
+            return -1;
+        return readPosix(buffer, timeoutMsecs < 0 ? -1 : timeoutMsecs, wakeHandle);
     }
 
     //! Releases the port. Idempotent
@@ -115,14 +127,17 @@ struct SerialPort
             done = true;
         }
 
-        private ptrdiff_t readPosix(ubyte[] buffer, int timeoutMsecs) nothrow @nogc
+        //! @param timeoutMsecs - as poll() takes it: -1 no limit
+        //! @param wakeHandle - also waited on, -1: none
+        private ptrdiff_t readPosix(ubyte[] buffer, int timeoutMsecs, int wakeHandle) nothrow @nogc
         {
             import core.stdc.errno : EAGAIN, EINTR, errno;
             import core.sys.posix.poll : poll, pollfd, POLLERR, POLLHUP, POLLIN, POLLNVAL;
             import core.sys.posix.unistd : posixRead = read, usleep;
 
-            pollfd waiting = pollfd(_fd, POLLIN, 0);
-            const ready = poll(&waiting, 1, timeoutMsecs > 0 ? timeoutMsecs : 0);
+            pollfd[2] fds = [pollfd(_fd, POLLIN, 0), pollfd(wakeHandle, POLLIN, 0)];
+            const ready = poll(fds.ptr, wakeHandle >= 0 ? 2 : 1, timeoutMsecs);
+            const waiting = fds[0];
             if (ready == 0)
                 return 0;
             if (ready < 0)
@@ -349,6 +364,42 @@ unittest
     port.close();
     assert(!port.isOpen);
     port.close(); // idempotent
+}
+
+version (Posix)
+@("SerialPort: a read with a wake handle waits with no limit, until bytes come or the handle is readable")
+unittest
+{
+    import core.sys.posix.unistd : pipe, posixClose = close, posixWrite = write;
+    import core.thread : Thread;
+    import core.time : msecs, seconds, MonoTime;
+
+    auto pty = Pty.make();
+    SerialPort port;
+    port.open(pty.slavePath, 115_200);
+    scope (exit)
+        port.close();
+    int[2] wake;
+    assert(pipe(wake) == 0);
+    scope (exit)
+    {
+        posixClose(wake[0]);
+        posixClose(wake[1]);
+    }
+
+    ubyte[64] buffer;
+    pty.send("one\n");
+    assert(port.read(buffer[], -1, wake[0]) == 4, "the bytes, without waiting for the handle");
+    auto waking = new Thread({
+        Thread.sleep(30.msecs);
+        ubyte[1] one = [1];
+        posixWrite(wake[1], one.ptr, 1);
+    });
+    waking.start();
+    const started = MonoTime.currTime;
+    assert(port.read(buffer[], -1, wake[0]) == 0, "woken: no bytes, the port not gone");
+    assert(MonoTime.currTime - started < 5.seconds);
+    waking.join();
 }
 
 version (Posix)
