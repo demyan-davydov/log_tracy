@@ -1,7 +1,8 @@
 // A TCP server that sends a log as it is written, to try the streams of Log Tracy by hand: the
 // app is its client (File, Open Stream...). Keys pause it, drop the connection, take the server
-// down and cut a line in two. With --udp it sends datagrams to the port the app listens on
-// instead, a line or a DLT record each. The options: `node scripts/utils/stream-server.mjs --help`.
+// down and cut a unit in two. With --udp it sends datagrams to the port the app listens on
+// instead, a line or a DLT record each; --no-storage-header sends the records of a DLT file
+// without their storage headers. The options: `node scripts/utils/stream-server.mjs --help`.
 // Tests: tests/js/stream-server.test.mjs.
 import { closeSync, openSync, readSync, realpathSync } from "node:fs";
 import { createSocket } from "node:dgram";
@@ -11,39 +12,68 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const serverUsage = `A TCP server that sends a log to whoever connects: a try of the streams of Log Tracy.
+With --udp it sends datagrams to a port instead.
 
 Usage: node scripts/utils/stream-server.mjs [file] [options]
 
-  file         what to send; without it, made-up lines of Android logcat, numbered.
-               A DLT file with storage headers is sent in pieces as it is (records cut
-               anywhere), any other file line by line
-  --port N     where to listen, on 127.0.0.1 (default 3490)
-  --rate N     lines a second (default 10); for a DLT file, KiB a second
-  --head N     lines (KiB) sent at once to the first client, to tell the format by (default 50)
+What is sent:
+  (no file)    made-up lines of Android logcat, numbered, one after another
+  a text file  line by line
+  a DLT file   with storage headers (of version 1 or 2, messages of version 1 or 2, mixed):
+               over TCP in pieces of 1 KiB as it is, records cut anywhere, as a file is
+               copied; over UDP a whole record a datagram; with --no-storage-header a whole
+               record at a time without its storage header, over TCP and UDP alike
+
+Options:
+  --port N     where to listen, on 127.0.0.1 (default 3490); with --udp, where to send
+  --rate N     units a second (default 10): lines, records, or KiB of a DLT file over TCP
+  --head N     units sent at once to the first client, to tell the format by (default 50)
   --loop       the file again from its start when it ends
   --udp        not a server: sends datagrams to 127.0.0.1:<port>, where the app listens
                (open udp://:<port>): a line each, without its line break, or a whole DLT
-               record each (storage version 1 only); --rate and --head count records then
+               record each
+  --no-storage-header
+               a DLT file sent as a DLT daemon (over TCP) or an ECU (over UDP) sends it:
+               each record without its storage header; --rate and --head count records
   -h, --help   this help
 
-Nothing is sent while no client is connected, so no line is lost between two connections.
+Keys, in the terminal it runs in:
+  p  pause / go on            b  a burst: 100 000 lines or records, or 10 MiB of DLT pieces
+  h  half a unit (a line, a record, a piece), then its rest 3 s later: a cut first message
+  d  drop the connection      the app connects again
+  x  take the server down / up
+  s  how much was sent        q  quit (Ctrl+C too)
+  With --udp only p, s and q.
+
+Nothing is sent while no client is connected, so no unit is lost between two connections.
 With --udp it is sent whether the app listens or not: UDP can't tell.
+
+Examples:
+  node scripts/utils/stream-server.mjs
+      logcat lines over TCP: open tcp://127.0.0.1:3490 in the app
+  node scripts/build.mjs gen-log build/v2.dlt --format dlt-v2 --count 10000
+  node scripts/utils/stream-server.mjs build/v2.dlt --no-storage-header --rate 20
+      DLT of version 2 as a DLT daemon sends it, 20 messages a second
+  node scripts/utils/stream-server.mjs build/v2.dlt --udp --port 3491 --no-storage-header
+      the same as datagrams: open udp://:3491 in the app
 `;
 
-const keysHelp = `keys:  p  pause / go on          b  a burst of 100 000 lines (10 MiB of DLT)
-       h  half a line, then its rest 3 s later
+const keysHelp = `keys:  p  pause / go on          b  a burst (100 000 lines or records, 10 MiB of DLT)
+       h  half a unit, then its rest 3 s later
        d  drop the connection (the app connects again)
-       x  take the server down / up    s  how much was sent    q  quit`;
+       x  take the server down / up    s  how much was sent    q  quit    (--help: all of it)`;
 
 /// The command line: `{ file, port, rate, head, loop, udp, help }`.
 export function parseServerArgs(argv) {
-    const options = { file: null, port: 3490, rate: 10, head: 50, loop: false, udp: false, help: false };
+    const options = { file: null, port: 3490, rate: 10, head: 50, loop: false, udp: false, noStorageHeader: false,
+        help: false };
     const least = { port: 1, rate: 1, head: 0 };
     for (let i = 0; i < argv.length; i++) {
         const [name, inline] = argv[i].split(/=(.*)/s);
         if (name === "--help" || name === "-h") options.help = true;
         else if (name === "--loop") options.loop = true;
         else if (name === "--udp") options.udp = true;
+        else if (name === "--no-storage-header") options.noStorageHeader = true;
         else if (name.startsWith("--") && name.slice(2) in least) {
             const key = name.slice(2);
             const value = inline ?? argv[++i];
@@ -137,7 +167,7 @@ export function createFeed(source, clients, say, later = run => setTimeout(run, 
         burst() {
             if (!clients.size) return say("no client");
             if (waiting) return say("half a line is out: its rest first");
-            const count = source.unit === "lines" ? 100_000 : 10 << 10;
+            const count = source.unit === "KiB" ? 10 << 10 : 100_000;
             next(count);
             say(`a burst of ${count} ${source.unit}`);
         },
@@ -172,18 +202,67 @@ export function datagramOf(unit, dlt) {
     return !dlt && unit.length && unit[unit.length - 1] === 10 ? unit.subarray(0, -1) : unit;
 }
 
-// The end of the DLT v1 record at `from` of `bytes`: its storage header (16 bytes), then its
-// standard header with the length of the record from it on (bytes 2..3, big-endian); 0 if it
-// is not all there
+// The size of the storage header at `from` of `bytes`: 16 bytes of version 1; 14 of version 2
+// and its ECU ID, whose length is its byte 13; 0 if it is not all there
+function storageSizeAt(bytes, from) {
+    if (from + 4 > bytes.length) return 0;
+    if (bytes[from + 3] === 1) return from + 16 <= bytes.length ? 16 : 0;
+    if (from + 14 > bytes.length) return 0;
+    const size = 14 + bytes[from + 13];
+    return from + size <= bytes.length ? size : 0;
+}
+
+// The end of the DLT record at `from` of `bytes`: its storage header (storageSizeAt), then its
+// message, whose length counts it from its start: big-endian, bytes 2..3 of the standard header
+// of version 0 and 1, bytes 5..6 of the base header of version 2 (the version: the bits 5..7 of
+// its first byte); 0 if it is not all there
 function dltRecordEnd(bytes, from) {
-    if (from + 20 > bytes.length) return 0;
-    const end = from + 16 + Math.max(4, bytes.readUInt16BE(from + 18));
+    const storage = storageSizeAt(bytes, from);
+    if (storage === 0) return 0;
+    const message = from + storage;
+    const v2 = message < bytes.length && bytes[message] >> 5 === 2;
+    const base = v2 ? 7 : 4;
+    if (message + base > bytes.length) return 0;
+    const end = message + Math.max(base, bytes.readUInt16BE(message + (v2 ? 5 : 2)));
     return end <= bytes.length ? end : 0;
 }
 
+// Where the first storage header of `bytes` that lies whole in `from`..`to` starts: its pattern
+// "DLT" and a version of 1 or 2; -1 if none (yet)
+function storageHeaderFrom(bytes, from, to = bytes.length) {
+    for (let i = from; i + 4 <= to; i++)
+        if (bytes[i] === 0x44 && bytes[i + 1] === 0x4C && bytes[i + 2] === 0x54 && (bytes[i + 3] === 1 || bytes[i + 3] === 2))
+            return i;
+    return -1;
+}
+
+// The DLT record of `bytes` at `from` or after it, as the app splits a file: what is not a
+// storage header is stepped over, and a record that no storage header follows (a length too
+// long) ends at the first storage header inside it. `final`: no more bytes will come.
+// @returns { start, end }, null when more bytes have to be read (or, final, there is none)
+function recordFrom(bytes, from, final) {
+    const start = storageHeaderFrom(bytes, from);
+    if (start < 0) return null;
+    const storage = storageSizeAt(bytes, start);
+    let end = dltRecordEnd(bytes, start);
+    if (end === 0) { // cut by the end of what there is: at the end of the file, cut inside it
+        if (!final || storage === 0) return null;
+        const inside = storageHeaderFrom(bytes, start + storage);
+        return inside < 0 ? null : { start, end: inside };
+    }
+    const after = bytes.length - end;
+    if (after > 0 && after < 4 && !final) return null; // what follows can't be told yet
+    if (after > 0 && storageHeaderFrom(bytes, end, end + 4) !== end) {
+        const inside = storageHeaderFrom(bytes, start + storage, end);
+        if (inside >= 0) end = inside;
+    }
+    return { start, end };
+}
+
 // A file of any size, read a block at a time; `records`: a DLT file by whole records (for
-// datagrams), not by KiB
-export function fileSource(path, loop, { records = false } = {}) {
+// datagrams), not by KiB; `noStorageHeader`: by whole records, each without its storage header
+// (what a DLT daemon or an ECU sends)
+export function fileSource(path, loop, { records = false, noStorageHeader = false } = {}) {
     const fd = openSync(path, "r");
     const block = Buffer.alloc(64 << 10);
     let position = 0, rest = Buffer.alloc(0);
@@ -205,46 +284,82 @@ export function fileSource(path, loop, { records = false } = {}) {
     };
     more();
     const dlt = isDlt(rest);
-    const byRecords = dlt && records;
-    if (byRecords && rest[3] !== 1) {
+    if (noStorageHeader && !dlt) {
         closeSync(fd);
-        throw new Error("--udp sends a DLT file of storage version 1 only");
+        throw new Error("--no-storage-header takes a DLT file with storage headers (gen-log --format dlt or dlt-v2)");
     }
+    const byRecords = dlt && (records || noStorageHeader);
     // Where the next unit of `rest` ends from `from` on, 0 when more has to be read
-    const unitEnd = byRecords ? from => dltRecordEnd(rest, from)
-        : dlt ? from => (from + 1024 <= rest.length ? from + 1024 : 0)
+    const unitEnd = dlt ? from => (from + 1024 <= rest.length ? from + 1024 : 0)
         : from => rest.indexOf(10, from) + 1;
-    return {
-        unit: byRecords ? "records" : dlt ? "KiB" : "lines",
-        close: () => closeSync(fd),
-        take(count) {
-            const parts = [];
-            let end = 0;
-            for (let taken = 0; taken < count;) {
-                const next = unitEnd(end);
-                if (next > 0) {
-                    end = next;
-                    taken++;
-                    unitsThisPass++;
-                    continue;
-                }
-                parts.push(rest.subarray(0, end));
-                rest = rest.subarray(end);
-                end = 0;
-                if (!more()) { // the end of the file: what is left goes as it is, but a cut record
-                    end = byRecords ? 0 : rest.length;
-                    break;
-                }
+    // Lines or pieces: the units go on in one, what is left at the end of the file as it is
+    const takeUnits = count => {
+        let end = 0;
+        const parts = [];
+        for (let taken = 0; taken < count;) {
+            const next = unitEnd(end);
+            if (next > 0) {
+                end = next;
+                taken++;
+                unitsThisPass++;
+                continue;
             }
             parts.push(rest.subarray(0, end));
             rest = rest.subarray(end);
-            return Buffer.concat(parts);
-        },
+            end = 0;
+            if (!more()) {
+                end = rest.length;
+                break;
+            }
+        }
+        parts.push(rest.subarray(0, end));
+        rest = rest.subarray(end);
+        return Buffer.concat(parts);
+    };
+    // Whole records, each a part of its own (without its storage header, if so): what is between
+    // them is not sent, nor a record cut by the end of the file
+    const takeRecords = count => {
+        const parts = [];
+        let from = 0, final = false;
+        for (let taken = 0; taken < count;) {
+            const record = recordFrom(rest, from, final);
+            if (record) {
+                parts.push(rest.subarray(noStorageHeader ? record.start + storageSizeAt(rest, record.start) : record.start,
+                    record.end));
+                from = record.end;
+                taken++;
+                unitsThisPass++;
+                continue;
+            }
+            if (final) break;
+            // Kept: what may still be a record, from its storage header on, or the last bytes that
+            // may start one
+            const start = storageHeaderFrom(rest, from);
+            rest = rest.subarray(start >= 0 ? start : Math.max(from, rest.length - 3));
+            from = 0;
+            if (!more()) final = true;
+        }
+        rest = rest.subarray(from);
+        return Buffer.concat(parts);
+    };
+    return {
+        unit: byRecords ? "records" : dlt ? "KiB" : "lines",
+        close: () => closeSync(fd),
+        take: byRecords ? takeRecords : takeUnits,
     };
 }
 
+// What the options send: made-up lines, or the file; `records`: a DLT file by whole records
+function sourceOf(options, records) {
+    if (options.file === null) {
+        if (options.noStorageHeader) throw new Error("--no-storage-header takes a DLT file (gen-log --format dlt or dlt-v2)");
+        return madeUpSource();
+    }
+    return fileSource(options.file, options.loop, { records, noStorageHeader: options.noStorageHeader });
+}
+
 function serve(options) {
-    const source = options.file === null ? madeUpSource() : fileSource(options.file, options.loop);
+    const source = sourceOf(options, false);
     const clients = new Set();
     const pace = { owed: 0 };
     let paused = false, headSent = false;
@@ -264,7 +379,8 @@ function serve(options) {
         headSent = true;
     });
     const listen = () => server.listen(options.port, "127.0.0.1",
-        () => say(`listening: open tcp://127.0.0.1:${options.port} in the app (${options.rate} ${source.unit} a second)`));
+        () => say(`listening: open tcp://127.0.0.1:${options.port} in the app (${options.rate} ${source.unit} a second`
+            + `${options.noStorageHeader ? ", without storage headers" : ""})`));
     const drop = () => {
         for (const client of clients) client.destroy();
     };
@@ -314,7 +430,7 @@ function serve(options) {
 
 // Sends to 127.0.0.1:port, where the app listens: a unit a datagram, at the rate of the options
 function sendDatagrams(options) {
-    const source = options.file === null ? madeUpSource() : fileSource(options.file, options.loop, { records: true });
+    const source = sourceOf(options, true);
     const dlt = source.unit === "records";
     const socket = createSocket("udp4");
     const pace = { owed: 0 };
@@ -340,7 +456,8 @@ function sendDatagrams(options) {
         }
     };
     say(`sending to 127.0.0.1:${options.port}: open udp://:${options.port} in the app `
-        + `(${options.rate} ${source.unit} a second, a datagram each)`);
+        + `(${options.rate} ${source.unit} a second, a datagram each`
+        + `${options.noStorageHeader ? ", without storage headers" : ""})`);
     send(options.head);
     let last = Date.now();
     setInterval(() => {
