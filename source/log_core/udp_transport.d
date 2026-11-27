@@ -4,7 +4,7 @@ module log_core.udp_transport;
 import core.time : msecs;
 import log_core.byte_source : ByteSource;
 import log_core.datagram_framer : DatagramFramer;
-import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt;
+import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt, wakeBackstop;
 import utils.wake_signal : WakeSignal;
 import std.socket : InternetAddress, Socket, SocketSet, UdpSocket;
 
@@ -129,9 +129,13 @@ final class UdpTransport : Transport
         {
             _readable.reset();
             _readable.add(_socket);
-            _readable.add(_wake.socket);
+            try
+                _readable.add(_wake.socket);
+            catch (Exception) // no signal to wait on: stop() is looked at after the backstop
+            {
+            }
             // -1: a signal broke the wait (EINTR)
-            return Socket.select(_readable, null, null) > 0 && _readable.isSet(_socket);
+            return Socket.select(_readable, null, null, wakeBackstop) > 0 && _readable.isSet(_socket);
         }
         catch (Exception)
         {

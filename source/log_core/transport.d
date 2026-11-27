@@ -3,7 +3,7 @@ module log_core.transport;
 
 import core.atomic : atomicLoad, atomicStore;
 import core.thread : Thread;
-import core.time : Duration, MonoTime, msecs;
+import core.time : Duration, MonoTime, msecs, seconds;
 import log_core.byte_source : ByteSource;
 import utils.wake_signal : WakeSignal;
 
@@ -100,6 +100,10 @@ struct RetryPace
     }
 }
 
+//! The longest a wait on the WakeSignal of a transport lasts before it looks at stop() itself: a
+//! backstop for a fire whose byte didn't go (a trial value; a fire wakes a wait at once)
+enum Duration wakeBackstop = 1.seconds;
+
 //! Waits until an attempt may start by `pace`, on `wake` (what stop() of the transport fires),
 //! and counts the attempt as started
 //! @return false when stop() came
@@ -111,7 +115,7 @@ bool waitForAttempt(ref RetryPace pace, ref const TransportState state, WakeSign
         if (state.stopped || left <= Duration.zero)
             break;
         try
-            wake.wait(left);
+            wake.wait(left < wakeBackstop ? left : wakeBackstop);
         catch (Exception) // the signal can't be waited on: slept, in short steps
             Thread.sleep(left < 10.msecs ? left : 10.msecs);
     }

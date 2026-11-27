@@ -4,7 +4,7 @@ module log_core.tcp_transport;
 import core.sync.mutex : Mutex;
 import core.time : Duration, MonoTime, msecs, seconds;
 import log_core.byte_source : ByteSource;
-import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt;
+import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt, wakeBackstop;
 import utils.wake_signal : WakeSignal;
 import std.socket : Address, getAddress, Socket, SocketOption, SocketOptionLevel, SocketSet, SocketShutdown,
     SocketType;
@@ -134,10 +134,15 @@ final class TcpTransport : Transport
                 woken.reset();
                 writable.reset();
                 failed.reset();
-                woken.add(_wake.socket);
+                try
+                    woken.add(_wake.socket);
+                catch (Exception) // no signal to wait on: stop() is looked at after the backstop
+                {
+                }
                 writable.add(socket);
                 failed.add(socket);
-                if (Socket.select(woken, writable, failed, deadline - MonoTime.currTime) > 0
+                const left = deadline - MonoTime.currTime;
+                if (Socket.select(woken, writable, failed, left < wakeBackstop ? left : wakeBackstop) > 0
                     && (writable.isSet(socket) || failed.isSet(socket)))
                 {
                     int error;
@@ -325,13 +330,13 @@ unittest
     assert(source.state.ended);
 }
 
-@("TcpTransport: close() breaks a connection being made at once")
+@("TcpTransport: close() breaks a connection being made at once (where the network lets an attempt wait)")
 unittest
 {
     import core.thread : Thread;
 
-    // An address nobody answers: the attempt waits for it (a network that refuses it at once
-    // tells nothing here)
+    // An address nobody answers: the attempt waits for it. A network that refuses it at once (no
+    // route) has no attempt to wake, and the test proves nothing there: it passes all the same
     auto source = new StreamSource(new TcpTransport("10.255.255.1", 3490, 10_000));
     Thread.sleep(30.msecs);
     const started = MonoTime.currTime;

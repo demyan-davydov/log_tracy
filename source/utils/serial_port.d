@@ -2,6 +2,8 @@
 //! read with a timeout.
 module utils.serial_port;
 
+import utils.wake_signal : WakeSignal;
+
 //! @brief An open serial port: 8 data bits, no parity, one stop bit, no flow control. Not
 //! copyable: it owns the handle. Used from one thread.
 struct SerialPort
@@ -63,16 +65,33 @@ struct SerialPort
             return -1;
     }
 
-    //! @brief Waits for bytes, or until `wakeHandle` is readable (a WakeSignal of the reader,
-    //! fired by its stop), and takes what there is (POSIX)
-    //! @param timeoutMsecs - the longest wait; less than 0: no limit
+    //! @brief Waits for bytes, or until `wake` is fired (the stop of the reader), and takes what
+    //! there is. POSIX waits on the port and the signal at once; Windows waits in slices of 50 ms
+    //! and looks at the signal between them (a ReadFile the signal can't break)
+    //! @param timeoutMsecs - the longest wait (a backstop: a fire wakes it)
     //! @return as read(): 0 when woken or none came in time
-    version (Posix) ptrdiff_t read(ubyte[] buffer, int timeoutMsecs, int wakeHandle) nothrow @nogc
+    ptrdiff_t read(ubyte[] buffer, int timeoutMsecs, WakeSignal wake) nothrow
     {
         assert(buffer.length > 0, "a read into nothing would read as a port that is gone");
         if (!isOpen)
             return -1;
-        return readPosix(buffer, timeoutMsecs < 0 ? -1 : timeoutMsecs, wakeHandle);
+        version (Posix)
+            return readPosix(buffer, timeoutMsecs > 0 ? timeoutMsecs : 0, wake.handle);
+        else version (Windows)
+        {
+            import core.time : MonoTime, msecs;
+
+            enum slice = 50;
+            const until = MonoTime.currTime + timeoutMsecs.msecs;
+            for (;;)
+            {
+                const n = readWindows(buffer, slice);
+                if (n != 0 || wake.fired || MonoTime.currTime >= until)
+                    return n;
+            }
+        }
+        else
+            return -1;
     }
 
     //! Releases the port. Idempotent
@@ -367,10 +386,9 @@ unittest
 }
 
 version (Posix)
-@("SerialPort: a read with a wake handle waits with no limit, until bytes come or the handle is readable")
+@("SerialPort: a read with a wake signal waits until bytes come or the signal is fired")
 unittest
 {
-    import core.sys.posix.unistd : pipe, posixClose = close, posixWrite = write;
     import core.thread : Thread;
     import core.time : msecs, seconds, MonoTime;
 
@@ -379,26 +397,21 @@ unittest
     port.open(pty.slavePath, 115_200);
     scope (exit)
         port.close();
-    int[2] wake;
-    assert(pipe(wake) == 0);
+    auto wake = new WakeSignal;
     scope (exit)
-    {
-        posixClose(wake[0]);
-        posixClose(wake[1]);
-    }
+        wake.close();
 
     ubyte[64] buffer;
     pty.send("one\n");
-    assert(port.read(buffer[], -1, wake[0]) == 4, "the bytes, without waiting for the handle");
+    assert(port.read(buffer[], 10_000, wake) == 4, "the bytes, without waiting for the signal");
     auto waking = new Thread({
         Thread.sleep(30.msecs);
-        ubyte[1] one = [1];
-        posixWrite(wake[1], one.ptr, 1);
+        wake.fire();
     });
     waking.start();
     const started = MonoTime.currTime;
-    assert(port.read(buffer[], -1, wake[0]) == 0, "woken: no bytes, the port not gone");
-    assert(MonoTime.currTime - started < 5.seconds);
+    assert(port.read(buffer[], 10_000, wake) == 0, "woken: no bytes, the port not gone");
+    assert(MonoTime.currTime - started < 5.seconds, "woken, not timed out");
     waking.join();
 }
 

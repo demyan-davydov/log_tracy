@@ -3,7 +3,7 @@ module log_core.uart_transport;
 
 import core.time : msecs;
 import log_core.byte_source : ByteSource;
-import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt;
+import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt, wakeBackstop;
 import std.conv : to;
 import std.exception : enforce;
 import utils.serial_port : isSupportedBaud, SerialPort;
@@ -12,15 +12,12 @@ import utils.wake_signal : WakeSignal;
 //! @brief A serial port, 8N1 raw bytes, opened again when it is gone (a USB adapter pulled out
 //! and plugged in) or can't be opened yet. It never gives up by itself: only stop() ends it.
 //! It tries to open it once per retry delay at most. Everything of the port is done by the
-//! thread of read(): it waits with a WakeSignal that stop() fires, so the port is never closed
-//! while a read waits on it. On Windows a read of the port waits in slices instead (a read of
-//! the system that a signal can't break). Opening a port is not interrupted by stop() (a driver
-//! that hangs in it: close() of the source leaves the thread, SpoolWriter.stopWait).
+//! thread of read(): it waits with a WakeSignal that stop() fires (SerialPort.read: on Windows in
+//! slices), so the port is never closed while a read waits on it. Opening a port is not
+//! interrupted by stop() (a driver that hangs in it: close() of the source leaves the thread,
+//! SpoolWriter.stopWait).
 final class UartTransport : Transport
 {
-    //! Windows: the longest a read of the port waits before it looks at stop()
-    private enum slice = 50;
-
     private string _port;
     private uint _baud;
     private RetryPace _pace;
@@ -50,10 +47,7 @@ final class UartTransport : Transport
                     continue;
                 _state.setLink(ByteSource.Link.online);
             }
-            version (Posix)
-                const n = _serial.read(buffer, -1, _wake.handle);
-            else
-                const n = _serial.read(buffer, slice);
+            const n = _serial.read(buffer, cast(int) wakeBackstop.total!"msecs", _wake);
             if (n > 0)
                 return n;
             if (n < 0) // the device is gone
