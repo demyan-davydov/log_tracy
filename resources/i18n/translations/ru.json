@@ -12,6 +12,7 @@
     "A host has no spaces, slashes or port": "В имени хоста не бывает пробелов, косых черт и порта",
     "A port is a number from 1 to 65535": "Порт — это число от 1 до 65535",
     "Add a rule": "Добавить правило",
+    "Address": "Адрес",
     "All Files": "Все файлы",
     "Always first": "Всегда первая",
     "Always last": "Всегда последняя",

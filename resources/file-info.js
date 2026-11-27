@@ -31,7 +31,7 @@ export function sizeText(bytes) {
     return units[unit](value.toFixed(1));
 }
 
-// The rows of the page for `info` of backend.documentInfo ({name, path,
+// The rows of the page for `info` of backend.documentInfo ({name, path, stream,
 // format, bytes, records, descriptions}, null if the document isn't open):
 // [{label, value}], the FIBEX row last with its `descriptions` (descriptionsRow)
 // for a log that takes a FIBEX. The name is not repeated: the tab of the
@@ -46,7 +46,7 @@ export function fileInfoRows(info, status) {
         : status === "loadFailed" ? tr("{records}, not loaded completely", { records: all })
         : all;
     const rows = [
-        { label: tr("Path"), value: info.path },
+        { label: info.stream ? tr("Address") : tr("Path"), value: info.path }, // a stream has no file
         {
             label: tr("Size"),
             value: `${sizeText(info.bytes)} · ${records}`,

@@ -14,6 +14,11 @@ test("the rows: the full path, the size with the number of records, the format l
     ]);
 });
 
+test("a stream has an address, not a path", () => {
+    const row = fileInfoRows({ ...info, path: "tcp://127.0.0.1:3490", stream: true }, "ready")[0];
+    assert.deepEqual(row, { label: "Address", value: "tcp://127.0.0.1:3490" });
+});
+
 test("a log with no format (its file lost) offers no Open as", () => {
     const row = fileInfoRows({ ...info, format: "", formatId: "" }, "ready")[2];
     assert.deepEqual(row, { label: "Format", value: "" });

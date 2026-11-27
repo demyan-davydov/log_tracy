@@ -400,4 +400,5 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 57. **A stream is named by its kind, then where it comes from**, the kind as the stream dialog
     names it and not translated: `TCP host:port`, `UDP :port`, `UART ttyUSB0 @ 9600`. So tabs of
     two kinds on one port differ, and every name has the same form. Its menus say what it has:
-    Copy Address and Copy Name, not Copy Path and Copy File Name (a stream has no file).
+    Copy Address and Copy Name, not Copy Path and Copy File Name (a stream has no file); its
+    File Info page says Address, not Path.
