@@ -919,6 +919,7 @@ final class AppSession
         return JSONValue([
             "name": JSONValue(sourceDisplayName(path)),
             "path": JSONValue(path),
+            "stream": JSONValue(isStreamAddress(path)), // a stream has an address, not a file
             "format": JSONValue(format is null ? "" : format.info.name),
             "formatId": JSONValue(document.formatChoice.id),
             "detectedId": JSONValue(isStreamAddress(path) ? document.detectedStreamFormat : _detected.of(path)),
@@ -2002,6 +2003,7 @@ unittest
     const tab = parseJSON(f.session.workspaceInfoJson())[0];
     assert(tab["path"].str == address && tab["name"].str == "TCP 127.0.0.1:3490");
     assert(parseJSON(f.session.documentInfoJson(id))["name"].str == "TCP 127.0.0.1:3490");
+    assert(parseJSON(f.session.documentInfoJson(id))["stream"].boolean, "its menus say Address");
     assert(f.session.openFile("TCP://127.0.0.1:3490").docId == id, "the same stream: its tab");
     assert(f.session.settings.recentFiles[0].path == address, "kept as an address, not as a path of a file");
 

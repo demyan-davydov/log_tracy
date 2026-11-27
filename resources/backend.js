@@ -129,8 +129,8 @@ export const startChipSearch = (docId, chips) => message(xcall("startChipSearch"
 export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), []);
 // Removes a query [chips] from the history of the file: whether it was there
 export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.stringify(chips)) === true;
-// {name, path, format, formatId, bytes, records, descriptions} of the document for its File Info page,
-// null if it isn't open. descriptions: null for a log that takes none (no FIBEX row), else
+// {name, path, stream, format, formatId, bytes, records, descriptions} of the document for its File Info page,
+// null if it isn't open. stream: an address, not a file. descriptions: null for a log that takes none (no FIBEX row), else
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
 // Reads the FIBEX file or folder at `path` for the document in the background; how the read

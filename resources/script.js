@@ -453,7 +453,7 @@ function setupEvents() {
     document.on("contextmenu", `#tabs-container > .tab:not(#${NEW_TAB_ID})`, (evt, tab) => {
         if (!menuOpensByMouse()) return true; // the Menu key, Shift+F10: no menu
         const info = backend.documentInfo(parseInt(tab.id));
-        const stream = panes.get(parseInt(tab.id))?.stream != null;
+        const stream = info?.stream === true;
         evt.source = Element.create(<menu class="context">
             <li class="copy-tab-path" docid={tab.id}>{stream ? tr("Copy Address") : tr("Copy Path")}</li>
             <li class="copy-tab-name" docid={tab.id}>{stream ? tr("Copy Name") : tr("Copy File Name")}</li>
