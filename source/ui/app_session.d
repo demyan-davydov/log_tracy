@@ -161,14 +161,14 @@ final class AppSession
 
     /// The file of a document is to be opened anew (ReopenWanted: truncated by a rotation,
     /// or of a format its first bytes tell): it is, in its tab, by the format choice of the
-    /// document, and the script resets the tab
+    /// document, without its anchors, and the script resets the tab
     private void reopenWanted(DocumentId docId)
     {
         import std.stdio : writeln;
 
         if (!_documents.isOpen(docId))
             return; // closed meanwhile
-        const error = reopen(docId);
+        const error = reopen(docId, _documents.doc(docId).formatChoice, false, AnchorsOnReopen.dropped);
         if (error.length == 0)
         {
             _scriptCalls ~= ScriptCall("onDocumentReopened", idOf(docId));
@@ -433,7 +433,8 @@ final class AppSession
         const docId = findDocument(id);
         if (!docId.isValid)
             return _catalog.translate(uiText("the document is not open"));
-        return reopen(docId);
+        // in the format it had, not detected again
+        return reopen(docId, _documents.doc(docId).formatChoice, false, AnchorsOnReopen.kept);
     }
 
     /// Writes the choice to open the file at `path` with again into the recent list, in place.
@@ -459,21 +460,21 @@ final class AppSession
         auto choice = FormatChoice(formatId);
         if (had.id == formatId)
             choice.descriptions = had.descriptions; // the same format still decodes by them
-        return reopen(docId, choice, formatId.length != 0);
+        return reopen(docId, choice, formatId.length != 0, AnchorsOnReopen.dropped);
     }
 
-    /// Opens the file of the document anew in its place, in the format it had, its filters
-    /// restored. Returns: an error message for the UI, "" if it was replaced
-    private string reopen(DocumentId docId)
+    /// Whether a document opened anew gets the anchors its file had
+    private enum AnchorsOnReopen : bool
     {
-        // reopened in the format it had, not detected again
-        return reopen(docId, _documents.doc(docId).formatChoice, false);
+        dropped, //< opened anew but by Retry: its records may be other messages now
+        kept, //< Retry: the same file, unless its format reads other records
     }
 
-    /// As `reopen(docId)`, in the format `choice` (`byHand`: picked by the user, none other is
-    /// tried). A document that can't be opened stays as it was. Other records than the old
-    /// document's lose the anchors (messages numbered by the old ones), keep the filters
-    private string reopen(DocumentId docId, FormatChoice choice, bool byHand)
+    /// Opens the file of the document anew in its place, in the format `choice` (`byHand`:
+    /// picked by the user, none other is tried), its filters restored, its anchors as `anchors`
+    /// tells. A document that can't be opened stays as it was.
+    /// Returns: an error message for the UI, "" if it was replaced
+    private string reopen(DocumentId docId, FormatChoice choice, bool byHand, AnchorsOnReopen anchors)
     {
         import std.stdio : writeln;
 
@@ -495,16 +496,19 @@ final class AppSession
             const filters = oldUi is null ? null : oldUi.filters.saved();
             auto old = _documents.replace(docId, fresh);
             addDocumentUi(docId); // the new document starts with a new machine
-            bool toSave = false; // the recent list changed
-            if (formatChangeOf(had, fresh.formatChoice) == FormatChange.records)
-            {
-                _settings.recentFiles = withAnchors(_settings.recentFiles, path, null); // other messages now
-                toSave = true;
+            const otherRecords = formatChangeOf(had, fresh.formatChoice) == FormatChange.records;
+            if (otherRecords)
                 // The columns of the tables of this document (and the layout of their host) are those of
                 // the old format: the rows of another set of columns would be painted by them
                 _viewListeners.columnsChanged(docId);
-            }
-            restoreAnchors(docId, path); // before the filters: their pass lists them
+            // The one rule of the anchors on a reopen: a record number after it may name another
+            // message (a file truncated, read by another format), so only Retry keeps them
+            const keepAnchors = anchors == AnchorsOnReopen.kept && !otherRecords;
+            bool toSave = false; // the recent list changed
+            if (keepAnchors)
+                restoreAnchors(docId, path); // before the filters: their pass lists them
+            else
+                toSave = forgetAnchors(path);
             _documentUis[docId].filters.restore(filters);
             toSave = rememberFormat(path, fresh.formatChoice) || toSave;
             if (toSave)
@@ -519,7 +523,7 @@ final class AppSession
         }
         catch (Exception e)
         {
-            writeln("Retry failed for ", path, ": ", e.msg);
+            writeln("Reopening failed for ", path, ": ", e.msg);
             return _catalog.translate(uiTextOf(e));
         }
     }
@@ -722,6 +726,16 @@ final class AppSession
             return;
         _settings.recentFiles = anchors;
         settingsChanged();
+    }
+
+    /// The anchors kept in the settings of the file at `path` are dropped.
+    /// Returns: whether it had any
+    private bool forgetAnchors(string path)
+    {
+        if (savedAnchors(_settings.recentFiles, path).length == 0)
+            return false;
+        _settings.recentFiles = withAnchors(_settings.recentFiles, path, null);
+        return true;
     }
 
     /// The document just opened from `path` gets the anchors the file had last time
@@ -1143,14 +1157,11 @@ final class AppSession
         });
         events.subscribe((const DocumentEvent!ReopenWanted e) {
             _reopen ~= e.docId;
-            // A file truncated by a rotation is another log: the messages anchored are gone
-            if (e.event.why == ReopenWanted.Why.truncated)
-                if (auto path = sourcePathOf(e.docId))
-                    if (savedAnchors(_settings.recentFiles, path).length)
-                    {
-                        _settings.recentFiles = withAnchors(_settings.recentFiles, path, null);
-                        settingsChanged();
-                    }
+            // Another log now (truncated by a rotation, or told by its first bytes): the messages
+            // anchored are gone, also for Retry if it can't be opened anew
+            if (auto path = sourcePathOf(e.docId))
+                if (forgetAnchors(path))
+                    settingsChanged();
         });
         // An anchor taken while a pass ran: the tables follow the rows it changed
         events.subscribe((const DocumentEvent!AnchorApplied e) {
@@ -1773,6 +1784,26 @@ unittest
     f.session.reopenAs(cast(int) id.toInt(), "logcat");
     assert(f.docOf(path).anchored.length == 0, "the messages are others now");
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
+    assert(f.session.filters(id).saved().length == 1 && f.session.filters(id).saved()[0].name == "kept");
+}
+
+@("AppSession: reopenAs drops the anchors of the file even in a format of the same records, the filters stay")
+unittest
+{
+    auto settings = AppSettings.init;
+    auto file = RecentFile(testPath("/logs/a.log"), FormatChoice("plain-text", 0), 1);
+    file.anchors = [3, 5];
+    file.filters = [SavedFilter("kept", "", true, null)];
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    assert(f.docOf(path).anchored == [3, 5], "restored as the file was opened");
+
+    assert(f.session.reopenAs(cast(int) id.toInt(), "plain-text") == "");
+    assert(f.docOf(path).anchored.length == 0, "the file may hold other messages now");
+    assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
+    assert(f.session.settingsDue);
     assert(f.session.filters(id).saved().length == 1 && f.session.filters(id).saved()[0].name == "kept");
 }
 
@@ -2646,7 +2677,7 @@ unittest
     assert(f.docOf(path).anchored == [4], "opened again, with its anchors");
 }
 
-@("AppSession: a document opened anew keeps its anchors, unless its file was truncated")
+@("AppSession: a document opened anew because its file asks it loses its anchors, truncated or told another format")
 unittest
 {
     auto f = Fixture.make();
@@ -2657,10 +2688,61 @@ unittest
 
     f.docOf(path).bus.publish(ReopenWanted(ReopenWanted.Why.formatTold));
     f.session.dispatchEvents();
-    assert(f.docOf(path).anchored == [4], "the same file read another way");
+    assert(f.docOf(path).anchored.length == 0, "the first bytes of the file tell another log");
+    assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "nor kept for the next open");
 
+    f.session.setAnchor(id, 4, true);
     f.docOf(path).bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
     f.session.dispatchEvents();
     assert(f.docOf(path).anchored.length == 0, "a file truncated by a rotation is another log");
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0);
+}
+
+@("AppSession: a file told another format that can't be opened anew keeps no anchors for Retry")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    f.session.setAnchor(id, 4, true);
+    f.session.dispatchEvents();
+
+    f.records.refuseOpen = true;
+    f.docOf(path).bus.publish(ReopenWanted(ReopenWanted.Why.formatTold));
+    f.session.dispatchEvents(); // shown lost
+    assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "dropped though not opened anew");
+    f.records.refuseOpen = false;
+    assert(f.session.retryDocument(cast(int) id.toInt()) == "");
+    assert(f.docOf(path).anchored.length == 0, "the anchors of the log the file had before");
+}
+
+@("AppSession: Retry keeps the anchors of the file")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    f.session.setAnchor(id, 4, true);
+    auto old = f.docOf(path);
+
+    assert(f.session.retryDocument(cast(int) id.toInt()) == "");
+    assert(f.docOf(path) !is old, "opened anew");
+    assert(f.docOf(path).anchored == [4], "the same file, its messages numbered as before");
+    assert(savedAnchors(f.session.settings.recentFiles, path) == [4]);
+}
+
+@("AppSession: Retry drops the anchors when the file opens in a format of other records")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat") == "");
+    f.session.setAnchor(id, 4, true);
+
+    // not by hand: the factory opens it as plain text, other records than logcat's
+    assert(f.session.retryDocument(cast(int) id.toInt()) == "");
+    assert(f.docOf(path).choice.id == "plain-text");
+    assert(f.docOf(path).anchored.length == 0, "the messages are numbered by other records");
+    assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
 }

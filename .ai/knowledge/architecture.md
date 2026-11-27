@@ -189,8 +189,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `settings.lock` next to it): a second one brings the first forward and exits. Debug builds
   run side by side.
 - A recent file (`ui/recent_files`) keeps its format choice, its filter sets, its search history
-  and its anchors (message indexes: restored when the file is opened or opened anew, dropped
-  when a rotation truncates it).
+  and its anchors (message indexes: restored when the file is opened or retried, dropped when
+  it is opened anew otherwise).
 - `main()` (`app.d`) puts the application together: it makes the `DocumentStore` and the
   `AppSession` over it with its factory of documents (`LogDocument`), so `ui/` doesn't create
   documents itself, gives the session to `MainWindow`, and closes the store after the window
@@ -316,8 +316,13 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   gets `byHand`, `LogDocument` takes the variant and encoding of `registry.choiceFor` and no
   other format stands in for one that can't read the file; a `FormatException` says why:
   `unrecognized` (detection) or `unreadable` (the format asked for), the failure of the system
-  is any other exception; `OpenResult.failureJson` carries the `kind`). A change of records
-  drops the anchors of the file, the filters stay (`reopen`, `formatChangeOf`).
+  is any other exception; `OpenResult.failureJson` carries the `kind`). Opened anew but by
+  Retry (a format picked, a file truncated or told another format) the file loses its anchors,
+  in the document and in the recent list: a record number may name another message now. Retry
+  keeps them while the records stay the same (`formatChangeOf`); the filters stay always. One
+  predicate of `reopen` decides it (`AnchorsOnReopen`, given by the caller); the handler of
+  `ReopenWanted` drops the saved ones at once, so a reopen that fails and a Retry after it
+  don't bring them back.
   A document is never given a format of other records in place: its holders keep the
   columns of the format they opened it with (`DocumentFilters`). But the id of a tab outlives
   its document: `DocumentStore.replace` may put a document with other columns under it, and
