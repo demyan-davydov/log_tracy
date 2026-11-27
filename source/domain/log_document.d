@@ -22,6 +22,7 @@ import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
 import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
+import domain.detected_stream_format : DetectedStreamFormat;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
 import log_core.source_open : openByteSource;
@@ -121,6 +122,7 @@ class LogDocument : Document
     private string _detectPath; // of a file empty when opened, its format not chosen: detected by its first bytes
     private string _path; // the "path" the document was opened by
     private bool _guess; // the format was told by no byte (formatTentative)
+    private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
     private SharedSource _shared; // the source of a stream, which a document opened anew may hold too
     private MonoTime _firstBytesAt; // when the first bytes of a file empty when opened came
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
@@ -189,6 +191,12 @@ class LogDocument : Document
     override bool formatTentative() const pure nothrow @nogc
     {
         return _guess;
+    }
+
+    override string detectedStreamFormat()
+    {
+        // Asked at every progress of the File Info
+        return _shared is null ? "" : _detectedStream.of(_path, _index.bytes);
     }
 
     override Document reopenedOver(FormatChoice choice, bool byHand)
@@ -2019,6 +2027,38 @@ unittest
     scope (exit)
         file.destroy();
     assert(file.reopenedOver(FormatChoice("text"), true) is null, "a file is opened by its path");
+}
+
+@("LogDocument.detectedStreamFormat: by the bytes taken, whatever the stream is open as, none for a file")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    enum line = "11-03 14:22:01.123  1234  1250 I Tag: text\n";
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    scope (exit)
+        doc.destroy();
+    assert(doc.detectedStreamFormat == "", "nothing to tell it by");
+    auto client = server.accept();
+    send(client, line);
+    dispatchUntil(doc, () => doc.messageCount == 1);
+    assert(doc.detectedStreamFormat == "logcat", doc.detectedStreamFormat);
+
+    const path = buildPath(tempDir(), "log_document_detected_" ~ thisProcessID.to!string ~ ".log");
+    write(path, line);
+    scope (exit)
+        remove(path);
+    auto file = new LogDocument(path);
+    scope (exit)
+        file.destroy();
+    assert(file.detectedStreamFormat == "", "a file is detected by its path");
 }
 
 @("LogDocument: first bytes that confirm the guessed format tell it, to be remembered")

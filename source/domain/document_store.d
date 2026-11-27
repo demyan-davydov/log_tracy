@@ -86,6 +86,11 @@ private class NullDocument : Document
         return false;
     }
 
+    override string detectedStreamFormat()
+    {
+        return "";
+    }
+
     override Document reopenedOver(FormatChoice choice, bool byHand)
     {
         return null;

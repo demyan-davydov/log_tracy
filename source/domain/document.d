@@ -175,6 +175,11 @@ interface Document
     //! is not the format to remember for the log, its first bytes tell it
     bool formatTentative() const;
 
+    //! @brief The id of the format detection picks for the bytes taken of a stream, whatever
+    //! format it is open in; "" before the first of them, when no format fits, and for a
+    //! file (detected by its path: ui/detected_formats)
+    string detectedStreamFormat();
+
     //! @brief The same log opened anew in the format `choice` (`byHand`: picked by the user)
     //! over the same bytes, when they can't be had again (a stream: a new connection would
     //! be a new capture); null where the log is opened anew by its path. The caller puts the new

@@ -915,7 +915,7 @@ final class AppSession
             "path": JSONValue(path),
             "format": JSONValue(format is null ? "" : format.info.name),
             "formatId": JSONValue(document.formatChoice.id),
-            "detectedId": JSONValue(_detected.of(path)),
+            "detectedId": JSONValue(isStreamAddress(path) ? document.detectedStreamFormat : _detected.of(path)),
             "records": JSONValue(document.messageCount),
             "bytes": JSONValue(document.byteSize),
             "descriptions": descriptions
@@ -1458,6 +1458,8 @@ version (unittest)
         FormatChoice formatChoice() const { return choice; }
         bool tentative;
         bool formatTentative() const { return tentative; }
+        string streamFormat; // what detectedStreamFormat tells
+        string detectedStreamFormat() { return streamFormat; }
         Document offered; // what reopenedOver gives
         FormatChoice* asked; // set to what reopenedOver was asked: this document is destroyed after
         Document reopenedOver(FormatChoice choice, bool byHand)
@@ -1734,6 +1736,18 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(path).docId;
     assert(parseJSON(f.session.documentInfoJson(id))["detectedId"].str == "logcat", "though it is open as another");
+}
+
+@("AppSession: the info of a stream tells the format its document detects by the bytes taken")
+unittest
+{
+    import std.json : parseJSON;
+
+    enum address = "tcp://127.0.0.1:3490";
+    auto f = Fixture.make();
+    const id = f.session.openFile(address).docId;
+    f.docOf(address).streamFormat = "logcat";
+    assert(parseJSON(f.session.documentInfoJson(id))["detectedId"].str == "logcat");
 }
 
 @("AppSession: a file not open is detected again when the user asks it, not opened as it was last time")

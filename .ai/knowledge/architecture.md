@@ -361,7 +361,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `Document.reopenedOver` gives a document over the same source (`log_core/shared_source`:
   closed by the last holder); Retry (the source lost) has the source anew, a new capture. A format
   guessed before the first bytes (`Document.formatTentative`) is not remembered for the log. The
-  anchors (numbers of records) of an address are not kept (`isStreamAddress`). A new kind of stream is:
+  mark "auto-detected" of a stream's list of formats comes from the bytes taken
+  (`Document.detectedStreamFormat`, kept by `domain/detected_stream_format`), of a file from its path (`ui/detected_formats`); a stream
+  of the recent list has none. The anchors (numbers of records) of an address are not kept
+  (`isStreamAddress`). A new kind of stream is:
   `StreamAddress.Kind` with its scheme in `parseStreamAddress`, `toString`, `sourceDisplayName`
   (`log_core/stream_address`), the `final switch` of `openByteSource` (`log_core/source_open`)
   and of `streamFields` (`ui/recent_files`), and the window: `resources/stream-form.js` and
