@@ -32,8 +32,9 @@ final class TcpTransport : Transport
     private WakeSignal _wake; // fired by stop(): wakes the pause of a retry and a connection being made
     private Socket _socket; // the connection now: made by read(), shut down by stop()
 
-    //! @param host - a name or an address; resolved at every attempt (a resolver that is slow
-    //! is waited for: stop() can't break it, an address is not resolved at all)
+    //! @param host - a name or an address; resolved at every attempt (stop() can't break a
+    //! resolver that is slow: close() of the source leaves the thread, SpoolWriter.stopWait; an
+    //! address is not resolved at all)
     //! @param retryDelayMsecs - the least between the starts of two attempts
     this(string host, ushort port, long retryDelayMsecs = 1000)
     {

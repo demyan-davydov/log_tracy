@@ -24,9 +24,9 @@ interface Transport
     //! Makes a read that waits return 0, and every one after it. Idempotent. It must break
     //! every wait of the transport at once: a connection being made, a connection being tried
     //! again, a read of a port (a WakeSignal fired with the waits on it, or a shutdown of the
-    //! socket). close() of the source waits for the thread of the transport, and the interface
-    //! that calls it must not hang (a resolver or the open of a device that can't be interrupted
-    //! are the exceptions, to be written in the transport). It doesn't release the handle of the
+    //! socket). close() of the source waits for the thread of the transport (SpoolWriter.stopWait
+    //! at most: a thread that doesn't end by then is left, a resolver or the open of a device that
+    //! can't be interrupted, to be written in the transport). It doesn't release the handle of the
     //! port or the socket while a read waits on it: the transport does that itself once its read
     //! has returned 0
     void stop() nothrow;

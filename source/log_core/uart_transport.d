@@ -15,7 +15,7 @@ import utils.wake_signal : WakeSignal;
 //! thread of read(): it waits with a WakeSignal that stop() fires, so the port is never closed
 //! while a read waits on it. On Windows a read of the port waits in slices instead (a read of
 //! the system that a signal can't break). Opening a port is not interrupted by stop() (a driver
-//! that hangs in it holds close() of the source).
+//! that hangs in it: close() of the source leaves the thread, SpoolWriter.stopWait).
 final class UartTransport : Transport
 {
     //! Windows: the longest a read of the port waits before it looks at stop()

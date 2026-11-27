@@ -1,8 +1,9 @@
 //! StreamSource: the bytes of a stream (UART, TCP, UDP) spooled to a file and read as a growing file.
 module log_core.stream_source;
 
-import core.atomic : atomicLoad, atomicStore, MemoryOrder;
+import core.atomic : atomicLoad, atomicStore, cas, MemoryOrder;
 import core.thread : Thread;
+import core.time : MonoTime, msecs;
 import log_core.byte_source : ByteSource, PolledSource;
 import log_core.transport : Transport;
 import std.algorithm : min;
@@ -43,6 +44,17 @@ final class SpoolWriter
 {
     //! What the thread takes from the transport at once
     private enum size_t chunkSize = 64 << 10;
+    //! The longest stop() waits for the thread: past it the thread is left (a trial value, above
+    //! the slice a transport may wait out on Windows)
+    enum stopWait = 200.msecs;
+
+    //! Who closes the spool: stop() once the thread has ended, the thread itself if stop() left it
+    private enum Owner : int
+    {
+        running, // the thread runs (or is to): neither has closed it yet
+        finished, // the thread has ended: stop() closes it
+        left, // stop() didn't wait for it: the thread closes it as it ends
+    }
 
     private Transport _transport;
     private AnonFile _file; // written by the thread only
@@ -51,6 +63,7 @@ final class SpoolWriter
     private shared bool _done; // the thread is finished: _written is final
     private shared bool _failed; // the thread ended because the spool can't be written
     private SpoolWrite _write; // null: AnonFile.writeAt
+    private shared int _owner = Owner.running;
 
     //! @param folder - where the spool is made
     //! @throws Exception if the spool can't be made
@@ -100,29 +113,52 @@ final class SpoolWriter
         return atomicLoad!(MemoryOrder.acq)(_failed);
     }
 
-    //! Stops the transport, waits for the thread and lets go of the file: it has no more bytes to
-    //! come (a mapping of it keeps the file). Idempotent
+    //! @brief Stops the transport, waits for the thread and lets go of the file: it has no more
+    //! bytes to come (a mapping of it keeps the file). A thread that doesn't end within stopWait
+    //! (a resolver, the open of a device: what stop() of a transport can't break) is left: it
+    //! closes the file itself as it ends, and it may write once more before (the file is still
+    //! open then, its descriptor no other file's). Idempotent
     void stop() nothrow
     {
         _transport.stop();
-        try
+        if (_thread is null)
         {
-            if (_thread !is null)
-                _thread.join(false);
+            _file.close(); // never started
+            return;
         }
+        const until = MonoTime.currTime + stopWait;
+        while (!done && MonoTime.currTime < until)
+            Thread.sleep(1.msecs);
+        if (cas(&_owner, cast(int) Owner.running, cast(int) Owner.left))
+            return; // it runs still: left, it closes the file
+        if (atomicLoad(_owner) == Owner.left)
+            return; // left by an earlier stop()
+        try
+            _thread.join(false);
         catch (Throwable)
         {
         }
         _file.close();
     }
 
+    //! Whether the spool is open still: until stop(), or until a thread stop() left ends (tests)
+    package bool spoolOpen() const nothrow @nogc
+    {
+        return _file.isOpen;
+    }
+
     //! The thread: the bytes of the transport into the spool, until it is closed for good. A
     //! spool that can't be written ends the stream too, told by failed()
     private void run()
     {
-        // Whatever ends the thread, the stream is ended: nobody would tell it otherwise
+        // Whatever ends the thread, the stream is ended: nobody would tell it otherwise. A thread
+        // that stop() left closes the file
         scope (exit)
+        {
             atomicStore!(MemoryOrder.rel)(_done, true);
+            if (!cas(&_owner, cast(int) Owner.running, cast(int) Owner.finished))
+                _file.close();
+        }
         try
         {
             auto buffer = new ubyte[chunkSize];
@@ -658,4 +694,85 @@ unittest
     transport.end();
     waitUntilEnded(source);
     assert(!source.state.spoolFailed);
+}
+
+version (unittest)
+{
+    //! A transport whose read stop() can't break (a resolver, the open of a device that hangs):
+    //! it ends when the test lets it
+    final class DeafTransport : Transport
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        private shared bool _let;
+
+        override size_t read(ubyte[] buffer)
+        {
+            while (!atomicLoad(_let))
+                Thread.sleep(1.msecs);
+            return 0;
+        }
+
+        override ByteSource.Link link() const nothrow @nogc
+        {
+            return ByteSource.Link.retrying;
+        }
+
+        override void stop() nothrow
+        {
+        }
+
+        void let()
+        {
+            atomicStore(_let, true);
+        }
+    }
+}
+
+@("SpoolWriter.stop: a thread that doesn't end in time is left, and it closes the spool itself once it ends")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import utils.anon_file : testFolder;
+
+    const folder = testFolder("deaf");
+    scope (exit)
+        rmdirRecurse(folder);
+    auto transport = new DeafTransport;
+    auto writer = new SpoolWriter(transport, folder);
+    writer.start();
+
+    const started = MonoTime.currTime;
+    writer.stop();
+    const took = MonoTime.currTime - started;
+    assert(took >= SpoolWriter.stopWait && took < 2.seconds, "waited stopWait, not for the thread");
+    assert(writer.spoolOpen, "the thread may still write: the spool stays its own");
+    writer.stop(); // idempotent, and no wait the second time
+
+    transport.let();
+    const deadline = MonoTime.currTime + 5.seconds;
+    while (writer.spoolOpen)
+    {
+        assert(MonoTime.currTime < deadline, "the thread didn't close the spool");
+        Thread.sleep(1.msecs);
+    }
+    assert(writer.done);
+}
+
+@("SpoolWriter.stop: a thread that ends in time is joined and the spool closed at once")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import utils.anon_file : testFolder;
+
+    const folder = testFolder("prompt");
+    scope (exit)
+        rmdirRecurse(folder);
+    auto writer = new SpoolWriter(new FakeTransport, folder);
+    writer.start();
+    const started = MonoTime.currTime;
+    writer.stop();
+    assert(MonoTime.currTime - started < SpoolWriter.stopWait, "no wait for a thread that ended");
+    assert(writer.done && !writer.spoolOpen);
+    writer.stop();
 }

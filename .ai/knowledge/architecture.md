@@ -341,7 +341,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   breaks it at once, with no slices to wait out.
   `close()` stops and joins the thread: the holder calls it once no pass reads `data()` (the
   slices are gone), never from a finalizer, and always (a source not closed leaves a thread, and
-  its spool until the process ends).
+  its spool until the process ends). It waits `SpoolWriter.stopWait` at most (the UI thread
+  calls it): a thread that doesn't end by then (a resolver, the open of a device) is left, a
+  daemon, and it closes the spool itself as it ends: who closes it is decided once
+  (`SpoolWriter.Owner`, a `cas`), so the descriptor is never closed under a write.
   `TcpTransport` (`log_core/tcp_transport`, `std.socket`) is the first transport: a client that
   connects again at every loss (`retrying`, at most one attempt per retry delay) and never ends
   by itself; `stop()` shuts the connection down and fires the signal that the wait of a connection
