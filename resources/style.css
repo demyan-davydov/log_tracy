@@ -1097,6 +1097,17 @@ span.text-link[type=menu] {
     white-space: nowrap;
 }
 
+/* The Size row: the earlier records a stream let go (its ring), muted (by design, not a failure),
+   wrapped as one piece */
+.file-info .dropped {
+    color: var(--text-label);
+    white-space: nowrap;
+}
+
+.file-info .dropped-part.empty {
+    display: none; /* nothing went: nor the space before it */
+}
+
 .file-info .descriptions-note.error {
     color: var(--log-error);
 }

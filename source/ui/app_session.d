@@ -873,8 +873,9 @@ final class AppSession
     }
 
     /// What the File Info page shows of the document: {name, path, format, formatId, detectedId,
-    /// bytes, records, firstRecord, descriptions}, null if it isn't open: bytes and records of the
-    /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went). descriptions: null for a log that
+    /// bytes, records, firstRecord, head, descriptions}, null if it isn't open: bytes and records of the
+    /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went), head
+    /// the bytes before it gone (not 0 for a log opened anew over such a capture, whose records count from 0). descriptions: null for a log that
     /// takes none, else {taken, folder, choice, read, reading, problem} (Document.descriptions;
     /// choice: those formatChoice names, problem translated), "" for none
     string documentInfoJson(DocumentId docId)
@@ -911,6 +912,8 @@ final class AppSession
             "records": JSONValue(live.records - live.firstRecord),
             "firstRecord": JSONValue(live.firstRecord), // the index of the first message left: Go to Message starts there
             "bytes": JSONValue(live.totalBytes - live.head),
+            // The bytes gone: a log opened anew over a capture whose head went counts its records from 0
+            "head": JSONValue(live.head),
             "descriptions": descriptions
         ]).toString();
     }
@@ -2332,9 +2335,10 @@ unittest
     assert(info["format"].str == "Plain text", info["format"].str);
     assert(info["records"].integer == 1234);
     assert(info["bytes"].integer == 5_000_000_000);
+    assert(info["head"].integer == 0, "nothing gone");
 }
 
-@("AppSession: the info of a stream whose head went tells the records and the bytes it keeps, and its first message")
+@("AppSession: the info of a stream whose head went tells the records and the bytes it keeps, its first message and the bytes gone")
 unittest
 {
     auto f = Fixture.make();
@@ -2347,6 +2351,7 @@ unittest
     const info = parseJSON(f.session.documentInfoJson(id));
     assert(info["records"].integer == 234 && info["bytes"].integer == 1_000);
     assert(info["firstRecord"].integer == 1000, "Go to Message starts there");
+    assert(info["head"].integer == 4_000, "the bytes gone: a log opened anew over it counts its records from 0");
 }
 
 @("AppSession.loadDescriptions: a FIBEX asked of a DLT log, dropped by unloadDescriptions; refused for a text log")

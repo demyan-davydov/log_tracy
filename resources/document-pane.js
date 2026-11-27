@@ -471,7 +471,9 @@ export class DocumentPane {
             this.shownFormat = null;
             for (const row of rows) {
                 list.append(<dt>{row.label}</dt>);
-                list.append(row.descriptions || row.openAs ? <dd class="descriptions" /> : <dd>{row.value}</dd>);
+                list.append(row.descriptions || row.openAs ? <dd class="descriptions" />
+                    : "dropped" in row ? <dd><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></dd>
+                    : <dd>{row.value}</dd>);
             }
         }
         rows.forEach((row, i) => {
@@ -479,8 +481,22 @@ export class DocumentPane {
             if (label.innerText !== row.label) label.innerText = row.label;
             if (row.descriptions) this.renderDescriptions(value, row);
             else if (row.openAs) this.renderFormat(value, row);
+            else if ("dropped" in row) this.renderSize(value, row);
             else if (value.innerText !== row.value) value.innerText = row.value;
         });
+    }
+
+    // The Size row (fileInfoRows): the size and the records kept, then what the ring of a stream let go,
+    // an element of its own (hidden while nothing went, with the space before it). Each set only when it
+    // changed: the text of the whole row would wipe the other and the selection at every round of a stream.
+    // The space is text, not a margin: a copy keeps it, and a row with nothing gone copies none
+    renderSize(dd, row) {
+        const value = dd.$(".size-value"), part = dd.$(".dropped-part"), dropped = dd.$(".dropped");
+        if (value.innerText !== row.value) value.innerText = row.value;
+        if (dropped.innerText !== (row.dropped ?? "")) dropped.innerText = row.dropped ?? "";
+        // by a class: style.display of Sciter may read the computed value, never the one set
+        const empty = !row.dropped;
+        if (part.classList.contains("empty") !== empty) part.classList.toggle("empty", empty);
     }
 
     // The Format row (fileInfoRows): the format the log is open in and "Reopen as", the list of the

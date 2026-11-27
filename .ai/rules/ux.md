@@ -314,7 +314,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     The "Filters" tab has a dot after its name while some rule works on the log (an enabled,
     applied rule of an enabled set, markers too), so a filtered log is seen with another page
     open; the dot grows in and out, the tab keeps its width.
-43. **File Info.** Path, Size (physical size with the record count next to it), Format (a plate
+43. **File Info.** Path, Size (physical size with the record count next to it, of what is kept;
+    for a stream whose earliest records its ring let go, "· N earlier records removed" after it,
+    muted, wrapped as one piece; "· earlier records removed" with no count for a log opened anew
+    over such a capture, which counts its records from 0), Format (a plate
     with a ground, as the badge of a file of the New Tab, adding no height to the line; with
     "Reopen as" after it, rule 51; none for a log with no format, its file lost), and for a DLT
     log FIBEX last: the path of the FIBEX with "file" or "folder" after it (or that there is
