@@ -385,7 +385,7 @@ final class DltDetector : FormatDetector
 //! Messages without storage header that follow one another from the start of a buffer
 private struct HeaderlessChain
 {
-    size_t messages; // whole ones
+    size_t messages; // whole ones, but those of an odd type (TypeV1.odd)
     bool reachesEnd; // up to the end of the buffer, the last one may be cut there
 }
 
@@ -409,38 +409,61 @@ private HeaderlessChain headerlessChain(const(ubyte)[] data) pure nothrow @nogc
         if (head.length > message.length)
             break; // cut by the end
         const record = message[0 .. head.length];
-        if (coversOf(record, head.version_) != Covers.yes || !knownTypeV1(record, head.version_))
+        if (coversOf(record, head.version_) != Covers.yes)
             return chain;
-        chain.messages++;
+        final switch (typeOfV1(record, head.version_))
+        {
+        case TypeV1.reserved:
+            return chain;
+        case TypeV1.odd:
+            break; // goes on, but tells nothing
+        case TypeV1.known:
+            chain.messages++;
+            break;
+        }
         pos += head.length;
     }
     chain.reachesEnd = true;
     return chain;
 }
 
+//! What the message type of a message tells of a chain without storage headers (typeOfV1)
+private enum TypeV1
+{
+    known, // counts for the chain
+    odd, // a type info out of the range of its type, as some loggers send: the chain goes on, it counts for nothing
+    reserved, // a reserved message type: no message
+}
+
 //! @param record - a message of `version_` whose length covers its headers (coversOf)
-//! @returns false if it is of version 0 or 1 with an extended header whose message type is a
-//! reserved one, or whose type info is out of the range of its type; true for any other
-private bool knownTypeV1(const(ubyte)[] record, ubyte version_) pure nothrow @nogc
+//! @returns of version 0 or 1 with an extended header: reserved for a message type MSTP 4..7,
+//! odd for a type info out of the range of its type; known for any other
+private TypeV1 typeOfV1(const(ubyte)[] record, ubyte version_) pure nothrow @nogc
 {
     auto standardHeader = cast(const(StandardHeader)*) record.ptr;
     if (version_ > 1 || !standardHeader.useExtendedHeader)
-        return true;
+        return TypeV1.known;
     const info = MessageInfo(record[standardHeader.fullHeaderSize()]);
     const mtin = info.messageTypeInfo;
+    bool inRange;
     switch (info.messageType)
     {
     case MessageType.Log:
-        return mtin >= LogLevel.Fatal && mtin <= LogLevel.Verbose;
+        inRange = mtin >= LogLevel.Fatal && mtin <= LogLevel.Verbose;
+        break;
     case MessageType.AppTrace:
-        return mtin >= AppTraceType.Variable && mtin <= AppTraceType.Vfb;
+        inRange = mtin >= AppTraceType.Variable && mtin <= AppTraceType.Vfb;
+        break;
     case MessageType.NwTrace:
-        return mtin != 0; // 1..15: some kinds are the user's own
+        inRange = mtin != 0; // 1..15: some kinds are the user's own
+        break;
     case MessageType.Control:
-        return mtin >= ControlType.Request && mtin <= ControlType.Time;
+        inRange = mtin >= ControlType.Request && mtin <= ControlType.Time;
+        break;
     default:
-        return false; // MSTP 4..7
+        return TypeV1.reserved; // MSTP 4..7
     }
+    return inRange ? TypeV1.known : TypeV1.odd;
 }
 
 //! @returns true if `buffer` starts with a storage header pattern and holds
@@ -924,10 +947,13 @@ unittest
     reservedType.storage = false;
     reservedType.type = 5;
     assert(detector.detect("x", reservedType.bytes() ~ headerlessV1(3)).score == 0, "a reserved message type");
-    BuildV1 noLevel; // a log message of no level: MTIN 0
+    BuildV1 noLevel; // a log message of no level: MTIN 0, as some loggers send
     noLevel.storage = false;
     noLevel.typeInfo = 0;
-    assert(detector.detect("x", noLevel.bytes() ~ headerlessV1(3)).score == 0, "a message type info out of its range");
+    assert(detector.detect("x", noLevel.bytes() ~ headerlessV1(3)) == detector.detect("x", headerlessV1(3)),
+        "a message type info out of its range breaks nothing, and counts for nothing");
+    assert(detector.detect("x", noLevel.bytes() ~ noLevel.bytes() ~ noLevel.bytes()).score == 0,
+        "only such messages: nothing tells it is DLT");
     BuildV1 control;
     control.storage = false;
     control.type = MessageType.Control;
