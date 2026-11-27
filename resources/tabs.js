@@ -156,7 +156,7 @@ export class TabStrip {
 
     // Exposes the status of a document on its tab for CSS: main-status,
     // search-status; progress (0..1, null: none) is the bar at its bottom; stream
-    // ({ indicator, listens }, null for a file) is the mark before its name, its title the state
+    // ({ indicator, byPort }, null for a file) is the mark before its name, its title the state
     setStatus(docId, mainStatus, searchStatus, progress, stream) {
         const tab = $(`#tabs-container > .tab[id="${docId}"]`);
         if (!tab) return;

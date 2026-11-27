@@ -382,14 +382,15 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   receiving = its bytes grew within `LogDocument.receivingHold` by the document's clock: time
   for what is shown, not a guess about records), told when it changes and the first time
   (`StreamStatusChanged`, forwarded by `DocumentStore`); the ui decides which documents are
-  streams (`ui.md`). A stream that waits for senders instead of connecting (udp:
-  `StreamAddress.listens`, `listens(path)`) is told to its main view machine by `DocumentUi`
-  (`makeMainViewFsm`, `MainViewContext.listens`), which only carries it into
+  streams (`ui.md`). A stream had from a port of this machine instead of a connection
+  (udp, serial: `StreamAddress.byPort`, `byPort(path)`) is told to its main view machine by `DocumentUi`
+  (`makeMainViewFsm`, `MainViewContext.byPort`), which only carries it into
   `StreamConnectingView` / `StreamWaitingView`: `resources/status-view.js` words them (the
   title "Opening the port..." instead of "Connecting...", the details of both by the port); `domain`, `StreamWait` and `Transport` don't
   know the kind. A new kind of stream is:
   `StreamAddress.Kind` with its scheme in `parseStreamAddress`, `isStreamAddress`, `toString`,
-  `sourceDisplayName` and maybe `listens` (`log_core/stream_address`), the `final switch` of
+  `sourceDisplayName` (its kind as the dialog names it, then where it comes from) and maybe
+  `byPort` (`log_core/stream_address`), the `final switch` of
   `openByteSource` (`log_core/source_open`) and of `streamFields` (`ui/recent_files`), and the
   window: `resources/stream-form.js` and `resources/stream-dialog.htm` (a button of `#kinds`, a
   group of fields shown by the attribute `kind` of `main`).

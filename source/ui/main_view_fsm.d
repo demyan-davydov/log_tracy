@@ -77,20 +77,20 @@ struct FilterFailedView
 }
 
 /// A stream with no record: its server or port is not there yet, or gone (a local port that
-/// can't be bound, for one that listens), and is tried again
+/// can't be opened, for one had from a port), and is tried again
 struct StreamConnectingView
 {
     enum status = "streamConnecting";
     bool loading; /// the content under it is still being built (the load of the stream)
-    bool listens; /// the stream waits for senders on a local port (udp), see MainViewContext
+    bool byPort; /// the stream is had from a port (udp, serial), see MainViewContext
 }
 
-/// A stream with no record: connected (its port bound, for one that listens), no whole message came yet
+/// A stream with no record: connected (its port open, for one had from a port), no whole message came yet
 struct StreamWaitingView
 {
     enum status = "streamWaiting";
     bool loading; /// as StreamConnectingView.loading
-    bool listens; /// as StreamConnectingView.listens
+    bool byPort; /// as StreamConnectingView.byPort
 }
 
 /// The file can't be read any more; the document has to be reopened or closed
@@ -155,18 +155,18 @@ struct MainViewContext
     bool sameContent; // Filtering is entered for the filter that fills the view already
     UiText error; // of the failed operation, set before the transition to the failed state
     StreamWait wait; // why a stream shows no record, none otherwise (StreamWaitChanged)
-    bool listens; // the stream waits for senders: only carried to its views, which word it so
+    bool byPort; // the stream is had from a port: only carried to its views, which word it so
 }
 
 alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, Filtering, FilterCancelled, FilterFailed,
     LoadFailed, Lost);
 
 /// Creates the machine of a document whose file is being loaded; call start() on it.
-/// Params: listens = the document is a stream that waits for senders (log_core.stream_address.listens)
-MainViewFsm makeMainViewFsm(MainViewSink view, MainViewCommands commands, bool listens = false)
+/// Params: byPort = the document is a stream had from a port (log_core.stream_address.byPort)
+MainViewFsm makeMainViewFsm(MainViewSink view, MainViewCommands commands, bool byPort = false)
 {
     auto context = MainViewContext(view, commands);
-    context.listens = listens;
+    context.byPort = byPort;
     return MainViewFsm(context);
 }
 
@@ -188,10 +188,10 @@ private void showContent(View)(ref MainViewContext c, View view)
         show(c, view);
         break;
     case StreamWait.connecting:
-        show(c, StreamConnectingView(loading, c.listens));
+        show(c, StreamConnectingView(loading, c.byPort));
         break;
     case StreamWait.waiting:
-        show(c, StreamWaitingView(loading, c.listens));
+        show(c, StreamWaitingView(loading, c.byPort));
         break;
     }
 }
@@ -460,12 +460,12 @@ version (unittest) private
         CommandsMock commands;
         MainViewFsm fsm;
 
-        static Fixture started(bool listens = false)
+        static Fixture started(bool byPort = false)
         {
             Fixture f;
             f.sink = new SinkMock;
             f.commands = new CommandsMock;
-            f.fsm = makeMainViewFsm(f.sink, f.commands, listens);
+            f.fsm = makeMainViewFsm(f.sink, f.commands, byPort);
             f.fsm.start();
             return f;
         }
@@ -773,19 +773,19 @@ unittest
     assert(f.sink.last.match!((ReadyView v) => v.dataVersion == ready, _ => false), "the same content");
 }
 
-@("MainViewFsm: a stream that listens for senders says so in both of its waits, others don't")
+@("MainViewFsm: a stream had from a port says so in both of its waits, others don't")
 unittest
 {
     import domain.document : StreamWait, StreamWaitChanged;
 
-    foreach (listens; [false, true])
+    foreach (byPort; [false, true])
     {
-        auto f = Fixture.started(listens);
+        auto f = Fixture.started(byPort);
         f.process(StreamWaitChanged(StreamWait.connecting));
-        assert(f.sink.last.match!((StreamConnectingView v) => v.listens == listens, _ => false));
-        assert(toJson(f.sink.last)["listens"].boolean == listens, "the script is told");
+        assert(f.sink.last.match!((StreamConnectingView v) => v.byPort == byPort, _ => false));
+        assert(toJson(f.sink.last)["byPort"].boolean == byPort, "the script is told");
         f.process(StreamWaitChanged(StreamWait.waiting));
-        assert(f.sink.last.match!((StreamWaitingView v) => v.listens == listens, _ => false));
+        assert(f.sink.last.match!((StreamWaitingView v) => v.byPort == byPort, _ => false));
     }
 }
 

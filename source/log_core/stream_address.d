@@ -38,10 +38,11 @@ struct StreamAddress
         }
     }
 
-    //! Whether the stream waits for senders (udp) instead of connecting to its source
-    bool listens() const nothrow @nogc @safe
+    //! Whether the stream is had from a port of this machine (a UDP port it waits on for
+    //! senders, a serial port) instead of a connection to its source (tcp): its texts say "port"
+    bool byPort() const nothrow @nogc @safe
     {
-        return kind == Kind.udp;
+        return kind == Kind.udp || kind == Kind.serial;
     }
 
     //! `host:port`, an IPv6 host in brackets
@@ -253,8 +254,9 @@ bool sourceExists(string path)
     return !isStreamAddress(path) && exists(path);
 }
 
-//! The name of a source for a tab or a list: the file name of a file, `host:port` of a tcp
-//! stream, `<port> @ <speed>` of a serial one, `udp :<port>` of a UDP one
+//! The name of a source for a tab or a list: the file name of a file; of a stream its kind as the
+//! stream dialog names it (not translated), then where it comes from: `TCP host:port`,
+//! `UDP :port` (every address), `UART <port> @ <speed>`
 string sourceDisplayName(string path)
 {
     import std.conv : to;
@@ -266,21 +268,21 @@ string sourceDisplayName(string path)
         final switch (address.kind)
         {
         case StreamAddress.Kind.tcp:
-            return address.hostAndPort;
+            return "TCP " ~ address.hostAndPort;
         case StreamAddress.Kind.serial:
-            return baseName(address.device) ~ " @ " ~ address.baud.to!string;
+            return "UART " ~ baseName(address.device) ~ " @ " ~ address.baud.to!string;
         case StreamAddress.Kind.udp:
-            return "udp :" ~ address.port.to!string;
+            return "UDP :" ~ address.port.to!string;
         }
     }
     return isStreamAddress(path) ? path : baseName(path);
 }
 
-//! Whether `path` is a good address of a stream that waits for senders (StreamAddress.listens)
-bool listens(string path)
+//! Whether `path` is a good address of a stream had from a port (StreamAddress.byPort)
+bool byPort(string path)
 {
     StreamAddress address;
-    return tryParseStreamAddress(path, address) && address.listens;
+    return tryParseStreamAddress(path, address) && address.byPort;
 }
 
 //! @return true if `path` is a good address of a stream; false for a path of a file and for an
@@ -325,16 +327,16 @@ unittest
     assert(sourceExists(path));
 }
 
-@("sourceDisplayName: the file name, host:port, port @ speed")
+@("sourceDisplayName: the file name; a stream by its kind, then where it comes from")
 unittest
 {
     assert(sourceDisplayName("/logs/a.log") == "a.log");
-    assert(sourceDisplayName("tcp://127.0.0.1:3490") == "127.0.0.1:3490");
-    assert(sourceDisplayName("tcp://[::1]:3490") == "[::1]:3490");
-    assert(sourceDisplayName("serial:///dev/ttyUSB0?baud=9600") == "ttyUSB0 @ 9600");
-    assert(sourceDisplayName("serial://COM3") == "COM3 @ 115200");
+    assert(sourceDisplayName("tcp://127.0.0.1:3490") == "TCP 127.0.0.1:3490");
+    assert(sourceDisplayName("tcp://[::1]:3490") == "TCP [::1]:3490");
+    assert(sourceDisplayName("serial:///dev/ttyUSB0?baud=9600") == "UART ttyUSB0 @ 9600");
+    assert(sourceDisplayName("serial://COM3") == "UART COM3 @ 115200");
     assert(sourceDisplayName("tcp://host") == "tcp://host", "a bad address is shown as it is");
-    assert(sourceDisplayName("udp://:3490") == "udp :3490");
+    assert(sourceDisplayName("udp://:3490") == "UDP :3490", "every address: the port only");
 }
 
 @("parseStreamAddress: a tcp address, a name or an address, IPv6 in brackets")
@@ -390,14 +392,14 @@ unittest
             ~ "UDP listens on every address: udp://:port", host is null ? "" : host.msg);
 }
 
-@("listens: a UDP stream waits for senders, a tcp or serial one and a file don't")
+@("byPort: a UDP and a serial stream are had from a port, a tcp one and a file not")
 unittest
 {
-    assert(listens("udp://:3490") && listens("UDP://:1"));
-    assert(!listens("tcp://127.0.0.1:3490") && !listens("serial://COM3") && !listens("/logs/a.log"));
-    assert(!listens("udp://"), "a bad address is no stream");
+    assert(byPort("udp://:3490") && byPort("UDP://:1") && byPort("serial://COM3"));
+    assert(!byPort("tcp://127.0.0.1:3490") && !byPort("/logs/a.log"));
+    assert(!byPort("udp://") && !byPort("serial://"), "a bad address is no stream");
     StreamAddress a;
-    assert(parseStreamAddress("udp://:3490", a) && a.listens);
+    assert(parseStreamAddress("udp://:3490", a) && a.byPort);
 }
 
 @("parseStreamAddress: the path of a file is not an address")

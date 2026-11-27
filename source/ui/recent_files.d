@@ -654,14 +654,14 @@ unittest
         RecentFile("serial:///dev/ttyUSB0?baud=9600"), RecentFile("udp://:3491")]));
     assert(j[0]["name"].str == "a.log" && j[0]["dir"].str == file[0 .. $ - "a.log".length]);
     assert(!j[0]["stream"].boolean);
-    assert(j[1]["name"].str == "logbox:3490" && j[1]["dir"].str == "tcp://logbox:3490");
+    assert(j[1]["name"].str == "TCP logbox:3490" && j[1]["dir"].str == "tcp://logbox:3490");
     assert(j[1]["stream"].boolean && j[1]["exists"].boolean);
-    assert(j[2]["name"].str == "ttyUSB0 @ 9600" && j[2]["stream"].boolean);
+    assert(j[2]["name"].str == "UART ttyUSB0 @ 9600" && j[2]["stream"].boolean);
     // The fields of the address, for the Open Stream window to start with: read by the backend only
     assert(j[1]["fields"]["kind"].str == "tcp" && j[1]["fields"]["host"].str == "logbox" && j[1]["fields"]["port"].str == "3490");
     assert(j[2]["fields"]["kind"].str == "serial" && j[2]["fields"]["device"].str == "/dev/ttyUSB0"
         && j[2]["fields"]["baud"].integer == 9600);
-    assert(j[3]["name"].str == "udp :3491" && j[3]["stream"].boolean);
+    assert(j[3]["name"].str == "UDP :3491" && j[3]["stream"].boolean);
     assert(j[3]["fields"]["kind"].str == "udp" && j[3]["fields"]["port"].str == "3491", "the port as text, as tcp's");
     assert("fields" !in j[0].object, "a file");
 }

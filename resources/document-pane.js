@@ -207,7 +207,7 @@ export class DocumentPane {
     // workspace, or an event of a view); rendered now if the panel is shown,
     // unless `render` is false (the caller refreshes the panel itself)
     setViews({ mainView, searchView, path, stream }, render = true) {
-        if (stream !== undefined) this.stream = stream; // the mark of its tab: { indicator, listens }, null for a file
+        if (stream !== undefined) this.stream = stream; // the mark of its tab: { indicator, byPort }, null for a file
         if (mainView !== undefined) this.main.view = mainView;
         if (searchView !== undefined) this.search.view = searchView;
         if (path !== undefined) this.main.path = path;

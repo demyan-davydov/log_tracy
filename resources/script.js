@@ -155,7 +155,7 @@ function renderPlaceholder() {
             ? trParts("{open} a log with {shortcut}", { open, shortcut: <kbd>{openShortcut}</kbd> })
             : trParts("{open} a log", { open })}
         </div>
-        <div class="placeholder-hint">{trParts("Or {open} a stream (TCP, UDP or serial port)", {
+        <div class="placeholder-hint">{trParts("Or {open} a stream (TCP, UDP or UART)", {
             open: <button class="inline-button" id="btn-placeholder-stream">{trc("stream", "open")}</button>
         })}
         </div>
@@ -220,7 +220,7 @@ function openAsMenuItem(label, formats, formatId, detectedId, docId) {
 function recentFileMenuButton(file) {
     const labels = {
         "show-in-folder": tr("Show in Folder"),
-        "copy-path": tr("Copy Path"),
+        "copy-path": file.stream ? tr("Copy Address") : tr("Copy Path"), // a stream has no file
         "open-as": tr("Open as"),
         "remove": tr("Remove from Recent"),
     };
@@ -448,13 +448,15 @@ function setupEvents() {
 
     // Context menus open by the mouse only, not by the keyboard (menu-gate.js)
     watchMenuInput(document);
-    // Context menu of a document's tab (not the + one): Copy Path and Copy File Name, of its file
+    // Context menu of a document's tab (not the + one): Copy Path and Copy File Name of its file;
+    // of a stream, which has no file, Copy Address and Copy Name
     document.on("contextmenu", `#tabs-container > .tab:not(#${NEW_TAB_ID})`, (evt, tab) => {
         if (!menuOpensByMouse()) return true; // the Menu key, Shift+F10: no menu
         const info = backend.documentInfo(parseInt(tab.id));
+        const stream = panes.get(parseInt(tab.id))?.stream != null;
         evt.source = Element.create(<menu class="context">
-            <li class="copy-tab-path" docid={tab.id}>{tr("Copy Path")}</li>
-            <li class="copy-tab-name" docid={tab.id}>{tr("Copy File Name")}</li>
+            <li class="copy-tab-path" docid={tab.id}>{stream ? tr("Copy Address") : tr("Copy Path")}</li>
+            <li class="copy-tab-name" docid={tab.id}>{stream ? tr("Copy Name") : tr("Copy File Name")}</li>
             {info?.format ? <hr /> : []}
             {info?.format ? openAsMenuItem(tr("Reopen as"), backend.formats(), info.formatId, info.detectedId, tab.id) : []}
         </menu>);
@@ -681,7 +683,7 @@ globalThis.onMainViewChanged = function (docId, json) {
     showTabStatus(docId, pane);
 };
 
-// Native: the mark of a stream's tab changed. json: { indicator, listens }, see
+// Native: the mark of a stream's tab changed. json: { indicator, byPort }, see
 // source/ui/stream_indicator.d. A tab not rendered yet takes it from the snapshot (refreshTabs)
 globalThis.onStreamStatusChanged = function (docId, json) {
     const pane = panes.get(docId);

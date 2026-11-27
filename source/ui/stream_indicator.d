@@ -34,14 +34,14 @@ StreamIndicator indicatorOf(in StreamStatus status) pure nothrow @nogc @safe
 struct StreamMark
 {
     bool stream; //! the document is of a stream (its address tells it): it has a mark
-    bool listens; //! the stream waits for senders (udp): the title of the mark says "port"
+    bool byPort; //! the stream is had from a port (udp, serial): the title of the mark says "port"
     StreamIndicator indicator = StreamIndicator.retrying;
     bool changed; //! since it was last told to the script (taken by the caller)
 
-    this(bool stream, bool listens) pure nothrow @nogc @safe
+    this(bool stream, bool byPort) pure nothrow @nogc @safe
     {
         this.stream = stream;
-        this.listens = listens;
+        this.byPort = byPort;
         changed = stream;
     }
 
@@ -57,14 +57,14 @@ struct StreamMark
         changed = true;
     }
 
-    //! For the script: {"indicator", "listens"}, null for a file
+    //! For the script: {"indicator", "byPort"}, null for a file
     JSONValue toJson() const
     {
         import std.conv : to;
 
         if (!stream)
             return JSONValue(null);
-        return JSONValue(["indicator": JSONValue(indicator.to!string), "listens": JSONValue(listens)]);
+        return JSONValue(["indicator": JSONValue(indicator.to!string), "byPort": JSONValue(byPort)]);
     }
 }
 
@@ -78,7 +78,7 @@ unittest
     assert(!mark.changed, "the same mark");
     mark.take(StreamStatus(ByteSource.Link.online));
     assert(mark.changed && mark.indicator == StreamIndicator.quiet);
-    assert(mark.toJson()["indicator"].str == "quiet" && !mark.toJson()["listens"].boolean);
+    assert(mark.toJson()["indicator"].str == "quiet" && !mark.toJson()["byPort"].boolean);
 
     auto file = StreamMark(false, false);
     file.take(StreamStatus(ByteSource.Link.online, false, false, true));

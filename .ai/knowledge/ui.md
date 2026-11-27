@@ -37,9 +37,9 @@ behaviour: `.ai/knowledge/sciter.md`.
 - A stream with no record says why over its empty table: states of the main view
   (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, texts in `status-view.js`), told by
   the document (`domain.document.streamWaitOf`, `StreamWaitChanged`); the states with a cover of
-  their own (a cancelled or failed filter, a lost source) stay on top. A stream that listens
-  (udp: `listens` of the views, from `StreamAddress.listens`) is worded by its port: "Opening
-  the port..." while it can't be bound, "The port is open, no complete message yet" under the
+  their own (a cancelled or failed filter, a lost source) stay on top. A stream had from a
+  port (udp, serial: `byPort` of the views and of the mark, from `StreamAddress.byPort`) is
+  worded by its port: "Opening the port..." while it can't be opened, "The port is open, no complete message yet" under the
   title of the wait.
 
 ## Document Panels

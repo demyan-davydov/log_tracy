@@ -1966,7 +1966,7 @@ unittest
 
     auto stream = parseJSON(f.session.workspaceInfoJson())[0];
     assert(stream["stream"]["indicator"].str == "retrying", "not told yet: being connected: " ~ stream.toString);
-    assert(stream["stream"]["listens"].boolean);
+    assert(stream["stream"]["byPort"].boolean);
     assert(parseJSON(f.session.workspaceInfoJson())[1]["stream"].isNull, "a file has no mark");
 
     f.docOf(address).bus.publish(StreamStatusChanged(StreamStatus(ByteSource.Link.online, false, false, true)));
@@ -1975,7 +1975,7 @@ unittest
     auto calls = f.session.takeScriptCalls().filter!(c => c.name == "onStreamStatusChanged").array;
     import std.conv : to;
     assert(calls.length == 1 && calls[0].docId == cast(int) id.toInt(), "the stream only: " ~ calls.to!string);
-    assert(parseJSON(calls[0].json)["indicator"].str == "receiving" && parseJSON(calls[0].json)["listens"].boolean);
+    assert(parseJSON(calls[0].json)["indicator"].str == "receiving" && parseJSON(calls[0].json)["byPort"].boolean);
     assert(parseJSON(f.session.workspaceInfoJson())[0]["stream"]["indicator"].str == "receiving");
 
     // Another status with the same mark tells nothing
@@ -2000,14 +2000,14 @@ unittest
     const id = f.session.openFile(address).docId;
     assert(id.isValid);
     const tab = parseJSON(f.session.workspaceInfoJson())[0];
-    assert(tab["path"].str == address && tab["name"].str == "127.0.0.1:3490");
-    assert(parseJSON(f.session.documentInfoJson(id))["name"].str == "127.0.0.1:3490");
+    assert(tab["path"].str == address && tab["name"].str == "TCP 127.0.0.1:3490");
+    assert(parseJSON(f.session.documentInfoJson(id))["name"].str == "TCP 127.0.0.1:3490");
     assert(f.session.openFile("TCP://127.0.0.1:3490").docId == id, "the same stream: its tab");
     assert(f.session.settings.recentFiles[0].path == address, "kept as an address, not as a path of a file");
 
     const serial = f.session.openFile("serial:///dev/ttyUSB0?baud=9600").docId;
-    assert(parseJSON(f.session.workspaceInfoJson())[1]["name"].str == "ttyUSB0 @ 9600");
-    assert(parseJSON(f.session.documentInfoJson(serial))["name"].str == "ttyUSB0 @ 9600");
+    assert(parseJSON(f.session.workspaceInfoJson())[1]["name"].str == "UART ttyUSB0 @ 9600");
+    assert(parseJSON(f.session.documentInfoJson(serial))["name"].str == "UART ttyUSB0 @ 9600");
 }
 
 @("AppSession: a document whose file was truncated is opened anew in its tab, the script told")
