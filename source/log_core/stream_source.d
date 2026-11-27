@@ -48,22 +48,23 @@ final class SpoolWriter
     //! the slice a transport may wait out on Windows)
     enum stopWait = 200.msecs;
 
-    //! Who closes the spool: stop() once the thread has ended, the thread itself if stop() left it
-    private enum Owner : int
+    //! The life of the thread, and so who closes the spool: stop() once the thread has ended, the
+    //! thread itself if stop() left it. Changed by a cas only, so each is decided once
+    private enum Life : int
     {
         running, // the thread runs (or is to): neither has closed it yet
-        finished, // the thread has ended: stop() closes it
-        left, // stop() didn't wait for it: the thread closes it as it ends
+        ended, // the thread has ended: done, stop() closes the spool
+        left, // stop() didn't wait for it: the thread closes the spool as it ends
+        leftEnded, // ...and it has: done, the spool closed
     }
 
     private Transport _transport;
     private AnonFile _file; // written by the thread only
     private Thread _thread;
     private shared size_t _written; // the bytes in the spool file, counted by the thread
-    private shared bool _done; // the thread is finished: _written is final
+    private shared int _life = Life.running; // done once ended or leftEnded: _written is final then
     private shared bool _failed; // the thread ended because the spool can't be written
     private SpoolWrite _write; // null: AnonFile.writeAt
-    private shared int _owner = Owner.running;
 
     //! @param folder - where the spool is made
     //! @throws Exception if the spool can't be made
@@ -103,7 +104,8 @@ final class SpoolWriter
     //! The thread is finished, whatever ended it: written() is final. Read it before written()
     bool done() const nothrow @nogc
     {
-        return atomicLoad!(MemoryOrder.acq)(_done);
+        const life = atomicLoad!(MemoryOrder.acq)(_life);
+        return life == Life.ended || life == Life.leftEnded;
     }
 
     //! The thread ended because the spool can't be written (not because the transport did).
@@ -126,13 +128,14 @@ final class SpoolWriter
             _file.close(); // never started
             return;
         }
+        const life = atomicLoad(_life);
+        if (life == Life.left || life == Life.leftEnded)
+            return; // left by an earlier stop(): not waited for again
         const until = MonoTime.currTime + stopWait;
         while (!done && MonoTime.currTime < until)
             Thread.sleep(1.msecs);
-        if (cas(&_owner, cast(int) Owner.running, cast(int) Owner.left))
+        if (cas(&_life, cast(int) Life.running, cast(int) Life.left))
             return; // it runs still: left, it closes the file
-        if (atomicLoad(_owner) == Owner.left)
-            return; // left by an earlier stop()
         try
             _thread.join(false);
         catch (Throwable)
@@ -155,9 +158,11 @@ final class SpoolWriter
         // that stop() left closes the file
         scope (exit)
         {
-            atomicStore!(MemoryOrder.rel)(_done, true);
-            if (!cas(&_owner, cast(int) Owner.running, cast(int) Owner.finished))
-                _file.close();
+            if (!cas(&_life, cast(int) Life.running, cast(int) Life.ended))
+            {
+                _file.close(); // left: its own to close, before it is done
+                atomicStore!(MemoryOrder.rel)(_life, cast(int) Life.leftEnded);
+            }
         }
         try
         {
@@ -747,16 +752,19 @@ unittest
     const took = MonoTime.currTime - started;
     assert(took >= SpoolWriter.stopWait && took < 2.seconds, "waited stopWait, not for the thread");
     assert(writer.spoolOpen, "the thread may still write: the spool stays its own");
-    writer.stop(); // idempotent, and no wait the second time
+    assert(!writer.done);
+    const again = MonoTime.currTime;
+    writer.stop(); // idempotent
+    assert(MonoTime.currTime - again < SpoolWriter.stopWait, "a thread left once is not waited for again");
 
     transport.let();
     const deadline = MonoTime.currTime + 5.seconds;
-    while (writer.spoolOpen)
+    while (!writer.done)
     {
-        assert(MonoTime.currTime < deadline, "the thread didn't close the spool");
+        assert(MonoTime.currTime < deadline, "the thread didn't end");
         Thread.sleep(1.msecs);
     }
-    assert(writer.done);
+    assert(!writer.spoolOpen, "done once it closed the spool");
 }
 
 @("SpoolWriter.stop: a thread that ends in time is joined and the spool closed at once")
