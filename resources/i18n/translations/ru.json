@@ -157,7 +157,6 @@
     "Search|noun": "Поиск",
     "Select All": "Выбрать все",
     "Sep|month": "сен",
-    "Serial port": "Последовательный порт",
     "Settings": "Настройки",
     "Settings...": "Настройки...",
     "Show Bottom Panel": "Показать нижнюю панель",
@@ -182,6 +181,7 @@
     "Theme": "Тема",
     "This log has no columns to filter by": "В этом журнале нет колонок для фильтрации",
     "Type": "Тип",
+    "UART": "UART",
     "UDP": "UDP",
     "UDP listens on every address: udp://:port": "UDP слушает все адреса: udp://:порт",
     "Unload": "Выгрузить",
@@ -320,6 +320,7 @@
     "Not while searching or filtering": "Не во время поиска или фильтрации",
     "Or {open} a stream (TCP or serial port)": "Или {open} поток (TCP или последовательный порт)",
     "Search in payload: | starts the next condition (Enter)": "Поиск в тексте сообщения: | начинает следующее условие (Enter)",
+    "Serial port": "Последовательный порт",
     "XML Files": "Файлы XML"
   }
 }
