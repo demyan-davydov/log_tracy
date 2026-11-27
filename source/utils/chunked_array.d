@@ -1,9 +1,11 @@
-//! ChunkedArray: an array that grows by chunks; its elements never move.
+//! ChunkedArray: an array that grows by chunks; its elements never move, its head may be let go.
 module utils.chunked_array;
 
 //! An array that grows by chunks of memory: elements never move once written,
 //! so a reader may keep reading what is there while the array grows, and
-//! memory is taken only as the array fills.
+//! memory is taken only as the array fills. Its head may be let go
+//! (releaseBefore): the elements before first() are gone and read by nobody,
+//! the others keep their numbers.
 
 //! @param chunkBits - a chunk holds 2^chunkBits elements
 //! @param maxChunks - at most that many chunks: the array holds at most
@@ -20,8 +22,11 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
     //! array grows. Its pages are taken as the chunk pointers fill them
     //! (committed one by one on Windows, on the first write with mmap).
     private T** _chunks;
-    private size_t _allocatedChunks;
+    // Chunks taken in all, the next free place of the directory: those before _first's chunk
+    // are let go (releaseBefore), their pointers null
+    private size_t _takenChunks;
     private size_t _length;
+    private size_t _first; // the elements before it are gone (releaseBefore)
 
     @disable this(this); // owns its memory
 
@@ -61,10 +66,11 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
         return true;
     }
 
-    //! Inserts `value` at `pos`, shifting the tail.
+    //! Inserts `value` at `pos` (not before first), shifting the tail.
     //! @return false (unchanged) if pos > length or the array can't grow
     bool insertAt(size_t pos, T value) nothrow @nogc
     {
+        assert(pos >= _first, "inserted among the elements let go");
         if (pos > _length || !reserve(_length + 1))
             return false;
         for (size_t i = _length; i > pos; --i)
@@ -74,10 +80,11 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
         return true;
     }
 
-    //! Removes the element at `pos`, shifting the tail.
+    //! Removes the element at `pos` (not before first), shifting the tail.
     //! @return false if pos is out of range
     bool removeAt(size_t pos) nothrow @nogc
     {
+        assert(pos >= _first, "removed among the elements let go");
         if (pos >= _length)
             return false;
         for (size_t i = pos; i + 1 < _length; ++i)
@@ -88,7 +95,7 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
 
     T opIndex(size_t i) const pure nothrow @nogc
     {
-        assert(i < _length);
+        assert(i < _length && i >= _first);
         return _chunks[i >> chunkBits][i & indexMask];
     }
 
@@ -96,7 +103,7 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
     //! either value or a torn one, the caller keeps readers away from it meanwhile
     void opIndexAssign(T value, size_t i) pure nothrow @nogc
     {
-        assert(i < _length);
+        assert(i < _length && i >= _first);
         slot(i) = value;
     }
 
@@ -105,17 +112,43 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
         return _length;
     }
 
+    //! The first element left (releaseBefore): those before it are gone, the numbers of the
+    //! others stay as they were
+    size_t first() const pure nothrow @nogc
+    {
+        return _first;
+    }
+
+    //! @brief Lets the elements before `n` go: the chunks wholly before it give their memory back
+    //! (the chunk of `n` stays, the elements before `n` in it unread), the others don't move and
+    //! keep their numbers; length() still counts from 0. Nobody reads an element before `n` from
+    //! now on. Called while no other thread reads the array (first is a plain field: between the
+    //! passes of an index); one that read an element before `n` would fault
+    //! @param n - first <= n <= length
+    void releaseBefore(size_t n) nothrow @nogc
+    {
+        assert(n >= _first && n <= _length, "released before the first, or past the end");
+        const to = n >> chunkBits; // whole chunks before it, all taken: the length is in them
+        foreach (i; (_first >> chunkBits) .. to)
+        {
+            unmapPages(_chunks[i], chunkLength * T.sizeof);
+            _chunks[i] = null;
+        }
+        _first = n;
+    }
+
     //! Removes all elements and gives their memory back
     void clear() nothrow @nogc
     {
         releaseChunks();
         _length = 0;
+        _first = 0;
     }
 
-    //! Chunks of memory taken: the array uses allocatedChunks * chunkLength * T.sizeof bytes
+    //! Chunks of memory held: the array uses allocatedChunks * chunkLength * T.sizeof bytes
     size_t allocatedChunks() const pure nothrow @nogc
     {
-        return _allocatedChunks;
+        return _takenChunks - (_first >> chunkBits);
     }
 
     version (unittest)
@@ -145,24 +178,25 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
                 return false;
             _chunks = cast(T**) directory;
         }
-        while (_allocatedChunks * chunkLength < count)
+        while (_takenChunks * chunkLength < count)
         {
             // The directory entry first: its page may not be committed yet
-            if (!commitPages(&_chunks[_allocatedChunks], (T*).sizeof))
+            if (!commitPages(&_chunks[_takenChunks], (T*).sizeof))
                 return false;
             void* chunk = mapPages(chunkLength * T.sizeof);
             if (chunk is null)
                 return false; // the chunks taken so far stay: they are reused
-            _chunks[_allocatedChunks++] = cast(T*) chunk;
+            _chunks[_takenChunks++] = cast(T*) chunk;
         }
         return true;
     }
 
+    //! The chunks held: those before the first were let go already (releaseBefore)
     private void releaseChunks() nothrow @nogc
     {
-        foreach (i; 0 .. _allocatedChunks)
+        foreach (i; (_first >> chunkBits) .. _takenChunks)
             unmapPages(_chunks[i], chunkLength * T.sizeof);
-        _allocatedChunks = 0;
+        _takenChunks = 0;
     }
 }
 
@@ -348,6 +382,50 @@ unittest
     assert(a.length == 0 && a.allocatedChunks == 0);
     assert(a.append([7, 8, 9, 10, 11]));
     assert(contents(a) == [7, 8, 9, 10, 11]);
+}
+
+@("ChunkedArray.releaseBefore: whole chunks below go, the rest stays where it was, numbered as before")
+unittest
+{
+    Small a;
+    assert(a.append([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
+    const nine = a.addressOf(8);
+    a.releaseBefore(5); // the chunk of 5 (4 .. 7) stays: only the first goes
+    assert(a.first == 5 && a.length == 10);
+    assert(a.allocatedChunks == 2, "one chunk of three given back");
+    assert(a[5] == 6 && a[9] == 10 && a.addressOf(8) is nine);
+
+    assert(a.insertAt(5, 50) && a[5] == 50 && a[6] == 6, "inserted above the first");
+    assert(a.removeAt(5) && a[5] == 6);
+    assert(a.append(11) && a[10] == 11);
+
+    a.releaseBefore(5); // where it was: nothing
+    assert(a.allocatedChunks == 2);
+    a.clear(); // the chunks let go are not let go twice
+    assert(a.length == 0 && a.first == 0 && a.allocatedChunks == 0);
+    assert(a.append([1, 2, 3]) && contents(a) == [1, 2, 3], "filled again from 0");
+}
+
+@("ChunkedArray.releaseBefore: all of it at the end of a chunk, then it grows into the next one")
+unittest
+{
+    Small a;
+    assert(a.append([1, 2, 3, 4, 5, 6, 7, 8]));
+    a.releaseBefore(8); // the end, at the start of a chunk not taken yet
+    assert(a.first == 8 && a.length == 8 && a.allocatedChunks == 0);
+    assert(a.append(9) && a[8] == 9 && a.allocatedChunks == 1);
+}
+
+@("ChunkedArray: an array with its head let go is destroyed without letting it go twice")
+unittest
+{
+    {
+        Small a;
+        assert(a.append([1, 2, 3, 4, 5, 6]));
+        a.releaseBefore(4);
+    } // its destructor: a crash if it let the first chunk go again
+    Small b;
+    assert(b.append([1, 2]));
 }
 
 @("ChunkedArray: the default size holds 2^32 elements in chunks of 64K")

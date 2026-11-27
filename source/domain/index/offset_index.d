@@ -89,7 +89,8 @@ struct CompactOffsets(size_t blockBits = 12, size_t chunkBits = 16, size_t maxCh
 
     @disable this(this); // owns its memory
 
-    //! Memory the index has taken, in bytes
+    //! Memory the index holds, in bytes: the far offsets of its whole life too (releaseBefore
+    //! keeps them)
     size_t reservedBytes() const pure nothrow @nogc
     {
         return bytesOf(_words) + bytesOf(_bases) + bytesOf(_far);
@@ -161,6 +162,22 @@ struct CompactOffsets(size_t blockBits = 12, size_t chunkBits = 16, size_t maxCh
         return _words.length;
     }
 
+    //! The first record left (releaseBefore): those before it are gone, the numbers stay
+    size_t first() const pure nothrow @nogc
+    {
+        return _words.first;
+    }
+
+    //! @brief Lets the records before `n` go: their memory in whole chunks, and the starts
+    //! of the blocks wholly before it (the block of `n` keeps its start for the records left).
+    //! The far offsets stay, few and of any place. Nobody reads a record before `n` from now on
+    //! @param n - first <= n <= length
+    void releaseBefore(size_t n) nothrow @nogc
+    {
+        _words.releaseBefore(n);
+        _bases.releaseBefore(n >> blockBits);
+    }
+
     //! Removes all records and gives their memory back
     void clear() nothrow @nogc
     {
@@ -208,10 +225,10 @@ version (unittest)
         return result;
     }
 
-    private size_t[] offsets(Index)(ref const Index index)
+    private size_t[] offsets(Index)(ref const Index index, size_t from = 0)
     {
         size_t[] result;
-        foreach (i; 0 .. index.length)
+        foreach (i; from .. index.length)
             result ~= index[i].offset;
         return result;
     }
@@ -278,6 +295,26 @@ unittest
     // The start of block 3 left is replaced; a far offset goes after the one left
     assert(index.append([item(200), item(far + 1), item(220), item(230)]));
     assert(offsets(index)[10 .. $] == [200, far + 1, 220, 230]);
+}
+
+@("CompactOffsets.releaseBefore: the records from it on read as before, a block cut in two and far ones too")
+unittest
+{
+    // Blocks of 4 records, chunks of 4 words: record 6 is in the middle of block 1 and chunk 1
+    CompactOffsets!(2, 2, 8) index;
+    const far = 3 * gigabyte;
+    assert(index.append([item(0), item(10), item(20), item(30)]));
+    assert(index.append([item(40), item(50), item(far), item(far + 10, true)])); // 6, 7: far
+    assert(index.append([item(far + 100), item(far + 110)]));
+    const before = index.reservedBytes;
+
+    index.releaseBefore(6);
+    assert(index.first == 6 && index.length == 10);
+    assert(index.reservedBytes < before, "the chunk of words before 4 is given back");
+    assert(offsets!(typeof(index))(index, 6) == [far, far + 10, far + 100, far + 110]);
+    assert(index[7].joined);
+    assert(index.append([item(far + 120), item(far + 130)]), "it grows after it as before");
+    assert(index[11].offset == far + 130);
 }
 
 @("CompactOffsets: clear gives the memory back, the index fills again")

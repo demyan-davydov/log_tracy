@@ -100,7 +100,7 @@ struct ViewIndexes
     bool mainNearestOf(size_t record, size_t records, out size_t position) const pure nothrow @nogc
     {
         if (!_filtered)
-            return nearestOf(record, records, position);
+            return nearestOf(record, 0, records, position);
         return sortedNearestOf(_filterIndex, record, position);
     }
 
@@ -174,12 +174,13 @@ struct ViewIndexes
     }
 }
 
-//! `position` (a row of `count`), or the last row past them; false if there are none
-private bool nearestOf(size_t position, size_t count, out size_t nearest) pure nothrow @nogc @safe
+//! `position` (a row of those from `first` to `count`, the rows before it gone), the last row
+//! past them, the first below them; false if there are none
+private bool nearestOf(size_t position, size_t first, size_t count, out size_t nearest) pure nothrow @nogc @safe
 {
-    if (count == 0)
+    if (count <= first)
         return false;
-    nearest = position < count ? position : count - 1;
+    nearest = position < first ? first : position < count ? position : count - 1;
     return true;
 }
 
@@ -187,7 +188,7 @@ private bool nearestOf(size_t position, size_t count, out size_t nearest) pure n
 private bool sortedNearestOf(Index)(ref const(Index) index, size_t record, out size_t position)
 {
     const bound = record > Index.Type.max ? index.length : index.lowerBound(cast(Index.Type) record);
-    return nearestOf(bound, index.length, position);
+    return nearestOf(bound, index.first, index.length, position);
 }
 
 //! The position of `record` in an index of record numbers sorted ascending
@@ -197,6 +198,27 @@ private bool sortedPositionOf(Index)(ref const(Index) index, size_t record, out 
         return false;
     position = index.lowerBound(cast(Index.Type) record);
     return position < index.length && index[position] == record;
+}
+
+@("nearestOf: none in an index whose rows all went, the last row left past them, the first below them")
+unittest
+{
+    size_t position;
+    assert(!nearestOf(5, 4, 4, position), "every row went");
+    assert(nearestOf(9, 2, 4, position) && position == 3, "past the end: the last row");
+    assert(nearestOf(0, 2, 4, position) && position == 2, "below the first: the first left");
+}
+
+@("sortedNearestOf: an index whose entries all went has no row, not a freed one")
+unittest
+{
+    import domain.index.filter_index : FilterIndex;
+
+    size_t position;
+    FilterIndex index;
+    assert(index.append([1u, 4, 7, 9]));
+    index.releaseBefore(4); // every entry went
+    assert(!sortedNearestOf(index, 8, position), "no row, not a freed one");
 }
 
 @("ViewIndexes: the main view shows every record until it is filtered")

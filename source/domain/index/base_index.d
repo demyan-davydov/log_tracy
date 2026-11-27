@@ -30,11 +30,24 @@ struct BaseIndex(T)
         return _data.append(slice);
     }
 
-    //! @brief For an index sorted ascending: position of the first element >= value.
-    //! Templated, so it is only instantiated for comparable element types.
+    //! The first entry left (releaseBefore): those before it are gone, the positions stay
+    size_t first() const pure nothrow @nogc
+    {
+        return _data.first;
+    }
+
+    //! @brief Lets the entries before `position` go, their memory in whole chunks: nobody reads
+    //! them from now on. @param position - first <= position <= length
+    void releaseBefore(size_t position) nothrow @nogc
+    {
+        _data.releaseBefore(position);
+    }
+
+    //! @brief For an index sorted ascending: position of the first element >= value, among
+    //! those left (first). Templated, so it is only instantiated for comparable element types.
     size_t lowerBound()(Type value) const pure nothrow @nogc
     {
-        size_t lo = 0, hi = _data.length;
+        size_t lo = _data.first, hi = _data.length;
         while (lo < hi)
         {
             const mid = lo + (hi - lo) / 2;
@@ -81,6 +94,22 @@ struct BaseIndex(T)
     {
         _data.clear();
     }
+}
+
+@("BaseIndex.releaseBefore: the sorted search starts at the first entry left, an insert or remove after it")
+unittest
+{
+    BaseIndex!uint index;
+    foreach (uint record; 0 .. 70_000) // past the first chunk of 64K
+        assert(index.append(record * 2));
+    index.releaseBefore(66_000);
+    assert(index.first == 66_000 && index.length == 70_000);
+    assert(index.reservedBytes == 64 * 1024 * uint.sizeof, "the first chunk given back");
+
+    assert(index.lowerBound(0) == 66_000, "a value below them all: the first left, not a freed one");
+    assert(index.lowerBound(132_001) == 66_001);
+    assert(index.insertSorted(132_001) && index[66_001] == 132_001 && index.length == 70_001);
+    assert(index.removeSorted(132_001) && index[66_001] == 132_002);
 }
 
 @("BaseIndex: sorted insert and remove")
