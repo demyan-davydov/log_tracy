@@ -344,7 +344,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   its spool until the process ends). It waits `SpoolWriter.stopWait` at most (the UI thread
   calls it): a thread that doesn't end by then (a resolver, the open of a device) is left, a
   daemon, and it closes the spool itself as it ends: who closes it is decided once
-  (`SpoolWriter.Owner`, a `cas`), so the descriptor is never closed under a write.
+  (`SpoolWriter.Life`, changed by a `cas` only), so the descriptor is never closed under a write.
   `TcpTransport` (`log_core/tcp_transport`, `std.socket`) is the first transport: a client that
   connects again at every loss (`retrying`, at most one attempt per retry delay) and never ends
   by itself; `stop()` shuts the connection down and fires the signal that the wait of a connection
@@ -379,7 +379,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   bytes tell it, "Reopen as") a stream keeps its capture, which can't be had again:
   `Document.reopenedOver` gives a document over the same source (`log_core/shared_source`:
   closed by the last holder); Retry (the source lost) has the source anew, a new capture. A format
-  guessed before the first bytes (`Document.formatTentative`) is not remembered for the log. The
+  guessed before the first bytes (`Document.formatTentative`) is not remembered for the log; a
+  format chosen (by hand, or remembered) for a source with no byte yet is, but its variant is a
+  guess till the first bytes tell it, each time the source is opened empty (`domain/first_bytes`). The
   mark "auto-detected" of a stream's list of formats comes from the bytes taken
   (`Document.detectedStreamFormat`, kept by `domain/detected_stream_format`), of a file from its path (`ui/detected_formats`); a stream
   of the recent list has none. The anchors (numbers of records) of an address are not kept
@@ -401,8 +403,11 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   window: `resources/stream-form.js` and `resources/stream-dialog.htm` (a button of `#kinds`, a
   group of fields shown by the attribute `kind` of `main`).
   A file truncated (`PolledSource.truncated`), or empty
-  when opened and of another format than its name told by its first bytes
-  (`LogDocument.detectAnew`; passes wait for them), is opened anew: the document publishes
+  when opened and of another format (or, a format chosen, another variant) than it was opened
+  with by its first bytes (`LogDocument.detectAnew` over `domain/first_bytes.FirstBytes`: told
+  once enough came or after `detectWait`, again while no format reads them and they come, given up
+  when the head is full or nothing more came for `detectWait`; passes wait for them unless a
+  format was chosen), is opened anew: the document publishes
   `ReopenWanted` (with the format the bytes tell) and builds nothing more, going on as it is, so
   that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its
   capture, above; the script's `onDocumentReopened`). First bytes that confirm the guess publish

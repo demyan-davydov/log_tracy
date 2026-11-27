@@ -21,8 +21,8 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
-import formats.registry : choiceFor, createFormat, detectFormat, detectedFormatId, detectionHeadSize, takesDescriptions,
-    withDescriptions;
+import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
+import domain.first_bytes : FirstBytes;
 import domain.detected_stream_format : DetectedStreamFormat;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
@@ -120,22 +120,17 @@ class LogDocument : Document
     // ── Following a file being written (PolledSource) ──
     //! How often the source is asked for its new bytes
     enum pollInterval = 250.msecs;
-    //! The bytes a file empty when opened waits for before its format is detected anew
-    enum detectBytes = 4096;
+    //! The bytes a file empty when opened waits for before its format is told anew (FirstBytes)
+    enum detectBytes = FirstBytes.detectBytes;
     //! ...or the time its first bytes are waited with, when they come slower
-    enum detectWait = 500.msecs;
+    enum detectWait = FirstBytes.detectWait;
     private MonoTime function() nothrow @nogc @safe _clock = &currentTime; // tests move it
     private MonoTime _polledAt; // the last poll of the source
-    private string _detectPath; // of a file empty when opened, its format not chosen: detected by its first bytes
-    private string _detectId; // ...or chosen by hand (its id): its variant told by them
-    private bool _detectAgain; // the first bytes told nothing: detected again as more come
-    private size_t _detectTried; // the bytes the last detection that told nothing had
-    private MonoTime _detectGrewAt; // when they last grew past those: no more for detectWait, given up
+    private FirstBytes _firstBytes; // of a source empty when opened: what its first bytes tell
     private string _path; // the "path" the document was opened by
     private bool _guess; // the format was told by no byte (formatTentative)
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
     private SharedSource _shared; // the source of a stream, which a document opened anew may hold too
-    private MonoTime _firstBytesAt; // when the first bytes of a file empty when opened came
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
 
     this() @disable;
@@ -159,9 +154,10 @@ class LogDocument : Document
     {
         scope (failure)
             source.close();
-        // Told by its name only, or a format picked by hand that no byte told a variant of yet:
-        // the first bytes written to it tell it again
-        const detectLater = (!choice.isSet || byHand) && source.data.length == 0;
+        // Told by its name only, or a format chosen (by hand, or remembered) that no byte told a
+        // variant of yet: the first bytes written to it tell it again
+        const detectLater = source.data.length == 0;
+        bool detected; // the format is detected: no choice, or one this build can't make
         // A choice this build can't make (a format it doesn't know, a broken
         // variant) is detected again instead of locking the file out
         LogFormat format;
@@ -181,7 +177,10 @@ class LogDocument : Document
                 format = null;
         }
         if (format is null)
+        {
             format = detectFormat(path, source.data, choice);
+            detected = true;
+        }
         choice.descriptions = descriptions; // not detected: kept for the format detected too
         // A format that takes no descriptions (a log detected anew) isn't named any
         if (descriptions.length && !takesDescriptions(format))
@@ -190,9 +189,8 @@ class LogDocument : Document
         _path = path;
         if (detectLater)
         {
-            _detectPath = path;
-            _detectId = byHand ? choice.id : null;
-            _guess = !byHand;
+            _firstBytes = FirstBytes(path, detected ? null : choice.id);
+            _guess = detected;
         }
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
         // they can't be read too: the next open tries again
@@ -202,11 +200,10 @@ class LogDocument : Document
     }
 
     //! @brief Whether the bytes wait for the format their first ones tell before they are split,
-    //! which have started to come. A format picked by hand splits them meanwhile: only its variant
-    //! is told by them (a document opened anew by another one)
+    //! which have started to come (FirstBytes.holdsSplit: a format chosen splits them meanwhile)
     private bool detectPending()
     {
-        return _detectPath !is null && _detectId is null && _index.bytes.length > 0;
+        return _firstBytes.holdsSplit && _index.bytes.length > 0;
     }
 
     override bool formatTentative() const pure nothrow @nogc
@@ -461,7 +458,7 @@ class LogDocument : Document
         // Not while bytes are being split or the format of the first ones is waited for: the wait
         // would flicker with every poll of a stream that sends no whole record
         const now = state;
-        if (!streamWaitSettled(now, _passRunning || (detectPending && !_detectAgain)))
+        if (!streamWaitSettled(now, _passRunning || (detectPending && !_firstBytes.again)))
             return;
         const wait = streamWaitOf(now);
         if (wait == _toldWait)
@@ -489,57 +486,20 @@ class LogDocument : Document
             detectAnew(now);
     }
 
-    //! @brief The choice the first bytes `bytes` tell (detectAnew): by detection, or the variant of
-    //! the format picked by hand. A format picked that doesn't read them stays as it was picked,
-    //! unless no format reads them at all
-    //! @returns false if no format reads them
-    private bool toldBy(const(ubyte)[] bytes, out FormatChoice choice)
-    {
-        if (_detectId is null)
-        {
-            try
-                detectFormat(_detectPath, bytes, choice);
-            catch (Exception)
-                return false;
-            return true;
-        }
-        bool reads;
-        choice = choiceFor(_detectId, _detectPath, bytes, reads);
-        return reads || detectedFormatId(_detectPath, bytes).length != 0;
-    }
-
     //! @brief The format of a file empty when opened, by its first bytes, before a pass
     //! splits them: once enough came, or they came slower than detectWait. Another format than
     //! its name told opens it anew by that format (ReopenWanted): its holders know the columns
     //! of the format they opened it with
     private void detectAnew(MonoTime now)
     {
-        if (_detectPath is null)
+        if (!_firstBytes.active)
             return;
         const bytes = _index.bytes;
         if (bytes.length == 0)
             return;
-        if (_firstBytesAt == MonoTime.init)
-            _firstBytesAt = now;
-        if (bytes.length < detectBytes && now - _firstBytesAt < detectWait)
-            return; // too few to tell yet
         FormatChoice choice;
-        if (!toldBy(bytes, choice))
-        {
-            // No format reads them yet (a first message cut by a slow stream): more may tell one
-            // while they come, till the head the formats are told by is full
-            if (bytes.length > _detectTried)
-            {
-                _detectTried = bytes.length;
-                _detectGrewAt = now;
-            }
-            _detectAgain = bytes.length < detectionHeadSize && now - _detectGrewAt < detectWait;
-            if (!_detectAgain)
-                _detectPath = null; // the format by its name stays, or the one picked
-            return;
-        }
-        _detectPath = null;
-        _detectAgain = false;
+        if (_firstBytes.step(bytes, now, choice) != FirstBytes.Step.told)
+            return; // more may tell, or nothing does: the format it was opened with stays
         // The descriptions are no part of what the bytes tell: those of the user stay
         choice.descriptions = _formatChoice.descriptions;
         if (choice == _formatChoice)
@@ -2546,6 +2506,33 @@ unittest
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
     assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader), "the format the user picked, its variant by the bytes");
+}
+
+@("LogDocument: a format remembered for a source empty when opened gets its variant by its first bytes")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_dlt_remembered.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    // As the recent list keeps it: picked by hand once, before any byte told its variant
+    auto doc = openWithTestClock(path, FormatChoice("dlt", DltDetector.Variant.storageHeader));
+    waitIdle(doc);
+
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) { told = e.told; });
+    BuildV1 one;
+    one.storage = false;
+    appendTo(path, cast(string) one.bytes());
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader));
 }
 
 @("LogDocument: a format picked by hand that its first bytes don't show stays as it was picked")

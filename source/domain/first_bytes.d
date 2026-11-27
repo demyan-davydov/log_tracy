@@ -1,0 +1,189 @@
+//! FirstBytes: the format of a log empty when opened, told by its first bytes as they come
+//! (LogDocument.detectAnew): when to tell it, when to try again, when to give up.
+module domain.first_bytes;
+
+import core.time : Duration, MonoTime, msecs;
+import formats.registry : choiceFor, detectFormat, detectedFormatId, detectionHeadSize;
+import log_core.log_format : FormatChoice;
+
+//! @brief What the first bytes of a log empty when opened tell of its format: the format, when
+//! none was chosen (told by its name meanwhile), or the variant of the format chosen for it (by
+//! hand, or remembered). Told once enough came (detectBytes), or they came slower (detectWait);
+//! told again while no format reads them and they come (a first message cut by a slow stream),
+//! till the head the formats are told by is full or nothing more came for detectWait.
+//! Sciter-free, of one thread
+struct FirstBytes
+{
+    //! The bytes that are enough to tell the format at once
+    enum detectBytes = 4096;
+    //! ...or the time the first ones are waited with, when they come slower
+    enum detectWait = 500.msecs;
+
+    //! What a step tells
+    enum Step
+    {
+        wait, // not yet: more may come
+        gaveUp, // nothing to tell: the format it was opened with stays
+        told, // the choice the bytes tell
+    }
+
+    private string _path; // the "path" of the log, a hint to the formats; null: nothing to tell
+    private string _id; // the format chosen: only its variant is told; null: the format is told
+    private MonoTime _firstAt; // when the first bytes came
+    private size_t _tried; // the bytes the last step that told nothing had
+    private MonoTime _grewAt; // when they last grew past those
+    private bool _again; // the last step told nothing: tried again as more come
+
+    //! @param id - the format chosen for the log: its variant is told; null: its format is
+    this(string path, string id)
+    {
+        _path = path;
+        _id = id;
+    }
+
+    //! Whether there is something to tell still
+    bool active() const pure nothrow @nogc
+    {
+        return _path !is null;
+    }
+
+    //! Whether the bytes are not to be split till it is told: they would be by a format its name
+    //! told, not theirs. A format chosen splits them meanwhile: only its variant is told
+    bool holdsSplit() const pure nothrow @nogc
+    {
+        return active && _id is null;
+    }
+
+    //! Whether the last step told nothing, and more bytes are waited for
+    bool again() const pure nothrow @nogc
+    {
+        return _again;
+    }
+
+    //! @param bytes - all those that came: they only grow; not empty
+    //! @param choice - set to what they tell, when told
+    Step step(const(ubyte)[] bytes, MonoTime now, out FormatChoice choice)
+    {
+        assert(active && bytes.length > 0);
+        if (_firstAt == MonoTime.init)
+            _firstAt = now;
+        if (bytes.length < detectBytes && now - _firstAt < detectWait)
+            return Step.wait; // too few to tell yet
+        if (toldBy(bytes, choice))
+        {
+            _path = null;
+            _again = false;
+            return Step.told;
+        }
+        if (bytes.length > _tried)
+        {
+            _tried = bytes.length;
+            _grewAt = now;
+        }
+        _again = bytes.length < detectionHeadSize && now - _grewAt < detectWait;
+        if (_again)
+            return Step.wait;
+        _path = null;
+        return Step.gaveUp;
+    }
+
+    //! @brief The choice `bytes` tell: by detection, or the variant of the format chosen. A format
+    //! chosen that doesn't read them stays as it was chosen, unless no format reads them at all
+    //! @returns false if no format reads them
+    private bool toldBy(const(ubyte)[] bytes, out FormatChoice choice)
+    {
+        if (_id is null)
+        {
+            try
+                detectFormat(_path, bytes, choice);
+            catch (Exception)
+                return false;
+            return true;
+        }
+        bool reads;
+        choice = choiceFor(_id, _path, bytes, reads);
+        return reads || detectedFormatId(_path, bytes).length != 0;
+    }
+}
+
+version (unittest)
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+
+    /// A message of DLT without storage header
+    private ubyte[] headerless()
+    {
+        BuildV1 b;
+        b.storage = false;
+        return b.bytes();
+    }
+
+    private MonoTime at(long msecsFromStart)
+    {
+        return MonoTime.zero + msecsFromStart.msecs;
+    }
+
+    private enum told = FormatChoice("dlt", DltDetector.Variant.noStorageHeader);
+}
+
+@("FirstBytes: told once enough bytes came, or once the first ones waited detectWait")
+unittest
+{
+    auto slow = FirstBytes("tcp://h:1", null);
+    FormatChoice choice;
+    const one = headerless();
+    assert(slow.step(one, at(1), choice) == FirstBytes.Step.wait, "few, and just come");
+    assert(slow.step(one, at(1 + FirstBytes.detectWait.total!"msecs"), choice) == FirstBytes.Step.told);
+    assert(choice == told && !slow.active);
+
+    auto fast = FirstBytes("tcp://h:1", null);
+    ubyte[] many;
+    while (many.length < FirstBytes.detectBytes)
+        many ~= headerless();
+    assert(fast.step(many, at(1), choice) == FirstBytes.Step.told && choice == told);
+}
+
+@("FirstBytes: bytes no format reads are tried again while they come, given up once they stop")
+unittest
+{
+    const one = headerless();
+    const wait = FirstBytes.detectWait.total!"msecs";
+    FormatChoice choice;
+
+    auto cut = FirstBytes("udp://:1", null);
+    assert(cut.step(one[0 .. $ - 1], at(1), choice) == FirstBytes.Step.wait);
+    assert(cut.step(one[0 .. $ - 1], at(1 + wait), choice) == FirstBytes.Step.wait && cut.again);
+    assert(cut.step(one, at(2 + wait), choice) == FirstBytes.Step.told && choice == told, "the rest came");
+
+    auto stalled = FirstBytes("udp://:1", null);
+    assert(stalled.step(one[0 .. $ - 1], at(1), choice) == FirstBytes.Step.wait);
+    assert(stalled.step(one[0 .. $ - 1], at(1 + wait), choice) == FirstBytes.Step.wait);
+    assert(stalled.step(one[0 .. $ - 1], at(1 + 2 * wait), choice) == FirstBytes.Step.gaveUp);
+    assert(!stalled.active && !stalled.again);
+
+    auto full = FirstBytes("udp://:1", null);
+    auto noise = new ubyte[detectionHeadSize]; // zeros: no format reads them
+    noise[] = 0;
+    noise[0] = 1;
+    assert(full.step(noise, at(1), choice) == FirstBytes.Step.gaveUp, "the head is full: no more can tell");
+}
+
+@("FirstBytes: a format chosen splits meanwhile, its variant told by the bytes, another format never")
+unittest
+{
+    FormatChoice choice;
+    auto dlt = FirstBytes("tcp://h:1", "dlt");
+    assert(dlt.active && !dlt.holdsSplit, "split by the format chosen meanwhile");
+    assert(FirstBytes("x", null).holdsSplit);
+    const later = at(1 + FirstBytes.detectWait.total!"msecs");
+    assert(dlt.step(headerless(), at(1), choice) == FirstBytes.Step.wait);
+    assert(dlt.step(headerless(), later, choice) == FirstBytes.Step.told);
+    assert(choice == told);
+
+    auto logcat = FirstBytes("x.log", "logcat");
+    const notes = cast(const(ubyte)[]) "just notes\nnothing else\n";
+    assert(logcat.step(notes, at(1), choice) == FirstBytes.Step.wait);
+    assert(logcat.step(notes, later, choice) == FirstBytes.Step.told);
+    assert(choice.id == "logcat", "text another format reads: the one chosen stays");
+}

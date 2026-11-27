@@ -88,12 +88,10 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   ends (`headerlessChain`), each read as the split into records reads it (`messageHeadOf`,
   `coversOf`, shared with `DltFormat.layoutOf`) and stricter (`typeOfV1`: a reserved MSTP breaks
   the chain, an MTIN out of the range of its type, as some loggers send, goes on but counts for
-  nothing). One whole message is enough: a stream document detects by
-  its first bytes (`LogDocument.detectBytes`, `detectWait`), and again as more come while no
-  format reads them (a first message cut), till the head (`detectionHeadSize`) is full or no
-  more came for `detectWait`. A format picked by hand for a source with no byte yet splits
-  them at once and gets its variant by the first ones (`choiceFor(..., reads)`): another
-  variant opens it anew. A chain of two or more messages up to the end of the head wins over a
+  nothing). One whole message is enough: a stream document detects by its first bytes, and again
+  while they come and no format reads them (a first message cut; `domain/first_bytes`,
+  `architecture.md`). A format chosen for a source with no byte yet gets its variant by the first
+  ones (`choiceFor(..., reads)`): another variant opens it anew. A chain of two or more messages up to the end of the head wins over a
   storage header found after "garbage" (one in a payload: a DLT file sent in the log). Text
   never fits (no zero byte).
 - DLT records for unittests are built by `formats/dlt/testing_utils` (`BuildV1`, `BuildV2`,
