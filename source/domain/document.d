@@ -96,7 +96,7 @@ interface DocumentView
 enum StreamWait
 {
     none, //! not a stream, or its records are there (or no more will come)
-    connecting, //! the server or the port is not there yet, or gone: tried again
+    connecting, //! the server or the port is not there yet, or gone (a local port that can't be bound): tried again
     waiting, //! connected, no whole record came yet (bytes may have: a line without its end)
 }
 

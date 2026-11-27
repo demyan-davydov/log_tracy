@@ -76,18 +76,21 @@ struct FilterFailedView
     UiText error; // for the user, see toJson
 }
 
-/// A stream with no record: its server or port is not there yet, or gone, and is tried again
+/// A stream with no record: its server or port is not there yet, or gone (a local port that
+/// can't be bound, for one that listens), and is tried again
 struct StreamConnectingView
 {
     enum status = "streamConnecting";
     bool loading; /// the content under it is still being built (the load of the stream)
+    bool listens; /// the stream waits for senders on a local port (udp), see MainViewContext
 }
 
-/// A stream with no record: connected, no whole message came yet
+/// A stream with no record: connected (its port bound, for one that listens), no whole message came yet
 struct StreamWaitingView
 {
     enum status = "streamWaiting";
     bool loading; /// as StreamConnectingView.loading
+    bool listens; /// as StreamConnectingView.listens
 }
 
 /// The file can't be read any more; the document has to be reopened or closed
@@ -152,15 +155,19 @@ struct MainViewContext
     bool sameContent; // Filtering is entered for the filter that fills the view already
     UiText error; // of the failed operation, set before the transition to the failed state
     StreamWait wait; // why a stream shows no record, none otherwise (StreamWaitChanged)
+    bool listens; // the stream waits for senders: only carried to its views, which word it so
 }
 
 alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, Filtering, FilterCancelled, FilterFailed,
     LoadFailed, Lost);
 
 /// Creates the machine of a document whose file is being loaded; call start() on it.
-MainViewFsm makeMainViewFsm(MainViewSink view, MainViewCommands commands)
+/// Params: listens = the document is a stream that waits for senders (log_core.stream_address.listens)
+MainViewFsm makeMainViewFsm(MainViewSink view, MainViewCommands commands, bool listens = false)
 {
-    return MainViewFsm(MainViewContext(view, commands));
+    auto context = MainViewContext(view, commands);
+    context.listens = listens;
+    return MainViewFsm(context);
 }
 
 private enum loadOperation = Document.Operation.BuildOffsetIndex;
@@ -181,10 +188,10 @@ private void showContent(View)(ref MainViewContext c, View view)
         show(c, view);
         break;
     case StreamWait.connecting:
-        show(c, StreamConnectingView(loading));
+        show(c, StreamConnectingView(loading, c.listens));
         break;
     case StreamWait.waiting:
-        show(c, StreamWaitingView(loading));
+        show(c, StreamWaitingView(loading, c.listens));
         break;
     }
 }
@@ -453,12 +460,12 @@ version (unittest) private
         CommandsMock commands;
         MainViewFsm fsm;
 
-        static Fixture started()
+        static Fixture started(bool listens = false)
         {
             Fixture f;
             f.sink = new SinkMock;
             f.commands = new CommandsMock;
-            f.fsm = makeMainViewFsm(f.sink, f.commands);
+            f.fsm = makeMainViewFsm(f.sink, f.commands, listens);
             f.fsm.start();
             return f;
         }
@@ -764,6 +771,22 @@ unittest
     assert(f.sink.last.match!((StreamWaitingView v) => true, _ => false));
     f.process(StreamWaitChanged(StreamWait.none));
     assert(f.sink.last.match!((ReadyView v) => v.dataVersion == ready, _ => false), "the same content");
+}
+
+@("MainViewFsm: a stream that listens for senders says so in both of its waits, others don't")
+unittest
+{
+    import domain.document : StreamWait, StreamWaitChanged;
+
+    foreach (listens; [false, true])
+    {
+        auto f = Fixture.started(listens);
+        f.process(StreamWaitChanged(StreamWait.connecting));
+        assert(f.sink.last.match!((StreamConnectingView v) => v.listens == listens, _ => false));
+        assert(toJson(f.sink.last)["listens"].boolean == listens, "the script is told");
+        f.process(StreamWaitChanged(StreamWait.waiting));
+        assert(f.sink.last.match!((StreamWaitingView v) => v.listens == listens, _ => false));
+    }
 }
 
 @("MainViewFsm: why a stream waits is kept through a load and a filter that leave it")

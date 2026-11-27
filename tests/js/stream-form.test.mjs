@@ -6,6 +6,7 @@ import { baudRates, defaultBaud, lastStream, streamAddress } from "../../resourc
 
 const tcp = (host, port) => streamAddress({ kind: "tcp", host, port });
 const serial = (device, baud = defaultBaud) => streamAddress({ kind: "serial", device, baud });
+const udp = (udpPort) => streamAddress({ kind: "udp", udpPort, host: "ignored", port: "1" });
 
 test("a tcp address: spaces around cut off, the host in lower case", () => {
     assert.deepEqual(tcp("  LogBox.Local  ", " 3490 "), { address: "tcp://logbox.local:3490", wrong: null });
@@ -31,6 +32,14 @@ test("a serial address: the port with its speed, written out", () => {
         assert.deepEqual(serial(device), { address: null, wrong: "device" }, device);
     for (const baud of [0, -1, 1.5, NaN])
         assert.deepEqual(serial("COM3", baud), { address: null, wrong: "baud" }, String(baud));
+});
+
+test("a UDP address: a local port, every address; the fields of tcp are not taken", () => {
+    assert.deepEqual(udp(" 3490 "), { address: "udp://:3490", wrong: null });
+    assert.deepEqual(udp("1"), { address: "udp://:1", wrong: null });
+    assert.deepEqual(udp(""), { address: null, wrong: null }, "nothing typed is no mistake yet");
+    for (const port of ["0", "65536", "-1", "12x", "1 2", "1.5"])
+        assert.deepEqual(udp(port), { address: null, wrong: "udpPort" }, port);
 });
 
 test("a speed the system has but the list doesn't (opened by its address) is kept", () => {

@@ -1,10 +1,9 @@
 //! UartTransport: a serial port as the Transport of a StreamSource (DLT or text of a device).
 module log_core.uart_transport;
 
-import core.thread : Thread;
-import core.time : Duration, MonoTime, msecs;
+import core.time : msecs;
 import log_core.byte_source : ByteSource;
-import log_core.transport : RetryPace, Transport, TransportState;
+import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt;
 import std.conv : to;
 import std.exception : enforce;
 import utils.serial_port : isSupportedBaud, SerialPort;
@@ -43,7 +42,7 @@ final class UartTransport : Transport
         {
             if (!_serial.isOpen)
             {
-                if (!waitForAttempt() || !tryOpen())
+                if (!waitForAttempt(_pace, _state, slice.msecs) || !tryOpen())
                     continue;
                 _state.setLink(ByteSource.Link.online);
             }
@@ -76,23 +75,6 @@ final class UartTransport : Transport
         return _state.stopped;
     }
 
-    //! Waits until an attempt may start: one retry delay after the start of the last one
-    //! @return false when stop() came
-    private bool waitForAttempt()
-    {
-        for (;;)
-        {
-            const left = _pace.untilNext;
-            if (stopped || left <= Duration.zero)
-                break;
-            Thread.sleep(left < slice.msecs ? left : slice.msecs);
-        }
-        if (stopped)
-            return false;
-        _pace.started();
-        return true;
-    }
-
     private bool tryOpen()
     {
         try
@@ -110,7 +92,8 @@ final class UartTransport : Transport
 version (unittest)
 version (Posix)
 {
-    import core.time : seconds;
+    import core.thread : Thread;
+    import core.time : MonoTime, seconds;
     import log_core.stream_source : pollUntil, StreamSource;
     import utils.serial_port : Pty;
 

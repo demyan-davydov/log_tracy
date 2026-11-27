@@ -24,14 +24,18 @@ export const mainViewStatus = {
             detail: () => tr("Change or clear the filters to show messages again"),
         },
         filterFailed: { title: () => tr("Filter failed"), detail: (vm) => vm.error || "" },
-        // A stream with no record yet (the server is not there, or is silent)
+        // A stream with no record yet: the server is not there or is silent; for one that
+        // listens (udp, vm.listens), its port can't be bound yet, or no one sends to it
         streamConnecting: {
-            title: () => tr("Connecting..."),
-            detail: () => tr("The connection is tried again until it succeeds"),
+            title: (vm) => vm.listens ? tr("Opening the port...") : tr("Connecting..."),
+            detail: (vm) => vm.listens
+                ? tr("The port is tried again until it opens")
+                : tr("The connection is tried again until it succeeds"),
         },
         streamWaiting: {
             title: () => tr("Waiting for the first message..."),
-            detail: () => tr("Connected, no complete message yet"),
+            detail: (vm) => vm.listens ? tr("The port is open, no complete message yet")
+                : tr("Connected, no complete message yet"),
         },
     },
     // The text of the progress under the table

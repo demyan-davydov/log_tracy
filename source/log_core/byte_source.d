@@ -15,7 +15,7 @@ interface ByteSource
     //! The connection to the source: where the bytes come from, not whether they can be read
     enum Link
     {
-        online, //! the bytes are read from it
+        online, //! the bytes are read from it (a port that listens: it is bound)
         retrying, //! it is gone, a new connection is being tried: more bytes may come
         disconnected, //! it is gone for good: what was read is all there is, whether more bytes
         //! are on their way is told by flow (a stream that was closed is ended; a stream a

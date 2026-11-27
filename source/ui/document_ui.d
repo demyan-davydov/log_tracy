@@ -9,6 +9,7 @@ import domain.document_id : DocumentId;
 import std.sumtype : match;
 import log_core.log_message : LogMessage;
 import log_core.rule_filter : RuleId;
+import log_core.stream_address : listens;
 import ui.filter_commands : DocumentFilters;
 import ui.search_chips : SearchColors;
 import domain.document : StreamWaitChanged;
@@ -38,7 +39,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     {
         _documents = documents;
         _docId = docId;
-        _mainView = makeMainViewFsm(this, this);
+        _mainView = makeMainViewFsm(this, this, listens(documents.sourcePath(docId)));
         _searchView = makeSearchViewFsm(this, this);
         _mainView.start();
         _searchView.start();

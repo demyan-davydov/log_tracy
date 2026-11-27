@@ -155,7 +155,7 @@ function renderPlaceholder() {
             ? trParts("{open} a log with {shortcut}", { open, shortcut: <kbd>{openShortcut}</kbd> })
             : trParts("{open} a log", { open })}
         </div>
-        <div class="placeholder-hint">{trParts("Or {open} a stream (TCP or serial port)", {
+        <div class="placeholder-hint">{trParts("Or {open} a stream (TCP, UDP or serial port)", {
             open: <button class="inline-button" id="btn-placeholder-stream">{trc("stream", "open")}</button>
         })}
         </div>

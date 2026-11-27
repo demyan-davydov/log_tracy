@@ -1,8 +1,10 @@
 // A TCP server that sends a log as it is written, to try the streams of Log Tracy by hand: the
 // app is its client (File, Open Stream...). Keys pause it, drop the connection, take the server
-// down and cut a line in two. The options: `node scripts/utils/stream-server.mjs --help`.
+// down and cut a line in two. With --udp it sends datagrams to the port the app listens on
+// instead, a line or a DLT record each. The options: `node scripts/utils/stream-server.mjs --help`.
 // Tests: tests/js/stream-server.test.mjs.
 import { closeSync, openSync, readSync, realpathSync } from "node:fs";
+import { createSocket } from "node:dgram";
 import { createServer } from "node:net";
 import { emitKeypressEvents } from "node:readline";
 import { resolve } from "node:path";
@@ -19,9 +21,13 @@ Usage: node scripts/utils/stream-server.mjs [file] [options]
   --rate N     lines a second (default 10); for a DLT file, KiB a second
   --head N     lines (KiB) sent at once to the first client, to tell the format by (default 50)
   --loop       the file again from its start when it ends
+  --udp        not a server: sends datagrams to 127.0.0.1:<port>, where the app listens
+               (open udp://:<port>): a line each, without its line break, or a whole DLT
+               record each (storage version 1 only); --rate and --head count records then
   -h, --help   this help
 
 Nothing is sent while no client is connected, so no line is lost between two connections.
+With --udp it is sent whether the app listens or not: UDP can't tell.
 `;
 
 const keysHelp = `keys:  p  pause / go on          b  a burst of 100 000 lines (10 MiB of DLT)
@@ -29,14 +35,15 @@ const keysHelp = `keys:  p  pause / go on          b  a burst of 100 000 lines (
        d  drop the connection (the app connects again)
        x  take the server down / up    s  how much was sent    q  quit`;
 
-/// The command line: `{ file, port, rate, head, loop, help }`.
+/// The command line: `{ file, port, rate, head, loop, udp, help }`.
 export function parseServerArgs(argv) {
-    const options = { file: null, port: 3490, rate: 10, head: 50, loop: false, help: false };
+    const options = { file: null, port: 3490, rate: 10, head: 50, loop: false, udp: false, help: false };
     const least = { port: 1, rate: 1, head: 0 };
     for (let i = 0; i < argv.length; i++) {
         const [name, inline] = argv[i].split(/=(.*)/s);
         if (name === "--help" || name === "-h") options.help = true;
         else if (name === "--loop") options.loop = true;
+        else if (name === "--udp") options.udp = true;
         else if (name.startsWith("--") && name.slice(2) in least) {
             const key = name.slice(2);
             const value = inline ?? argv[++i];
@@ -159,16 +166,36 @@ export function createFeed(source, clients, say, later = run => setTimeout(run, 
     };
 }
 
-// A file of any size, read a block at a time
-export function fileSource(path, loop) {
+/// The datagram of a unit: a line without its line break (the app gives it one), a DLT record
+/// as it is.
+export function datagramOf(unit, dlt) {
+    return !dlt && unit.length && unit[unit.length - 1] === 10 ? unit.subarray(0, -1) : unit;
+}
+
+// The end of the DLT v1 record at `from` of `bytes`: its storage header (16 bytes), then its
+// standard header with the length of the record from it on (bytes 2..3, big-endian); 0 if it
+// is not all there
+function dltRecordEnd(bytes, from) {
+    if (from + 20 > bytes.length) return 0;
+    const end = from + 16 + Math.max(4, bytes.readUInt16BE(from + 18));
+    return end <= bytes.length ? end : 0;
+}
+
+// A file of any size, read a block at a time; `records`: a DLT file by whole records (for
+// datagrams), not by KiB
+export function fileSource(path, loop, { records = false } = {}) {
     const fd = openSync(path, "r");
     const block = Buffer.alloc(64 << 10);
     let position = 0, rest = Buffer.alloc(0);
+    let unitsThisPass = 0; // a file whose pass gives none is not read again (no whole record)
     const more = () => {
         let read = readSync(fd, block, 0, block.length, position);
         if (read === 0 && loop && position > 0) {
+            if (byRecords && unitsThisPass === 0) return false; // the rest of a text file is a line
+            unitsThisPass = 0;
             // A last line with no line break: not to be one with the first of the next pass
             if (!dlt && rest.length) rest = Buffer.concat([rest, Buffer.from("\n")]);
+            else if (byRecords) rest = Buffer.alloc(0); // a record cut by the end is no record
             position = 0;
             read = readSync(fd, block, 0, block.length, position);
         }
@@ -178,12 +205,17 @@ export function fileSource(path, loop) {
     };
     more();
     const dlt = isDlt(rest);
+    const byRecords = dlt && records;
+    if (byRecords && rest[3] !== 1) {
+        closeSync(fd);
+        throw new Error("--udp sends a DLT file of storage version 1 only");
+    }
     // Where the next unit of `rest` ends from `from` on, 0 when more has to be read
-    const unitEnd = dlt
-        ? from => (from + 1024 <= rest.length ? from + 1024 : 0)
+    const unitEnd = byRecords ? from => dltRecordEnd(rest, from)
+        : dlt ? from => (from + 1024 <= rest.length ? from + 1024 : 0)
         : from => rest.indexOf(10, from) + 1;
     return {
-        unit: dlt ? "KiB" : "lines",
+        unit: byRecords ? "records" : dlt ? "KiB" : "lines",
         close: () => closeSync(fd),
         take(count) {
             const parts = [];
@@ -193,13 +225,14 @@ export function fileSource(path, loop) {
                 if (next > 0) {
                     end = next;
                     taken++;
+                    unitsThisPass++;
                     continue;
                 }
                 parts.push(rest.subarray(0, end));
                 rest = rest.subarray(end);
                 end = 0;
-                if (!more()) { // the end of the file: what is left goes as it is
-                    end = rest.length;
+                if (!more()) { // the end of the file: what is left goes as it is, but a cut record
+                    end = byRecords ? 0 : rest.length;
                     break;
                 }
             }
@@ -279,11 +312,67 @@ function serve(options) {
     });
 }
 
+// Sends to 127.0.0.1:port, where the app listens: a unit a datagram, at the rate of the options
+function sendDatagrams(options) {
+    const source = options.file === null ? madeUpSource() : fileSource(options.file, options.loop, { records: true });
+    const dlt = source.unit === "records";
+    const socket = createSocket("udp4");
+    const pace = { owed: 0 };
+    let paused = false, ended = false, sent = 0, datagrams = 0;
+    const say = text => console.log(`${new Date().toLocaleTimeString("en-GB")}  ${text}`);
+    socket.on("error", e => say(`can't send: ${e.message}`));
+    const send = count => {
+        for (let i = 0; i < count; i++) {
+            const unit = source.take(1);
+            if (!unit.length) {
+                if (!ended) say("no more to send: the file has ended (--loop sends it again)");
+                ended = true;
+                return;
+            }
+            const datagram = datagramOf(unit, dlt);
+            if (datagram.length > 65507) {
+                say(`a unit of ${datagram.length} bytes is longer than a datagram: skipped`);
+                continue;
+            }
+            socket.send(datagram, options.port, "127.0.0.1");
+            sent += datagram.length;
+            datagrams++;
+        }
+    };
+    say(`sending to 127.0.0.1:${options.port}: open udp://:${options.port} in the app `
+        + `(${options.rate} ${source.unit} a second, a datagram each)`);
+    send(options.head);
+    let last = Date.now();
+    setInterval(() => {
+        const now = Date.now(), passed = now - last;
+        last = now;
+        if (!paused) send(takeDue(pace, options.rate, passed));
+    }, 100);
+
+    if (!process.stdin.isTTY) return;
+    console.log("keys:  p  pause / go on    s  how much was sent    q  quit");
+    emitKeypressEvents(process.stdin);
+    process.stdin.setRawMode(true);
+    process.stdin.on("keypress", (_, key) => {
+        const name = key?.ctrl && key.name === "c" ? "q" : key?.name;
+        if (name === "q") {
+            process.stdin.setRawMode(false);
+            process.exit(0);
+        } else if (name === "p") {
+            paused = !paused;
+            say(paused ? "paused" : "going on");
+        } else if (name === "s") say(`${sent} bytes sent in ${datagrams} datagram(s)`);
+    });
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
     try {
         const options = parseServerArgs(process.argv.slice(2));
         if (options.help) console.log(serverUsage);
-        else serve({ ...options, file: options.file === null ? null : resolve(options.file) });
+        else {
+            const run = options.udp ? sendDatagrams : serve;
+            run({ ...options, file: options.file === null ? null : resolve(options.file) });
+        }
     } catch (e) {
         console.error(e.message);
         process.exitCode = 1;

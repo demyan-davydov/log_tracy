@@ -26,10 +26,22 @@ function hostOf(typed) {
     return /^[0-9a-f]*(:[0-9a-f.]*){2,}(%[\w.-]+)?$/.test(host) ? `[${host}]` : null;
 }
 
-// What is typed in `fields` ({ kind: "tcp" | "serial", host, port, device, baud }) as
-// { address, wrong }: the address of the stream; else null, and the field that is wrong
-// ("host", "port", "device", "baud"), null while something is still to be typed
+// Whether `typed` (cut of spaces around) is a port: a number from 1 to 65535
+function isPort(typed) {
+    return /^\d{1,5}$/.test(typed) && Number(typed) >= 1 && Number(typed) <= 65535;
+}
+
+// What is typed in `fields` ({ kind: "tcp" | "udp" | "serial", host, port, udpPort, device,
+// baud }) as { address, wrong }: the address of the stream; else null, and the field that is
+// wrong ("host", "port", "udpPort", "device", "baud"), null while something is still to be typed
 export function streamAddress(fields) {
+    if (fields.kind === "udp") {
+        // A local port, listened on every address (a group of multicast would be typed here too)
+        const typedPort = String(fields.udpPort ?? "").trim();
+        if (!typedPort) return incomplete;
+        if (!isPort(typedPort)) return wrong("udpPort");
+        return { address: `udp://:${Number(typedPort)}`, wrong: null };
+    }
     if (fields.kind === "serial") {
         const device = String(fields.device ?? "").trim();
         if (!device) return incomplete;
@@ -43,8 +55,7 @@ export function streamAddress(fields) {
     const typedPort = String(fields.port ?? "").trim();
     const host = typedHost ? hostOf(typedHost) : "";
     if (host === null) return wrong("host");
-    if (typedPort && !(/^\d{1,5}$/.test(typedPort) && Number(typedPort) >= 1 && Number(typedPort) <= 65535))
-        return wrong("port");
+    if (typedPort && !isPort(typedPort)) return wrong("port");
     if (!host || !typedPort) return incomplete;
     return { address: `tcp://${host}:${Number(typedPort)}`, wrong: null };
 }

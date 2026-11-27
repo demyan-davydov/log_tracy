@@ -80,7 +80,7 @@ ptable  ←  ptable_text  ←  ui
   (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
   a tty or a COM port), a temporary file with no name (`utils/anon_file`).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
-  column layout, `transport`, `tcp_transport`, `uart_transport`, `stream_address`, `source_open`, `shared_source` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
+  column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
   through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
@@ -346,8 +346,20 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   port of Windows, 8N1 raw) opens the port again when it is gone or not there yet, with the same
   rate of attempts; it reads in slices of 50 ms, so `stop()` needs no wake-up and the port is
   closed by the thread that reads it.
+  `UdpTransport` (`log_core/udp_transport`, `std.socket`, IPv4) listens on a local port of every
+  address (`UdpEndpoint`; the tests bind the loopback): `online` once the port is bound (whether
+  anyone sends can't be told), `retrying` while it can't be (another program holds it), with the
+  same rate of attempts; a non-blocking socket waited on in slices of 100 ms by the thread that
+  reads, as UART (both pause by `waitForAttempt` of `log_core/transport`; TCP waits on a
+  condition its `stop()` notifies). A datagram is made bytes by `DatagramFramer`
+  (`log_core/datagram_framer`, socket-free): an empty one is skipped (a read of 0 ends a
+  stream), the stream is text or binary by its first datagram with more than NULs
+  (`looksLikeText`, decided once), a text one loses its trailing NULs and gets a "\n" when it
+  has none (else its last line waits and the next datagram glues to it); a read takes every
+  datagram already there that fits. The boundaries of binary datagrams are lost in the spool.
+  Multicast is not there yet: where it goes is in `docs/backlog.md`.
   A stream is a document by its address, written as a "path" (`log_core/stream_address`:
-  `tcp://host:port`, `serial://<port>?baud=N`; a bad one is refused with a reason), so tabs,
+  `tcp://host:port`, `serial://<port>?baud=N`, `udp://:port`; a bad one is refused with a reason), so tabs,
   recent files, the format chosen for it and `findBySourcePath` take it as they take a file;
   what differs between a file and an address is in `sourceKey` (the spelling used as a key: the
   recent list, the open documents), `sourceExists` and `sourceDisplayName` (the name of a tab),
@@ -364,11 +376,17 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   mark "auto-detected" of a stream's list of formats comes from the bytes taken
   (`Document.detectedStreamFormat`, kept by `domain/detected_stream_format`), of a file from its path (`ui/detected_formats`); a stream
   of the recent list has none. The anchors (numbers of records) of an address are not kept
-  (`isStreamAddress`). A new kind of stream is:
-  `StreamAddress.Kind` with its scheme in `parseStreamAddress`, `toString`, `sourceDisplayName`
-  (`log_core/stream_address`), the `final switch` of `openByteSource` (`log_core/source_open`)
-  and of `streamFields` (`ui/recent_files`), and the window: `resources/stream-form.js` and
-  `resources/stream-dialog.htm`.
+  (`isStreamAddress`). A stream that waits for senders instead of connecting (udp:
+  `StreamAddress.listens`, `listens(path)`) is told to its main view machine by `DocumentUi`
+  (`makeMainViewFsm`, `MainViewContext.listens`), which only carries it into
+  `StreamConnectingView` / `StreamWaitingView`: `resources/status-view.js` words them (the
+  title "Opening the port..." instead of "Connecting...", the details of both by the port); `domain`, `StreamWait` and `Transport` don't
+  know the kind. A new kind of stream is:
+  `StreamAddress.Kind` with its scheme in `parseStreamAddress`, `isStreamAddress`, `toString`,
+  `sourceDisplayName` and maybe `listens` (`log_core/stream_address`), the `final switch` of
+  `openByteSource` (`log_core/source_open`) and of `streamFields` (`ui/recent_files`), and the
+  window: `resources/stream-form.js` and `resources/stream-dialog.htm` (a button of `#kinds`, a
+  group of fields shown by the attribute `kind` of `main`).
   A file truncated (`PolledSource.truncated`), or empty
   when opened and of another format than its name told by its first bytes
   (`LogDocument.detectAnew`; passes wait for them), is opened anew: the document publishes

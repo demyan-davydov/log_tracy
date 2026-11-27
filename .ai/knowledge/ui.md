@@ -17,16 +17,20 @@ behaviour: `.ai/knowledge/sciter.md`.
 ## Opening a Stream
 
 - File → Open Stream... and the link of the start screen open `resources/stream-dialog.htm`
-  (a modal like Settings): TCP or a serial port. What its fields give is decided by the pure
-  `resources/stream-form.js` (`streamAddress`: spaces cut, the host in lower case, what is wrong
-  in which field), which also starts it with the stream opened last (the first address of the
+  (a modal like Settings): TCP, UDP (a local port) or a serial port, each kind a button of
+  `#kinds` and a group of fields shown by the attribute `kind` of `main`. What its fields give is
+  decided by the pure `resources/stream-form.js` (`streamAddress`: spaces cut, the host in lower
+  case, what is wrong in which field), which also starts it with the stream opened last (the first address of the
   recent list). The window closes with the address, opened by `openFile` as a path is.
 - The recent list takes the name, the line under it and whether it is a stream from the backend
   (`recentFilesJson`); a stream has no "Show in Folder".
 - A stream with no record says why over its empty table: states of the main view
   (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, texts in `status-view.js`), told by
   the document (`domain.document.streamWaitOf`, `StreamWaitChanged`); the states with a cover of
-  their own (a cancelled or failed filter, a lost source) stay on top.
+  their own (a cancelled or failed filter, a lost source) stay on top. A stream that listens
+  (udp: `listens` of the views, from `StreamAddress.listens`) is worded by its port: "Opening
+  the port..." while it can't be bound, "The port is open, no complete message yet" under the
+  title of the wait.
 
 ## Document Panels
 

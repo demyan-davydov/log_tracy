@@ -1,7 +1,8 @@
-//! Transport: where the bytes of a stream (UART, TCP) come from, for a StreamSource.
+//! Transport: where the bytes of a stream (UART, TCP, UDP) come from, for a StreamSource.
 module log_core.transport;
 
 import core.atomic : atomicLoad, atomicStore;
+import core.thread : Thread;
 import core.time : Duration, MonoTime, msecs;
 import log_core.byte_source : ByteSource;
 
@@ -97,6 +98,24 @@ struct RetryPace
     }
 }
 
+//! Waits until an attempt may start by `pace`, sleeping in slices to look at stop() (for a
+//! transport whose stop() wakes nothing up), and counts the attempt as started
+//! @return false when stop() came
+bool waitForAttempt(ref RetryPace pace, ref const TransportState state, Duration slice)
+{
+    for (;;)
+    {
+        const left = pace.untilNext;
+        if (state.stopped || left <= Duration.zero)
+            break;
+        Thread.sleep(left < slice ? left : slice);
+    }
+    if (state.stopped)
+        return false;
+    pace.started();
+    return true;
+}
+
 @("TransportState: the link is told until the transport is asked to stop, then it is gone for good")
 unittest
 {
@@ -123,6 +142,19 @@ unittest
     pace.started();
     const left = pace.untilNext;
     assert(left > Duration.zero && left <= 200.msecs);
+}
+
+@("waitForAttempt: the first attempt at once, the next after the delay, none once stopped")
+unittest
+{
+    auto pace = RetryPace(30);
+    TransportState state;
+    assert(waitForAttempt(pace, state, 5.msecs));
+    const started = MonoTime.currTime;
+    assert(waitForAttempt(pace, state, 5.msecs));
+    assert(MonoTime.currTime - started >= 25.msecs, "the second attempt waits for the delay");
+    state.stop();
+    assert(!waitForAttempt(pace, state, 5.msecs));
 }
 
 @("RetryPace: a delay of nothing or less is a millisecond")

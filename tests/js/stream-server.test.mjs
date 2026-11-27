@@ -3,13 +3,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createFeed, fileSource, isDlt, logcatLine, parseServerArgs, takeDue } from "../../scripts/utils/stream-server.mjs";
+import { createFeed, datagramOf, fileSource, isDlt, logcatLine, parseServerArgs, takeDue }
+    from "../../scripts/utils/stream-server.mjs";
 
 test("parseServerArgs: the defaults, then every option", () => {
     assert.deepEqual(parseServerArgs([]),
-        { file: null, port: 3490, rate: 10, head: 50, loop: false, help: false });
-    assert.deepEqual(parseServerArgs(["a.log", "--port", "4000", "--rate=500", "--head", "0", "--loop"]),
-        { file: "a.log", port: 4000, rate: 500, head: 0, loop: true, help: false });
+        { file: null, port: 3490, rate: 10, head: 50, loop: false, udp: false, help: false });
+    assert.deepEqual(parseServerArgs(["a.log", "--port", "4000", "--rate=500", "--head", "0", "--loop", "--udp"]),
+        { file: "a.log", port: 4000, rate: 500, head: 0, loop: true, udp: true, help: false });
 });
 
 test("parseServerArgs: refuses what it doesn't know", () => {
@@ -52,6 +53,63 @@ function linesOf(content, loop, count) {
 test("fileSource: a last line with no line break is not glued to the first of the next pass", () => {
     assert.equal(linesOf("a\nlast", true, 4), "a\nlast\na\nlast\n");
     assert.equal(linesOf("a\nlast", false, 4), "a\nlast");
+});
+
+// A DLT v1 record: a storage header of 16 bytes, then a standard header whose length (bytes
+// 2..3, big-endian) counts it and the rest of the record
+function dltRecord(payload) {
+    const storage = Buffer.from("DLT\x01\0\0\0\0\0\0\0\0ECU\0", "latin1");
+    const standard = Buffer.from([0x21, 0, 0, 0]);
+    standard.writeUInt16BE(4 + payload.length, 2);
+    return Buffer.concat([storage, standard, Buffer.from(payload)]);
+}
+
+function recordsOf(content, count, loop = false) {
+    const folder = mkdtempSync(join(tmpdir(), "stream-server-"));
+    const path = join(folder, "a.dlt");
+    writeFileSync(path, content);
+    const source = fileSource(path, loop, { records: true });
+    const taken = [];
+    for (let i = 0; i < count; i++) taken.push(source.take(1));
+    source.close();
+    rmSync(folder, { recursive: true });
+    return taken;
+}
+
+test("fileSource: by records, a DLT file one whole record at a time, a cut last one not sent", () => {
+    const one = dltRecord("first"), two = dltRecord("second record");
+    const [a, b, rest] = recordsOf(Buffer.concat([one, two, one.subarray(0, 21)]), 3);
+    assert.deepEqual(a, one);
+    assert.deepEqual(b, two);
+    assert.equal(rest.length, 0, "a record cut by the end of the file is not half sent");
+});
+
+test("fileSource: by records in a loop, a DLT file with no whole record ends, it is not read again forever", () => {
+    const [none] = recordsOf(dltRecord("only").subarray(0, 21), 1, true);
+    assert.equal(none.length, 0);
+    const one = dltRecord("first");
+    const [a, b, rest] = recordsOf(Buffer.concat([one, one.subarray(0, 21)]), 3, true);
+    assert.deepEqual(a, one);
+    assert.deepEqual(b, one, "a file with a whole record goes round");
+    assert.deepEqual(rest, one);
+});
+
+test("fileSource: by records, a DLT file of storage version 2 is refused", () => {
+    const folder = mkdtempSync(join(tmpdir(), "stream-server-"));
+    const path = join(folder, "a.dlt");
+    writeFileSync(path, Buffer.from("DLT\x02rest of it", "latin1"));
+    try {
+        assert.throws(() => fileSource(path, false, { records: true }), /version 1/);
+    } finally {
+        rmSync(folder, { recursive: true });
+    }
+});
+
+test("datagramOf: a line without its line break (the app adds one), a record as it is", () => {
+    assert.equal(datagramOf(Buffer.from("a line\n"), false).toString(), "a line");
+    assert.equal(datagramOf(Buffer.from("no break"), false).toString(), "no break");
+    const record = dltRecord("x\n");
+    assert.deepEqual(datagramOf(record, true), record);
 });
 
 // A feed over numbered lines, with clients that keep what they got and a timer run by hand

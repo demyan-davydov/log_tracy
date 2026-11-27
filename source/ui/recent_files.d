@@ -307,6 +307,8 @@ private JSONValue streamFields(in StreamAddress address)
         return JSONValue([
             "kind": JSONValue("serial"), "device": JSONValue(address.device), "baud": JSONValue(address.baud)
         ]);
+    case StreamAddress.Kind.udp:
+        return JSONValue(["kind": "udp", "port": address.port.to!string]);
     }
 }
 
@@ -649,7 +651,7 @@ unittest
 {
     const file = testPath("/logs/a.log");
     auto j = parseJSON(recentFilesJson([RecentFile(file), RecentFile("tcp://logbox:3490"),
-        RecentFile("serial:///dev/ttyUSB0?baud=9600")]));
+        RecentFile("serial:///dev/ttyUSB0?baud=9600"), RecentFile("udp://:3491")]));
     assert(j[0]["name"].str == "a.log" && j[0]["dir"].str == file[0 .. $ - "a.log".length]);
     assert(!j[0]["stream"].boolean);
     assert(j[1]["name"].str == "logbox:3490" && j[1]["dir"].str == "tcp://logbox:3490");
@@ -659,6 +661,8 @@ unittest
     assert(j[1]["fields"]["kind"].str == "tcp" && j[1]["fields"]["host"].str == "logbox" && j[1]["fields"]["port"].str == "3490");
     assert(j[2]["fields"]["kind"].str == "serial" && j[2]["fields"]["device"].str == "/dev/ttyUSB0"
         && j[2]["fields"]["baud"].integer == 9600);
+    assert(j[3]["name"].str == "udp :3491" && j[3]["stream"].boolean);
+    assert(j[3]["fields"]["kind"].str == "udp" && j[3]["fields"]["port"].str == "3491", "the port as text, as tcp's");
     assert("fields" !in j[0].object, "a file");
 }
 

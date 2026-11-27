@@ -1,4 +1,4 @@
-//! openByteSource: the source of the bytes of a log by its "path": a file, or a stream by its address.
+//! openByteSource: the source of the bytes of a log by its "path": a file, or a stream (TCP, serial, UDP) by its address.
 module log_core.source_open;
 
 import log_core.byte_source : ByteSource, FileSource;
@@ -7,6 +7,7 @@ import log_core.stream_source : StreamSource;
 import log_core.tcp_transport : TcpTransport;
 import log_core.transport : Transport;
 import log_core.uart_transport : UartTransport;
+import log_core.udp_transport : UdpEndpoint, UdpTransport;
 
 //! @param path - the path of a file, or the address of a stream (log_core.stream_address)
 //! @return the source of its bytes; a stream is already connecting, its bytes spooled to a file
@@ -23,6 +24,8 @@ ByteSource openByteSource(string path)
         return new StreamSource(new TcpTransport(address.host, address.port));
     case StreamAddress.Kind.serial:
         return new StreamSource(new UartTransport(address.device, address.baud));
+    case StreamAddress.Kind.udp:
+        return new StreamSource(new UdpTransport(UdpEndpoint("", address.port)));
     }
 }
 
@@ -67,3 +70,4 @@ unittest
     stream.close();
     assert(stream.state.ended);
 }
+

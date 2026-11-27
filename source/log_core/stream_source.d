@@ -1,4 +1,4 @@
-//! StreamSource: the bytes of a stream (UART, TCP) spooled to a file and read as a growing file.
+//! StreamSource: the bytes of a stream (UART, TCP, UDP) spooled to a file and read as a growing file.
 module log_core.stream_source;
 
 import core.atomic : atomicLoad, atomicStore, MemoryOrder;
