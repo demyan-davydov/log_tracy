@@ -4,7 +4,7 @@ module log_core.stream_source;
 import core.atomic : atomicLoad, atomicStore, cas, MemoryOrder;
 import core.thread : Thread;
 import core.time : MonoTime, msecs;
-import log_core.byte_source : ByteSource, PolledSource;
+import log_core.byte_source : ByteSource, PolledSource, RingSource;
 import log_core.transport : Transport;
 import std.algorithm : min;
 import utils.anon_file : AnonFile, AnonFileException;
@@ -37,6 +37,76 @@ private string spoolFolderOf(bool linux, string tmpdir, scope bool delegate(stri
     return isFolder("/var/tmp") ? "/var/tmp" : systemTemp;
 }
 
+//! @brief The head of a spool given back to the disk: how far its holder released it (ask, the
+//! holder's thread), how far the thread that writes the spool gave it back (giveBack, between its
+//! writes: it alone touches the file), and whether the file system refused to make holes
+package struct SpoolHoles
+{
+    //! What giveBack did
+    enum Given
+    {
+        nothing, // nothing asked since, or refused already
+        given, // the disk of the head asked for is given back
+        refused, // the file system makes no holes: told once, the spool keeps every byte from now on
+    }
+
+    private shared size_t _asked; // the bytes before it are read by nobody
+    private size_t _given; // ...and those before it have given their disk back
+    private bool _refused;
+
+    //! The bytes before `offset` are read by nobody any more. One thread: the holder's
+    void ask(size_t offset) nothrow @nogc
+    {
+        if (offset > atomicLoad!(MemoryOrder.raw)(_asked))
+            atomicStore!(MemoryOrder.rel)(_asked, offset);
+    }
+
+    //! Gives back what was asked since, by `release` (AnonFile.release: false if the file system
+    //! makes no holes). The writing thread
+    Given giveBack(scope bool delegate(ulong upTo) release)
+    {
+        const to = atomicLoad!(MemoryOrder.acq)(_asked);
+        if (to <= _given || _refused)
+            return Given.nothing;
+        if (!release(to))
+        {
+            _refused = true;
+            return Given.refused;
+        }
+        _given = to;
+        return Given.given;
+    }
+}
+
+@("SpoolHoles: gives back what was asked since, once; a refusal is told once and ends it")
+unittest
+{
+    SpoolHoles holes;
+    ulong[] released;
+    bool refuse;
+    bool release(ulong upTo)
+    {
+        if (refuse)
+            return false;
+        released ~= upTo;
+        return true;
+    }
+
+    assert(holes.giveBack(&release) == SpoolHoles.Given.nothing, "nothing asked");
+    holes.ask(100);
+    holes.ask(50); // a head never goes back
+    assert(holes.giveBack(&release) == SpoolHoles.Given.given && released == [100]);
+    assert(holes.giveBack(&release) == SpoolHoles.Given.nothing && released == [100], "given already");
+
+    holes.ask(200);
+    refuse = true;
+    assert(holes.giveBack(&release) == SpoolHoles.Given.refused);
+    holes.ask(300);
+    refuse = false;
+    assert(holes.giveBack(&release) == SpoolHoles.Given.nothing, "refused once: not asked again");
+    assert(released == [100]);
+}
+
 //! @brief The thread that takes the bytes of a transport into the spool file: all the state of
 //! the writing side of a StreamSource, which the reader sees only through written() and done().
 //! The spool is an AnonFile: no name, gone with the last handle of it
@@ -65,6 +135,7 @@ final class SpoolWriter
     private shared int _life = Life.running; // done once ended or leftEnded: _written is final then
     private shared bool _failed; // the thread ended because the spool can't be written
     private SpoolWrite _write; // null: AnonFile.writeAt
+    private SpoolHoles _holes; // the head released, given back to the disk by the thread
 
     //! @param folder - where the spool is made
     //! @throws Exception if the spool can't be made
@@ -113,6 +184,22 @@ final class SpoolWriter
     bool failed() const nothrow @nogc
     {
         return atomicLoad!(MemoryOrder.acq)(_failed);
+    }
+
+    //! @brief The bytes of the spool before `offset` are read by nobody any more: the thread gives
+    //! their disk back between its writes and once more as it ends (AnonFile.release), it alone
+    //! touches the file; a head released after it ended keeps its disk till the spool is closed.
+    //! One thread: the holder's
+    void releaseTo(size_t offset) nothrow @nogc
+    {
+        _holes.ask(offset);
+    }
+
+    //! Stops the transport: the thread ends as when its connection closed, the file stays (stop()
+    //! lets it go). Idempotent
+    void stopTaking() nothrow
+    {
+        _transport.stop();
     }
 
     //! @brief Stops the transport, waits for the thread and lets go of the file: it has no more
@@ -185,11 +272,23 @@ final class SpoolWriter
                     break;
                 }
                 atomicStore!(MemoryOrder.rel)(_written, _written + n);
+                releaseHead();
             }
+            releaseHead(); // a stream that ended (stopTaking) gives back what was released before
         }
         catch (Throwable)
         {
         }
+    }
+
+    //! Gives back the disk of the bytes released since (releaseTo): by this thread only, which
+    //! alone touches the file (one handle on Windows, closed by it when left)
+    private void releaseHead()
+    {
+        import utils.app_log : appLog;
+
+        if (_holes.giveBack(upTo => _file.release(upTo)) == SpoolHoles.Given.refused)
+            appLog("the file system of the spool of a stream makes no holes: it keeps every byte");
     }
 
     //! Writes the bytes after those written: the mapping sees them at once
@@ -214,12 +313,20 @@ final class SpoolWriter
 //! @brief A stream read as a growing file: a SpoolWriter takes the bytes of the transport into a
 //! spool file on disk, and the reader sees the file through the same mapping as FileSource. A
 //! stream is never read from the memory of the thread: what the reader took stays where it is.
-//! The source has no timers: its holder polls it (PolledSource) and stops it (close()).
-final class StreamSource : ByteSource, PolledSource
+//! The source has no timers: its holder polls it (PolledSource) and stops it (close()). It keeps
+//! about spoolLimit bytes (RingSource): the head its holder releases gives its disk back.
+final class StreamSource : ByteSource, PolledSource, RingSource
 {
+    //! The bytes of a stream kept on the disk (RingSource.limit), for now not a setting
+    enum size_t spoolLimit = 1UL << 30;
+    //! The addresses reserved for the mapping of the spool: what a stream can take in its life
+    //! (the head released is not given back to them), less if the system has fewer to give
+    enum size_t spoolRoom = 1UL << 40;
+
     private Transport _transport;
     private SpoolWriter _writer;
     private MappedFile _file; // the spool as the reader sees it: polled from one thread
+    private size_t _head; // release(): where the live bytes begin
     private size_t _tailAtClose; // what state() tells after close(): the tail never gets smaller
     private bool _shut;
     private bool _stalled; // the mapping can never follow the spool (it has no room to grow)
@@ -233,8 +340,8 @@ final class StreamSource : ByteSource, PolledSource
         this(transport, folder, null);
     }
 
-    //! ditto, with how the spool is written (tests)
-    package this(Transport transport, string folder, SpoolWrite write)
+    //! ditto, with how the spool is written and the room of its mapping (tests; 0: spoolRoom)
+    package this(Transport transport, string folder, SpoolWrite write, size_t room = 0)
     {
         _transport = transport;
         try
@@ -242,7 +349,7 @@ final class StreamSource : ByteSource, PolledSource
             _writer = new SpoolWriter(transport, folder.length ? folder : spoolFolder(), write);
             scope (failure)
                 _writer.stop();
-            _file = MappedFile.of(_writer.handle);
+            _file = MappedFile.of(_writer.handle, room ? room : spoolRoom);
             _writer.start();
         }
         catch (AnonFileException e)
@@ -280,20 +387,48 @@ final class StreamSource : ByteSource, PolledSource
         const mapped = _file.data.length;
         // A source that was closed has no bytes to wait for, and keeps the tail it had
         if (_shut)
-            return State(_tailAtClose, Flow.ended, Link.disconnected);
+            return withHead(State(_tailAtClose, Flow.ended, Link.disconnected));
         // The bytes counted only: the file may hold more (a write that failed halfway), and
         // the mapping may have taken them in before the thread counted them
         const tail = min(mapped, written);
         // Ended only with the last bytes taken in: a reader that took the state lets a record cut
         // by its end out, so it must have every byte. A mapping that can never follow the spool
-        // won't: what it has is all the reader gets
+        // won't: it stopped taking bytes (poll), what it has is all the reader gets
         const ended = done && (mapped >= written || _stalled);
         // A spool that failed is told once the stream is ended: before, the mapping takes in
         // what was written
         if (ended && _writer.failed)
-            return State.spoolLost(tail);
-        return State(tail, ended ? Flow.ended : Flow.expectsMore,
-            done ? Link.disconnected : _transport.link, _file.lost || _stalled);
+            return withHead(State.spoolLost(tail));
+        return withHead(State(tail, ended ? Flow.ended : Flow.expectsMore,
+            done ? Link.disconnected : _transport.link, _file.lost));
+    }
+
+    private State withHead(State state) const nothrow @nogc
+    {
+        state.head = _head;
+        return state;
+    }
+
+    override size_t limit() const nothrow @nogc
+    {
+        return spoolLimit;
+    }
+
+    //! The head is told at once; the memory of it goes now (Windows: MappedFile.dropHead), its disk
+    //! with the next write of the thread
+    override void release(size_t head) nothrow @nogc
+    {
+        if (head <= _head || _shut)
+            return;
+        assert(head <= _file.data.length, "released past the bytes the reader has");
+        _head = head;
+        _file.dropHead(head);
+        _writer.releaseTo(head);
+    }
+
+    override void stopTaking() nothrow
+    {
+        _writer.stopTaking();
     }
 
     //! Takes the bytes the thread has spooled since the last poll
@@ -308,9 +443,13 @@ final class StreamSource : ByteSource, PolledSource
         {
             // The file has the bytes and the mapping doesn't take them. A failure that may pass
             // (a map that failed once) is tried again by the next poll; the room used up, or
-            // never there, is for good
-            if (_file.room == 0 || _file.data.length >= _file.room)
+            // never there, is for good: the stream ends with what it has (a limit of its life,
+            // spoolRoom), the thread no longer writes what nobody would read
+            if (!_stalled && (_file.room == 0 || _file.data.length >= _file.room))
+            {
                 _stalled = true;
+                stopTaking();
+            }
         }
     }
 
@@ -554,6 +693,102 @@ unittest
         Thread.sleep(1.msecs);
     }
     assert(cast(const(char)[]) source.data == "one\n");
+}
+
+version (unittest)
+{
+    //! The bytes the disk gives the spool of `source` (Posix: its blocks); 0 elsewhere
+    ulong spoolDiskBytes(StreamSource source)
+    {
+        version (Posix)
+        {
+            import core.sys.posix.sys.stat : fstat, stat_t;
+
+            stat_t st;
+            assert(fstat(source._writer.handle, &st) == 0);
+            return cast(ulong) st.st_blocks * 512;
+        }
+        else
+            return 0;
+    }
+}
+
+@("StreamSource.release: the head is told at once, the writer gives its disk back, the rest stays")
+unittest
+{
+    import std.array : replicate;
+
+    auto transport = new FakeTransport;
+    auto source = new StreamSource(transport);
+    scope (exit)
+        source.close();
+    assert(source.limit == StreamSource.spoolLimit && source.limit == 1UL << 30);
+
+    enum size_t mib = 1 << 20;
+    transport.feed("a".replicate(3 * mib));
+    pollUntil(source, 3 * mib);
+    assert(source.state.head == 0, "nothing released yet");
+
+    source.release(2 * mib + 5);
+    assert(source.state.head == 2 * mib + 5, "told at once: nobody reads below it from now on");
+    source.release(mib);
+    assert(source.state.head == 2 * mib + 5, "the head never goes back");
+
+    // The writer makes the hole between its writes
+    transport.feed("x");
+    pollUntil(source, 3 * mib + 1);
+    version (Posix)
+    {
+        const deadline = MonoTime.currTime + 5.seconds;
+        while (spoolDiskBytes(source) > 3 * mib + 1 - 2 * mib + 64 * 1024)
+        {
+            assert(MonoTime.currTime < deadline, "the head kept its disk");
+            transport.feed("y");
+            Thread.sleep(1.msecs);
+        }
+    }
+    const data = source.data;
+    foreach (b; data[2 * mib + 5 .. 3 * mib])
+        assert(b == 'a', "what follows the head stays");
+    assert(data[3 * mib] == 'x');
+}
+
+@("StreamSource.stopTaking: the stream ends with what it has, readable, as a connection closed")
+unittest
+{
+    auto transport = new FakeTransport;
+    auto source = new StreamSource(transport);
+    scope (exit)
+        source.close();
+    transport.feed("one\n");
+    pollUntil(source, 4);
+
+    source.stopTaking();
+    waitUntilEnded(source);
+    const state = source.state;
+    assert(state.tail == 4 && state.link == ByteSource.Link.disconnected && !state.unreadable);
+    assert(!state.spoolFailed, "its spool didn't fail");
+    assert(cast(const(char)[]) source.data == "one\n", "what it took stays readable");
+    source.stopTaking(); // idempotent
+}
+
+@("StreamSource: a mapping that has no room left ends the stream with what it maps, not unreadable")
+unittest
+{
+    import std.array : replicate;
+
+    enum size_t room = 64 << 10;
+    auto transport = new FakeTransport;
+    auto source = new StreamSource(transport, null, null, room);
+    scope (exit)
+        source.close();
+    assert(source._file.room == room);
+    transport.feed("a".replicate(2 * room));
+    waitUntilEnded(source);
+    const state = source.state;
+    assert(state.tail == room, "what the mapping took");
+    assert(!state.unreadable && state.link == ByteSource.Link.disconnected, "the stream ended, its bytes are readable");
+    assert(source._writer.done, "it takes no more bytes into the spool");
 }
 
 @("SpoolWriter: the bytes it spooled are counted, it is done once the transport ends, the file has them")

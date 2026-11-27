@@ -326,9 +326,17 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   which the reader maps as a growing file (`PolledSource`). The writing side is `SpoolWriter`
   (the thread, the file, two atomics `_written` and `_done`, set whatever ends the thread);
   `state()` tells the bytes counted (`tail` = the least of the mapping and `written`: a write
-  that failed halfway leaves bytes past it), is `ended` only once the last bytes are polled in,
-  and `unreadable` when the mapping can never follow the spool (`MappedFile.room`: used up or
-  never there; a failed map that may pass is tried again by the next poll). The spool is an
+  that failed halfway leaves bytes past it), is `ended` only once the last bytes are polled in.
+  A mapping that can never follow the spool (`MappedFile.room`, `StreamSource.spoolRoom`: used
+  up or never there; a failed map that may pass is tried again by the next poll) stops the
+  stream taking bytes (`RingSource.stopTaking`): it ends with what is mapped, readable. A stream
+  is to keep about `spoolLimit` bytes (`RingSource`, `docs/stories/stream-ring.md`): the source
+  side is there, no holder releases yet (that comes once every reader stops at the head; till
+  then a spool grows with no limit). A holder releases the head at the start of a record,
+  `State.head` tells it at once, the thread of the writer punches the hole between its writes
+  and as it ends (`AnonFile.release` through `SpoolHoles`; a file system without holes keeps
+  every byte), on Windows the private memory of the head goes too (`MappedFile.dropHead`: a
+  read below the head there is a fault nobody catches). The spool is an
   `AnonFile` (`utils/anon_file`): a file made in `spoolFolder()` of `log_core/stream_source` whose name is
   removed at once on Posix (`mkstemp`, `unlink`), deleted on the close of the last handle on
   Windows (`FILE_FLAG_DELETE_ON_CLOSE`), so that nothing is left on the disk after a crash or a
@@ -433,8 +441,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   a holder added later is told by it too, or paints the new rows by the old columns (a crash
   once). If it can't be opened, it
   is shown lost, with Retry. Room to grow: `utils/mapped_file` reserves address space after the file
-  (`roomFor`) and maps the new pages there (`MappedFile.grow`), the slot of the fault
-  handler growing with it. On Windows (placeholders, Windows 10 1803+) whole 64K pieces of
+  (`roomFor`, or the room asked for: `MappedFile.of`, a stream's `spoolRoom`, the usual one
+  when that much can't be had) and maps the new pages there (`MappedFile.grow`), the slot of
+  the fault handler growing with it. On Posix a grow maps a step (`growStep`) past the end of
+  the file at once, every growing file alike: macOS keeps each mapping a region of its own, a
+  piece a poll would make millions in days; data() never reaches the pages past the end (they
+  fault), and a file system that refuses to map past it gets what the file has. On Windows (placeholders, Windows 10 1803+) whole 64K pieces of
   the file at its open are a view, the rest and what is written later are read into private
   memory after it (`readTo`, at most `readPerGrow` a grow), and the fault handler guards the
   view only. Without room (an address space limit, an older Windows) a file is mapped as it

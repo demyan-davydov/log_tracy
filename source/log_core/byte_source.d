@@ -41,6 +41,9 @@ interface ByteSource
         //! Where its bytes end: data()[0 .. tail] is what a reader of this state takes. It never
         //! gets smaller (a file made shorter is opened anew, PolledSource.truncated)
         size_t tail;
+        //! Where its live bytes begin: data()[0 .. head] is gone (RingSource.release) and is read
+        //! by nobody. It never gets smaller; 0 for a source that keeps every byte
+        size_t head;
         Flow flow;
         Link link;
         //! The bytes can't be read any more (the disk of the file was removed): data() reads as
@@ -107,6 +110,30 @@ interface PolledSource
     //! and emptying it). Its data can't be trusted past the new end: its holder opens it
     //! anew
     bool truncated() const nothrow @nogc;
+}
+
+//! @brief A source that keeps only the last of its bytes, about limit() of them (a stream's spool):
+//! its holder tells it where the bytes no reader needs end (the start of a record: the source knows
+//! no records), and it gives their room back. Called by the holder that polls it, on its thread
+interface RingSource
+{
+    //! The bytes it keeps: its holder releases the head once it has more. 0: it keeps every byte
+    size_t limit() const nothrow @nogc;
+
+    //! @brief Nobody reads the bytes before `head` from now on: state().head tells it at once, their
+    //! room is given back later (their disk by the thread that writes them, at its next write or
+    //! as it ends; a head released after it ended keeps its disk till close()). A head before the
+    //! last one is ignored; `head` is not past the tail of a state.
+    //! Every reader of data() must stop at the head first, whoever holds the source (another
+    //! holder of a SharedSource too): a read below it gives zeros on Posix, and on Windows, where
+    //! the memory of the head is let go, it is a fault nobody catches
+    void release(size_t head) nothrow @nogc;
+
+    //! @brief Takes no more bytes and keeps what it has: the stream ends as if its connection had
+    //! closed (disconnected, then ended), its bytes stay readable. For a limit of what a log
+    //! can hold reached, or a holder that can't follow it any more: a part of the contract of a
+    //! source that keeps only some of its bytes, not of the ring itself. Idempotent
+    void stopTaking() nothrow;
 }
 
 //! @brief A file mapped into memory, which grows as the file is written (PolledSource).

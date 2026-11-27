@@ -3,12 +3,13 @@
 module log_core.shared_source;
 
 import core.atomic : atomicOp;
-import log_core.byte_source : ByteSource, PolledSource;
+import log_core.byte_source : ByteSource, PolledSource, RingSource;
 
 //! @brief A holder of a source others hold too: the source is closed when the last one is.
 //! Each holder is an object of its own, closed once. Only one of them polls at a time (the
-//! document that follows the source)
-final class SharedSource : ByteSource, PolledSource
+//! document that follows the source), and only that one releases its head (RingSource): a
+//! source that keeps every byte has a limit of 0
+final class SharedSource : ByteSource, PolledSource, RingSource
 {
     //! What the holders have in common
     private static final class Core
@@ -67,6 +68,28 @@ final class SharedSource : ByteSource, PolledSource
         return polled !is null && polled.truncated;
     }
 
+    override size_t limit() const nothrow @nogc
+    {
+        auto ring = cast(const RingSource) _core.source;
+        return ring is null ? 0 : ring.limit;
+    }
+
+    override void release(size_t head) nothrow @nogc
+    {
+        if (_closed)
+            return;
+        if (auto ring = cast(RingSource) _core.source)
+            ring.release(head);
+    }
+
+    override void stopTaking() nothrow
+    {
+        if (_closed)
+            return;
+        if (auto ring = cast(RingSource) _core.source)
+            ring.stopTaking();
+    }
+
     override void close() nothrow
     {
         if (_closed)
@@ -75,6 +98,95 @@ final class SharedSource : ByteSource, PolledSource
         if (atomicOp!"-="(_core.holders, 1) == 0)
             _core.source.close();
     }
+}
+
+@("SharedSource: the ring of a source is its own, none for a source that keeps every byte")
+unittest
+{
+    static final class Ring : ByteSource, PolledSource, RingSource
+    {
+        size_t head;
+        bool stopped;
+
+        override const(ubyte)[] data() const pure nothrow @nogc
+        {
+            return null;
+        }
+
+        override State state() const nothrow @nogc
+        {
+            auto state = State(10, Flow.expectsMore, Link.online);
+            state.head = head;
+            return state;
+        }
+
+        override void poll()
+        {
+        }
+
+        override bool truncated() const nothrow @nogc
+        {
+            return false;
+        }
+
+        override void close() nothrow
+        {
+        }
+
+        override size_t limit() const nothrow @nogc
+        {
+            return 100;
+        }
+
+        override void release(size_t head) nothrow @nogc
+        {
+            this.head = head;
+        }
+
+        override void stopTaking() nothrow
+        {
+            stopped = true;
+        }
+    }
+
+    auto ring = new Ring;
+    auto shared_ = new SharedSource(ring);
+    assert(shared_.limit == 100);
+    shared_.release(7);
+    assert(ring.head == 7 && shared_.state.head == 7);
+    shared_.stopTaking();
+    assert(ring.stopped);
+
+    // A holder that let go releases nothing and stops nothing: the other follows the source
+    auto other = shared_.another();
+    other.close();
+    ring.stopped = false;
+    other.release(9);
+    other.stopTaking();
+    assert(ring.head == 7 && !ring.stopped);
+
+    static final class Plain : ByteSource
+    {
+        override const(ubyte)[] data() const pure nothrow @nogc
+        {
+            return null;
+        }
+
+        override State state() const nothrow @nogc
+        {
+            return State(0, Flow.idle, Link.online);
+        }
+
+        override void close() nothrow
+        {
+        }
+    }
+
+    auto plain = new SharedSource(new Plain);
+    assert(plain.limit == 0, "it keeps every byte");
+    plain.release(5); // nothing to give back
+    plain.stopTaking();
+    assert(plain.state.head == 0);
 }
 
 @("SharedSource: the source is closed by the last holder, each closes once, all see its bytes")
