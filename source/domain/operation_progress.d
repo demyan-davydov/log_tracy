@@ -5,7 +5,7 @@
 module domain.operation_progress;
 
 import domain.document : Document;
-import domain.index.progress : PassProgress;
+import domain.index.progress : liveOf, PassProgress;
 
 alias Operation = Document.Operation;
 alias ProgressValues = float[Operation.max + 1];
@@ -18,20 +18,27 @@ struct Running
     bool searching;
 }
 
+//! `done` of `total`, 0..1: all of nothing
+private float part(ulong done, ulong total) pure nothrow @nogc @safe
+{
+    return total ? cast(float) done / total : 1.0f;
+}
+
 //! @return the progress of the operations that run, 0..1; NaN for one that doesn't
 ProgressValues progressOf(in PassProgress p, Running running) pure nothrow @nogc @safe
 {
     ProgressValues values; // NaN
-    const float load = p.bytes ? cast(float) p.loadedBytes / p.bytes : 1.0f;
+    // Of the live part: the ring of a stream let the head go
+    const float load = part(liveOf(p.loadedBytes, p.head), liveOf(p.bytes, p.head));
     if (running.loading)
         values[Operation.BuildOffsetIndex] = load;
     if (running.filtering)
         values[Operation.BuildFilterIndex] = p.loadBehind ? load
-            : p.records ? cast(float) p.filtered / p.records : 1.0f;
+            : part(liveOf(p.filtered, p.firstRecord), liveOf(p.records, p.firstRecord));
     if (running.searching)
         values[Operation.BuildSearchIndex] = p.loadBehind ? load
             : p.filtered < p.records ? values[Operation.BuildFilterIndex]
-            : p.rows ? cast(float) p.searched / p.rows : 1.0f;
+            : part(liveOf(p.searched, p.firstRow), liveOf(p.rows, p.firstRow));
     return values;
 }
 
@@ -87,6 +94,20 @@ struct ProgressThrottle
 version (unittest)
 {
     private bool isNan(float value) pure nothrow @nogc @safe => value != value;
+}
+
+@("progressOf: as far as the live part, once the ring of a stream let the head go")
+unittest
+{
+    // Half the live bytes loaded, a quarter of the live records filtered, half the live rows searched
+    const loading = PassProgress(150, 200, true, 0, 0, 0, 0, 100);
+    assert(progressOf(loading, Running(true, false, false))[Operation.BuildOffsetIndex] == 0.5f);
+    const filtering = PassProgress(200, 200, false, 500, 200, 300, 200, 100, 100, 100);
+    auto values = progressOf(filtering, Running(false, true, false));
+    assert(values[Operation.BuildFilterIndex] == 0.25f);
+    const searching = PassProgress(200, 200, false, 500, 500, 300, 200, 100, 100, 100);
+    values = progressOf(searching, Running(false, false, true));
+    assert(values[Operation.BuildSearchIndex] == 0.5f);
 }
 
 @("progressOf: the operations that run only, as far as their positions")

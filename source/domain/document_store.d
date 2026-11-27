@@ -92,6 +92,10 @@ private class NullDocument : Document
         return "";
     }
 
+    override void stopTaking()
+    {
+    }
+
     override Document reopenedOver(FormatChoice choice, bool byHand)
     {
         return null;

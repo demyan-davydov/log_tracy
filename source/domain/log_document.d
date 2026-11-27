@@ -4,7 +4,9 @@
 //! format replaced keeps the records and builds the views again), the operations they
 //! run as its events tell them, and its anchors. It follows a file being written: polls
 //! it (a record cut by its end waits for its rest), and asks its holder to open it anew when
-//! it is truncated or its first bytes tell another format (ReopenWanted).
+//! it is truncated or its first bytes tell another format (ReopenWanted). A stream that keeps
+//! only some of its bytes (RingSource) has the head of its log trimmed between passes
+//! (domain/ring_trim: when and how far).
 module domain.log_document;
 
 import domain.document;
@@ -24,6 +26,7 @@ import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThr
 import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
 import domain.first_bytes : FirstBytes;
 import domain.detected_stream_format : DetectedStreamFormat;
+import domain.ring_trim : RingCut, ringCut;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
 import log_core.source_open : openByteSource;
@@ -133,6 +136,14 @@ class LogDocument : Document
     private SharedSource _shared; // the source of a stream, which a document opened anew may hold too
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
 
+    // ── The ring of a stream (RingSource) ──
+    //! The bytes over the limit a trim waits for (ringCut). A trial value, not a decision
+    enum size_t trimPortion = 64 << 20;
+    private size_t _trimPortion = trimPortion; // tests make it smaller
+    private bool _stoppedTaking; // told the source to take no more: it trims no more
+    private bool _givenUp; // its holder follows it no more (stopTaking)
+    private bool _trimCancelAsked; // the running pass was asked to stop for a trim
+
     this() @disable;
 
     //! @brief Opens the file in the format chosen before, or detects it
@@ -154,9 +165,11 @@ class LogDocument : Document
     {
         scope (failure)
             source.close();
+        // From the head: a capture opened anew over a ring has let the bytes before it go
+        const live = log_core.byte_source.liveBytes(source.data, source.state.head);
         // Told by its name only, or a format chosen (by hand, or remembered) that no byte told a
         // variant of yet: the first bytes written to it tell it again
-        const detectLater = source.data.length == 0;
+        const detectLater = live.length == 0;
         bool detected; // the format is detected: no choice, or one this build can't make
         // A choice this build can't make (a format it doesn't know, a broken
         // variant) is detected again instead of locking the file out
@@ -166,19 +179,19 @@ class LogDocument : Document
         {
             // Picked by the user: the variant and the encoding are the file's for that format, and no
             // other format stands in its place if it can't read the file
-            choice = choiceFor(choice.id, path, source.data);
-            format = createFormat(choice, source.data);
+            choice = choiceFor(choice.id, path, live);
+            format = createFormat(choice, live);
         }
         else if (choice.isSet)
         {
             try
-                format = createFormat(choice, source.data);
+                format = createFormat(choice, live);
             catch (Exception)
                 format = null;
         }
         if (format is null)
         {
-            format = detectFormat(path, source.data, choice);
+            format = detectFormat(path, live, choice);
             detected = true;
         }
         choice.descriptions = descriptions; // not detected: kept for the format detected too
@@ -203,7 +216,7 @@ class LogDocument : Document
     //! which have started to come (FirstBytes.holdsSplit: a format chosen splits them meanwhile)
     private bool detectPending()
     {
-        return _firstBytes.holdsSplit && _index.bytes.length > 0;
+        return _firstBytes.holdsSplit && _index.liveBytes.length > 0;
     }
 
     override bool formatTentative() const pure nothrow @nogc
@@ -214,7 +227,13 @@ class LogDocument : Document
     override string detectedStreamFormat()
     {
         // Asked at every progress of the File Info
-        return _shared is null ? "" : _detectedStream.of(_path, _index.bytes);
+        return _shared is null ? "" : _detectedStream.of(_path, _index.liveBytes, _index.state.head);
+    }
+
+    override void stopTaking()
+    {
+        _givenUp = true;
+        stopTakingIfDone();
     }
 
     override Document reopenedOver(FormatChoice choice, bool byHand)
@@ -418,9 +437,11 @@ class LogDocument : Document
             _pendingAnchors = null;
             dropPendingFormat();
             _events.publish(SourceLost());
+            stopTakingIfDone();
         }
         _events.dispatch();
         pollSource();
+        trimRing();
         // A source that got more bytes since the last pass (a file being
         // written, a stream): the next pass takes them
         startPassIfBehind();
@@ -467,6 +488,61 @@ class LogDocument : Document
         _events.publish(StreamWaitChanged(wait));
     }
 
+    //! @brief The head of the log of a stream that keeps only some of its bytes goes, once they
+    //! outgrew its limit (ringCut): between passes, with the anchors of its records; told by
+    //! HeadTrimmed (and AttachmentsChanged if files sent in it went), before the view events of
+    //! the round. A pass that runs is stopped once they outgrew it by much and the trim frees
+    //! something: the trim is made when it ends (passFinished). A document that trims no more
+    //! tells its source to take no more
+    private void trimRing()
+    {
+        if (trimsNoMore || _reopenWanted || (_passRunning && _trimCancelAsked))
+            return;
+        const limit = _index.ringLimit;
+        if (limit == 0)
+            return;
+        // From the first live record, not the head of the source: a source another holds too keeps
+        // its bytes, and a cut by its head would stop every pass for nothing
+        const room = _index.ringRoom;
+        const cut = ringCut(limit, room.head, room.bound, room.tail, _trimPortion);
+        if (cut.upTo == 0)
+            return;
+        if (_passRunning)
+        {
+            if (cut.stopPass)
+            {
+                _trimCancelAsked = true; // once: the pass sees it at its next check
+                _index.cancelCurrentOperation(); // its operations go on in the next pass
+            }
+            return;
+        }
+        const rows = _index.trim(cut.upTo);
+        if (rows == TrimmedRows.init)
+            return;
+        _anchors.dropBefore(_index.firstMessage);
+        _events.publish(HeadTrimmed(rows.mainFirst, rows.searchFirst));
+        if (rows.attachments)
+            _events.publish(AttachmentsChanged());
+    }
+
+    //! The document trims its log no more: it failed, its source is lost, its holder follows it no
+    //! more (stopTaking). One waiting to be opened anew (ReopenWanted) doesn't trim meanwhile, but
+    //! its source goes on: the document opened anew takes it over
+    private bool trimsNoMore()
+    {
+        return _failed || sourceLost || _givenUp;
+    }
+
+    //! The document will trim its source no more (it failed, the source is lost): a stream takes no
+    //! more bytes, or its spool would grow with no limit. Once
+    private void stopTakingIfDone()
+    {
+        if (_stoppedTaking || !trimsNoMore)
+            return;
+        _stoppedTaking = true;
+        _index.stopTaking();
+    }
+
     //! @brief Asks the source for the bytes written since, every pollInterval while no
     //! pass runs (LogIndex.poll): a file being written grows, its record cut by the end waits
     //! for its rest. A file truncated, or empty when opened and of a format its first bytes
@@ -494,7 +570,7 @@ class LogDocument : Document
     {
         if (!_firstBytes.active)
             return;
-        const bytes = _index.bytes;
+        const bytes = _index.liveBytes;
         if (bytes.length == 0)
             return;
         FormatChoice choice;
@@ -779,6 +855,9 @@ class LogDocument : Document
         alias Result = OperationFinished.Result;
 
         _passRunning = false;
+        _trimCancelAsked = false;
+        // First: HeadTrimmed goes before the ends of the operations this pass ends with
+        trimRing();
         const bool cancelFilter = _cancelFilter, cancelSearch = _cancelSearch;
         _cancelFilter = false;
         _cancelSearch = false;
@@ -826,6 +905,7 @@ class LogDocument : Document
             _pendingSearch = PendingRequest.init;
             _pendingAnchors = null;
             dropPendingFormat();
+            stopTakingIfDone();
             finish(Operation.BuildOffsetIndex, Result.Failed, error);
             dropSearch(Result.Failed, error);
             if (_filtering)
@@ -4234,4 +4314,328 @@ unittest
     doc._index.trim(2);
     assert(doc.setAnchor(0, true).refusal == AnchorRefusal.unavailable);
     assert(doc.setAnchor(1, true));
+}
+
+version (unittest)
+{
+    //! Bytes in memory written in parts, which keep only some of them (RingSource): its limit is
+    //! set by the test (0 at first: every one), its head is what it was told to release
+    private final class RingMemory : ByteSource, RingSource
+    {
+        private ubyte[] _room;
+        private shared size_t _length;
+        shared size_t head; // released
+        shared size_t ringLimit; // limit()
+        shared bool stopped; // told to take no more
+        shared bool isLost;
+
+        //! @param head - released before: the bytes before it are zeros, a capture whose head went
+        this(size_t room, size_t head = 0)
+        {
+            _room = new ubyte[room];
+            _length = head;
+            this.head = head;
+        }
+
+        void write(const(ubyte)[] bytes)
+        {
+            import core.atomic : atomicLoad, atomicStore;
+
+            const length = atomicLoad(_length);
+            _room[length .. length + bytes.length] = bytes;
+            atomicStore(_length, length + bytes.length);
+        }
+
+        override const(ubyte)[] data() const pure nothrow @nogc
+        {
+            import core.atomic : atomicLoad;
+
+            return _room[0 .. atomicLoad(_length)];
+        }
+
+        override State state() const nothrow @nogc
+        {
+            import core.atomic : atomicLoad;
+
+            const lost = atomicLoad(isLost);
+            const ended = atomicLoad(stopped);
+            auto state = State(data.length, ended ? Flow.ended : Flow.expectsMore,
+                lost || ended ? Link.disconnected : Link.online, lost);
+            state.head = atomicLoad(head);
+            return state;
+        }
+
+        override void close() nothrow @nogc
+        {
+        }
+
+        override size_t limit() const nothrow @nogc
+        {
+            import core.atomic : atomicLoad;
+
+            return atomicLoad(ringLimit);
+        }
+
+        override void release(size_t head) nothrow @nogc
+        {
+            import core.atomic : atomicLoad, atomicStore;
+
+            if (head > atomicLoad(this.head))
+                atomicStore(this.head, head);
+        }
+
+        override void stopTaking() nothrow
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(stopped, true);
+        }
+    }
+
+    //! Lines of 9 bytes, the n-th one at 9 * n: "%08d\n" of `from` on
+    private const(ubyte)[] numberedLines(size_t from, size_t count)
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; from .. from + count)
+            text ~= format("%08d\n", i);
+        return cast(const(ubyte)[]) text;
+    }
+
+    //! Accepts every message; holds the threads that ask it until it is opened (after 10 seconds
+    //! by itself: a test that never opens it fails instead of hanging)
+    private final class HoldFilter : LogFilter!wchar
+    {
+        import std.typecons : Nullable;
+
+        private shared bool _open;
+
+        void open()
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_open, true);
+        }
+
+        bool matches(scope ref const(LogMessage!wchar) item) const
+        {
+            import core.atomic : atomicLoad;
+            import core.thread : Thread;
+            import core.time : MonoTime, msecs, seconds;
+
+            const deadline = MonoTime.currTime + 10.seconds;
+            while (!atomicLoad(_open) && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+            return true;
+        }
+
+        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        {
+            return Nullable!uint(0);
+        }
+
+        immutable(LogFilter!wchar) idup() const pure
+        {
+            assert(false);
+        }
+
+        LogFilter!wchar dup() const pure
+        {
+            assert(false);
+        }
+    }
+
+    //! A document of plain text lines over `ring`, trimmed by a portion of 1 byte
+    private LogDocument ringDocument(RingMemory ring)
+    {
+        import formats.plain_text : PlainTextFormat;
+
+        auto doc = new LogDocument(ring, new PlainTextFormat());
+        doc._trimPortion = 1;
+        return doc;
+    }
+}
+
+@("LogDocument: a stream over its limit has its head trimmed between passes, its bytes and anchors with it")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12)); // 108 bytes
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    HeadTrimmed[] trimmed;
+    doc.events.subscribe((const HeadTrimmed e) { trimmed ~= e; });
+    waitIdle(doc);
+    assert(doc.messageCount == 12 && trimmed.length == 0, "a limit of 0 keeps every byte");
+    assert(doc.setAnchor(1, true) && doc.setAnchor(5, true));
+
+    atomicStore(ring.ringLimit, 90); // the bytes are a portion over it: back to 90 of them
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 2, "to the first record at 108 - 90 = 18");
+    assert(ring.head == 18 && doc.state.head == 18 && doc.state.firstRecord == 2, "its bytes go too");
+    // The search view lists the anchors: the one of record 1 went with it
+    assert(trimmed == [HeadTrimmed(2, 1)]);
+    assert(doc.exportAnchors == [5], "the anchor of a record gone goes");
+
+    {
+        auto lease = doc.leaseRecords();
+        ring.write(numberedLines(12, 2));
+        waitIdle(doc);
+        assert(doc._index.firstMessage == 2, "nothing goes while the records are leased");
+    }
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 4 && ring.head == 36, "the lease is gone");
+}
+
+@("LogDocument: a pass is stopped once the stream outgrew its limit by much, trimmed, and goes on")
+unittest
+{
+    import core.atomic : atomicStore;
+    import std.algorithm : canFind;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 30)); // 270 bytes
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    OperationFinished.Result[] passes;
+    doc.events.subscribe((const PassFinished e) { passes ~= e.result; });
+    waitIdle(doc);
+    passes = null;
+
+    auto held = new HoldFilter;
+    scope (exit)
+        held.open(); // a failed test must not leave the worker held
+    doc.applyViewFilter(held);
+    assert(doc._passRunning);
+    atomicStore(ring.ringLimit, 9); // outgrown by far: the pass stops for a trim
+    doc.dispatchEvents();
+    held.open();
+    dispatchUntil(doc, () => passes.length > 0);
+    waitIdle(doc);
+    assert(passes[0] == OperationFinished.Result.Cancelled, "stopped for the trim");
+    assert(doc._index.firstMessage == 29, "trimmed when it ended: the last record stays");
+    // The filter had given no row before the trim: its view begins with the first record left
+    DocumentItem item;
+    assert(views.mainReady && doc.mainView.itemsCount == 1, "the filter went on and ended");
+    assert(doc.mainView.fetchItem(0, item) && item.realIndex == 29);
+}
+
+@("LogDocument: a stream whose document trims no more takes no more bytes")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 2));
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    doc.stopTaking();
+    assert(ring.stopped, "its holder follows it no more");
+
+    auto lost = new RingMemory(1024);
+    lost.write(numberedLines(0, 2));
+    auto gone = ringDocument(lost);
+    scope (exit)
+        gone.destroy();
+    waitIdle(gone);
+    atomicStore(lost.isLost, true);
+    gone.dispatchEvents();
+    assert(lost.stopped, "its source is lost: nobody trims it");
+}
+
+@("LogDocument: the files a trim took from the log are told changed")
+unittest
+{
+    import core.atomic : atomicStore;
+    import formats.dlt.testing_utils : VerboseArgs;
+
+    ubyte[] data = VerboseArgs().str("FLST").u32(7).str("a.bin").u32(3).str("today").u32(1).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
+    const second = data.length; // the record after the transfer
+    data ~= buildDltMessage();
+    data ~= buildDltMessage();
+    auto ring = new RingMemory(data.length);
+    ring.write(data);
+    auto doc = new LogDocument(ring, detectFormat("x.dlt", data));
+    doc._trimPortion = 1;
+    scope (exit)
+        doc.destroy();
+    size_t changed;
+    doc.events.subscribe((const AttachmentsChanged e) { ++changed; });
+    waitIdle(doc);
+    assert(doc.attachments.length == 1);
+    changed = 0;
+
+    atomicStore(ring.ringLimit, data.length - second);
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 2 && doc.attachments.length == 0);
+    assert(changed == 1, "the transfer went with its records");
+}
+
+@("LogDocument: the format of a capture whose head went is told by its live bytes, its records numbered from 0")
+unittest
+{
+    import std.conv : to;
+
+    // What went with the head reads as zeros: a format told by them would be no text
+    auto ring = new RingMemory(1024, 18);
+    ring.write(cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n");
+    auto doc = new LogDocument("tcp://h:1", new SharedSource(ring), FormatChoice.init, false);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc.formatChoice.id == "logcat", doc.formatChoice.id);
+    assert(doc.detectedStreamFormat == "logcat");
+    DocumentItem item;
+    assert(doc.messageCount == 1 && doc.mainView.fetchItem(0, item) && item.message.payloadText.to!string == "text");
+}
+
+@("LogDocument: a trim at the end of a pass is told before the operations that end with it, the stream complete")
+unittest
+{
+    import core.atomic : atomicStore;
+    import std.conv : to;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12));
+    atomicStore(ring.stopped, true); // ended: what came is all there is
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    string[] told;
+    doc.events.subscribe((const HeadTrimmed e) { told ~= "trimmed"; });
+    doc.events.subscribe((const OperationFinished e) { told ~= e.operation.to!string; });
+
+    atomicStore(ring.ringLimit, 90); // a portion over it: trimmed when the pass of the search ends
+    doc.applySearchFilter(new ConstFilter(true));
+    waitIdle(doc);
+    assert(told == ["trimmed", "BuildSearchIndex"], told.to!string);
+    // A guard: complete, loadOver and filterOver compare absolute positions, which a trim keeps
+    assert(doc._index.firstMessage == 2 && doc.state.complete);
+}
+
+@("LogDocument: a stream whose load failed takes no more bytes")
+unittest
+{
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 2));
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    // What a pass that can't take the source to its end tells (a store that can't append, say)
+    doc.passFinished(PassFinished(OperationFinished.Result.Failed, uiText("the operation was terminated unexpectedly")));
+    assert(doc._failed && ring.stopped, "nobody trims it any more");
 }

@@ -59,7 +59,6 @@ struct Bunch
 struct StoreTrim
 {
     size_t records; // gone from the head: 0, nothing went
-    size_t head; // the offset of the first record left: the bytes before it are read by nobody
     bool transfers; // transfers went from the catalog (Transfers.trim)
 }
 
@@ -116,6 +115,7 @@ final class RecordStore
         _ring = cast(RingSource) source;
         _format = FormatFacets(format);
         _maxRecords = maxRecords;
+        _scannedBytes = source.state.head; // a capture opened anew over a ring: from its head
     }
 
     //! The format the records are split and decoded by
@@ -183,19 +183,52 @@ final class RecordStore
         return _full;
     }
 
-    //! @brief The head of the log before `upToOffset` goes: the records before the first one at it
-    //! or after, but the last record found that can be read (length()) stays; their joins, the
-    //! transfers they opened. Nothing goes while the records are leased (RecordsLease): a reader of
-    //! a lease is not waited for. By the holder, while no reader but itself reads the store
-    //! @return what went; nothing (StoreTrim.init) if no record did
-    StoreTrim trim(size_t upToOffset) nothrow @nogc
+    //! The bytes a source that keeps only some of them keeps (RingSource.limit): 0, every one
+    size_t ringLimit() const nothrow @nogc
+    {
+        return _ring is null ? 0 : _ring.limit;
+    }
+
+    //! @brief Where trim() could cut now: the offset of the last record that can be read, the
+    //! records before it may go. 0 when none may (leased, no record before it): by the holder
+    size_t trimBound() const nothrow @nogc
     {
         import core.atomic : atomicLoad;
 
+        const readable = length;
+        if (atomicLoad(_users) != 1 || readable <= _offsets.first + 1)
+            return 0;
+        return _offsets[readable - 1].offset;
+    }
+
+    //! Where the live records begin: the offset of the first one left, the head of the source
+    //! while there is none. It moves with every trim, though the source may keep its bytes
+    //! (another holder of a SharedSource)
+    size_t firstOffset() const nothrow @nogc
+    {
+        return _offsets.length > _offsets.first ? _offsets[_offsets.first].offset : _source.state.head;
+    }
+
+    //! The source takes no more bytes (RingSource.stopTaking): its holder trims it no more. Nothing
+    //! for a source that keeps every byte
+    void stopTaking() nothrow
+    {
+        if (_ring !is null)
+            _ring.stopTaking();
+    }
+
+    //! @brief The head of the log before `upToOffset` goes: the records before the first one at it
+    //! or after, but the last record found that can be read (length()) stays; their joins, the
+    //! transfers they opened, their bytes (RingSource.release: told to the source here, whose owner
+    //! the store is). Nothing goes while the records are leased (RecordsLease): a reader of a lease
+    //! is not waited for. By the holder, while no reader but itself reads the store
+    //! @return what went; nothing (StoreTrim.init) if no record did
+    StoreTrim trim(size_t upToOffset) nothrow @nogc
+    {
+        if (trimBound == 0)
+            return StoreTrim.init; // leased, or no record before the last one readable
         const from = _offsets.first;
         const readable = length;
-        if (atomicLoad(_users) != 1 || readable <= from + 1)
-            return StoreTrim.init; // leased, or no record before the last one readable
         // The offsets of the records ascend
         size_t record = lowerBoundBy!((OffsetIndexItem item) => item.offset)(_offsets, from, readable, upToOffset);
         if (record > readable - 1)
@@ -205,10 +238,12 @@ final class RecordStore
 
         StoreTrim trimmed;
         trimmed.records = record - from;
-        trimmed.head = _offsets[record].offset;
+        const head = _offsets[record].offset;
         _offsets.releaseBefore(record);
-        _parts.trim(record, trimmed.head);
-        trimmed.transfers = _transfers.trim(record, trimmed.head);
+        _parts.trim(record, head);
+        trimmed.transfers = _transfers.trim(record, head);
+        if (_ring !is null)
+            _ring.release(head);
         return trimmed;
     }
 
@@ -627,15 +662,24 @@ version (unittest)
         override void close() nothrow @nogc { closed = true; }
     }
 
-    //! TextSource that keeps only some of its bytes: counts what it is told
+    //! TextSource that keeps only some of its bytes: counts what it is told, tells its head
     private final class RingText : TextSource, RingSource
     {
         size_t released; // the head
         bool stopped; // takes no more
 
-        this(string text)
+        //! @param head - released before (a capture opened anew)
+        this(string text, size_t head = 0)
         {
             super(text);
+            released = head;
+        }
+
+        override State state() const nothrow @nogc
+        {
+            auto state = super.state;
+            state.head = released;
+            return state;
         }
 
         override size_t limit() const nothrow @nogc => 1;
@@ -1063,11 +1107,13 @@ unittest
 {
     // x@0, A1@2 joined with A2@15, B@13, C1@27 joined with C2@39, D@37, y@49
     const text = "x\nA1 1/2: he\nB\nA2 2/2: llo\nC1 1/2: c\nD\nC2 2/2: d\ny\n";
-    auto store = new RecordStore(new TextSource(text), new PartedText());
+    auto source = new RingText(text);
+    auto store = new RecordStore(source, new PartedText());
     scanAll(store, true);
     assert(store.length == 6 && payloadOf(store.records, 3) == "c|d");
 
-    assert(store.trim(26) == StoreTrim(3, 27), "to the first record at the offset or after it");
+    assert(store.trim(26) == StoreTrim(3), "to the first record at the offset or after it");
+    assert(source.released == 27, "the bytes before the first record left go");
     assert(store.first == 3 && store.length == 6);
     assert(store._parts.seen.first == 1, "the join before it goes");
     const records = store.records;
@@ -1076,8 +1122,8 @@ unittest
     assert(payloadOf(records, 4) == "D" && payloadOf(records, 5) == "y");
     assert(records.offsetOf(5) == 49);
 
-    assert(store.trim(1000) == StoreTrim(2, 49), "the last record stays");
-    assert(store.first == 5 && payloadOf(store.records, 5) == "y");
+    assert(store.trim(1000) == StoreTrim(2), "the last record stays");
+    assert(store.first == 5 && payloadOf(store.records, 5) == "y" && source.released == 49);
     assert(store.trim(1000) == StoreTrim.init, "nothing more goes");
 }
 
@@ -1088,7 +1134,9 @@ unittest
     auto store = new RecordStore(source, new PartedText());
     scanAll(store, false);
     assert(store.length == 2, "the records from the open message on wait");
-    assert(store.trim(1000) == StoreTrim(1, 2), "not past what can be read");
+    assert(store.trimBound == 2, "the last record that can be read: the one before the open message");
+    assert(store.trim(1000) == StoreTrim(1), "not past what can be read");
+    assert(store.trimBound == 0, "nothing more may go");
 
     source.add("A2 2/2: llo\n");
     scanAll(store, false);
@@ -1104,9 +1152,12 @@ unittest
     scanAll(store, true);
     {
         auto lease = store.lease();
+        assert(store.trimBound == 0, "nothing may go while leased");
         assert(store.trim(100) == StoreTrim.init && store.first == 0);
     }
-    assert(store.trim(100) == StoreTrim(2, 8), "the lease is gone");
+    assert(store.trimBound == 8 && store.firstOffset == 0);
+    assert(store.trim(100) == StoreTrim(2), "the lease is gone");
+    assert(store.firstOffset == 8, "the first record left, though this source keeps its bytes");
 }
 
 @("RecordStore.trim: the transfers the records gone opened go with them")
@@ -1160,4 +1211,30 @@ unittest
     const bunch = store.findRecords(store.data, true);
     assert(!store.append(bunch));
     assert(!store.full && store.length == 0);
+}
+
+@("RecordStore: a capture opened anew over a ring is split from its head, its records numbered from 0")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    // "one\n" went with the head of the ring
+    auto store = new RecordStore(new RingText("one\ntwo\nthree\n", 4), new PlainTextFormat());
+    scanAll(store, true);
+    assert(store.first == 0 && store.length == 2);
+    assert(store.records.offsetOf(0) == 4 && payloadOf(store.records, 0) == "two");
+}
+
+@("RecordStore: a store of a ring tells its limit, stops it taking; a file has neither")
+unittest
+{
+    auto source = new RingText("x\n");
+    auto store = new RecordStore(source, new PartedText());
+    assert(store.ringLimit == 1);
+    store.stopTaking();
+    assert(source.stopped);
+
+    auto file = new RecordStore(new TextSource("x\n"), new PartedText());
+    assert(file.ringLimit == 0);
+    file.stopTaking(); // nothing to stop
 }

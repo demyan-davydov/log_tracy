@@ -330,9 +330,17 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   A mapping that can never follow the spool (`MappedFile.room`, `StreamSource.spoolRoom`: used
   up or never there; a failed map that may pass is tried again by the next poll) stops the
   stream taking bytes (`RingSource.stopTaking`): it ends with what is mapped, readable. A stream
-  is to keep about `spoolLimit` bytes (`RingSource`, `docs/stories/stream-ring.md`): the source
-  side is there, no holder releases yet (that comes once every reader stops at the head; till
-  then a spool grows with no limit). A holder releases the head at the start of a record,
+  is to keep about `spoolLimit` bytes (`RingSource`, `docs/stories/stream-ring.md`): its document
+  trims the head of the log between passes (`domain/ring_trim`: the policy, `LogIndex.trim`),
+  and `RecordStore.trim` releases the bytes of the records gone; every reader of the bytes
+  stops at the head (`State.head`: the format detection reads `data[head .. $]`, the index and
+  the catalog of transfers only what they hold). Only one holder of a `SharedSource` releases,
+  and only while it is the one holder (a lease of another could read below); the policy decides by
+  the first live record, which a trim moves either way. A document that will trim no more (it
+  failed, its source is lost) tells its stream to take no more bytes (`RingSource.stopTaking`),
+  and so does a holder that follows a document no more: `AppSession` tells one whose reopen
+  failed (`Document.stopTaking`), or its spool would grow with no limit. The head is
+  released at the start of a record,
   `State.head` tells it at once, the thread of the writer punches the hole between its writes
   and as it ends (`AnonFile.release` through `SpoolHoles`; a file system without holes keeps
   every byte), on Windows the private memory of the head goes too (`MappedFile.dropHead`: a
@@ -462,7 +470,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
 - `LogIndex` is the holder of its parts (`domain/index/`), which are not thread-safe: it owns
   the mutex, the worker and their lifetime. The parts:
   - `RecordStore` (`record_store`): the source, the format (with what else it is, asked once:
-    `FormatFacets`) and the offset index, which only grows. The format may be replaced by one of the same records (`replaceFormat`, while no
+    `FormatFacets`) and the offset index, which grows at its end; the ring of a stream lets its
+    head go (`trim`), the numbers of the records left stay. The format may be replaced by one of the same records (`replaceFormat`, while no
     pass runs); a `Records` decodes by the format it was given with, so a reader of a lease
     goes on with the format of before. A format that is a `PartedFormat` (`log_core/log_format`: its records may be
     numbered parts of one message, or pieces of a text cut at a limit) has its parts joined into one record as they are found
@@ -540,15 +549,19 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `ui/search_view_fsm` (on `utils/fsm`), free of Sciter so they can be unit-tested.
 - A view shows its rows while an operation fills it. The contract is `dataVersion` of the
   view models: it changes when the content is replaced (a load, a filter, a search starts);
-  under one version the content only grows, rows appended in order, none moved, so the table
-  keeps its rows, scroll and selection and counts the new ones. The end of an operation keeps
+  under one version the content only grows at its end, rows appended in order, none moved, so
+  the table keeps its rows, scroll and selection and counts the new ones. The end of an operation keeps
   the version. The script grows a table on any view event of the same version, `ready` too:
   meant for sources that never end (story: `docs/stories/live-results.md`). One exception:
   an anchor adds or takes out the row of its message in place under the same version, while
   the view grows too. The script learns it from the answer of `setAnchor` (`rows`) or from
   `onAnchorApplied`, which the session queues before the view events of the same round
   (`AppSession.takeScriptCalls`): the table reads that row again (`anchorApplied`) before it counts
-  the rows the view grew by.
+  the rows the view grew by. Another exception: the ring of a stream lets rows go from the top
+  of the views under the same version (their positions are absolute: the rows left keep theirs).
+  The document tells it by `HeadTrimmed` (the first rows left of each view), published before any
+  event that follows the trim (the ends of the operations a pass ends with, the events of later
+  passes); the table learns it through `ViewListener` (the stream ring, step 5).
 
 ## If You Need X, Start Here (backend)
 

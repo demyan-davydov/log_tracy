@@ -2,13 +2,13 @@
 //! opened anew by another format keeps its capture so.
 module log_core.shared_source;
 
-import core.atomic : atomicOp;
+import core.atomic : atomicLoad, atomicOp;
 import log_core.byte_source : ByteSource, PolledSource, RingSource;
 
 //! @brief A holder of a source others hold too: the source is closed when the last one is.
 //! Each holder is an object of its own, closed once. Only one of them polls at a time (the
-//! document that follows the source), and only that one releases its head (RingSource): a
-//! source that keeps every byte has a limit of 0
+//! document that follows the source), and only that one releases its head (RingSource), only
+//! while no other holds it: a source that keeps every byte has a limit of 0
 final class SharedSource : ByteSource, PolledSource, RingSource
 {
     //! What the holders have in common
@@ -74,9 +74,11 @@ final class SharedSource : ByteSource, PolledSource, RingSource
         return ring is null ? 0 : ring.limit;
     }
 
+    //! Released by the one holder only: while another holds it too (a document opened anew over the
+    //! capture, a lease of the one before that outlived it), it may read below the new head
     override void release(size_t head) nothrow @nogc
     {
-        if (_closed)
+        if (_closed || atomicLoad(_core.holders) > 1)
             return;
         if (auto ring = cast(RingSource) _core.source)
             ring.release(head);
@@ -164,6 +166,15 @@ unittest
     other.release(9);
     other.stopTaking();
     assert(ring.head == 7 && !ring.stopped);
+
+    // While two hold it, neither releases: the other may read below the new head
+    auto second = shared_.another();
+    shared_.release(9);
+    second.release(9);
+    assert(ring.head == 7, "released by the one holder only");
+    second.close();
+    shared_.release(9);
+    assert(ring.head == 9);
 
     static final class Plain : ByteSource
     {

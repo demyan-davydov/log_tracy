@@ -112,6 +112,21 @@ interface PolledSource
     bool truncated() const nothrow @nogc;
 }
 
+//! The live bytes of `data` (ByteSource.data): from `head` (State.head), the only ones a reader
+//! may read; none if the head is past them (a holder that let the source go has no data)
+const(ubyte)[] liveBytes(return scope const(ubyte)[] data, size_t head) pure nothrow @nogc @safe
+{
+    return data[head < data.length ? head : data.length .. $];
+}
+
+@("liveBytes: from the head, none past the bytes")
+unittest
+{
+    const ubyte[] data = [1, 2, 3];
+    assert(liveBytes(data, 0) == data && liveBytes(data, 2) == [3]);
+    assert(liveBytes(data, 5).length == 0);
+}
+
 //! @brief A source that keeps only the last of its bytes, about limit() of them (a stream's spool):
 //! its holder tells it where the bytes no reader needs end (the start of a record: the source knows
 //! no records), and it gives their room back. Called by the holder that polls it, on its thread

@@ -1,7 +1,8 @@
 //! What the session tells those who listen to the views of the documents (the painted tables): a view shown anew, with the version of
 //! its content, the filter rules of a document changed, and the columns changed; and the list of the listeners, each of one document. Knows no table: what a table makes of it
 //! is ui/log_table/view_events. The rule of the version is that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view
-//! only grows, a new version replaces it. Free of Sciter.
+//! grows at its end, a new version replaces it; the ring of a stream lets rows go from its top under the same version (the document's
+//! HeadTrimmed, told before the events that follow it; heard here in step 5 of docs/stories/stream-ring.md). Free of Sciter.
 module ui.view_listeners;
 
 import domain.document_id : DocumentId;

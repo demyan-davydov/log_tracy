@@ -176,6 +176,7 @@ final class AppSession
 
         if (!_documents.isOpen(docId))
             return; // closed meanwhile
+        auto asking = _documents.doc(docId);
         // The same bytes read another way (a stream keeps its capture; a file has nothing to keep)
         const error = reopen(docId, told.isSet ? told : _documents.doc(docId).formatChoice, false, true,
             AnchorsOnReopen.dropped);
@@ -185,8 +186,13 @@ final class AppSession
             _scriptCalls ~= ScriptCall("onDocumentReopened", idOf(docId), told.isSet ? "true" : null);
             return;
         }
-        // Its rows are gone: shown lost, with Retry, rather than frozen on them
+        // Its rows are gone: shown lost, with Retry, rather than frozen on them; a stream takes
+        // nothing more meanwhile, nobody follows it
         writeln("Reopening the file failed: ", error);
+        // Only if it is still the one in the tab: a reopen that failed after the new document took
+        // its place leaves the new one, whose stream is followed
+        if (_documents.doc(docId) is asking)
+            asking.stopTaking();
         processDocumentEvent(docId, SourceLost());
     }
 
@@ -903,6 +909,7 @@ final class AppSession
             return "null";
         auto document = _documents.doc(docId);
         const format = document.format;
+        const live = document.state;
         JSONValue descriptions = null;
         if (takesDescriptions(format))
         {
@@ -923,8 +930,9 @@ final class AppSession
             "format": JSONValue(format is null ? "" : format.info.name),
             "formatId": JSONValue(document.formatChoice.id),
             "detectedId": JSONValue(isStreamAddress(path) ? document.detectedStreamFormat : _detected.of(path)),
-            "records": JSONValue(document.messageCount),
-            "bytes": JSONValue(document.byteSize),
+            // The live part: the ring of a stream let the head go
+            "records": JSONValue(live.records - live.firstRecord),
+            "bytes": JSONValue(live.totalBytes - live.head),
             "descriptions": descriptions
         ]).toString();
     }
@@ -1471,6 +1479,8 @@ version (unittest)
         bool formatTentative() const { return tentative; }
         string streamFormat; // what detectedStreamFormat tells
         string detectedStreamFormat() { return streamFormat; }
+        bool stoppedTaking; // stopTaking was asked
+        void stopTaking() { stoppedTaking = true; }
         Document offered; // what reopenedOver gives
         FormatChoice* asked; // set to what reopenedOver was asked: this document is destroyed after
         Document reopenedOver(FormatChoice choice, bool byHand)
@@ -1486,7 +1496,14 @@ version (unittest)
         size_t messageCount() nothrow @nogc { return records; }
         ulong byteSize() nothrow @nogc { return bytes; }
         RecordsLease leaseRecords() { return RecordsLease.init; }
-        DocumentState state() { return DocumentState.init; }
+        DocumentState shownState; // what state() tells, with `records` and `bytes`
+        DocumentState state()
+        {
+            auto state = shownState;
+            state.records = records;
+            state.totalBytes = bytes;
+            return state;
+        }
         // The files sent in the log, and how writing one goes: refused before its bytes
         // (no such file), or failing after the first two of them (the log lost)
         Attachment[] files;
@@ -2131,6 +2148,7 @@ unittest
     const calls = f.session.takeScriptCalls();
     assert(calls.any!(c => c.name == "onMainViewChanged" && parseJSON(c.json)["status"].str == "sourceLost"),
         "shown lost: not frozen on rows that are gone");
+    assert(old.stoppedTaking, "nobody follows it: a stream takes no more");
 }
 
 @("AppSession: the views of a new document reach the script after it is told of the document")
@@ -2316,6 +2334,20 @@ unittest
     assert(info["format"].str == "Plain text", info["format"].str);
     assert(info["records"].integer == 1234);
     assert(info["bytes"].integer == 5_000_000_000);
+}
+
+@("AppSession: the info of a stream whose head went tells the records and the bytes it keeps")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
+    auto doc = f.docOf(testPath("/logs/a.log"));
+    doc.records = 1234;
+    doc.bytes = 5_000;
+    doc.shownState.firstRecord = 1000;
+    doc.shownState.head = 4_000;
+    const info = parseJSON(f.session.documentInfoJson(id));
+    assert(info["records"].integer == 234 && info["bytes"].integer == 1_000);
 }
 
 @("AppSession.loadDescriptions: a FIBEX asked of a DLT log, dropped by unloadDescriptions; refused for a text log")

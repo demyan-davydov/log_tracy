@@ -65,7 +65,8 @@ struct FirstBytes
         return _again;
     }
 
-    //! @param bytes - all those that came: they only grow; not empty
+    //! @param bytes - the live ones that came: they grow at their end (the head of a stream's ring
+    //! may go long after the first ones are told); not empty
     //! @param choice - set to what they tell, when told
     Step step(const(ubyte)[] bytes, MonoTime now, out FormatChoice choice)
     {

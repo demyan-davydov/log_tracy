@@ -10,13 +10,18 @@ output.
   `/Users/demiandavidov/prj/log_tracy`. Nothing pushed, nothing merged.
 - Commits of the task, on top of `source-state` (`ecbabdae`):
   - `41342d6d` step 1, bytes;
-  - `69b18375` step 2, indexes.
+  - `69b18375` step 2, indexes;
+  - `331428b6`, `a680b2e6` step 3, the trim of the indexes.
+- Step 4 (the `LogDocument` policy) is written in the working tree, not committed: tests green on
+  macOS, Windows and Linux type-checked. Reviewed (story, "Ревью шага 4").
 - Tests green on macOS: `node scripts/test.mjs --brief`. Linux and Windows only type-checked:
   `ldc2 -mtriple=x86_64-pc-windows-msvc -o- -unittest -i -preview=in -preview=dip1000 -preview=dtorfields -Isource <modules>`, the
   same with `x86_64-linux-gnu`. Nothing ran on those systems.
 - `source-state` itself is the unmerged branch of streams (TCP, UART, UDP as documents). It was rebased onto `master` at the start
   of this session. The owner brings `master` into a feature branch by **rebase, not merge**, and merges nothing until told.
-- Nothing calls `RingSource.release` yet: a stream's spool still grows with no limit.
+- With step 4 a stream's document trims its log between passes and `RecordStore.trim` releases
+  the bytes (`domain/ring_trim`). The table doesn't know of trims until step 5: blank rows on top,
+  no crash. Don't merge step 4 without step 5.
 
 ## The task
 
@@ -79,11 +84,14 @@ Trial values, **not decisions** (never write them down as decided):
 - the fallback of the step mapping;
 - hole punching cost on ext4 and NTFS fragmentation.
 
-## Step 3: written, reviewed, not committed
+## Step 4: written, reviewed, not committed
 
-The code of step 3 is in the working tree (tests green on macOS, Windows and Linux type-checked), its reviews are in the
-story ("Ревью шага 3"). Ask the owner before committing. Then step 4: first fix `.ai/knowledge/architecture.md` ("the
-content only grows", the indexes only grow) with the `ViewListener` contract, before `release` is wired.
+Its plan, after the review of the architecture lens, is in the story (step 4, "Ревью плана шага 4"). The owner's
+decisions of it: `TrimmedRows.head` / `StoreTrim.head` removed; anchors dropped on every reopen but Retry, files too, as
+a separate change on `master` (session "Drop anchors on reopen (except Retry)"), which this branch takes by rebase.
+One addition to the plan: `Document.stopTaking()`, which `AppSession.reopenWanted` calls when the reopen failed (the
+document can't tell that itself). The formats were checked: none reads below the offset it is given. Its reviews and
+the fixes are in the story ("Ревью шага 4"). Next: the owner's word on a commit, then step 5.
 
 ## Step 3 plan (as it was)
 

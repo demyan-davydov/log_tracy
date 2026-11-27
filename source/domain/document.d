@@ -142,6 +142,10 @@ struct DocumentState
     //! The records that can be read (the length of Records): those before a message
     //! still open stay out until it closes (PartedFormat)
     size_t records;
+    //! Where the live part begins: the ring of a stream let the bytes before `head` go, and the
+    //! records before `firstRecord`, whose numbers the records left keep. 0 for a log that keeps all
+    size_t head;
+    size_t firstRecord; /// ditto
     bool loaded; /// the load reached the end of the log once (a source may grow after)
     bool sourceLost; /// its file can't be read any more (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (a stream that is connected)
@@ -206,6 +210,11 @@ interface Document
     //! only one of the two may poll the source they share
     //! @throws Exception if the format can't read it
     Document reopenedOver(FormatChoice choice, bool byHand);
+
+    //! Its holder follows it no more (it asked to be opened anew, ReopenWanted, and that failed): a
+    //! stream takes no more bytes, which nobody would trim (RingSource.stopTaking); what it took
+    //! stays readable while the document is open (a Retry connects anew). Nothing for a file
+    void stopTaking();
 
     //! What the descriptions of its format are: those the records are decoded by, those being
     //! read or that couldn't be (DescriptionsChanged tells a change)
@@ -396,6 +405,16 @@ struct DescriptionsChanged
 struct AnchorApplied
 {
     AnchorRows rows;
+}
+
+//! The ring of a stream let the head of the log go (the records before the first left, their rows
+//! from the top of the views): the positions of the rows left stay, each view begins at its first
+//! now. Published before any event that follows the trim (the ends of the operations its pass ends
+//! with, the events of later passes); not overridden, each tells its cut
+struct HeadTrimmed
+{
+    size_t mainFirst; // the first row left of the main view
+    size_t searchFirst; // of the search view
 }
 
 //! The file of the document is to be opened anew by its holder: it got shorter than what was

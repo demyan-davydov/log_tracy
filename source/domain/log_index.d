@@ -48,12 +48,21 @@ struct IndexGrown
     bool anchors; // the search view listed anchors, with no search filter
 }
 
-//! What LogIndex.trim let go: the rows gone from the top of each view and the head of the bytes
+//! What the ring of a stream is decided by (LogIndex.ringRoom)
+struct RingRoom
+{
+    size_t head; // the offset of the first live record
+    size_t bound; // where the head may go now: 0, nowhere
+    size_t tail; // where the bytes counted end
+}
+
+//! What LogIndex.trim let go: the rows gone from the top of each view, where each begins now
 struct TrimmedRows
 {
     size_t main; // rows gone from the top of the main view
     size_t search; // of the search view
-    size_t head; // the first byte of a record left: the bytes before it are read by nobody
+    size_t mainFirst; // the first row left of the main view: the positions stay
+    size_t searchFirst; // of the search view
     bool attachments; // files sent in the log went (AttachmentsChanged)
 }
 
@@ -248,10 +257,33 @@ struct LogIndex
         return _store.state.expectsMore;
     }
 
-    //! The bytes of the source so far
-    const(ubyte)[] bytes() const pure nothrow @nogc
+    //! The live bytes of the source so far: from its head (the ring of a stream let those before
+    //! it go, and nobody reads them)
+    const(ubyte)[] liveBytes() const nothrow @nogc
     {
-        return _store.data;
+        return log_core.byte_source.liveBytes(_store.data, _store.state.head);
+    }
+
+    //! The bytes the source keeps (RingSource.limit): 0, every one
+    size_t ringLimit() const nothrow @nogc
+    {
+        return _store.ringLimit;
+    }
+
+    //! @brief What the policy of the ring decides by (domain/ring_trim), taken at once: where the live
+    //! records begin (RecordStore.firstOffset), where trim() could cut now (RecordStore.trimBound:
+    //! 0, nowhere), where the bytes the source counts end (ByteSource.State.tail). Also while a
+    //! pass runs
+    RingRoom ringRoom() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        return RingRoom(_store.firstOffset, _store.trimBound, _store.state.tail);
+    }
+
+    //! The source takes no more bytes: its holder trims it no more (RingSource.stopTaking)
+    void stopTaking() nothrow
+    {
+        _store.stopTaking();
     }
 
     //! @return true if a pass has something to do: the source has bytes not
@@ -374,7 +406,7 @@ struct LogIndex
                 return rows;
             const first = _store.first;
             const gone = _views.trim(first);
-            rows = TrimmedRows(gone.main, gone.search, cut.head, cut.transfers);
+            rows = TrimmedRows(gone.main, gone.search, _views.mainFirst, _views.searchFirst, cut.transfers);
             // What the stages are built over starts later: a pass goes on from there
             _view.dropBefore(first);
             _search.dropBefore(_views.mainFirst);
@@ -503,7 +535,9 @@ struct LogIndex
         state.loadedBytes = _store.scannedBytes;
         state.totalBytes = _store.data.length;
         state.records = _store.length;
+        state.firstRecord = _store.first;
         const source = _store.state;
+        state.head = source.head;
         state.expectsMore = source.expectsMore;
         state.link = source.link;
         state.spoolFailed = source.spoolFailed;
@@ -614,6 +648,7 @@ struct LogIndex
     private struct PassBytes
     {
         const(ubyte)[] data; // the bytes of this pass: a source that grows meanwhile is taken by the next one
+        size_t head; // where its live ones begin: it moves only between passes
         bool final_; // no more bytes will come
         bool loading; // the end of the source wasn't reached yet
         bool grows; // a source that was loaded got more
@@ -631,6 +666,9 @@ struct LogIndex
         p.filtered = _view.live ? _view.scanned : p.records;
         p.rows = viewLength();
         p.searched = _search.live ? _search.scanned : p.rows;
+        p.head = bytes.head;
+        p.firstRecord = _store.first;
+        p.firstRow = _views.mainFirst;
         return p;
     }
 
@@ -648,6 +686,7 @@ struct LogIndex
         const source = _store.state;
         bytes.final_ = source.ended;
         bytes.data = _store.data[0 .. source.tail];
+        bytes.head = source.head;
         bytes.loading = !_loaded;
         bytes.grows = _loaded;
         scope void delegate() told = () { progress.report(positions(bytes)); };
@@ -1180,8 +1219,17 @@ version (unittest)
         }
 
         override size_t limit() const nothrow @nogc => 1;
-        override void release(size_t head) nothrow @nogc {}
+        size_t released; // the head
+
+        override void release(size_t head) nothrow @nogc { released = head; }
         override void stopTaking() nothrow { disconnect(); }
+
+        override State state() const nothrow @nogc
+        {
+            auto state = super.state;
+            state.head = released;
+            return state;
+        }
     }
 
     //! A file that can be lost on demand
@@ -1418,7 +1466,7 @@ unittest
         transport.end();
 
     transport.feed("one\ntw");
-    settle(index, () => index.messageCount == 1 && index.bytes.length == 6);
+    settle(index, () => index.messageCount == 1 && index.liveBytes.length == 6);
     assert(index.sourceExpectsMore && !index.complete, "the cut line waits for its rest");
 
     transport.feed("o\n");
@@ -1795,7 +1843,7 @@ unittest
     assert(index.mainViewItemsCount == 3 && index.searchViewItemsCount == 1);
 
     const rows = index.trim(9);
-    assert(rows == TrimmedRows(1, 0, 10), "a record at the offset or after it is the first left");
+    assert(rows == TrimmedRows(1, 0, 1, 0), "a record at the offset or after it is the first left");
     assert(index.firstMessage == 2 && index.messageCount == 5);
     assert(index.mainViewItemsCount == 3, "the positions stay");
     DocumentItem item;
@@ -1864,7 +1912,7 @@ unittest
     assert(index.attachments.length == 2);
 
     const rows = index.trim(second);
-    assert(rows.head == second && rows.attachments);
+    assert(rows.attachments && index.firstMessage == 4);
     const list = index.attachments;
     assert(list.length == 1 && list[0].id == 1 && list[0].name == "b.bin");
     ubyte[] written;
