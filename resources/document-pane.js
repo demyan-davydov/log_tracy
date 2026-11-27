@@ -178,6 +178,7 @@ export class DocumentPane {
         this.root.style.display = "none";
         translateTree(this.root); // the skeleton in the language now
         this.renderCollapsed();
+        this.stream = null; // the mark of its tab (onStreamStatusChanged), null for a file
         // The views shown by the machines of the document (onMainViewChanged,
         // onSearchViewChanged) are theirs, see view-table.js
         const $ = selector => this.root.$(selector);
@@ -205,7 +206,8 @@ export class DocumentPane {
     // The machines of the document show other views (a snapshot of the
     // workspace, or an event of a view); rendered now if the panel is shown,
     // unless `render` is false (the caller refreshes the panel itself)
-    setViews({ mainView, searchView, path }, render = true) {
+    setViews({ mainView, searchView, path, stream }, render = true) {
+        if (stream !== undefined) this.stream = stream; // the mark of its tab: { indicator, listens }, null for a file
         if (mainView !== undefined) this.main.view = mainView;
         if (searchView !== undefined) this.search.view = searchView;
         if (path !== undefined) this.main.path = path;

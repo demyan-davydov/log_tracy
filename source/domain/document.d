@@ -116,6 +116,24 @@ bool streamWaitSettled(in DocumentState state, bool splitting) pure nothrow @nog
     return state.records > 0 || !splitting;
 }
 
+//! @brief What the tab of a stream shows of it, kind-free (StreamStatusChanged): the connection,
+//! whether the stream ended or failed, whether bytes are coming now
+struct StreamStatus
+{
+    ByteSource.Link link = ByteSource.Link.online;
+    bool ended; //! no byte will come
+    //! What comes can't be kept or seen: its spool can't be written, or the source can't be read
+    //! (DocumentState.sourceLost: a mapping that can't follow the spool too)
+    bool failed;
+    bool receiving; //! bytes came lately (LogDocument.receivingHold)
+}
+
+//! @brief StreamStatus of a document in `state`; `receiving` is decided by the document's clock
+StreamStatus streamStatusOf(in DocumentState state, bool receiving) pure nothrow @nogc @safe
+{
+    return StreamStatus(state.link, !state.expectsMore, state.spoolFailed || state.sourceLost, receiving);
+}
+
 //! How far a document has got with its log, at one moment (Document.state)
 struct DocumentState
 {
@@ -128,6 +146,7 @@ struct DocumentState
     bool sourceLost; /// its file can't be read any more (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (a stream that is connected)
     ByteSource.Link link = ByteSource.Link.online; /// the connection to the source
+    bool spoolFailed; /// the bytes of a stream can't be kept (ByteSource.State.spoolFailed)
     //! Every record of the bytes taken is found: a record cut by their end waits for its rest,
     //! and so do the records held for the parts of a message that is still open (a source that
     //! ended lets them out). Nothing is left to split, not "all of it can be read"
@@ -402,6 +421,12 @@ struct SourceLost
 {
 }
 
+//! The status of a stream (streamStatusOf) is other than told before; the first one is told too
+struct StreamStatusChanged
+{
+    StreamStatus status;
+}
+
 //! Why a stream shows no record is other than told before (streamWaitOf)
 struct StreamWaitChanged
 {
@@ -431,6 +456,29 @@ unittest
     assert(!streamWaitSettled(state, true), "the pass may yet bring the first record");
     state.records = 1;
     assert(streamWaitSettled(state, true), "nothing to wait for, whatever the pass brings");
+}
+
+@("streamStatusOf: the link, ended, failed by each of its causes, receiving as told")
+unittest
+{
+    DocumentState state;
+    state.expectsMore = true;
+    state.link = ByteSource.Link.retrying;
+    assert(streamStatusOf(state, false) == StreamStatus(ByteSource.Link.retrying, false, false, false));
+    state.link = ByteSource.Link.online;
+    assert(streamStatusOf(state, true) == StreamStatus(ByteSource.Link.online, false, false, true));
+    state.expectsMore = false;
+    state.link = ByteSource.Link.disconnected;
+    assert(streamStatusOf(state, false).ended, "nothing more will come");
+
+    DocumentState spool = state;
+    spool.spoolFailed = true;
+    assert(streamStatusOf(spool, false).failed);
+    DocumentState lost; // the source unreadable: a mapping that can't follow the spool too
+    lost.expectsMore = true;
+    lost.sourceLost = true;
+    assert(streamStatusOf(lost, false).failed, "what still comes shows nothing more");
+    assert(!streamStatusOf(state, false).failed);
 }
 
 @("streamWaitOf: a stream with no record waits to connect, then for bytes; a file, or records, none")

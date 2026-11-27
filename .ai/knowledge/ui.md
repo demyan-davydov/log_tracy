@@ -24,6 +24,16 @@ behaviour: `.ai/knowledge/sciter.md`.
   recent list). The window closes with the address, opened by `openFile` as a path is.
 - The recent list takes the name, the line under it and whether it is a stream from the backend
   (`recentFilesJson`); a stream has no "Show in Folder".
+- The tab of a stream has a mark of its state before its name (`ux.md` 56): the document tells a
+  kind-free `StreamStatus` (`StreamStatusChanged`, `domain.document`), `DocumentUi` keeps a
+  `StreamMark` (`ui/stream_indicator`: the `StreamIndicator` of it, only for a stream by
+  `isStreamAddress` of its path; its first mark is told too, the tab of a document opened anew
+  shows the one before),
+  `AppSession` gives it in `workspaceInfoJson` (`"stream"`, null for a file) and tells a change by
+  `onStreamStatusChanged`; the pane keeps it (`DocumentPane.stream`), `TabStrip.setStatus` draws
+  `.tab-stream` (`icons/stream-*.svg`, fills by `[indicator]` in `style.css`, colors
+  `--stream-*` of the themes) with its title from `resources/stream-status.js`. Its receiving hold
+  ends on the rounds of `onIdle`, as the polls of the documents.
 - A stream with no record says why over its empty table: states of the main view
   (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, texts in `status-view.js`), told by
   the document (`domain.document.streamWaitOf`, `StreamWaitChanged`); the states with a cover of

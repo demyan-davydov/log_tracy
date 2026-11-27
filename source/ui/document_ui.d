@@ -1,6 +1,6 @@
 //! The UI side of one open document: the machines of its main and search
-//! views, the views they show (sent to the script from the idle loop) and its
-//! filter sets.
+//! views, the views they show (sent to the script from the idle loop), its
+//! filter sets, and the mark of its tab if it is a stream (ui/stream_indicator).
 module ui.document_ui;
 
 import domain.document_store : DocumentStore;
@@ -9,10 +9,11 @@ import domain.document_id : DocumentId;
 import std.sumtype : match;
 import log_core.log_message : LogMessage;
 import log_core.rule_filter : RuleId;
-import log_core.stream_address : listens;
+import log_core.stream_address : isStreamAddress, listens;
+import ui.stream_indicator : StreamMark;
 import ui.filter_commands : DocumentFilters;
 import ui.search_chips : SearchColors;
-import domain.document : StreamWaitChanged;
+import domain.document : StreamStatusChanged, StreamWaitChanged;
 import ui.main_view_fsm;
 import ui.search_view_fsm;
 
@@ -34,12 +35,15 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     bool attachmentsChanged; // the files sent in the log changed since it was last told to JS
     bool fileInfoChanged; // its descriptions or format choice changed since it was last told to JS
     SearchColors searchColors; // the match colors of the chips of each search of the document (ui/search_chips)
+    StreamMark streamMark; // what the tab shows if it is a stream: told to JS when changed
 
     this(DocumentStore documents, DocumentId docId)
     {
         _documents = documents;
         _docId = docId;
-        _mainView = makeMainViewFsm(this, this, listens(documents.sourcePath(docId)));
+        const path = documents.sourcePath(docId);
+        streamMark = StreamMark(isStreamAddress(path), listens(path));
+        _mainView = makeMainViewFsm(this, this, streamMark.listens);
         _searchView = makeSearchViewFsm(this, this);
         _mainView.start();
         _searchView.start();
@@ -50,6 +54,12 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     {
         _mainView.process(e);
         _searchView.process(e);
+    }
+
+    /// The status of a stream: the mark of its tab (a document of a file has none)
+    void process(in StreamStatusChanged e)
+    {
+        streamMark.take(e.status);
     }
 
     /// Why a stream has no record is said by the main view alone

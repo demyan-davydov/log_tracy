@@ -224,6 +224,11 @@ final class AppSession
                 ui.fileInfoChanged = false;
                 _scriptCalls ~= ScriptCall("onFileInfoChanged", idOf(docId));
             }
+            if (ui.streamMark.changed)
+            {
+                ui.streamMark.changed = false;
+                _scriptCalls ~= ScriptCall("onStreamStatusChanged", idOf(docId), ui.streamMark.toJson().toString());
+            }
         }
         auto calls = _scriptCalls;
         _scriptCalls = null;
@@ -614,7 +619,8 @@ final class AppSession
                 "path": JSONValue(path),
                 "active": JSONValue(docId == _tabs.active),
                 "mainView": ui is null ? JSONValue(null) : toJson(ui.mainViewShown, &textForUser),
-                "searchView": ui is null ? JSONValue(null) : toJson(ui.searchViewShown, &textForUser)
+                "searchView": ui is null ? JSONValue(null) : toJson(ui.searchViewShown, &textForUser),
+                "stream": ui is null ? JSONValue(null) : ui.streamMark.toJson()
             ]);
         }
         return JSONValue(docs).toString();
@@ -1222,6 +1228,10 @@ final class AppSession
         });
         // Why a stream shows no record: a state of its main view, said over the empty table
         events.subscribe((const DocumentEvent!StreamWaitChanged e) {
+            processDocumentEvent(e.docId, e.event);
+        });
+        // The mark of a stream's tab
+        events.subscribe((const DocumentEvent!StreamStatusChanged e) {
             processDocumentEvent(e.docId, e.event);
         });
         events.subscribe((const DocumentEvent!AttachmentsChanged e) {
@@ -1933,6 +1943,45 @@ unittest
     const workspace = parseJSON(f.session.workspaceInfoJson())[0];
     assert(workspace["mainView"]["status"].str == "streamConnecting", workspace.toString);
     assert(f.session.takeScriptCalls().canFind!(c => c.name == "onMainViewChanged" && c.docId == cast(int) id.toInt()));
+}
+
+@("AppSession: the mark of a stream's tab is in the snapshot and told when it changes; a file has none")
+unittest
+{
+    import domain.document : StreamStatus, StreamStatusChanged;
+    import log_core.byte_source : ByteSource;
+    import std.algorithm : filter;
+    import std.array : array;
+
+    auto f = Fixture.make();
+    const address = "udp://:3490";
+    const id = f.session.openFile(address).docId;
+    const file = testPath("/logs/a.log");
+    f.session.openFile(file);
+    // The first mark of a stream is told: a document opened anew in its tab (Retry, Open As)
+    // has a tab that shows the mark of the one before
+    auto opened = f.session.takeScriptCalls().filter!(c => c.name == "onStreamStatusChanged").array;
+    assert(opened.length == 1 && opened[0].docId == cast(int) id.toInt(), "the stream only, at once");
+    assert(parseJSON(opened[0].json)["indicator"].str == "retrying");
+
+    auto stream = parseJSON(f.session.workspaceInfoJson())[0];
+    assert(stream["stream"]["indicator"].str == "retrying", "not told yet: being connected: " ~ stream.toString);
+    assert(stream["stream"]["listens"].boolean);
+    assert(parseJSON(f.session.workspaceInfoJson())[1]["stream"].isNull, "a file has no mark");
+
+    f.docOf(address).bus.publish(StreamStatusChanged(StreamStatus(ByteSource.Link.online, false, false, true)));
+    f.docOf(file).bus.publish(StreamStatusChanged(StreamStatus(ByteSource.Link.online, false, false, true)));
+    f.session.dispatchEvents();
+    auto calls = f.session.takeScriptCalls().filter!(c => c.name == "onStreamStatusChanged").array;
+    import std.conv : to;
+    assert(calls.length == 1 && calls[0].docId == cast(int) id.toInt(), "the stream only: " ~ calls.to!string);
+    assert(parseJSON(calls[0].json)["indicator"].str == "receiving" && parseJSON(calls[0].json)["listens"].boolean);
+    assert(parseJSON(f.session.workspaceInfoJson())[0]["stream"]["indicator"].str == "receiving");
+
+    // Another status with the same mark tells nothing
+    f.docOf(address).bus.publish(StreamStatusChanged(StreamStatus(ByteSource.Link.online, false, false, true)));
+    f.session.dispatchEvents();
+    assert(!f.session.takeScriptCalls().canFind!(c => c.name == "onStreamStatusChanged"));
 }
 
 @("AppSession: the address of a stream is not shown in a folder")

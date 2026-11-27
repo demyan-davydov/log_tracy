@@ -10,6 +10,9 @@ import utils.anon_file : AnonFile, AnonFileException;
 import utils.mapped_file : FileHandle, Growth, MappedFile;
 import utils.ui_text : UiTextException, uiText;
 
+//! How the bytes are written into the spool: AnonFile.writeAt (a test gives one that fails)
+package alias SpoolWrite = void delegate(ref AnonFile file, ulong offset, const(ubyte)[] bytes);
+
 //! @brief The folder the spools are made in (AnonFile), a place on a disk: a stream has no end
 //! and no size limit, and the temp folder of some Linux systems is memory (tmpfs). The temp folder
 //! of the user (macOS and Windows have it on a disk, one for each user); on Linux `/var/tmp`, which
@@ -46,12 +49,21 @@ final class SpoolWriter
     private Thread _thread;
     private shared size_t _written; // the bytes in the spool file, counted by the thread
     private shared bool _done; // the thread is finished: _written is final
+    private shared bool _failed; // the thread ended because the spool can't be written
+    private SpoolWrite _write; // null: AnonFile.writeAt
 
     //! @param folder - where the spool is made
     //! @throws Exception if the spool can't be made
     this(Transport transport, string folder)
     {
+        this(transport, folder, null);
+    }
+
+    //! ditto, with how the spool is written (tests)
+    package this(Transport transport, string folder, SpoolWrite write)
+    {
         _transport = transport;
+        _write = write;
         _file.create(folder);
     }
 
@@ -81,6 +93,13 @@ final class SpoolWriter
         return atomicLoad!(MemoryOrder.acq)(_done);
     }
 
+    //! The thread ended because the spool can't be written (not because the transport did).
+    //! Final once done()
+    bool failed() const nothrow @nogc
+    {
+        return atomicLoad!(MemoryOrder.acq)(_failed);
+    }
+
     //! Stops the transport, waits for the thread and lets go of the file: it has no more bytes to
     //! come (a mapping of it keeps the file). Idempotent
     void stop() nothrow
@@ -98,7 +117,7 @@ final class SpoolWriter
     }
 
     //! The thread: the bytes of the transport into the spool, until it is closed for good. A
-    //! spool that can't be written ends the stream as a connection lost for good does
+    //! spool that can't be written ends the stream too, told by failed()
     private void run()
     {
         // Whatever ends the thread, the stream is ended: nobody would tell it otherwise
@@ -112,12 +131,34 @@ final class SpoolWriter
                 const n = _transport.read(buffer);
                 if (n == 0)
                     break;
-                _file.writeAt(_written, buffer[0 .. n]); // the mapping sees it at once
+                if (!writeSpool(buffer[0 .. n]))
+                {
+                    atomicStore!(MemoryOrder.rel)(_failed, true); // before done
+                    break;
+                }
                 atomicStore!(MemoryOrder.rel)(_written, _written + n);
             }
         }
         catch (Throwable)
         {
+        }
+    }
+
+    //! Writes the bytes after those written: the mapping sees them at once
+    //! @return false if the spool can't take them (a full disk)
+    private bool writeSpool(const(ubyte)[] bytes)
+    {
+        try
+        {
+            if (_write !is null)
+                _write(_file, _written, bytes);
+            else
+                _file.writeAt(_written, bytes);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 }
@@ -141,10 +182,16 @@ final class StreamSource : ByteSource, PolledSource
     //! @throws UiTextException if the spool can't be made
     this(Transport transport, string folder = null)
     {
+        this(transport, folder, null);
+    }
+
+    //! ditto, with how the spool is written (tests)
+    package this(Transport transport, string folder, SpoolWrite write)
+    {
         _transport = transport;
         try
         {
-            _writer = new SpoolWriter(transport, folder.length ? folder : spoolFolder());
+            _writer = new SpoolWriter(transport, folder.length ? folder : spoolFolder(), write);
             scope (failure)
                 _writer.stop();
             _file = MappedFile.of(_writer.handle);
@@ -193,6 +240,10 @@ final class StreamSource : ByteSource, PolledSource
         // by its end out, so it must have every byte. A mapping that can never follow the spool
         // won't: what it has is all the reader gets
         const ended = done && (mapped >= written || _stalled);
+        // A spool that failed is told once the stream is ended: before, the mapping takes in
+        // what was written
+        if (ended && _writer.failed)
+            return State.spoolLost(tail);
         return State(tail, ended ? Flow.ended : Flow.expectsMore,
             done ? Link.disconnected : _transport.link, _file.lost || _stalled);
     }
@@ -522,4 +573,89 @@ unittest
     assert(cast(const UiTextException) e !is null, e is null ? "nothing thrown" : e.msg);
     assert(e.msg.startsWith("can't make a temporary file of a stream in /log_tracy/no/such/folder: "), e.msg);
     assert(!e.msg.canFind("Can't make"), "the reason is the system's, not a sentence of its own: " ~ e.msg);
+}
+
+version (unittest)
+{
+    // A spool whose writes fail, as on a full disk
+    private void failingWrite(ref AnonFile file, ulong offset, const(ubyte)[] bytes)
+    {
+        throw new Exception("No space left on device");
+    }
+
+    private void waitUntilEnded(StreamSource source)
+    {
+        const deadline = MonoTime.currTime + 5.seconds;
+        while (!source.state.ended)
+        {
+            assert(MonoTime.currTime < deadline, "the stream didn't end");
+            source.poll();
+            Thread.sleep(1.msecs);
+        }
+    }
+}
+
+@("SpoolWriter: a spool that can't be written ends the thread as failed, a transport that breaks doesn't")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import utils.anon_file : testFolder;
+
+    const folder = testFolder("writer_failed");
+    scope (exit)
+        rmdirRecurse(folder);
+    auto transport = new FakeTransport;
+    auto writer = new SpoolWriter(transport, folder, (ref AnonFile f, ulong o, const(ubyte)[] b) => failingWrite(f, o, b));
+    writer.start();
+    scope (exit)
+        writer.stop();
+    transport.feed("one\n");
+    const deadline = MonoTime.currTime + 5.seconds;
+    while (!writer.done)
+    {
+        assert(MonoTime.currTime < deadline, "the writer didn't end");
+        Thread.sleep(1.msecs);
+    }
+    assert(writer.failed && writer.written == 0);
+
+    auto broken = new FakeTransport;
+    auto other = new SpoolWriter(broken, folder);
+    other.start();
+    scope (exit)
+        other.stop();
+    broken.breakDown();
+    while (!other.done)
+    {
+        assert(MonoTime.currTime < deadline, "the writer didn't end");
+        Thread.sleep(1.msecs);
+    }
+    assert(!other.failed, "an error of the transport is no failure of the spool");
+}
+
+@("StreamSource.state: a spool that can't be written ends the stream as spoolFailed")
+unittest
+{
+    auto transport = new FakeTransport;
+    auto source = new StreamSource(transport, null,
+        (ref AnonFile f, ulong o, const(ubyte)[] b) => failingWrite(f, o, b));
+    scope (exit)
+        source.close();
+    transport.feed("one\n");
+    waitUntilEnded(source);
+    const state = source.state;
+    assert(state.spoolFailed && state.link == ByteSource.Link.disconnected);
+}
+
+@("StreamSource.state: a stream ended by its transport is not spoolFailed")
+unittest
+{
+    auto transport = new FakeTransport;
+    auto source = new StreamSource(transport);
+    scope (exit)
+        source.close();
+    transport.feed("one\n");
+    pollUntil(source, 4);
+    transport.end();
+    waitUntilEnded(source);
+    assert(!source.state.spoolFailed);
 }

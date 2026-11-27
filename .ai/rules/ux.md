@@ -64,7 +64,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 10. **No overflow scrollbars.** Elements shrink to fit their container instead of causing a
     horizontal scrollbar; long text is cut in the middle, the full text available on hover
-    (only the overflow tooltip, no `title` tooltip on tabs). Exception: the log table (rule 26).
+    (only the overflow tooltip, no `title` tooltip on tabs). Exceptions: the log table (rule 26),
+    the mark of a stream's tab (rule 56), whose `title` says its state.
 11. **Content decides the size, no artificial caps.** A tab is as wide as its full name, with
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
@@ -389,3 +390,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     bytes told another format (a stream, a log empty when opened), the query it was searched by
     runs again on the new rows; the user did nothing and loses nothing. The reopens the user asks
     for or a rotation makes (Retry, Reopen as, a file truncated) start with no search, as before.
+56. **The tab of a stream shows its state by a mark before its name.** A shape and a color:
+    a green triangle (play) while bytes come, kept a while after the last ones so that a stream
+    sending in bursts doesn't flicker (2 s, a trial value to look at: `LogDocument.receivingHold`); a green dot when connected (a port open) and nothing
+    comes; a yellow dot while the connection (the port) is tried again; a grey square (stop)
+    when the stream has ended, what came kept; a red square when what comes can't be kept or
+    seen (its spool can't be written, its source can't be read). Its `title` says the state only
+    (no address, no counts); a held tab shows no title. A tab of a file has no mark.

@@ -333,6 +333,26 @@ body > header {
     text-overflow: path-ellipsis;
 }
 
+/* The mark of a stream's tab (tabs.js setStatus, resources/stream-status.js): its state by a shape
+   and a color. A tab of a file has none. The icons have no fill of their own: it is set here */
+.tab .tab-stream {
+    display: none; /* shown by setStatus for a stream */
+    width: 10dip;
+    height: 10dip;
+    min-width: 10dip;
+    margin: * 5dip * 0; /* Sciter: flexible top/bottom margins center it */
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 10dip 10dip;
+    stroke: none;
+}
+
+.tab-stream[indicator=receiving] { foreground-image: url(icons/stream-play.svg); fill: var(--stream-online); }
+.tab-stream[indicator=quiet] { foreground-image: url(icons/stream-dot.svg); fill: var(--stream-online); }
+.tab-stream[indicator=retrying] { foreground-image: url(icons/stream-dot.svg); fill: var(--stream-retrying); }
+.tab-stream[indicator=ended] { foreground-image: url(icons/stream-stop.svg); fill: var(--stream-ended); }
+.tab-stream[indicator=failed] { foreground-image: url(icons/stream-stop.svg); fill: var(--stream-failed); }
+
 .tab .tab-close {
     width: 16dip;
     height: 16dip;
@@ -411,9 +431,10 @@ body > header {
     transition: background-color linear 120ms;
 }
 
-/* The full name of a cut tab name is not shown while a tab is held, see
-   TabTooltip in tabs.js */
-#tabs-container popup[role=overflow-tooltip] {
+/* The full name of a cut tab name, and the title of a stream's mark, are not shown while a tab
+   is held, see TabTooltip in tabs.js */
+#tabs-container popup[role=overflow-tooltip],
+#tabs-container popup[role=tooltip] {
     prototype: TabTooltip;
 }
 

@@ -302,7 +302,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `behind`; the views stay ready and `ContentGrown` tells them to count their rows.
   What a source tells of itself is one value, `ByteSource.state()` (`ByteSource.State`:
   `tail` where its bytes end, `flow` idle / expectsMore / ended, `link` online / retrying /
-  disconnected, `unreadable` the bytes can't be read any more); a pass takes it once and the
+  disconnected, `unreadable` the bytes can't be read any more, `spoolFailed` a stream ended
+  because its spool can't be written, `State.spoolLost`); a pass takes it once and the
   bytes up to its `tail`. A connection gone is not an unreadable source: what a stream gave
   stays readable, only `unreadable` (a file whose disk is gone) stops the index. A file is
   never expected to grow and never ended: it is found grown when it is
@@ -376,7 +377,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   mark "auto-detected" of a stream's list of formats comes from the bytes taken
   (`Document.detectedStreamFormat`, kept by `domain/detected_stream_format`), of a file from its path (`ui/detected_formats`); a stream
   of the recent list has none. The anchors (numbers of records) of an address are not kept
-  (`isStreamAddress`). A stream that waits for senders instead of connecting (udp:
+  (`isStreamAddress`). What the tab of a stream shows is a kind-free `StreamStatus` the document
+  tells (`domain.document.streamStatusOf`: link, ended, failed = `spoolFailed` or `sourceLost`,
+  receiving = its bytes grew within `LogDocument.receivingHold` by the document's clock: time
+  for what is shown, not a guess about records), told when it changes and the first time
+  (`StreamStatusChanged`, forwarded by `DocumentStore`); the ui decides which documents are
+  streams (`ui.md`). A stream that waits for senders instead of connecting (udp:
   `StreamAddress.listens`, `listens(path)`) is told to its main view machine by `DocumentUi`
   (`makeMainViewFsm`, `MainViewContext.listens`), which only carries it into
   `StreamConnectingView` / `StreamWaitingView`: `resources/status-view.js` words them (the

@@ -46,6 +46,17 @@ interface ByteSource
         //! The bytes can't be read any more (the disk of the file was removed): data() reads as
         //! zeros. Not the same as a connection gone: what a stream gave stays readable
         bool unreadable;
+        //! The bytes that came can't be kept (a stream's spool can't be written: the disk is full):
+        //! the source ended because of it, not because its connection did. See spoolLost
+        bool spoolFailed;
+
+        //! A stream ended because its spool can't be written: what it has is `tail`
+        static State spoolLost(size_t tail) pure nothrow @nogc @safe
+        {
+            auto state = State(tail, Flow.ended, Link.disconnected);
+            state.spoolFailed = true;
+            return state;
+        }
 
         //! @param flow - retrying only while bytes are expected
         this(size_t tail, Flow flow, Link link, bool unreadable = false) pure nothrow @nogc @safe
@@ -242,6 +253,15 @@ unittest
     source.close();
     assert(source.data.length == 0);
     source.close(); // idempotent
+}
+
+@("ByteSource.State.spoolLost: an ended source whose spool failed, disconnected, readable")
+unittest
+{
+    const state = ByteSource.State.spoolLost(7);
+    assert(state.tail == 7 && state.ended && state.spoolFailed && !state.unreadable);
+    assert(state.link == ByteSource.Link.disconnected);
+    assert(!ByteSource.State(7, ByteSource.Flow.ended, ByteSource.Link.disconnected).spoolFailed);
 }
 
 @("ByteSource.State: the flow tells expectsMore and ended, a connection gone is not unreadable")

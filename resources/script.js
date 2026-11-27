@@ -541,7 +541,8 @@ document.on("^keydown", () => { if (pressFocus.pressing) pressFocus.release(); }
 
 // Shows the status of the document (its panel) on its tab
 function showTabStatus(docId, pane) {
-    tabStrip.setStatus(docId, pane.main.view?.status, pane.search.view?.status, tabProgress(pane.main.view));
+    tabStrip.setStatus(docId, pane.main.view?.status, pane.search.view?.status, tabProgress(pane.main.view),
+        pane.stream);
 }
 
 // What a panel asks of the window
@@ -575,8 +576,8 @@ function refreshTabs() {
     for (const docId of changes.create)
         panes.set(docId, new DocumentPane(docId, $("#document-panes"), splitters, paneHost));
     for (const doc of docs)
-        panes.get(doc.id).setViews({ mainView: doc.mainView, searchView: doc.searchView, path: doc.path },
-            false); // rendered by showDocument() below
+        panes.get(doc.id).setViews({ mainView: doc.mainView, searchView: doc.searchView, path: doc.path,
+            stream: doc.stream }, false); // rendered by showDocument() below
 
     tabStrip.render(win.docs, win.newTab, plusShown(win.docs.length));
     for (const doc of docs) showTabStatus(doc.id, panes.get(doc.id));
@@ -677,6 +678,15 @@ globalThis.onMainViewChanged = function (docId, json) {
     if (vm.status !== "loadingFile" && vm.status !== "filtering")
         console.log("Native: onMainViewChanged", docId, json);
     pane.setViews({ mainView: vm });
+    showTabStatus(docId, pane);
+};
+
+// Native: the mark of a stream's tab changed. json: { indicator, listens }, see
+// source/ui/stream_indicator.d. A tab not rendered yet takes it from the snapshot (refreshTabs)
+globalThis.onStreamStatusChanged = function (docId, json) {
+    const pane = panes.get(docId);
+    if (!pane) return;
+    pane.setViews({ stream: JSON.parse(json) }, false);
     showTabStatus(docId, pane);
 };
 

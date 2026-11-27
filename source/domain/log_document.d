@@ -109,6 +109,12 @@ class LogDocument : Document
     private bool _sourceLost; // SourceLost was published
     private bool _isStream; // bytes were on their way when it was made: a stream
     private StreamWait _toldWait; // what StreamWaitChanged last told
+    //! How long a stream is told receiving after its bytes last grew (what its tab shows)
+    enum receivingHold = 2000.msecs;
+    private bool _statusTold; // StreamStatusChanged was published once
+    private StreamStatus _toldStatus; // what it last told
+    private ulong _bytesSeen; // the bytes of the log when they last grew (those it was opened with first)
+    private MonoTime _grewAt; // when they last grew; MonoTime.init: never
 
     // ── Following a file being written (PolledSource) ──
     //! How often the source is asked for its new bytes
@@ -375,6 +381,7 @@ class LogDocument : Document
         _started[Operation.BuildOffsetIndex] = MonoTime.currTime;
         _events.publish(OperationStarted(Operation.BuildOffsetIndex));
         _isStream = source.state.expectsMore; // a file is never waited for
+        _bytesSeen = source.state.tail; // a capture opened anew: none of its bytes came now
         _shared = cast(SharedSource) source;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
         _passRunning = true;
@@ -406,6 +413,28 @@ class LogDocument : Document
         // written, a stream): the next pass takes them
         startPassIfBehind();
         tellStreamWait();
+        tellStreamStatus();
+    }
+
+    //! The status of the stream (what its tab shows), told when it changes and the first time
+    //! (StreamStatusChanged): delivered by the next dispatch. Told of a file too: the interface
+    //! knows which documents are streams
+    private void tellStreamStatus()
+    {
+        const now = state;
+        const at = _clock();
+        if (now.totalBytes > _bytesSeen)
+        {
+            _bytesSeen = now.totalBytes;
+            _grewAt = at;
+        }
+        const receiving = _grewAt != MonoTime.init && at - _grewAt < receivingHold;
+        const status = streamStatusOf(now, receiving);
+        if (_statusTold && status == _toldStatus)
+            return;
+        _statusTold = true;
+        _toldStatus = status;
+        _events.publish(StreamStatusChanged(status));
     }
 
     //! Why a stream shows no record, told when it changes (StreamWaitChanged): delivered by
@@ -1025,6 +1054,7 @@ version (unittest)
         private bool _complete;
         private shared bool _closed;
         shared bool isLost;
+        shared bool spoolLost; /// once ended: it ended because its spool can't be written
 
         /// All the bytes there will be
         this(const(ubyte)[] data)
@@ -1078,6 +1108,8 @@ version (unittest)
             // taken for the end of the source
             const flow = _complete ? Flow.ended : Flow.expectsMore;
             const lost = atomicLoad(isLost);
+            if (flow == Flow.ended && atomicLoad(spoolLost))
+                return State.spoolLost(data.length);
             return State(data.length, flow, lost ? Link.disconnected : Link.online, lost);
         }
 
@@ -1928,6 +1960,105 @@ unittest
     Thread.sleep(300.msecs);
     doc.dispatchEvents();
     assert(doc.messageCount == 3 && doc.state.expectsMore, "a stream that reconnects is not ended");
+}
+
+version (unittest)
+{
+    // A document over `source` with the test clock, and the stream statuses it tells
+    private LogDocument streamDocument(ByteSource source, ref StreamStatus[] told)
+    {
+        import formats.plain_text : PlainTextFormat;
+
+        auto doc = new LogDocument(source, new PlainTextFormat());
+        testNow = MonoTime.currTime;
+        doc._clock = &testClock;
+        StreamStatus[]* into = &told;
+        doc.events.subscribe((const StreamStatusChanged e) { *into ~= e.status; });
+        return doc;
+    }
+
+    // Moves the test clock by `time` and lets the document tick until `done`
+    private void tickUntil(LogDocument doc, Duration time, scope bool delegate() done)
+    {
+        import core.thread : Thread;
+        import core.time : msecs;
+
+        testNow += time;
+        const deadline = MonoTime.currTime + 3000.msecs;
+        while (!done() && MonoTime.currTime < deadline)
+        {
+            doc.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+    }
+}
+
+@("LogDocument: the status of a stream is told from its start, receiving while bytes come and for the hold after")
+unittest
+{
+    import core.time : msecs;
+    import std.conv : to;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+
+    tickUntil(doc, 300.msecs, () => told.length >= 1);
+    assert(told == [StreamStatus(ByteSource.Link.online)], "online, nothing came: told too: " ~ told.to!string);
+
+    source.write("one\n");
+    tickUntil(doc, 300.msecs, () => told[$ - 1].receiving);
+    assert(told[$ - 1].receiving, told.to!string);
+    const receivingAt = told.length;
+    source.write("two\n");
+    tickUntil(doc, 300.msecs, () => doc.messageCount == 2);
+    assert(told.length == receivingAt, "more bytes while receiving tell nothing new: " ~ told.to!string);
+
+    tickUntil(doc, LogDocument.receivingHold + 300.msecs, () => !told[$ - 1].receiving);
+    assert(told[$ - 1] == StreamStatus(ByteSource.Link.online), "quiet after the hold: " ~ told.to!string);
+
+    source.end();
+    tickUntil(doc, 300.msecs, () => told[$ - 1].ended);
+    assert(told[$ - 1].ended && !told[$ - 1].failed, told.to!string);
+}
+
+@("LogDocument: the bytes a stream had when it was opened (a capture opened anew) are not receiving")
+unittest
+{
+    import core.time : msecs;
+    import std.conv : to;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    source.write("one\ntwo\n");
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    tickUntil(doc, 300.msecs, () => doc.messageCount == 2 && told.length >= 1);
+    tickUntil(doc, 300.msecs, () => false);
+    assert(told.length >= 1 && !told[0].receiving, "nothing came since it was opened: " ~ told.to!string);
+    foreach (status; told)
+        assert(!status.receiving, told.to!string);
+}
+
+@("LogDocument: a stream whose spool can't be written is told failed")
+unittest
+{
+    import core.time : msecs;
+    import std.conv : to;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    tickUntil(doc, 300.msecs, () => told.length >= 1);
+    source.spoolLost = true;
+    source.end();
+    tickUntil(doc, 300.msecs, () => told[$ - 1].failed);
+    assert(told[$ - 1].failed && told[$ - 1].ended, told.to!string);
 }
 
 @("LogDocument: a stream with no record tells why: no server, then connected and silent, then none")
