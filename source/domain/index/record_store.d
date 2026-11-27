@@ -1,7 +1,7 @@
 //! RecordStore: the records of a log. The bytes of its source, the format that splits and
 //! decodes them, and the offset index of the records found so far, which grows at its end and
 //! loses its head only when told (trim: a stream keeps its last bytes, RingSource). The
-//! numbered parts of a message (PartedFormat) are one record of it (domain/index/part_joiner);
+//! numbered parts of a message (PartedFormat) are one record of it (domain/index/message_parts);
 //! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers).
 //!
 //! Not thread-safe, but for one promise: the records from first to a length a reader was given
@@ -26,16 +26,14 @@
 //! next check (Records.closing) instead of being waited for.
 module domain.index.record_store;
 
+import domain.index.message_parts : JoinsSeen, MessageParts, Placement;
 import domain.index.offset_index : OffsetIndex, OffsetIndexItem;
-import domain.index.part_joiner : PartJoiner, StepKind;
 import domain.index.transfers : Transfers;
 import log_core.byte_source : ByteSource, PolledSource, RingSource;
 
-import core.time : MonoTime;
-import log_core.log_format : LogFormat, MarkedFormat, PartedFormat, RecordMark, RecordPart, ScanResult,
-    TransferringFormat;
+import log_core.log_format : LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TransferringFormat;
 import log_core.log_message : LogMessage;
-import utils.chunked_array : ChunkedArray, lowerBoundBy;
+import utils.chunked_array : lowerBoundBy;
 
 import std.typecons : Rebindable;
 
@@ -65,20 +63,22 @@ struct StoreTrim
     bool transfers; // transfers went from the catalog (Transfers.trim)
 }
 
-//! A record that is the head of a message cut into parts: its other parts are a list of
-//! fragments, RecordStore._fragments[first], then each one's next
-private struct Join
+//! The format the records are split and decoded by, and what else it is: asked once, not of
+//! every record
+private struct FormatFacets
 {
-    size_t record;
-    size_t first = PartJoiner.none; // its first fragment, none: none (yet)
-    size_t fragments; // in its list
-}
+    Rebindable!(const LogFormat) format;
+    Rebindable!(const PartedFormat) parted; // its records may be parts: null if not
+    Rebindable!(const TransferringFormat) transferring; // its records may send files
+    Rebindable!(const MarkedFormat) marked; // it is either: what each record may be
 
-//! A part of a message after its head: where it is, and the next part of the message
-private struct Fragment
-{
-    size_t offset;
-    size_t next = PartJoiner.none;
+    this(const LogFormat format) nothrow
+    {
+        this.format = format;
+        parted = cast(const PartedFormat) format;
+        transferring = cast(const TransferringFormat) format;
+        marked = cast(const MarkedFormat) format;
+    }
 }
 
 //! The records of a log: its source, the format that splits and decodes it, and the offset
@@ -96,23 +96,13 @@ final class RecordStore
 
     private ByteSource _source;
     private RingSource _ring; // the source, if it keeps only some of its bytes: null for a file
-    private LogFormat _format;
-    private Rebindable!(const PartedFormat) _parted; // the format, if its records may be parts
+    private FormatFacets _format;
     private OffsetIndex _offsets;
     private size_t _scannedBytes; // the bytes of the source split into records
-
-    // The heads of messages cut into parts, by their record, and the other parts. Taken
-    // as the parts are found: none for a log without them. Those of an open message
-    // change until it closes: no reader sees them meanwhile (see records())
-    private PartJoiner _joiner;
-    private ChunkedArray!Join _joins;
-    private ChunkedArray!Fragment _fragments;
+    private MessageParts _parts; // the messages cut into parts (PartedFormat)
     private bool _broken; // an append failed half done: the joins may not match the records
     private size_t _maxRecords; // numbered in its life at most
     private bool _full; // see full()
-
-    private Rebindable!(const TransferringFormat) _transferring; // the format, if its records may send files
-    private Rebindable!(const MarkedFormat) _marked; // the format, if it is either: what each record may be
     private Transfers _transfers; // the files sent in the log
 
     private shared size_t _users = 1; // its holder and the leases: the last one closes it
@@ -124,17 +114,14 @@ final class RecordStore
     {
         _source = source;
         _ring = cast(RingSource) source;
-        _format = format;
+        _format = FormatFacets(format);
         _maxRecords = maxRecords;
-        _parted = cast(const(PartedFormat)) format;
-        _transferring = cast(const(TransferringFormat)) format;
-        _marked = cast(const(MarkedFormat)) format;
     }
 
     //! The format the records are split and decoded by
     const(LogFormat) format() const pure nothrow @nogc
     {
-        return _format;
+        return _format.format;
     }
 
     //! @brief Decodes the records by `format` from now on: one that splits the bytes into the
@@ -142,11 +129,8 @@ final class RecordStore
     //! by the format of before. By the holder, while no record is found nor appended
     void replaceFormat(LogFormat format)
     {
-        assert(format !is null && format.info.id == _format.info.id, "a format of other records");
-        _format = format;
-        _parted = cast(const(PartedFormat)) format;
-        _transferring = cast(const(TransferringFormat)) format;
-        _marked = cast(const(MarkedFormat)) format;
+        assert(format !is null && format.info.id == _format.format.info.id, "a format of other records");
+        _format = FormatFacets(format);
     }
 
     //! The bytes of the source so far (ByteSource.data): they may grow, see ByteSource
@@ -223,11 +207,7 @@ final class RecordStore
         trimmed.records = record - from;
         trimmed.head = _offsets[record].offset;
         _offsets.releaseBefore(record);
-        // The joins are in the order of their records, the fragments of the file: a fragment of
-        // a join left is after its head, at the head of the bytes or after it
-        _joins.releaseBefore(lowerBoundBy!((const Join j) => j.record)(_joins, _joins.first, _joins.length, record));
-        _fragments.releaseBefore(lowerBoundBy!((const Fragment f) => f.offset)(_fragments, _fragments.first,
-            _fragments.length, trimmed.head));
+        _parts.trim(record, trimmed.head);
         trimmed.transfers = _transfers.trim(record, trimmed.head);
         return trimmed;
     }
@@ -237,15 +217,15 @@ final class RecordStore
     //! (see the module)
     size_t length() const pure nothrow @nogc
     {
-        const open = _joiner.firstOpenRecord;
-        return open == PartJoiner.none ? _offsets.length : open;
+        const open = _parts.firstOpenRecord;
+        return open == MessageParts.none ? _offsets.length : open;
     }
 
     //! @returns true if records found can't be read yet: they wait for the parts of a
     //! message, see append()
     bool holding() const pure nothrow @nogc
     {
-        return _joiner.holding;
+        return _parts.holding;
     }
 
     //! The bytes of the data split into records so far
@@ -263,7 +243,7 @@ final class RecordStore
     //! The format as a TransferringFormat, null if its records send no files
     const(TransferringFormat) transferring() const pure nothrow @nogc
     {
-        return _transferring.get;
+        return _format.transferring.get;
     }
 
     //! The files sent in the log found so far (TransferringFormat). Not while a record is
@@ -277,9 +257,7 @@ final class RecordStore
     //! being appended
     Records records() const pure nothrow @nogc
     {
-        const open = _joiner.firstOpenJoin;
-        return Records(this, _format, _parted, _offsets.first, length, _joins.first,
-            open == PartJoiner.none ? _joins.length : open, _scannedBytes);
+        return Records(this, _format, _offsets.first, length, _parts.seen, _scannedBytes);
     }
 
     //! @brief A lease of the records found so far (records()): they stay open while it is
@@ -327,13 +305,13 @@ final class RecordStore
     Bunch findRecords(const(ubyte)[] data, bool final_) const nothrow @nogc
     {
         Bunch bunch;
-        bunch.found = _format.scanRecords(data, _scannedBytes, bunch.offsets[], final_);
+        bunch.found = _format.format.scanRecords(data, _scannedBytes, bunch.offsets[], final_);
         bunch.end = final_ && bunch.found.next == data.length;
         // Here, not in append(): the holder calls this without its lock
-        if (_marked.get !is null)
+        if (_format.marked.get !is null)
             foreach (i, offset; bunch.records)
             {
-                bunch.marks[i] = _marked.marksOf(data, offset);
+                bunch.marks[i] = _format.marked.marksOf(data, offset);
                 bunch.anyMarks |= bunch.marks[i];
             }
         return bunch;
@@ -343,7 +321,7 @@ final class RecordStore
     //! split into records from now on. A later part of a message of a PartedFormat is not
     //! a record but a fragment of its head; the records from the head of a message still
     //! open on can't be read (length()) until it closes: when its last part came, when it
-    //! can't grow (PartJoiner), at the end of the data (Bunch.end).
+    //! can't grow (domain/index/part_joiner), at the end of the data (Bunch.end).
     //! @return false if the index can't grow (too many records, not enough memory):
     //! nothing changes then; for a PartedFormat the store takes nothing more from then on
     bool append(ref const Bunch bunch) nothrow @nogc
@@ -356,13 +334,13 @@ final class RecordStore
             if (_ring !is null)
             {
                 _full = true;
-                _joiner.flush();
+                _parts.flush();
             }
             return false;
         }
         OffsetIndexItem[bunchSize] items;
         size_t count = 0;
-        if (_parted.get is null)
+        if (_format.parted.get is null)
         {
             foreach (i, offset; bunch.records)
                 items[i].offset = offset;
@@ -378,11 +356,11 @@ final class RecordStore
         const first = _offsets.length;
         if (!_offsets.append(items[0 .. count]))
         {
-            _broken |= _parted.get !is null;
+            _broken |= _format.parted.get !is null;
             return false;
         }
         _scannedBytes = bunch.found.next;
-        if (_transferring.get !is null && (bunch.anyMarks & RecordMark.transfer))
+        if (_format.transferring.get !is null && (bunch.anyMarks & RecordMark.transfer))
             addTransfers(bunch, items[0 .. count], first);
         return true;
     }
@@ -394,10 +372,9 @@ final class RecordStore
     {
         if (count > _maxRecords - _offsets.length || !_offsets.fits(count))
             return false;
-        if (_parted.get !is null
-            && (count > _joins.maxLength - _joins.length || count > _fragments.maxLength - _fragments.length))
+        if (_format.parted.get !is null && !_parts.fits(count))
             return false;
-        return _transferring.get is null || _ring is null || _transfers.fits(count);
+        return _format.transferring.get is null || _ring is null || _transfers.fits(count);
     }
 
     //! Catalogs the messages of transfers among the records of a bunch appended as `items`,
@@ -413,7 +390,7 @@ final class RecordStore
             const record = first + item++;
             if (bunch.marks[i] & RecordMark.transfer)
             {
-                const message = _transferring.transferOf(data, offset);
+                const message = _format.transferring.transferOf(data, offset);
                 _transfers.add(message, record, offset);
             }
         }
@@ -426,51 +403,30 @@ final class RecordStore
         const data = _source.data;
         foreach (i, offset; bunch.records)
         {
-            // A record that goes on with a piece cut at a limit has no mark: while one is
-            // open, whose every record is is told (seldom, and for a record or two)
-            const ask = (bunch.marks[i] & RecordMark.part) != 0 || _joiner.followsPieces;
-            if (!ask && !_joiner.holding)
+            if (_parts.plain(bunch.marks[i]))
             {
                 items[count++] = OffsetIndexItem(offset); // the usual record
                 continue;
             }
-            const record = _offsets.length + count;
-            const step = _joiner.add(ask ? _parted.partOf(data, offset) : RecordPart.init,
-                record, _joins.length, _fragments.length);
-            final switch (step.kind)
+            final switch (_parts.add(_format.parted, data, offset, bunch.marks[i], _offsets.length + count))
             {
-            case StepKind.record:
+            case Placement.record:
                 items[count++] = OffsetIndexItem(offset);
                 break;
-            case StepKind.head:
-                if (!_joins.append(Join(record)))
-                    return false;
+            case Placement.head:
                 OffsetIndexItem item;
                 item.offset = offset;
                 item.joined = true;
                 items[count++] = item;
                 break;
-            case StepKind.fragment:
-                // The message is open: no reader sees its join and fragments yet
-                const fragment = _fragments.length;
-                if (!_fragments.append(Fragment(offset)))
-                    return false;
-                Join join = _joins[step.join];
-                if (step.previous == PartJoiner.none)
-                    join.first = fragment;
-                else
-                {
-                    Fragment previous = _fragments[step.previous];
-                    previous.next = fragment;
-                    _fragments[step.previous] = previous;
-                }
-                ++join.fragments;
-                _joins[step.join] = join;
+            case Placement.fragment:
                 break;
+            case Placement.failed:
+                return false;
             }
         }
         if (bunch.end)
-            _joiner.flush();
+            _parts.flush();
         return true;
     }
 
@@ -482,10 +438,8 @@ final class RecordStore
     {
         _source.close();
         _offsets.clear();
-        _joins.clear();
-        _fragments.clear();
+        _parts.clear();
         _transfers.clear();
-        _joiner = PartJoiner.init;
         _broken = false;
         _scannedBytes = 0;
     }
@@ -497,23 +451,19 @@ struct Records
 {
     private Rebindable!(const RecordStore) _store; // a copy may be assigned another one
     // The format of the store when they were given: the store may decode by another one later
-    private Rebindable!(const LogFormat) _format;
-    private Rebindable!(const PartedFormat) _parted; // the format, if its records may be parts
+    private FormatFacets _format;
     private size_t _first; // the records before it are gone (RecordStore.trim)
     private size_t _length;
-    private size_t _firstJoin; // of RecordStore._joins: those before it are gone
-    private size_t _joins; // the joined records below _length: RecordStore._joins
+    private JoinsSeen _joins; // of the joined records below _length (MessageParts.seen)
     private size_t _scanned; // the bytes split into records when they were given: the end of the last one
 
-    private this(const RecordStore store, const LogFormat format, const PartedFormat parted,
-        size_t first, size_t length, size_t firstJoin, size_t joins, size_t scanned) pure nothrow @nogc
+    private this(const RecordStore store, FormatFacets format, size_t first, size_t length, JoinsSeen joins,
+        size_t scanned) pure nothrow @nogc
     {
         _store = store;
         _format = format;
-        _parted = parted;
         _first = first;
         _length = length;
-        _firstJoin = firstJoin;
         _joins = joins;
         _scanned = scanned;
     }
@@ -567,7 +517,7 @@ struct Records
     bool decode(size_t record, ref LogMessage!wchar msg) const nothrow @nogc
     {
         assert(record >= _first && record < _length);
-        const format = _format.get;
+        const format = _format.format.get;
         const data = _store._source.data;
         const item = _store._offsets[record];
         if (!item.joined)
@@ -580,19 +530,15 @@ struct Records
             return format.decode(msg, format.recordAt(data[0 .. end], item.offset));
         }
 
-        const join = joinOf(record);
-        if (join.fragments == 0) // a message whose other parts never came
+        size_t[MessageParts.maxParts - 1] fragments = void;
+        const count = _store._parts.fragmentsOf(_joins, record, fragments[]);
+        if (count == 0) // a message whose other parts never came
             return format.decode(msg, format.recordAt(data, item.offset));
-        const(ubyte)[][PartJoiner.maxParts] parts;
+        const(ubyte)[][MessageParts.maxParts] parts = void;
         parts[0] = format.recordAt(data, item.offset);
-        size_t next = join.first;
-        foreach (i; 0 .. join.fragments)
-        {
-            const fragment = _store._fragments[next];
-            parts[1 + i] = format.recordAt(data, fragment.offset);
-            next = fragment.next;
-        }
-        return _parted.decodeParts(msg, parts[0 .. 1 + join.fragments]);
+        foreach (i; 0 .. count)
+            parts[1 + i] = format.recordAt(data, fragments[i]);
+        return _format.parted.decodeParts(msg, parts[0 .. 1 + count]);
     }
 
     //! @brief The parts the record `record` < length is joined of (PartedFormat): 1 for a
@@ -601,15 +547,7 @@ struct Records
     size_t partsOf(size_t record) const pure nothrow @nogc
     {
         assert(record >= _first && record < _length);
-        return _store._offsets[record].joined ? 1 + joinOf(record).fragments : 1;
-    }
-
-    //! The parts of the head `record`: the joins are in the order of their records
-    private Join joinOf(size_t record) const pure nothrow @nogc
-    {
-        const lo = lowerBoundBy!((const Join j) => j.record)(_store._joins, _firstJoin, _joins, record);
-        assert(lo < _joins && _store._joins[lo].record == record);
-        return _store._joins[lo];
+        return _store._offsets[record].joined ? 1 + _store._parts.fragmentCount(_joins, record) : 1;
     }
 }
 
@@ -1131,7 +1069,7 @@ unittest
 
     assert(store.trim(26) == StoreTrim(3, 27), "to the first record at the offset or after it");
     assert(store.first == 3 && store.length == 6);
-    assert(store._joins.first == 1 && store._fragments.first == 1, "the join before it and its part go");
+    assert(store._parts.seen.first == 1, "the join before it goes");
     const records = store.records;
     assert(records.first == 3 && records.length == 6);
     assert(payloadOf(records, 3) == "c|d" && records.partsOf(3) == 2);

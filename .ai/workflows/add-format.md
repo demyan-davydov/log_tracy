@@ -48,7 +48,8 @@ tells what a record it let through is as a part (the sender, its number and coun
 counter that comes next; or what it is as a piece of a text cut at a limit, `PieceKind`,
 asked of every record while a cut one is open), and `decodeParts` decodes the parts as one record: the parts it
 got, which may be fewer than the message has (a message closed before its last part came). The
-index joins them (`domain/index/part_joiner`); the format knows nothing of the waiting. See
+index joins them (`domain/index/message_parts`, each record placed by `domain/index/part_joiner`);
+the format knows nothing of the waiting. See
 `formats/dlt/parts`.
 
 ## Files Sent in the Log

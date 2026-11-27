@@ -461,20 +461,22 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   block while the scan runs: keep it so, the results are shown before the scan ends.
 - `LogIndex` is the holder of its parts (`domain/index/`), which are not thread-safe: it owns
   the mutex, the worker and their lifetime. The parts:
-  - `RecordStore` (`record_store`): the source, the format and the offset index, which only
-    grows. The format may be replaced by one of the same records (`replaceFormat`, while no
+  - `RecordStore` (`record_store`): the source, the format (with what else it is, asked once:
+    `FormatFacets`) and the offset index, which only grows. The format may be replaced by one of the same records (`replaceFormat`, while no
     pass runs); a `Records` decodes by the format it was given with, so a reader of a lease
     goes on with the format of before. A format that is a `PartedFormat` (`log_core/log_format`: its records may be
     numbered parts of one message, or pieces of a text cut at a limit) has its parts joined into one record as they are found
-    (`part_joiner`): `findRecords` asks the format, without the lock, what each record may
+    (`message_parts`, each record placed by `part_joiner`): `findRecords` asks the format, without the lock, what each record may
     be (`MarkedFormat.marksOf`, once a record for every question: a `RecordMark` byte a
     record of its `Bunch`), `append` asks `partOf` of those marked a part only, and of
     every record while a message of pieces is open (`PartJoiner.followsPieces`: what goes
     on with a cut piece has no mark). Every
     record goes to the offset index at once
     but the later parts of a message: they are fragments of its head (the joined bit of
-    its `OffsetIndexItem`), a list in a table of the store (`Join`, `Fragment`), which
-    `Records.decode` follows (`Records.partsOf`: how many parts a record is joined of).
+    its `OffsetIndexItem`), a list in the tables of `MessageParts` (`message_parts`: the
+    joins and the fragments, placed by `PartJoiner`), which `Records.decode` follows
+    (`Records.partsOf`: how many parts a record is joined of). A `Records` reads the joins
+    of the messages closed when it was given (`JoinsSeen`).
     `length()` and `records()` stop before the head of the oldest message still open
     (`RecordStore.holding`): its text may still grow, and its join and fragments still
     change. The end of the data closes every message (a source
