@@ -54,6 +54,7 @@ node scripts/build.mjs --help                   # the commands and options (run.
 dub build --compiler=ldc2                       # the same build without the script; dub test likewise
 node --test "tests/js/*.test.mjs"               # JS unit tests only (pure modules such as resources/new-tab.js)
 node scripts/utils/i18n-extract.mjs             # brings the translation catalogs up to the texts of the code
+node scripts/utils/stream-server.mjs [log]      # a TCP server sending a log line by line, to try streams by hand (--help)
 node scripts/utils/screenshot.mjs --open <log>  # the app's window with a log → build/screenshot.png (--help)
 node scripts/utils/app.mjs start --open <log>   # a running copy (debug; --release too) to drive: eval, wait, shot, run, stop (--help)
 node scripts/build.mjs gen-log <file> --format dlt|dlt-v2|text --size 1G  # a test log, same bytes per seed (--help)
