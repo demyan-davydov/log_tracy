@@ -60,8 +60,9 @@ struct RingRoom
 //! searchViewFirst): a view without a row before the cut loses none, and its records went all the same
 struct TrimmedRows
 {
-    size_t records; // the records gone from the head: 0, nothing went
+    size_t records; // the records gone from the head
     bool attachments; // files sent in the log went (AttachmentsChanged)
+    bool moved; // the live bytes begin later now, whether records went or not
 }
 
 //! A pass of LogIndex ended (see LogIndex.runPass). Published from the worker
@@ -400,11 +401,11 @@ struct LogIndex
         synchronized (mutex)
         {
             const cut = _store.trim(upToOffset);
-            if (cut.records == 0)
+            if (!cut.moved)
                 return rows;
             const first = _store.first;
             _views.trim(first);
-            rows = TrimmedRows(cut.records, cut.transfers);
+            rows = TrimmedRows(cut.records, cut.transfers, true);
             // What the stages are built over starts later: a pass goes on from there
             _view.dropBefore(first);
             _search.dropBefore(_views.mainFirst);
@@ -1855,7 +1856,7 @@ unittest
     assert(index.mainViewItemsCount == 3 && index.searchViewItemsCount == 1);
 
     const rows = index.trim(9);
-    assert(rows == TrimmedRows(2), "a record at the offset or after it is the first left");
+    assert(rows == TrimmedRows(2, false, true), "a record at the offset or after it is the first left");
     assert(index.mainViewFirst == 1 && index.searchViewFirst == 0, "the row of the first record gone from the main view");
     assert(index.firstMessage == 2 && index.messageCount == 5);
     assert(index.mainViewItemsCount == 3, "the positions stay");

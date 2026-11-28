@@ -526,8 +526,8 @@ class LogDocument : Document
             return;
         }
         const rows = _index.trim(cut.upTo);
-        if (rows.records == 0)
-            return; // leased, or nothing to cut: a view may lose no row while its records go
+        if (!rows.moved)
+            return; // leased, or nothing to cut: a view may lose no row while its bytes go
         _anchors.dropBefore(_index.firstMessage);
         _events.publish(HeadTrimmed());
         _trimToTell = true;
@@ -4590,6 +4590,30 @@ unittest
     DocumentItem item;
     assert(views.mainReady && doc.mainView.itemsCount == 1, "the filter went on and ended");
     assert(doc.mainView.fetchItem(0, item) && item.realIndex == 29);
+}
+
+@("LogDocument: a stream that makes no record is trimmed too, told by HeadTrimmed")
+unittest
+{
+    import core.atomic : atomicStore;
+    import formats.dlt.format : DltFormat;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 30)); // 270 bytes of no storage header
+    auto doc = new LogDocument(ring, new DltFormat());
+    doc._trimPortion = 1;
+    scope (exit)
+        doc.destroy();
+    size_t trimmed;
+    doc.events.subscribe((const HeadTrimmed e) { ++trimmed; });
+    waitIdle(doc);
+    assert(doc.messageCount == 0);
+
+    atomicStore(ring.ringLimit, 90);
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(ring.head == 180 && doc.state.head == 180, "its bytes go");
+    assert(trimmed == 1);
 }
 
 @("LogDocument: a stream whose document trims no more takes no more bytes")
