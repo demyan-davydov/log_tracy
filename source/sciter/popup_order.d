@@ -1,7 +1,8 @@
 //! A workaround for Sciter 6.0.5.6 on macOS, to be removed once it is fixed (.ai/knowledge/sciter.md, Popups): its windows
 //! don't stay above the ones they belong over. The window of a popup Sciter opens itself (the list of a <select>, a context
-//! menu) is ordered behind its window, and a modal dialog goes behind the main window once that is clicked or dragged.
-//! `raisePopups()` makes every popup a child of the window it was opened over and keeps the dialogs at a higher window level.
+//! menu) is ordered behind its window, a modal dialog goes behind the main window once that is clicked or dragged, and the
+//! main window still gets the mouse under it. `raisePopups()` makes every popup a child of the window it was opened over,
+//! keeps the dialogs at a higher window level and withholds the mouse from the main window while a dialog is open.
 module sciter.popup_order;
 
 /// Whether a window of the application is a popup of Sciter that no window holds above itself: of Sciter's window class
@@ -25,6 +26,20 @@ long dialogLevel(bool appActive) pure nothrow @nogc @safe
     return appActive ? modalPanelLevel : normalLevel;
 }
 
+/// Whether an event is withheld from a window of Sciter: one of the mouse, of the main window, while a dialog is
+/// open. Not mouseExited: the window has to learn that the mouse left it, or what it hovered stays hovered
+bool withheld(ulong eventType, bool isMain, bool dialogOpen) pure nothrow @nogc @safe
+{
+    return isMain && dialogOpen && ofMouse(eventType);
+}
+
+// NSEventType: the buttons down and up, moved and dragged, entered (1 to 8), the wheel (22), the other buttons
+// (25 to 27); not mouseExited (9)
+private bool ofMouse(ulong type) pure nothrow @nogc @safe
+{
+    return (type >= 1 && type <= 8) || type == 22 || (type >= 25 && type <= 27);
+}
+
 /// Whether `className` is that of a window of Sciter: its own, or of the subclass AppKit puts over a window once it is
 /// observed (key-value observing), which a titled window is
 private bool ofSciter(const(char)[] className) pure nothrow @nogc @safe
@@ -41,7 +56,7 @@ version (OSX)
     import std.string : fromStringz;
     import sciter.capi.types : HWINDOW;
     import sciter.window : nsWindowOf;
-    import utils.objc : cls, msg;
+    import utils.objc : cls, msg, sel_registerName;
 
     private extern (C) nothrow
     {
@@ -51,6 +66,8 @@ version (OSX)
         void CFRunLoopAddObserver(void*, void*, const(void)*);
         extern __gshared const(void)* kCFRunLoopCommonModes;
         const(char)* object_getClassName(void* object);
+        void* class_getMethodImplementation(void* cls, void* selector);
+        void* class_replaceMethod(void* cls, void* selector, void* implementation, const(char)* types);
     }
 
     private enum size_t beforeWaiting = 1 << 5; // kCFRunLoopBeforeWaiting
@@ -63,9 +80,40 @@ version (OSX)
     void raisePopups(HWINDOW mainWindow)
     {
         mainNsWindow = nsWindowOf(mainWindow);
+        withholdMouse();
         // before the main run loop waits, in its common modes: while a modal dialog runs too
         auto observer = CFRunLoopObserverCreate(null, beforeWaiting, 1, 0, &onRunLoop, null);
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+    }
+
+    private alias SendEvent = extern (C) void function(void*, void*, void*) nothrow;
+    private __gshared SendEvent sciterSendEvent; // what Sciter's window class did before
+    private bool dialogOpen; // as the last turn of the run loop saw it
+
+    // The events of the windows of Sciter go through onSendEvent from now on: those of the observed subclass too,
+    // which inherits it
+    private void withholdMouse()
+    {
+        auto windowClass = cls("Window");
+        auto selector = sel_registerName("sendEvent:");
+        // its own method or that of NSWindow: either way what is called after ours
+        sciterSendEvent = cast(SendEvent) class_getMethodImplementation(windowClass, selector);
+        class_replaceMethod(windowClass, selector, cast(void*) &onSendEvent, "v@:@");
+    }
+
+    private extern (C) void onSendEvent(void* window, void* selector, void* event) nothrow
+    {
+        try
+        {
+            const type = msg!ulong(event, "type");
+            if (withheld(type, window is mainNsWindow, dialogOpen))
+                return;
+        }
+        catch (Exception e)
+        {
+            // delivered, as without the hook
+        }
+        sciterSendEvent(window, selector, event);
     }
 
     private extern (C) void onRunLoop(void*, size_t, void*) nothrow
@@ -86,15 +134,26 @@ version (OSX)
     {
         if (mainNsWindow is null)
             return; // the main window can't be told from a dialog
+        bool anyDialog;
+        scope (success)
+            dialogOpen = anyDialog;
         const level = dialogLevel(msg!bool(app, "isActive"));
         auto windows = msg(app, "windows");
         foreach (i; 0 .. msg!ulong(windows, "count"))
         {
             auto window = msg(windows, "objectAtIndex:", i);
             // set only when it differs: setting a level orders the window anew
-            if (isDialog(object_getClassName(window).fromStringz, msg!ulong(window, "styleMask"),
-                    msg!bool(window, "isVisible"), window is mainNsWindow) && msg!long(window, "level") != level)
-                msg!void(window, "setLevel:", level);
+            if (!isDialog(object_getClassName(window).fromStringz, msg!ulong(window, "styleMask"),
+                    msg!bool(window, "isVisible"), window is mainNsWindow))
+                continue;
+            anyDialog = true;
+            if (msg!long(window, "level") == level)
+                continue;
+            msg!void(window, "setLevel:", level);
+            // Lowered, it may land under the main window (seen after a click on another application's window): put
+            // right over it, which neither activates the application nor raises it over the others
+            if (level == normalLevel)
+                msg!void(window, "orderWindow:relativeTo:", above, msg!long(mainNsWindow, "windowNumber"));
         }
     }
 
@@ -163,6 +222,26 @@ unittest
 {
     assert(dialogLevel(true) == 8, "NSModalPanelWindowLevel");
     assert(dialogLevel(false) == 0, "NSNormalWindowLevel");
+}
+
+@("withheld: the presses, moves, entering and the wheel of the mouse over the main window under a dialog")
+unittest
+{
+    import std.conv : to;
+
+    // NSEventType: the buttons down and up, moved, dragged, entered; the wheel; the other buttons
+    foreach (type; [1, 2, 3, 4, 5, 6, 7, 8, 22, 25, 26, 27])
+        assert(withheld(type, true, true), "event type " ~ type.to!string);
+}
+
+@("withheld: nothing without a dialog, of a dialog itself, the mouse leaving, keys and the rest")
+unittest
+{
+    assert(!withheld(1, true, false), "no dialog");
+    assert(!withheld(1, false, true), "the dialog and the popups get their mouse");
+    // mouseExited, keys down and up, flags, the events of AppKit, of the system, the cursor
+    foreach (type; [9, 10, 11, 12, 13, 14, 17])
+        assert(!withheld(type, true, true));
 }
 
 @("needsOwner: a visible popup of Sciter with no parent window")

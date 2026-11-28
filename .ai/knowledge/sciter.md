@@ -328,9 +328,13 @@ Sciter is fixed.
   names `addChildWindow:ordered:`) and AppKit runs no modal session for it: the main window clicked or dragged covered
   the dialog. `sciter/popup_order` keeps the dialogs at the modal panel level while the app is active, so they don't
   move with the main window. Sciter's windows are of the class `Window`, those AppKit observes (the titled ones seen)
-  of `NSKVONotifying_Window`: compare both. **Not solved**: the main window still gets the mouse under a dialog, its
-  tooltips show over it (with the popup workaround off too), and closing the app with a dialog open crashes in
-  `libsciter` (`xwing::popup::on_mouse`, with and without the dialog workaround). Notes for a report:
+  of `NSKVONotifying_Window`: compare both. A dialog lowered with the app left goes right over the main window
+  (`orderWindow:relativeTo:`), or it may land under it. The main window got the mouse under a dialog too, its tooltips
+  showing over it: `sciter/popup_order` replaces `sendEvent:` of the class `Window` and withholds the mouse of the main
+  window while a dialog is open (not `mouseExited`), so it can't be clicked, dragged or closed by its button. Seen by
+  the user: no tooltip over a dialog, though the main window still shows tooltips beside it. A click on the main window
+  coming back from another app blinks the dialog. **Not solved**: closing the app with a dialog open crashed in
+  `libsciter` (`xwing::popup::on_mouse`); its close button can't do it any more, and Cmd+Q with a dialog open doesn't crash. Notes for a report:
   `docs/experiments/2026-11-28-sciter-modal-dialog.md`.
 - `Window.this.modal({url, alignment})`: `alignment` is a number of the numpad, 1..9 on the
   screen, -1..-9 on the parent window (-5: its centre, `platform.showModal`). A string such

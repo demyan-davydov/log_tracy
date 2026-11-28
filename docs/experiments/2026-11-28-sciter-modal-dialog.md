@@ -46,6 +46,12 @@ windows, 6.0.5.6 does not, and AppKit knows nothing of the dialog being modal.
 
 ## What helps on my side
 
-While my application is active I keep every dialog at `NSModalPanelWindowLevel` (back to the normal level otherwise),
-from the run loop observer that raises the popups. This helps with 1 only: the dialog stays above, but does not move
-with its parent.
+From the run loop observer that raises the popups:
+
+- for 1: while my application is active I keep every dialog at `NSModalPanelWindowLevel`; otherwise I put it back to
+  the normal level and order it right above the parent. The dialog stays above but does not move with its parent, and
+  blinks when I come back from another application by clicking the parent;
+- for 2: I replace `sendEvent:` of the class `Window` and drop the mouse events (not `mouseExited`) of the parent while
+  a dialog is open. No tooltip shows over the dialog any more, though the parent still shows tooltips beside it. The
+  close button of the parent does nothing then, so 3 can't happen through it; Cmd+Q with the dialog open doesn't
+  crash.
