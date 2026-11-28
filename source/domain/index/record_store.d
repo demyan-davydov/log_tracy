@@ -104,6 +104,7 @@ final class RecordStore
     private OffsetIndex _offsets;
     private size_t _scannedBytes; // the bytes of the source split into records
     private size_t _liveFrom; // the bytes before it were let go: the head at first, then by trim()
+    private size_t _lastFound; // the offset of the last record found, a fragment of a message too
     private MessageParts _parts; // the messages cut into parts (PartedFormat)
     private bool _broken; // an append failed half done: the joins may not match the records
     private size_t _maxRecords; // numbered in its life at most
@@ -211,12 +212,12 @@ final class RecordStore
         return readable > _offsets.first + 1 ? _offsets[readable - 1].offset : 0;
     }
 
-    //! Where the live bytes begin: the offset of the first record left; with none, where the
-    //! last trim() cut (the head of the source before any). It moves with every trim, though
-    //! the source may keep its bytes (another holder of a SharedSource)
-    size_t firstOffset() const nothrow @nogc
+    //! Where the live bytes begin: where the last trim() cut (the head of the source before any),
+    //! at or before the first record left. It moves with every trim, though the source may keep
+    //! its bytes (another holder of a SharedSource)
+    size_t firstOffset() const pure nothrow @nogc
     {
-        return _offsets.length > _offsets.first ? _offsets[_offsets.first].offset : _liveFrom;
+        return _liveFrom;
     }
 
     //! The source takes no more bytes (RingSource.stopTaking): its holder trims it no more. Nothing
@@ -228,8 +229,9 @@ final class RecordStore
     }
 
     //! @brief The head of the log before `upToOffset` goes: the records before the first one at it
-    //! or after, their joins, the transfers they opened, their bytes (RingSource.release: told to
-    //! the source here, whose owner the store is). The last record found that can be read
+    //! or after (a cut before the first record left takes bytes of no record only), their joins,
+    //! the transfers they opened, their bytes (RingSource.release: told to the source here, whose
+    //! owner the store is). The last record found that can be read
     //! (length()) stays, unless more bytes that made no record follow it up to the cut than a
     //! record can be (lastRecordRoom): then it goes too, and the bytes up to the cut. So do the
     //! bytes of a log that made no record at all. Not past trimBound(). Nothing goes while the
@@ -251,10 +253,16 @@ final class RecordStore
         if (record == readable && readable > from
             && (holding || upToOffset - _offsets[readable - 1].offset <= lastRecordRoom))
             record = readable - 1;
-        // With no record left the live bytes begin at the cut itself
-        const head = record < readable ? _offsets[record].offset : upToOffset;
-        // Records that go leave the head later; without any, only a cut past it does
-        if (record == from && (from < _offsets.length || head <= _liveFrom))
+        // The live bytes begin at the first record left; with none left, or none going and the cut
+        // before the first, at the cut itself
+        size_t head = upToOffset;
+        if (record < _offsets.length)
+        {
+            const offset = _offsets[record].offset;
+            if (record > from || offset < upToOffset)
+                head = offset;
+        }
+        if (head <= _liveFrom)
             return StoreTrim.init;
 
         StoreTrim trimmed;
@@ -417,6 +425,12 @@ final class RecordStore
             return false;
         }
         _scannedBytes = bunch.found.next;
+        if (bunch.found.count != 0)
+            _lastFound = bunch.records[$ - 1];
+        // More bytes of no record than a record can be since the last one: no part is coming to a
+        // message left open, which would keep its bytes and all after them from being trimmed
+        if (_parts.holding && _scannedBytes - _lastFound > lastRecordRoom)
+            _parts.flush();
         if (_format.transferring.get !is null && (bunch.anyMarks & RecordMark.transfer))
             addTransfers(bunch, items[0 .. count], first);
         return true;
@@ -500,6 +514,7 @@ final class RecordStore
         _broken = false;
         _scannedBytes = 0;
         _liveFrom = 0;
+        _lastFound = 0;
     }
 }
 
@@ -716,10 +731,11 @@ version (unittest)
         for (;;)
         {
             const bunch = store.findRecords(store.data, final_);
+            // As a pass: nothing found and nothing passed over is a record still to come
+            if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes && !bunch.end)
+                return;
             assert(store.append(bunch));
             if (store.scannedBytes == store.data.length && !(final_ && store.holding))
-                return;
-            if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes && !bunch.end)
                 return;
         }
     }
@@ -878,6 +894,24 @@ version (unittest)
                     builder.appendAscii("|", false);
             }
             return true;
+        }
+    }
+}
+
+version (unittest)
+{
+    //! PartedText whose lines "#..." are no record
+    private final class GappyText : PartedText
+    {
+        override ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc
+        {
+            auto found = super.scanRecords(data, from, offsets, final_);
+            size_t kept = 0;
+            foreach (offset; offsets[0 .. found.count])
+                if (data[offset] != '#')
+                    offsets[kept++] = offset;
+            found.count = kept;
+            return found;
         }
     }
 }
@@ -1325,6 +1359,45 @@ unittest
     auto store = new RecordStore(new RingText("one\ntwo\n", 2), new PlainTextFormat());
     scanAll(store, true);
     assert(store.length == 2 && payloadOf(store.records, 0) == "e");
+}
+
+@("RecordStore: a message left open by bytes of no record closes, so that they may go")
+unittest
+{
+    import log_core.log_message : maxRecordLength;
+    import std.array : replicate;
+
+    const head = "x\nA1 1/2: he\n";
+    auto source = new RingText(head, 0, 1 << 20);
+    auto store = new RecordStore(source, new GappyText());
+    source.add("#123456789\n".replicate(maxRecordLength / 10));
+    scanAll(store, false);
+    assert(store.holding, "its next part may still come");
+
+    source.add("#123456789\n".replicate(maxRecordLength / 5));
+    scanAll(store, false);
+    assert(!store.holding && store.length == 2, "no part comes after that much of no record");
+    assert(store.trimBound == store.scannedBytes);
+}
+
+@("RecordStore.trim: the bytes before the first record go, though no record goes with them")
+unittest
+{
+    auto source = new RingText("#no record\n#nor this one\n");
+    auto store = new RecordStore(source, new GappyText());
+    scanAll(store, false);
+    assert(store.trim(5) == StoreTrim(0, false, true));
+
+    const first = source.data.length;
+    source.add("y\nz\n");
+    scanAll(store, false);
+    assert(store.length == 2 && store.firstOffset == 5, "the live bytes begin where the last cut was");
+    assert(store.trim(15) == StoreTrim(0, false, true), "a cut before the first record");
+    assert(source.released == 15 && store.firstOffset == 15 && store.first == 0);
+    assert(store.trim(15) == StoreTrim.init);
+
+    assert(store.trim(first + 1) == StoreTrim(1, false, true), "the next record at the cut or after it");
+    assert(source.released == first + 2);
 }
 
 @("RecordStore: a store of a ring tells its limit, stops it taking; a file has neither")

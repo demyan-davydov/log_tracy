@@ -25,8 +25,9 @@ function hostOf(typed) {
     // An IPv6 address: groups of hex digits, "::" and maybe a zone; a name with one colon is a
     // host and a port typed together
     if (/^[0-9a-f]*(:[0-9a-f.]*){2,}(%[\w.-]+)?$/.test(host)) return `[${host}]`;
-    // One colon between groups of hex digits: the start of an address ("2001:d")
-    return !bracketed && /^[0-9a-f]{0,4}:[0-9a-f]{0,4}$/.test(host) ? "" : null;
+    // One colon between groups of hex digits may start an address ("2001:d"); with digits only
+    // after it, it reads as a host and a port typed together ("cafe:3490"), said wrong
+    return !bracketed && /^[0-9a-f]{0,4}:([0-9a-f]{0,4})$/.test(host) && !/:\d+$/.test(host) ? "" : null;
 }
 
 // Whether `typed` (cut of spaces around) is a port: a number from 1 to 65535

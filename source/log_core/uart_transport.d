@@ -137,9 +137,9 @@ unittest
     auto source = new StreamSource(new UartTransport(pty.slavePath, 9600, 20));
     waitForLink(source, ByteSource.Link.online);
 
-    const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 500.msecs, "stop() wakes the read: no slice is waited out");
+    // A thread its transport didn't wake is left after SpoolWriter.stopWait, the spool still open
+    assert(!source.spoolOpen, "stop() wakes the read: no slice is waited out");
     assert(source.state.ended);
 }
 
@@ -151,9 +151,9 @@ unittest
     Thread.sleep(60.msecs);
     assert(source.state.link == ByteSource.Link.retrying && source.state.expectsMore);
 
-    const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 500.msecs, "stop() wakes the pause: no slice is slept out");
+    // A thread its transport didn't wake is left after SpoolWriter.stopWait, the spool still open
+    assert(!source.spoolOpen, "stop() wakes the pause: no slice is slept out");
 }
 
 version (Posix)

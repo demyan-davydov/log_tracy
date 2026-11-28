@@ -407,8 +407,9 @@ class LogDocument : Document
         // Before the index starts its first pass, so it precedes any progress event
         _started[Operation.BuildOffsetIndex] = MonoTime.currTime;
         _events.publish(OperationStarted(Operation.BuildOffsetIndex));
-        _report = StreamReport(source.state.expectsMore, source.state.tail);
         _shared = cast(SharedSource) source;
+        // A capture opened anew is a stream still, though no byte of it may be on its way
+        _report = StreamReport(_shared !is null || source.state.expectsMore, source.state.tail);
         _openedTrimmed = source.state.head > 0;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
         _passRunning = true;
@@ -4594,6 +4595,43 @@ unittest
     assert(ring.head == 180 && doc.state.head == 180, "its bytes go");
     assert(!doc.state.openedTrimmed, "trimmed since it was opened");
     assert(trimmed == 1);
+}
+
+@("LogDocument: a capture that can't be kept, opened anew with no record, says so")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(cast(const(ubyte)[]) "no record of these bytes\n");
+    source.spoolLost = true;
+    auto doc = new LogDocument(new SharedSource(source), new DltFormat());
+    scope (exit)
+        doc.destroy();
+    StreamWait[] told;
+    doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
+    waitIdle(doc);
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(told == [StreamWait.unkept]);
+}
+
+@("LogDocument: the load of a stream that is lost fails saying the stream")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 2));
+    atomicStore(ring.ringLimit, 1024); // a stream: it keeps a ring
+    atomicStore(ring.isLost, true);
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    OperationFinished finished;
+    bool done;
+    doc.events.subscribe((const OperationFinished e) { finished = e; done = true; });
+    dispatchUntil(doc, () => done);
+    assert(finished.error == LogIndex.sourceLostText(true));
 }
 
 @("LogDocument: a stream whose document trims no more takes no more bytes")

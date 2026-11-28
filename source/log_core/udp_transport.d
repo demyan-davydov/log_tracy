@@ -297,9 +297,9 @@ unittest
     auto source = listenOn(freeUdpPort());
     waitForLink(source, ByteSource.Link.online);
 
-    const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 500.msecs, "stop() wakes the wait: no slice is waited out");
+    // A thread its transport didn't wake is left after SpoolWriter.stopWait, the spool still open
+    assert(!source.spoolOpen, "stop() wakes the wait: no slice is waited out");
     assert(source.state.ended);
 }
 

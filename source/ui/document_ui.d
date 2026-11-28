@@ -164,4 +164,7 @@ unittest
     assert(!built(MainViewModel(ReadyView(1)), MainViewModel(ReadyView(1))), "grown only");
     assert(!built(MainViewModel(StreamWaitingView()), MainViewModel(ReadyView(1))), "built before the wait");
     assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamWaitingView(true))), "still loading");
+    assert(built(MainViewModel(StreamUnkeptView(true)), MainViewModel(StreamUnkeptView(false))),
+        "the load of a stream that can't be kept");
+    assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamUnkeptView(true))), "still loading");
 }

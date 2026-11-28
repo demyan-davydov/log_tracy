@@ -2921,8 +2921,14 @@ unittest
     assert(answer["refused"].str == "unavailable" && answer["full"].boolean,
         "the reason of the document, though the anchors are full");
 
+    assert(!answer["stream"].boolean, "a file: its refusal says the file");
     doc.anchorChange = AnchorChange.init;
     assert(parseJSON(f.session.setAnchor(id, -1, true))["refused"].str == "unavailable", "no such message");
+
+    const stream = f.session.openFile("tcp://127.0.0.1:3490").docId;
+    f.docOf("tcp://127.0.0.1:3490").anchorChange = AnchorChange(AnchorRefusal.gone);
+    answer = parseJSON(f.session.setAnchor(stream, 4, true));
+    assert(answer["refused"].str == "gone" && answer["stream"].boolean, "the script words it as a stream's");
 }
 
 @("AppSession: setAnchor tells the rows the anchor changed, or that the views take it later")

@@ -129,8 +129,9 @@ unittest
 }
 
 //! @brief A source that keeps only the last of its bytes, about limit() of them (a stream's spool):
-//! its holder tells it where the bytes no reader needs end (the start of a record: the source knows
-//! no records), and it gives their room back. Called by the holder that polls it, on its thread
+//! its holder tells it where the bytes no reader needs end (the start of a record, or any place
+//! among bytes of none: the source knows no records), and it gives their room back. Called by the
+//! holder that polls it, on its thread
 interface RingSource
 {
     //! The bytes it keeps: its holder releases the head once it has more. 0: it keeps every byte

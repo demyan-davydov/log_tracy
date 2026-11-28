@@ -101,13 +101,14 @@ interface DocumentView
 //! Why a stream shows no record yet: what the window says over its empty table
 enum StreamWait
 {
-    none, //! not a stream, or its records are there (or no more will come)
+    none, //! not a stream, or its records are there (or it ended, with nothing to say of that)
     connecting, //! the server or the port is not there yet, or gone (a local port that can't be bound): tried again
     waiting, //! connected, no whole record came yet (bytes may have: a line without its end)
     unkept, //! its bytes can't be kept (DocumentState.spoolFailed) and no record came of them
 }
 
-//! @brief StreamWait of a document: of one that expects bytes and has no record
+//! @brief StreamWait of a stream's document with no record: one that expects bytes, or one
+//! that ended because they can't be kept (unkept)
 StreamWait streamWaitOf(in DocumentState state) pure nothrow @nogc @safe
 {
     // Not while bytes taken are being split (a capture opened anew): there is nothing to wait for

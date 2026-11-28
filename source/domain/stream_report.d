@@ -12,14 +12,14 @@ struct StreamReport
     //! How long a stream is told receiving after its bytes last grew (what its tab shows)
     enum receivingHold = 2000.msecs;
 
-    private bool _isStream; // bytes were on their way when the document was made
+    private bool _isStream; // a stream: only it has a wait to tell
     private StreamWait _toldWait; // what takeWait last told
     private bool _statusTold; // a status was told once
     private StreamStatus _toldStatus; // what takeStatus last told
     private ulong _bytesSeen; // the bytes of the log when they last grew (those it was opened with first)
     private MonoTime _grewAt; // when they last grew; MonoTime.init: never
 
-    //! @param isStream - bytes are on their way: a file is never waited for
+    //! @param isStream - the log is a stream, ended or not: a file is never waited for
     //! @param bytes - those the log is opened with (a capture opened anew: none of them came now)
     this(bool isStream, ulong bytes) pure nothrow @nogc @safe
     {

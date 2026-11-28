@@ -458,6 +458,12 @@ final class StreamSource : ByteSource, PolledSource, RingSource
         return _truncated;
     }
 
+    //! SpoolWriter.spoolOpen: still true after close() when it left the thread (tests of a transport)
+    package bool spoolOpen() const nothrow @nogc
+    {
+        return _writer.spoolOpen;
+    }
+
     //! Stops the transport and the thread and releases the bytes: the spool goes with them. Idempotent.
     //! It waits for the thread: it is called by the holder once no pass reads data() (what it
     //! gave is gone), and never from a finalizer. Without it the thread and the spool stay

@@ -339,9 +339,9 @@ unittest
     // route) has no attempt to wake, and the test proves nothing there: it passes all the same
     auto source = new StreamSource(new TcpTransport("10.255.255.1", 3490, 10_000));
     Thread.sleep(30.msecs);
-    const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 500.msecs, "stop() wakes the attempt: no slice is waited out");
+    // A thread its transport didn't wake is left after SpoolWriter.stopWait, the spool still open
+    assert(!source.spoolOpen, "stop() wakes the attempt: no slice is waited out");
     assert(source.state.ended);
 }
 

@@ -336,6 +336,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   and `RecordStore.trim` releases the bytes of the records gone. It cuts up to the bytes split
   into records (`trimBound`; not past the last record while a message is open): the last record
   stays unless more bytes without a record follow it than a record can be (`lastRecordRoom`),
+  an open message closes after that many too (`RecordStore.append`),
   and a log that makes no record (a format that doesn't read the stream) lets its bytes go too,
   or its spool would have no limit. So a trim may take bytes and no record (`StoreTrim.moved`),
   and the live bytes may begin inside what a format would call a record; every reader of the bytes
@@ -346,7 +347,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   failed, its source is lost) tells its stream to take no more bytes (`RingSource.stopTaking`),
   and so does a holder that follows a document no more: `AppSession` tells one whose reopen
   failed (`Document.stopTaking`), or its spool would grow with no limit. The head is
-  released at the start of a record,
+  released at the start of a record (or among bytes of none),
   `State.head` tells it at once, the thread of the writer punches the hole between its writes
   and as it ends (`AnonFile.release` through `SpoolHoles`; a file system without holes keeps
   every byte), on Windows the private memory of the head goes too (`MappedFile.dropHead`: a
