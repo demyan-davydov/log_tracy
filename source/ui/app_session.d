@@ -189,11 +189,12 @@ final class AppSession
         // Its rows are gone: shown lost, with Retry, rather than frozen on them; a stream takes
         // nothing more meanwhile, nobody follows it
         writeln("Reopening the file failed: ", error);
-        // Only if it is still the one in the tab: a reopen that failed after the new document took
-        // its place leaves the new one, whose stream is followed
+        // Only the one still in the tab gives up, and says so itself. A reopen that failed after the
+        // new document took its place leaves that one followed: only its views are told lost
         if (_documents.doc(docId) is asking)
-            asking.stopTaking();
-        processDocumentEvent(docId, SourceLost());
+            asking.giveUp();
+        else
+            processDocumentEvent(docId, SourceLost());
     }
 
     /// The calls of the script queued since the last time, in order: the
@@ -1485,8 +1486,13 @@ version (unittest)
         bool formatTentative() const { return tentative; }
         string streamFormat; // what detectedStreamFormat tells
         string detectedStreamFormat() { return streamFormat; }
-        bool stoppedTaking; // stopTaking was asked
-        void stopTaking() { stoppedTaking = true; }
+        bool givenUp; // giveUp was asked: lost from then on, as a LogDocument
+        void giveUp()
+        {
+            givenUp = true;
+            lost = true;
+            bus.publish(SourceLost());
+        }
         Document offered; // what reopenedOver gives
         FormatChoice* asked; // set to what reopenedOver was asked: this document is destroyed after
         Document reopenedOver(FormatChoice choice, bool byHand)
@@ -2151,10 +2157,11 @@ unittest
     old.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
     f.session.dispatchEvents();
     assert(f.docOf(path) is old, "not replaced");
+    assert(old.givenUp, "nobody follows it: lost, and a stream takes no more");
+    f.session.dispatchEvents(); // its SourceLost
     const calls = f.session.takeScriptCalls();
     assert(calls.any!(c => c.name == "onMainViewChanged" && parseJSON(c.json)["status"].str == "sourceLost"),
         "shown lost: not frozen on rows that are gone");
-    assert(old.stoppedTaking, "nobody follows it: a stream takes no more");
 }
 
 @("AppSession: the views of a new document reach the script after it is told of the document")

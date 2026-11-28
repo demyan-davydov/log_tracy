@@ -136,7 +136,7 @@ class LogDocument : Document
     enum size_t trimPortion = 64 << 20;
     private size_t _trimPortion = trimPortion; // tests make it smaller
     private bool _stoppedTaking; // told the source to take no more: it trims no more
-    private bool _givenUp; // its holder follows it no more (stopTaking)
+    private bool _givenUp; // its holder follows it no more (giveUp): lost from then on
     private bool _trimCancelAsked; // the running pass was asked to stop for a trim
     private bool _trimToTell; // a trim of this round is to be delivered in it (dispatchEvents)
 
@@ -227,7 +227,7 @@ class LogDocument : Document
         return _shared is null ? "" : _detectedStream.of(_path, _index.liveBytes, _index.state.head);
     }
 
-    override void stopTaking()
+    override void giveUp()
     {
         _givenUp = true;
         stopTakingIfDone();
@@ -426,7 +426,7 @@ class LogDocument : Document
     {
         // A failed read is only flagged by the fault handler; report it once,
         // from here, on the UI thread
-        if (!_sourceLost && _index.sourceLost)
+        if (!_sourceLost && (_givenUp || _index.sourceLost))
         {
             _sourceLost = true;
             _pendingViewFilter = PendingRequest.init;
@@ -510,12 +510,12 @@ class LogDocument : Document
             _events.publish(AttachmentsChanged());
     }
 
-    //! The document trims its log no more: it failed, its source is lost, its holder follows it no
-    //! more (stopTaking). One waiting to be opened anew (ReopenWanted) doesn't trim meanwhile, but
+    //! The document trims its log no more: it failed, or its source is lost (given up by its holder
+    //! too, giveUp). One waiting to be opened anew (ReopenWanted) doesn't trim meanwhile, but
     //! its source goes on: the document opened anew takes it over
     private bool trimsNoMore()
     {
-        return _failed || sourceLost || _givenUp;
+        return _failed || sourceLost;
     }
 
     //! The document will trim its source no more (it failed, the source is lost): a stream takes no
@@ -587,7 +587,7 @@ class LogDocument : Document
 
     override bool sourceLost()
     {
-        return _sourceLost || _index.sourceLost;
+        return _sourceLost || _givenUp || _index.sourceLost;
     }
 
     override DocumentView mainView()
@@ -4666,8 +4666,15 @@ unittest
     scope (exit)
         doc.destroy();
     waitIdle(doc);
-    doc.stopTaking();
+    size_t told;
+    doc.events.subscribe((const SourceLost e) { ++told; });
+    doc.giveUp();
     assert(ring.stopped, "its holder follows it no more");
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(told == 1, "told lost, once: its rows are not followed");
+    assert(doc.sourceLost && doc.state.sourceLost, "the mark of its tab says it can't be seen");
+    assert(!doc.setAnchor(0, true), "it takes no request");
 
     auto lost = new RingMemory(1024);
     lost.write(numberedLines(0, 2));

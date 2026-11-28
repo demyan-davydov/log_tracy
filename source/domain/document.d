@@ -230,10 +230,11 @@ interface Document
     //! @throws Exception if the format can't read it
     Document reopenedOver(FormatChoice choice, bool byHand);
 
-    //! Its holder follows it no more (it asked to be opened anew, ReopenWanted, and that failed): a
-    //! stream takes no more bytes, which nobody would trim (RingSource.stopTaking); what it took
-    //! stays readable while the document is open (a Retry connects anew). Nothing for a file
-    void stopTaking();
+    //! @brief Its holder follows it no more (it asked to be opened anew, ReopenWanted, and that
+    //! failed): its source is lost to it from then on (sourceLost, SourceLost with the next
+    //! dispatchEvents), so a Retry opens it anew by its path; a stream takes no more bytes, which
+    //! nobody would trim (RingSource.stopTaking)
+    void giveUp();
 
     //! What the descriptions of its format are: those the records are decoded by, those being
     //! read or that couldn't be (DescriptionsChanged tells a change)

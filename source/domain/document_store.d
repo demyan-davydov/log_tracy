@@ -97,7 +97,7 @@ private class NullDocument : Document
         return "";
     }
 
-    override void stopTaking()
+    override void giveUp()
     {
     }
 

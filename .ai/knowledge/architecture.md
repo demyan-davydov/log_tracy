@@ -352,7 +352,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   the first live record, which a trim moves either way. A document that will trim no more (it
   failed, its source is lost) tells its stream to take no more bytes (`RingSource.stopTaking`),
   and so does a holder that follows a document no more: `AppSession` tells one whose reopen
-  failed (`Document.stopTaking`), or its spool would grow with no limit. The head is
+  failed (`Document.giveUp`), or its spool would grow with no limit; such a document says its
+  source lost itself, so that its views and the mark of its tab agree and Retry opens it anew. The head is
   released at the start of a record (or among bytes of none),
   `State.head` tells it at once, the thread of the writer punches the hole between its writes
   and as it ends (`AnonFile.release` through `SpoolHoles`; a file system without holes keeps
