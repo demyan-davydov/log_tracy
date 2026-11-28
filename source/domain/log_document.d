@@ -113,6 +113,7 @@ class LogDocument : Document
     private bool _cancelSearch;
     private bool _sourceLost; // SourceLost was published
     private StreamReport _report; // what was told of the stream, and when to tell more
+    private bool _openedTrimmed; // the head of its source had gone when it was opened
 
     // ── Following a file being written (PolledSource) ──
     //! How often the source is asked for its new bytes
@@ -408,6 +409,7 @@ class LogDocument : Document
         _events.publish(OperationStarted(Operation.BuildOffsetIndex));
         _report = StreamReport(source.state.expectsMore, source.state.tail);
         _shared = cast(SharedSource) source;
+        _openedTrimmed = source.state.head > 0;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
         _passRunning = true;
         _mainView = new MainDocumentView();
@@ -623,6 +625,7 @@ class LogDocument : Document
         state.loaded = _loadCompleted;
         state.sourceLost = sourceLost;
         state.error = _failure;
+        state.openedTrimmed = _openedTrimmed;
         return state;
     }
 
@@ -4586,6 +4589,7 @@ unittest
     doc.dispatchEvents();
     doc.dispatchEvents();
     assert(ring.head == 180 && doc.state.head == 180, "its bytes go");
+    assert(!doc.state.openedTrimmed, "trimmed since it was opened");
     assert(trimmed == 1);
 }
 
@@ -4658,6 +4662,7 @@ unittest
     waitIdle(doc);
     assert(doc.formatChoice.id == "logcat", doc.formatChoice.id);
     assert(doc.detectedStreamFormat == "logcat");
+    assert(doc.state.openedTrimmed, "its records count from 0, though some went");
     DocumentItem item;
     assert(doc.messageCount == 1 && doc.mainView.fetchItem(0, item) && item.message.payloadText.to!string == "text");
 }

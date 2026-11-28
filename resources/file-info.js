@@ -32,18 +32,19 @@ export function sizeText(bytes) {
 }
 
 // What of the log of `info` (backend.documentInfo) is gone, null if nothing: the ring of a stream
-// let its head go. "N earlier records removed" by its first record left (told by it alone while a
-// second holder of the capture keeps its head); a log opened anew over such a capture counts its
-// records from 0, its head gone tells only that some went. Said after the
-// size and the records kept, a text of its own (the Size row puts the separator of its line before it)
+// let its head go. "N earlier records removed" by its first record left; a log opened anew over such
+// a capture counts its records from 0, so it tells only that some went, however many went since.
+// Said after the size and the records kept, a text of its own (the Size row puts the separator of its
+// line before it)
 export function droppedText(info) {
-    if (!(info?.firstRecord > 0)) return info?.head > 0 ? tr("earlier records removed") : null;
+    if (info?.openedTrimmed) return tr("earlier records removed");
+    if (!(info?.firstRecord > 0)) return null;
     return trn("{count} earlier record removed", "{count} earlier records removed", info.firstRecord,
         { count: groupDigits(info.firstRecord) });
 }
 
 // The rows of the page for `info` of backend.documentInfo ({name, path, stream,
-// format, bytes, records, firstRecord, head, descriptions}, null if the document isn't open):
+// format, bytes, records, firstRecord, openedTrimmed, descriptions}, null if the document isn't open):
 // [{label, value}], the Size row with `dropped` (droppedText, its own element), the FIBEX row last with its `descriptions` (descriptionsRow)
 // for a log that takes a FIBEX. The name is not repeated: the tab of the
 // document shows it, the path ends with it. `status`: of the main view

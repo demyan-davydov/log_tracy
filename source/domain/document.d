@@ -160,6 +160,9 @@ struct DocumentState
     //! records before `firstRecord`, whose numbers the records left keep. 0 for a log that keeps all
     size_t head;
     size_t firstRecord; /// ditto
+    //! Opened anew over a capture whose head had gone already: its records count from 0, how many
+    //! went before them is not known
+    bool openedTrimmed;
     bool loaded; /// the load reached the end of the log once (a source may grow after)
     bool sourceLost; /// its file can't be read any more (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (a stream that is connected)

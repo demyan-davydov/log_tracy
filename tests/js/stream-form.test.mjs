@@ -18,10 +18,16 @@ test("a tcp address: spaces around cut off, the host in lower case", () => {
 test("a tcp address that can't be: the field that is wrong, nothing typed is no mistake yet", () => {
     assert.deepEqual(tcp("", "3490"), { address: null, wrong: null });
     assert.deepEqual(tcp("host", ""), { address: null, wrong: null });
-    for (const host of ["lo st", "a\tb", "host/path", "host:80", "tcp://host", "[::1", "::1]", "h?x"])
+    for (const host of ["lo st", "a\tb", "host/path", "host:80", "tcp://host", "[host", "::1]", "h?x"])
         assert.deepEqual(tcp(host, "1"), { address: null, wrong: "host" }, host);
     for (const port of ["0", "65536", "-1", "12x", "1 2", "1.5"])
         assert.deepEqual(tcp("host", port), { address: null, wrong: "port" }, port);
+});
+
+test("an IPv6 address still being typed is no mistake yet", () => {
+    for (const host of ["fe80:", "2001:d", ":", "[", "[::1", "[fe80::1%en0"])
+        assert.deepEqual(tcp(host, "3490"), { address: null, wrong: null }, host);
+    assert.deepEqual(tcp("2001:d", "0"), { address: null, wrong: "port" }, "the port is wrong all the same");
 });
 
 test("a serial address: the port with its speed, written out", () => {

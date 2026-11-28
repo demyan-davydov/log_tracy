@@ -16,12 +16,14 @@ test("the rows: the full path, the size with the number of records, the format l
     ]);
 });
 
-// The ring of a stream let its head go (documentInfo: head, the bytes gone; firstRecord, the records gone)
-const trimmed = { ...info, head: 3_000_000_000, firstRecord: 5_000_000 };
+// The ring of a stream let its head go (documentInfo: firstRecord, the records gone; openedTrimmed,
+// a log opened anew over a capture whose head had gone)
+const trimmed = { ...info, firstRecord: 5_000_000 };
 
 test("a log whose head is all there tells nothing gone, its size as before", () => {
-    assert.equal(droppedText(info), null, "no head in the info");
-    assert.equal(droppedText({ ...info, head: 0, firstRecord: 0 }), null);
+    assert.equal(droppedText(info), null, "nothing told of it");
+    assert.equal(droppedText({ ...info, firstRecord: 0, openedTrimmed: false }), null,
+        "bytes of no record may have gone: no records did");
     assert.equal(droppedText(null), null, "a document that isn't open");
 });
 
@@ -31,16 +33,14 @@ test("a stream whose head went tells how many earlier records went, after the si
     assert.equal(droppedText(trimmed), "5 000 000 earlier records removed", "the text alone, for any place");
 });
 
-test("records gone while the source keeps its head (a second holder of the capture) are told by their count", () => {
-    assert.equal(droppedText({ ...info, head: 0, firstRecord: 5_000_000 }), "5 000 000 earlier records removed");
-});
-
 test("one earlier record gone is a record", () => {
     assert.equal(droppedText({ ...trimmed, firstRecord: 1 }), "1 earlier record removed");
 });
 
 test("a log opened anew over a capture whose head went tells it went, not how much: its records count from 0", () => {
-    assert.equal(droppedText({ ...trimmed, firstRecord: 0 }), "earlier records removed");
+    assert.equal(droppedText({ ...info, firstRecord: 0, openedTrimmed: true }), "earlier records removed");
+    assert.equal(droppedText({ ...trimmed, openedTrimmed: true }), "earlier records removed",
+        "trimmed again since: the count would be of its own records only");
 });
 
 test("what went stays apart from the count while it loads or after a failed load", () => {
@@ -57,7 +57,7 @@ test("in russian: what went agrees with its count by the catalog", () => {
         assert.equal(droppedText({ ...trimmed, firstRecord: 3 }), "3 ранние записи удалены");
         assert.equal(droppedText({ ...trimmed, firstRecord: 21 }), "21 ранняя запись удалена");
         assert.equal(droppedText(trimmed), "5 000 000 ранних записей удалено");
-        assert.equal(droppedText({ ...trimmed, firstRecord: 0 }), "ранние записи удалены");
+        assert.equal(droppedText({ ...trimmed, openedTrimmed: true }), "ранние записи удалены");
     } finally {
         setCatalog(null);
     }
