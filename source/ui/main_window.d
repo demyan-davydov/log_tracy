@@ -286,6 +286,12 @@ class MainWindow : SciterWindow
             return true;
 
         // ── The views ───────────────────────────────────────────────────────
+        case "processDocuments":
+            // processDocuments(): from a timer while a modal dialog holds the loop of the window, so
+            // that onIdle() isn't called. The script is told by onIdle(), never from inside this call
+            if (!_session.closing)
+                _session.dispatchEvents();
+            return true;
         case "getColumns":
             // getColumns(docId): all the columns of the document (the rules may
             // test any of them), [] if there is none

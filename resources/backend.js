@@ -84,6 +84,9 @@ export const retryDocument = docId => message(xcall("retryDocument", docId));
 export const reopenAs = (docId, formatId) => message(xcall("reopenAs", docId, formatId));
 // The formats a log can be opened as by hand: [{ id, name, shortName }]
 export const formats = () => parsed(xcall("getFormats"), []);
+// Takes the documents on while a modal dialog holds the loop of the window (modal-processing.js):
+// their sources polled, their events delivered; what the script is told goes after the dialog
+export const processDocuments = () => xcall("processDocuments");
 // The open documents in the order of the tabs: [{ id, name, path, active,
 // mainView, searchView }], null if the backend gives none
 export const workspaceInfo = () => parsed(xcall("getWorkspaceInfo"), null);

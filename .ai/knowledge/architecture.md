@@ -140,6 +140,11 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `logTableEvent`, `logTableCopy`, `logTableCopyCut`): its behavior hands the call to
   `TableHooks.tell`, the window queues it (`ui/script_queue`) and `onIdle()` sends it with the
   calls of the session, in a few rounds while the script's answers queue more.
+- A modal dialog (`Window.this.modal`) runs a loop of its own inside the one of the window:
+  `onIdle()` isn't called till it closes. `platform.showModal` sets a timer meanwhile
+  (`resources/modal-processing.js`, the call `processDocuments`): the documents are polled, their
+  events delivered and a stream's log trimmed, while what the script is told waits for
+  `onIdle()`. The file dialogs of the system run no timer of the script (`docs/backlog.md`).
 - The resources are built into the executable (`ui/app_resources`, string imports) and served
   to Sciter at `this://app/<path>` (`SciterWindow.onLoadData`). The icons of the program are not built in:
   `resources/app-icons/`, made of its `logo.png` by `scripts/utils/make-icons.mjs`, are taken by `dist`.

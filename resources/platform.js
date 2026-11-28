@@ -4,6 +4,7 @@
 // the other scripts render the DOM and call these. Sciter-only: not loaded by
 // the tests.
 import * as env from "@env";
+import { processingWhile } from "modal-processing.js";
 
 // ── The OS ───────────────────────────────────────────────────────────────────
 
@@ -29,8 +30,9 @@ export const chooseFileToSave = options => Window.this.selectFile({ ...options, 
 
 // Opens the page `url` as a modal dialog in the middle of the window (alignment
 // -5: the centre of the parent; 1..9 would align it on the screen): what it
-// closes with (closeDialog), null if cancelled
-export const showModal = (url, parameters) => Window.this.modal({ url, alignment: -5, parameters });
+// closes with (closeDialog), null if cancelled. The documents go on meanwhile (modal-processing.js)
+export const showModal = (url, parameters) =>
+    processingWhile(() => Window.this.modal({ url, alignment: -5, parameters }));
 
 // In a dialog: the parameters it was opened with, undefined if opened on its own
 export const dialogParameters = () => Window.this.parameters;

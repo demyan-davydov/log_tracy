@@ -22,6 +22,7 @@ test("a call is the xcall of its name, the document first", () => {
     assert.deepEqual(callOf(() => backend.setAnchor(3, 42, true), true),
         { call: ["setAnchor", 3, 42, true], value: true });
     assert.deepEqual(callOf(() => backend.reorderTab(5, 0)).call, ["reorderTab", 5, 0]);
+    assert.deepEqual(callOf(() => backend.processDocuments()).call, ["processDocuments"]);
     assert.deepEqual(callOf(() => backend.removeRecentFile("/a.log"), true),
         { call: ["removeRecentFile", "/a.log"], value: true });
     assert.deepEqual(callOf(() => backend.showInFolder("/a.log"), ""), { call: ["showInFolder", "/a.log"], value: "" });
