@@ -27,6 +27,7 @@ import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptio
 import domain.first_bytes : FirstBytes;
 import domain.detected_stream_format : DetectedStreamFormat;
 import domain.ring_trim : RingCut, ringCut;
+import domain.stream_report : StreamReport;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
 import log_core.source_open : openByteSource;
@@ -111,14 +112,7 @@ class LogDocument : Document
     private bool _cancelFilter;
     private bool _cancelSearch;
     private bool _sourceLost; // SourceLost was published
-    private bool _isStream; // bytes were on their way when it was made: a stream
-    private StreamWait _toldWait; // what StreamWaitChanged last told
-    //! How long a stream is told receiving after its bytes last grew (what its tab shows)
-    enum receivingHold = 2000.msecs;
-    private bool _statusTold; // StreamStatusChanged was published once
-    private StreamStatus _toldStatus; // what it last told
-    private ulong _bytesSeen; // the bytes of the log when they last grew (those it was opened with first)
-    private MonoTime _grewAt; // when they last grew; MonoTime.init: never
+    private StreamReport _report; // what was told of the stream, and when to tell more
 
     // ── Following a file being written (PolledSource) ──
     //! How often the source is asked for its new bytes
@@ -412,8 +406,7 @@ class LogDocument : Document
         // Before the index starts its first pass, so it precedes any progress event
         _started[Operation.BuildOffsetIndex] = MonoTime.currTime;
         _events.publish(OperationStarted(Operation.BuildOffsetIndex));
-        _isStream = source.state.expectsMore; // a file is never waited for
-        _bytesSeen = source.state.tail; // a capture opened anew: none of its bytes came now
+        _report = StreamReport(source.state.expectsMore, source.state.tail);
         _shared = cast(SharedSource) source;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
         _passRunning = true;
@@ -459,42 +452,21 @@ class LogDocument : Document
     }
 
     //! The status of the stream (what its tab shows), told when it changes and the first time
-    //! (StreamStatusChanged): delivered by the next dispatch. Told of a file too: the interface
-    //! knows which documents are streams
+    //! (StreamStatusChanged): delivered by the next dispatch
     private void tellStreamStatus()
     {
-        const now = state;
-        const at = _clock();
-        if (now.totalBytes > _bytesSeen)
-        {
-            _bytesSeen = now.totalBytes;
-            _grewAt = at;
-        }
-        const receiving = _grewAt != MonoTime.init && at - _grewAt < receivingHold;
-        const status = streamStatusOf(now, receiving);
-        if (_statusTold && status == _toldStatus)
-            return;
-        _statusTold = true;
-        _toldStatus = status;
-        _events.publish(StreamStatusChanged(status));
+        StreamStatus status;
+        if (_report.takeStatus(state, _clock(), status))
+            _events.publish(StreamStatusChanged(status));
     }
 
     //! Why a stream shows no record, told when it changes (StreamWaitChanged): delivered by
     //! the next dispatch
     private void tellStreamWait()
     {
-        if (!_isStream)
-            return;
-        // Not while bytes are being split or the format of the first ones is waited for: the wait
-        // would flicker with every poll of a stream that sends no whole record
-        const now = state;
-        if (!streamWaitSettled(now, _passRunning || (detectPending && !_firstBytes.again)))
-            return;
-        const wait = streamWaitOf(now);
-        if (wait == _toldWait)
-            return;
-        _toldWait = wait;
-        _events.publish(StreamWaitChanged(wait));
+        StreamWait wait;
+        if (_report.takeWait(state, _passRunning || (detectPending && !_firstBytes.again), wait))
+            _events.publish(StreamWaitChanged(wait));
     }
 
     //! @brief The head of the log of a stream that keeps only some of its bytes goes, once they
@@ -2121,7 +2093,7 @@ unittest
     tickUntil(doc, 300.msecs, () => doc.messageCount == 2);
     assert(told.length == receivingAt, "more bytes while receiving tell nothing new: " ~ told.to!string);
 
-    tickUntil(doc, LogDocument.receivingHold + 300.msecs, () => !told[$ - 1].receiving);
+    tickUntil(doc, StreamReport.receivingHold + 300.msecs, () => !told[$ - 1].receiving);
     assert(told[$ - 1] == StreamStatus(ByteSource.Link.online), "quiet after the hold: " ~ told.to!string);
 
     source.end();

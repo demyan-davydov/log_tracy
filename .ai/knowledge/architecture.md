@@ -402,8 +402,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (`Document.detectedStreamFormat`, kept by `domain/detected_stream_format`), of a file from its path (`ui/detected_formats`); a stream
   of the recent list has none. The anchors (numbers of records) of an address are not kept
   (`isStreamAddress`). What the tab of a stream shows is a kind-free `StreamStatus` the document
-  tells (`domain.document.streamStatusOf`: link, ended, failed = `spoolFailed` or `sourceLost`,
-  receiving = its bytes grew within `LogDocument.receivingHold` by the document's clock: time
+  tells (`domain/stream_report`: what is told and when, the wait of a stream without a record
+  too; `domain.document.streamStatusOf`: link, ended, failed = `spoolFailed` or `sourceLost`,
+  receiving = its bytes grew within `StreamReport.receivingHold` by the document's clock: time
   for what is shown, not a guess about records), told when it changes and the first time
   (`StreamStatusChanged`, forwarded by `DocumentStore`); the ui decides which documents are
   streams (`ui.md`). A stream had from a port of this machine instead of a connection

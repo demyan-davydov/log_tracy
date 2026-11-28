@@ -130,10 +130,10 @@ struct StreamStatus
     //! What comes can't be kept or seen: its spool can't be written, or the source can't be read
     //! (DocumentState.sourceLost: a mapping that can't follow the spool too)
     bool failed;
-    bool receiving; //! bytes came lately (LogDocument.receivingHold)
+    bool receiving; //! bytes came lately (StreamReport.receivingHold)
 }
 
-//! @brief StreamStatus of a document in `state`; `receiving` is decided by the document's clock
+//! @brief StreamStatus of a document in `state`; `receiving` is decided by the document's clock (StreamReport)
 StreamStatus streamStatusOf(in DocumentState state, bool receiving) pure nothrow @nogc @safe
 {
     return StreamStatus(state.link, !state.expectsMore, state.spoolFailed || state.sourceLost, receiving);

@@ -395,7 +395,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     for or a rotation makes (Retry, Reopen as, a file truncated) start with no search, as before.
 56. **The tab of a stream shows its state by a mark before its name.** A shape and a color:
     a green triangle (play) while bytes come, kept a while after the last ones so that a stream
-    sending in bursts doesn't flicker (2 s, a trial value to look at: `LogDocument.receivingHold`); a green dot when connected (a port open) and nothing
+    sending in bursts doesn't flicker (2 s, a trial value to look at: `StreamReport.receivingHold`); a green dot when connected (a port open) and nothing
     comes; a yellow dot while the connection (the port) is tried again; a grey square (stop)
     when the stream has ended, what came kept; a red square when what comes can't be kept or
     seen (its spool can't be written, its source can't be read). Its `title` says the state only
