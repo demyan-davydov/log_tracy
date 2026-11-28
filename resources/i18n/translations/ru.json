@@ -184,7 +184,7 @@
     "The file is no longer available": "Файл больше недоступен",
     "The message was removed with the earlier records": "Сообщение удалено вместе с ранними записями",
     "The name of a port has no \"?\" and no \"://\"": "В имени порта не бывает «?» и «://»",
-    "The port is open, no complete message yet": "Порт открыт, целых сообщений пока нет",
+    "The port is open, no complete message yet": "Порт открыт, целого сообщения ещё нет",
     "The port is tried again until it opens": "Порт открывается, попытки повторяются, пока не получится",
     "The speed is not a number": "Скорость — не число",
     "The stream can't be kept": "Поток не удаётся сохранять",

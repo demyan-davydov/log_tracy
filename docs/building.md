@@ -347,6 +347,10 @@ development; users don't need them. They are read at start, in `newSession` of
 | `SCITER_DEBUG_MODE` | `1` | Turns the debug mode of Sciter on, for its inspector: start `inspector.app` of the Sciter SDK first, then Ctrl+Shift+I in the window connects to it (the DOM, the styles, a script console), Ctrl+Shift+click shows the element clicked. |
 | `SCITER_DEBUG_PORT` | `<port>`, `0` for any free one | Debug builds only: opens the debug channel on `127.0.0.1:<port>` (the port is written to the output), through which `scripts/utils/app.mjs` runs JavaScript in the window and renders it. A release build ignores it and says so. |
 
+One variable of the system matters to users too, in every build: on Linux the temporary file of
+a stream is made in `/var/tmp`, unless `TMPDIR` names a folder (read when a stream is opened).
+macOS and Windows use the temporary folder the system tells.
+
 For example:
 
 ```sh
