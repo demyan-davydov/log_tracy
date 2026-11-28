@@ -306,7 +306,13 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   disconnected, `unreadable` the bytes can't be read any more, `spoolFailed` a stream ended
   because its spool can't be written, `State.spoolLost`); a pass takes it once and the
   bytes up to its `tail`. A connection gone is not an unreadable source: what a stream gave
-  stays readable, only `unreadable` (a file whose disk is gone) stops the index. A file is
+  stays readable, only `unreadable` (a file whose disk is gone) stops the index. Whether a log
+  is a stream is told by its source alone, once for its life (`ByteSource.isStream`): by it the
+  document shares the capture and tells the waits of a stream, a loss is worded as a stream's,
+  and a log that numbers no more records ends full instead of failing; `RingSource` says only
+  that the source can be trimmed and stopped, and `SharedSource` only that the capture can be
+  held twice. The UI asks the path instead (`isStreamAddress`: whether it is an address, known
+  with no document open, as in the recent list). A file is
   never expected to grow and never ended: it is found grown when it is
   polled, and a record cut by its end waits for its rest where it is (the scan stops at its
   start, `LogIndex._tailWaitedAt`), a text line without its line break and the last record of a

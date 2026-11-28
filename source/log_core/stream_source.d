@@ -317,6 +317,8 @@ final class SpoolWriter
 //! about spoolLimit bytes (RingSource): the head its holder releases gives its disk back.
 final class StreamSource : ByteSource, PolledSource, RingSource
 {
+    override bool isStream() const pure nothrow @nogc => true;
+
     //! The bytes of a stream kept on the disk (RingSource.limit), for now not a setting
     enum size_t spoolLimit = 1UL << 30;
     //! The addresses reserved for the mapping of the spool: what a stream can take in its life

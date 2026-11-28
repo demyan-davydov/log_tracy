@@ -11,6 +11,8 @@ import log_core.byte_source : ByteSource, PolledSource, RingSource;
 //! while no other holds it: a source that keeps every byte has a limit of 0
 final class SharedSource : ByteSource, PolledSource, RingSource
 {
+    override bool isStream() const pure nothrow @nogc => _core.source.isStream;
+
     //! What the holders have in common
     private static final class Core
     {
@@ -107,6 +109,8 @@ unittest
 {
     static final class Ring : ByteSource, PolledSource, RingSource
     {
+        override bool isStream() const pure nothrow @nogc => true;
+
         size_t head;
         bool stopped;
 
@@ -178,6 +182,8 @@ unittest
 
     static final class Plain : ByteSource
     {
+        override bool isStream() const pure nothrow @nogc => false;
+
         override const(ubyte)[] data() const pure nothrow @nogc
         {
             return null;
@@ -205,6 +211,8 @@ unittest
 {
     static final class Counting : ByteSource, PolledSource
     {
+        override bool isStream() const pure nothrow @nogc => false;
+
         int closes, polls;
 
         override const(ubyte)[] data() const pure nothrow @nogc

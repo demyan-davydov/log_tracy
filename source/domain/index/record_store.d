@@ -191,6 +191,12 @@ final class RecordStore
         return _full;
     }
 
+    //! ByteSource.isStream
+    bool isStream() const pure nothrow @nogc
+    {
+        return _source.isStream;
+    }
+
     //! The bytes a source that keeps only some of them keeps (RingSource.limit): 0, every one
     size_t ringLimit() const nothrow @nogc
     {
@@ -396,7 +402,7 @@ final class RecordStore
         if (!fits(bunch.found.count))
         {
             // A limit of the log's life: a stream ends with what it has, the records held go out
-            if (_ring !is null)
+            if (isStream)
             {
                 _full = true;
                 _parts.flush();
@@ -445,7 +451,7 @@ final class RecordStore
             return false;
         if (_format.parted.get !is null && !_parts.fits(count))
             return false;
-        return _format.transferring.get is null || _ring is null || _transfers.fits(count);
+        return _format.transferring.get is null || !isStream || _transfers.fits(count);
     }
 
     //! Catalogs the messages of transfers among the records of a bunch appended as `items`,
@@ -679,6 +685,9 @@ version (unittest)
     //! Bytes in memory that may come in parts: the bytes of before don't move
     private class TextSource : ByteSource
     {
+        bool stream; // what isStream() tells
+        override bool isStream() const pure nothrow @nogc => stream;
+
         private ubyte[] _room;
         private size_t _length;
         bool closed;
@@ -703,6 +712,8 @@ version (unittest)
     //! TextSource that keeps only some of its bytes: counts what it is told, tells its head
     private final class RingText : TextSource, RingSource
     {
+        override bool isStream() const pure nothrow @nogc => true;
+
         size_t released; // the head
         bool stopped; // takes no more
 
@@ -1257,6 +1268,19 @@ unittest
     assert(!store.append(more));
     assert(store.full && !store.holding && store.length == 3, "the open message is let out as it is");
     assert(payloadOf(store.records, 1) == "A1 1/2: he");
+}
+
+@("RecordStore: a stream that keeps every byte ends full too, as one with a ring")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new TextSource("a\nb\nc\n");
+    source.stream = true;
+    auto store = new RecordStore(source, new PlainTextFormat(), 2);
+    const bunch = store.findRecords(store.data, true);
+    assert(!store.append(bunch));
+    assert(store.full, "it ends with what it has");
 }
 
 @("RecordStore: a store of a file that numbers no more fails, it is not full")

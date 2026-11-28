@@ -69,6 +69,8 @@ version (unittest)
 
     private final class Lines : ByteSource
     {
+        override bool isStream() const pure nothrow @nogc => false;
+
         private const(ubyte)[] _data;
 
         this(string text)
@@ -177,6 +179,8 @@ unittest
 
     static final class Losable : ByteSource
     {
+        override bool isStream() const pure nothrow @nogc => false;
+
         private const(ubyte)[] _data;
         shared bool isLost;
 

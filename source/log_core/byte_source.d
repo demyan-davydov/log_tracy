@@ -85,6 +85,10 @@ interface ByteSource
         }
     }
 
+    //! Whether it is a stream (UART, TCP, UDP), not a file: its bytes can't be had again, and
+    //! what is told of it and what ends it say a stream. The same for its whole life
+    bool isStream() const pure nothrow @nogc;
+
     //! The source as it is now. The bytes of data() that are not past `tail` are the ones this
     //! state tells of: a reader takes data()[0 .. tail], so that bytes that came in between
     //! are not taken for the end of the source. data() is never shorter than a `tail` given
@@ -157,6 +161,8 @@ interface RingSource
 //! It is not expected to grow and never ends: a record cut by its end waits for its rest
 final class FileSource : ByteSource, PolledSource
 {
+    override bool isStream() const pure nothrow @nogc => false;
+
     private MappedFile _file;
     private bool _truncated;
 

@@ -151,7 +151,7 @@ class LogDocument : Document
     {
         auto source = openByteSource(path);
         // A stream: its bytes are kept for a document opened anew over them (reopenedOver)
-        if (source.state.expectsMore)
+        if (source.isStream)
             source = new SharedSource(source);
         this(path, source, choice, byHand);
     }
@@ -408,8 +408,7 @@ class LogDocument : Document
         _started[Operation.BuildOffsetIndex] = MonoTime.currTime;
         _events.publish(OperationStarted(Operation.BuildOffsetIndex));
         _shared = cast(SharedSource) source;
-        // A capture opened anew is a stream still, though no byte of it may be on its way
-        _report = StreamReport(_shared !is null || source.state.expectsMore, source.state.tail);
+        _report = StreamReport(source.isStream, source.state.tail);
         _openedTrimmed = source.state.head > 0;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
         _passRunning = true;
@@ -1131,6 +1130,9 @@ version (unittest)
     /// Tells when it is closed; lost when the test says so
     private final class MemorySource : ByteSource
     {
+        bool stream; /// what isStream() tells: one written in parts is
+        override bool isStream() const pure nothrow @nogc => stream;
+
         private ubyte[] _room;
         private shared size_t _length;
         private bool _complete;
@@ -1150,6 +1152,7 @@ version (unittest)
         this(size_t room)
         {
             _room = new ubyte[room];
+            stream = true;
         }
 
         void write(string text)
@@ -4319,6 +4322,8 @@ version (unittest)
     //! set by the test (0 at first: every one), its head is what it was told to release
     private final class RingMemory : ByteSource, RingSource
     {
+        override bool isStream() const pure nothrow @nogc => true;
+
         private ubyte[] _room;
         private shared size_t _length;
         shared size_t head; // released
@@ -4604,6 +4609,7 @@ unittest
 
     auto source = new MemorySource(cast(const(ubyte)[]) "no record of these bytes\n");
     source.spoolLost = true;
+    source.stream = true;
     auto doc = new LogDocument(new SharedSource(source), new DltFormat());
     scope (exit)
         doc.destroy();
@@ -4622,8 +4628,7 @@ unittest
 
     auto ring = new RingMemory(1024);
     ring.write(numberedLines(0, 2));
-    atomicStore(ring.ringLimit, 1024); // a stream: it keeps a ring
-    atomicStore(ring.isLost, true);
+    atomicStore(ring.isLost, true); // its limit 0: a stream that keeps every byte
     auto doc = ringDocument(ring);
     scope (exit)
         doc.destroy();

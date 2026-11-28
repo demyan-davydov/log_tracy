@@ -368,7 +368,7 @@ struct LogIndex
     private void enforceSourceAvailable()
     {
         if (_store.lost)
-            throw new UiTextException(sourceLostText(_store.ringLimit != 0)); // a stream keeps a ring
+            throw new UiTextException(sourceLostText(_store.isStream));
     }
 
     /// The error of an operation the loss of the file fails
@@ -1160,6 +1160,8 @@ version (unittest)
     //! don't move as it grows
     private class GrowingSource : ByteSource
     {
+        override bool isStream() const pure nothrow @nogc => false;
+
         private ubyte[] _room;
         private shared size_t _length;
         private shared bool _complete;
@@ -1219,6 +1221,8 @@ version (unittest)
     //! GrowingSource that keeps only some of its bytes: told to take no more, it is disconnected
     private final class RingGrowing : GrowingSource, RingSource
     {
+        override bool isStream() const pure nothrow @nogc => true;
+
         this(size_t room)
         {
             super(room);
@@ -1241,6 +1245,8 @@ version (unittest)
     //! A file that can be lost on demand
     private final class LosableSource : ByteSource
     {
+        override bool isStream() const pure nothrow @nogc => false;
+
         private FileSource _file;
         shared bool isLost;
 
