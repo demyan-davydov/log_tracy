@@ -44,8 +44,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
    Trying anyway shows a short notice (rule 19) next to the element, sliding out from left to
    right: a few words read at a glance ("16 anchors at most").
 9a. **Hints don't explain the obvious.** A placeholder or hint names what the control is for
-   ("Search in payload") and nothing more: no keys that do the expected thing (Enter runs,
-   → moves on), no instructions for basic editing. Behaviour should be self-evident.
+   ("Search in payload") or, where that serves better, shows an example of a value to type (a
+   host, a port in the stream dialog), and nothing more: no keys that do the expected thing
+   (Enter runs, → moves on), no instructions for basic editing. Behaviour should be
+   self-evident.
 
 46. **A control that opens a dialog ends in three dots.** A button or a menu item that opens a
     window of its own (a modal dialog, a system file dialog) is written with `...` at the end,
@@ -53,7 +55,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     Filter..., Load Filter.... A control that acts at once has none (Remove, Close). If the
     same words mean something else elsewhere (a new set is named "New Filter"), the button
     gets a key of its own for the translation. Exceptions: a button that is a part of a
-    phrase (the word "Open" in "Open a DLT log with ⌘O" on the start screen) and one whose
+    phrase (the words "file" and "stream" of the hint of the start screen) and one whose
     label is an icon, which has a tooltip instead.
 54. **Quit with a dialog open closes the dialog.** ⌘Q (Quit of the menu, of the Dock) while a
     dialog of the app is open closes that dialog as its close button does, and the app stays;
@@ -80,6 +82,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 16. **Lists show what a click will pick.** An open dropdown list (and any list of choices)
     highlights the item under the mouse, only that item while the mouse is over the list, with
     the accent of the menu items.
+
+58. **One dropdown everywhere.** The dropdown lists of every window, those that can be typed
+    in too, have one look and one height, that of a text field beside them (the smaller of the
+    two the app had). The style is shared (`style.css`, `select`); a page sets only a width and
+    the mark of a wrong value.
 
 ## Direct Manipulation
 
@@ -120,9 +127,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 24. **"+" opens a New Tab, not a dialog.** With files open, "+" opens a "New Tab" (last in the
     strip, one at most; "+" again shows it) with the start screen: title "Open a file", recent
-    files, and the hint "Open a DLT log with ⌘O" whose first word "Open" is a link-like button
-    opening the dialog. A file opened from it takes its place; ⌘O / File → Open open the
-    dialog directly. Without files the start screen stays tabless and without "+"; the New Tab
+    files, and the hint, one line: "Open a file (⌘O) or a stream (UART, TCP, UDP)", whose
+    words "file" and "stream" are links opening their dialogs. A file opened from it takes its place; ⌘O /
+    File → Open open the dialog directly. Without files the start screen stays tabless and without "+"; the New Tab
     isn't saved between sessions.
 25. **One menu, drawn as GNOME's main menu.** The menu is described once in D (`ui/app_menu`);
     macOS gets it native; Windows and Linux get one flat list behind a round button at the
@@ -406,3 +413,6 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     Copy Address and Copy Name, not Copy Path and Copy File Name (a stream has no file); its
     File Info page says Address, not Path. Its failures say the stream too ("The stream is no
     longer available"); an empty one whose bytes can't be kept says so and what to do.
+59. **The kinds of streams go in one order: UART, TCP, UDP**, wherever they are listed (the
+    buttons of the stream dialog, the hint of the start screen): TCP and UDP side by side, as
+    the related ones.

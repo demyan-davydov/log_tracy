@@ -57,6 +57,8 @@ export const setColumnLayouts = layouts => xcall("setColumnLayouts", JSON.string
 // The recent files, the newest first: [{ path, name, dir, stream, fields (of a stream), exists,
 // opened, format, lastUsed, detected }]
 export const recentFiles = () => parsed(xcall("getRecentFiles"), []);
+// The paths of the serial ports of the machine now
+export const serialPorts = () => parsed(xcall("getSerialPorts"), []);
 // Removes a file from the recent files, with its saved filters and searches:
 // whether it was removed (an open file isn't)
 export const removeRecentFile = path => xcall("removeRecentFile", path) === true;

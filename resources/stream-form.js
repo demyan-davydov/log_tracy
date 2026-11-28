@@ -1,5 +1,5 @@
 //! Open Stream: what is typed in its window (stream-dialog.htm) as the address of a stream,
-//! and the fields to start the window with (the backend reads addresses: log_core/stream_address).
+//! and what the window starts with (the backend reads addresses: log_core/stream_address).
 //! Sciter-free; tests: tests/js/stream-form.test.mjs.
 
 // The speeds the window offers
@@ -68,4 +68,11 @@ export function streamAddress(fields) {
 // the first stream among the files of the recent list (backend.recentFiles()), null if none
 export function lastStream(recentFiles) {
     return recentFiles.find(file => file.stream && file.fields)?.fields ?? null;
+}
+
+// The serial port the window starts with: that of the stream opened last (`last`, as lastStream
+// gives it), else the only one of `ports` (backend.serialPorts()), "" for the user to choose
+export function startDevice(last, ports) {
+    if (last?.kind === "serial") return last.device;
+    return ports.length === 1 ? ports[0] : "";
 }

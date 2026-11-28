@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { baudRates, defaultBaud, lastStream, streamAddress } from "../../resources/stream-form.js";
+import { baudRates, defaultBaud, lastStream, startDevice, streamAddress } from "../../resources/stream-form.js";
 
 const tcp = (host, port) => streamAddress({ kind: "tcp", host, port });
 const serial = (device, baud = defaultBaud) => streamAddress({ kind: "serial", device, baud });
@@ -59,4 +59,13 @@ test("the stream opened last: the fields of the first stream of the recent list"
     assert.equal(lastStream([{ path: "/a.log" }]), null);
     assert.equal(lastStream([{ path: "tcp://x", stream: true }]), null, "a bad address has no fields");
     assert.equal(lastStream([]), null);
+});
+
+test("the serial port the window starts with: the last one, else the only one found", () => {
+    const last = { kind: "serial", device: "COM7", baud: 9600 };
+    assert.equal(startDevice(last, ["COM3"]), "COM7", "the last one, though it is not there now");
+    assert.equal(startDevice(null, ["COM3"]), "COM3");
+    assert.equal(startDevice({ kind: "tcp", host: "h", port: "1" }, ["COM3"]), "COM3");
+    assert.equal(startDevice(null, ["COM3", "COM4"]), "", "the user chooses among several");
+    assert.equal(startDevice(null, []), "");
 });

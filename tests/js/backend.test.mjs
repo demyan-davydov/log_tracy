@@ -55,6 +55,12 @@ test("an attachment is saved where the script says, the error for the user comes
         "no such attachment");
 });
 
+test("the serial ports of the machine come parsed, none when the backend gives none", () => {
+    assert.deepEqual(callOf(() => backend.serialPorts(), `["COM3"]`),
+        { call: ["getSerialPorts"], value: ["COM3"] });
+    assert.deepEqual(callOf(() => backend.serialPorts(), "").value, []);
+});
+
 test("no answer gives the value of nothing", () => {
     assert.deepEqual(callOf(() => backend.recentFiles(), "").value, []);
     assert.deepEqual(callOf(() => backend.columns(3), undefined).value, []);

@@ -149,16 +149,14 @@ function renderPlaceholder() {
     const placeholder = $("#empty-placeholder");
     const title = win.newTab.active ? tr("Open a file") : tr("No file open");
     const openShortcut = shortcutTextOf(windowMenu.menus, "file.open");
-    const open = <button class="inline-button" id="btn-placeholder-open">{tr("Open")}</button>;
+    const file = <span class="text-link" id="btn-placeholder-open">{trc("start screen", "file")}</span>;
+    const stream = <span class="text-link" id="btn-placeholder-stream">{trc("start screen", "stream")}</span>;
     placeholder.content(<div class="placeholder-body">
         <div class="placeholder-title">{title}</div>
         <div class="placeholder-hint">{openShortcut
-            ? trParts("{open} a log with {shortcut}", { open, shortcut: <kbd>{openShortcut}</kbd> })
-            : trParts("{open} a log", { open })}
-        </div>
-        <div class="placeholder-hint">{trParts("Or {open} a stream (TCP, UDP or UART)", {
-            open: <button class="inline-button" id="btn-placeholder-stream">{trc("stream", "open")}</button>
-        })}
+            ? trParts("Open a {file} ({shortcut}) or a {stream} (UART, TCP, UDP)",
+                { file, stream, shortcut: <kbd>{openShortcut}</kbd> })
+            : trParts("Open a {file} or a {stream} (UART, TCP, UDP)", { file, stream })}
         </div>
     </div>);
     const recentFiles = getRecentFiles();
@@ -396,7 +394,7 @@ function goToMessageAction() {
 function openStreamAction() {
     const last = lastStream(getRecentFiles());
     const address = platform.showModal("stream-dialog.htm", {
-        theme: currentTheme, catalog: currentCatalog(), last
+        theme: currentTheme, catalog: currentCatalog(), last, ports: backend.serialPorts()
     });
     if (typeof address === "string") openFile(address);
 }

@@ -86,23 +86,6 @@ header {
     font-size: 0.9em;
 }
 
-/* A button within a line of text: looks like a link, keeps the text's font */
-.inline-button {
-    display: inline;
-    padding: 0;
-    margin: 0;
-    border: none;
-    background: none;
-    font: inherit;
-    vertical-align: baseline;
-    color: var(--btn-primary-bg);
-    cursor: pointer;
-}
-
-.inline-button:hover {
-    text-decoration: underline;
-}
-
 .recent-files {
     flow: vertical;
     margin-top: 28dip;
@@ -1165,7 +1148,57 @@ main {
 .setting-group select {
     display: block;
     width: 100%;
-    padding: 5dip;
+}
+
+/* Every <select> of the app, in every window: as high as a text field of the dialogs (the line
+   of text, 4dip and the border on each side), its text at the field's 6dip. A page gives it a
+   width and the border of a wrong value, nothing of its height or look. !important: Sciter's own
+   style set pads a caption by 3dip and borders the parts of an editable one */
+select {
+    padding: 0;
+    border: 1dip solid var(--border-input);
+    border-radius: 4dip;
+    background: var(--bg-input);
+    color: var(--text-main);
+}
+
+select:focus,
+select:owns-focus {
+    border-color: var(--border-focus);
+    outline: none;
+}
+
+select > caption {
+    padding: 4dip 6dip !important;
+}
+
+/* The one that can be typed in (<select editable>): one frame, the select's */
+select[editable] > caption,
+select[editable] > button {
+    border: none !important;
+}
+
+select[editable] > button {
+    background: transparent !important; /* the arrow on the field, as in the other lists */
+}
+
+select[editable] > caption {
+    background: var(--bg-input) !important; /* black in the dark theme otherwise */
+    color: var(--text-main) !important;
+}
+
+/* The example of what to type in an empty field, from its attribute `hint`, level with the text,
+   the focus in the field or not. Not Sciter's `placeholder`: it draws none in the caption of a
+   list, and in an input only without the focus, in the color of a value */
+input[type=text][hint]:empty::marker,
+select[editable] > caption[hint]:empty::marker {
+    content: attr(hint) !important;
+    size: * !important;
+    padding: 1dip 6dip 0 6dip !important;
+    content-vertical-align: middle !important;
+    color: var(--text-label) !important;
+    opacity: 0.6 !important; /* paler than a label: a hint, not content */
+    white-space: nowrap !important;
 }
 
 /* The open list of a <select> (behavior: select-dropdown), as a menu
@@ -1174,9 +1207,16 @@ main {
    under the mouse wins over the tint. !important: the options are styled by
    Sciter's own style set, which beats the rules of the document even when
    the selector matches */
-select > popup > option {
+select > popup > option,
+select > popup > .empty-list {
     padding: 0.7em 12dip 0.4em 12dip !important; /* more above: see menu li */
     border-radius: 8dip !important;
+}
+
+/* The line of a list with nothing to choose ("No ports found"): to read, not to pick */
+select > popup > .empty-list {
+    color: var(--text-label) !important;
+    white-space: nowrap;
 }
 
 select > popup > option:current {

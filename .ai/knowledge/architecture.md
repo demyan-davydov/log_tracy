@@ -78,7 +78,9 @@ ptable  ←  ptable_text  ←  ui
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
   (`utils/file_url`), standard streams a program started without
   (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
-  a tty or a COM port), a temporary file with no name (`utils/anon_file`), what one thread fires
+  a tty or a COM port), the serial ports there are now (`utils/serial_port_list`: `cu.*` of
+  macOS without the system's own, the ttys of Linux with a device, the COM ports of the
+  registry of Windows; no names of the devices), a temporary file with no name (`utils/anon_file`), what one thread fires
   to wake another out of `select` or `poll` (`utils/wake_signal`).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
   column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the

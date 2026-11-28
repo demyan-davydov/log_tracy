@@ -417,6 +417,19 @@ Sciter is fixed.
   they'd be handled in script (the app has none). `li.popup(li.$("menu"), {anchorAt,
   popupAt})` opens an entry, `menu.state.popup = false` closes it; keydown with a menu open
   still reaches a capture listener on `document`.
+- A combo box is `<select editable>` (6.0.5.6, macOS, 2026-11-28): `caption` (behavior `edit`,
+  where the focus and the typing go), `button`, `popup`; its value is the caption's text. A
+  `placeholder` on the select or the caption is not drawn, and the native one of an input is
+  drawn only without the focus, in the color of a value: the examples of a value in empty fields are
+  the attribute `hint`, drawn by `:empty::marker` in `style.css` (the Name of the rule editor
+  and the search field have hints of their own kind). The caption's background (black in the dark
+  theme), the marker and a line of the popup that isn't an option need `!important`, as the
+  options do. An option chosen by a script's `click()` changes the value with no `change` event;
+  what a press of the mouse sends was not checked. The list opens by
+  `element.select.showPopup()`. Sciter's own style set pads the caption of either select by 3dip
+  and borders the editable one's caption and button by 1dip: to level a select with a text
+  input, take the select's padding off and set the caption's. All of it is done once for every
+  `select` of the app in `style.css`.
 - `<select>` dropdown: `select > popup.list > option`; `option:hover` matches, but Sciter's own
   style set wins over the document's rules on the options: they need `!important`.
 

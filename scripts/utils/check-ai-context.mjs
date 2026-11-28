@@ -14,6 +14,7 @@ export const allowed = new Map([
     ["--no-ff", "an option of git"],
     ["--compiler=ldc2", "an option of dub"],
     ["scrollWidth", "an API of Sciter"],
+    ["element.select.showPopup()", "an API of Sciter"],
     ["scrollLeft", "an API of Sciter"],
     ["gfx.fillStyle", "an API of Sciter"],
     ["requestPaint()", "an API of Sciter"],

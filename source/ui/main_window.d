@@ -213,6 +213,9 @@ class MainWindow : SciterWindow
         case "getRecentFiles":
             answer(_session.recentFilesJson());
             return true;
+        case "getSerialPorts":
+            answer(_session.serialPortsJson());
+            return true;
         case "removeRecentFile":
             // removeRecentFile(path) -> whether it was removed (not an open file)
             resultView = _session.removeRecentFile(param!string(0));

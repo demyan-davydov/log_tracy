@@ -1,9 +1,10 @@
 <html theme="light" window-width="400" window-height="260">
 
 <!-- Open Stream... (File menu, the start screen), opened modal by openStreamAction() of
-     script.js: where a stream comes from, a TCP server, a local UDP port or a serial port. Parameters:
+     script.js: where a stream comes from, a serial port, a TCP server or a local UDP port. Parameters:
      { theme, catalog, last (the fields of the stream opened last, to start with, null if
-     none, see backend.recentFiles) }. Closes with the address of the stream, or null on Cancel. What the fields give is
+     none, see backend.recentFiles), ports (the serial ports found, see backend.serialPorts) }.
+     Closes with the address of the stream, or null on Cancel. What the fields give is
      decided by stream-form.js. -->
 
 <head>
@@ -35,16 +36,17 @@
 
         .field { flow: horizontal; border-spacing: 10dip; }
         .field > label { width: 6em; white-space: nowrap; margin: * 0; /* Sciter: flexible margins center it vertically */ }
-        .field > input[type=text], .field > select {
-            width: *;
+        .field > input[type=text], .field > select { width: *; } /* the lists look as in style.css */
+        .field > input[type=text] {
             padding: 4dip 6dip;
             border: 1dip solid var(--border-input);
             border-radius: 4dip;
             background: var(--bg-input);
             color: var(--text-main);
         }
-        .field > input[type=text]:focus, .field > select:focus { border-color: var(--border-focus); outline: none; }
-        .field > input.wrong, .field > input.wrong:focus { border-color: var(--log-error); }
+        .field > input[type=text]:focus { border-color: var(--border-focus); outline: none; }
+        .field > input.wrong, .field > input.wrong:focus,
+        .field > select.wrong, .field > select.wrong:owns-focus { border-color: var(--log-error); }
 
         /* Why a field marked wrong is: a line of its own, so that nothing moves */
         #problem { font-size: 0.85em; color: var(--log-error); min-height: 1.2em; }
@@ -64,7 +66,7 @@
         import { applyTheme } from "theme.js";
         import { setCatalog, tr } from "i18n/i18n.js";
         import { translateTree } from "i18n/dom.js";
-        import { baudRates, defaultBaud, streamAddress } from "stream-form.js";
+        import { baudRates, defaultBaud, startDevice, streamAddress } from "stream-form.js";
 
         const params = platform.dialogParameters() || {};
         setCatalog(params.catalog || null);
@@ -110,7 +112,8 @@
                 button.classList.toggle("chosen", button.getAttribute("data-kind") === kind);
             $("main").setAttribute("kind", kind);
             typed();
-            const first = $(firstOf[kind]);
+            const field = $(firstOf[kind]);
+            const first = field.$("caption") || field; // a field with a list is typed in its caption
             first.focus();
             first.edit?.selectAll?.(); // typing replaces what the last stream had
         }
@@ -128,9 +131,15 @@
                 $("#baud").append(<option value={rate}>{rate}</option>);
             $("#baud").value = String(defaultBaud); // as the values of the options: text
             // A name of a port as the system has them, a hint of what to type
-            $("#device").setAttribute("placeholder",
+            $("#device > caption").setAttribute("hint",
                 platform.isMac() ? "/dev/cu.usbserial-110" : platform.isWindows() ? "COM3" : "/dev/ttyUSB0");
+            const ports = params.ports || [];
+            for (const port of ports)
+                $("#device > popup").append(<option>{port}</option>);
+            if (!ports.length) // a line to read, not to choose
+                $("#device > popup").append(<div class="empty-list">{tr("No ports found")}</div>);
             const last = params.last || null;
+            $("#device").value = startDevice(last, ports);
             if (last?.kind === "serial" && !baudRates.includes(last.baud))
                 $("#baud").append(<option value={last.baud}>{last.baud}</option>);
             if (last?.kind === "tcp") {
@@ -139,15 +148,14 @@
             } else if (last?.kind === "udp") {
                 $("#udp-port").value = last.port;
             } else if (last?.kind === "serial") {
-                $("#device").value = last.device;
                 $("#baud").value = String(last.baud);
             }
             choose(last?.kind in firstOf ? last.kind : "tcp");
         });
 
         document.on("click", "#kinds > button", (evt, button) => choose(button.getAttribute("data-kind")));
-        document.on("input", "input", () => { typed(); });
-        document.on("change", "#baud", () => { typed(); });
+        document.on("input", "input, #device", () => { typed(); });
+        document.on("change", "#baud, #device", () => { typed(); });
         $("#btn-ok").on("click", accept);
         $("#btn-cancel").on("click", () => platform.closeDialog(null));
     </script>
@@ -156,31 +164,31 @@
 <body>
     <main kind="tcp">
         <div id="kinds">
+            <button data-kind="serial" data-tr="UART"></button>
             <button data-kind="tcp" data-tr="TCP"></button>
             <button data-kind="udp" data-tr="UDP"></button>
-            <button data-kind="serial" data-tr="UART"></button>
         </div>
         <div class="group tcp-group">
             <div class="field">
                 <label for="host" data-tr="Host"></label>
-                <input type="text" id="host" />
+                <input type="text" id="host" hint="192.168.0.10" />
             </div>
             <div class="field">
                 <label for="port" data-tr="Port" data-tr-context="network"></label>
-                <input type="text" id="port" filter="0~9" />
+                <input type="text" id="port" filter="0~9" hint="3490" />
             </div>
         </div>
         <!-- A group of multicast and its interface go here too -->
         <div class="group udp-group">
             <div class="field">
                 <label for="udp-port" data-tr="Port" data-tr-context="network"></label>
-                <input type="text" id="udp-port" filter="0~9" />
+                <input type="text" id="udp-port" filter="0~9" hint="3491" />
             </div>
         </div>
         <div class="group serial-group">
             <div class="field">
                 <label for="device" data-tr="Port" data-tr-context="serial"></label>
-                <input type="text" id="device" />
+                <select editable id="device"></select>
             </div>
             <div class="field">
                 <label for="baud" data-tr="Speed"></label>

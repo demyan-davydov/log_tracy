@@ -17,11 +17,15 @@ behaviour: `.ai/knowledge/sciter.md`.
 ## Opening a Stream
 
 - File → Open Stream... and the link of the start screen open `resources/stream-dialog.htm`
-  (a modal like Settings): TCP, UDP (a local port) or a serial port, each kind a button of
+  (a modal like Settings): a serial port, TCP or UDP (a local port), in this order, each kind a button of
   `#kinds` and a group of fields shown by the attribute `kind` of `main`. What its fields give is
   decided by the pure `resources/stream-form.js` (`streamAddress`: spaces cut, the host in lower
   case, what is wrong in which field), which also starts it with the stream opened last (the first address of the
   recent list). The window closes with the address, opened by `openFile` as a path is.
+- The serial port is a combo box (`<select editable>`): typed or pasted, or chosen of the ports
+  found. A dialog calls no backend, so the script gives it the list as a parameter
+  (`backend.serialPorts`), taken once at each opening; the only port found is filled in when
+  the last stream wasn't a serial one (`startDevice`).
 - The recent list takes the name, the line under it and whether it is a stream from the backend
   (`recentFilesJson`); a stream has no "Show in Folder".
 - The tab of a stream has a mark of its state before its name (`ux.md` 56): the document tells a
