@@ -167,7 +167,7 @@ version (OSX)
 
     // The NSWindow of `hwnd`, null if there is none: HWINDOW may be an NSWindow* or an NSView*
     // depending on Sciter version
-    private void* nsWindowOf(HWINDOW hwnd)
+    package void* nsWindowOf(HWINDOW hwnd)
     {
         import utils.objc : cls, msg;
 

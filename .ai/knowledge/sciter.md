@@ -324,6 +324,14 @@ Sciter is fixed.
   `sciter/popup_order` makes every popup window a child of the window under it; remove it once Sciter is fixed. A very
   quick second press on a `<select>` is sometimes lost (accepted by the user). Report:
   `docs/experiments/2026-11-26-sciter-popups-behind.md`.
+- 6.0.5.6, macOS (2026-11-28): a dialog of `Window.this.modal` is no child window any more (the library no longer
+  names `addChildWindow:ordered:`) and AppKit runs no modal session for it: the main window clicked or dragged covered
+  the dialog. `sciter/popup_order` keeps the dialogs at the modal panel level while the app is active, so they don't
+  move with the main window. Sciter's windows are of the class `Window`, those AppKit observes (the titled ones seen)
+  of `NSKVONotifying_Window`: compare both. **Not solved**: the main window still gets the mouse under a dialog, its
+  tooltips show over it (with the popup workaround off too), and closing the app with a dialog open crashes in
+  `libsciter` (`xwing::popup::on_mouse`, with and without the dialog workaround). Notes for a report:
+  `docs/experiments/2026-11-28-sciter-modal-dialog.md`.
 - `Window.this.modal({url, alignment})`: `alignment` is a number of the numpad, 1..9 on the
   screen, -1..-9 on the parent window (-5: its centre, `platform.showModal`). A string such
   as `"center"` is ignored: the dialog lands at the top left of the screen.

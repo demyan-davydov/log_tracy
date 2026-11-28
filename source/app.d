@@ -150,7 +150,7 @@ int main()
 		{
 			import sciter.popup_order : raisePopups;
 
-			raisePopups(); // Sciter 6.0.5.6 (sciter/popup_order)
+			raisePopups(win.hwnd); // Sciter 6.0.5.6 (sciter/popup_order)
 		}
 
 		writeln("Event loop starting...");
