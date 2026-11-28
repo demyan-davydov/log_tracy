@@ -3,13 +3,14 @@ module log_core.byte_source;
 
 import utils.mapped_file : Growth, MappedFile;
 
-//! Where the bytes of a log come from: a file now, later a growing file or a
-//! stream spooled to disk. Records are addressed by their offset in data().
+//! Where the bytes of a log come from: a file, growing or not, or a stream spooled to
+//! disk. Records are addressed by their offset in data().
 interface ByteSource
 {
     //! All bytes available so far. The slice stays valid until close(). A
     //! source that isn't ended may give more later: a longer slice with
-    //! the same bytes at the same place, so what was read stays readable.
+    //! the same bytes at the same place, so what was read stays readable, but for the
+    //! head a source that keeps only some of its bytes let go (RingSource, State.head).
     const(ubyte)[] data() const pure nothrow @nogc;
 
     //! The connection to the source: where the bytes come from, not whether they can be read

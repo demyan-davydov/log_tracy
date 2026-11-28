@@ -4536,6 +4536,9 @@ unittest
 @("LogDocument: a pass is stopped once the stream outgrew its limit by much, trimmed, and goes on")
 unittest
 {
+    // The limit is lowered under the pass: the tail of a real stream doesn't move while a pass
+    // runs (it is polled between passes), so a long pass isn't stopped by what comes during it
+    // (docs/backlog.md)
     import core.atomic : atomicStore;
     import std.algorithm : canFind;
 

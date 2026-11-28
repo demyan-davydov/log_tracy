@@ -1,6 +1,7 @@
 //! RecordStore: the records of a log. The bytes of its source, the format that splits and
 //! decodes them, and the offset index of the records found so far, which grows at its end and
-//! loses its head only when told (trim: a stream keeps its last bytes, RingSource). The
+//! loses its head only when told (trim: a stream keeps its last bytes, RingSource, whether
+//! they make records or not). The
 //! numbered parts of a message (PartedFormat) are one record of it (domain/index/message_parts);
 //! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers).
 //!

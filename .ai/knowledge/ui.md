@@ -35,12 +35,17 @@ behaviour: `.ai/knowledge/sciter.md`.
   `--stream-*` of the themes) with its title from `resources/stream-status.js`. Its receiving hold
   ends on the rounds of `onIdle`, as the polls of the documents.
 - A stream with no record says why over its empty table: states of the main view
-  (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, texts in `status-view.js`), told by
+  (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, `streamUnkept` for one whose bytes
+  can't be kept, texts in `status-view.js`), told by
   the document (`domain.document.streamWaitOf`, `StreamWaitChanged`); the states with a cover of
   their own (a cancelled or failed filter, a lost source) stay on top. A stream had from a
   port (udp, serial: `byPort` of the views and of the mark, from `StreamAddress.byPort`) is
   worded by its port: "Opening the port..." while it can't be opened, "The port is open, no complete message yet" under the
-  title of the wait.
+  title of the wait. The texts of a lost source, a failed load and a refused anchor say the
+  stream for a stream: the script knows it by the mark of the tab (`DocumentPane.stream`,
+  `ViewTable.isStream`), a refused anchor by its answer (`stream`; `gone`: the message went
+  with the earlier records). File Info tells what went by `documentInfo.firstRecord` and
+  `openedTrimmed` (`file-info.js` `droppedText`).
 
 ## Document Panels
 

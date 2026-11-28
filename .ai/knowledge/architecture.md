@@ -78,7 +78,8 @@ ptable  ←  ptable_text  ←  ui
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
   (`utils/file_url`), standard streams a program started without
   (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
-  a tty or a COM port), a temporary file with no name (`utils/anon_file`).
+  a tty or a COM port), a temporary file with no name (`utils/anon_file`), what one thread fires
+  to wake another out of `select` or `poll` (`utils/wake_signal`).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
   column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
@@ -332,7 +333,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   stream taking bytes (`RingSource.stopTaking`): it ends with what is mapped, readable. A stream
   is to keep about `spoolLimit` bytes (`RingSource`, `docs/stories/stream-ring.md`): its document
   trims the head of the log between passes (`domain/ring_trim`: the policy, `LogIndex.trim`),
-  and `RecordStore.trim` releases the bytes of the records gone; every reader of the bytes
+  and `RecordStore.trim` releases the bytes of the records gone. It cuts up to the bytes split
+  into records (`trimBound`; not past the last record while a message is open): the last record
+  stays unless more bytes without a record follow it than a record can be (`lastRecordRoom`),
+  and a log that makes no record (a format that doesn't read the stream) lets its bytes go too,
+  or its spool would have no limit. So a trim may take bytes and no record (`StoreTrim.moved`),
+  and the live bytes may begin inside what a format would call a record; every reader of the bytes
   stops at the head (`State.head`: the format detection reads `data[head .. $]`, the index and
   the catalog of transfers only what they hold). Only one holder of a `SharedSource` releases,
   and only while it is the one holder (a lease of another could read below); the policy decides by
@@ -403,7 +409,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   of the recent list has none. The anchors (numbers of records) of an address are not kept
   (`isStreamAddress`). What the tab of a stream shows is a kind-free `StreamStatus` the document
   tells (`domain/stream_report`: what is told and when, the wait of a stream without a record
-  too; `domain.document.streamStatusOf`: link, ended, failed = `spoolFailed` or `sourceLost`,
+  too; `domain.document.streamStatusOf`: link, ended, failed = `spoolFailed`, `sourceLost` or
+  the document done for (`DocumentState.error`),
   receiving = its bytes grew within `StreamReport.receivingHold` by the document's clock: time
   for what is shown, not a guess about records), told when it changes and the first time
   (`StreamStatusChanged`, forwarded by `DocumentStore`); the ui decides which documents are
@@ -534,6 +541,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   - they grow by chunks (mmap / VirtualAlloc) up to 2^32 entries;
   - entries never move, which is what lets the indexing thread read the offset index without
     the mutex while the UI thread reads under it;
+  - their head may be let go (`releaseBefore`, whole chunks), the numbers of the entries left
+    staying: only a ring's trim does, while nobody else reads them (`first`);
   - the filter and search indexes are `BaseIndex!uint32_t`, 4 bytes a record found;
   - the offset index (`OffsetIndex` = `CompactOffsets`, `offset_index`) is an array of
     `OffsetIndexItem` to `RecordStore`, 4 bytes a record inside: blocks of 4096 records keep
@@ -544,8 +553,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     start it left is replaced. At most `maxAppend` records an append (a bunch). A template,
     so that reads are inlined into `record_store`.
 - `scanRecords` can resume and leaves an incomplete last record for a later call, unless
-  `final_` (the source ended: `ByteSource.State.ended`): a growing file relies on it, and a
-  stream will, so keep that contract.
+  `final_` (the source ended: `ByteSource.State.ended`): a growing file and a stream rely on
+  it, so keep that contract.
 - The view status shown to the user comes from the state machines `ui/main_view_fsm` and
   `ui/search_view_fsm` (on `utils/fsm`), free of Sciter so they can be unit-tested.
 - A view shows its rows while an operation fills it. The contract is `dataVersion` of the

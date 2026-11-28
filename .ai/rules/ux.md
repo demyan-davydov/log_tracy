@@ -398,10 +398,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     sending in bursts doesn't flicker (2 s, a trial value to look at: `StreamReport.receivingHold`); a green dot when connected (a port open) and nothing
     comes; a yellow dot while the connection (the port) is tried again; a grey square (stop)
     when the stream has ended, what came kept; a red square when what comes can't be kept or
-    seen (its spool can't be written, its source can't be read). Its `title` says the state only
+    seen (its spool can't be written, its source can't be read, a pass over what came failed). Its `title` says the state only
     (no address, no counts); a held tab shows no title. A tab of a file has no mark.
 57. **A stream is named by its kind, then where it comes from**, the kind as the stream dialog
     names it and not translated: `TCP host:port`, `UDP :port`, `UART ttyUSB0 @ 9600`. So tabs of
     two kinds on one port differ, and every name has the same form. Its menus say what it has:
     Copy Address and Copy Name, not Copy Path and Copy File Name (a stream has no file); its
-    File Info page says Address, not Path.
+    File Info page says Address, not Path. Its failures say the stream too ("The stream is no
+    longer available"); an empty one whose bytes can't be kept says so and what to do.
