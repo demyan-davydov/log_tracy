@@ -252,6 +252,7 @@ final class SpoolWriter
         // that stop() left closes the file
         scope (exit)
         {
+            letTransportGo(); // before done: a stream told ended holds no port
             if (!cas(&_life, cast(int) Life.running, cast(int) Life.ended))
             {
                 _file.close(); // left: its own to close, before it is done
@@ -275,6 +276,24 @@ final class SpoolWriter
                 releaseHead();
             }
             releaseHead(); // a stream that ended (stopTaking) gives back what was released before
+        }
+        catch (Throwable)
+        {
+        }
+    }
+
+    //! @brief Stops the transport and reads it to its end: it lets go of its port or socket in a
+    //! read that returns 0 (Transport.stop), and a writer that ends by itself (a spool that can't
+    //! be written, a read that threw) reads it no more. The writing thread
+    private void letTransportGo() nothrow
+    {
+        _transport.stop();
+        try
+        {
+            ubyte[1] rest;
+            while (_transport.read(rest[]) != 0)
+            {
+            }
         }
         catch (Throwable)
         {
@@ -500,6 +519,7 @@ version (unittest)
         private ubyte[] _queue;
         private bool _closed;
         private bool _broken;
+        shared bool released; // a read returned 0: a transport lets its port go there
         private shared int _link = cast(int) ByteSource.Link.online;
 
         this()
@@ -515,9 +535,15 @@ version (unittest)
                 while (_queue.length == 0 && !_closed && !_broken)
                     _wake.wait();
                 if (_broken)
+                {
+                    _broken = false; // broken once: what it is read after lets it go
                     throw new Error("the transport broke");
+                }
                 if (_queue.length == 0)
+                {
+                    atomicStore(released, true);
                     return 0;
+                }
                 const n = min(buffer.length, _queue.length);
                 buffer[0 .. n] = _queue[0 .. n];
                 _queue = _queue[n .. $];
@@ -941,6 +967,38 @@ unittest
         Thread.sleep(1.msecs);
     }
     assert(!other.failed, "an error of the transport is no failure of the spool");
+}
+
+@("SpoolWriter: the transport lets go of its port once the writer takes no more of it, whatever ended it")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import utils.anon_file : testFolder;
+
+    const folder = testFolder("writer_released");
+    scope (exit)
+        rmdirRecurse(folder);
+    auto full = new FakeTransport;
+    auto broken = new FakeTransport;
+    auto failing = new SpoolWriter(full, folder, (ref AnonFile f, ulong o, const(ubyte)[] b) => failingWrite(f, o, b));
+    auto breaking = new SpoolWriter(broken, folder);
+    failing.start();
+    breaking.start();
+    scope (exit)
+    {
+        failing.stop();
+        breaking.stop();
+    }
+    full.feed("one\n");
+    broken.breakDown();
+    const deadline = MonoTime.currTime + 5.seconds;
+    while (!failing.done || !breaking.done)
+    {
+        assert(MonoTime.currTime < deadline, "the writers didn't end");
+        Thread.sleep(1.msecs);
+    }
+    assert(atomicLoad(full.released), "a spool that can't be written");
+    assert(atomicLoad(broken.released), "a read that threw");
 }
 
 @("StreamSource.state: a spool that can't be written ends the stream as spoolFailed")

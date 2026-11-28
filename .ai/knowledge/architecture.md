@@ -331,7 +331,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `Transport` (`log_core/transport`: blocking `read`, `link`, `stop`; it reconnects by itself,
   and `stop` must break every wait of it) read by a thread of the source into a spool file,
   which the reader maps as a growing file (`PolledSource`). The writing side is `SpoolWriter`
-  (the thread, the file, two atomics `_written` and `_done`, set whatever ends the thread);
+  (the thread, the file, two atomics `_written` and `_done`, set whatever ends the thread; a thread that ends by itself, on a spool it can't write too, stops its transport and reads it to the 0 where it lets its port go);
   `state()` tells the bytes counted (`tail` = the least of the mapping and `written`: a write
   that failed halfway leaves bytes past it), is `ended` only once the last bytes are polled in.
   A mapping that can never follow the spool (`MappedFile.room`, `StreamSource.spoolRoom`: used
