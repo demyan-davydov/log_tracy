@@ -346,7 +346,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   and a log that makes no record (a format that doesn't read the stream) lets its bytes go too,
   or its spool would have no limit. So a trim may take bytes and no record (`StoreTrim.moved`),
   and the live bytes may begin inside what a format would call a record; every reader of the bytes
-  stops at the head (`State.head`: the format detection reads `data[head .. $]`, the index and
+  stops at the head (`State.head`: the format detection reads `data[head .. tail]`, the index and
   the catalog of transfers only what they hold). Only one holder of a `SharedSource` releases,
   and only while it is the one holder (a lease of another could read below); the policy decides by
   the first live record, which a trim moves either way. A document that will trim no more (it

@@ -162,7 +162,8 @@ class LogDocument : Document
         scope (failure)
             source.close();
         // From the head: a capture opened anew over a ring has let the bytes before it go
-        const live = log_core.byte_source.liveBytes(source.data, source.state.head);
+        const state = source.state; // before data(): it is never shorter than the tail given
+        const live = log_core.byte_source.liveBytes(source.data[0 .. state.tail], state.head);
         // Told by its name only, or a format chosen (by hand, or remembered) that no byte told a
         // variant of yet: the first bytes written to it tell it again
         const detectLater = live.length == 0;
@@ -1131,6 +1132,7 @@ version (unittest)
     private final class MemorySource : ByteSource
     {
         bool stream; /// what isStream() tells: one written in parts is
+        size_t uncounted; /// the last bytes of data() that state() doesn't count yet
         override bool isStream() const pure nothrow @nogc => stream;
 
         private ubyte[] _room;
@@ -1195,7 +1197,7 @@ version (unittest)
             const lost = atomicLoad(isLost);
             if (flow == Flow.ended && atomicLoad(spoolLost))
                 return State.spoolLost(data.length);
-            return State(data.length, flow, lost ? Link.disconnected : Link.online, lost);
+            return State(data.length - uncounted, flow, lost ? Link.disconnected : Link.online, lost);
         }
 
         override void close() nothrow @nogc
@@ -4619,6 +4621,20 @@ unittest
     doc.dispatchEvents();
     doc.dispatchEvents();
     assert(told == [StreamWait.unkept]);
+}
+
+@("LogDocument: the bytes past the tail of its source are not of the log yet")
+unittest
+{
+    auto source = new MemorySource(64);
+    source.write("one\ntwo\n");
+    source.uncounted = 8; // in the mapping, not counted: a write under way
+    auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, false);
+    scope (exit)
+        doc.destroy();
+    assert(doc.formatTentative, "no byte told the format");
+    assert(doc.byteSize == 0 && doc.state.totalBytes == 0);
+    assert(doc._index.liveBytes.length == 0);
 }
 
 @("LogDocument: the load of a stream that is lost fails saying the stream")

@@ -251,7 +251,8 @@ struct LogIndex
     //! it go, and nobody reads them)
     const(ubyte)[] liveBytes() const nothrow @nogc
     {
-        return log_core.byte_source.liveBytes(_store.data, _store.state.head);
+        const state = _store.state; // before data(): it is never shorter than the tail given
+        return log_core.byte_source.liveBytes(_store.data[0 .. state.tail], state.head);
     }
 
     //! The bytes the source keeps (RingSource.limit): 0, every one
@@ -381,7 +382,7 @@ struct LogIndex
     //! once its file is lost
     ulong byteSize() const nothrow @nogc
     {
-        return _store.data.length;
+        return _store.state.tail;
     }
 
     //! @brief The head of the log before `upToOffset` goes (RecordStore.trim): its records, their
@@ -525,10 +526,10 @@ struct LogIndex
         DocumentState state;
         auto lock = LockGuard(mutex);
         state.loadedBytes = _store.scannedBytes;
-        state.totalBytes = _store.data.length;
         state.records = _store.length;
         state.firstRecord = _store.first;
         const source = _store.state;
+        state.totalBytes = source.tail;
         state.head = source.head;
         state.expectsMore = source.expectsMore;
         state.link = source.link;
