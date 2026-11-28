@@ -42,6 +42,10 @@ interface ByteSource
         //! Where its bytes end: data()[0 .. tail] is what a reader of this state takes. It never
         //! gets smaller (a file made shorter is opened anew, PolledSource.truncated)
         size_t tail;
+        //! The bytes that came to it, taken or not: past `tail` for a source that spools what
+        //! comes and takes it when polled, `tail` for any other. Never smaller than `tail`; it
+        //! tells only that bytes come, none past `tail` is read
+        size_t received;
         //! Where its live bytes begin: data()[0 .. head] is gone (RingSource.release) and is read
         //! by nobody. It never gets smaller; 0 for a source that keeps every byte
         size_t head;
@@ -67,6 +71,7 @@ interface ByteSource
         {
             assert(link != Link.retrying || flow == Flow.expectsMore, "retrying means bytes are expected");
             this.tail = tail;
+            received = tail;
             this.flow = flow;
             this.link = link;
             this.unreadable = unreadable;

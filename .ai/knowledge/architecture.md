@@ -302,7 +302,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   the source; the index asserts no pass runs), then starts a pass when the index is
   `behind`; the views stay ready and `ContentGrown` tells them to count their rows.
   What a source tells of itself is one value, `ByteSource.state()` (`ByteSource.State`:
-  `tail` where its bytes end, `flow` idle / expectsMore / ended, `link` online / retrying /
+  `tail` where its bytes end, `received` how many came to it, taken or not, `flow` idle / expectsMore / ended, `link` online / retrying /
   disconnected, `unreadable` the bytes can't be read any more, `spoolFailed` a stream ended
   because its spool can't be written, `State.spoolLost`); a pass takes it once and the
   bytes up to its `tail`. A connection gone is not an unreadable source: what a stream gave
@@ -418,7 +418,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   tells (`domain/stream_report`: what is told and when, the wait of a stream without a record
   too; `domain.document.streamStatusOf`: link, ended, failed = `spoolFailed`, `sourceLost` or
   the document done for (`DocumentState.error`),
-  receiving = its bytes grew within `StreamReport.receivingHold` by the document's clock: time
+  receiving = the bytes that came to it (`ByteSource.State.received`, told with no poll, so while a pass runs too) grew within `StreamReport.receivingHold` by the document's clock: time
   for what is shown, not a guess about records), told when it changes and the first time
   (`StreamStatusChanged`, forwarded by `DocumentStore`); the ui decides which documents are
   streams (`ui.md`). A stream had from a port of this machine instead of a connection

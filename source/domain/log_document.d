@@ -409,7 +409,7 @@ class LogDocument : Document
         _started[Operation.BuildOffsetIndex] = MonoTime.currTime;
         _events.publish(OperationStarted(Operation.BuildOffsetIndex));
         _shared = cast(SharedSource) source;
-        _report = StreamReport(source.isStream, source.state.tail);
+        _report = StreamReport(source.isStream, source.state.received);
         _openedTrimmed = source.state.head > 0;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
         _passRunning = true;

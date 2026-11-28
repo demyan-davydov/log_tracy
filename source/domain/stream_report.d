@@ -20,7 +20,8 @@ struct StreamReport
     private MonoTime _grewAt; // when they last grew; MonoTime.init: never
 
     //! @param isStream - the log is a stream, ended or not: a file is never waited for
-    //! @param bytes - those the log is opened with (a capture opened anew: none of them came now)
+    //! @param bytes - those that came before the log is opened (a capture opened anew: none of
+    //! them came now)
     this(bool isStream, ulong bytes) pure nothrow @nogc @safe
     {
         _isStream = isStream;
@@ -33,9 +34,10 @@ struct StreamReport
     //! @return false if there is nothing new
     bool takeStatus(in DocumentState state, MonoTime now, out StreamStatus status) pure nothrow @nogc @safe
     {
-        if (state.totalBytes > _bytesSeen)
+        // What came, not what the log has taken: nothing is taken while a pass runs
+        if (state.receivedBytes > _bytesSeen)
         {
-            _bytesSeen = state.totalBytes;
+            _bytesSeen = state.receivedBytes;
             _grewAt = now;
         }
         const receiving = _grewAt != MonoTime.init && now - _grewAt < receivingHold;
@@ -77,13 +79,13 @@ unittest
     auto report = StreamReport(true, 10);
     DocumentState state;
     state.expectsMore = true;
-    state.totalBytes = 10;
+    state.receivedBytes = 10;
     const start = MonoTime.currTime;
     StreamStatus status;
     assert(report.takeStatus(state, start, status) && !status.receiving, "the bytes it had came before");
     assert(!report.takeStatus(state, start, status), "told once");
 
-    state.totalBytes = 11;
+    state.receivedBytes = 11; // not taken into the log yet: a pass runs, nothing polls
     assert(report.takeStatus(state, start, status) && status.receiving);
     assert(!report.takeStatus(state, start + 1.seconds, status));
     assert(report.takeStatus(state, start + StreamReport.receivingHold, status) && !status.receiving);

@@ -401,8 +401,10 @@ final class StreamSource : ByteSource, PolledSource, RingSource
         // what was written
         if (ended && _writer.failed)
             return withHead(State.spoolLost(tail));
-        return withHead(State(tail, ended ? Flow.ended : Flow.expectsMore,
-            done ? Link.disconnected : _transport.link, _file.lost));
+        auto state = State(tail, ended ? Flow.ended : Flow.expectsMore,
+            done ? Link.disconnected : _transport.link, _file.lost);
+        state.received = written; // what no poll has taken yet too
+        return withHead(state);
     }
 
     private State withHead(State state) const nothrow @nogc
@@ -608,6 +610,24 @@ unittest
     pollUntil(source, 8);
     assert(cast(const(char)[]) source.data == "one\ntwo\n", "the bytes of before stay in place");
     assert(source.state.tail == 8);
+}
+
+@("StreamSource.state: the bytes spooled are told as received before a poll takes them")
+unittest
+{
+    auto transport = new FakeTransport;
+    auto source = new StreamSource(transport);
+    scope (exit)
+        source.close();
+
+    transport.feed("one\n");
+    const deadline = MonoTime.currTime + 5.seconds;
+    while (source.state.received < 4)
+    {
+        assert(MonoTime.currTime < deadline, "the bytes that came are not told");
+        Thread.sleep(1.msecs);
+    }
+    assert(source.state.tail == 0 && source.data.length == 0, "not polled");
 }
 
 @("StreamSource.state: a connection being tried again keeps what was read and expects more")

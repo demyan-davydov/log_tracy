@@ -530,6 +530,7 @@ struct LogIndex
         state.firstRecord = _store.first;
         const source = _store.state;
         state.totalBytes = source.tail;
+        state.receivedBytes = source.received;
         state.head = source.head;
         state.expectsMore = source.expectsMore;
         state.link = source.link;

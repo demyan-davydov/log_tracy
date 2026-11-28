@@ -154,6 +154,7 @@ struct DocumentState
 {
     ulong loadedBytes; /// the bytes split into records so far
     ulong totalBytes; /// the bytes of the log (Document.byteSize)
+    ulong receivedBytes; /// those that came, taken into the log or not yet (ByteSource.State.received)
     //! The records that can be read (the length of Records): those before a message
     //! still open stay out until it closes (PartedFormat)
     size_t records;
