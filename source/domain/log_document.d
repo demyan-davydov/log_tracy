@@ -916,9 +916,10 @@ class LogDocument : Document
     {
         import std.algorithm : canFind;
 
-        // Past the messages, or gone with the head of the log
-        if (sourceLost || index >= _index.messageCount || index < _index.firstMessage)
+        if (sourceLost || index >= _index.messageCount)
             return AnchorChange(AnchorRefusal.unavailable);
+        if (index < _index.firstMessage)
+            return AnchorChange(AnchorRefusal.gone); // with the head of the log
         if (_anchors.has(index) == value)
             return AnchorChange.init;
         if (!_anchors.set(index, value))
@@ -4296,7 +4297,7 @@ unittest
     assert(doc.descriptions == DescriptionsState.init, "nothing read");
 }
 
-@("LogDocument.setAnchor: a message gone with the head of the log is unavailable")
+@("LogDocument.setAnchor: a message gone with the head of the log is refused as gone")
 unittest
 {
     import formats.plain_text : PlainTextFormat;
@@ -4304,7 +4305,7 @@ unittest
     auto doc = new LogDocument(new MemorySource(cast(const(ubyte)[]) "a\nb\nc\n"), new PlainTextFormat());
     waitIdle(doc);
     doc._index.trim(2);
-    assert(doc.setAnchor(0, true).refusal == AnchorRefusal.unavailable);
+    assert(doc.setAnchor(0, true).refusal == AnchorRefusal.gone);
     assert(doc.setAnchor(1, true));
 }
 

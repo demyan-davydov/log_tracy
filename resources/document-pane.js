@@ -48,7 +48,7 @@ function renderPane(splitters) {
                 </div>
                 <div class="status-view overlay source-lost" tabindex="0" style="display:none;">
                     <div class="status-body">
-                        <div class="status-title" data-tr="The file is no longer available" />
+                        <div class="status-title" /> {/* view-table.js: a file or a stream */}
                         <div class="status-detail status-path source-lost-path"></div>
                         <div class="status-detail status-error source-lost-error"></div>
                         <div class="status-actions">
@@ -183,10 +183,10 @@ export class DocumentPane {
         // onSearchViewChanged) are theirs, see view-table.js
         const $ = selector => this.root.$(selector);
         this.main = new MainViewTable(docId, { table: $(".log-table-slot.main-view"), status: $(".main-status"),
-            progress: $(".main-progress"), lost: $(".source-lost"),
+            progress: $(".main-progress"), lost: $(".source-lost"), isStream: () => this.stream !== null,
             cancelled: () => this.filterPanel.showResult("") });
         this.search = new SearchViewTable(docId, { table: $(".log-table-slot.search-view"), status: $(".search-status"),
-            progress: $(".search-progress") });
+            progress: $(".search-progress"), isStream: () => this.stream !== null });
         // A row the user selects in one table is shown in the other (followSelection): D tells the row chosen (`logTableRowChosen`)
         this.follower = new SelectionFollower(table => this.followSelection(table));
         for (const table of this.tables) table.logTable.rowChosen = (id, delayed) => this.rowChosen(table, delayed);

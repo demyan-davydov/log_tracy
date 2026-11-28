@@ -722,8 +722,9 @@ final class AppSession
     }
 
     /// Sets or clears the anchor of a message.
-    /// Returns: JSON `{"refused": null | "limit" | "unavailable", "max": <the
-    /// anchor limit>, "full": <no room for another anchor now>, "pending": <the
+    /// Returns: JSON `{"refused": null | "limit" | "unavailable" | "gone" (the
+    /// message went with the earlier records of a stream), "stream": <of a
+    /// stream>, "max": <the anchor limit>, "full": <no room for another anchor now>, "pending": <the
     /// views take it later, onAnchorApplied tells its rows then>, "rows": <the
     /// rows it changed (anchorRowsJson), null if refused, pending or none came
     /// or went>}`; nothing
@@ -743,11 +744,13 @@ final class AppSession
         JSONValue json = ["full": doc.anchorsFull];
         json["max"] = Anchors.MaxAnchors;
         json["pending"] = change.pending;
+        json["stream"] = isStreamAddress(sourcePathOf(docId)); // its refusal is worded so
         json["rows"] = change.rows.moved ? anchorRowsJson(change.rows) : JSONValue(null);
         final switch (change.refusal)
         {
         case AnchorRefusal.none: json["refused"] = null; break;
         case AnchorRefusal.unavailable: json["refused"] = "unavailable"; break;
+        case AnchorRefusal.gone: json["refused"] = "gone"; break;
         case AnchorRefusal.limit: json["refused"] = "limit"; break;
         }
         return json.toString;

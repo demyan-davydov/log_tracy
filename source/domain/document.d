@@ -24,6 +24,7 @@ enum AnchorRefusal
 {
     none, /// not refused: the anchor is as asked
     unavailable, /// the document can't change: its source is lost, or there is no such message
+    gone, /// the message went with the head of the log (the ring of a stream)
     limit, /// no room for another anchor (Anchors.MaxAnchors)
 }
 
@@ -103,13 +104,18 @@ enum StreamWait
     none, //! not a stream, or its records are there (or no more will come)
     connecting, //! the server or the port is not there yet, or gone (a local port that can't be bound): tried again
     waiting, //! connected, no whole record came yet (bytes may have: a line without its end)
+    unkept, //! its bytes can't be kept (DocumentState.spoolFailed) and no record came of them
 }
 
 //! @brief StreamWait of a document: of one that expects bytes and has no record
 StreamWait streamWaitOf(in DocumentState state) pure nothrow @nogc @safe
 {
     // Not while bytes taken are being split (a capture opened anew): there is nothing to wait for
-    if (!state.expectsMore || state.records > 0 || !state.indexed)
+    if (state.records > 0 || !state.indexed)
+        return StreamWait.none;
+    if (state.spoolFailed)
+        return StreamWait.unkept; // ended by it: nothing will come
+    if (!state.expectsMore)
         return StreamWait.none;
     return state.link == ByteSource.Link.online ? StreamWait.waiting : StreamWait.connecting;
 }
@@ -127,16 +133,19 @@ struct StreamStatus
 {
     ByteSource.Link link = ByteSource.Link.online;
     bool ended; //! no byte will come
-    //! What comes can't be kept or seen: its spool can't be written, or the source can't be read
-    //! (DocumentState.sourceLost: a mapping that can't follow the spool too)
+    //! What comes can't be kept or seen: its spool can't be written, the source can't be read
+    //! (DocumentState.sourceLost: a mapping that can't follow the spool too), or a pass over what
+    //! came failed (DocumentState.error)
     bool failed;
     bool receiving; //! bytes came lately (StreamReport.receivingHold)
 }
 
-//! @brief StreamStatus of a document in `state`; `receiving` is decided by the document's clock (StreamReport)
+//! @brief StreamStatus of a document in `state` (failed too once the document is done for,
+//! DocumentState.error); `receiving` is decided by the document's clock (StreamReport)
 StreamStatus streamStatusOf(in DocumentState state, bool receiving) pure nothrow @nogc @safe
 {
-    return StreamStatus(state.link, !state.expectsMore, state.spoolFailed || state.sourceLost, receiving);
+    const failed = state.spoolFailed || state.sourceLost || state.error.text.length != 0;
+    return StreamStatus(state.link, !state.expectsMore, failed, receiving);
 }
 
 //! How far a document has got with its log, at one moment (Document.state)
@@ -469,6 +478,31 @@ struct OperationFinished
     Result result;
     UiText error; // set when result == Failed: for the user, translated where it is shown
     Duration elapsed; /// from its start to its end, as the document saw them (for profiling)
+}
+
+@("streamStatusOf: a document done for is a failed stream, ended or not")
+unittest
+{
+    DocumentState state;
+    state.expectsMore = false;
+    assert(!streamStatusOf(state, false).failed);
+    state.error = UiText("the operation was terminated unexpectedly");
+    assert(streamStatusOf(state, false).failed, "a pass over what came failed");
+}
+
+@("streamWaitOf: a stream whose bytes can't be kept, with no record, says so; with records it shows them")
+unittest
+{
+    DocumentState state;
+    state.indexed = true;
+    state.spoolFailed = true;
+    state.link = ByteSource.Link.disconnected;
+    assert(streamWaitOf(state) == StreamWait.unkept);
+    state.indexed = false;
+    assert(streamWaitOf(state) == StreamWait.none, "bytes taken, not split yet");
+    state.indexed = true;
+    state.records = 1;
+    assert(streamWaitOf(state) == StreamWait.none);
 }
 
 @("streamWaitSettled: not while bytes are split, unless there are records already")

@@ -368,11 +368,14 @@ struct LogIndex
     private void enforceSourceAvailable()
     {
         if (_store.lost)
-            throw new UiTextException(sourceLostText());
+            throw new UiTextException(sourceLostText(_store.ringLimit != 0)); // a stream keeps a ring
     }
 
     /// The error of an operation the loss of the file fails
-    static UiText sourceLostText() @safe => uiText("the file is no longer available");
+    static UiText sourceLostText(bool stream = false) @safe
+    {
+        return stream ? uiText("the stream is no longer available") : uiText("the file is no longer available");
+    }
 
     //! @return the size of the log in bytes, as its source has it now: kept
     //! once its file is lost
@@ -1264,6 +1267,13 @@ version (unittest)
             _file.close();
         }
     }
+}
+
+@("LogIndex.sourceLostText: of a stream it says the stream")
+unittest
+{
+    assert(LogIndex.sourceLostText(true) == uiText("the stream is no longer available"));
+    assert(LogIndex.sourceLostText() == uiText("the file is no longer available"));
 }
 
 @("LogIndex: the indexes take memory as they fill, not for the whole file")

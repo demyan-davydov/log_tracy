@@ -103,14 +103,14 @@ export const logTableSingleLine = on => Window.this.xcall("logTableSingleLine", 
 
 // All the columns of the document (the rules may test any of them)
 export const columns = docId => parsed(xcall("getColumns", docId), []);
-// Sets or clears the anchor of a message: { refused, max, full, pending, rows },
-// refused: "limit" | "unavailable" (nothing changed then), null if done; max: the
+// Sets or clears the anchor of a message: { refused, stream, max, full, pending, rows },
+// refused: "limit" | "unavailable" | "gone" (nothing changed then), null if done; max: the
 // anchor limit; full: no room for another anchor (the text: anchorRefusalText in
 // pane-commands.js); pending: taken while a pass runs, onAnchorApplied tells its
 // rows later; rows: the rows it changed now, { message, anchored, main, search },
 // null if refused, pending or no row came or went
 export const setAnchor = (docId, messageIndex, value) =>
-    parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, max: 0, full: false, pending: false, rows: null });
+    parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false, rows: null });
 export const cancelMainView = docId => xcall("cancelMainView", docId);
 export const cancelSearchView = docId => xcall("cancelSearchView", docId);
 
