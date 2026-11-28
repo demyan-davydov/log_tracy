@@ -895,6 +895,18 @@ struct AsMapView
     }
 }
 
+@("SciterValueConstView.tryGet: a double takes an int of the script as well as a float")
+unittest
+{
+    double number;
+    auto small = SciterValue(42);
+    assert(SciterValueConstView(small.raw).tryGet(number) && number == 42);
+    auto large = SciterValue(3_000_000_000.0);
+    assert(SciterValueConstView(large.raw).tryGet(number) && number == 3_000_000_000.0);
+    auto text = SciterValue("42"w);
+    assert(!SciterValueConstView(text.raw).tryGet(number));
+}
+
 @("SciterValue")
 unittest
 {

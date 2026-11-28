@@ -74,7 +74,8 @@ bool runScript(TableControl control, const(char)[] method, const(SCITER_VALUE)* 
     final switch (answer.kind)
     {
     case ScriptResult.Kind.nothing: break;
-    case ScriptResult.Kind.number: resultView = cast(int) answer.value; break;
+    // A double: the rows of a stream are numbered past the int of Sciter with time
+    case ScriptResult.Kind.number: resultView = cast(double) answer.value; break;
     case ScriptResult.Kind.text: resultView = answer.text; break;
     }
     return true;

@@ -732,13 +732,15 @@ final class AppSession
     /// change (its file is lost). The script writes the text (plural forms of
     /// the limit: trn). The anchors are kept in the settings of the file, as its
     /// filters are.
-    string setAnchor(DocumentId docId, int messageIndex, bool value)
+    string setAnchor(DocumentId docId, double messageIndex, bool value)
     {
         import domain.anchors : Anchors;
 
         auto doc = _documents.doc(docId);
-        const change = messageIndex < 0 ? AnchorChange(AnchorRefusal.unavailable)
-            : doc.setAnchor(cast(size_t) messageIndex, value);
+        // A number of the script: whole, of a message there can be (a NaN is none of these)
+        const whole = messageIndex >= 0 && messageIndex <= uint.max && messageIndex == cast(size_t) messageIndex;
+        const change = whole ? doc.setAnchor(cast(size_t) messageIndex, value)
+            : AnchorChange(AnchorRefusal.unavailable);
         if (change)
             saveAnchors(docId);
         JSONValue json = ["full": doc.anchorsFull];
@@ -2924,6 +2926,13 @@ unittest
     assert(!answer["stream"].boolean, "a file: its refusal says the file");
     doc.anchorChange = AnchorChange.init;
     assert(parseJSON(f.session.setAnchor(id, -1, true))["refused"].str == "unavailable", "no such message");
+    assert(parseJSON(f.session.setAnchor(id, double.nan, true))["refused"].str == "unavailable");
+    assert(parseJSON(f.session.setAnchor(id, 1.5, true))["refused"].str == "unavailable", "no whole number");
+    assert(parseJSON(f.session.setAnchor(id, 1.0e30, true))["refused"].str == "unavailable");
+    doc.anchorChange = AnchorChange(AnchorRefusal.none, true);
+    doc.anchored = null;
+    f.session.setAnchor(id, 3_000_000_000.0, true); // a stream numbers past int.max with time
+    assert(doc.anchored == [3_000_000_000UL]);
 
     const stream = f.session.openFile("tcp://127.0.0.1:3490").docId;
     f.docOf("tcp://127.0.0.1:3490").anchorChange = AnchorChange(AnchorRefusal.gone);
