@@ -314,7 +314,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     The "Filters" tab has a dot after its name while some rule works on the log (an enabled,
     applied rule of an enabled set, markers too), so a filtered log is seen with another page
     open; the dot grows in and out, the tab keeps its width.
-43. **File Info.** Path, Size (physical size with the record count next to it), Format (a plate
+43. **File Info.** Path, Size (physical size with the record count next to it, of what is kept;
+    for a stream whose earliest records its ring let go, "· N earlier records removed" after it,
+    muted, wrapped as one piece; "· earlier records removed" with no count for a log opened anew
+    over such a capture, which counts its records from 0), Format (a plate
     with a ground, as the badge of a file of the New Tab, adding no height to the line; with
     "Reopen as" after it, rule 51; none for a log with no format, its file lost), and for a DLT
     log FIBEX last: the path of the FIBEX with "file" or "folder" after it (or that there is
@@ -392,13 +395,14 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     for or a rotation makes (Retry, Reopen as, a file truncated) start with no search, as before.
 56. **The tab of a stream shows its state by a mark before its name.** A shape and a color:
     a green triangle (play) while bytes come, kept a while after the last ones so that a stream
-    sending in bursts doesn't flicker (2 s, a trial value to look at: `LogDocument.receivingHold`); a green dot when connected (a port open) and nothing
+    sending in bursts doesn't flicker (2 s, a trial value to look at: `StreamReport.receivingHold`); a green dot when connected (a port open) and nothing
     comes; a yellow dot while the connection (the port) is tried again; a grey square (stop)
     when the stream has ended, what came kept; a red square when what comes can't be kept or
-    seen (its spool can't be written, its source can't be read). Its `title` says the state only
+    seen (its spool can't be written, its source can't be read, a pass over what came failed). Its `title` says the state only
     (no address, no counts); a held tab shows no title. A tab of a file has no mark.
 57. **A stream is named by its kind, then where it comes from**, the kind as the stream dialog
     names it and not translated: `TCP host:port`, `UDP :port`, `UART ttyUSB0 @ 9600`. So tabs of
     two kinds on one port differ, and every name has the same form. Its menus say what it has:
     Copy Address and Copy Name, not Copy Path and Copy File Name (a stream has no file); its
-    File Info page says Address, not Path.
+    File Info page says Address, not Path. Its failures say the stream too ("The stream is no
+    longer available"); an empty one whose bytes can't be kept says so and what to do.

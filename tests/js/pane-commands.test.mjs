@@ -144,3 +144,9 @@ test("no query was run: nothing starts again; one that doesn't start any more sa
     assert.deepEqual(refused.search, noSearch);
     assert.ok(refused.message.includes("no such column"));
 });
+
+test("a refused anchor of a stream, or of a message gone with the earlier records, says so", () => {
+    assert.equal(anchorRefusalText({ refused: "unavailable", max: 16, stream: true }), "The stream is no longer available");
+    assert.equal(anchorRefusalText({ refused: "gone", max: 16, stream: true }),
+        "The message was removed with the earlier records");
+});

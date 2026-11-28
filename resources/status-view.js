@@ -6,10 +6,15 @@
 // search) shows its progress and Cancel in the strip under it (.view-progress),
 // the table showing what it found so far: never over it (pane-state.js tableStep).
 
-import { tr } from "i18n/i18n.js";
+import { tr } from "./i18n/i18n.js";
 
 export function percent(progress) {
     return Math.round(progress * 100);
+}
+
+// The title of the view of a log that can't be read any more: of a file, or of a stream
+export function lostTitle(stream) {
+    return stream ? tr("The stream is no longer available") : tr("The file is no longer available");
 }
 
 // The main view: the texts of each status covering the table (but the lost
@@ -18,7 +23,10 @@ export const mainViewStatus = {
     // The status over the table: its title, and the line under it (what the
     // user can do, or the error)
     covers: {
-        loadFailed: { title: () => tr("Failed to load the file"), detail: (vm) => vm.error || "" },
+        loadFailed: {
+            title: (vm) => vm.stream ? tr("Failed to read the stream") : tr("Failed to load the file"),
+            detail: (vm) => vm.error || "",
+        },
         filterCancelled: {
             title: () => tr("Filter cancelled"),
             detail: () => tr("Change or clear the filters to show messages again"),
@@ -31,6 +39,11 @@ export const mainViewStatus = {
             detail: (vm) => vm.byPort
                 ? tr("The port is tried again until it opens")
                 : tr("The connection is tried again until it succeeds"),
+        },
+        // A stream with no record whose bytes can't be kept (its spool can't be written)
+        streamUnkept: {
+            title: () => tr("The stream can't be kept"),
+            detail: () => tr("Close the tab and open the stream again"),
         },
         streamWaiting: {
             title: () => tr("Waiting for the first message..."),
@@ -50,7 +63,7 @@ export const searchViewStatus = {
         waitingForView: { title: () => tr("Waiting for the log view...") },
         searchCancelled: { title: () => tr("Search cancelled"), detail: () => tr("Run the search again to see results") },
         searchFailed: { title: () => tr("Search failed"), detail: (vm) => vm.error || "" },
-        sourceLost: { title: () => tr("The file is no longer available") },
+        sourceLost: { title: (vm) => lostTitle(vm.stream) },
     },
     progress: {
         searching: (vm) => tr("Searching... {percent}%", { percent: percent(vm.progress) }),

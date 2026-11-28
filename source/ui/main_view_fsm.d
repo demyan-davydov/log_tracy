@@ -93,6 +93,13 @@ struct StreamWaitingView
     bool byPort; /// as StreamConnectingView.byPort
 }
 
+/// A stream with no record whose bytes can't be kept: the document has to be closed
+struct StreamUnkeptView
+{
+    enum status = "streamUnkept";
+    bool loading; /// as StreamConnectingView.loading
+}
+
 /// The file can't be read any more; the document has to be reopened or closed
 struct SourceLostView
 {
@@ -101,7 +108,7 @@ struct SourceLostView
 
 /// What the main view shows: exactly one of the views above
 alias MainViewModel = SumType!(LoadingFileView, LoadFailedView, ReadyView, FilteringView,
-    FilterCancelledView, FilterFailedView, StreamConnectingView, StreamWaitingView, SourceLostView);
+    FilterCancelledView, FilterFailedView, StreamConnectingView, StreamWaitingView, StreamUnkeptView, SourceLostView);
 
 /// Receives the view to show each time it changes
 interface MainViewSink
@@ -192,6 +199,9 @@ private void showContent(View)(ref MainViewContext c, View view)
         break;
     case StreamWait.waiting:
         show(c, StreamWaitingView(loading, c.byPort));
+        break;
+    case StreamWait.unkept:
+        show(c, StreamUnkeptView(loading));
         break;
     }
 }
@@ -828,6 +838,16 @@ unittest
     f.start(Document.Operation.BuildFilterIndex);
     f.finish(Document.Operation.BuildFilterIndex, OperationFinished.Result.Completed);
     assert(f.sink.last.match!((StreamWaitingView v) => true, _ => false), "the wait told meanwhile");
+}
+
+@("MainViewFsm: a stream whose bytes can't be kept covers its empty view, saying so")
+unittest
+{
+    auto f = Fixture.started();
+    f.process(StreamWaitChanged(StreamWait.unkept));
+    assert(f.sink.last.match!((StreamUnkeptView v) => v.loading, _ => false));
+    f.finish(loadOperation, Result.Completed);
+    assert(f.sink.last.match!((StreamUnkeptView v) => !v.loading, _ => false), "loaded");
 }
 
 @("MainViewFsm: a wait shown instead of a load says the content is still being built")

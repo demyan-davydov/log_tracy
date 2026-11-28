@@ -101,22 +101,16 @@ export const logTableSingleLine = on => Window.this.xcall("logTableSingleLine", 
 
 // ── The views ────────────────────────────────────────────────────────────────
 
-// The row of the main / search view that shows message `messageIndex`, null if none does
-export const mainViewPosition = (docId, messageIndex) => xcall("getMainViewPosition", docId, messageIndex);
-export const searchViewPosition = (docId, messageIndex) => xcall("getSearchViewPosition", docId, messageIndex);
-// The row of the main view Go to Message lands on for message `messageIndex`: its own,
-// or of the first message after it shown, else the last row; null for an empty view
-export const mainViewNearestPosition = (docId, messageIndex) => xcall("getMainViewNearestPosition", docId, messageIndex);
 // All the columns of the document (the rules may test any of them)
 export const columns = docId => parsed(xcall("getColumns", docId), []);
-// Sets or clears the anchor of a message: { refused, max, full, pending, rows },
-// refused: "limit" | "unavailable" (nothing changed then), null if done; max: the
+// Sets or clears the anchor of a message: { refused, stream, max, full, pending, rows },
+// refused: "limit" | "unavailable" | "gone" (nothing changed then), null if done; max: the
 // anchor limit; full: no room for another anchor (the text: anchorRefusalText in
 // pane-commands.js); pending: taken while a pass runs, onAnchorApplied tells its
 // rows later; rows: the rows it changed now, { message, anchored, main, search },
 // null if refused, pending or no row came or went
 export const setAnchor = (docId, messageIndex, value) =>
-    parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, max: 0, full: false, pending: false, rows: null });
+    parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false, rows: null });
 export const cancelMainView = docId => xcall("cancelMainView", docId);
 export const cancelSearchView = docId => xcall("cancelSearchView", docId);
 
@@ -129,7 +123,9 @@ export const startChipSearch = (docId, chips) => message(xcall("startChipSearch"
 export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), []);
 // Removes a query [chips] from the history of the file: whether it was there
 export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.stringify(chips)) === true;
-// {name, path, stream, format, formatId, bytes, records, descriptions} of the document for its File Info page,
+// {name, path, stream, format, formatId, detectedId, bytes, records, firstRecord, openedTrimmed, descriptions} of the document for
+// its File Info page (bytes and records of the live part, firstRecord the index of the first message left,
+// openedTrimmed: opened anew over a capture whose head had gone, its records counting from 0),
 // null if it isn't open. stream: an address, not a file. descriptions: null for a log that takes none (no FIBEX row), else
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);

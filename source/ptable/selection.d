@@ -19,6 +19,26 @@ struct Selection
     Position anchor, focus;
 }
 
+/// The selection after the rows before `gone` went from the top: an end left is `gone` rows lower, an end that went is the start
+/// of the first row left (the rest of the text stays selected). False if both went: nothing of it is left
+bool dropHead(ref Selection selection, size_t gone) pure nothrow @nogc @safe
+{
+    static bool shift(ref Position at, size_t gone)
+    {
+        if (at.row < gone)
+        {
+            at = Position(0, 0, Position.begin);
+            return false;
+        }
+        at.row -= gone;
+        return true;
+    }
+
+    const anchorLeft = shift(selection.anchor, gone);
+    const focusLeft = shift(selection.focus, gone);
+    return anchorLeft || focusLeft;
+}
+
 /// The selection in the order of the text
 struct TextRange
 {
@@ -123,6 +143,15 @@ bool isDrag(double pressX, double pressY, double x, double y) pure nothrow @nogc
     import std.math : hypot;
 
     return hypot(x - pressX, y - pressY) >= dragThreshold;
+}
+
+@("dropHead: the ends of a selection left are as many rows lower, one gone is the start of the first row left, both gone is none")
+unittest
+{
+    auto s = Selection(Position(9, 2, 4), Position(3, 1, 7));
+    assert(dropHead(s, 2) && s == Selection(Position(7, 2, 4), Position(1, 1, 7)));
+    assert(dropHead(s, 4) && s == Selection(Position(3, 2, 4), Position(0, 0, Position.begin)), "its start went: from the first row left");
+    assert(!dropHead(s, 4), "both went");
 }
 
 @("textRange: in the order of the text whichever end was first")

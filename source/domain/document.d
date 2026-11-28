@@ -24,6 +24,7 @@ enum AnchorRefusal
 {
     none, /// not refused: the anchor is as asked
     unavailable, /// the document can't change: its source is lost, or there is no such message
+    gone, /// the message went with the head of the log (the ring of a stream)
     limit, /// no room for another anchor (Anchors.MaxAnchors)
 }
 
@@ -86,6 +87,11 @@ interface DocumentView
     //! @return false if the view doesn't show that message
     bool positionOf(size_t realIndex, out size_t position);
 
+    //! The first position of the view: the rows before it went with the head of the log (the
+    //! ring of a stream), the positions of the others stay. A view built anew (a filter, a search)
+    //! begins at its own first, lower too
+    size_t firstPosition() nothrow @nogc;
+
     //! @brief The position in the view of the message `realIndex`, or of the first
     //! message after it the view shows, else of its last row (Go to Message)
     //! @return false if the view is empty
@@ -95,16 +101,22 @@ interface DocumentView
 //! Why a stream shows no record yet: what the window says over its empty table
 enum StreamWait
 {
-    none, //! not a stream, or its records are there (or no more will come)
+    none, //! not a stream, or its records are there (or it ended, with nothing to say of that)
     connecting, //! the server or the port is not there yet, or gone (a local port that can't be bound): tried again
     waiting, //! connected, no whole record came yet (bytes may have: a line without its end)
+    unkept, //! its bytes can't be kept (DocumentState.spoolFailed) and no record came of them
 }
 
-//! @brief StreamWait of a document: of one that expects bytes and has no record
+//! @brief StreamWait of a stream's document with no record: one that expects bytes, or one
+//! that ended because they can't be kept (unkept)
 StreamWait streamWaitOf(in DocumentState state) pure nothrow @nogc @safe
 {
     // Not while bytes taken are being split (a capture opened anew): there is nothing to wait for
-    if (!state.expectsMore || state.records > 0 || !state.indexed)
+    if (state.records > 0 || !state.indexed)
+        return StreamWait.none;
+    if (state.spoolFailed)
+        return StreamWait.unkept; // ended by it: nothing will come
+    if (!state.expectsMore)
         return StreamWait.none;
     return state.link == ByteSource.Link.online ? StreamWait.waiting : StreamWait.connecting;
 }
@@ -122,16 +134,19 @@ struct StreamStatus
 {
     ByteSource.Link link = ByteSource.Link.online;
     bool ended; //! no byte will come
-    //! What comes can't be kept or seen: its spool can't be written, or the source can't be read
-    //! (DocumentState.sourceLost: a mapping that can't follow the spool too)
+    //! What comes can't be kept or seen: its spool can't be written, the source can't be read
+    //! (DocumentState.sourceLost: a mapping that can't follow the spool too), or a pass over what
+    //! came failed (DocumentState.error)
     bool failed;
-    bool receiving; //! bytes came lately (LogDocument.receivingHold)
+    bool receiving; //! bytes came lately (StreamReport.receivingHold)
 }
 
-//! @brief StreamStatus of a document in `state`; `receiving` is decided by the document's clock
+//! @brief StreamStatus of a document in `state` (failed too once the document is done for,
+//! DocumentState.error); `receiving` is decided by the document's clock (StreamReport)
 StreamStatus streamStatusOf(in DocumentState state, bool receiving) pure nothrow @nogc @safe
 {
-    return StreamStatus(state.link, !state.expectsMore, state.spoolFailed || state.sourceLost, receiving);
+    const failed = state.spoolFailed || state.sourceLost || state.error.text.length != 0;
+    return StreamStatus(state.link, !state.expectsMore, failed, receiving);
 }
 
 //! How far a document has got with its log, at one moment (Document.state)
@@ -142,6 +157,13 @@ struct DocumentState
     //! The records that can be read (the length of Records): those before a message
     //! still open stay out until it closes (PartedFormat)
     size_t records;
+    //! Where the live part begins: the ring of a stream let the bytes before `head` go, and the
+    //! records before `firstRecord`, whose numbers the records left keep. 0 for a log that keeps all
+    size_t head;
+    size_t firstRecord; /// ditto
+    //! Opened anew over a capture whose head had gone already: its records count from 0, how many
+    //! went before them is not known
+    bool openedTrimmed;
     bool loaded; /// the load reached the end of the log once (a source may grow after)
     bool sourceLost; /// its file can't be read any more (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (a stream that is connected)
@@ -206,6 +228,11 @@ interface Document
     //! only one of the two may poll the source they share
     //! @throws Exception if the format can't read it
     Document reopenedOver(FormatChoice choice, bool byHand);
+
+    //! Its holder follows it no more (it asked to be opened anew, ReopenWanted, and that failed): a
+    //! stream takes no more bytes, which nobody would trim (RingSource.stopTaking); what it took
+    //! stays readable while the document is open (a Retry connects anew). Nothing for a file
+    void stopTaking();
 
     //! What the descriptions of its format are: those the records are decoded by, those being
     //! read or that couldn't be (DescriptionsChanged tells a change)
@@ -398,6 +425,15 @@ struct AnchorApplied
     AnchorRows rows;
 }
 
+//! The ring of a stream let the head of the log go (the records before the first left, their rows
+//! from the top of the views): the positions of the rows left stay, each view begins at its first
+//! now (DocumentView.firstPosition: read there, not kept here, since a view built anew meanwhile
+//! begins at its own). Published before any event that follows the trim (the ends of the operations
+//! its pass ends with, the events of later passes) and delivered in the round of the trim
+struct HeadTrimmed
+{
+}
+
 //! The file of the document is to be opened anew by its holder: it got shorter than what was
 //! read of it (truncated: a rotation by copying it and emptying it; by formatChoice), or it was
 //! empty when opened and its first bytes tell another format than guessed (formatTold: by
@@ -446,6 +482,31 @@ struct OperationFinished
     Result result;
     UiText error; // set when result == Failed: for the user, translated where it is shown
     Duration elapsed; /// from its start to its end, as the document saw them (for profiling)
+}
+
+@("streamStatusOf: a document done for is a failed stream, ended or not")
+unittest
+{
+    DocumentState state;
+    state.expectsMore = false;
+    assert(!streamStatusOf(state, false).failed);
+    state.error = UiText("the operation was terminated unexpectedly");
+    assert(streamStatusOf(state, false).failed, "a pass over what came failed");
+}
+
+@("streamWaitOf: a stream whose bytes can't be kept, with no record, says so; with records it shows them")
+unittest
+{
+    DocumentState state;
+    state.indexed = true;
+    state.spoolFailed = true;
+    state.link = ByteSource.Link.disconnected;
+    assert(streamWaitOf(state) == StreamWait.unkept);
+    state.indexed = false;
+    assert(streamWaitOf(state) == StreamWait.none, "bytes taken, not split yet");
+    state.indexed = true;
+    state.records = 1;
+    assert(streamWaitOf(state) == StreamWait.none);
 }
 
 @("streamWaitSettled: not while bytes are split, unless there are records already")

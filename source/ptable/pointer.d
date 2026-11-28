@@ -54,6 +54,18 @@ struct PressTracker
     bool hasPosition() const { return _hasPosition; }
     Position position() const { return _position; }
 
+    /// The rows before `gone` went from the top: the position pressed is `gone` rows lower. False if its row went (the caller
+    /// cancels the press)
+    bool dropHead(size_t gone)
+    {
+        if (!_pressed || !_hasPosition)
+            return true;
+        if (_position.row < gone)
+            return false;
+        _position.row -= gone;
+        return true;
+    }
+
     /// The mouse moved to (x, y): true once the press is a drag (and stays so until it ends)
     bool dragged(double x, double y)
     {
@@ -98,6 +110,15 @@ unittest
     const dragged = p.end();
     assert(dragged.wasPressed && !dragged.click);
     assert(!p.pressed);
+}
+
+@("PressTracker.dropHead: the position pressed is as many rows lower, a press on a row gone is to be cancelled")
+unittest
+{
+    PressTracker p;
+    p.begin(10, 10, true, Position(5, 1, 4), 2);
+    assert(p.dropHead(2) && p.position == Position(3, 1, 4));
+    assert(!p.dropHead(4));
 }
 
 @("PressTracker: a press on no text is no click")

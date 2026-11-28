@@ -10,12 +10,13 @@ const incomplete = { address: null, wrong: null };
 const wrong = field => ({ address: null, wrong: field });
 
 // The host of a tcp address from what is typed (spaces around cut off, in lower case: names of
-// hosts don't differ by case), the brackets of an IPv6 address put on; null if it can't be one
+// hosts don't differ by case), the brackets of an IPv6 address put on; null if it can't be one,
+// "" while it may be an IPv6 address still being typed
 function hostOf(typed) {
     let host = typed.toLowerCase();
     const bracketed = host.startsWith("[");
     if (bracketed) {
-        if (!host.endsWith("]")) return null;
+        if (!host.endsWith("]")) return /^\[[0-9a-f:.]*(%[\w.-]*)?$/.test(host) ? "" : null;
         host = host.slice(1, -1);
         if (!host.includes(":")) return null;
     }
@@ -23,7 +24,10 @@ function hostOf(typed) {
     if (!host.includes(":")) return host;
     // An IPv6 address: groups of hex digits, "::" and maybe a zone; a name with one colon is a
     // host and a port typed together
-    return /^[0-9a-f]*(:[0-9a-f.]*){2,}(%[\w.-]+)?$/.test(host) ? `[${host}]` : null;
+    if (/^[0-9a-f]*(:[0-9a-f.]*){2,}(%[\w.-]+)?$/.test(host)) return `[${host}]`;
+    // One colon between groups of hex digits may start an address ("2001:d"); with digits only
+    // after it, it reads as a host and a port typed together ("cafe:3490"), said wrong
+    return !bracketed && /^[0-9a-f]{0,4}:([0-9a-f]{0,4})$/.test(host) && !/:\d+$/.test(host) ? "" : null;
 }
 
 // Whether `typed` (cut of spaces around) is a port: a number from 1 to 65535

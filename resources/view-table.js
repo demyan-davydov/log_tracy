@@ -12,7 +12,7 @@
 import * as backend from "backend.js";
 import { LogTableView } from "log-table-view.js";
 import { noTable, tableStep, jumpStep, showsRowsOf } from "pane-state.js";
-import { mainViewStatus, searchViewStatus, showProgress, showStatus } from "status-view.js";
+import { lostTitle, mainViewStatus, searchViewStatus, showProgress, showStatus } from "status-view.js";
 
 // True if `element` is `root` or inside it (and still in the document)
 function isInside(element, root) {
@@ -23,11 +23,12 @@ function isInside(element, root) {
 export class ViewTable {
     // @param docId - the document whose rows the table shows
     // @param elements - { table (the slot the log table fills), status (the status view over it),
-    //   progress (the strip under it) }
+    //   progress (the strip under it), isStream(): the document is a stream (its texts say so) }
     // @param statusTexts - mainViewStatus or searchViewStatus (status-view.js)
     // @param search - false: the main view of the document, true: its search view
-    constructor(docId, { table, status, progress }, statusTexts, search) {
+    constructor(docId, { table, status, progress, isStream = () => false }, statusTexts, search) {
         this.docId = docId;
+        this.isStream = isStream;
         this.table = table;
         this.logTable = new LogTableView(docId, search, table);
         this.statusView = status;
@@ -73,7 +74,12 @@ export class ViewTable {
 
     // Fills `cover` (one of covers) with the view `vm`
     fillCover(cover, vm) {
-        showStatus(cover, vm, this.statusTexts);
+        this.showStatusIn(cover, vm);
+    }
+
+    // The texts of the view `vm` in the status view `cover`, worded for a stream when it is one
+    showStatusIn(cover, vm) {
+        showStatus(cover, { ...vm, stream: this.isStream() }, this.statusTexts);
     }
 
     // The status view covering the table now, null if none
@@ -81,9 +87,9 @@ export class ViewTable {
         return this.covers.find(view => view.style.display === "block") ?? null;
     }
 
-    // The position of message `index` in the view (backend), null if it hasn't it
+    // The row of message `index` in the table of the view, null if it hasn't it: the table's row (a row is valid only now)
     positionOf(index) {
-        throw new Error("ViewTable.positionOf: of a subclass");
+        return this.logTable.rowOf(index);
     }
 
     // Shows the view as its machine shows it: the table (with the progress of
@@ -106,7 +112,7 @@ export class ViewTable {
 
     // The texts of the status and the progress shown again: the language changed
     renderTexts() {
-        if (this.status) showStatus(this.statusView, this.status, this.statusTexts);
+        if (this.status) this.showStatusIn(this.statusView, this.status);
         if (this.running) showProgress(this.progress, this.running, this.statusTexts);
     }
 
@@ -183,8 +189,18 @@ export class MainViewTable extends ViewTable {
     }
 
     fillCover(cover, vm) {
-        if (cover === this.lostView) this.lostView.$(".source-lost-path").innerText = this.path || "";
-        else super.fillCover(cover, vm);
+        if (cover !== this.lostView) return super.fillCover(cover, vm);
+        this.showLostTitle();
+        this.lostView.$(".source-lost-path").innerText = this.path || "";
+    }
+
+    showLostTitle() {
+        this.lostView.$(".status-title").innerText = lostTitle(this.isStream());
+    }
+
+    renderTexts() {
+        super.renderTexts();
+        if (this.shownCover() === this.lostView) this.showLostTitle();
     }
 
     update() {
@@ -198,10 +214,6 @@ export class MainViewTable extends ViewTable {
         this.lostView.$(".source-lost-error").innerText = text;
     }
 
-    positionOf(index) {
-        return backend.mainViewPosition(this.docId, index);
-    }
-
     cancel() {
         backend.cancelMainView(this.docId);
         this.cancelled(); // the filter boxes changed
@@ -211,7 +223,7 @@ export class MainViewTable extends ViewTable {
     // the keyboard in the table, brought into view when it is not (jumpStep); the search table follows it as a click (the panel's).
     // Nothing while the table shows no rows (a status view covers it). @returns true if it went
     goToMessage(index) {
-        const step = jumpStep(this.shown, this.currentView(), () => backend.mainViewNearestPosition(this.docId, index));
+        const step = jumpStep(this.shown, this.currentView(), () => this.logTable.rowOf(index, true));
         if (!step) return false;
         this.logTable.showRow(step);
         this.logTable.element.state.focus = true;
@@ -228,10 +240,6 @@ export class SearchViewTable extends ViewTable {
 
     currentView() {
         return this.view ?? { status: "ready", canCancel: false, dataVersion: null };
-    }
-
-    positionOf(index) {
-        return backend.searchViewPosition(this.docId, index);
     }
 
     cancel() {

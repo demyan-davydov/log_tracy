@@ -48,6 +48,23 @@ final class TableSelection
         return true;
     }
 
+    /// The rows before `gone` went from the top: the text selected keeps what is left of it, the press its position, as many rows
+    /// lower (`dropHead` of a selection). False if the row of the press went: the caller cancels it
+    bool dropHead(size_t gone)
+    {
+        import ptable.selection : dropHeadOf = dropHead;
+
+        if (_text.has)
+        {
+            auto kept = _text.selection;
+            if (dropHeadOf(kept, gone))
+                _text.set(true, kept);
+            else
+                _text.set(false);
+        }
+        return _press.dropHead(gone);
+    }
+
     // ---- the press ----
 
     /// A press at (x, y) on the text position `at` (`hasPosition` false: on no text) in `column`

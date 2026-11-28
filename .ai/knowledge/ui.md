@@ -35,12 +35,17 @@ behaviour: `.ai/knowledge/sciter.md`.
   `--stream-*` of the themes) with its title from `resources/stream-status.js`. Its receiving hold
   ends on the rounds of `onIdle`, as the polls of the documents.
 - A stream with no record says why over its empty table: states of the main view
-  (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, texts in `status-view.js`), told by
+  (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, `streamUnkept` for one whose bytes
+  can't be kept, texts in `status-view.js`), told by
   the document (`domain.document.streamWaitOf`, `StreamWaitChanged`); the states with a cover of
   their own (a cancelled or failed filter, a lost source) stay on top. A stream had from a
   port (udp, serial: `byPort` of the views and of the mark, from `StreamAddress.byPort`) is
   worded by its port: "Opening the port..." while it can't be opened, "The port is open, no complete message yet" under the
-  title of the wait.
+  title of the wait. The texts of a lost source, a failed load and a refused anchor say the
+  stream for a stream: the script knows it by the mark of the tab (`DocumentPane.stream`,
+  `ViewTable.isStream`), a refused anchor by its answer (`stream`; `gone`: the message went
+  with the earlier records). File Info tells what went by `documentInfo.firstRecord` and
+  `openedTrimmed` (`file-info.js` `droppedText`).
 
 ## Document Panels
 
@@ -80,8 +85,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   Events). A panel remembers its focus by `focus`/`focusin`, not in `hide()`: the press has moved it to
   the strip by then.
 - The calls of a document's views, filters and search take its id first
-  (`backend.mainViewPosition(docId, message)`, ...); only the menu and Settings use the active
-  document.
+  (`backend.columns(docId)`, ...); only the menu and Settings use the active document. The row of
+  a message in a table is the table's (`LogTableView.rowOf`): the rows of a stream's table move
+  when the head of its log goes, so the script keeps messages, never rows.
 - The panel has one splitter, between the main table and the bottom panel (no side panel
   since the filters moved to the Filters page). Its size follows from the panel shown before
   and is written with the rest of `getAppState()` (`AppSettings.searchPanelHeight`; the
@@ -217,9 +223,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   slider drawn like a switch, with marks under it; its `RangeSlider` (two knobs) sets the
   levels of a rule (`rule-editor.htm`; the places to levels: `levelRange`, `levelsOfRange` of
   `rule-form.js`)
-- Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`;
-  the row it lands on (the nearest shown when filtered out) is
-  `backend.mainViewNearestPosition`, `MainViewTable.goToMessage`
+- Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`
+  (the indexes from the first message left, `documentInfo.firstRecord`); the row it lands on (the
+  nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `nearest`),
+  `MainViewTable.goToMessage`
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
 - Recent files: `recent-time.js`, `recent-file-menu.js`

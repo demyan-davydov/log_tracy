@@ -3,6 +3,7 @@
 // Tests: tests/js/pane-commands.test.mjs.
 import { tr, trn } from "./i18n/i18n.js";
 import { allFiles } from "./file-types.js";
+import { lostTitle } from "./status-view.js";
 
 // ── Search ───────────────────────────────────────────────────────────────────
 // The query is committed only by Enter or the Search button; editing it doesn't
@@ -96,9 +97,10 @@ export function filterExportDialog(canDlf, fileName) {
 // ── Anchors ──────────────────────────────────────────────────────────────────
 
 // What the user is told when the backend refused an anchor: its answer
-// { refused: "limit" | "unavailable" | null, max }; "" if it wasn't refused
+// { refused: "limit" | "unavailable" | "gone" | null, max, stream }; "" if it wasn't refused
 export function anchorRefusalText(answer) {
     if (answer.refused === "limit") return trn("{n} anchor at most", "{n} anchors at most", answer.max);
-    if (answer.refused === "unavailable") return tr("The file is no longer available");
+    if (answer.refused === "gone") return tr("The message was removed with the earlier records");
+    if (answer.refused === "unavailable") return lostTitle(answer.stream);
     return "";
 }

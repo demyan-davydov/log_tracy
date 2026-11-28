@@ -3,7 +3,7 @@
 //! their records are found in the order of the file, and says
 //! where each record goes: to the offset index as it is, to the index as the head of a
 //! message (its first part), or to the fragments of an open message (a later part). It
-//! keeps the open messages only, not their records; the tables are the store's.
+//! keeps the open messages only, not their records; the tables are domain/index/message_parts.
 module domain.index.part_joiner;
 
 import log_core.log_format : PieceKind, RecordPart;
@@ -157,7 +157,7 @@ struct PartJoiner
 
     //! @returns true if a message cut into pieces is open: whose the next records are is to
     //! be told (PartedFormat.partOf), any of them may go on with it
-    bool followsPieces() const pure nothrow @nogc
+    pragma(inline, true) bool followsPieces() const pure nothrow @nogc
     {
         return _cutOpen != 0;
     }
@@ -170,7 +170,7 @@ struct PartJoiner
     }
 
     //! @returns true if a message is open: the records from its head on wait for it
-    bool holding() const pure nothrow @nogc
+    pragma(inline, true) bool holding() const pure nothrow @nogc
     {
         return _open != 0;
     }

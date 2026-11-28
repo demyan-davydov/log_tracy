@@ -3,13 +3,14 @@ module log_core.byte_source;
 
 import utils.mapped_file : Growth, MappedFile;
 
-//! Where the bytes of a log come from: a file now, later a growing file or a
-//! stream spooled to disk. Records are addressed by their offset in data().
+//! Where the bytes of a log come from: a file, growing or not, or a stream spooled to
+//! disk. Records are addressed by their offset in data().
 interface ByteSource
 {
     //! All bytes available so far. The slice stays valid until close(). A
     //! source that isn't ended may give more later: a longer slice with
-    //! the same bytes at the same place, so what was read stays readable.
+    //! the same bytes at the same place, so what was read stays readable, but for the
+    //! head a source that keeps only some of its bytes let go (RingSource, State.head).
     const(ubyte)[] data() const pure nothrow @nogc;
 
     //! The connection to the source: where the bytes come from, not whether they can be read
@@ -41,6 +42,9 @@ interface ByteSource
         //! Where its bytes end: data()[0 .. tail] is what a reader of this state takes. It never
         //! gets smaller (a file made shorter is opened anew, PolledSource.truncated)
         size_t tail;
+        //! Where its live bytes begin: data()[0 .. head] is gone (RingSource.release) and is read
+        //! by nobody. It never gets smaller; 0 for a source that keeps every byte
+        size_t head;
         Flow flow;
         Link link;
         //! The bytes can't be read any more (the disk of the file was removed): data() reads as
@@ -107,6 +111,46 @@ interface PolledSource
     //! and emptying it). Its data can't be trusted past the new end: its holder opens it
     //! anew
     bool truncated() const nothrow @nogc;
+}
+
+//! The live bytes of `data` (ByteSource.data): from `head` (State.head), the only ones a reader
+//! may read; none if the head is past them (a holder that let the source go has no data)
+const(ubyte)[] liveBytes(return scope const(ubyte)[] data, size_t head) pure nothrow @nogc @safe
+{
+    return data[head < data.length ? head : data.length .. $];
+}
+
+@("liveBytes: from the head, none past the bytes")
+unittest
+{
+    const ubyte[] data = [1, 2, 3];
+    assert(liveBytes(data, 0) == data && liveBytes(data, 2) == [3]);
+    assert(liveBytes(data, 5).length == 0);
+}
+
+//! @brief A source that keeps only the last of its bytes, about limit() of them (a stream's spool):
+//! its holder tells it where the bytes no reader needs end (the start of a record, or any place
+//! among bytes of none: the source knows no records), and it gives their room back. Called by the
+//! holder that polls it, on its thread
+interface RingSource
+{
+    //! The bytes it keeps: its holder releases the head once it has more. 0: it keeps every byte
+    size_t limit() const nothrow @nogc;
+
+    //! @brief Nobody reads the bytes before `head` from now on: state().head tells it at once, their
+    //! room is given back later (their disk by the thread that writes them, at its next write or
+    //! as it ends; a head released after it ended keeps its disk till close()). A head before the
+    //! last one is ignored; `head` is not past the tail of a state.
+    //! Every reader of data() must stop at the head first, whoever holds the source (another
+    //! holder of a SharedSource too): a read below it gives zeros on Posix, and on Windows, where
+    //! the memory of the head is let go, it is a fault nobody catches
+    void release(size_t head) nothrow @nogc;
+
+    //! @brief Takes no more bytes and keeps what it has: the stream ends as if its connection had
+    //! closed (disconnected, then ended), its bytes stay readable. For a limit of what a log
+    //! can hold reached, or a holder that can't follow it any more: a part of the contract of a
+    //! source that keeps only some of its bytes, not of the ring itself. Idempotent
+    void stopTaking() nothrow;
 }
 
 //! @brief A file mapped into memory, which grows as the file is written (PolledSource).

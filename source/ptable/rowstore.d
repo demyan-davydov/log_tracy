@@ -129,10 +129,16 @@ final class RowStore : ColumnClient
     {
         if (change.kind == ModelChange.Kind.looks)
             return false; // the texts and the heights are the same: what is known of the rows and the widths stays, the next pass reads them
+        if (change.kind == ModelChange.Kind.headGone)
+        {
+            dropHead(change.last);
+            return false; // the text selected goes with its rows: the table's (`Table.modelChanged`)
+        }
         _fitDirty = true;
         final switch (change.kind)
         {
         case ModelChange.Kind.looks:
+        case ModelChange.Kind.headGone:
             assert(false);
         case ModelChange.Kind.everything:
         case ModelChange.Kind.columns:
@@ -146,6 +152,19 @@ final class RowStore : ColumnClient
             _cache.removeRange(change.first, change.last);
             return false;
         }
+    }
+
+    // The rows before `gone` went from the top: what is known of the others stays, as the rows they are now. The widths were fit to
+    // the same rows, now `gone` lower: they stay, unless the first row left is in the window (it may head its group now, a plate
+    // the widths have not met). A window whose first row went shows others: fit anew
+    private void dropHead(size_t gone)
+    {
+        _cache.dropHead(gone);
+        if (_fitFirst >= size_t.max - 1)
+            return; // fit to no window yet
+        if (gone >= _fitFirst && gone < _fitFirst + _fitCount)
+            _fitDirty = true;
+        _fitFirst = _fitFirst >= gone ? _fitFirst - gone : size_t.max - 1;
     }
 
     /// The layout told a change; true if the cells the text is picked by have moved
@@ -439,6 +458,50 @@ unittest
     assert(store.fitStart(rows(5, 7)) is host.least, "the window moved: from the least widths");
     show(5, 7);
     assert(host.layout.width("n") < wide, "the column narrows to the rows now in it");
+}
+
+@("RowStore: rows gone from the top leave the widths fit to the same rows; the first row left in the window, or a window gone, fits them anew")
+unittest
+{
+    import ptable.model : ModelChange, NumbersModel;
+
+    RowSlot[] rows(size_t first, size_t count)
+    {
+        RowSlot[] slots;
+        foreach (i; 0 .. count)
+            slots ~= RowSlot(first + i, i * 16.0, 16);
+        return slots;
+    }
+
+    RowSlot[] window;
+    auto model = new NumbersModel(100);
+    auto host = new ColumnHost;
+    auto store = new RowStore(model, host, portsOf(new Painter), () => cast(const(RowSlot)[]) window);
+    bool widthChanged;
+    store.resize(400, 200, widthChanged);
+    store.ensure();
+    void show(size_t first, size_t count)
+    {
+        window = rows(first, count);
+        if (auto start = store.fitStart(window))
+            host.settle(start);
+    }
+    void dropHead(size_t gone)
+    {
+        model.base += gone;
+        model.count -= gone;
+        assert(!store.modelChanged(ModelChange(ModelChange.Kind.headGone, 0, gone)), "the text picked is the table's to move");
+    }
+
+    show(10, 7);
+    dropHead(4);
+    assert(store.fitStart(rows(6, 7)) is null, "the same rows, numbered anew: the widths stay");
+    show(6, 7);
+    dropHead(8); // the row 8 of the window is the first one left: it may head a group now
+    assert(store.fitStart(rows(0, 5)) is host.least, "fit anew from the least widths");
+    show(0, 5);
+    dropHead(10);
+    assert(store.fitStart(rows(0, 5)) is host.least, "the rows of the window went: other rows");
 }
 
 @("RowStore: a table of a host whose window and rows did not change since it was last measured gives what it needed then, measuring nothing")

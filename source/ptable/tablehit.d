@@ -50,6 +50,12 @@ struct TableHit
     /// As the script reads it: always an object, the fields of the kind only
     string toJson() const
     {
+        return toJsonValue().toString;
+    }
+
+    /// ditto, as a value the host may add to (the message of a row)
+    auto toJsonValue() const
+    {
         import std.conv : to;
         import std.json : JSONValue;
 
@@ -64,7 +70,7 @@ struct TableHit
             if (onText)
                 v["text"] = ["offset": JSONValue(text.offset), "word": JSONValue(text.word.to!string)];
         }
-        return v.toString;
+        return v;
     }
 
     private string kindName() const

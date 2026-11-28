@@ -1,29 +1,65 @@
-//! How a table's model turns the views of a document it hears (ui/view_listeners) into `ModelChange`s. Free of Sciter.
-//! The rule is that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view only grows, a
-//! new version replaces it.
+//! How a table's model turns the views of a document it hears (ui/view_listeners) into `ModelChange`s, and where its rows begin
+//! among the positions of the view. Free of Sciter. The rule is that of ReadyView.dataVersion (ui/main_view_fsm): under one version
+//! a view grows at its end and the ring of a stream lets rows go from its top (`headGone`), a new version replaces it.
 module ui.log_table.view_events;
 
 import ptable.model : ModelChange;
 import ui.view_listeners : ViewVersion;
 
-/// Turns the views shown into the changes of one model: rows appended under the same version, everything
-/// else when the view was replaced or has no content
+/// Turns the views shown into the changes of one model: rows appended under the same version, rows gone from the top when the
+/// ring of a stream let them go, everything else when the view was replaced or has no content. The rows of the model are the
+/// positions of the view from its first one (the first it was told: `begin`, a view replaced, a trim): a row `i` is the position
+/// `first + i`
 struct ViewChangeTracker
 {
     private bool _known;
     private uint _version;
-    private size_t _count;
+    private size_t _count; // the rows the model was told it has
+    private size_t _first; // the position of the row 0
 
-    /// `shown` is the view now, `count` its items. Returns false if the table has nothing to hear.
-    bool next(ViewVersion shown, size_t count, out ModelChange change)
+    /// The model starts on a view that begins at `first`
+    void begin(size_t first)
     {
+        _first = first;
+    }
+
+    /// The rows of a view whose positions end at `end`: those from its first one
+    size_t rows(size_t end) const pure nothrow @nogc @safe
+    {
+        return end > _first ? end - _first : 0;
+    }
+
+    /// The position of the row `row`
+    size_t positionOf(size_t row) const pure nothrow @nogc @safe
+    {
+        return _first + row;
+    }
+
+    /// The row of the position `position`; false for one before the first (gone)
+    bool rowOf(size_t position, out size_t row) const pure nothrow @nogc @safe
+    {
+        if (position < _first)
+            return false;
+        row = position - _first;
+        return true;
+    }
+
+    /// `shown` is the view now, its positions end at `end` and begin at `first`. Returns false if the table has nothing to hear.
+    bool next(ViewVersion shown, size_t end, size_t first, out ModelChange change)
+    {
+        // The first position of a view never goes back under one version: an earlier one is of a view
+        // built anew whose version happens to be the same (a document opened anew in the tab)
+        const replaced = !shown.has || !_known || shown.value != _version || first < _first || rows(end) < _count;
+        if (replaced)
+            _first = first; // a view built anew begins at its own first, lower too
+        const count = rows(end);
         scope (exit)
         {
             _known = shown.has;
             _version = shown.value;
             _count = count;
         }
-        if (!shown.has || !_known || shown.value != _version || count < _count)
+        if (replaced)
         {
             change = ModelChange(ModelChange.Kind.everything);
             return true;
@@ -33,6 +69,19 @@ struct ViewChangeTracker
         change = ModelChange(ModelChange.Kind.count, _count, count);
         return true;
     }
+
+    /// The head of the log went: the view begins at `first` now, read of it. Rows went from the top if it begins later than the
+    /// model's row 0; one that begins earlier was built anew (its `next` starts again)
+    bool headTrimmed(size_t first, out ModelChange change)
+    {
+        if (first <= _first)
+            return false;
+        const gone = first - _first;
+        _first = first;
+        _count = _count > gone ? _count - gone : 0;
+        change = ModelChange(ModelChange.Kind.headGone, 0, gone);
+        return true;
+    }
 }
 
 @("ViewChangeTracker: rows appended under the same version are a count change from the old count")
@@ -40,9 +89,9 @@ unittest
 {
     ViewChangeTracker t;
     ModelChange c;
-    assert(t.next(ViewVersion(true, 1), 10, c) && c.kind == ModelChange.Kind.everything, "the first one is a start");
-    assert(t.next(ViewVersion(true, 1), 25, c) && c == ModelChange(ModelChange.Kind.count, 10, 25));
-    assert(!t.next(ViewVersion(true, 1), 25, c), "nothing new");
+    assert(t.next(ViewVersion(true, 1), 10, 0, c) && c.kind == ModelChange.Kind.everything, "the first one is a start");
+    assert(t.next(ViewVersion(true, 1), 25, 0, c) && c == ModelChange(ModelChange.Kind.count, 10, 25));
+    assert(!t.next(ViewVersion(true, 1), 25, 0, c), "nothing new");
 }
 
 @("ViewChangeTracker: a new version, a view without content or a smaller count start again")
@@ -50,9 +99,49 @@ unittest
 {
     ViewChangeTracker t;
     ModelChange c;
-    t.next(ViewVersion(true, 1), 10, c);
-    assert(t.next(ViewVersion(true, 2), 10, c) && c.kind == ModelChange.Kind.everything, "replaced by a filter");
-    assert(t.next(ViewVersion(false, 0), 0, c) && c.kind == ModelChange.Kind.everything, "cancelled");
-    assert(t.next(ViewVersion(true, 2), 5, c) && c.kind == ModelChange.Kind.everything, "back, the version is not trusted");
-    assert(t.next(ViewVersion(true, 2), 3, c) && c.kind == ModelChange.Kind.everything, "it only grows under a version");
+    t.next(ViewVersion(true, 1), 10, 0, c);
+    assert(t.next(ViewVersion(true, 2), 10, 0, c) && c.kind == ModelChange.Kind.everything, "replaced by a filter");
+    assert(t.next(ViewVersion(false, 0), 0, 0, c) && c.kind == ModelChange.Kind.everything, "cancelled");
+    assert(t.next(ViewVersion(true, 2), 5, 0, c) && c.kind == ModelChange.Kind.everything, "back, the version is not trusted");
+    assert(t.next(ViewVersion(true, 2), 3, 0, c) && c.kind == ModelChange.Kind.everything, "it only grows under a version");
+}
+
+@("ViewChangeTracker: rows gone from the top under one version are told gone, the rows after grow from the count left")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.begin(0);
+    t.next(ViewVersion(true, 1), 10, 0, c);
+    assert(t.headTrimmed(4, c) && c == ModelChange(ModelChange.Kind.headGone, 0, 4));
+    assert(t.rows(10) == 6 && t.positionOf(0) == 4);
+    size_t row;
+    assert(t.rowOf(7, row) && row == 3 && !t.rowOf(3, row), "a position gone has no row");
+    assert(t.next(ViewVersion(true, 1), 12, 4, c) && c == ModelChange(ModelChange.Kind.count, 6, 8), "grown from what was left");
+    assert(!t.headTrimmed(4, c), "told once: the view begins where the model does");
+}
+
+@("ViewChangeTracker: a view that begins earlier under the same version was replaced: the head never goes back")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.begin(5);
+    t.next(ViewVersion(true, 2), 5, 5, c); // a filtered view whose rows all went
+    // The document opened anew in the tab: its view has the version the old one had
+    assert(t.next(ViewVersion(true, 2), 20, 0, c) && c.kind == ModelChange.Kind.everything);
+    assert(t.positionOf(0) == 0 && t.rows(20) == 20);
+}
+
+@("ViewChangeTracker: a view built anew begins at its own first; a trim told after it, of the view it replaced, changes nothing")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.begin(5);
+    t.next(ViewVersion(true, 1), 20, 5, c);
+    assert(t.rows(20) == 15, "a view subscribed to after a trim begins at its first");
+    assert(t.next(ViewVersion(true, 2), 3, 0, c) && c.kind == ModelChange.Kind.everything && t.positionOf(0) == 0, "a filter: from 0");
+    assert(!t.headTrimmed(0, c), "the trim was of the view replaced: this one begins at 0");
+    assert(t.next(ViewVersion(true, 3), 30, 8, c) && t.positionOf(0) == 8, "no filter: from the first record left");
 }

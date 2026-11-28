@@ -63,8 +63,8 @@ ptable  ←  ptable_text  ←  ui
   `ptable_text/runs` (a line as runs, a word or a gap of spaces or of tabs (a tab as wide as a space, drawn as one), at most `maxRun` units, a long word cut only at the end of a grapheme (`std.uni.graphemeStride`): a text cell draws a line run by run, each by a layout of its own, only those that cross the part seen (`eachRun`), and places a match, a selection or the caret by the same widths (`xAt`, `placeAt`): the start of a long line is never laid out, only its words, whose widths the host keeps; a long line walks from the marks of its cell's memo), `ptable_text/texthit` (`TextSpot`, `caretInText`, `rectsInText`, `unitInText`: what a text column answers the hit tests by), `ptable_text/textcell` (`TextCell : TableColumn`: the column of text,
   which measures, lays out, draws, hit-tests, answers a double click; its lines are wrapped again at each call, the last wrap kept; `ui/log_table/text_column` (`TextColumn`) adds the colors of the log),
   `ptable_text/testing` (`FakeMeasurer`, `TestText`, `withText`). A new kind of column (a picture, a chip) is a `TableColumn` of its own and needs none of it. The log table on it (the host
-  side, `ui/`): `ui/log_table/marks` (`LogMarks`: what the model attaches to a row and the cells that draw by it, packed and read only there), `ui/log_table/document_model` (`DocumentRows`: a view of a document as a `RowSource` that hears the document through `AppSession.subscribeViews` (`ui/view_listeners`: what is told, `ViewListener` and `ViewVersion`, and the list of the listeners by document; it knows no table, so the session imports nothing of `ui/log_table` nor of `ptable`), the views turned into the changes of its model by the rule of `ui/log_table/view_events`; the rows look another way (`ModelChange.Kind.looks`: read again at the next paint, nothing measured anew) when the search view is shown anew (the main rows mark what it found) or the filter rules of the document changed (`ViewListener.rulesChanged`, told by `AppSession.filterCommand`): the script tells the tables nothing of it; `documentColumns`; `documentTableModel`: the model of the main and of the search table, returned with its rows), `ui/look` (`Look!(Palette, Spacing)`: the text, the palette and the spacing of the layer (the log's is `LogLook`: `LogPalette`, `LogSpacing` in dips), one source for the painters, the scroll bar and the text cache; the script reads them from CSS variables (`resources/log-table-look.js`: colors of the themes, lengths of `.log-table` in any unit, Sciter gives dips: the table takes every size in dips, it knows no unit of CSS) and sends them by `setLook`; a change tells `ptable.LookChange`: `colors` repaints, `metrics` (fonts, spacing) drops what was measured, and the host drops its own caches first, through `LogTable.beforeMetrics`; the order is `applyLookChange`), `LogTables` of `ui/log_table/log_tables` (the log tables of the window: what the script asks of them is done there, the window only converts the values of Sciter; the painted tables the script talks to, in a `TableRegistry` of `ui/table_script`, by the number the script wrote on the element of each (the attribute `table`, read with `doc` and `search` by `tableAttributesOf` when the behavior attaches, and `hears`, the kinds of
-  things the script hears the mouse enter and leave, by `hearsOf`: `LogTables.attached` tells the table them; `logTableCall(tableId, method, ...)` uses it), a detach takes away only its own; `logTableSetLook` and `logTableSingleLine` are the application's and reach every table; no static in the behavior), `ui/log_table/log_table` (`LogTable` and `TableSource`: the model of a view of a document, the table in the look of the log and its scroll bar, made and let go of together, no Sciter), `ui/sciter_table/frame_request` (one frame event on its way at a time, a request waited for too long is taken for lost), `ui/sciter_table/input` (what the events of Sciter mean for the table: the wheel step, the keys, the main button, copy; plain functions with tests), `ui/sciter_table/sciter_host` (`SciterHost`: the element, the cache of text layouts, the measurer and the canvas as one unit; a change of the fonts is one call), `ui/frame_stats` (the times of the frames and the JSON of the measurements), `ui/table_messages` (what a log table tells the script and answers it, as the JSON the script parses: a row chosen, the mouse over the titles and the cells (enter, leave, down, up, click, cancel) as the script asked for it, a copy cut, the current row; Sciter-free) and `ui/table_script` (the script's calls to the log table as commands over a `TableControl`, Sciter-free, and `TableRegistry`; the behavior converts the values; the calls of the checks and the measurements only in a build with the debug channel), `ui/log_table/log_tables` (`LogTables` above; what a table shows, read off its element, and what the log tables share: the column host of a document, which goes with the tab (`AppSession.subscribeDocumentClosed`), the look, the setting of the wrap of the Payload). The views are heard by `AppSession.subscribeViews` on the window thread only, in `takeScriptCalls` at the moment the script is told (the columns, from `setColumnLayouts`, by every listener of every document), `ui/log_table/painter` (the
+  side, `ui/`): `ui/log_table/marks` (`LogMarks`: what the model attaches to a row and the cells that draw by it, packed and read only there), `ui/log_table/document_model` (`DocumentRows`: a view of a document as a `RowSource` that hears the document through `AppSession.subscribeViews` (`ui/view_listeners`: what is told, `ViewListener` and `ViewVersion`, and the list of the listeners by document; it knows no table, so the session imports nothing of `ui/log_table` nor of `ptable`), the views turned into the changes of its model by the rule of `ui/log_table/view_events`, which also keeps where its rows begin among the positions of the view (a stream's head gone: `headGone`); the rows look another way (`ModelChange.Kind.looks`: read again at the next paint, nothing measured anew) when the search view is shown anew (the main rows mark what it found) or the filter rules of the document changed (`ViewListener.rulesChanged`, told by `AppSession.filterCommand`): the script tells the tables nothing of it; `documentColumns`; `documentTableModel`: the model of the main and of the search table, returned with its rows), `ui/look` (`Look!(Palette, Spacing)`: the text, the palette and the spacing of the layer (the log's is `LogLook`: `LogPalette`, `LogSpacing` in dips), one source for the painters, the scroll bar and the text cache; the script reads them from CSS variables (`resources/log-table-look.js`: colors of the themes, lengths of `.log-table` in any unit, Sciter gives dips: the table takes every size in dips, it knows no unit of CSS) and sends them by `setLook`; a change tells `ptable.LookChange`: `colors` repaints, `metrics` (fonts, spacing) drops what was measured, and the host drops its own caches first, through `LogTable.beforeMetrics`; the order is `applyLookChange`), `LogTables` of `ui/log_table/log_tables` (the log tables of the window: what the script asks of them is done there, the window only converts the values of Sciter; the painted tables the script talks to, in a `TableRegistry` of `ui/table_script`, by the number the script wrote on the element of each (the attribute `table`, read with `doc` and `search` by `tableAttributesOf` when the behavior attaches, and `hears`, the kinds of
+  things the script hears the mouse enter and leave, by `hearsOf`: `LogTables.attached` tells the table them; `logTableCall(tableId, method, ...)` uses it), a detach takes away only its own; `logTableSetLook` and `logTableSingleLine` are the application's and reach every table; no static in the behavior), `ui/log_table/log_table` (`LogTable` and `TableSource`: the model of a view of a document, the table in the look of the log and its scroll bar, made and let go of together, no Sciter), `ui/sciter_table/frame_request` (one frame event on its way at a time, a request waited for too long is taken for lost), `ui/sciter_table/input` (what the events of Sciter mean for the table: the wheel step, the keys, the main button, copy; plain functions with tests), `ui/sciter_table/sciter_host` (`SciterHost`: the element, the cache of text layouts, the measurer and the canvas as one unit; a change of the fonts is one call), `ui/frame_stats` (the times of the frames and the JSON of the measurements), `ui/table_messages` (what a log table tells the script and answers it, as the JSON the script parses: a row chosen, the mouse over the titles and the cells (enter, leave, down, up, click, cancel) as the script asked for it, a copy cut, the current row, what is at a point with its message; Sciter-free) and `ui/table_script` (the script's calls to the log table as commands over a `TableControl`, Sciter-free, and `TableRegistry`; the behavior converts the values; the calls of the checks and the measurements only in a build with the debug channel), `ui/log_table/log_tables` (`LogTables` above; what a table shows, read off its element, and what the log tables share: the column host of a document, which goes with the tab (`AppSession.subscribeDocumentClosed`), the look, the setting of the wrap of the Payload). The views are heard by `AppSession.subscribeViews` on the window thread only, in `takeScriptCalls` at the moment the script is told (the columns, from `setColumnLayouts`, by every listener of every document; the head of a stream's log gone, at the dispatch of the trim, before the views of its round), `ui/log_table/painter` (the
   painter of the log table: rows, borders, group plates), `ui/log_table/column_widths` (the least widths of the columns from CSS: the variables `--column-min-width`, `-anchor`, `-index`, `-payload` and `--column-min-width-<format>-<column>`; D lists their names for every column of every format (`logTableMinWidthNames`), the script reads them in dips into `look.minWidths`, D multiplies them by the scale of the text and the columns of `DocumentColumns` take them as `ColumnDef.minWidth`, the least width of the content of a cell: `TextCell` adds the paddings, the table the line between the columns (`TableGeometry.columnBorder`); a name `table.css` gives that D does not list fails a test), `ui/log_table/log_look` (the look of the log table apart from who draws it: `LogFont`, `LogPalette`, `LogColor`, `LogSpacing`, `LogLook`, the ink and font of a level (`LogFont.level`, always monospace); the Payload has a font of its own, `LogFont.payload`, the system's or
   `monospacePayloadFont` (the levels' font) as `ui/log_table/look_json` (`scaledTextLook`) makes it by the settings; the painter and the columns read it), `ui/sciter_table/host` (canvas and text measurer over the graphics API
   of Sciter), `ui/sciter_table/generations` (the cache of two generations both its layouts and its widths are kept in, Sciter-free: a hit in the older moves to the current, bounded by count, what goes is released `releasedPerKeep` at each `keep` after it), `ui/log_table_behavior` (the native behavior `log-table`: events of Sciter into a `ScrolledTable`).
@@ -78,7 +78,8 @@ ptable  ←  ptable_text  ←  ui
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
   (`utils/file_url`), standard streams a program started without
   (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
-  a tty or a COM port), a temporary file with no name (`utils/anon_file`).
+  a tty or a COM port), a temporary file with no name (`utils/anon_file`), what one thread fires
+  to wake another out of `select` or `poll` (`utils/wake_signal`).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
   column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
@@ -326,9 +327,31 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   which the reader maps as a growing file (`PolledSource`). The writing side is `SpoolWriter`
   (the thread, the file, two atomics `_written` and `_done`, set whatever ends the thread);
   `state()` tells the bytes counted (`tail` = the least of the mapping and `written`: a write
-  that failed halfway leaves bytes past it), is `ended` only once the last bytes are polled in,
-  and `unreadable` when the mapping can never follow the spool (`MappedFile.room`: used up or
-  never there; a failed map that may pass is tried again by the next poll). The spool is an
+  that failed halfway leaves bytes past it), is `ended` only once the last bytes are polled in.
+  A mapping that can never follow the spool (`MappedFile.room`, `StreamSource.spoolRoom`: used
+  up or never there; a failed map that may pass is tried again by the next poll) stops the
+  stream taking bytes (`RingSource.stopTaking`): it ends with what is mapped, readable. A stream
+  is to keep about `spoolLimit` bytes (`RingSource`, `docs/stories/stream-ring.md`): its document
+  trims the head of the log between passes (`domain/ring_trim`: the policy, `LogIndex.trim`),
+  and `RecordStore.trim` releases the bytes of the records gone. It cuts up to the bytes split
+  into records (`trimBound`; not past the last record while a message is open): the last record
+  stays unless more bytes without a record follow it than a record can be (`lastRecordRoom`),
+  an open message closes after that many too (`RecordStore.append`),
+  and a log that makes no record (a format that doesn't read the stream) lets its bytes go too,
+  or its spool would have no limit. So a trim may take bytes and no record (`StoreTrim.moved`),
+  and the live bytes may begin inside what a format would call a record; every reader of the bytes
+  stops at the head (`State.head`: the format detection reads `data[head .. $]`, the index and
+  the catalog of transfers only what they hold). Only one holder of a `SharedSource` releases,
+  and only while it is the one holder (a lease of another could read below); the policy decides by
+  the first live record, which a trim moves either way. A document that will trim no more (it
+  failed, its source is lost) tells its stream to take no more bytes (`RingSource.stopTaking`),
+  and so does a holder that follows a document no more: `AppSession` tells one whose reopen
+  failed (`Document.stopTaking`), or its spool would grow with no limit. The head is
+  released at the start of a record (or among bytes of none),
+  `State.head` tells it at once, the thread of the writer punches the hole between its writes
+  and as it ends (`AnonFile.release` through `SpoolHoles`; a file system without holes keeps
+  every byte), on Windows the private memory of the head goes too (`MappedFile.dropHead`: a
+  read below the head there is a fault nobody catches). The spool is an
   `AnonFile` (`utils/anon_file`): a file made in `spoolFolder()` of `log_core/stream_source` whose name is
   removed at once on Posix (`mkstemp`, `unlink`), deleted on the close of the last handle on
   Windows (`FILE_FLAG_DELETE_ON_CLOSE`), so that nothing is left on the disk after a crash or a
@@ -386,8 +409,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (`Document.detectedStreamFormat`, kept by `domain/detected_stream_format`), of a file from its path (`ui/detected_formats`); a stream
   of the recent list has none. The anchors (numbers of records) of an address are not kept
   (`isStreamAddress`). What the tab of a stream shows is a kind-free `StreamStatus` the document
-  tells (`domain.document.streamStatusOf`: link, ended, failed = `spoolFailed` or `sourceLost`,
-  receiving = its bytes grew within `LogDocument.receivingHold` by the document's clock: time
+  tells (`domain/stream_report`: what is told and when, the wait of a stream without a record
+  too; `domain.document.streamStatusOf`: link, ended, failed = `spoolFailed`, `sourceLost` or
+  the document done for (`DocumentState.error`),
+  receiving = its bytes grew within `StreamReport.receivingHold` by the document's clock: time
   for what is shown, not a guess about records), told when it changes and the first time
   (`StreamStatusChanged`, forwarded by `DocumentStore`); the ui decides which documents are
   streams (`ui.md`). A stream had from a port of this machine instead of a connection
@@ -433,8 +458,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   a holder added later is told by it too, or paints the new rows by the old columns (a crash
   once). If it can't be opened, it
   is shown lost, with Retry. Room to grow: `utils/mapped_file` reserves address space after the file
-  (`roomFor`) and maps the new pages there (`MappedFile.grow`), the slot of the fault
-  handler growing with it. On Windows (placeholders, Windows 10 1803+) whole 64K pieces of
+  (`roomFor`, or the room asked for: `MappedFile.of`, a stream's `spoolRoom`, the usual one
+  when that much can't be had) and maps the new pages there (`MappedFile.grow`), the slot of
+  the fault handler growing with it. On Posix a grow maps a step (`growStep`) past the end of
+  the file at once, every growing file alike: macOS keeps each mapping a region of its own, a
+  piece a poll would make millions in days; data() never reaches the pages past the end (they
+  fault), and a file system that refuses to map past it gets what the file has. On Windows (placeholders, Windows 10 1803+) whole 64K pieces of
   the file at its open are a view, the rest and what is written later are read into private
   memory after it (`readTo`, at most `readPerGrow` a grow), and the fault handler guards the
   view only. Without room (an address space limit, an older Windows) a file is mapped as it
@@ -449,20 +478,23 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   block while the scan runs: keep it so, the results are shown before the scan ends.
 - `LogIndex` is the holder of its parts (`domain/index/`), which are not thread-safe: it owns
   the mutex, the worker and their lifetime. The parts:
-  - `RecordStore` (`record_store`): the source, the format and the offset index, which only
-    grows. The format may be replaced by one of the same records (`replaceFormat`, while no
+  - `RecordStore` (`record_store`): the source, the format (with what else it is, asked once:
+    `FormatFacets`) and the offset index, which grows at its end; the ring of a stream lets its
+    head go (`trim`), the numbers of the records left stay. The format may be replaced by one of the same records (`replaceFormat`, while no
     pass runs); a `Records` decodes by the format it was given with, so a reader of a lease
     goes on with the format of before. A format that is a `PartedFormat` (`log_core/log_format`: its records may be
     numbered parts of one message, or pieces of a text cut at a limit) has its parts joined into one record as they are found
-    (`part_joiner`): `findRecords` asks the format, without the lock, what each record may
+    (`message_parts`, each record placed by `part_joiner`): `findRecords` asks the format, without the lock, what each record may
     be (`MarkedFormat.marksOf`, once a record for every question: a `RecordMark` byte a
     record of its `Bunch`), `append` asks `partOf` of those marked a part only, and of
     every record while a message of pieces is open (`PartJoiner.followsPieces`: what goes
     on with a cut piece has no mark). Every
     record goes to the offset index at once
     but the later parts of a message: they are fragments of its head (the joined bit of
-    its `OffsetIndexItem`), a list in a table of the store (`Join`, `Fragment`), which
-    `Records.decode` follows (`Records.partsOf`: how many parts a record is joined of).
+    its `OffsetIndexItem`), a list in the tables of `MessageParts` (`message_parts`: the
+    joins and the fragments, placed by `PartJoiner`), which `Records.decode` follows
+    (`Records.partsOf`: how many parts a record is joined of). A `Records` reads the joins
+    of the messages closed when it was given (`JoinsSeen`).
     `length()` and `records()` stop before the head of the oldest message still open
     (`RecordStore.holding`): its text may still grow, and its join and fragments still
     change. The end of the data closes every message (a source
@@ -510,6 +542,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   - they grow by chunks (mmap / VirtualAlloc) up to 2^32 entries;
   - entries never move, which is what lets the indexing thread read the offset index without
     the mutex while the UI thread reads under it;
+  - their head may be let go (`releaseBefore`, whole chunks), the numbers of the entries left
+    staying: only a ring's trim does, while nobody else reads them (`first`);
   - the filter and search indexes are `BaseIndex!uint32_t`, 4 bytes a record found;
   - the offset index (`OffsetIndex` = `CompactOffsets`, `offset_index`) is an array of
     `OffsetIndexItem` to `RecordStore`, 4 bytes a record inside: blocks of 4096 records keep
@@ -520,21 +554,34 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     start it left is replaced. At most `maxAppend` records an append (a bunch). A template,
     so that reads are inlined into `record_store`.
 - `scanRecords` can resume and leaves an incomplete last record for a later call, unless
-  `final_` (the source ended: `ByteSource.State.ended`): a growing file relies on it, and a
-  stream will, so keep that contract.
+  `final_` (the source ended: `ByteSource.State.ended`): a growing file and a stream rely on
+  it, so keep that contract.
 - The view status shown to the user comes from the state machines `ui/main_view_fsm` and
   `ui/search_view_fsm` (on `utils/fsm`), free of Sciter so they can be unit-tested.
 - A view shows its rows while an operation fills it. The contract is `dataVersion` of the
   view models: it changes when the content is replaced (a load, a filter, a search starts);
-  under one version the content only grows, rows appended in order, none moved, so the table
-  keeps its rows, scroll and selection and counts the new ones. The end of an operation keeps
+  under one version the content only grows at its end, rows appended in order, none moved, so
+  the table keeps its rows, scroll and selection and counts the new ones. The end of an operation keeps
   the version. The script grows a table on any view event of the same version, `ready` too:
   meant for sources that never end (story: `docs/stories/live-results.md`). One exception:
   an anchor adds or takes out the row of its message in place under the same version, while
   the view grows too. The script learns it from the answer of `setAnchor` (`rows`) or from
   `onAnchorApplied`, which the session queues before the view events of the same round
   (`AppSession.takeScriptCalls`): the table reads that row again (`anchorApplied`) before it counts
-  the rows the view grew by.
+  the rows the view grew by. Another exception: the ring of a stream lets rows go from the top
+  of the views under the same version (their positions are absolute: the rows left keep theirs).
+  The document tells it by `HeadTrimmed`, published before any event that follows the trim (the
+  ends of the operations a pass ends with, the events of later passes) and delivered in the round
+  of the trim (the document dispatches its events again while a trim is to tell: in such a round
+  the events published in its first dispatch come a round earlier, after it); where each view begins now is read of it (`DocumentView.firstPosition`: a view
+  built anew begins at its own first, 0 after a filter or a search, the first record left with
+  no filter). The session tells the tables at once (`ViewListener.headTrimmed`, before the views
+  shown of the round); a table's rows are the positions of its view less the first it was told
+  (`ViewChangeTracker`), and the rows gone reach `ptable` as `ModelChange.Kind.headGone`: the
+  window, the rows picked, the text selected and a press stay with the rows left. So a row of a
+  table is valid only at the moment it is told: the script keeps messages, never rows, and asks
+  the table for the row of a message when it uses it (`rowOf`; the items of a context menu carry
+  the message).
 
 ## If You Need X, Start Here (backend)
 

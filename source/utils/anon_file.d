@@ -11,6 +11,10 @@ else version (Windows)
     import core.sys.windows.windows : INVALID_HANDLE_VALUE;
 
     private enum FileHandle invalidHandle = INVALID_HANDLE_VALUE;
+
+    // Not in druntime (winioctl.h)
+    private enum uint fsctlSetSparse = 0x000900C4;
+    private enum uint fsctlSetZeroData = 0x000980C8;
 }
 else
     static assert(0, "AnonFile: unsupported platform");
@@ -25,6 +29,27 @@ version (Posix)
 
     // Not in druntime: mkstemp with flags (libc of Linux and macOS)
     private extern (C) int mkostemp(char* name, int flags) nothrow @nogc;
+
+    version (OSX)
+    {
+        // Not in druntime (sys/fcntl.h of macOS): a hole in a file, whole blocks
+        private enum F_PUNCHHOLE = 99;
+
+        private struct PunchHole
+        {
+            uint flags;
+            uint reserved;
+            long offset;
+            long length;
+        }
+    }
+    else version (linux)
+    {
+        // Not in druntime for every libc (fcntl.h, linux/falloc.h)
+        private extern (C) int fallocate(int fd, int mode, long offset, long length) nothrow @nogc;
+        private enum FALLOC_FL_KEEP_SIZE = 0x01;
+        private enum FALLOC_FL_PUNCH_HOLE = 0x02;
+    }
 
     private string systemError(int code) nothrow
     {
@@ -58,6 +83,9 @@ class AnonFileException : Exception
 struct AnonFile
 {
     private FileHandle _handle = invalidHandle;
+    private ulong _released; // the bytes before it are a hole (release)
+    version (Windows)
+        private bool _sparse; // made sparse: release makes holes
 
     @disable this(this);
 
@@ -115,6 +143,10 @@ struct AnonFile
                 if (handle != INVALID_HANDLE_VALUE)
                 {
                     _handle = handle;
+                    // Sparse, so that release() gives its disk back; a file system without
+                    // sparse files (FAT) keeps every byte
+                    DWORD returned;
+                    _sparse = DeviceIoControl(handle, fsctlSetSparse, null, 0, null, 0, &returned, null) != 0;
                     return;
                 }
                 const code = GetLastError(); // before anything else may change it
@@ -176,6 +208,65 @@ struct AnonFile
                 offset += written;
             }
         }
+    }
+
+    //! @brief Gives the disk of the bytes before `upTo` back: they become a hole of the file (it is
+    //! sparse), read as zeros and take no room; the size of the file and the offsets after it
+    //! stay. Whole blocks of the file system only (macOS rounds down to them), so a few bytes
+    //! before `upTo` may keep theirs. Nobody may need those bytes any more; writes after them may
+    //! go on meanwhile on another thread (Posix), on Windows the handle is one: call it where the
+    //! file is written.
+    //! @return false if the file system can't make holes (FAT, HFS+): the bytes stay
+    bool release(ulong upTo) nothrow @nogc
+    {
+        assert(isOpen, "the file is closed");
+        if (upTo <= _released)
+            return true;
+        version (OSX)
+        {
+            import core.sys.posix.fcntl : fcntl;
+            import core.sys.posix.sys.statvfs : fstatvfs, statvfs_t;
+
+            statvfs_t fs;
+            if (fstatvfs(_handle, &fs) != 0 || fs.f_frsize == 0)
+                return false;
+            upTo -= upTo % fs.f_frsize; // F_PUNCHHOLE takes whole blocks only
+            if (upTo <= _released)
+                return true;
+            auto hole = PunchHole(0, 0, cast(long) _released, cast(long)(upTo - _released));
+            if (fcntl(_handle, F_PUNCHHOLE, &hole) != 0)
+                return false;
+        }
+        else version (linux)
+        {
+            if (fallocate(_handle, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, cast(long) _released,
+                    cast(long)(upTo - _released)) != 0)
+                return false;
+        }
+        else version (Windows)
+        {
+            import core.sys.windows.windows : DeviceIoControl, DWORD, LARGE_INTEGER;
+
+            // A file that isn't sparse would have the zeros written, its disk kept
+            if (!_sparse)
+                return false;
+            static struct FileZeroDataInformation
+            {
+                LARGE_INTEGER fileOffset;
+                LARGE_INTEGER beyondFinalZero;
+            }
+
+            FileZeroDataInformation zero;
+            zero.fileOffset.QuadPart = cast(long) _released;
+            zero.beyondFinalZero.QuadPart = cast(long) upTo;
+            DWORD returned;
+            if (!DeviceIoControl(_handle, fsctlSetZeroData, &zero, zero.sizeof, null, 0, &returned, null))
+                return false;
+        }
+        else
+            return false;
+        _released = upTo;
+        return true;
     }
 
     //! Closes it; the file is gone with the last copy of the handle. Idempotent
@@ -278,6 +369,56 @@ unittest
     AnonFile none;
     assert(collectException(none.create(buildPath(folder, "no", "such"))) !is null);
     assert(!none.isOpen);
+}
+
+@("AnonFile.release: the head gives its disk back and reads as zeros, the rest stays")
+unittest
+{
+    import utils.mapped_file : MappedFile;
+
+    const folder = testFolder("release");
+    scope (exit)
+        rmdirRecurse(folder);
+    AnonFile file;
+    file.create(folder);
+    enum size_t mib = 1 << 20;
+    auto bytes = new ubyte[4 * mib];
+    bytes[] = 0xAB;
+    file.writeAt(0, bytes);
+    const before = diskBytesOf(file);
+
+    assert(file.release(2 * mib + 100), "the disk of the tests takes holes");
+    auto mapped = MappedFile.of(file.handle);
+    assert(mapped.data.length == 4 * mib, "the size of the file stays");
+    foreach (b; mapped.data[0 .. 2 * mib])
+        assert(b == 0, "what was released reads as zeros");
+    foreach (b; mapped.data[2 * mib + 100 .. $])
+        assert(b == 0xAB, "what follows stays");
+    version (Posix)
+        assert(diskBytesOf(file) <= before - 2 * mib, "the head gave its disk back");
+
+    file.writeAt(4 * mib, cast(const(ubyte)[]) "more");
+    mapped.grow();
+    assert(cast(const(char)[]) mapped.data[$ - 4 .. $] == "more", "written after it as before");
+    assert(file.release(2 * mib), "released again, up to where it was: nothing more to do");
+}
+
+version (unittest)
+{
+    //! The bytes the disk gives the file (Posix: its blocks); 0 elsewhere
+    ulong diskBytesOf(ref AnonFile file)
+    {
+        version (Posix)
+        {
+            import core.sys.posix.sys.stat : fstat, stat_t;
+
+            stat_t st;
+            assert(fstat(file.handle, &st) == 0);
+            return cast(ulong) st.st_blocks * 512;
+        }
+        else
+            return 0;
+    }
 }
 
 version (Posix)

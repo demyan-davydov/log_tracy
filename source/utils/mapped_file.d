@@ -45,7 +45,12 @@ struct MappedFile
     private size_t _slot = noSlot;
 
     version (Posix)
+    {
         private int _fd = -1; // kept open while the file may grow
+        // The bytes from _ptr mapped from the file, whole pages: past data() when a step is
+        // mapped ahead of the file (grow), never read there
+        private size_t _mapped;
+    }
 
     version (Windows)
     {
@@ -58,6 +63,7 @@ struct MappedFile
         // can't take the place of memory being read by other threads)
         private size_t _viewLength;
         private bool _readFailed; // a read of what was written failed: the file is lost
+        private size_t _dropped; // the private memory before it is given back (dropHead)
     }
 
     @disable this(this);
@@ -65,8 +71,10 @@ struct MappedFile
     //! @brief Maps the file of an open descriptor (Posix) or handle (Windows), which may grow as
     //! the one that made it writes to it. It keeps a copy of it: the caller's stays the caller's
     //! (and the file lives while either is open)
+    //! @param room - the address space to reserve for it to grow into (a stream that runs for
+    //! days: addresses only, nothing is committed); 0, or more than can be had: the usual (roomFor)
     //! @throws Exception if it can't be copied or mapped
-    static MappedFile of(FileHandle handle)
+    static MappedFile of(FileHandle handle, size_t room = 0)
     {
         MappedFile file;
         version (Posix)
@@ -85,7 +93,7 @@ struct MappedFile
             // The copy closed on exec from the start, as the file itself (AnonFile)
             const copy = fcntl(handle, F_DUPFD_CLOEXEC, 0);
             errnoEnforce(copy != -1, "Can't copy the descriptor of the file");
-            file.mapDescriptor(copy, "the file");
+            file.mapDescriptor(copy, "the file", room);
         }
         else version (Windows)
         {
@@ -98,7 +106,7 @@ struct MappedFile
             enforce(DuplicateHandle(process, handle, process, &copy, 0, false, DUPLICATE_SAME_ACCESS),
                 "Can't copy the handle of the file: " ~ sysErrorString(GetLastError()));
             file._file = copy;
-            file.mapOpened("the file");
+            file.mapOpened("the file", room);
         }
         if (file._length > 0 || file._reserved > 0)
             file._slot = registerRange(file._ptr, file.guardedLength);
@@ -162,12 +170,28 @@ struct MappedFile
                 size = _reserved; // grown past its room: it stops growing
             if (size == old)
                 return Growth.none;
-            // The pages mapped stay: the last one, partly past the old end, is a shared page
-            // of the file and shows what was written into it. Only the pages after it are new
-            const from = pageCeil(old);
-            if (size > from && mmap(cast(void*)(_ptr + from), size - from, PROT_READ,
-                    MAP_SHARED | MAP_FIXED, _fd, from) == MAP_FAILED)
-                return Growth.none;
+            // The pages mapped stay: a shared page of the file shows what is written into it,
+            // the last one partly past the old end and the pages of a step mapped ahead of the
+            // file alike. Past them a step more is mapped at once (growStep), past the end of
+            // the file: such a page faults when touched, and data() never reaches one. A file
+            // system that refuses to map past the end gets what the file has, as before
+            if (size > _mapped)
+            {
+                size_t to = pageCeil(size > _mapped + growStep ? size : _mapped + growStep);
+                if (to > _reserved)
+                    to = _reserved;
+                if (mmap(cast(void*)(_ptr + _mapped), to - _mapped, PROT_READ, MAP_SHARED | MAP_FIXED,
+                        _fd, _mapped) == MAP_FAILED)
+                {
+                    to = pageCeil(size);
+                    if (to > _reserved)
+                        to = _reserved;
+                    if (mmap(cast(void*)(_ptr + _mapped), to - _mapped, PROT_READ, MAP_SHARED | MAP_FIXED,
+                            _fd, _mapped) == MAP_FAILED)
+                        return Growth.none;
+                }
+                _mapped = to;
+            }
             extendRange(_slot, cast(size_t) _ptr + size); // before a reader may touch the bytes
             atomicStore!(MemoryOrder.rel)(_length, size);
             return Growth.grew;
@@ -197,6 +221,32 @@ struct MappedFile
         }
         else
             return Growth.none;
+    }
+
+    //! @brief Lets the memory of the bytes before `upTo` go: nobody reads them any more. On
+    //! Windows what a file that grows was read into is private memory, given back here in
+    //! whole pages (a read of them faults from now on: no reader may touch them); the view of
+    //! its first bytes stays. On Posix nothing: the pages of the file are the system's cache,
+    //! and a hole made in the file (AnonFile.release) takes them away. One thread, as grow()
+    void dropHead(size_t upTo) nothrow @nogc
+    {
+        version (Windows)
+        {
+            import core.sys.windows.windows : MEM_DECOMMIT, VirtualFree;
+
+            if (!_reserved)
+                return;
+            const length = atomicLoad(_length);
+            if (upTo > length)
+                upTo = length;
+            const page = pageSize();
+            const from = _dropped > _viewLength ? _dropped : pageCeil(_viewLength);
+            const to = upTo & ~(page - 1);
+            if (to <= from)
+                return;
+            if (VirtualFree(cast(void*)(_ptr + from), to - from, MEM_DECOMMIT))
+                _dropped = to;
+        }
     }
 
     //! The address space the file may grow into: what grow() can't pass. 0 when it doesn't grow
@@ -238,8 +288,8 @@ struct MappedFile
         }
 
         //! Maps the file of `fd`, which it owns from now on: closed unless the file may grow
-        //! (`what` names it in an error)
-        private void mapDescriptor(int fd, string what)
+        //! (`what` names it in an error; `room`: see of())
+        private void mapDescriptor(int fd, string what, size_t room = 0)
         {
             import core.sys.posix.sys.mman : mmap, munmap, MAP_ANON, MAP_FAILED, MAP_FIXED, MAP_PRIVATE,
                 MAP_SHARED, PROT_NONE, PROT_READ;
@@ -257,9 +307,15 @@ struct MappedFile
             errnoEnforce(fstat(fd, &st) == 0, "Can't stat " ~ path);
             const size = cast(size_t) st.st_size;
 
-            // Room to grow into: addresses only, nothing is committed
-            const reserve = roomFor(size);
+            // Room to grow into: addresses only, nothing is committed. The room asked for, else
+            // the usual one (an address space limit may take one and not the other)
+            size_t reserve = roomAsked(room, size);
             void* base = reserve ? mmap(null, reserve, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
+            if (base == MAP_FAILED && reserve != roomFor(size))
+            {
+                reserve = roomFor(size);
+                base = reserve ? mmap(null, reserve, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
+            }
             if (base != MAP_FAILED)
             {
                 if (size > 0 && mmap(base, size, PROT_READ, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED)
@@ -270,6 +326,7 @@ struct MappedFile
                 _ptr = cast(const(ubyte)*) base;
                 atomicStore(_length, size);
                 _reserved = reserve;
+                _mapped = pageCeil(size);
                 _fd = fd;
                 keep = true;
                 return;
@@ -296,6 +353,7 @@ struct MappedFile
             if (_fd != -1)
                 posixClose(_fd);
             _fd = -1;
+            _mapped = 0;
         }
     }
     else version (Windows)
@@ -314,8 +372,9 @@ struct MappedFile
             mapOpened(path);
         }
 
-        //! Maps the file of `_file` (open, which it owns from now on); `path` names it in an error
-        private void mapOpened(string path)
+        //! Maps the file of `_file` (open, which it owns from now on); `path` names it in an error,
+        //! `room`: see of()
+        private void mapOpened(string path, size_t room = 0)
         {
             import core.sys.windows.windows;
             import std.exception : enforce;
@@ -328,7 +387,8 @@ struct MappedFile
 
             LARGE_INTEGER size;
             enforce(GetFileSizeEx(_file, &size), error("Can't get the size of"));
-            if (mapToGrow(cast(size_t) size.QuadPart))
+            if (mapToGrow(cast(size_t) size.QuadPart, roomAsked(room, cast(size_t) size.QuadPart))
+                || mapToGrow(cast(size_t) size.QuadPart, roomFor(cast(size_t) size.QuadPart)))
             {
                 enforce(!_readFailed, error("Can't read"));
                 return;
@@ -347,14 +407,13 @@ struct MappedFile
 
         //! @brief Maps the file of `size` bytes so that it may grow, in placeholders of the
         //! address space (Windows 10 1803+): whole 64K pieces of it as a view, the rest
-        //! read into private memory after it, room reserved for more
+        //! read into private memory after it, `reserve` bytes of room reserved from its start
         //! @return false if it can't be (an older Windows, no room): nothing is mapped then
-        private bool mapToGrow(size_t size)
+        private bool mapToGrow(size_t size, size_t reserve)
         {
             import core.sys.windows.windows;
 
             const api = placeholders();
-            const reserve = roomFor(size);
             if (api.virtualAlloc2 is null || api.mapViewOfFile3 is null || reserve == 0)
                 return false;
             auto process = GetCurrentProcess();
@@ -455,6 +514,7 @@ struct MappedFile
                 VirtualFree(cast(void*)(_ptr + _viewLength), 0, MEM_RELEASE);
                 _viewLength = 0;
                 _readFailed = false;
+                _dropped = 0;
             }
             else if (atomicLoad(_length) > 0)
             {
@@ -491,6 +551,22 @@ private size_t roomFor(size_t size) pure nothrow @nogc @safe
         return (room + piece - 1) & ~(piece - 1);
     }
 }
+
+//! The room asked for a file of `size` bytes (MappedFile.of): whole 64K pieces, not less than
+//! the file; 0 asked, or more than the addresses there are: the usual one (roomFor)
+private size_t roomAsked(size_t room, size_t size) pure nothrow @nogc @safe
+{
+    enum size_t piece = 64 << 10;
+    if (room == 0 || room > size_t.max / 2)
+        return roomFor(size);
+    const least = room > size ? room : size;
+    return (least + piece - 1) & ~(piece - 1);
+}
+
+//! What grow() maps ahead of a file at once (Posix): a mapping is a region of its own on
+//! macOS, which doesn't join them, so a piece at every grow of a file written for days makes
+//! millions (a trial value: a few a gigabyte)
+private enum size_t growStep = 64 << 20;
 
 private size_t pageSize() nothrow @nogc
 {
@@ -848,6 +924,40 @@ unittest
     assert(!file.lost);
 }
 
+version (Posix)
+@("MappedFile.grow: maps a step ahead at once, not a piece at every grow, and past the step anew")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    auto path = buildPath(tempDir(), "mapped_file_grow_step.bin");
+    write(path, "");
+    scope (exit)
+        remove(path);
+
+    auto file = MappedFile(path);
+    append(path, "first\n");
+    assert(file.grow() == Growth.grew);
+    const mapped = file._mapped;
+    assert(mapped >= growStep, "a step ahead of the file");
+    assert(file.data.length == 6, "data() is what the file has, not what is mapped");
+    foreach (i; 0 .. 1000)
+    {
+        append(path, "more\n");
+        assert(file.grow() == Growth.grew);
+    }
+    assert(file._mapped == mapped, "the step took them all: no map of its own for each");
+    assert(file.data.length == 6 + 5000 && cast(const(char)[]) file.data[$ - 5 .. $] == "more\n");
+
+    auto big = new ubyte[](growStep);
+    big[] = 'x';
+    append(path, big);
+    assert(file.grow() == Growth.grew);
+    assert(file._mapped > mapped && file._mapped >= file.data.length, "past the step: mapped anew");
+    assert(file.data[$ - 1] == 'x' && file.data[5005] == '\n' && !file.lost);
+}
+
 @("MappedFile.grow: an empty file that gets its first bytes")
 unittest
 {
@@ -955,6 +1065,60 @@ version (Posix)
         file.close(); // unmapping a lost file is fine
         assert(!file.lost);
     }
+}
+
+@("MappedFile.of: the room asked for, or the usual one when that much can't be had")
+unittest
+{
+    import utils.anon_file : AnonFile, testFolder;
+    import std.file : rmdirRecurse;
+
+    const folder = testFolder("mapped_room");
+    scope (exit)
+        rmdirRecurse(folder);
+    AnonFile spool;
+    spool.create(folder);
+
+    // A terabyte of addresses, nothing committed: an address space limit (ulimit -v, a kernel of
+    // 39-bit addresses) gives the usual room instead
+    auto asked = MappedFile.of(spool.handle, 1UL << 40);
+    assert(asked.room == 1UL << 40 || asked.room == roomFor(0));
+    auto small = MappedFile.of(spool.handle, 64 << 10);
+    assert(small.room == 64 << 10);
+    auto tooMuch = MappedFile.of(spool.handle, 1UL << 62);
+    assert(tooMuch.room == roomFor(0), "more than the addresses there are: the usual room");
+}
+
+version (Windows)
+@("MappedFile.dropHead: the private memory of the head goes in whole pages, the bytes after it stay")
+unittest
+{
+    import core.sys.windows.windows : MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery;
+    import utils.anon_file : AnonFile, testFolder;
+    import std.file : rmdirRecurse;
+
+    const folder = testFolder("mapped_drop");
+    scope (exit)
+        rmdirRecurse(folder);
+    AnonFile spool;
+    spool.create(folder);
+    auto file = MappedFile.of(spool.handle); // empty: all it reads goes to private memory
+    auto bytes = new ubyte[](1 << 20);
+    bytes[] = 0xAB;
+    spool.writeAt(0, bytes);
+    file.grow();
+    assert(file.data.length == bytes.length && file._viewLength == 0);
+
+    const page = pageSize();
+    const upTo = 3 * page + 10;
+    file.dropHead(upTo);
+    assert(file._dropped == 3 * page, "whole pages only");
+    MEMORY_BASIC_INFORMATION info;
+    assert(VirtualQuery(file.data.ptr, &info, info.sizeof) != 0 && info.State != MEM_COMMIT, "the head is given back");
+    foreach (b; file.data[3 * page .. $])
+        assert(b == 0xAB, "the page of the head cut in two stays, and all after it");
+    file.dropHead(page); // before the last: nothing
+    assert(file._dropped == 3 * page);
 }
 
 @("MappedFile.room: a file that may grow has room past its size, one that can't grow has none")

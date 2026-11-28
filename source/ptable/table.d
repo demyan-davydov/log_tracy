@@ -337,10 +337,12 @@ final class Table
 
     private void modelChanged(const ModelChange change)
     {
-        if (change.kind == ModelChange.Kind.looks)
+        if (change.kind == ModelChange.Kind.looks || change.kind == ModelChange.Kind.headGone)
             _passOfTick = false; // the next paint reads the rows again, even of a frame whose tick read them
         if (_store.modelChanged(change))
             setSelection(false);
+        if (change.kind == ModelChange.Kind.headGone)
+            dropHead(change.last);
         if (change.kind == ModelChange.Kind.everything)
         {
             _motion.stop(); // the rows are other ones: what coasted along the old ones is over, they start at their top
@@ -351,6 +353,26 @@ final class Table
             forgetPicks(); // the same numbers are other rows now: nothing stays picked (the host hears only a press cancelled, a leave of the mouse)
         }
         invalidate();
+    }
+
+    // The rows before `gone` went from the top (`ModelChange.Kind.headGone`): the window stays on the rows it showed (at the top if
+    // its first one went), what is picked and selected of the rows left stays with them (nobody is told: the current row is the
+    // same row or none), a press on a row gone is cancelled, one on a row left goes on. Following the end goes on: the table moved
+    // the rows, nobody else did
+    private void dropHead(size_t gone)
+    {
+        const placed = _placed == _viewport.state;
+        if (_viewport.dropHead(gone))
+            _motion.stop(); // what coasted along the rows on screen is over: they went
+        if (placed)
+            _placed = _viewport.state;
+        _picker.dropHead(gone);
+        auto capture = _mouse.dropHead(gone);
+        if (!_picker.text.dropHead(gone) && capture != Capture.letGo)
+            capture = _mouse.cancel(); // the text press was on a row gone
+        if (capture == Capture.letGo)
+            cancelTextPress();
+        captured(capture);
     }
 
     private void layoutChanged(const LayoutChange change)
@@ -2516,6 +2538,89 @@ unittest
     f.model.append(10);
     f.table.paint(f.canvas);
     assert(f.table.isSelected(7) && f.table.currentRow(row) && row == 7, "rows appended keep what is picked");
+}
+
+@("Table: rows gone from the top leave the window on the rows it showed, and what is picked of the rows left with them; nobody is told")
+unittest
+{
+    auto f = make(1000);
+    f.table.scrollTo(100);
+    f.table.paint(f.canvas);
+    f.table.selectRow(103, Pick.replace);
+    f.table.selectRow(110, Pick.extend);
+    size_t told;
+    f.table.events.rowSelected = (size_t item, ulong id, bool delayed) { ++told; };
+    f.table.paint(f.canvas);
+    const at = f.table.position; // the current row shown
+    const fetches = f.table.stats.fetches;
+    f.model.dropHead(60);
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.position == ViewState(at.first - 60, at.offset), "the same rows, as they are numbered now");
+    assert(f.table.selectedCount == 8 && f.table.isSelected(43) && f.table.isSelected(50) && f.table.currentRow(row) && row == 50);
+    assert(told == 0, "the current row is the same row");
+    assert(f.table.stats.fetches - fetches <= f.table.stats.rowsOnScreen, "read for the paint, none measured anew");
+
+    f.model.dropHead(45);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(0, 0), "the rows of the window went: it is at the top");
+    assert(f.table.selectedCount == 6 && f.table.isSelected(0) && f.table.isSelected(5) && f.table.currentRow(row) && row == 5);
+    f.model.dropHead(10);
+    f.table.paint(f.canvas);
+    assert(f.table.selectedCount == 0 && !f.table.currentRow(row) && told == 0, "the current row went: none, nobody told");
+    assert(f.table.key(Key.down) && f.table.currentRow(row) && row == 0, "the arrows start from the rows on screen");
+}
+
+@("Table: rows gone from the top keep the text selected of the rows left; an end gone starts it at the first row left")
+unittest
+{
+    auto f = make(1000);
+    f.table.paint(f.canvas);
+    f.table.selectBetween(30, 21 + 3, 60, 21 + 16 * 3 + 3); // from row 0 to row 3
+    const before = f.table.copyText();
+    assert(f.table.hasTextSelected && before.length > 0);
+    f.model.dropHead(2);
+    f.table.paint(f.canvas);
+    assert(f.table.hasTextSelected && f.table.copyText().length > 0 && f.table.copyText() != before, "what is left of it");
+    f.model.dropHead(5);
+    f.table.paint(f.canvas);
+    assert(!f.table.hasTextSelected, "both ends went");
+}
+
+@("Table: rows gone from the top while the end is followed: it is followed on")
+unittest
+{
+    auto f = make(30, 100, 121);
+    f.table.followEnd(true);
+    f.table.setFollowingEnd(true);
+    f.table.paint(f.canvas);
+    f.model.append(20);
+    f.model.dropHead(25);
+    f.table.paint(f.canvas);
+    assert(f.table.isFollowingEnd && f.table.lastVisible.row == 24, "the end in view, the mode on");
+    f.model.append(5);
+    f.table.paint(f.canvas);
+    assert(f.table.isFollowingEnd && f.table.lastVisible.row == 29);
+}
+
+@("Table: rows gone from the top: a press on a row left goes on and clicks it, one on a row gone is cancelled")
+unittest
+{
+    auto f = make(1000);
+    f.table.scrollTo(10);
+    f.table.paint(f.canvas);
+    f.table.mouseDown(30, 21 + 16 * 2 + 3); // row 12
+    f.model.dropHead(4);
+    f.table.paint(f.canvas);
+    f.table.mouseUp(30, 21 + 16 * 2 + 3);
+    long row;
+    assert(f.table.currentRow(row) && row == 8, "the row pressed, as it is numbered now");
+
+    f.table.mouseDown(30, 21 + 3); // row 6, the first one in the window
+    f.model.dropHead(7);
+    f.table.paint(f.canvas);
+    f.table.mouseUp(30, 21 + 3);
+    assert(f.table.currentRow(row) && row == 1, "the press was cancelled: the release picked nothing");
 }
 
 @("Table: without a current row the arrows start from the rows on screen: down picks the first whole one, up the last whole one")

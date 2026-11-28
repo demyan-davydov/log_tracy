@@ -3,8 +3,9 @@
 //! of the search index. Both indexes hold record numbers, ascending.
 //!
 //! Not thread-safe: its holder (LogIndex) synchronizes it. The entries of an index don't
-//! move while it only grows (utils/chunked_array); clearing an index and the in-place
-//! changes for an anchor (listMain, unlistMain, listSearch, unlistSearch) move or drop them.
+//! move while it grows (utils/chunked_array); clearing an index and the in-place changes for
+//! an anchor (listMain, unlistMain, listSearch, unlistSearch) move or drop them. The rows of
+//! the records before a cut go from the top (trim), the positions of the others stay.
 module domain.index.views;
 
 import domain.index.filter_index : FilterIndex;
@@ -15,6 +16,7 @@ struct ViewIndexes
     private FilterIndex _filterIndex; // the records the main view shows when it is filtered
     private SearchIndex _searchIndex; // the records the search view shows
     private bool _filtered; // the main view shows the filter index, not every record
+    private size_t _firstRecord; // the records before it are gone (trim): the main view without a filter starts at it
 
     //! The main view shows the filter index from now on, every record if not `filtered`;
     //! both indexes are empty: what they showed goes
@@ -52,6 +54,7 @@ struct ViewIndexes
     //! The record the main view shows at `position` < mainLength
     size_t mainRecordAt(size_t position) const pure nothrow @nogc
     {
+        assert(position >= mainFirst, "a row gone");
         return _filtered ? cast(size_t) _filterIndex[position] : position;
     }
 
@@ -82,7 +85,7 @@ struct ViewIndexes
         if (!_filtered)
         {
             position = record;
-            return record < records;
+            return record >= _firstRecord && record < records;
         }
         return sortedPositionOf(_filterIndex, record, position);
     }
@@ -100,7 +103,7 @@ struct ViewIndexes
     bool mainNearestOf(size_t record, size_t records, out size_t position) const pure nothrow @nogc
     {
         if (!_filtered)
-            return nearestOf(record, records, position);
+            return nearestOf(record, _firstRecord, records, position);
         return sortedNearestOf(_filterIndex, record, position);
     }
 
@@ -167,6 +170,31 @@ struct ViewIndexes
         return record <= SearchIndex.Type.max && _searchIndex.removeSorted(cast(SearchIndex.Type) record);
     }
 
+    //! The first row left of the main view (trim): those before it are gone, the positions stay
+    size_t mainFirst() const pure nothrow @nogc
+    {
+        return _filtered ? _filterIndex.first : _firstRecord;
+    }
+
+    //! The first row left of the search view (trim)
+    size_t searchFirst() const pure nothrow @nogc
+    {
+        return _searchIndex.first;
+    }
+
+    //! @brief The records before `record` are gone: so are their rows, from the top of both views
+    //! (the positions of the others stay), a view without a filter starts at `record`. Nobody
+    //! reads a row gone from now on: called while no other thread reads the indexes
+    void trim(size_t record) nothrow @nogc
+    {
+        if (record <= _firstRecord)
+            return;
+        if (_filtered)
+            releaseBelow(_filterIndex, record);
+        releaseBelow(_searchIndex, record);
+        _firstRecord = record;
+    }
+
     //! Memory the indexes have taken, in bytes
     size_t reservedBytes() const pure nothrow @nogc
     {
@@ -174,20 +202,27 @@ struct ViewIndexes
     }
 }
 
-//! `position` (a row of `count`), or the last row past them; false if there are none
-private bool nearestOf(size_t position, size_t count, out size_t nearest) pure nothrow @nogc @safe
+//! `position` (a row of those from `first` to `count`, the rows before it gone), the last row
+//! past them, the first below them; false if there are none
+private bool nearestOf(size_t position, size_t first, size_t count, out size_t nearest) pure nothrow @nogc @safe
 {
-    if (count == 0)
+    if (count <= first)
         return false;
-    nearest = position < count ? position : count - 1;
+    nearest = position < first ? first : position < count ? position : count - 1;
     return true;
+}
+
+//! Lets the entries of an index of record numbers sorted ascending below `record` go
+private void releaseBelow(Index)(ref Index index, size_t record) nothrow @nogc
+{
+    index.releaseBefore(record > Index.Type.max ? index.length : index.lowerBound(cast(Index.Type) record));
 }
 
 //! The nearest position of `record` in an index of record numbers sorted ascending
 private bool sortedNearestOf(Index)(ref const(Index) index, size_t record, out size_t position)
 {
     const bound = record > Index.Type.max ? index.length : index.lowerBound(cast(Index.Type) record);
-    return nearestOf(bound, index.length, position);
+    return nearestOf(bound, index.first, index.length, position);
 }
 
 //! The position of `record` in an index of record numbers sorted ascending
@@ -197,6 +232,27 @@ private bool sortedPositionOf(Index)(ref const(Index) index, size_t record, out 
         return false;
     position = index.lowerBound(cast(Index.Type) record);
     return position < index.length && index[position] == record;
+}
+
+@("nearestOf: none in an index whose rows all went, the last row left past them, the first below them")
+unittest
+{
+    size_t position;
+    assert(!nearestOf(5, 4, 4, position), "every row went");
+    assert(nearestOf(9, 2, 4, position) && position == 3, "past the end: the last row");
+    assert(nearestOf(0, 2, 4, position) && position == 2, "below the first: the first left");
+}
+
+@("sortedNearestOf: an index whose entries all went has no row, not a freed one")
+unittest
+{
+    import domain.index.filter_index : FilterIndex;
+
+    size_t position;
+    FilterIndex index;
+    assert(index.append([1u, 4, 7, 9]));
+    index.releaseBefore(4); // every entry went
+    assert(!sortedNearestOf(index, 8, position), "no row, not a freed one");
 }
 
 @("ViewIndexes: the main view shows every record until it is filtered")
@@ -259,4 +315,29 @@ unittest
     assert(!views.unlistMain(5, position), "not shown");
     assert(views.unlistSearch(5) && !views.unlistSearch(5));
     assert(views.searchLength == 1);
+}
+
+@("ViewIndexes.trim: the rows of the records before the cut go from the top of both views")
+unittest
+{
+    ViewIndexes views;
+    size_t position;
+    views.trim(3);
+    assert(views.mainFirst == 3);
+    assert(!views.mainPositionOf(2, 10, position), "a record gone");
+    assert(views.mainPositionOf(3, 10, position) && position == 3);
+    assert(views.mainNearestOf(0, 10, position) && position == 3, "the first row left");
+    assert(views.mainRecordAt(4) == 4);
+
+    views.filterMain(true);
+    assert(views.appendMain([3u, 5, 8, 9]) && views.appendSearch([5u, 9]));
+    views.trim(8);
+    assert(views.mainFirst == 2 && views.searchFirst == 1);
+    assert(views.mainLength(10) == 4 && views.mainRecordAt(2) == 8 && views.searchRecordAt(1) == 9);
+    assert(views.mainNearestOf(4, 10, position) && position == 2, "a record gone: the first row left");
+    views.trim(8);
+    assert(views.mainFirst == 2 && views.searchFirst == 1, "nothing more goes");
+
+    views.filterMain(false);
+    assert(views.mainFirst == 8 && views.mainLength(10) == 10, "every record left");
 }

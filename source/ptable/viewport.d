@@ -270,6 +270,45 @@ final class RowViewport
         return true;
     }
 
+    /// The items before `gone` went from the top of the list: the window stays on the items it showed, as they are numbered now
+    /// (the place kept and the items laid out too); if its first item went, it stands at the top of the list and nothing is laid
+    /// out until the next `layout`. True if the first item of the window went
+    bool dropHead(size_t gone)
+    {
+        if (gone == 0)
+            return false;
+        _count = _count > gone ? _count - gone : 0;
+        if (_anchor.valid)
+        {
+            if (_anchor.row >= gone)
+                _anchor.row -= gone;
+            else
+                _anchor = ScrollAnchor.init;
+        }
+        if (_state.first < gone)
+        {
+            _state = ViewState(0, 0);
+            _slots.length = _paddedSlots.length = 0;
+            return true;
+        }
+        dropSlots(_slots, gone);
+        dropSlots(_paddedSlots, gone);
+        _state.first -= gone;
+        if (_state.first == 0)
+            _state.offset += above(0); // the first item stands under the margin above it now: the part scrolled away counts it
+        return false;
+    }
+
+    private static void dropSlots(ref RowSlot[] slots, size_t gone)
+    {
+        size_t kept;
+        foreach (slot; slots)
+            if (slot.index >= gone)
+                slots[kept++] = RowSlot(slot.index - gone, slot.top, slot.height);
+        slots.length = kept;
+        assumeSafeAppend(slots);
+    }
+
     /// Does the scroll that piled up; true if there was one
     bool applyPending(double fallbackHeight)
     {
@@ -565,6 +604,32 @@ unittest
     view.scrollBy(45, 20);
     view.layout();
     assert(view.state == ViewState(2, 5) && view.slots[0].top == -5);
+}
+
+@("RowViewport.dropHead: the window stays on the items it showed as they are numbered now; its first one gone, it is at the top")
+unittest
+{
+    auto view = new RowViewport(rowsOf(20));
+    view.count = 100;
+    view.height = 100;
+    view.scrollBy(45, 20);
+    view.layout();
+    assert(!view.dropHead(2) && view.state == ViewState(0, 5) && view.count == 98);
+    assert(view.slots[0] == RowSlot(0, -5, 20), "laid out as they stand, for a hit before the next layout");
+    view.layout();
+    assert(view.state == ViewState(0, 5) && view.slots[0].top == -5, "the same place");
+
+    auto margined = new RowViewport(rowsOf(20));
+    margined.count = 100;
+    margined.height = 100;
+    margined.margins(8, 0);
+    margined.scrollTo(3);
+    margined.layout();
+    margined.dropHead(3);
+    margined.layout();
+    assert(margined.slots[0] == RowSlot(0, 0, 20), "the first item is taller by its margin: its top stays at the top");
+
+    assert(margined.dropHead(10) && margined.state == ViewState(0, 0) && margined.slots.length == 0, "its first one went");
 }
 
 @("RowViewport: a wheel piles up, is cut to a screen and applied once")

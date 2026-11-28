@@ -111,9 +111,10 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     {
         // A wait of a stream is shown instead of the content: it says whether that is built yet
         const building = before.match!((in FilteringView _) => true, (in LoadingFileView _) => true,
-            (in StreamConnectingView v) => v.loading, (in StreamWaitingView v) => v.loading, (in _) => false);
+            (in StreamConnectingView v) => v.loading, (in StreamWaitingView v) => v.loading,
+            (in StreamUnkeptView v) => v.loading, (in _) => false);
         const complete = now.match!((in ReadyView _) => true, (in StreamConnectingView v) => !v.loading,
-            (in StreamWaitingView v) => !v.loading, (in _) => false);
+            (in StreamWaitingView v) => !v.loading, (in StreamUnkeptView v) => !v.loading, (in _) => false);
         return building && complete;
     }
 
@@ -152,7 +153,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
 unittest
 {
     import ui.main_view_fsm : FilteringView, LoadingFileView, ReadyView, StreamConnectingView,
-        StreamWaitingView;
+        StreamUnkeptView, StreamWaitingView;
 
     alias built = DocumentUi.builtNow;
     assert(built(MainViewModel(FilteringView()), MainViewModel(ReadyView(1))));
@@ -163,4 +164,7 @@ unittest
     assert(!built(MainViewModel(ReadyView(1)), MainViewModel(ReadyView(1))), "grown only");
     assert(!built(MainViewModel(StreamWaitingView()), MainViewModel(ReadyView(1))), "built before the wait");
     assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamWaitingView(true))), "still loading");
+    assert(built(MainViewModel(StreamUnkeptView(true)), MainViewModel(StreamUnkeptView(false))),
+        "the load of a stream that can't be kept");
+    assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamUnkeptView(true))), "still loading");
 }

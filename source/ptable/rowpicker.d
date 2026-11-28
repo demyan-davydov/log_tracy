@@ -120,6 +120,14 @@ final class RowPicker
         }
     }
 
+    /// The rows before `gone` went from the top: what is picked of the others stays, lower (`RowPicks.dropHead`); nobody is told,
+    /// the current row is the same row or none
+    void dropHead(size_t gone)
+    {
+        _picks.dropHead(gone);
+        _ports.invalidate();
+    }
+
     /// Lets go of the rows picked
     void clear()
     {

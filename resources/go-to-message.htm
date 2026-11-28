@@ -2,7 +2,9 @@
 
 <!-- Go to Message (Cmd+G / Ctrl+G), opened modal by goToMessageAction() of
      script.js: the index of a message of the log, as the Index column
-     shows it. Parameters: { theme, catalog, count (messages of the log),
+     shows it. Parameters: { theme, catalog, first and end (the indexes of
+     the messages from the first one left to the last, not including: the
+     head of a stream's log goes),
      current (the index of the current row, null if none), jumps (the
      history of the document, the newest first: plates at the bottom,
      go at once) }.
@@ -31,7 +33,8 @@
             color: var(--text-main);
         }
         input[type=text]:focus { border-color: var(--border-focus); outline: none; }
-        /* Past the last message: the field and the range in red */
+        /* Out of range (past the last message, below the first with no digits
+           that would bring it in, or so when tried): the field and the range in red */
         main.invalid input[type=text] { border-color: var(--log-error); }
         main.invalid #range { color: var(--log-error); }
 
@@ -63,24 +66,28 @@
         import { applyTheme } from "theme.js";
         import { setCatalog, tr } from "i18n/i18n.js";
         import { translateTree } from "i18n/dom.js";
-        import { messageIndexOf, rangeText } from "go-to-message.js";
+        import { liveJumps, messageIndexOf, rangeText } from "go-to-message.js";
         import { groupDigits } from "file-info.js";
 
         const params = platform.dialogParameters() || {};
-        const count = params.count ?? 1000; // opened on its own to look at it: a sample log
+        // The messages from `first` to `end` (not including): those before went with the head of a stream's log.
+        // Opened on its own to look at it: a sample log
+        const first = params.first ?? 0, end = params.end ?? first + 1000;
         setCatalog(params.catalog || null);
 
         // What is typed now; the field and OK say whether it can be gone to
         function typed() {
-            const result = messageIndexOf($("#index").value ?? "", count);
+            const result = messageIndexOf($("#index").value ?? "", first, end);
             $("main").classList.toggle("invalid", result.outOfRange);
             $("#btn-ok").state.disabled = result.index === null;
             return result.index;
         }
 
+        // Enter or OK: a number that can't be gone to yet (below the first message, on its way to the range) is out of range now
         function accept() {
             const index = typed();
             if (index !== null) platform.closeDialog(index);
+            else if (($("#index").value ?? "").trim()) $("main").classList.add("invalid");
         }
 
         // The jumps of the document as links, as the Index column shows numbers; none: no line
@@ -97,8 +104,8 @@
             if (params.theme === "dark") applyTheme("dark");
             translateTree(document);
             platform.setDialogTitle(tr("Go to Message"));
-            $("#range").innerText = rangeText(count);
-            showHistory(params.jumps || []);
+            $("#range").innerText = rangeText(first, end);
+            showHistory(liveJumps(params.jumps || [], first, end)); // before the line is decided: none left, no line
             const field = $("#index");
             if (Number.isFinite(params.current)) field.value = String(params.current);
             typed();
@@ -107,10 +114,16 @@
         });
 
         document.on("input", "#index", () => typed());
-        // A jump of the history: gone to at once, past the end of a log that shrank or not
+        // Enter while OK is off (the default button does nothing then): said why, by the red of the range
+        document.on("keydown", "#index", evt => {
+            if (evt.code !== "Enter" || !$("#btn-ok").state.disabled) return false;
+            accept();
+            return true;
+        });
+        // A jump of the history: gone to at once, if the log still has it
         document.on("click", "#history > button", (evt, button) => {
             const index = Number(button.getAttribute("index"));
-            if (index < count) platform.closeDialog(index);
+            if (index >= first && index < end) platform.closeDialog(index);
         });
         $("#btn-ok").on("click", accept);
         $("#btn-cancel").on("click", () => platform.closeDialog(null));
