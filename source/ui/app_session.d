@@ -176,7 +176,6 @@ final class AppSession
 
         if (!_documents.isOpen(docId))
             return; // closed meanwhile
-        auto asking = _documents.doc(docId);
         // The same bytes read another way (a stream keeps its capture; a file has nothing to keep)
         const error = reopen(docId, told.isSet ? told : _documents.doc(docId).formatChoice, false, true,
             AnchorsOnReopen.dropped);
@@ -189,12 +188,9 @@ final class AppSession
         // Its rows are gone: shown lost, with Retry, rather than frozen on them; a stream takes
         // nothing more meanwhile, nobody follows it
         writeln("Reopening the file failed: ", error);
-        // Only the one still in the tab gives up, and says so itself. A reopen that failed after the
-        // new document took its place leaves that one followed: only its views are told lost
-        if (_documents.doc(docId) is asking)
-            asking.giveUp();
-        else
-            processDocumentEvent(docId, SourceLost());
+        // The one in the tab now gives up and says so itself: the old one, or the new one when the
+        // reopen failed after it took the place, which would show nothing of what it follows
+        _documents.doc(docId).giveUp();
     }
 
     /// The calls of the script queued since the last time, in order: the
@@ -1855,6 +1851,24 @@ unittest
     retried.offered = never;
     f.session.retryDocument(cast(int) second.toInt());
     assert(f.session.doc(second) !is never && f.session.doc(second) is f.docOf(other), "Retry has the source anew, by its path");
+}
+
+@("AppSession: a reopen that fails after the new document took its place gives that one up")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    f.session.dispatchEvents();
+    f.session.subscribeViews(id, ViewListener((bool search, ViewVersion v) {}, () { throw new Exception("no columns"); }));
+    auto first = f.docOf(path);
+    auto over = new FakeDocument;
+    over.choice = FormatChoice("logcat", 0);
+    first.offered = over;
+    first.bus.publish(ReopenWanted(ReopenWanted.Why.formatTold, FormatChoice("logcat", 0)));
+    f.session.dispatchEvents();
+    assert(f.session.doc(id) is over, "the new one is in the tab");
+    assert(over.givenUp, "its views and the mark of its tab say the same, and nobody trims it");
 }
 
 @("AppSession: the format its first bytes tell is the one it is opened anew by, the tables told of the columns")

@@ -16,7 +16,7 @@ struct StreamReport
     private StreamWait _toldWait; // what takeWait last told
     private bool _statusTold; // a status was told once
     private StreamStatus _toldStatus; // what takeStatus last told
-    private ulong _bytesSeen; // the bytes of the log when they last grew (those it was opened with first)
+    private ulong _bytesSeen; // the bytes that had come when they last grew (before it was opened, first)
     private MonoTime _grewAt; // when they last grew; MonoTime.init: never
 
     //! @param isStream - the log is a stream, ended or not: a file is never waited for

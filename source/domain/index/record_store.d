@@ -30,7 +30,7 @@ module domain.index.record_store;
 import domain.index.message_parts : JoinsSeen, MessageParts, Placement;
 import domain.index.offset_index : OffsetIndex, OffsetIndexItem;
 import domain.index.transfers : Transfers;
-import log_core.byte_source : ByteSource, PolledSource, RingSource;
+import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource, RingSource;
 
 import log_core.log_format : LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TransferringFormat;
 import log_core.log_message : LogMessage, maxRecordLength;
@@ -182,13 +182,20 @@ final class RecordStore
         return _offsets.first;
     }
 
-    //! A limit of the log's life is reached (an index numbers no more) on a source that keeps only
-    //! some of its bytes (RingSource): the store takes no more records, the bytes after the last
-    //! one are not taken (not waited for), and the source is told to take no more (poll()). A bunch
-    //! that doesn't fit is refused whole: a stream ends up to bunchSize - 1 records short of the limit
+    //! A limit of the log's life is reached (an index numbers no more) by a stream
+    //! (ByteSource.isStream): the store takes no more records, the bytes after the last one are
+    //! not taken (not waited for), and a source that can be stopped (RingSource) is told to take
+    //! no more (poll()). A bunch that doesn't fit is refused whole: a stream ends up to
+    //! bunchSize - 1 records short of the limit
     bool full() const pure nothrow @nogc
     {
         return _full;
+    }
+
+    //! The live bytes of the source taken so far (byte_source.liveBytes)
+    const(ubyte)[] liveBytes() const nothrow @nogc
+    {
+        return liveBytesOf(_source);
     }
 
     //! ByteSource.isStream
@@ -609,14 +616,16 @@ struct Records
             return format.decode(msg, format.recordAt(data[0 .. end], item.offset));
         }
 
+        // Parts end by what follows them too: none past the bytes split when the records were given
+        const split = data[0 .. _scanned < data.length ? _scanned : data.length];
         size_t[MessageParts.maxParts - 1] fragments = void;
         const count = _store._parts.fragmentsOf(_joins, record, fragments[]);
         if (count == 0) // a message whose other parts never came
-            return format.decode(msg, format.recordAt(data, item.offset));
+            return format.decode(msg, format.recordAt(split, item.offset));
         const(ubyte)[][MessageParts.maxParts] parts = void;
-        parts[0] = format.recordAt(data, item.offset);
+        parts[0] = format.recordAt(split, item.offset);
         foreach (i; 0 .. count)
-            parts[1 + i] = format.recordAt(data, fragments[i]);
+            parts[1 + i] = format.recordAt(split, fragments[i]);
         return _format.parted.decodeParts(msg, parts[0 .. 1 + count]);
     }
 
@@ -991,6 +1000,17 @@ unittest
     auto store = new RecordStore(new TextSource("FLST 7\nFLDA 7 1\n"), new PartedText());
     scanAll(store, true);
     assert(store.length == 2 && store.transfers.length == 0);
+}
+
+@("Records.decode: a joined message takes no bytes past those split when the records were given")
+unittest
+{
+    auto source = new TextSource("A1 1/2: he\nA2 2/2: llo");
+    auto store = new RecordStore(source, new PartedText());
+    scanAll(store, true);
+    const records = store.records;
+    source.add("XYZ\n"); // came later, of no record yet
+    assert(payloadOf(records, 0) == "he|llo", payloadOf(records, 0));
 }
 
 @("RecordStore: the numbered parts of a message are one record, where its first part is")

@@ -166,7 +166,7 @@ struct DocumentState
     //! went before them is not known
     bool openedTrimmed;
     bool loaded; /// the load reached the end of the log once (a source may grow after)
-    bool sourceLost; /// its file can't be read any more (Document.sourceLost)
+    bool sourceLost; /// its source is lost to it (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (a stream that is connected)
     ByteSource.Link link = ByteSource.Link.online; /// the connection to the source
     bool spoolFailed; /// the bytes of a stream can't be kept (ByteSource.State.spoolFailed)
@@ -325,8 +325,9 @@ interface Document
     //! @return true if a running operation was asked to stop
     bool requestCancel(Operation operation);
 
-    //! @return true once the file can't be read any more (its disk was removed,
-    //! a read failed). The document is unusable then: its views are empty and
+    //! @return true once the source is lost to the document: it can't be read any more (the disk
+    //! was removed, a read failed; the views are empty then), or the holder gave the document up
+    //! (giveUp; what it had is still there, nothing shows it). The document is unusable then:
     //! requests are ignored. Reported once by the SourceLost event.
     bool sourceLost();
 }

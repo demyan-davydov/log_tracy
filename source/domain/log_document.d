@@ -162,8 +162,7 @@ class LogDocument : Document
         scope (failure)
             source.close();
         // From the head: a capture opened anew over a ring has let the bytes before it go
-        const state = source.state; // before data(): it is never shorter than the tail given
-        const live = log_core.byte_source.liveBytes(source.data[0 .. state.tail], state.head);
+        const live = log_core.byte_source.liveBytes(source);
         // Told by its name only, or a format chosen (by hand, or remembered) that no byte told a
         // variant of yet: the first bytes written to it tell it again
         const detectLater = live.length == 0;
@@ -224,7 +223,7 @@ class LogDocument : Document
     override string detectedStreamFormat()
     {
         // Asked at every progress of the File Info
-        return _shared is null ? "" : _detectedStream.of(_path, _index.liveBytes, _index.state.head);
+        return _index.isStream ? _detectedStream.of(_path, _index.liveBytes, _index.state.head) : "";
     }
 
     override void giveUp()
@@ -4621,6 +4620,20 @@ unittest
     doc.dispatchEvents();
     doc.dispatchEvents();
     assert(told == [StreamWait.unkept]);
+}
+
+@("LogDocument: the format of a stream is detected by its bytes, a stream by its source alone")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(testDlt(3, "ECU1"));
+    source.stream = true;
+    auto doc = new LogDocument(source, new DltFormat()); // held once: not shared
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc.detectedStreamFormat == "dlt");
 }
 
 @("LogDocument: the bytes past the tail of its source are not of the log yet")

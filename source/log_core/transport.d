@@ -28,7 +28,8 @@ interface Transport
     //! at most: a thread that doesn't end by then is left, a resolver or the open of a device that
     //! can't be interrupted, to be written in the transport). It doesn't release the handle of the
     //! port or the socket while a read waits on it: the transport does that itself once its read
-    //! has returned 0
+    //! has returned 0. So who reads it no more calls stop() and reads it to that 0, after a read
+    //! that threw too (SpoolWriter): the transport must bear a read after one that threw
     void stop() nothrow;
 }
 

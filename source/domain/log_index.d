@@ -251,11 +251,16 @@ struct LogIndex
     //! it go, and nobody reads them)
     const(ubyte)[] liveBytes() const nothrow @nogc
     {
-        const state = _store.state; // before data(): it is never shorter than the tail given
-        return log_core.byte_source.liveBytes(_store.data[0 .. state.tail], state.head);
+        return _store.liveBytes;
     }
 
     //! The bytes the source keeps (RingSource.limit): 0, every one
+    //! ByteSource.isStream
+    bool isStream() const pure nothrow @nogc
+    {
+        return _store.isStream;
+    }
+
     size_t ringLimit() const nothrow @nogc
     {
         return _store.ringLimit;

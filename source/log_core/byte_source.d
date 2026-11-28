@@ -129,6 +129,29 @@ const(ubyte)[] liveBytes(return scope const(ubyte)[] data, size_t head) pure not
     return data[head < data.length ? head : data.length .. $];
 }
 
+//! The live bytes of `source` taken so far: data()[head .. tail] of its state, none once it is
+//! closed. The state is asked first: data() is never shorter than a tail given
+const(ubyte)[] liveBytes(const ByteSource source) nothrow @nogc
+{
+    const state = source.state;
+    const data = source.data;
+    return liveBytes(data[0 .. state.tail < data.length ? state.tail : data.length], state.head);
+}
+
+@("liveBytes: of a source from its head to its tail, none once it holds no bytes but keeps its tail")
+unittest
+{
+    static final class Closed : ByteSource
+    {
+        override const(ubyte)[] data() const pure nothrow @nogc => null;
+        override bool isStream() const pure nothrow @nogc => true;
+        override State state() const nothrow @nogc => State(10, Flow.ended, Link.disconnected);
+        override void close() nothrow @nogc {}
+    }
+
+    assert(liveBytes(new Closed).length == 0);
+}
+
 @("liveBytes: from the head, none past the bytes")
 unittest
 {
