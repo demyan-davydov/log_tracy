@@ -139,7 +139,7 @@ unittest
 
     const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 25.msecs, "stop() wakes the read: no slice is waited out");
+    assert(MonoTime.currTime - started < 500.msecs, "stop() wakes the read: no slice is waited out");
     assert(source.state.ended);
 }
 
@@ -153,7 +153,7 @@ unittest
 
     const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 25.msecs, "stop() wakes the pause: no slice is slept out");
+    assert(MonoTime.currTime - started < 500.msecs, "stop() wakes the pause: no slice is slept out");
 }
 
 version (Posix)

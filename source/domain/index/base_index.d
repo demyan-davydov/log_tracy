@@ -47,16 +47,7 @@ struct BaseIndex(T)
     //! those left (first). Templated, so it is only instantiated for comparable element types.
     size_t lowerBound()(Type value) const pure nothrow @nogc
     {
-        size_t lo = _data.first, hi = _data.length;
-        while (lo < hi)
-        {
-            const mid = lo + (hi - lo) / 2;
-            if (_data[mid] < value)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        return lo;
+        return lowerBoundBy!((Type entry) => entry)(_data, _data.first, _data.length, value);
     }
 
     //! @brief Inserts `value` keeping the index sorted; no-op if already present.

@@ -531,7 +531,7 @@ class LogDocument : Document
         _anchors.dropBefore(_index.firstMessage);
         _events.publish(HeadTrimmed());
         _trimToTell = true;
-        if (rows.attachments)
+        if (rows.transfers)
             _events.publish(AttachmentsChanged());
     }
 

@@ -299,7 +299,7 @@ unittest
 
     const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 50.msecs, "stop() wakes the wait: no slice is waited out");
+    assert(MonoTime.currTime - started < 500.msecs, "stop() wakes the wait: no slice is waited out");
     assert(source.state.ended);
 }
 

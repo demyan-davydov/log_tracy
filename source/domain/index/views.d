@@ -11,13 +11,6 @@ module domain.index.views;
 import domain.index.filter_index : FilterIndex;
 import domain.index.search_index : SearchIndex;
 
-//! The rows a cut took from the top of each view (ViewIndexes.trim)
-struct TrimmedViews
-{
-    size_t main;
-    size_t search;
-}
-
 struct ViewIndexes
 {
     private FilterIndex _filterIndex; // the records the main view shows when it is filtered
@@ -192,19 +185,14 @@ struct ViewIndexes
     //! @brief The records before `record` are gone: so are their rows, from the top of both views
     //! (the positions of the others stay), a view without a filter starts at `record`. Nobody
     //! reads a row gone from now on: called while no other thread reads the indexes
-    //! @return the rows gone from each view
-    TrimmedViews trim(size_t record) nothrow @nogc
+    void trim(size_t record) nothrow @nogc
     {
         if (record <= _firstRecord)
-            return TrimmedViews.init;
-        TrimmedViews gone;
+            return;
         if (_filtered)
-            gone.main = releaseBelow(_filterIndex, record);
-        else
-            gone.main = record - _firstRecord;
-        gone.search = releaseBelow(_searchIndex, record);
+            releaseBelow(_filterIndex, record);
+        releaseBelow(_searchIndex, record);
         _firstRecord = record;
-        return gone;
     }
 
     //! Memory the indexes have taken, in bytes
@@ -225,13 +213,9 @@ private bool nearestOf(size_t position, size_t first, size_t count, out size_t n
 }
 
 //! Lets the entries of an index of record numbers sorted ascending below `record` go
-//! @return how many went
-private size_t releaseBelow(Index)(ref Index index, size_t record) nothrow @nogc
+private void releaseBelow(Index)(ref Index index, size_t record) nothrow @nogc
 {
-    const bound = record > Index.Type.max ? index.length : index.lowerBound(cast(Index.Type) record);
-    const gone = bound - index.first;
-    index.releaseBefore(bound);
-    return gone;
+    index.releaseBefore(record > Index.Type.max ? index.length : index.lowerBound(cast(Index.Type) record));
 }
 
 //! The nearest position of `record` in an index of record numbers sorted ascending
@@ -338,7 +322,8 @@ unittest
 {
     ViewIndexes views;
     size_t position;
-    assert(views.trim(3) == TrimmedViews(3, 0) && views.mainFirst == 3);
+    views.trim(3);
+    assert(views.mainFirst == 3);
     assert(!views.mainPositionOf(2, 10, position), "a record gone");
     assert(views.mainPositionOf(3, 10, position) && position == 3);
     assert(views.mainNearestOf(0, 10, position) && position == 3, "the first row left");
@@ -346,11 +331,12 @@ unittest
 
     views.filterMain(true);
     assert(views.appendMain([3u, 5, 8, 9]) && views.appendSearch([5u, 9]));
-    assert(views.trim(8) == TrimmedViews(2, 1));
+    views.trim(8);
     assert(views.mainFirst == 2 && views.searchFirst == 1);
     assert(views.mainLength(10) == 4 && views.mainRecordAt(2) == 8 && views.searchRecordAt(1) == 9);
     assert(views.mainNearestOf(4, 10, position) && position == 2, "a record gone: the first row left");
-    assert(views.trim(8) == TrimmedViews.init, "nothing more goes");
+    views.trim(8);
+    assert(views.mainFirst == 2 && views.searchFirst == 1, "nothing more goes");
 
     views.filterMain(false);
     assert(views.mainFirst == 8 && views.mainLength(10) == 10, "every record left");

@@ -758,7 +758,7 @@ final class AppSession
     {
         const path = sourcePathOf(docId);
         // A capture begins anew at every open of its address: the numbers of its records mean
-        // other messages (a document opened anew over the same capture is given them by reopen)
+        // other messages (a document opened anew over the same capture drops them too)
         if (path.length == 0 || isStreamAddress(path))
             return;
         auto anchors = withAnchors(_settings.recentFiles, path, _documents.doc(docId).exportAnchors);

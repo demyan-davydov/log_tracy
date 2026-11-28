@@ -16,7 +16,7 @@ import domain.index.match_scan : scanMatches;
 static import match_scan = domain.index.match_scan;
 import domain.index.match_stage : MatchStage;
 import domain.index.progress : PassProgress, ProgressReporter;
-import domain.index.record_store : Records, RecordsLease, RecordStore;
+import domain.index.record_store : Records, RecordsLease, RecordStore, StoreTrim;
 import domain.index.views : ViewIndexes;
 import domain.anchors;
 import domain.attachments : Attachment, attachmentOf, writePackets = writeAttachment;
@@ -54,15 +54,6 @@ struct RingRoom
     size_t head; // the offset of the first live record
     size_t bound; // where the head may go now: 0, nowhere
     size_t tail; // where the bytes counted end
-}
-
-//! What LogIndex.trim let go. Where each view begins now is read of it (mainViewFirst,
-//! searchViewFirst): a view without a row before the cut loses none, and its records went all the same
-struct TrimmedRows
-{
-    size_t records; // the records gone from the head
-    bool attachments; // files sent in the log went (AttachmentsChanged)
-    bool moved; // the live bytes begin later now, whether records went or not
 }
 
 //! A pass of LogIndex ended (see LogIndex.runPass). Published from the worker
@@ -394,23 +385,22 @@ struct LogIndex
     //! rows from the top of the views, the files they opened. Nothing goes while the records are
     //! leased. The numbers and the positions of what is left stay; a pass goes on from them. While
     //! no pass runs
-    TrimmedRows trim(size_t upToOffset)
+    StoreTrim trim(size_t upToOffset)
     {
         assert(!busy, "a pass is running");
-        TrimmedRows rows;
         synchronized (mutex)
         {
             const cut = _store.trim(upToOffset);
-            if (!cut.moved)
-                return rows;
-            const first = _store.first;
-            _views.trim(first);
-            rows = TrimmedRows(cut.records, cut.transfers, true);
-            // What the stages are built over starts later: a pass goes on from there
-            _view.dropBefore(first);
-            _search.dropBefore(_views.mainFirst);
+            if (cut.moved)
+            {
+                const first = _store.first;
+                _views.trim(first);
+                // What the stages are built over starts later: a pass goes on from there
+                _view.dropBefore(first);
+                _search.dropBefore(_views.mainFirst);
+            }
+            return cut;
         }
-        return rows;
     }
 
     //! The first message left (trim): those before it are gone, the numbers stay
@@ -1856,7 +1846,7 @@ unittest
     assert(index.mainViewItemsCount == 3 && index.searchViewItemsCount == 1);
 
     const rows = index.trim(9);
-    assert(rows == TrimmedRows(2, false, true), "a record at the offset or after it is the first left");
+    assert(rows == StoreTrim(2, false, true), "a record at the offset or after it is the first left");
     assert(index.mainViewFirst == 1 && index.searchViewFirst == 0, "the row of the first record gone from the main view");
     assert(index.firstMessage == 2 && index.messageCount == 5);
     assert(index.mainViewItemsCount == 3, "the positions stay");
@@ -1926,7 +1916,7 @@ unittest
     assert(index.attachments.length == 2);
 
     const rows = index.trim(second);
-    assert(rows.attachments && index.firstMessage == 4);
+    assert(rows.transfers && index.firstMessage == 4);
     const list = index.attachments;
     assert(list.length == 1 && list[0].id == 1 && list[0].name == "b.bin");
     ubyte[] written;
