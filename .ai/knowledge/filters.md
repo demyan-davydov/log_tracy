@@ -18,8 +18,14 @@
   as literals of the engine (`TextRegex.literal`) and its regex chips; the two are not joined
   together, joined with expressions literals are often slower
   (`docs/experiments/2026-11-29-joined-text-chips.md`). A text chip longer than the engine
-  compiles (some 30 thousand units) stays a `TextPattern`. In any case a text chip folds as PCRE2
-  does (`ſ` is an `s`), a substring of a rule as `TextPattern` does (it is not). The
+  compiles (some 30 thousand units) stays a `TextPattern`. A substring of a rule (`Check.Contains`)
+  is such a literal too, so in any case both fold letters as PCRE2 does (`ſ` is an `s`, `ς` a `σ`,
+  `İ` no `i`). On a payload a literal is about a third cheaper than `TextPattern`; on a short field
+  (an AppId) it costs some 15 ns a check against 2–4 (`docs/experiments/2026-11-29-joined-text-chips.md`).
+  `Check.Equals` in any case is `sicmp`: the same simple case folding, without a call of the engine. Expressions
+  saved before PCRE2 (`std.regex`) that write a character as `\uXXXX` no longer compile: PCRE2
+  writes it `\x{XXXX}`. Kept so on purpose: such a rule shows its error (`ruleError`), a chip is
+  refused; nothing rewrites them. The
   regex conditions of the rules are still tried by turns (`docs/backlog.md`). A text with a lone
   surrogate (a text of a log cut, or not the UTF-16 it says) is matched as if each were U+FFFD,
   the places in it the same (`matchLossy`). A runaway expression ends at the limit of the engine as "not

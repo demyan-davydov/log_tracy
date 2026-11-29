@@ -16,9 +16,9 @@ import std.algorithm.iteration : map;
 import std.algorithm.searching : countUntil;
 import std.array : array;
 import std.format : format;
-import utils.text_regex : TextRegex;
+import utils.text_regex : RegexError, TextRegex;
 import std.typecons : Nullable;
-import std.uni : icmp;
+import std.uni : icmp, sicmp;
 import std.utf : toUTF16;
 import utils.text_search : TextPattern;
 import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
@@ -98,9 +98,11 @@ private struct CompiledCondition
     wstring text; // Equals and Regex on texts
     long min, max; // Equals (min) and Range on numbers, levels and enums
     bool ignoreCase;
-    //! Contains on texts: looked for by code units, cheap for every row shown
-    //! and every record a filter goes through
-    TextPattern substring;
+    //! Contains on texts: a literal of the engine, as a text chip of the search is (one case
+    //! folding for both); longSubstring if it is longer than the engine compiles
+    TextRegex substring;
+    TextPattern longSubstring;
+    bool isLong;
     TextRegex regex;
 
     //! How much a check costs, roughly: a number, a field, the payload, a
@@ -148,9 +150,10 @@ private struct CompiledCondition
         switch (check)
         {
         case Check.Equals:
-            return ignoreCase ? icmp(value, text) == 0 : value == text;
+            // simple case folding, as the engine folds a substring (no ﬁ = fi of full folding)
+            return ignoreCase ? sicmp(value, text) == 0 : value == text;
         case Check.Contains:
-            return substring.foundIn(value);
+            return isLong ? longSubstring.foundIn(value) : substring.foundIn(value);
         case Check.Regex:
             return regex.foundIn(value);
         default:
@@ -202,7 +205,16 @@ private CompiledCondition compileCondition(const(ColumnInfo)[] columns, ref cons
     case ColumnKind.Text:
     case ColumnKind.Payload:
         if (condition.check == Check.Contains)
-            compiled.substring = TextPattern(condition.text.toUTF16, condition.ignoreCase);
+        {
+            const text = condition.text.toUTF16;
+            try
+                compiled.substring = TextRegex.literal(text, condition.ignoreCase);
+            catch (RegexError) // longer than the engine compiles
+            {
+                compiled.longSubstring = TextPattern(text, condition.ignoreCase);
+                compiled.isLong = true;
+            }
+        }
         else
             compiled.text = condition.text.toUTF16;
         if (condition.check == Check.Regex)
@@ -893,7 +905,71 @@ unittest
         "the dotless i is I in upper case, but I is i in lower case");
     assert(conditionMatches(text("payload", Check.Contains, "id", true), r));
     r.text = "Sun";
-    assert(!conditionMatches(text("payload", Check.Contains, "ſun", true), r), "the long s");
+    assert(conditionMatches(text("payload", Check.Contains, "ſun", true), r), "the long s is an s, by case folding");
+}
+
+@("RuleFilter: a substring in any case is found as a text chip of the search finds it")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+
+    foreach (pair; [["s", "ſ"], ["σ", "ς"], ["i", "İ"], ["k", "\u212A"], ["ошибка", "ОШИБКА"], ["ß", "ẞ"]])
+    {
+        Record r;
+        r.text = pair[1];
+        LogMessage!wchar msg;
+        make(msg, r);
+        const search = SearchFilter.fromChips([SearchChip(pair[0], false, true)]);
+        assert(conditionMatches(text("payload", Check.Contains, pair[0], true), r) == search.matches(msg),
+            pair[0] ~ " in " ~ pair[1]);
+    }
+}
+
+@("RuleFilter: a whole text in any case folds letters as a substring does")
+unittest
+{
+    // the whole text is found as a substring of itself; ﬁ is one letter, the ligature, no fi
+    foreach (pair; [["s", "ſ"], ["σ", "ς"], ["i", "İ"], ["k", "\u212A"], ["ß", "ẞ"], ["ж", "Ж"], ["fi", "ﬁ"], ["ﬁ", "FI"]])
+    {
+        Record r;
+        r.tag = pair[1];
+        assert(conditionMatches(text("tag", Check.Equals, pair[0], true), r)
+            == conditionMatches(text("tag", Check.Contains, pair[0], true), r), pair[0] ~ " is " ~ pair[1]);
+    }
+    Record r;
+    r.tag = "STRASSE";
+    assert(!conditionMatches(text("tag", Check.Equals, "straße", true), r), "ß is no SS");
+    assert(!conditionMatches(text("tag", Check.Equals, "", true), r), "an empty text is no other");
+    r.tag = "ОШИБКА";
+    assert(conditionMatches(text("tag", Check.Equals, "ошибка", true), r));
+    r.tag = "tag\n";
+    assert(!conditionMatches(text("tag", Check.Equals, "tag", true), r), "the whole text, a last line break too");
+    r.tag = "abc";
+    assert(!conditionMatches(text("tag", Check.Equals, "a.c", true), r), "a plain text, not an expression");
+    r.tag = "";
+    assert(conditionMatches(text("tag", Check.Equals, "", true), r));
+}
+
+@("RuleFilter: a whole text longer than the engine compiles is compared all the same")
+unittest
+{
+    import std.array : replicate;
+
+    Record r;
+    r.tag = "a".replicate(40_000);
+    assert(conditionMatches(text("tag", Check.Equals, "A".replicate(40_000), true), r));
+    assert(!conditionMatches(text("tag", Check.Equals, "A".replicate(39_999), true), r));
+}
+
+@("RuleFilter: a substring longer than the engine compiles is found all the same")
+unittest
+{
+    import std.array : replicate;
+
+    Record r;
+    r.text = "x" ~ "a".replicate(40_000) ~ "y";
+    assert(conditionMatches(text("payload", Check.Contains, "A".replicate(40_000), true), r));
+    assert(!conditionMatches(text("payload", Check.Contains, "a".replicate(40_002), false), r));
 }
 
 @("RuleFilter: in any case, beyond the BMP")
