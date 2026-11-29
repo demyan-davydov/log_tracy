@@ -82,8 +82,8 @@ hand: tell what had to be done differently.
 Run the commands below from a terminal that sees all of them (`ldc2 --version`,
 `dub --version`, `node --version`).
 The `pcre2` package compiles its C library with `cl.exe`: it has to be on the PATH too, so use
-the "x64 Native Tools Command Prompt for VS" or a Developer PowerShell (not yet checked by hand
-or by the CI of this project).
+the "x64 Native Tools Command Prompt for VS" or a Developer PowerShell. The CI sets up that
+environment itself (`.github/workflows/build.yml`); not yet checked by hand.
 
 ### Getting the sources
 
