@@ -333,9 +333,15 @@ Sciter is fixed.
   showing over it: `sciter/popup_order` replaces `sendEvent:` of the class `Window` and withholds the mouse of the main
   window while a dialog is open (not `mouseExited`), so it can't be clicked, dragged or closed by its button. Seen by
   the user: no tooltip over a dialog, though the main window still shows tooltips beside it. A click on the main window
-  coming back from another app blinks the dialog. **Not solved**: closing the app with a dialog open crashed in
-  `libsciter` (`xwing::popup::on_mouse`); its close button can't do it any more, and Cmd+Q with a dialog open doesn't crash. Notes for a report:
-  `docs/experiments/2026-11-28-sciter-modal-dialog.md`.
+  coming back from another app blinks the dialog. Quitting with a dialog open crashes Sciter in two ways (2026-11-29,
+  both in bare `scapp` too): the main window's close button with a dialog opened from a popup menu item
+  (`html::view::on_mouse` of the gone popup, the loop of the dialog runs inside `xwing::popup::on_mouse`), shut by the
+  mouse withheld; and `terminate:` while `show_modal()` runs, with any dialog (`notifyWindowClose` of a null window).
+  For the second `sciter/popup_order` replaces `terminate:` and `validateMenuItem:` of the application's class: while a
+  dialog is open Quit is greyed and `terminate:` beeps and brings the dialog forward, as AppKit does for its own modal
+  windows; quitting from the Dock or logging out is refused then too (macOS says the app interrupted the logout).
+  `run.mjs` shows a crash as a silent exit code 1 (`result.status ?? 1`): run the binary or `lldb` to tell. Report:
+  `docs/experiments/2026-11-28-sciter-modal-dialog.md`, the letter `docs/experiments/2026-11-29-sciter-follow-up.md`.
 - `Window.this.modal({url, alignment})`: `alignment` is a number of the numpad, 1..9 on the
   screen, -1..-9 on the parent window (-5: its centre, `platform.showModal`). A string such
   as `"center"` is ignored: the dialog lands at the top left of the screen.

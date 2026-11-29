@@ -1,8 +1,9 @@
 //! A workaround for Sciter 6.0.5.6 on macOS, to be removed once it is fixed (.ai/knowledge/sciter.md, Popups): its windows
 //! don't stay above the ones they belong over. The window of a popup Sciter opens itself (the list of a <select>, a context
 //! menu) is ordered behind its window, a modal dialog goes behind the main window once that is clicked or dragged, and the
-//! main window still gets the mouse under it. `raisePopups()` makes every popup a child of the window it was opened over,
-//! keeps the dialogs at a higher window level and withholds the mouse from the main window while a dialog is open.
+//! main window still gets the mouse under it, and quitting while a modal dialog is open crashes it. `raisePopups()` makes
+//! every popup a child of the window it was opened over, keeps the dialogs at a higher window level, and while a dialog
+//! is open withholds the mouse from the main window and holds off quitting (Quit greyed, `terminate:` refused).
 module sciter.popup_order;
 
 /// Whether a window of the application is a popup of Sciter that no window holds above itself: of Sciter's window class
@@ -31,6 +32,21 @@ long dialogLevel(bool appActive) pure nothrow @nogc @safe
 bool withheld(ulong eventType, bool isMain, bool dialogOpen) pure nothrow @nogc @safe
 {
     return isMain && dialogOpen && ofMouse(eventType);
+}
+
+/// Whether quitting is held off: while a dialog is open. Sciter 6.0.5.6 crashes when the application terminates inside
+/// the loop of a modal dialog (notifyWindowClose of a window already gone), so the dialog is to be closed first, as
+/// AppKit wants it of its own modal windows
+bool quitHeld(bool dialogOpen) pure nothrow @nogc @safe
+{
+    return dialogOpen;
+}
+
+/// Whether a menu item of the action named `action` is enabled: Quit (`terminate:`) not while quitting is held off,
+/// the rest as `otherwise`, what AppKit would say without us
+bool menuItemEnabled(const(char)[] action, bool dialogOpen, bool otherwise) pure nothrow @nogc @safe
+{
+    return otherwise && !(action == "terminate:" && quitHeld(dialogOpen));
 }
 
 // NSEventType: the buttons down and up, moved and dragged, entered (1 to 8), the wheel (22), the other buttons
@@ -66,8 +82,12 @@ version (OSX)
         void CFRunLoopAddObserver(void*, void*, const(void)*);
         extern __gshared const(void)* kCFRunLoopCommonModes;
         const(char)* object_getClassName(void* object);
+        void* object_getClass(void* object);
+        void* class_getInstanceMethod(void* cls, void* selector);
         void* class_getMethodImplementation(void* cls, void* selector);
         void* class_replaceMethod(void* cls, void* selector, void* implementation, const(char)* types);
+        const(char)* sel_getName(void* selector);
+        void NSBeep();
     }
 
     private enum size_t beforeWaiting = 1 << 5; // kCFRunLoopBeforeWaiting
@@ -81,6 +101,7 @@ version (OSX)
     {
         mainNsWindow = nsWindowOf(mainWindow);
         withholdMouse();
+        holdQuit();
         // before the main run loop waits, in its common modes: while a modal dialog runs too
         auto observer = CFRunLoopObserverCreate(null, beforeWaiting, 1, 0, &onRunLoop, null);
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
@@ -116,6 +137,64 @@ version (OSX)
         sciterSendEvent(window, selector, event);
     }
 
+    private alias Terminate = extern (C) void function(void*, void*, void*) nothrow;
+    private alias ValidateMenuItem = extern (C) bool function(void*, void*, void*) nothrow;
+    private __gshared Terminate appTerminate; // what the application's class did before
+    private __gshared ValidateMenuItem appValidateMenuItem; // null when the class had none: every item enabled
+    private void* openDialog; // a dialog open, as the last turn of the run loop saw it: brought forward on Quit
+
+    // terminate: of the application from now on goes through onTerminate (Quit of the menu, of the Dock, logging out),
+    // and AppKit asks onValidateMenuItem whether Quit is enabled. On the class of the application itself: Sciter's
+    // may be a subclass of NSApplication
+    private void holdQuit()
+    {
+        auto appClass = object_getClass(msg(cls("NSApplication"), "sharedApplication"));
+        auto terminate = sel_registerName("terminate:");
+        appTerminate = cast(Terminate) class_getMethodImplementation(appClass, terminate);
+        class_replaceMethod(appClass, terminate, cast(void*) &onTerminate, "v@:@");
+
+        auto validate = sel_registerName("validateMenuItem:");
+        if (class_getInstanceMethod(appClass, validate) !is null)
+            appValidateMenuItem = cast(ValidateMenuItem) class_getMethodImplementation(appClass, validate);
+        class_replaceMethod(appClass, validate, cast(void*) &onValidateMenuItem, "B@:@");
+    }
+
+    private extern (C) void onTerminate(void* app, void* selector, void* sender) nothrow
+    {
+        if (quitHeld(dialogOpen))
+        {
+            NSBeep();
+            try
+            {
+                if (openDialog !is null)
+                    msg!void(openDialog, "makeKeyAndOrderFront:", null);
+            }
+            catch (Exception e)
+            {
+                // the dialog stays where it is: the beep tells why nothing happened
+            }
+            return;
+        }
+        appTerminate(app, selector, sender);
+    }
+
+    private extern (C) bool onValidateMenuItem(void* app, void* selector, void* item) nothrow
+    {
+        bool otherwise = true;
+        try
+        {
+            // without a validateMenuItem: of its own AppKit would ask validateUserInterfaceItem:, if there is one
+            if (appValidateMenuItem !is null)
+                otherwise = appValidateMenuItem(app, selector, item);
+            else if (msg!bool(app, "respondsToSelector:", sel_registerName("validateUserInterfaceItem:")))
+                otherwise = msg!bool(app, "validateUserInterfaceItem:", item);
+            auto action = msg(item, "action");
+            return menuItemEnabled(action is null ? "" : sel_getName(action).fromStringz, dialogOpen, otherwise);
+        }
+        catch (Exception e)
+            return otherwise;
+    }
+
     private extern (C) void onRunLoop(void*, size_t, void*) nothrow
     {
         try
@@ -134,9 +213,12 @@ version (OSX)
     {
         if (mainNsWindow is null)
             return; // the main window can't be told from a dialog
-        bool anyDialog;
+        void* anyDialog;
         scope (success)
-            dialogOpen = anyDialog;
+        {
+            dialogOpen = anyDialog !is null;
+            openDialog = anyDialog;
+        }
         const level = dialogLevel(msg!bool(app, "isActive"));
         auto windows = msg(app, "windows");
         foreach (i; 0 .. msg!ulong(windows, "count"))
@@ -146,7 +228,7 @@ version (OSX)
             if (!isDialog(object_getClassName(window).fromStringz, msg!ulong(window, "styleMask"),
                     msg!bool(window, "isVisible"), window is mainNsWindow))
                 continue;
-            anyDialog = true;
+            anyDialog = window;
             if (msg!long(window, "level") == level)
                 continue;
             msg!void(window, "setLevel:", level);
@@ -242,6 +324,23 @@ unittest
     // mouseExited, keys down and up, flags, the events of AppKit, of the system, the cursor
     foreach (type; [9, 10, 11, 12, 13, 14, 17])
         assert(!withheld(type, true, true));
+}
+
+@("quitHeld: while a dialog is open, not without one")
+unittest
+{
+    assert(quitHeld(true), "a dialog open: quitting would crash Sciter");
+    assert(!quitHeld(false));
+}
+
+@("menuItemEnabled: Quit greyed while a dialog is open, the rest as AppKit says")
+unittest
+{
+    assert(!menuItemEnabled("terminate:", true, true), "Quit with a dialog open");
+    assert(menuItemEnabled("terminate:", false, true), "Quit without a dialog");
+    assert(menuItemEnabled("copy:", true, true), "another item with a dialog open");
+    assert(!menuItemEnabled("copy:", true, false), "another item disabled by AppKit stays so");
+    assert(!menuItemEnabled("terminate:", false, false), "Quit disabled by AppKit stays so");
 }
 
 @("needsOwner: a visible popup of Sciter with no parent window")
