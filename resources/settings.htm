@@ -185,9 +185,8 @@
             font-size: 9pt;
         }
         .theme-sample .sample-row { flow: horizontal; white-space: nowrap; background: var(--bg-row); }
-        .theme-sample .sample-row:nth-child(odd) { background: var(--bg-row-stripe); }
         .theme-sample .sample-row.selected { background: var(--bg-row-selected); color: var(--text-row-selected); }
-        /* The header as the table's (table.css): the stripe of an odd row above outranks .column-header-row */
+        /* The header as the table's (table.css): .sample-row above outranks .column-header-row */
         .theme-sample .sample-row.column-header-row { background: var(--bg-table-header); }
         /* The levels as the table draws them (source/ui/log_table/log_columns.d, LevelColumn): in the color of
            the level, the louder ones bold, a Fatal on a plate; on a selected row too */

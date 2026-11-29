@@ -1,7 +1,7 @@
 //! How the cells of a column look, as data: one type of style (`CellStyle`), every field of which may be unset, and the
 //! style of a column (`ColumnStyle`) is three of them (its cells, its group heads, its title) with what is the column's
 //! own. A text column holds it and draws and measures by it; the table never reads it (nothing here knows a log or a host). Colors
-//! are ids the column resolves by its look. The rows (stripes, the selected one) are the painter's own, drawn apart from the styles
+//! are ids the column resolves by its look. The rows (their background, the selected one) are the painter's own, drawn apart from the styles
 //! of the columns. See docs/stories/painted-table.md.
 module ptable_text.columnstyle;
 

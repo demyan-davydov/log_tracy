@@ -182,9 +182,12 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
     painted whole: its anchor cell is filled with the color, solid, on a selected row too, and its
     Index cell shows it as a gradient from the left edge fading out at about a third of the cell;
-    the rest of the row keeps its own background (stripes, selection).
-    A row the search found, in both tables, has a background a bit darker than its stripe
-    (lighter in the dark theme), slightly warm (more so in the dark theme), so the stripes still show; the text keeps its
+    the rest of the row keeps its own background (the row's, the selection).
+    The rows are not striped: every row has one background, the found ones theirs. With the colors
+    of the rules and of the search the stripes only made the table motley; the rows stand apart
+    by the room above and under the text of every cell (`--row-pad`, the same above and under).
+    A row the search found, in both tables, has a background a bit darker than a row
+    (lighter in the dark theme), slightly warm (more so in the dark theme); the text keeps its
     contrast (no layer over it), the selection stays above it, its matches are in the colors
     of their chips.
     The level cell keeps the color of its level on a selected row too, and a Fatal one its

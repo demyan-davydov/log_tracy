@@ -95,6 +95,7 @@ final class LogTable
     {
         columnLook.payloadPadLeft = look.spacing.payloadPadLeft;
         columnLook.payloadPadRight = look.spacing.payloadPadRight;
+        columnLook.rowPad = look.spacing.rowPad;
         // the look's own least widths, not a copy: the columns only read them, and a change of the look replaces them
         columnLook.minWidths = cast(double[string]) look.spacing.minWidths;
     }

@@ -12,10 +12,8 @@ import { matchColorCount } from "./match-colors.js";
 // of any form (`bisque`, `morph()`) as `#rrggbb`.
 export const paletteVariables = {
     row: "bg-row",
-    stripe: "bg-row-stripe",
     selected: "bg-row-selected",
     found: "bg-row-found",
-    foundStripe: "bg-row-found-stripe",
     currentRow: "border-row-current",
     currentRowInactive: "border-row-current-inactive",
     header: "bg-table-header",
@@ -46,6 +44,7 @@ export const spacingVariables = {
     groupPadTop: "group-pad-top",
     groupPadBottom: "group-pad-bottom",
     payloadPadLeft: "payload-pad-left",
+    rowPad: "row-pad",
     payloadPadRight: "payload-pad-right",
     rowsMarginTop: "rows-margin-top",
     rowsMarginBottom: "rows-margin-bottom",

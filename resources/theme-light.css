@@ -72,12 +72,9 @@
     --bg-group-plate: var(--bg-table-header);
     --group-line-color: var(--border-color);
     --text-group-plate: var(--text-main);
-    --bg-row: #ffffff;
-    --bg-row-stripe: #f4f4f4;
-    /* The rows the search found, in both tables: the row and the stripe a bit
-       darker and warmer (morph: sepia), see table.css */
+    --bg-row: #ffffff; /* every row: no stripes */
+    /* The rows the search found, in both tables: the row a bit darker and warmer (morph: sepia) */
     --bg-row-found: morph(var(--bg-row), darken:12%, sepia:20%);
-    --bg-row-found-stripe: morph(var(--bg-row-stripe), darken:12%, sepia:20%);
     /* Text selected in the cells of a log table (the log table, ptable/selection), on any row */
     --bg-text-selected: #7fdc94;
     /* Selected rows of a log table, their text; the frame of the current row */

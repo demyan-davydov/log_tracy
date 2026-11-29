@@ -310,8 +310,8 @@ unittest
 {
     const base = LogPalette.init;
     double scale;
-    const changed = paletteFromJson(base, `{"row": "#000000", "stripe": "nonsense", "warn": "rgb(1,2,3)", "scale": 1.5}`, scale);
-    assert(changed.row == Color(0, 0, 0) && changed.stripe == base.stripe && changed.warn == Color(1, 2, 3));
+    const changed = paletteFromJson(base, `{"row": "#000000", "found": "nonsense", "warn": "rgb(1,2,3)", "scale": 1.5}`, scale);
+    assert(changed.row == Color(0, 0, 0) && changed.found == base.found && changed.warn == Color(1, 2, 3));
     assert(scale == 1.5);
     assert(paletteFromJson(base, "not json", scale) == base && scale == 0);
     paletteFromJson(base, `{"scale": 2}`, scale);

@@ -7,9 +7,9 @@ import { collectLook, paletteVariables, spacingVariables } from "../../resources
 import { matchColorCount } from "../../resources/match-colors.js";
 
 test("the variables that have a value are collected by the names of the palette, with the scale of the text", () => {
-    const values = { "bg-row": "#ffffff", "bg-row-stripe": " #f4f4f4 ", "bg-table-header": "bisque" };
+    const values = { "bg-row": "#ffffff", "bg-row-found": " #eee6d4 ", "bg-table-header": "bisque" };
     const look = collectLook(name => values[name], 125);
-    assert.deepEqual(look, { row: "#ffffff", stripe: "#f4f4f4", header: "bisque", scale: 1.25, monospacePayload: false });
+    assert.deepEqual(look, { row: "#ffffff", found: "#eee6d4", header: "bisque", scale: 1.25, monospacePayload: false });
 });
 
 test("whether the Payload is monospace is always told, so that turning it off reaches D too", () => {
@@ -29,13 +29,13 @@ test("the least widths of the columns are read by the names the caller gives, by
 test("an empty value, a missing one and a failing read leave the color out", () => {
     const look = collectLook(name => {
         if (name === "bg-row") return "";
-        if (name === "bg-row-stripe") return null;
+        if (name === "bg-table-header") return null;
         if (name === "bg-row-selected") throw new Error("no such variable");
         if (name === "bg-row-found") return undefined;
         return "#000";
     }, 100);
     assert.equal(look.row, undefined);
-    assert.equal(look.stripe, undefined);
+    assert.equal(look.header, undefined);
     assert.equal(look.selected, undefined);
     assert.equal(look.found, undefined);
     assert.equal(look.border, "#000");

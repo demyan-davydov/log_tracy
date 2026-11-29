@@ -208,8 +208,8 @@ class LogPainter : Painter
     override void paintRow(Canvas canvas, ref const RowContext row, bool tableHasFocus)
     {
         const found = row.data !is null && marksOf(row.data.extra).found;
-        const color = row.state.selected ? _palette.selected : found ? (row.state.odd ? _palette.foundStripe : _palette.found)
-            : (row.state.odd ? _palette.stripe : _palette.row);
+        // one color for every row, odd or even: no stripes, the rows stand apart by the room in their cells (ux.md 27)
+        const color = row.state.selected ? _palette.selected : found ? _palette.found : _palette.row;
         canvas.fillRect(row.area, color);
     }
 
@@ -494,7 +494,7 @@ unittest
     assert(painter.geometry().columnBorder == 1 && painter.geometry().rowBorder == 0, "a line between the columns; the rows are told apart by their backs");
 }
 
-@("LogPainter: the background, the header, the rows striped, selected and found and the text selected are its own colors")
+@("LogPainter: the background, the header, the rows (one color, odd or even: no stripes), selected and the text selected are its own colors")
 unittest
 {
     import ptable.model : RowData;
@@ -528,7 +528,7 @@ unittest
     row.state.selected = true;
     painter.paintRow(canvas, row, true);
     painter.paintTextSelection(canvas, Rect(0, 0, 5, 10), true);
-    assert(canvas.colors == [palette.row, palette.header, palette.stripe, palette.row, palette.selected,
+    assert(canvas.colors == [palette.row, palette.header, palette.row, palette.row, palette.selected,
         palette.textSelected]);
 }
 

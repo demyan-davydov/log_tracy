@@ -473,7 +473,7 @@ Sciter is fixed.
   text). A `foreground-image` (an `icon()` or a gradient) on a `tr` is not drawn at all; on a
   `td` an `icon()` is drawn as a small square, not stretched by `foreground-size: 100% 100%`.
   To tint a row and keep its text: a translucent `background-color` on its cells, drawn over
-  the background of the row (its stripe shows through) and under the text.
+  the background of the row (it shows through) and under the text.
 - `:empty` is not re-evaluated when a script changes `innerText`: set `style.display` from the
   script instead.
 - While any CSS animation runs, Sciter redraws the whole window every frame (~60 a second on a 60 Hz display),
@@ -570,7 +570,7 @@ Sciter is fixed.
   drawn by runs is as wide as its runs rounded up each: the wrap measures the runs, not the glyphs.
 - No `contrast-color()` and no CSS function of one's own: `morph()` only shifts a color
   (`darken`, `lighten`, `sepia`, `mix`...; Sciter's name for the old `tint()`). It takes a
-  `var()` as its base, in a variable too: the found rows derive from the stripes this way. A
+  `var()` as its base, in a variable too: the found rows derive from the row this way. A
   text on a color set by the script takes its color from the script too (`contrastText`
   of `resources/rule-colors.js`, the chips of the Filters page).
 - A grey of a theme color is `morph(var(--x), saturation:0%)` (the mark of the Filters tab):
