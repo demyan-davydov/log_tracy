@@ -4,8 +4,9 @@
 //! (any of several), so the engine can be replaced here alone
 //! (docs/experiments/2026-11-25-pcre2-d.md, docs/experiments/2026-11-10-regex-matcher-cache.md).
 //! The meaning of an expression is PCRE2's with these settings: UTF mode,
-//! `\d \w \s \b` ASCII (no UCP), `.` any character but `\n`, `$` only at the very
-//! end of a text (a line under `(?m)`), case by simple case folding of Unicode.
+//! `\d \w \s \b` by the properties of Unicode (UCP: a letter of any script is of a
+//! word), `.` any character but `\n`, `$` only at the very end of a text (a line
+//! under `(?m)`), case by simple case folding of Unicode.
 //! A text that is not UTF-16 (a lone surrogate: a text cut, a log that is not
 //! what it says) is matched as if each lone surrogate were U+FFFD: of the same
 //! length, places in it hold.
@@ -131,8 +132,9 @@ struct RegexSet
 private Compiled compile(immutable(wchar)[] pattern, bool ignoreCase)
 {
     CompileError error;
-    // `$` is the very end of a text, not before a last `\n`; no UCP: `\w` is ASCII
-    auto regex = Regex.compile(pattern, Flags.utf | Flags.dollarEndOnly | (ignoreCase ? Flags.caseless : Flags.none), error);
+    // `$` is the very end of a text, not before a last `\n`; UCP: `\w` takes the letters of any script
+    auto regex = Regex.compile(pattern,
+        Flags.utf | Flags.ucp | Flags.dollarEndOnly | (ignoreCase ? Flags.caseless : Flags.none), error);
     if (!regex.valid)
     {
         import std.conv : to;
@@ -335,16 +337,17 @@ unittest
     assert(set._apart.length == 2, "the others are tried apart");
 }
 
-@("TextRegex: \\d \\w \\s \\b mean ASCII, as in the portable dialect")
+@("TextRegex: \\d \\w \\s \\b mean Unicode: letters, digits and spaces of any script")
 unittest
 {
-    assert(!re(`\w`).foundIn("ж"w), "\\w is not a Cyrillic letter");
-    assert(!re(`\d`).foundIn("٣"w), "\\d is not an Arabic-Indic digit");
+    assert(re(`\w`).foundIn("ж"w) && !re(`\W`).foundIn("ж"w), "a Cyrillic letter is a word character");
+    assert(re(`\d`).foundIn("٣"w), "an Arabic-Indic digit is a digit");
     assert(re(`\w+`).foundIn("ab_9"w));
-    assert(re(`\s`).foundIn("a\tb"w) && re(`\s`).foundIn("a\vb"w));
-    assert(re(`\bok\b`).foundIn("is ok."w));
-    assert(re(`ок`).foundIn("ок"w), "a literal in Cyrillic still matches itself");
-    assert(re(`a\b`).foundIn("aж"w), "a Cyrillic letter is a non-word character");
+    assert(re(`\s`).foundIn("a\tb"w) && re(`\s`).foundIn("a\vb"w) && re(`\s`).foundIn("a\u00A0b"w), "a no-break space too");
+    assert(re(`\bошибка\b`).foundIn("есть ошибка."w));
+    assert(!re(`\bок\b`).foundIn("срок"w), "a Cyrillic letter before is a part of the word");
+    assert(!re(`a\b`).foundIn("aж"w));
+    assert(RegexSet([re(`\bсбой\b`), re(`x\d`)]).foundIn("был сбой"w), "joined expressions too");
 }
 
 @("TextRegex: dot, anchors and the end of a line")

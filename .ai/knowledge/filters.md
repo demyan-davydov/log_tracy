@@ -8,7 +8,8 @@
 - Regular expressions go through `utils/text_regex` only (`TextRegex`, `RegexSet`): it is the one
   module that imports the engine (PCRE2 by the `pcre2` package of DUB, the 16-bit library with
   the JIT; what was found about it: `docs/experiments/2026-11-25-pcre2-d.md`), so the engine can be replaced there
-  alone. Its settings are ours: UTF mode, `\d \w \s \b` ASCII (the binding has no UCP), `.` any
+  alone. Its settings are ours: UTF mode, `\d \w \s \b` by the properties of Unicode (UCP: a
+  Cyrillic letter is of a word; a search led by them costs about twice the ASCII one), `.` any
   but `\n`, `$` only at the very end of a text, `i` by simple case folding of Unicode.
   One `MatchData` serves a whole thread and any expression (`threadScratch`, freed when the thread
   ends; a nested call from a `sink` gets a temporary one), so expressions tried by turns don't
