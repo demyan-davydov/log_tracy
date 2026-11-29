@@ -14,7 +14,12 @@
   One `MatchData` serves a whole thread and any expression (`threadScratch`, freed when the thread
   ends; a nested call from a `sink` gets a temporary one), so expressions tried by turns don't
   rebuild anything and nothing is allocated on the GC at a match.
-  `RegexSet` joins the regex chips of a search into one alternation, each with its case; the
+  A search has two `RegexSet`s, each one alternation with the case of each chip: its text chips
+  as literals of the engine (`TextRegex.literal`) and its regex chips; the two are not joined
+  together, joined with expressions literals are often slower
+  (`docs/experiments/2026-11-29-joined-text-chips.md`). A text chip longer than the engine
+  compiles (some 30 thousand units) stays a `TextPattern`. In any case a text chip folds as PCRE2
+  does (`ſ` is an `s`), a substring of a rule as `TextPattern` does (it is not). The
   regex conditions of the rules are still tried by turns (`docs/backlog.md`). A text with a lone
   surrogate (a text of a log cut, or not the UTF-16 it says) is matched as if each were U+FFFD,
   the places in it the same (`matchLossy`). A runaway expression ends at the limit of the engine as "not
@@ -68,7 +73,7 @@
   `DocumentUi`) maps `MatchRange.chip` to it for the search the document runs, so the matches of an old search keep their
   colors until the new search starts; the color is the `extra` of a match fragment (`DocumentColumns.matchesOf`).
 - `SearchFilter.matchRanges` gives what the chips found in the payload, `[[start, end, chip]]`
-  in UTF-16 units; `AppSession.matchesOf` computes nothing for a row the search didn't find.
+  in UTF-16 units, by the same engine `matches` finds them with; `AppSession.matchesOf` computes nothing for a row the search didn't find.
 - PCRE2 supports lookaheads `(?=…)`, `(?!…)` (and lookbehinds of a fixed length).
 - The search runs in parallel blocks like the filter (`utils/parallel_scan`); its results are
   the search index of the document.

@@ -46,6 +46,27 @@ struct TextRegex
         _compiled = compile(_pattern, ignoreCase);
     }
 
+    //! @returns the expression that finds `text` as it is, every character standing for itself
+    //! @throws RegexError if the engine doesn't compile it: a text longer than some 30 thousand units
+    static TextRegex literal(const(wchar)[] text, bool ignoreCase)
+    {
+        wchar[] pattern;
+        pattern.reserve(text.length);
+        foreach (wchar unit; text)
+        {
+            switch (unit)
+            {
+            case '\\', '^', '$', '.', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}':
+                pattern ~= '\\';
+                break;
+            default:
+                break;
+            }
+            pattern ~= unit;
+        }
+        return TextRegex(pattern, ignoreCase);
+    }
+
     //! @return true if the expression matches somewhere in `text`
     bool foundIn(const(wchar)[] text) const
     {
@@ -68,10 +89,11 @@ struct TextRegex
 }
 
 //! @brief Tells whether any of several expressions matches a text, in one
-//! pass where it can: expressions tried by turns on each text each need their
-//! own scratch, so they are joined into one alternation, each with its own
+//! pass where it can: they are joined into one alternation, each with its own
 //! case; the ones that can't be joined (inline flags, back-references, a join
-//! that doesn't compile) are tried apart. Matching only reads it: one may be
+//! that doesn't compile) are tried apart. For literals (`TextRegex.literal`) one
+//! pass is much faster than tries by turns; for other expressions it is faster or
+//! slower by what they are (docs/experiments/2026-11-29-joined-text-chips.md). Matching only reads it: one may be
 //! used from many threads at once, its copies too.
 struct RegexSet
 {
@@ -275,6 +297,53 @@ unittest
     assert(!re(`Timeout`).foundIn("a timeout"w), "in its case by default");
     assert(re(`Timeout`, true).foundIn("a TIMEOUT"w));
     assert(re(`ошибка`, true).foundIn("ОШИБКА"w), "beyond ASCII");
+}
+
+@("TextRegex.literal: every character stands for itself, in its case or in any")
+unittest
+{
+    foreach (wchar unit; 0 .. 128)
+    {
+        const wchar[1] one = [unit];
+        const found = TextRegex.literal(one[], false);
+        assert(found.foundIn(one[]) && !found.foundIn("ы"w), "the character itself and no other");
+    }
+    const expression = TextRegex.literal(`(?i)a.c*[d]{2}|^$\`w, false);
+    assert(expression.foundIn(`x(?i)a.c*[d]{2}|^$\y`w));
+    assert(!expression.foundIn("abcdd"w));
+    assert(!TextRegex.literal("Ошибка"w, false).foundIn("ОШИБКА"w));
+    assert(TextRegex.literal("Ошибка"w, true).foundIn("ОШИБКА"w));
+    assert(TextRegex.literal("😀+"w, false).foundIn("a😀+"w) && !TextRegex.literal("😀+"w, false).foundIn("a😀😀"w));
+}
+
+@("TextRegex.literal: a text longer than the engine compiles is refused")
+unittest
+{
+    import std.array : replicate;
+    import std.exception : assertThrown;
+
+    assertThrown!RegexError(TextRegex.literal("a"w.replicate(40_000), false));
+}
+
+@("RegexSet: literals are joined whatever they are made of, and tried apart when too long together")
+unittest
+{
+    import std.array : replicate;
+
+    const texts = [`\1`w, `(*SKIP)`w, `\Q`w, `(?R)`w, `(?i)x`w, `a|b`w];
+    TextRegex[] literals;
+    foreach (text; texts)
+        literals ~= TextRegex.literal(text, false);
+    const set = RegexSet(literals);
+    assert(set._joined && set._apart.length == 0);
+    foreach (text; texts)
+        assert(set.foundIn("<"w ~ text ~ ">"w));
+    assert(!set.foundIn("a b x"w));
+
+    const first = "a"w.replicate(20_000), second = "b"w.replicate(20_000);
+    const long_ = RegexSet([TextRegex.literal(first, false), TextRegex.literal(second, false)]);
+    assert(!long_._joined && long_._apart.length == 2);
+    assert(long_.foundIn(first) && long_.foundIn(second) && !long_.foundIn("ab"w));
 }
 
 @("TextRegex: an invalid expression is an error that says why")
