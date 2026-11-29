@@ -249,7 +249,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   the buttons by a class `icon-close`, `icon-edit`, `icon-export`, `icon-plus`, `icon-menu`,
   `icon-chevron-down`, `icon-bottom-panel-shown`, `icon-bottom-panel-hidden` of `style.css`) and colors it by `fill` or `stroke` with the variables of
   the theme (`.ai/knowledge/sciter.md`: no currentColor). No glyphs as icons. The icons of the
-  program itself are `app-icons/` (not built in). The log table draws its marks as glyphs.
+  program itself are `app-icons/` (not built in); `icons/hat.png`, the hat of the start screen,
+  is cut out of its logo and keeps its own colors; the light theme shows `icons/hat-light.png`,
+  the same hat with its cream darker at the same hue. The log table draws its marks as glyphs.
 - File dialogs' type filters: `file-types.js`; OS services: `platform.js`
 - Translations: `i18n/` (see `.ai/knowledge/i18n.md`)
 - Visual standards (spacing, radii, typography): `docs/ui-guidelines.md`

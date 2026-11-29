@@ -65,25 +65,36 @@ header {
     padding: 24dip 0;
 }
 
+/* The hat of the program's logo; its cream is darker on the light ground */
+.placeholder-logo {
+    width: 96dip;
+    height: 42dip;
+    margin: 0 *;
+    foreground-image: url(icons/hat-light.png);
+    foreground-size: contain;
+    foreground-repeat: no-repeat;
+}
+
+:root[theme="dark"] .placeholder-logo {
+    foreground-image: url(icons/hat.png);
+}
+
+/* The one line that says what to do, on one line in the body's width */
 .placeholder-title {
+    margin-top: 16dip;
     text-align: center;
-    font-size: 15pt;
+    font-size: 15dip;
     font-weight: 600;
 }
 
-.placeholder-hint {
-    margin-top: 8dip;
-    text-align: center;
-    color: var(--text-label);
-}
-
-.placeholder-hint kbd {
+.placeholder-title kbd {
     padding: 1dip 5dip;
     border: 1dip solid var(--border-color);
     border-radius: 4dip;
     background: var(--bg-header);
     font-family: inherit;
-    font-size: 0.9em;
+    font-size: 0.85em;
+    font-weight: 400;
 }
 
 .recent-files {

@@ -118,7 +118,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     a cancel or a failure: the status view.
 22. **Empty states are useful and calm.** Centered; an accented title, a one-line hint with the
     shortcut, then something actionable (recent files that open on click); no decorative
-    emoji, muted secondary text via theme variables.
+    emoji, muted secondary text via theme variables. A title that only names the state ("No
+    file open") is not written: on the start screen the hint is the title (rule 24).
 23. **Prominent in the empty state, compact at work.** A control needed first is labelled while
     there's nothing else and shrinks to its compact form in place once work starts, animated;
     the compact form gets a tooltip instead of the label.
@@ -126,9 +127,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 ## Tabs and the Menu
 
 24. **"+" opens a New Tab, not a dialog.** With files open, "+" opens a "New Tab" (last in the
-    strip, one at most; "+" again shows it) with the start screen: title "Open a file", recent
-    files, and the hint, one line: "Open a file (⌘O) or a stream (UART, TCP, UDP)", whose
-    words "file" and "stream" are links opening their dialogs. A file opened from it takes its place; ⌘O /
+    strip, one at most; "+" again shows it) with the start screen: the hat of the program's
+    logo, centered, under it the title, one line: "Open a file (⌘O) or a stream (UART, TCP,
+    UDP)", whose words "file" and "stream" are links opening their dialogs, then the recent
+    files. A file opened from it takes its place; ⌘O /
     File → Open open the dialog directly. Without files the start screen stays tabless and without "+"; the New Tab
     isn't saved between sessions.
 25. **One menu, drawn as GNOME's main menu.** The menu is described once in D (`ui/app_menu`);

@@ -36,6 +36,8 @@ private enum string[] builtIn = [
     "icons/enter.svg",
     "icons/exclude.svg",
     "icons/export.svg",
+    "icons/hat-light.png",
+    "icons/hat.png",
     "icons/include.svg",
     "icons/marker.svg",
     "icons/menu.svg",

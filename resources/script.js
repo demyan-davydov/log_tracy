@@ -147,13 +147,12 @@ function getRecentFiles() {
 // content of the New Tab otherwise
 function renderPlaceholder() {
     const placeholder = $("#empty-placeholder");
-    const title = win.newTab.active ? tr("Open a file") : tr("No file open");
     const openShortcut = shortcutTextOf(windowMenu.menus, "file.open");
     const file = <span class="text-link" id="btn-placeholder-open">{trc("start screen", "file")}</span>;
     const stream = <span class="text-link" id="btn-placeholder-stream">{trc("start screen", "stream")}</span>;
     placeholder.content(<div class="placeholder-body">
-        <div class="placeholder-title">{title}</div>
-        <div class="placeholder-hint">{openShortcut
+        <div class="placeholder-logo" />
+        <div class="placeholder-title">{openShortcut
             ? trParts("Open a {file} ({shortcut}) or a {stream} (UART, TCP, UDP)",
                 { file, stream, shortcut: <kbd>{openShortcut}</kbd> })
             : trParts("Open a {file} or a {stream} (UART, TCP, UDP)", { file, stream })}

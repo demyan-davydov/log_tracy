@@ -29,7 +29,7 @@
 
 | Уровень / Назначение | Размер | Жирность | Цвет | Селекторы |
 | :--- | :--- | :--- | :--- | :--- |
-| **Display Title** | `20dip` | `600` | `var(--text-main)` | `.placeholder-title` |
+| **Display Title** | `15dip` | `600` | `var(--text-main)` | `.placeholder-title` |
 | **Section Title** | `1.25em` (~`15-16dip`) | `600` | `var(--text-main)` | `.section-title` (в диалогах) |
 | **Status Title** | `15dip` (compact: `13dip`) | `600` | `var(--text-main)` | `.status-title` |
 | **Base Body / Controls** | `1em` | `400` | `var(--text-main)` | `body`, `.row`, `.tab`, кнопки, поля ввода |
@@ -46,9 +46,9 @@
 | **Micro 1** | `1dip` – `2dip` | Границы (`1dip solid`), зазоры каретки (`.gap.caret`), паддинги тулбаров (`padding: 2dip;`), паддинги чипов (`1dip 2dip`) |
 | **Micro 2** | `3dip` – `4dip` | Паддинги компактных кнопок (`3dip 6dip`), паддинги чипов правил (`0 3dip`), зазоры чекбоксов |
 | **Small** | `5dip` – `6dip` | Паддинг подвала диалогов (`footer: 5dip`), полей ввода (`4dip 6dip`), строк недавних файлов (`6dip 10dip`) |
-| **Medium 1** | `8dip` | Шаг между строками формы (`border-spacing: 8dip`), отступ заголовка на пустом экране |
+| **Medium 1** | `8dip` | Шаг между строками формы (`border-spacing: 8dip`) |
 | **Medium 2** | `10dip` – `12dip` | Шаг между секциями (`border-spacing: 12dip`) |
-| **Large** | `14dip` – `16dip` | Внутренние вертикальные отступы модальных окон `main` |
+| **Large** | `14dip` – `16dip` | Внутренние вертикальные отступы модальных окон `main`, отступ заголовка под шляпой на стартовом экране |
 | **X-Large** | `18dip` – `20dip` | Внутренние горизонтальные отступы модальных окон `main` |
 | **Container**| `24dip` – `28dip` | Центрированный контейнер стартового экрана (`.placeholder-body`) |
 
