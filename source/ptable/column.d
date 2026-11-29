@@ -13,7 +13,7 @@ import std.typecons : Rebindable;
 import ptable.memory : Arena, Buffer;
 import ptable.model : CellData, Fragment;
 import ptable.painter : CellContext, RowState;
-import ptable.ports : Canvas, Color, FontId, Rect;
+import ptable.ports : Canvas, Color, FontId, LineStyle, Rect;
 
 /// A place in the content of the table: the row, the column and a position in the cell that only its content reads
 struct Position
@@ -230,6 +230,7 @@ version (unittest)
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     // a column that is no text at all: a color of the row's number; a position in it is 0 or 1

@@ -323,6 +323,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto look = defaultLogLook();
@@ -362,6 +363,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto look = defaultLogLook();
@@ -452,6 +454,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
     auto areas = new Areas;
     auto margin = GroupContext("2026/11/18"w, Rect(60, 46, 90, 22), false, new TextColumn(ColumnDef("time", "Time")));
@@ -477,6 +480,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto painter = new LogPainter;
@@ -506,6 +510,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     const palette = LogPalette.init;
@@ -540,6 +545,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     LogPalette palette;
@@ -601,6 +607,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto painter = new LogPainter;
@@ -638,6 +645,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     LogPalette palette;
@@ -737,6 +745,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= "circle"; }
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     bool green(RuleId rule, out Color color)
@@ -790,6 +799,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { circleX = cx; }
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto column = new AnchorColumn(ColumnDef("anchor", "⚓", 24, false, false), defaultLogLook(), null, null, new FakeMeasurer);
@@ -838,6 +848,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { circleX = cx; }
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto column = new AnchorColumn(ColumnDef("anchor", "⚓", 24, false, false), defaultLogLook(), null, null, new Ceiled);

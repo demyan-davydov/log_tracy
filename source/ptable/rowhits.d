@@ -46,8 +46,8 @@ final class RowHits
         const by = y - _store.space.regions.rows.y;
         const slot = _viewport.slots[_viewport.slotAt(by)];
         auto e = _store.entry(slot.index);
-        if (!e.valid || e.data.kind == ItemKind.virtual_ || by < slot.top + e.margin)
-            return false; // the margin above a group's first row is no part of it
+        if (!e.valid || e.data.kind == ItemKind.virtual_ || by < slot.top + e.margin + e.separator)
+            return false; // the margin above a group's first row and the line above a row are no part of it
         under = RowUnder(slot, e, _rows.rowContextAt(e, slot.index, slot, selected));
         return true;
     }
@@ -101,7 +101,7 @@ final class RowHits
             if (by < slot.top || by >= slot.top + slot.height)
                 continue;
             auto e = _store.entry(slot.index);
-            if (!e.valid || e.data.kind == ItemKind.virtual_ || by < slot.top + e.margin)
+            if (!e.valid || e.data.kind == ItemKind.virtual_ || by < slot.top + e.margin + e.separator)
                 return false;
             row = slot.index;
             return true;
@@ -144,8 +144,8 @@ final class RowHits
     }
 
     /// Where a drag reaches, wherever the mouse is (it is captured): the text under it; above the rows the start of the
-    /// first row in sight, below them the end of the last; over the margin of a group the end of the row above it when
-    /// the press (at the row `pressRow`) was above, else the start of the row under it
+    /// first row in sight, below them the end of the last; over the margin of a group or the line between two rows the end of the
+    /// row above it when the press (at the row `pressRow`) was above, else the start of the row under it
     bool dragPositionAt(double x, double y, size_t pressRow, ref const RowRanges selected, out Position at)
     {
         _store.ensure();
@@ -172,7 +172,7 @@ final class RowHits
         }
         const slot = slots[_viewport.slotAt(by)];
         auto e = _store.entry(slot.index);
-        if (e.valid && by >= slot.top && by < slot.top + e.margin)
+        if (e.valid && by >= slot.top && by < slot.top + e.margin + e.separator)
         {
             at = pressRow < slot.index ? Position(slot.index - 1, columns - 1, Position.end) : Position(slot.index, 0, Position.begin);
             return true;
@@ -337,4 +337,28 @@ unittest
     assert(rig.hits.partAt(2, y, true, none, part, any) && any);
     assert(part.anchor.at == Position.begin && part.focus.at == Position.end, "a box has no words: all of it");
     assert(!rig.hits.partAt(10, 5, true, none, part, any) && !any, "over the header: no row");
+}
+
+@("RowHits: the line between two rows is no part of either; a drag over it reaches the row above or below")
+unittest
+{
+    static final class Lined : Painter
+    {
+        override TableGeometry geometry()
+        {
+            auto g = super.geometry();
+            g.rowBorder = 4;
+            return g;
+        }
+    }
+
+    auto rig = rigOf(new DatedModel(100, 1000), new Lined);
+    // header 21; row 0 21..37 (no line above the first), the line 37..41, row 1 41..57
+    Position at;
+    size_t row;
+    assert(rig.hits.positionAt(5, 30, none, at) && at.row == 0);
+    assert(!rig.hits.positionAt(5, 39, none, at) && !rig.hits.realRowAt(39, row), "the line");
+    assert(rig.hits.positionAt(5, 45, none, at) && at.row == 1);
+    assert(rig.hits.dragPositionAt(5, 39, 0, none, at) && at.row == 0 && at.at == Position.end, "the press was above: the end of the row above");
+    assert(rig.hits.dragPositionAt(5, 39, 5, none, at) && at.row == 1 && at.at == Position.begin, "the press was below: the start of the row under it");
 }

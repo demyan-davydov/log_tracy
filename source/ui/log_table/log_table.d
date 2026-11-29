@@ -419,7 +419,7 @@ unittest
     import domain.document_store : DocumentStore;
     import domain.log_document : LogDocument;
     import log_core.log_format : FormatChoice;
-    import ptable.ports : Canvas, Color, FontId, Rect;
+    import ptable.ports : Canvas, Color, FontId, LineStyle, Rect;
     import ptable_text.testing : FakeMeasurer;
     import ui.app_settings : AppSettings;
     import ui.log_table.log_look : defaultLogLook;
@@ -433,6 +433,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto opened = openTestLog("log_tracy_log_table_frames.log", 2000);

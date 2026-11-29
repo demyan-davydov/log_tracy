@@ -22,8 +22,8 @@ final class RowWrap
         _spec = spec;
     }
 
-    /// Lays the flex cell of `e` out by its column (the lines in `arena`) and makes the row as high as its tallest wanted cell and the line
-    /// under it (`TableGeometry.rowBorder`)
+    /// Lays the flex cell of `e` out by its column (the lines in `arena`) and makes the row as high as its tallest wanted cell (the line
+    /// between the rows, if it has one, `RowGeometry` adds)
     void wrap(ref Entry e, ref Arena arena)
     {
         auto spec = _spec;
@@ -36,13 +36,14 @@ final class RowWrap
             e.height = done.height;
             laidOut = true;
         }
-        e.height = max(laidOut ? e.height : 0, tallestCell(e.data.cells, laidOut ? spec.flexDef : size_t.max)) + spec.geometry.rowBorder;
+        e.height = max(laidOut ? e.height : 0, tallestCell(e.data.cells, laidOut ? spec.flexDef : size_t.max));
     }
 
-    /// The height of a row with no data, as high as the wanted columns make an empty cell: a row not read yet is guessed so
+    /// The height of a row with no data, as high as the wanted columns make an empty cell: a row not read yet is guessed so, and no row
+    /// is lower (the line between the rows, `RowGeometry` adds it, is not in it)
     double emptyHeight()
     {
-        return tallestCell(null, size_t.max) + _spec.geometry.rowBorder;
+        return tallestCell(null, size_t.max);
     }
 
     // The tallest of the wanted cells `cells` (a column past them measures an empty cell) but the one `skip`; 1 if no column has a height
@@ -128,7 +129,7 @@ unittest
     arena.release();
 }
 
-@("RowWrap: the line between the rows is as high as the geometry of the painter says, under the tallest cell and under an empty row too")
+@("RowWrap: a row is as high as its tallest cell, an empty one too: the line between the rows is apart (RowGeometry)")
 unittest
 {
     import ptable.layout : ColumnDef;
@@ -145,7 +146,7 @@ unittest
     e.data.kind = ItemKind.real_;
     e.data.cells = [CellData("1"w), CellData("a"w)];
     wrap.wrap(e, arena);
-    assert(e.height == 14 + 2 + 2, "a line of 14, the room of 1 above and under it, the line of 2 under the row");
-    assert(wrap.emptyHeight == 14 + 2 + 2, "a row not read yet is guessed with its line too");
+    assert(e.height == 14 + 2, "a line of 14, the room of 1 above and under it; the line between the rows is not the cells'");
+    assert(wrap.emptyHeight == 14 + 2, "an empty row: no line either");
     arena.release();
 }

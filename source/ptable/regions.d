@@ -46,14 +46,13 @@ Regions regionsOf(double width, double height, ref const TableGeometry g, SideMa
     return r;
 }
 
-/// The cell of the column placed at `c` in `band` (a row under its margin, or the header): the place of the column (the lines between the
-/// columns are apart, `placeColumns` puts them between), the band less the line under it (`rowBorder`; 0 for the header). A cell and the
-/// lines are apart: a column draws its text in its cell only, the painter draws the lines in their own room (`columnLineOf`, `rowLineOf`).
-Rect cellIn(ref const Placement c, Rect band, double rowBorder) pure nothrow @nogc @safe
+/// The cell of the column placed at `c` in `band` (a row under its margin and the line above it, or the header): the place of the column
+/// (the lines between the columns are apart, `placeColumns` puts them between), as high as the band. A cell and the lines are apart: a
+/// column draws its text in its cell only, the painter draws the lines in their own room (`columnLineOf`; the line between the rows is
+/// above the band, `Entry.separator`).
+Rect cellIn(ref const Placement c, Rect band) pure nothrow @nogc @safe
 {
-    import std.algorithm.comparison : max;
-
-    return Rect(c.x, band.y, c.width, max(0.0, band.h - rowBorder));
+    return Rect(c.x, band.y, c.width, band.h);
 }
 
 /// Where the columns of each area are seen among the rows: across, the middle between the pinned strips or a strip (no width if it has
@@ -133,46 +132,34 @@ unittest
 }
 
 /// The line between the column placed at `c` and the next one on the screen, as high as its cell (no width: it has none)
-Rect columnLineOf(ref const Placement c, Rect band, double rowBorder) pure nothrow @nogc @safe
+Rect columnLineOf(ref const Placement c, Rect band) pure nothrow @nogc @safe
 {
-    import std.algorithm.comparison : max;
-
-    const h = max(0.0, band.h - rowBorder);
     if (c.lineBefore > 0)
-        return Rect(c.x - c.lineBefore, band.y, c.lineBefore, h);
-    return Rect(c.x + c.width, band.y, c.lineAfter, h);
+        return Rect(c.x - c.lineBefore, band.y, c.lineBefore, band.h);
+    return Rect(c.x + c.width, band.y, c.lineAfter, band.h);
 }
 
-/// The line under the row `row` (its area under its margin), across it
-Rect rowLineOf(Rect row, double rowBorder) pure nothrow @nogc @safe
-{
-    import std.algorithm.comparison : max;
-
-    const line = min2(max(0.0, rowBorder), max(0.0, row.h));
-    return Rect(row.x, row.bottom - line, row.w, line);
-}
 
 /// The title of the column placed at `c`: its cell in the header, which has no line under it. Where the painter draws it and where the
 /// host is told it is (`Table.targetRect`)
 Rect titleIn(ref const Placement c, ref const Regions regions) pure nothrow @nogc @safe
 {
-    return cellIn(c, regions.header, 0);
+    return cellIn(c, regions.header);
 }
 
-@("cellIn, columnLineOf, rowLineOf: a cell, the line beside it and the line under its row share the room of the row, never overlap")
+@("cellIn, columnLineOf: a cell and the line beside it share the room of the row (the line between the rows is above it, apart)")
 unittest
 {
     import ptable.layout : Pin, Placement;
 
     const row = Rect(0, 21, 400, 16);
     const c = Placement("a", 60, 100, Pin.none, 0, 2);
-    assert(cellIn(c, row, 3) == Rect(60, 21, 100, 13));
-    assert(columnLineOf(c, row, 3) == Rect(160, 21, 2, 13), "right of the cell");
-    assert(rowLineOf(row, 3) == Rect(0, 34, 400, 3));
+    assert(cellIn(c, row) == Rect(60, 21, 100, 16));
+    assert(columnLineOf(c, row) == Rect(160, 21, 2, 16), "right of the cell, as high");
     const pinned = Placement("r", 300, 50, Pin.right, 1, 0, 2);
-    assert(columnLineOf(pinned, row, 0) == Rect(298, 21, 2, 16), "a right pinned column has its line left of it");
+    assert(columnLineOf(pinned, row) == Rect(298, 21, 2, 16), "a right pinned column has its line left of it");
     const last = Placement("z", 0, 10);
-    assert(columnLineOf(last, row, 0).w == 0, "the last column has none");
+    assert(columnLineOf(last, row).w == 0, "the last column has none");
 }
 
 private double min2(double a, double b) pure nothrow @nogc @safe

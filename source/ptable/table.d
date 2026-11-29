@@ -273,10 +273,14 @@ final class Table
         Rect row;
         if (!rowArea(item, row))
             return false;
+        // the cells stand under the margin of a group and the line between the rows (the slot holds them both)
+        auto e = _store.entry(item);
+        const above = e.margin + e.separator;
+        row = Rect(row.x, row.y + above, row.w, row.h - above);
         foreach (c; places().columns)
             if (c.defIndex == defIndex)
             {
-                area = cellIn(c, row, _store.space.fonts.geometry.rowBorder);
+                area = cellIn(c, row);
                 return true;
             }
         return false;
@@ -2263,6 +2267,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto table = new Table(new Fixed, new ColumnHost, portsOf(new Grouping));
@@ -3572,12 +3577,12 @@ unittest
 @("Table: a key that picks a hidden tall row shows the 20 the approach peeks at once, not half of it")
 unittest
 {
-    class Tall : Painter // rows of 16 and a line of 34 under each: 50 high
+    class Tall : Painter // rows of 16 and a line of 68 above each but the first: 84 high, the first 16
     {
         override TableGeometry geometry()
         {
             auto g = super.geometry();
-            g.rowBorder = 34;
+            g.rowBorder = 68;
             return g;
         }
     }
@@ -3590,7 +3595,7 @@ unittest
     table.select(1);
     table.key(Key.down, Pick.replace, 1000);
     table.paint(canvas);
-    assert(table.firstVisible == CellPosition(0, 0, -20, 0), "row 2 at 80: 20 of it in view at once");
+    assert(table.firstVisible == CellPosition(1, 0, -4, 0), "row 2 at 80: 20 of it in view at once (row 0 gone, 4 of row 1 above)");
 }
 
 @("Table: the row the keys move from is painted as focused, picked or not, and only that one")
@@ -3957,7 +3962,7 @@ unittest
     assert(painter.rows > 0 && search.stats.first == first, "it shows its rows where they stood");
 }
 
-@("Table: the area of a cell is that of its column, the row less the line under it")
+@("Table: the area of a cell is that of its column, the row less the line above it; the first row has none")
 unittest
 {
     static final class Lined : Painter
@@ -3979,7 +3984,9 @@ unittest
     Rect area;
     assert(table.cellRect(2, 0, area));
     assert(area.x == column.x && area.w == column.width, "the column: the line between the columns is not a part of it");
-    assert(area.h == table.rowHeight(2) - 3, "the row less the line under it");
+    assert(area.h == table.rowHeight(2) - 3, "the row less the line above it");
+    Rect first;
+    assert(table.cellRect(0, 0, first) && first.h == table.rowHeight(0) && area.y - 3 > first.bottom - 1, "the first row, whole; the line between");
 }
 
 @("Table: the host says whether the table has the focus: a change repaints, the same again does not, and every hook of the painter is told")

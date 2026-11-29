@@ -50,9 +50,10 @@ final class RowView
         RowContext row;
         row.index = index;
         row.data = &e.data;
-        // the row stands under its margin, if it begins a group
-        row.area = Rect(_env.space.regions.rows.x, round(_env.space.regions.rows.y + slot.top + e.margin), _env.space.regions.rows.w,
-            slot.height - e.margin);
+        // the row stands under its margin, if it begins a group, and under the line between it and the row above, if it has one
+        const above = e.margin + e.separator;
+        row.area = Rect(_env.space.regions.rows.x, round(_env.space.regions.rows.y + slot.top + above), _env.space.regions.rows.w,
+            slot.height - above);
         row.state = RowState(selected.has(index), (index & 1) != 0, false, false);
         return row;
     }
@@ -107,7 +108,7 @@ final class RowView
     /// column
     CellText cellText(Entry* e, ref const RowContext row, ref const Placement c, Rect pane)
     {
-        const area = cellIn(c, row.area, _env.space.fonts.geometry.rowBorder);
+        const area = cellIn(c, row.area);
         return CellText(cellInputAt(e, row, c.defIndex), area, seenOf(area, pane), _env.columns.column(c.defIndex));
     }
 

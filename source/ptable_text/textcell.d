@@ -9,7 +9,7 @@ import ptable.cellmemo : CellMemo;
 import ptable.column : CellInput, CellLayout, DrawState, GroupInput, Measured, TableColumn, Unit;
 import ptable.layout : ColumnDef;
 import ptable.memory : Arena;
-import ptable.ports : Canvas, Color, FontId, Rect, Span;
+import ptable.ports : Canvas, Color, FontId, LineStyle, Rect, Span;
 import ptable_text.columnstyle : ColumnStyle, Halign, alignOffset, alignedTopInView, alignedX, alignedXInView, noFont;
 import ptable_text.measurer : FontMetrics, TextMeasurer;
 import ptable_text.runs : eachRun, lineMemo, lineWidth, shown, xAt;
@@ -467,6 +467,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto column = new TestText(ColumnDef("text", "Text", 24, true), new Wraps);
@@ -515,6 +516,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto column = new TestText(ColumnDef("text", "Text"), new Tabs);
@@ -548,6 +550,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) { clips ~= area; }
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     Texts drawn(bool flex, wstring text, Rect clip)
@@ -595,6 +598,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     foreach (wstring text; ["abc\r\ndef"w, "abc\r"w])
@@ -661,6 +665,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto memos = new CellMemos(mallocAllocator());

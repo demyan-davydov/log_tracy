@@ -13,8 +13,8 @@ import ptable.edgemargins : MarginsInView;
 import ptable.layout : Pin, Placement, Placements;
 import ptable.model : ItemKind;
 import ptable.painter : EmptyZone, GroupContext, Painter, RowContext;
-import ptable.ports : Canvas, Color, Rect;
-import ptable.regions : Panes, cellIn, columnLineOf, panesOf, rowLineOf, seenOf;
+import ptable.ports : Canvas, Color, LineStyle, Rect;
+import ptable.regions : Panes, cellIn, columnLineOf, panesOf, seenOf;
 import ptable.rowcache : Entry;
 import ptable.rowlayout : RowSlot;
 import ptable.rowstore : RowStore;
@@ -214,7 +214,7 @@ final class FramePainter
                     ctx.column.drawHeader(canvas, ctx.area, HeaderState(ctx.hover, ctx.pressed));
                     _painter.paintCell(canvas, ctx, tableHasFocus);
                     if (c.lineAfter > 0 || c.lineBefore > 0)
-                        _painter.paintColumnLine(canvas, columnLineOf(c, header, 0), ctx.column, true);
+                        _painter.paintColumnLine(canvas, columnLineOf(c, header), ctx.column, true);
                 }
             canvas.popClip();
         }
@@ -261,19 +261,16 @@ final class FramePainter
         _painter.paintRow(canvas, row, picked.tableHasFocus);
         if (!e.valid)
             return;
-        const rowBorder = _space.fonts.geometry.rowBorder;
+        // the line between this row and the one above, in its own room above the row (none above the first row, nor above a group's first)
+        if (e.separator > 0)
+            _painter.paintRowLine(canvas, Rect(row.area.x, row.area.y - e.separator, row.area.w, e.separator), row);
         if (e.data.kind == ItemKind.virtual_)
         {
             if (_store.columns.length)
-                paintCellAt(canvas, e, row, 0, Rect(row.area.x, row.area.y, row.area.w, max(0.0, row.area.h - rowBorder)), _space.regions.rows,
-                    false, false, picked.tableHasFocus); // one cell across the row
-            if (rowBorder > 0)
-                _painter.paintRowLine(canvas, rowLineOf(row.area, rowBorder), row);
+                paintCellAt(canvas, e, row, 0, row.area, _space.regions.rows, false, false, picked.tableHasFocus); // one cell across the row
             return;
         }
         paintRowCells(canvas, e, row, p, panes, picked);
-        if (rowBorder > 0)
-            _painter.paintRowLine(canvas, rowLineOf(row.area, rowBorder), row);
         _painter.paintRowOver(canvas, row, picked.tableHasFocus);
     }
 
@@ -322,7 +319,7 @@ final class FramePainter
             if (c.area == area && c.defIndex < e.data.fragments.length && e.data.fragments[c.defIndex].length)
             {
                 const cell = _rows.cellInputAt(e, row, c.defIndex);
-                const place = cellIn(c, row.area, _space.fonts.geometry.rowBorder);
+                const place = cellIn(c, row.area);
                 const state = DrawState(place, seenOf(place, panes[area]), row.state);
                 _store.columns.column(c.defIndex).drawBack(canvas, cell, state);
             }
@@ -330,12 +327,11 @@ final class FramePainter
 
     private void paintCellOf(Canvas canvas, Entry* e, ref const RowContext row, ref const Placement c, ref const Panes panes, ref const Picked picked)
     {
-        const rowBorder = _space.fonts.geometry.rowBorder;
-        paintCellAt(canvas, e, row, c.defIndex, cellIn(c, row.area, rowBorder), panes[c.area],
+        paintCellAt(canvas, e, row, c.defIndex, cellIn(c, row.area), panes[c.area],
             row.state.hover && c.defIndex == picked.hoverColumn, cast(long) row.index == picked.pressedRow && c.defIndex == picked.pressedColumn,
             picked.tableHasFocus);
         if (c.lineAfter > 0 || c.lineBefore > 0)
-            _painter.paintColumnLine(canvas, columnLineOf(c, row.area, rowBorder), _store.columns.column(c.defIndex), false);
+            _painter.paintColumnLine(canvas, columnLineOf(c, row.area), _store.columns.column(c.defIndex), false);
     }
 
     // The cell `defIndex` of the row in `area`, seen in `pane`: its column draws it, the painter adds its border
@@ -596,10 +592,11 @@ version (unittest)
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) { stack ~= area; }
         void popClip() { stack = stack[0 .. $ - 1]; }
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 }
 
-@("FramePainter: a cell is drawn in its area, the lines between the columns and under the rows apart in their own room; none right of the last column")
+@("FramePainter: a cell is drawn in its area, the lines between the columns and between the rows apart in their own room; none right of the last column, none above the first row")
 unittest
 {
     import ptable.column : TableColumn;
@@ -645,13 +642,14 @@ unittest
     store.ensure();
     auto view = new RowView(RowEnv(store.columns, store.space));
     auto frame = new FramePainter(painter, store, view, store.space);
-    const slots = [RowSlot(0, 0, 16)];
+    const slots = [RowSlot(0, 0, 16), RowSlot(1, 16, 19)];
     const none = Picked.init;
     frame.paint(new ClipCanvas, slots, store.places(), none);
     const rows = store.space.regions.rows, header = store.space.regions.header;
-    assert(painter.cells == [Rect(0, rows.y, 60, 13), Rect(62, rows.y, 338, 13)], "the cells of the row, the line between them, the row's under them");
-    assert(painter.columnLines == [Rect(60, rows.y, 2, 13)], "the line between the cells, as high as they; none right of the last");
-    assert(painter.rowLines == [Rect(rows.x, rows.y + 13, rows.w, 3)], "the line under the row, across the block of the columns");
+    assert(painter.cells == [Rect(0, rows.y, 60, 16), Rect(62, rows.y, 338, 16), Rect(0, rows.y + 19, 60, 16), Rect(62, rows.y + 19, 338, 16)],
+        "the cells of the rows, the line between them; the second row under the line above it");
+    assert(painter.columnLines == [Rect(60, rows.y, 2, 16), Rect(60, rows.y + 19, 2, 16)], "the line between the cells, as high as they; none right of the last");
+    assert(painter.rowLines == [Rect(rows.x, rows.y + 16, rows.w, 3)], "only between the rows: above the second, across the block of the columns");
     assert(painter.titles == [Rect(0, header.y, 60, header.h), Rect(62, header.y, 338, header.h)], "the titles and the line between them");
     assert(painter.titleLines == [Rect(60, header.y, 2, header.h)], "the line of the header");
 }
@@ -715,6 +713,7 @@ version (unittest)
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) { stack ~= area; }
         void popClip() { stack = stack[0 .. $ - 1]; }
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     // writes down the bands and the heads, their tops from the top of the rows, and the clips

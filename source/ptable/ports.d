@@ -69,10 +69,21 @@ struct Color
 /// the canvas and the measurer of the text columns know what it is
 alias FontId = uint;
 
+/// How a line is drawn (`Canvas.fillLine`)
+enum LineStyle : ubyte
+{
+    solid, /// filled all along
+    dashed, /// dashes of 2 dips and gaps of 2, on a grid from the left (or top) edge of the table: the dashes of lines one under the other stand
+            /// one under the other
+}
+
 /// Where a table draws; the coordinates are the table's own (0, 0 is its left top corner)
 interface Canvas
 {
     void fillRect(Rect area, Color color);
+
+    /// A line that fills `area`, along its longer side (its thickness is the shorter one), in the style `style`
+    void fillLine(Rect area, Color color, LineStyle style);
 
     /// Text with its baseline at `y` from `x`
     void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color);

@@ -21,6 +21,7 @@ struct RowGeom
     ItemKind kind;
     double height = 0; /// with the margin
     double margin = 0; /// above the row, part of `height`
+    double separator = 0; /// the line between it and the row above, part of `height` (`Entry.separator`)
     ulong changed; /// which heads differ from the row's above (`RowGroups.changes`)
     bool stale; /// measured at another width of the flex column: an estimate (`RowGeometry.estimate`), measured again when asked
 }
@@ -132,7 +133,7 @@ final class RowGeometry
             geom.tag = size_t.max;
     }
 
-    /// Forgets the rows from `first` to `last` (not including) and the one under them, whose margin depends on the row above
+    /// Forgets the rows from `first` to `last` (not including) and the one under them, whose margin and line depend on the row above
     void removeRange(size_t first, size_t last)
     {
         if (last != size_t.max)
@@ -172,6 +173,12 @@ final class RowGeometry
                 geom.margin = _spec.geometry.groupPadTop + _spec.geometry.groupHeight + _spec.geometry.groupPadBottom;
                 geom.height += geom.margin;
             }
+        }
+        // the line between the rows: above every row but the first and the first of a group, whose margin parts it from the row above
+        if (index > 0 && geom.margin <= 0 && _spec.geometry.rowBorder > 0)
+        {
+            geom.separator = _spec.geometry.rowBorder;
+            geom.height += geom.separator;
         }
         return geom;
     }

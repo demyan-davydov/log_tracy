@@ -164,7 +164,7 @@ final class RowCache
         removeRange(first, size_t.max);
     }
 
-    /// Lets go of the items from `first` to `last` (not including) and the one under them, whose margin depends on the row above
+    /// Lets go of the items from `first` to `last` (not including) and the one under them, whose margin and line depend on the row above
     void removeRange(size_t first, size_t last)
     {
         _geometry.removeRange(first, last);
@@ -368,6 +368,35 @@ unittest
     geometry.groupPadBottom = 1;
     cache.configure(model.columns(), 1, geometry);
     assert(cache.entry(3).margin == 27 && cache.entry(3).height == rowHeight(1, 14, 1) + 27);
+}
+
+@("RowCache: the line between the rows is above every row but the first and the first of a group (it has the margin), a part of its height")
+unittest
+{
+    import ptable.testing : DatedModel;
+
+    auto model = new DatedModel(100, 3);
+    auto cache = new RowCache(model);
+    TableGeometry geometry;
+    geometry.rowBorder = 2;
+    geometry.groupHeight = 20;
+    geometry.groupPadTop = 6;
+    geometry.groupPadBottom = 1;
+    cache.configure(model.columns(), 1, geometry);
+    const plain = rowHeight(1, 14, 1);
+    assert(cache.entry(0).separator == 0 && cache.entry(0).height == plain, "the first row: no line above it, none under it");
+    assert(cache.entry(1).separator == 2 && cache.entry(1).height == plain + 2);
+    assert(cache.entry(3).separator == 0 && cache.entry(3).margin == 27 && cache.entry(3).height == plain + 27, "a group's first: its margin");
+    assert(cache.entry(4).separator == 2);
+
+    auto single = new DatedModel(1, 3);
+    auto alone = new RowCache(single);
+    alone.configure(single.columns(), 1, geometry);
+    assert(alone.entry(0).separator == 0 && alone.entry(0).height == plain, "one row: no line");
+
+    geometry.groupHeight = 0; // no groups: every row but the first has the line
+    cache.configure(model.columns(), 1, geometry);
+    assert(cache.entry(3).separator == 2 && cache.entry(3).margin == 0);
 }
 
 @("RowCache: the memo of a cell stays from pass to pass, and goes with the room of its row: cleared, removed, a new width of the wrapping column")

@@ -5,7 +5,7 @@ module ui.log_table.text_column;
 
 import ptable.column : CellInput, DrawState, GroupInput, HeaderState;
 import ptable.layout : ColumnDef;
-import ptable.ports : Canvas, Color, FontId, Rect;
+import ptable.ports : Canvas, Color, FontId, LineStyle, Rect;
 import ptable_text.columnstyle : Halign, alignedX, noColor;
 import ptable_text.measurer : TextMeasurer;
 import ptable_text.runs : lineMemo, xAt;
@@ -238,6 +238,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     import ptable_text.columnstyle : Valign;
@@ -306,6 +307,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     import ptable_text.columnstyle : Valign;
@@ -381,6 +383,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto measurer = new Counting;
@@ -429,6 +432,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto measurer = new Counting;
@@ -479,6 +483,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto measurer = new Counting;
@@ -638,6 +643,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto measurer = new Ruler;
@@ -703,6 +709,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     auto measurer = new Ruler;

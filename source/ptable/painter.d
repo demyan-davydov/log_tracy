@@ -68,7 +68,8 @@ struct TableGeometry
     /// The line between two columns on the screen (none left of the first, none right of the last): not a part of a column,
     /// `placeColumns` puts it between them; 0: none
     double columnBorder = 0;
-    /// The line under each row: a part of the height of its row, under its cells; 0: none
+    /// The line between two rows: above each row but the first and the first of a group (its margin parts it from the row above), a
+    /// part of the height of its row, above its cells; none under the last row; 0: none
     double rowBorder = 0;
     /// The lines at the top and at the bottom of the margin of a group (`paintGroupOutline`), across the rows: they take no room of their own,
     /// they are drawn in the margin over its band and under the plates of the heads, so a plate covers the bottom one in its column; 0: none
@@ -133,7 +134,8 @@ class Painter
     {
     }
 
-    /// The line under a row (`TableGeometry.rowBorder` high, across the block of the columns): the table leaves its room out of the cells
+    /// The line between `row` and the row above it (`TableGeometry.rowBorder` high, across the block of the columns, above the row's
+    /// area): the table leaves its room out of the cells; none above the first row nor above the first of a group
     void paintRowLine(Canvas canvas, Rect area, ref const RowContext row)
     {
     }
@@ -208,6 +210,7 @@ version (unittest)
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= "circle"; }
         void pushClip(Rect area) { calls ~= "clip"; }
         void popClip() { calls ~= "unclip"; }
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 }
 

@@ -248,7 +248,7 @@ unittest
 {
     import ptable.columnhost : ColumnHost;
     import ptable.painter : Painter;
-    import ptable.ports : Canvas, Color, Rect;
+    import ptable.ports : Canvas, Color, LineStyle, Rect;
     import ptable.table : Table;
     import ptable.tablehit : HitKind;
     import ptable.testing : portsOf;
@@ -295,6 +295,7 @@ unittest
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
     double[2] drawn(bool keep, out Table table)

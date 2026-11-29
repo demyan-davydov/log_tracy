@@ -4,6 +4,7 @@
 //! is). See docs/experiments/2026-11-19-painted-rows-d.md.
 module ui.sciter_table.host;
 
+import ptable.lines : eachDash;
 import ptable.memory : Buffer, mallocAllocator;
 import ptable.ports;
 import ptable_text.measurer : FontMetrics, TextMeasurer;
@@ -356,6 +357,21 @@ final class SciterCanvas : Canvas
     void popClip()
     {
         _gfx.popClip();
+    }
+
+    /// Sciter's graphics have no dashed lines (sciter-x-graphics.h: a width, a color, caps and joins, no dash): a dashed one is its dashes
+    /// filled one by one (`eachDash`)
+    void fillLine(Rect area, Color color, LineStyle style)
+    {
+        if (style == LineStyle.solid)
+        {
+            fillRect(area, color);
+            return;
+        }
+        const ink = rgba(color.r, color.g, color.b, color.a);
+        eachDash(area, (Rect dash) @trusted {
+            _gfx.fillRect(_ox + cast(float) dash.x, _oy + cast(float) dash.y, cast(float) dash.w, cast(float) dash.h, ink);
+        });
     }
 }
 

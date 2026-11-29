@@ -16,4 +16,7 @@ struct Entry
     ulong changed;
     /// The room above the row, part of `height`: the row begins a group (its head differs from the row's above)
     double margin = 0;
+    /// The room of the line between this row and the one above (`TableGeometry.rowBorder`), part of `height`, under the margin: none
+    /// for the first row and for the first of a group (its margin parts it from the row above)
+    double separator = 0;
 }

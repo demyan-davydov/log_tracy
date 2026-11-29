@@ -43,6 +43,7 @@ final class RowWindow
         auto e = _reader.read(_arena, index);
         e.height = geom.height;
         e.margin = geom.margin;
+        e.separator = geom.separator;
         e.changed = geom.changed;
         _rows.set(index, e);
         return e;
