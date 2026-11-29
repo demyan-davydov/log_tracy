@@ -14,7 +14,9 @@ Usage: node scripts/build.mjs bench [log] [benchmark arguments] [options] [-- mo
                   .txt; by default one the generator writes once into build/tools/ (DLT,
                   256 MB, seed 1), and the first word is the benchmark's
   benchmark arguments
-                  rows: the words to search (by default: failed value);
+                  rows: the queries to search, the chips of one query separated by ||
+                  ("error||timeout"; by default: failed value); after -- --ignore-case searches
+                  all of them in any case;
                   index: [query] [text|regex] [ic|cs] (by default: error);
                   after -- the benchmark's own options too: -- --rounds=5
 

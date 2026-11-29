@@ -4,8 +4,9 @@
 //! each step. Results on a reference log: docs/performance.md.
 //!
 //! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
-//!     scripts/utils/bench_rows.d -of=/tmp/bench_rows && /tmp/bench_rows <log> [word...]
-//! (each word is a search of one text chip that ignores case)
+//!     scripts/utils/bench_rows.d -of=/tmp/bench_rows && /tmp/bench_rows <log> [query...] [--ignore-case]
+//! (each query is a search of text chips, several separated by `||`, any of them found:
+//! `error||timeout`; in their case, in any case with --ignore-case, for every query)
 //!
 //! Builds against older checkouts too: without DocumentItem.found (before the
 //! main view marked the rows the search found) the "rows + fragments" line of
@@ -21,7 +22,8 @@ import core.thread : Thread;
 import core.time : msecs, MonoTime;
 import std.stdio;
 import std.conv : to;
-import std.algorithm : min;
+import std.algorithm : canFind, map, min;
+import std.array : array, split;
 
 import domain.document;
 import domain.document_item;
@@ -136,15 +138,18 @@ void main(string[] args)
     size_t found;
     writefln("main view, no search:          %6.1f ns/row", fetchRows(doc.mainView, rows, null, false, found));
 
+    const ignoreCase = args[2 .. $].canFind("--ignore-case");
     foreach (word; args[2 .. $])
     {
-        auto search = SearchFilter.fromChips([SearchChip(word)]);
+        if (word == "--ignore-case")
+            continue;
+        auto search = SearchFilter.fromChips(word.split("||").map!(text => SearchChip(text, false, ignoreCase)).array);
         t0 = MonoTime.currTime;
         doc.applySearchFilter(search);
         waitFinished(doc, finished, finished + 1);
         const results = doc.searchView.itemsCount;
         const searchMs = ms(t0);
-        writefln("search \"%s\": %s results (%.1f%%), found in %.1f ms", word, results,
+        writefln("search \"%s\"%s: %s results (%.1f%%), found in %.1f ms", word, ignoreCase ? " in any case" : "", results,
             100.0 * results / rows, searchMs);
         memory("after the search"); // under its search: bench of build.mjs names a number by it
         writefln("  main view, rows only:        %6.1f ns/row", fetchRows(doc.mainView, rows, search, false, found));
