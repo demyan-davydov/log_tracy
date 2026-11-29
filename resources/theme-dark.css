@@ -29,6 +29,11 @@
     /* the bar of the loading progress on a tab: the track, the loaded part */
     --tab-progress-bg: #4a4a4e;
     --tab-progress-done: #0078d7;
+    /* The mark of a stream's tab: connected, being connected, ended, failed */
+    --stream-online: #4cc764;
+    --stream-retrying: #e6b422;
+    --stream-ended: #8a8a8a;
+    --stream-failed: #ff5252;
 
     /* The list of sections of Settings; the labels of values */
     --bg-sidebar: #252526;

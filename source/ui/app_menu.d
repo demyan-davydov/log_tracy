@@ -51,6 +51,7 @@ enum MenuCommand : string
     settings = "app.settings",
     quit = "app.quit",
     openFile = "file.open",
+    openStream = "file.openStream",
     minimize = "window.minimize",
     goToMessage = "navigation.goToMessage",
     find = "navigation.find",
@@ -162,6 +163,7 @@ MenuItem[] appMenu(MenuPlatform platform, MenuState state = MenuState.init) pure
 MenuItem[] appMenu(MenuPlatform platform, scope Translate tr, MenuState state = MenuState.init) pure @safe
 {
     auto openFile = command(MenuCommand.openFile, tr("Open File..."), primary("O"));
+    auto openStream = command(MenuCommand.openStream, tr("Open Stream..."));
     auto settings = command(MenuCommand.settings, tr("Settings..."), primary(","));
     auto bottomPanel = command(MenuCommand.bottomPanel,
         state.bottomPanelShown ? tr("Hide Bottom Panel") : tr("Show Bottom Panel"), primary("J"));
@@ -170,7 +172,7 @@ MenuItem[] appMenu(MenuPlatform platform, scope Translate tr, MenuState state = 
     // Windows and Linux: a short flat list behind a button, as GNOME's main menu (the choice
     // of the project on Windows too); only the way out is the platform's
     auto flat(MenuItem quit) => [
-        openFile, separator(),
+        openFile, openStream, separator(),
         find, goToMessage, bottomPanel, separator(),
         settings, separator(),
         quit,
@@ -182,7 +184,7 @@ MenuItem[] appMenu(MenuPlatform platform, scope Translate tr, MenuState state = 
             submenu("Log Tracy", [
                 settings, separator(), command(MenuCommand.quit, tr("Quit"), primary("Q")),
             ], MenuRole.app),
-            submenu(tr("File"), [openFile]),
+            submenu(tr("File"), [openFile, openStream]),
             submenu(tr("View"), [bottomPanel]),
             submenu(tr("Navigation"), [find, goToMessage]),
             submenu(tr("Window"), [command(MenuCommand.minimize, tr("Minimize"), primary("M"))]),
@@ -359,6 +361,19 @@ unittest
         foreach (id; [MenuCommand.openFile, MenuCommand.settings, MenuCommand.quit, MenuCommand.goToMessage, MenuCommand.find,
                 MenuCommand.bottomPanel])
             assert(find(bar, id) !is null, "a platform lacks " ~ id);
+    }
+}
+
+@("Open Stream: on every platform right after Open File, with three dots and no shortcut")
+unittest
+{
+    foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
+    {
+        auto bar = appMenu(platform);
+        auto stream = find(bar, MenuCommand.openStream);
+        assert(stream !is null && stream.label == "Open Stream..." && stream.shortcut.isNone);
+        auto holder = platform == MenuPlatform.mac ? bar[1].items : bar;
+        assert(holder[0].id == MenuCommand.openFile && holder[1].id == MenuCommand.openStream);
     }
 }
 

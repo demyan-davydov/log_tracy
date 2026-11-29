@@ -8,6 +8,9 @@ incident in logs of many gigabytes.
 - **Fast on huge files.** Nothing is loaded into memory: a log of gigabytes opens at once,
   filters and search run on every core, their results show up while they are found, and the
   window never freezes.
+- **Live logs.** A log still being written grows on screen, and a stream opens in a tab of
+  its own: over TCP, UDP or a serial port, DLT with or without storage headers, or text.
+  Filters and search work while it comes; the latest gigabyte of a stream is kept.
 - **Advanced filtering and search.** Rules on any column show, hide or color messages. A
   search is several words and regular expressions at once, each found piece highlighted in
   its own color right in the text.
@@ -33,6 +36,8 @@ Written in D with the [Sciter](https://sciter.com) UI framework.
 - Opens binary DLT (protocol versions 1 and 2) and text logs: Android logcat, kernel log
   (dmesg), syslog, web server access logs, CAN traces (candump, Vector ASC), plain text. The
   format is detected by the content; see [docs/formats.md](docs/formats.md).
+- Opens live streams (File, Open Stream): a TCP server, a local UDP port or a serial port.
+  A TCP connection that drops is made again; the tab shows the state of the stream.
 - Decodes non-verbose DLT messages by a FIBEX file or a folder of them, loaded for a log on
   its File Info page and read in the background while the log is already shown.
 - Filters by rules on any column, including `.dlf` filter files; colors the rows the rules

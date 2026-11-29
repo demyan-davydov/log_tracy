@@ -135,6 +135,14 @@ string detectedFormatId(string path, const(ubyte)[] data)
 //! @throws FormatException (unreadable) if no format has the id
 FormatChoice choiceFor(string id, string path, const(ubyte)[] data)
 {
+    bool reads;
+    return choiceFor(id, path, data, reads);
+}
+
+//! As above. @param reads - set to whether the format finds its own in the data: when it
+//! doesn't, its variant is its first one, not one the data told
+FormatChoice choiceFor(string id, string path, const(ubyte)[] data, out bool reads)
+{
     const head = data[0 .. min(data.length, detectionHeadSize)];
     foreach (detector; detectors())
     {
@@ -145,11 +153,15 @@ FormatChoice choiceFor(string id, string path, const(ubyte)[] data)
         {
             // Only a text format reads UTF-16 (withEncoding): another reads the bytes
             const text = utf8Head(head, encoding);
-            const variant = variantIn(detector, path, text);
+            bool readsText;
+            const variant = variantIn(detector, path, text, readsText);
             if (cast(TextFormat) detector.create(variant, text) !is null)
+            {
+                reads = readsText;
                 return FormatChoice(id, variant, encoding);
+            }
         }
-        return FormatChoice(id, variantIn(detector, path, head));
+        return FormatChoice(id, variantIn(detector, path, head, reads));
     }
     throw new FormatException(FormatException.Kind.unreadable, uiText("unknown log format \"{format}\"", "format", id));
 }
@@ -161,10 +173,11 @@ private TextEncoding encodingOf(const(ubyte)[] head)
     return marked != TextEncoding.utf8 ? marked : guessUtf16(head);
 }
 
-private int variantIn(const(FormatDetector) detector, string path, const(ubyte)[] head)
+private int variantIn(const(FormatDetector) detector, string path, const(ubyte)[] head, out bool reads)
 {
     const detection = detector.detect(path, head);
-    if (detection.score > 0)
+    reads = detection.score > 0;
+    if (reads)
         return detection.variant;
     const all = detector.variants();
     return all.length ? all[0] : 0;
@@ -304,6 +317,23 @@ unittest
 
     auto format = detectFormat("x.dlt", buildDltMessage());
     assert(cast(DltFormat) format !is null);
+}
+
+@("detectFormat, choiceFor: DLT messages without storage header are DLT without it")
+unittest
+{
+    import formats.dlt.format : DltDetector, DltFormat, dltFormatInfo;
+    import formats.dlt.testing_utils : BuildV1;
+
+    BuildV1 b;
+    b.storage = false;
+    const one = b.bytes();
+    FormatChoice choice;
+    auto format = cast(DltFormat) detectFormat("udp://:3490", one, choice);
+    assert(format !is null && !format.hasStorageHeader);
+    assert(choice == FormatChoice(dltFormatInfo.id, DltDetector.Variant.noStorageHeader));
+    assert(choiceFor(dltFormatInfo.id, "tcp://h:3490", one) == choice, "picked by hand");
+    assert(createFormat(choice, one ~ one) !is null);
 }
 
 @("detectFormat: logcat, plain text, and an error for binary data")
@@ -549,7 +579,9 @@ unittest
     import formats.syslog.syslog : syslogFormatInfo;
     import std.exception : assertThrown;
 
-    foreach (id; [accessLogFormatInfo.id, dmesgFormatInfo.id, logcatFormatInfo.id, syslogFormatInfo.id])
+    import formats.dlt.format : dltFormatInfo;
+
+    foreach (id; [accessLogFormatInfo.id, dmesgFormatInfo.id, logcatFormatInfo.id, syslogFormatInfo.id, dltFormatInfo.id])
     {
         assertThrown(createFormat(FormatChoice(id, 99), null), id);
         assertThrown(createFormat(FormatChoice(id, -1), null), id);
@@ -591,8 +623,12 @@ unittest
     import formats.logcat : logcatFormatInfo;
 
     auto notes = cast(const(ubyte)[]) "just notes\nnothing else\n";
-    const choice = choiceFor(logcatFormatInfo.id, "x.log", notes);
+    bool reads = true;
+    const choice = choiceFor(logcatFormatInfo.id, "x.log", notes, reads);
+    assert(!reads, "not told by the data");
     assert(choice.id == logcatFormatInfo.id && choice.variant == detectorOf(logcatFormatInfo.id).variants()[0]);
+    choiceFor(logcatFormatInfo.id, "x.log", cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n", reads);
+    assert(reads);
     assert(createFormat(choice, notes) !is null);
 }
 

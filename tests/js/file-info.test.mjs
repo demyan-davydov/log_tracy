@@ -2,16 +2,70 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fileInfoRows, groupDigits, sizeText } from "../../resources/file-info.js";
+import { readFileSync } from "node:fs";
+import { droppedText, fileInfoRows, groupDigits, sizeText } from "../../resources/file-info.js";
+import { setCatalog } from "../../resources/i18n/i18n.js";
 
 const info = { name: "a.dlt", path: "/logs/a.dlt", format: "DLT", formatId: "dlt", detectedId: "text", bytes: 257_215_283, records: 1234567 };
 
 test("the rows: the full path, the size with the number of records, the format last", () => {
     assert.deepEqual(fileInfoRows(info, "ready"), [
         { label: "Path", value: "/logs/a.dlt" },
-        { label: "Size", value: "245.3 MB · 1 234 567 records" },
+        { label: "Size", value: "245.3 MB · 1 234 567 records", dropped: null },
         { label: "Format", value: "DLT", openAs: { current: "dlt", detected: "text" } },
     ]);
+});
+
+// The ring of a stream let its head go (documentInfo: firstRecord, the records gone; openedTrimmed,
+// a log opened anew over a capture whose head had gone)
+const trimmed = { ...info, firstRecord: 5_000_000 };
+
+test("a log whose head is all there tells nothing gone, its size as before", () => {
+    assert.equal(droppedText(info), null, "nothing told of it");
+    assert.equal(droppedText({ ...info, firstRecord: 0, openedTrimmed: false }), null,
+        "bytes of no record may have gone: no records did");
+    assert.equal(droppedText(null), null, "a document that isn't open");
+});
+
+test("a stream whose head went tells how many earlier records went, after the size it keeps", () => {
+    assert.deepEqual(fileInfoRows(trimmed, "ready")[1],
+        { label: "Size", value: "245.3 MB · 1 234 567 records", dropped: "· 5 000 000 earlier records removed" });
+    assert.equal(droppedText(trimmed), "5 000 000 earlier records removed", "the text alone, for any place");
+});
+
+test("one earlier record gone is a record", () => {
+    assert.equal(droppedText({ ...trimmed, firstRecord: 1 }), "1 earlier record removed");
+});
+
+test("a log opened anew over a capture whose head went tells it went, not how much: its records count from 0", () => {
+    assert.equal(droppedText({ ...info, firstRecord: 0, openedTrimmed: true }), "earlier records removed");
+    assert.equal(droppedText({ ...trimmed, openedTrimmed: true }), "earlier records removed",
+        "trimmed again since: the count would be of its own records only");
+});
+
+test("what went stays apart from the count while it loads or after a failed load", () => {
+    assert.deepEqual(fileInfoRows(trimmed, "loadingFile")[1],
+        { label: "Size", value: "245.3 MB · 1 234 567 records, loading...", dropped: "· 5 000 000 earlier records removed" });
+    assert.deepEqual(fileInfoRows(trimmed, "loadFailed")[1],
+        { label: "Size", value: "245.3 MB · 1 234 567 records, not loaded completely", dropped: "· 5 000 000 earlier records removed" });
+});
+
+test("in russian: what went agrees with its count by the catalog", () => {
+    setCatalog(JSON.parse(readFileSync(new URL("../../resources/i18n/translations/ru.json", import.meta.url), "utf8")));
+    try {
+        assert.equal(droppedText({ ...trimmed, firstRecord: 1 }), "1 ранняя запись удалена");
+        assert.equal(droppedText({ ...trimmed, firstRecord: 3 }), "3 ранние записи удалены");
+        assert.equal(droppedText({ ...trimmed, firstRecord: 21 }), "21 ранняя запись удалена");
+        assert.equal(droppedText(trimmed), "5 000 000 ранних записей удалено");
+        assert.equal(droppedText({ ...trimmed, openedTrimmed: true }), "ранние записи удалены");
+    } finally {
+        setCatalog(null);
+    }
+});
+
+test("a stream has an address, not a path", () => {
+    const row = fileInfoRows({ ...info, path: "tcp://127.0.0.1:3490", stream: true }, "ready")[0];
+    assert.deepEqual(row, { label: "Address", value: "tcp://127.0.0.1:3490" });
 });
 
 test("a log with no format (its file lost) offers no Open as", () => {

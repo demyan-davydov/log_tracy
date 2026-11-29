@@ -604,6 +604,25 @@ unittest
     assert(look.wide == 1, "the mouse over the strip widens it");
 }
 
+@("ScrolledTable: rows gone from the top while the thumb is dragged leave the drag on")
+unittest
+{
+    auto model = new NumbersModel(1000);
+    auto table = new Table(model, new ColumnHost, portsOf(new Painter));
+    auto scrolled = new ScrolledTable(table, new ScrollBar);
+    scrolled.resize(410, 121);
+    auto canvas = new RecordingCanvas;
+    scrolled.paint(canvas);
+    assert(scrolled.mouseDown(405, 21 + 50) && scrolled.bar.dragging);
+    model.dropHead(100);
+    scrolled.paint(canvas);
+    assert(scrolled.bar.dragging, "the drag goes on");
+    scrolled.mouseMove(405, 21 + 95);
+    scrolled.paint(canvas);
+    assert(scrolled.bar.dragging && table.lastVisible.row == 899, "it scrolls the rows left: to their end");
+    scrolled.mouseUp(405, 21 + 95);
+}
+
 @("ScrolledTable: a drag of the thumb ends when there is nothing to scroll anymore, the mouse and the scale let go")
 unittest
 {

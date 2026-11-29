@@ -3,8 +3,10 @@
 //! indexes, the filter, search and format requests given to the passes of the index (a
 //! format replaced keeps the records and builds the views again), the operations they
 //! run as its events tell them, and its anchors. It follows a file being written: polls
-//! it, lets its cut record out once it is quiet, and asks its holder to open it anew when it
-//! is truncated or its first bytes tell another format (ReopenWanted).
+//! it (a record cut by its end waits for its rest), and asks its holder to open it anew when
+//! it is truncated or its first bytes tell another format (ReopenWanted). A stream that keeps
+//! only some of its bytes (RingSource) has the head of its log trimmed between passes
+//! (domain/ring_trim: when and how far).
 module domain.log_document;
 
 import domain.document;
@@ -22,7 +24,13 @@ import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
 import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
+import domain.first_bytes : FirstBytes;
+import domain.detected_stream_format : DetectedStreamFormat;
+import domain.ring_trim : RingCut, ringCut;
+import domain.stream_report : StreamReport;
 import log_core.byte_source;
+import log_core.shared_source : SharedSource;
+import log_core.source_open : openByteSource;
 import log_core.log_format : ColumnInfo, FormatChoice, LogFormat;
 
 import utils.lock_guard;
@@ -104,19 +112,33 @@ class LogDocument : Document
     private bool _cancelFilter;
     private bool _cancelSearch;
     private bool _sourceLost; // SourceLost was published
+    private StreamReport _report; // what was told of the stream, and when to tell more
+    private bool _openedTrimmed; // the head of its source had gone when it was opened
 
     // ── Following a file being written (PolledSource) ──
     //! How often the source is asked for its new bytes
     enum pollInterval = 250.msecs;
-    //! The bytes a file empty when opened waits for before its format is detected anew
-    enum detectBytes = 4096;
+    //! The bytes a file empty when opened waits for before its format is told anew (FirstBytes)
+    enum detectBytes = FirstBytes.detectBytes;
     //! ...or the time its first bytes are waited with, when they come slower
-    enum detectWait = 500.msecs;
+    enum detectWait = FirstBytes.detectWait;
     private MonoTime function() nothrow @nogc @safe _clock = &currentTime; // tests move it
     private MonoTime _polledAt; // the last poll of the source
-    private string _detectPath; // of a file empty when opened, its format not chosen: detected by its first bytes
-    private MonoTime _firstBytesAt; // when the first bytes of a file empty when opened came
+    private FirstBytes _firstBytes; // of a source empty when opened: what its first bytes tell
+    private string _path; // the "path" the document was opened by
+    private bool _guess; // the format was told by no byte (formatTentative)
+    private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
+    private SharedSource _shared; // the source of a stream, which a document opened anew may hold too
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
+
+    // ── The ring of a stream (RingSource) ──
+    //! The bytes over the limit a trim waits for (ringCut). A trial value, not a decision
+    enum size_t trimPortion = 64 << 20;
+    private size_t _trimPortion = trimPortion; // tests make it smaller
+    private bool _stoppedTaking; // told the source to take no more: it trims no more
+    private bool _givenUp; // its holder follows it no more (giveUp): lost from then on
+    private bool _trimCancelAsked; // the running pass was asked to stop for a trim
+    private bool _trimToTell; // a trim of this round is to be delivered in it (dispatchEvents)
 
     this() @disable;
 
@@ -127,11 +149,24 @@ class LogDocument : Document
     //! @throws Exception if the file can't be opened or its format is unknown
     this(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
     {
-        auto source = new FileSource(path);
+        auto source = openByteSource(path);
+        // A stream: its bytes are kept for a document opened anew over them (reopenedOver)
+        if (source.isStream)
+            source = new SharedSource(source);
+        this(path, source, choice, byHand);
+    }
+
+    //! As the public one, over the source of `path` already made, which it owns
+    private this(string path, ByteSource source, FormatChoice choice, bool byHand)
+    {
         scope (failure)
             source.close();
-        // Told by its name only: the first bytes written to it tell it again
-        const detectLater = !choice.isSet && source.data.length == 0;
+        // From the head: a capture opened anew over a ring has let the bytes before it go
+        const live = log_core.byte_source.liveBytes(source);
+        // Told by its name only, or a format chosen (by hand, or remembered) that no byte told a
+        // variant of yet: the first bytes written to it tell it again
+        const detectLater = live.length == 0;
+        bool detected; // the format is detected: no choice, or one this build can't make
         // A choice this build can't make (a format it doesn't know, a broken
         // variant) is detected again instead of locking the file out
         LogFormat format;
@@ -140,30 +175,66 @@ class LogDocument : Document
         {
             // Picked by the user: the variant and the encoding are the file's for that format, and no
             // other format stands in its place if it can't read the file
-            choice = choiceFor(choice.id, path, source.data);
-            format = createFormat(choice, source.data);
+            choice = choiceFor(choice.id, path, live);
+            format = createFormat(choice, live);
         }
         else if (choice.isSet)
         {
             try
-                format = createFormat(choice, source.data);
+                format = createFormat(choice, live);
             catch (Exception)
                 format = null;
         }
         if (format is null)
-            format = detectFormat(path, source.data, choice);
+        {
+            format = detectFormat(path, live, choice);
+            detected = true;
+        }
         choice.descriptions = descriptions; // not detected: kept for the format detected too
         // A format that takes no descriptions (a log detected anew) isn't named any
         if (descriptions.length && !takesDescriptions(format))
             choice.descriptions = null;
         this(source, format);
+        _path = path;
         if (detectLater)
-            _detectPath = path;
+        {
+            _firstBytes = FirstBytes(path, detected ? null : choice.id);
+            _guess = detected;
+        }
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
         // they can't be read too: the next open tries again
         _formatChoice = choice;
         if (choice.descriptions.length)
             loadDescriptions(choice.descriptions);
+    }
+
+    //! @brief Whether the bytes wait for the format their first ones tell before they are split,
+    //! which have started to come (FirstBytes.holdsSplit: a format chosen splits them meanwhile)
+    private bool detectPending()
+    {
+        return _firstBytes.holdsSplit && _index.liveBytes.length > 0;
+    }
+
+    override bool formatTentative() const pure nothrow @nogc
+    {
+        return _guess;
+    }
+
+    override string detectedStreamFormat()
+    {
+        // Asked at every progress of the File Info
+        return _index.isStream ? _detectedStream.of(_path, _index.liveBytes, _index.state.head) : "";
+    }
+
+    override void giveUp()
+    {
+        _givenUp = true;
+        stopTakingIfDone();
+    }
+
+    override Document reopenedOver(FormatChoice choice, bool byHand)
+    {
+        return _shared is null ? null : new LogDocument(_path, _shared.another(), choice, byHand);
     }
 
     override FormatChoice formatChoice() const pure nothrow @nogc
@@ -336,6 +407,9 @@ class LogDocument : Document
         // Before the index starts its first pass, so it precedes any progress event
         _started[Operation.BuildOffsetIndex] = MonoTime.currTime;
         _events.publish(OperationStarted(Operation.BuildOffsetIndex));
+        _shared = cast(SharedSource) source;
+        _report = StreamReport(source.isStream, source.state.received);
+        _openedTrimmed = source.state.head > 0;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
         _passRunning = true;
         _mainView = new MainDocumentView();
@@ -351,7 +425,7 @@ class LogDocument : Document
     {
         // A failed read is only flagged by the fault handler; report it once,
         // from here, on the UI thread
-        if (!_sourceLost && _index.sourceLost)
+        if (!_sourceLost && (_givenUp || _index.sourceLost))
         {
             _sourceLost = true;
             _pendingViewFilter = PendingRequest.init;
@@ -359,18 +433,104 @@ class LogDocument : Document
             _pendingAnchors = null;
             dropPendingFormat();
             _events.publish(SourceLost());
+            stopTakingIfDone();
         }
         _events.dispatch();
         pollSource();
+        trimRing();
+        // A trim, here or at the end of a pass, is told in its round: the tables don't draw the rows
+        // gone meanwhile, nor does the script take positions the tables don't have yet. Again while
+        // one is told: a pass that ended meanwhile may trim at its end, in the dispatch that tells it
+        while (_trimToTell)
+        {
+            _trimToTell = false;
+            _events.dispatch();
+        }
         // A source that got more bytes since the last pass (a file being
         // written, a stream): the next pass takes them
         startPassIfBehind();
+        tellStreamWait();
+        tellStreamStatus();
+    }
+
+    //! The status of the stream (what its tab shows), told when it changes and the first time
+    //! (StreamStatusChanged): delivered by the next dispatch
+    private void tellStreamStatus()
+    {
+        StreamStatus status;
+        if (_report.takeStatus(state, _clock(), status))
+            _events.publish(StreamStatusChanged(status));
+    }
+
+    //! Why a stream shows no record, told when it changes (StreamWaitChanged): delivered by
+    //! the next dispatch
+    private void tellStreamWait()
+    {
+        StreamWait wait;
+        if (_report.takeWait(state, _passRunning || (detectPending && !_firstBytes.again), wait))
+            _events.publish(StreamWaitChanged(wait));
+    }
+
+    //! @brief The head of the log of a stream that keeps only some of its bytes goes, once they
+    //! outgrew its limit (ringCut): between passes, with the anchors of its records; told by
+    //! HeadTrimmed (and AttachmentsChanged if files sent in it went), before the view events of
+    //! the round, delivered in it. A pass that runs is stopped once they outgrew it by much and the trim frees
+    //! something: the trim is made when it ends (passFinished). A document that trims no more
+    //! tells its source to take no more
+    private void trimRing()
+    {
+        if (trimsNoMore || _reopenWanted || (_passRunning && _trimCancelAsked))
+            return;
+        const limit = _index.ringLimit;
+        if (limit == 0)
+            return;
+        // From the first live record, not the head of the source: a source another holds too keeps
+        // its bytes, and a cut by its head would stop every pass for nothing
+        const room = _index.ringRoom;
+        const cut = ringCut(limit, room.head, room.bound, room.tail, _trimPortion);
+        if (cut.upTo == 0)
+            return;
+        if (_passRunning)
+        {
+            if (cut.stopPass)
+            {
+                _trimCancelAsked = true; // once: the pass sees it at its next check
+                _index.cancelCurrentOperation(); // its operations go on in the next pass
+            }
+            return;
+        }
+        const rows = _index.trim(cut.upTo);
+        if (!rows.moved)
+            return; // leased, or nothing to cut: a view may lose no row while its bytes go
+        _anchors.dropBefore(_index.firstMessage);
+        _events.publish(HeadTrimmed());
+        _trimToTell = true;
+        if (rows.transfers)
+            _events.publish(AttachmentsChanged());
+    }
+
+    //! The document trims its log no more: it failed, or its source is lost (given up by its holder
+    //! too, giveUp). One waiting to be opened anew (ReopenWanted) doesn't trim meanwhile, but
+    //! its source goes on: the document opened anew takes it over
+    private bool trimsNoMore()
+    {
+        return _failed || sourceLost;
+    }
+
+    //! The document will trim its source no more (it failed, the source is lost): a stream takes no
+    //! more bytes, or its spool would grow with no limit. Once
+    private void stopTakingIfDone()
+    {
+        if (_stoppedTaking || !trimsNoMore)
+            return;
+        _stoppedTaking = true;
+        _index.stopTaking();
     }
 
     //! @brief Asks the source for the bytes written since, every pollInterval while no
-    //! pass runs (LogIndex.poll): a file being written grows, its record cut by the end is
-    //! let out once it is quiet. A file truncated, or empty when opened and of a format its
-    //! first bytes tell, is to be opened anew (ReopenWanted)
+    //! pass runs (LogIndex.poll): a file being written grows, its record cut by the end waits
+    //! for its rest. A file truncated, or empty when opened and of a format its first bytes
+    //! tell, is to be opened anew (ReopenWanted)
     private void pollSource()
     {
         if (_passRunning || _failed || sourceLost || _reopenWanted)
@@ -379,7 +539,7 @@ class LogDocument : Document
         if (now - _polledAt < pollInterval)
             return;
         _polledAt = now;
-        _index.poll(now);
+        _index.poll();
         if (_index.sourceTruncated)
             wantReopen(ReopenWanted.Why.truncated);
         else
@@ -387,46 +547,46 @@ class LogDocument : Document
     }
 
     //! @brief The format of a file empty when opened, by its first bytes, before a pass
-    //! splits them: once enough came, the source is quiet, or they came slower than
-    //! detectWait. Another format than its name told opens it anew by that format
-    //! (ReopenWanted): its holders know the columns of the format they opened it with
+    //! splits them: once enough came, or they came slower than detectWait. Another format than
+    //! its name told opens it anew by that format (ReopenWanted): its holders know the columns
+    //! of the format they opened it with
     private void detectAnew(MonoTime now)
     {
-        if (_detectPath is null)
+        if (!_firstBytes.active)
             return;
-        const bytes = _index.bytes;
+        const bytes = _index.liveBytes;
         if (bytes.length == 0)
             return;
-        if (_firstBytesAt == MonoTime.init)
-            _firstBytesAt = now;
-        if (bytes.length < detectBytes && !_index.sourceComplete && now - _firstBytesAt < detectWait)
-            return; // too few to tell yet
-        const path = _detectPath;
-        _detectPath = null;
         FormatChoice choice;
-        try
-            detectFormat(path, bytes, choice);
-        catch (Exception)
-            return; // the format by its name stays
+        if (_firstBytes.step(bytes, now, choice) != FirstBytes.Step.told)
+            return; // more may tell, or nothing does: the format it was opened with stays
+        // The descriptions are no part of what the bytes tell: those of the user stay
+        choice.descriptions = _formatChoice.descriptions;
         if (choice == _formatChoice)
+        {
+            // The guess was right: told by the bytes now, to be remembered
+            _guess = false;
+            _events.publish(FormatReplaced(false));
             return;
-        _formatChoice = choice; // the file is opened anew by it
-        wantReopen(ReopenWanted.Why.formatTold);
+        }
+        // This document goes on as it is, a guess still, so that its holder sees the format
+        // change and remembers none if opening anew fails
+        wantReopen(ReopenWanted.Why.formatTold, choice);
     }
 
     //! The file is to be opened anew by its holder (ReopenWanted): this document builds
     //! nothing more meanwhile
-    private void wantReopen(ReopenWanted.Why why)
+    private void wantReopen(ReopenWanted.Why why, FormatChoice told = FormatChoice.init)
     {
         _reopenWanted = true;
         _pendingViewFilter = PendingRequest.init;
         _pendingSearch = PendingRequest.init;
-        _events.publish(ReopenWanted(why));
+        _events.publish(ReopenWanted(why, told));
     }
 
     override bool sourceLost()
     {
-        return _sourceLost || _index.sourceLost;
+        return _sourceLost || _givenUp || _index.sourceLost;
     }
 
     override DocumentView mainView()
@@ -465,6 +625,7 @@ class LogDocument : Document
         state.loaded = _loadCompleted;
         state.sourceLost = sourceLost;
         state.error = _failure;
+        state.openedTrimmed = _openedTrimmed;
         return state;
     }
 
@@ -599,7 +760,7 @@ class LogDocument : Document
     {
         if (_passRunning || _failed || sourceLost || !_index.behind)
             return;
-        if (_reopenWanted || _detectPath !is null && _index.bytes.length > 0)
+        if (_reopenWanted || detectPending)
             return; // not split by the format its name tells, while its bytes may tell another
         _passRunning = _index.runPass();
         if (_passRunning)
@@ -679,6 +840,9 @@ class LogDocument : Document
         alias Result = OperationFinished.Result;
 
         _passRunning = false;
+        _trimCancelAsked = false;
+        // First: HeadTrimmed goes before the ends of the operations this pass ends with
+        trimRing();
         const bool cancelFilter = _cancelFilter, cancelSearch = _cancelSearch;
         _cancelFilter = false;
         _cancelSearch = false;
@@ -726,6 +890,7 @@ class LogDocument : Document
             _pendingSearch = PendingRequest.init;
             _pendingAnchors = null;
             dropPendingFormat();
+            stopTakingIfDone();
             finish(Operation.BuildOffsetIndex, Result.Failed, error);
             dropSearch(Result.Failed, error);
             if (_filtering)
@@ -756,6 +921,8 @@ class LogDocument : Document
 
         if (sourceLost || index >= _index.messageCount)
             return AnchorChange(AnchorRefusal.unavailable);
+        if (index < _index.firstMessage)
+            return AnchorChange(AnchorRefusal.gone); // with the head of the log
         if (_anchors.has(index) == value)
             return AnchorChange.init;
         if (!_anchors.set(index, value))
@@ -891,6 +1058,11 @@ class LogDocument : Document
         {
             return this.outer._index.mainViewNearestPositionOf(realIndex, position);
         }
+
+        override size_t firstPosition() nothrow @nogc
+        {
+            return this.outer._index.mainViewFirst();
+        }
     }
 
     private class SearchDocumentView : DocumentView
@@ -917,6 +1089,11 @@ class LogDocument : Document
         override bool nearestPositionOf(size_t realIndex, out size_t position)
         {
             return this.outer._index.searchViewNearestPositionOf(realIndex, position);
+        }
+
+        override size_t firstPosition() nothrow @nogc
+        {
+            return this.outer._index.searchViewFirst();
         }
     }
 }
@@ -953,11 +1130,16 @@ version (unittest)
     /// Tells when it is closed; lost when the test says so
     private final class MemorySource : ByteSource
     {
+        bool stream; /// what isStream() tells: one written in parts is
+        size_t uncounted; /// the last bytes of data() that state() doesn't count yet
+        override bool isStream() const pure nothrow @nogc => stream;
+
         private ubyte[] _room;
         private shared size_t _length;
         private bool _complete;
         private shared bool _closed;
         shared bool isLost;
+        shared bool spoolLost; /// once ended: it ended because its spool can't be written
 
         /// All the bytes there will be
         this(const(ubyte)[] data)
@@ -971,6 +1153,7 @@ version (unittest)
         this(size_t room)
         {
             _room = new ubyte[room];
+            stream = true;
         }
 
         void write(string text)
@@ -981,6 +1164,12 @@ version (unittest)
             const length = atomicLoad(_length);
             _room[length .. length + text.length] = cast(const(ubyte)[]) text;
             atomicStore(_length, length + text.length);
+        }
+
+        /// No more bytes will come: it is ended
+        void end()
+        {
+            _complete = true;
         }
 
         bool closed() const
@@ -997,13 +1186,17 @@ version (unittest)
             return _room[0 .. atomicLoad(_length)];
         }
 
-        override bool complete() const nothrow @nogc { return _complete; }
-
-        override bool lost() const nothrow @nogc
+        override State state() const nothrow @nogc
         {
             import core.atomic : atomicLoad;
 
-            return atomicLoad(isLost);
+            // The flow before the length (ByteSource.state): bytes that came in between are not
+            // taken for the end of the source
+            const flow = _complete ? Flow.ended : Flow.expectsMore;
+            const lost = atomicLoad(isLost);
+            if (flow == Flow.ended && atomicLoad(spoolLost))
+                return State.spoolLost(data.length);
+            return State(data.length - uncounted, flow, lost ? Link.disconnected : Link.online, lost);
         }
 
         override void close() nothrow @nogc
@@ -1760,9 +1953,9 @@ version (unittest)
     }
 
     //! Opens the file at `path` with the test clock, set to now: after the file was opened
-    private LogDocument openWithTestClock(string path)
+    private LogDocument openWithTestClock(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
     {
-        auto doc = new LogDocument(path);
+        auto doc = new LogDocument(path, choice, byHand);
         testNow = MonoTime.currTime;
         doc._clock = &testClock;
         return doc;
@@ -1786,7 +1979,7 @@ version (unittest)
     }
 }
 
-@("LogDocument: a file being written grows in the views, its cut line let out after a pause")
+@("LogDocument: a file being written grows in the views, its cut line waits for its end")
 unittest
 {
     import core.time : msecs;
@@ -1805,20 +1998,389 @@ unittest
     assert(doc.messageCount == 1, "the cut line waits while the file may be written");
 
     pollAfter(doc, 300.msecs);
-    assert(doc.messageCount == 1, "not quiet long enough");
-    pollAfter(doc, FileSource.quietPeriod);
-    assert(doc.messageCount == 2 && realIndexes(doc.mainView) == [0, 1], "quiet: the cut line is a record");
+    pollAfter(doc, 10_000.msecs);
+    assert(doc.messageCount == 1, "a file is never ended: no pause lets the cut line out");
 
     appendTo(path, "o\nthree\n");
     pollAfter(doc, 300.msecs);
-    assert(doc.messageCount == 4);
+    assert(doc.messageCount == 3 && realIndexes(doc.mainView) == [0, 1, 2]);
     import std.conv : to;
 
     DocumentItem item;
-    assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "tw",
-        "a row shown doesn't change when the line goes on");
+    assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two",
+        "the line is a record once it is whole");
     assert(grown >= 1, "the views are told to count their rows");
     assert(views.mainReady, "no operation: the view stays ready");
+}
+
+@("LogDocument: a tcp stream is a document: its lines are records, a cut one waits, the end lets it out")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+    import std.file : exists;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    const address = "tcp://127.0.0.1:" ~ server.port.to!string;
+    auto doc = new LogDocument(address, FormatChoice("text"), true);
+    scope (exit)
+        doc.destroy();
+    auto client = server.accept();
+    send(client, "one\ntw");
+    dispatchUntil(doc, () => doc.messageCount == 1);
+    assert(doc.messageCount == 1, "the cut line waits while the stream goes on");
+    assert(doc.state.expectsMore && !doc.state.complete);
+
+    send(client, "o\nthree\n");
+    dispatchUntil(doc, () => doc.messageCount == 3);
+    assert(doc.messageCount == 3);
+    DocumentItem item;
+    assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two");
+
+    send(client, "fo");
+    client.close(); // the server goes away, and the transport goes on trying: not the end
+    Thread.sleep(300.msecs);
+    doc.dispatchEvents();
+    assert(doc.messageCount == 3 && doc.state.expectsMore, "a stream that reconnects is not ended");
+}
+
+version (unittest)
+{
+    // A document over `source` with the test clock, and the stream statuses it tells
+    private LogDocument streamDocument(ByteSource source, ref StreamStatus[] told)
+    {
+        import formats.plain_text : PlainTextFormat;
+
+        auto doc = new LogDocument(source, new PlainTextFormat());
+        testNow = MonoTime.currTime;
+        doc._clock = &testClock;
+        StreamStatus[]* into = &told;
+        doc.events.subscribe((const StreamStatusChanged e) { *into ~= e.status; });
+        return doc;
+    }
+
+    // Moves the test clock by `time` and lets the document tick until `done`
+    private void tickUntil(LogDocument doc, Duration time, scope bool delegate() done)
+    {
+        import core.thread : Thread;
+        import core.time : msecs;
+
+        testNow += time;
+        const deadline = MonoTime.currTime + 3000.msecs;
+        while (!done() && MonoTime.currTime < deadline)
+        {
+            doc.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+    }
+}
+
+@("LogDocument: the status of a stream is told from its start, receiving while bytes come and for the hold after")
+unittest
+{
+    import core.time : msecs;
+    import std.conv : to;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+
+    tickUntil(doc, 300.msecs, () => told.length >= 1);
+    assert(told == [StreamStatus(ByteSource.Link.online)], "online, nothing came: told too: " ~ told.to!string);
+
+    source.write("one\n");
+    tickUntil(doc, 300.msecs, () => told[$ - 1].receiving);
+    assert(told[$ - 1].receiving, told.to!string);
+    const receivingAt = told.length;
+    source.write("two\n");
+    tickUntil(doc, 300.msecs, () => doc.messageCount == 2);
+    assert(told.length == receivingAt, "more bytes while receiving tell nothing new: " ~ told.to!string);
+
+    tickUntil(doc, StreamReport.receivingHold + 300.msecs, () => !told[$ - 1].receiving);
+    assert(told[$ - 1] == StreamStatus(ByteSource.Link.online), "quiet after the hold: " ~ told.to!string);
+
+    source.end();
+    tickUntil(doc, 300.msecs, () => told[$ - 1].ended);
+    assert(told[$ - 1].ended && !told[$ - 1].failed, told.to!string);
+}
+
+@("LogDocument: the bytes a stream had when it was opened (a capture opened anew) are not receiving")
+unittest
+{
+    import core.time : msecs;
+    import std.conv : to;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    source.write("one\ntwo\n");
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    tickUntil(doc, 300.msecs, () => doc.messageCount == 2 && told.length >= 1);
+    tickUntil(doc, 300.msecs, () => false);
+    assert(told.length >= 1 && !told[0].receiving, "nothing came since it was opened: " ~ told.to!string);
+    foreach (status; told)
+        assert(!status.receiving, told.to!string);
+}
+
+@("LogDocument: a stream whose spool can't be written is told failed")
+unittest
+{
+    import core.time : msecs;
+    import std.conv : to;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    tickUntil(doc, 300.msecs, () => told.length >= 1);
+    source.spoolLost = true;
+    source.end();
+    tickUntil(doc, 300.msecs, () => told[$ - 1].failed);
+    assert(told[$ - 1].failed && told[$ - 1].ended, told.to!string);
+}
+
+@("LogDocument: a stream with no record tells why: no server, then connected and silent, then none")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    StreamWait[] told;
+
+    auto server = new LocalServer;
+    const port = server.port;
+    server.close(); // nobody listens: refused
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), true);
+    scope (exit)
+        doc.destroy();
+    doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
+    dispatchUntil(doc, () => told.length >= 1);
+    assert(told == [StreamWait.connecting], told.to!string);
+    assert(streamWaitOf(doc.state) == StreamWait.connecting);
+
+    auto listening = new LocalServer(port);
+    scope (exit)
+        listening.close();
+    auto client = listening.accept();
+    dispatchUntil(doc, () => told.length >= 2);
+    assert(told == [StreamWait.connecting, StreamWait.waiting], told.to!string);
+
+    send(client, "one\n");
+    dispatchUntil(doc, () => told.length >= 3);
+    assert(told[$ - 1] == StreamWait.none && doc.messageCount == 1, told.to!string);
+}
+
+@("LogDocument: bytes with no whole record leave why a stream waits as it is, told once")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    scope (exit)
+        doc.destroy();
+    StreamWait[] told;
+    doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
+    auto client = server.accept();
+    dispatchUntil(doc, () => told.length >= 1 && told[$ - 1] == StreamWait.waiting);
+    const before = told.length;
+    foreach (i; 0 .. 4)
+    {
+        send(client, "no end of line");
+        foreach (_; 0 .. 30) // a poll every 250 ms: a pass starts for the new bytes
+        {
+            doc.dispatchEvents();
+            Thread.sleep(10.msecs);
+        }
+    }
+    assert(told.length == before, "the wait flapped: " ~ told.to!string);
+}
+
+@("LogDocument: a stream opened anew by a format keeps what was captured, a file has nothing to keep")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    auto client = server.accept();
+    send(client, "one\ntwo\n");
+    client.close(); // the server sends once and goes: what it sent can't be had again
+    dispatchUntil(doc, () => doc.messageCount == 2);
+
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), true);
+    assert(anew !is null);
+    doc.destroy(); // the one before lets the capture go, the new one holds it
+    scope (exit)
+        anew.destroy();
+    waitIdle(anew);
+    DocumentItem item;
+    assert(anew.messageCount == 2 && anew.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two");
+
+    const path = buildPath(tempDir(), "log_document_over_" ~ thisProcessID.to!string ~ ".log");
+    write(path, "one\n");
+    scope (exit)
+        remove(path);
+    auto file = new LogDocument(path);
+    scope (exit)
+        file.destroy();
+    assert(file.reopenedOver(FormatChoice("text"), true) is null, "a file is opened by its path");
+}
+
+@("LogDocument.detectedStreamFormat: by the bytes taken, whatever the stream is open as, none for a file")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    enum line = "11-03 14:22:01.123  1234  1250 I Tag: text\n";
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    scope (exit)
+        doc.destroy();
+    assert(doc.detectedStreamFormat == "", "nothing to tell it by");
+    auto client = server.accept();
+    send(client, line);
+    dispatchUntil(doc, () => doc.messageCount == 1);
+    assert(doc.detectedStreamFormat == "logcat", doc.detectedStreamFormat);
+
+    const path = buildPath(tempDir(), "log_document_detected_" ~ thisProcessID.to!string ~ ".log");
+    write(path, line);
+    scope (exit)
+        remove(path);
+    auto file = new LogDocument(path);
+    scope (exit)
+        file.destroy();
+    assert(file.detectedStreamFormat == "", "a file is detected by its path");
+}
+
+@("LogDocument: first bytes that confirm the guessed format tell it, to be remembered")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    size_t replaced;
+    doc.events.subscribe((const FormatReplaced e) { ++replaced; });
+    auto client = server.accept();
+    foreach (i; 0 .. 20)
+        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+    dispatchUntil(doc, () => replaced > 0);
+    assert(replaced == 1 && !doc.formatTentative, "told by its bytes: no longer a guess");
+}
+
+@("LogDocument: the format of a stream with no byte yet is a guess, not one to remember")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    assert(doc.formatTentative, "told by nothing yet");
+    auto client = server.accept();
+    foreach (i; 0 .. 20)
+        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+    dispatchUntil(doc, () => doc.messageCount == 20);
+    assert(!doc.formatTentative, "its first bytes told");
+}
+
+@("LogDocument: a tcp stream with no format chosen is detected by its first bytes")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    auto client = server.accept();
+    foreach (i; 0 .. 20)
+        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+    dispatchUntil(doc, () => doc.messageCount == 20);
+    assert(doc.messageCount == 20, "the records of the stream: " ~ doc.messageCount.to!string);
+}
+
+@("LogDocument: a file is complete once it is loaded, a line cut by its end doesn't change that")
+unittest
+{
+    import core.time : msecs;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    import std.conv : to;
+    import std.process : thisProcessID;
+    const path = buildPath(tempDir(), "log_document_complete_file_" ~ thisProcessID.to!string ~ ".log");
+    write(path, "one\ntwo\n");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    assert(doc.state.complete, "no bytes are on their way, all of them are split");
+
+    appendTo(path, "th");
+    pollAfter(doc, 300.msecs);
+    assert(doc.messageCount == 2 && doc.state.complete, "the cut line waits where it is");
+    appendTo(path, "ree\n");
+    pollAfter(doc, 300.msecs);
+    assert(doc.messageCount == 3 && doc.state.complete);
+}
+
+@("LogDocument: a source with bytes on their way is not complete until it ends, then its cut line is let out")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new MemorySource(1024);
+    source.write("one\ntw");
+    auto doc = new LogDocument(source, new PlainTextFormat());
+    waitIdle(doc);
+    assert(doc.messageCount == 1);
+    assert(!doc.state.complete && doc.state.indexed && doc.state.expectsMore);
+
+    source.end();
+    assert(!doc.state.complete && !doc.state.indexed, "ended: the cut line is not let out yet");
+    waitIdle(doc);
+    assert(doc.messageCount == 2 && doc.state.complete);
 }
 
 @("LogDocument: a file made shorter is told truncated, once")
@@ -1866,8 +2428,11 @@ unittest
     assert(doc.format.info.id != "dlt", "detected by its name: a text log");
 
     size_t wanted;
+    FormatChoice told;
+    const guess = doc.formatChoice;
     doc.events.subscribe((const ReopenWanted e) {
         assert(e.why == ReopenWanted.Why.formatTold);
+        told = e.told;
         ++wanted;
     });
     const bytes = testDlt(20);
@@ -1878,8 +2443,226 @@ unittest
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
     assert(wanted == 1);
-    assert(doc.formatChoice.id == "dlt", "the choice it is opened anew by");
+    assert(told.id == "dlt", "the choice it is opened anew by");
+    assert(doc.formatChoice == guess, "this document goes on as it is: its holder sees the format change");
+    assert(doc.formatTentative, "still a guess till it is opened anew: not to be remembered, if that fails too");
     assert(doc.messageCount == 0, "nothing built meanwhile");
+}
+
+@("LogDocument: a slow stream of DLT without storage header is told by its first message")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_then_headerless_dlt.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) { told = e.told; });
+    BuildV1 one;
+    one.storage = false;
+    appendTo(path, cast(string) one.bytes());
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader));
+}
+
+@("LogDocument: a stream whose first bytes tell no format yet is detected again as more come")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_cut_then_headerless_dlt.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+
+    size_t wanted;
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) {
+        told = e.told;
+        ++wanted;
+    });
+    BuildV1 one;
+    one.storage = false;
+    const bytes = one.bytes();
+    appendTo(path, cast(string) bytes[0 .. $ - 1]); // a slow serial port: the first message is cut
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 0, "no format in them yet");
+
+    appendTo(path, cast(string) bytes[$ - 1 .. $]);
+    pollAfter(doc, LogDocument.pollInterval);
+    doc.dispatchEvents();
+    assert(wanted == 1 && told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader));
+}
+
+@("LogDocument: a stream whose first bytes tell no format gives up when they stop coming")
+unittest
+{
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_cut_and_stalled.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    const guess = doc.formatChoice;
+
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    BuildV1 one;
+    one.storage = false;
+    const bytes = one.bytes();
+    appendTo(path, cast(string) bytes[0 .. $ - 1]);
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait); // tried: nothing reads them
+    pollAfter(doc, LogDocument.detectWait); // nothing more came: given up
+    appendTo(path, cast(string) bytes[$ - 1 .. $]);
+    pollAfter(doc, LogDocument.pollInterval);
+    doc.dispatchEvents();
+    assert(wanted == 0 && doc.formatChoice == guess, "the format by its name stays, not detected again");
+}
+
+@("LogDocument: a format picked by hand splits the first bytes at once, even when no format reads them")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_noise_by_hand.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), true);
+    waitIdle(doc);
+
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    appendTo(path, "\x01\x00abc\n\x01\x00def\n"); // binary noise: no format reads it
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 0 && doc.messageCount == 2, "split by the format the user picked");
+}
+
+@("LogDocument: a format picked by hand for a file empty when opened gets its variant by its first bytes")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_dlt_by_hand.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("dlt"), true);
+    waitIdle(doc);
+    assert(doc.formatChoice == FormatChoice("dlt", DltDetector.Variant.storageHeader), "no byte tells another yet");
+
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) { told = e.told; });
+    BuildV1 one;
+    one.storage = false;
+    appendTo(path, cast(string) one.bytes());
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader), "the format the user picked, its variant by the bytes");
+}
+
+@("LogDocument: a format remembered for a source empty when opened gets its variant by its first bytes")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_dlt_remembered.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    // As the recent list keeps it: picked by hand once, before any byte told its variant
+    auto doc = openWithTestClock(path, FormatChoice("dlt", DltDetector.Variant.storageHeader));
+    waitIdle(doc);
+
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) { told = e.told; });
+    BuildV1 one;
+    one.storage = false;
+    appendTo(path, cast(string) one.bytes());
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader));
+}
+
+@("LogDocument: a format remembered with its variant stays so when its first bytes are of another format")
+unittest
+{
+    import formats.dlt.format : DltDetector;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_dlt_banner.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    const remembered = FormatChoice("dlt", DltDetector.Variant.noStorageHeader);
+    auto doc = openWithTestClock(path, remembered);
+    waitIdle(doc);
+
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    appendTo(path, "Booting the ECU\nversion 1.2\n"); // a banner before the DLT
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 0 && doc.formatChoice == remembered, "the variant remembered, not the first one");
+}
+
+@("LogDocument: a format picked by hand that its first bytes don't show stays as it was picked")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_logcat_by_hand.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), true);
+    waitIdle(doc);
+    const picked = doc.formatChoice;
+
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    appendTo(path, "just notes\nnothing else\n");
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 0 && doc.formatChoice == picked, "never another format than the user's");
+    assert(doc.messageCount > 0, "split by it, not waited for: the bytes are of a format, another one");
 }
 
 @("LogDocument: a new search cancels the running one and replaces it")
@@ -2946,8 +3729,8 @@ unittest
     doc.events.subscribe((const AttachmentsChanged e) { ++changed; });
     dispatchUntil(doc, () => views.mainReady);
     assert(changed > 0, "the files were told");
-    // A file without its end is incomplete once the log is quiet: before, it may still come
-    pollAfter(doc, FileSource.quietPeriod);
+    // A file without its end is incomplete: nothing is waited for once the log is loaded
+    waitIdle(doc);
 
     const list = doc.attachments();
     assert(list.length == 3);
@@ -3104,6 +3887,41 @@ unittest
     assert((cast(const(DltFormat)) doc.format).fibex is null, "the last request wins");
     assert(doc.descriptions == DescriptionsState.init && doc.formatChoice.descriptions.length == 0);
     assert(replaced.length == 0, "nothing was taken: the choice the same");
+}
+
+@("LogDocument: first bytes that confirm the format keep the FIBEX loaded while it was a guess")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.conv : to;
+
+    const path = buildPath(tempDir(), "log_document_empty_fibex_" ~ thisProcessID.to!string ~ ".dlt");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    const fibexPath = writeTestFibex("dlt_document_guess.xml");
+    scope (exit)
+        remove(fibexPath);
+    auto doc = openWithTestClock(path);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc.formatTentative && doc.format.info.id == "dlt", "by its name");
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    doc.loadDescriptions(fibexPath);
+    waitDescriptions(doc);
+    waitIdle(doc);
+
+    appendTo(path, cast(string) testDlt(20));
+    pollAfter(doc, 300.msecs);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    waitIdle(doc);
+    assert(wanted == 0, "the same format: nothing to open anew");
+    assert(!doc.formatTentative && doc.formatChoice.descriptions == fibexPath, "its FIBEX kept");
 }
 
 @("LogDocument.loadDescriptions: two asked one after the other, the second taken")
@@ -3485,4 +4303,487 @@ unittest
         doc.destroy();
     assert(doc.formatChoice.descriptions.length == 0, "a text log takes no FIBEX: not named for it");
     assert(doc.descriptions == DescriptionsState.init, "nothing read");
+}
+
+@("LogDocument.setAnchor: a message gone with the head of the log is refused as gone")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto doc = new LogDocument(new MemorySource(cast(const(ubyte)[]) "a\nb\nc\n"), new PlainTextFormat());
+    waitIdle(doc);
+    doc._index.trim(2);
+    assert(doc.setAnchor(0, true).refusal == AnchorRefusal.gone);
+    assert(doc.setAnchor(1, true));
+}
+
+version (unittest)
+{
+    //! Bytes in memory written in parts, which keep only some of them (RingSource): its limit is
+    //! set by the test (0 at first: every one), its head is what it was told to release
+    private final class RingMemory : ByteSource, RingSource
+    {
+        override bool isStream() const pure nothrow @nogc => true;
+
+        private ubyte[] _room;
+        private shared size_t _length;
+        shared size_t head; // released
+        shared size_t ringLimit; // limit()
+        shared bool stopped; // told to take no more
+        shared bool isLost;
+
+        //! @param head - released before: the bytes before it are zeros, a capture whose head went
+        this(size_t room, size_t head = 0)
+        {
+            _room = new ubyte[room];
+            _length = head;
+            this.head = head;
+        }
+
+        void write(const(ubyte)[] bytes)
+        {
+            import core.atomic : atomicLoad, atomicStore;
+
+            const length = atomicLoad(_length);
+            _room[length .. length + bytes.length] = bytes;
+            atomicStore(_length, length + bytes.length);
+        }
+
+        override const(ubyte)[] data() const pure nothrow @nogc
+        {
+            import core.atomic : atomicLoad;
+
+            return _room[0 .. atomicLoad(_length)];
+        }
+
+        override State state() const nothrow @nogc
+        {
+            import core.atomic : atomicLoad;
+
+            const lost = atomicLoad(isLost);
+            const ended = atomicLoad(stopped);
+            auto state = State(data.length, ended ? Flow.ended : Flow.expectsMore,
+                lost || ended ? Link.disconnected : Link.online, lost);
+            state.head = atomicLoad(head);
+            return state;
+        }
+
+        override void close() nothrow @nogc
+        {
+        }
+
+        override size_t limit() const nothrow @nogc
+        {
+            import core.atomic : atomicLoad;
+
+            return atomicLoad(ringLimit);
+        }
+
+        override void release(size_t head) nothrow @nogc
+        {
+            import core.atomic : atomicLoad, atomicStore;
+
+            if (head > atomicLoad(this.head))
+                atomicStore(this.head, head);
+        }
+
+        override void stopTaking() nothrow
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(stopped, true);
+        }
+    }
+
+    //! Lines of 9 bytes, the n-th one at 9 * n: "%08d\n" of `from` on
+    private const(ubyte)[] numberedLines(size_t from, size_t count)
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; from .. from + count)
+            text ~= format("%08d\n", i);
+        return cast(const(ubyte)[]) text;
+    }
+
+    //! Accepts every message; holds the threads that ask it until it is opened (after 10 seconds
+    //! by itself: a test that never opens it fails instead of hanging)
+    private final class HoldFilter : LogFilter!wchar
+    {
+        import std.typecons : Nullable;
+
+        private shared bool _open;
+
+        void open()
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_open, true);
+        }
+
+        bool matches(scope ref const(LogMessage!wchar) item) const
+        {
+            import core.atomic : atomicLoad;
+            import core.thread : Thread;
+            import core.time : MonoTime, msecs, seconds;
+
+            const deadline = MonoTime.currTime + 10.seconds;
+            while (!atomicLoad(_open) && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+            return true;
+        }
+
+        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        {
+            return Nullable!uint(0);
+        }
+
+        immutable(LogFilter!wchar) idup() const pure
+        {
+            assert(false);
+        }
+
+        LogFilter!wchar dup() const pure
+        {
+            assert(false);
+        }
+    }
+
+    //! A document of plain text lines over `ring`, trimmed by a portion of 1 byte
+    private LogDocument ringDocument(RingMemory ring)
+    {
+        import formats.plain_text : PlainTextFormat;
+
+        auto doc = new LogDocument(ring, new PlainTextFormat());
+        doc._trimPortion = 1;
+        return doc;
+    }
+}
+
+@("LogDocument: a stream over its limit has its head trimmed between passes, its bytes and anchors with it")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12)); // 108 bytes
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    HeadTrimmed[] trimmed;
+    doc.events.subscribe((const HeadTrimmed e) { trimmed ~= e; });
+    waitIdle(doc);
+    assert(doc.messageCount == 12 && trimmed.length == 0, "a limit of 0 keeps every byte");
+    assert(doc.setAnchor(1, true) && doc.setAnchor(5, true));
+
+    atomicStore(ring.ringLimit, 90); // the bytes are a portion over it: back to 90 of them
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 2, "to the first record at 108 - 90 = 18");
+    assert(ring.head == 18 && doc.state.head == 18 && doc.state.firstRecord == 2, "its bytes go too");
+    // The search view lists the anchors: the one of record 1 went with it
+    assert(trimmed.length == 1 && doc.mainView.firstPosition == 2 && doc.searchView.firstPosition == 1);
+    assert(doc.exportAnchors == [5], "the anchor of a record gone goes");
+
+    {
+        auto lease = doc.leaseRecords();
+        ring.write(numberedLines(12, 2));
+        waitIdle(doc);
+        assert(doc._index.firstMessage == 2, "nothing goes while the records are leased");
+    }
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 4 && ring.head == 36, "the lease is gone");
+}
+
+@("LogDocument: a trim is told in the round it is made: the tables don't draw the rows gone meanwhile")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12));
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    size_t trimmed;
+    doc.events.subscribe((const HeadTrimmed e) { ++trimmed; });
+    waitIdle(doc);
+
+    atomicStore(ring.ringLimit, 90);
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 2 && trimmed == 1, "told by the dispatch that trimmed");
+}
+
+@("LogDocument: a trim that takes no row of a filtered view is told")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12));
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    size_t trimmed;
+    doc.events.subscribe((const HeadTrimmed e) { ++trimmed; });
+    doc.applyViewFilter(new ConstFilter(false)); // no row: nothing goes from the top of the view
+    waitIdle(doc);
+    // No anchor (the search view would list it), no search, no file sent: only the records go
+    assert(views.mainReady && doc.mainView.itemsCount == 0 && doc.searchView.itemsCount == 0);
+
+    atomicStore(ring.ringLimit, 90);
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 2, "the records went");
+    assert(trimmed == 1, "told");
+}
+
+@("LogDocument: a pass is stopped once the stream outgrew its limit by much, trimmed, and goes on")
+unittest
+{
+    // The limit is lowered under the pass: the tail of a real stream doesn't move while a pass
+    // runs (it is polled between passes), so a long pass isn't stopped by what comes during it
+    // (docs/backlog.md)
+    import core.atomic : atomicStore;
+    import std.algorithm : canFind;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 30)); // 270 bytes
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    OperationFinished.Result[] passes;
+    doc.events.subscribe((const PassFinished e) { passes ~= e.result; });
+    waitIdle(doc);
+    passes = null;
+
+    auto held = new HoldFilter;
+    scope (exit)
+        held.open(); // a failed test must not leave the worker held
+    doc.applyViewFilter(held);
+    assert(doc._passRunning);
+    atomicStore(ring.ringLimit, 9); // outgrown by far: the pass stops for a trim
+    doc.dispatchEvents();
+    held.open();
+    dispatchUntil(doc, () => passes.length > 0);
+    waitIdle(doc);
+    assert(passes[0] == OperationFinished.Result.Cancelled, "stopped for the trim");
+    assert(doc._index.firstMessage == 29, "trimmed when it ended: the last record stays");
+    // The filter had given no row before the trim: its view begins with the first record left
+    DocumentItem item;
+    assert(views.mainReady && doc.mainView.itemsCount == 1, "the filter went on and ended");
+    assert(doc.mainView.fetchItem(0, item) && item.realIndex == 29);
+}
+
+@("LogDocument: a stream that makes no record is trimmed too, told by HeadTrimmed")
+unittest
+{
+    import core.atomic : atomicStore;
+    import formats.dlt.format : DltFormat;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 30)); // 270 bytes of no storage header
+    auto doc = new LogDocument(ring, new DltFormat());
+    doc._trimPortion = 1;
+    scope (exit)
+        doc.destroy();
+    size_t trimmed;
+    doc.events.subscribe((const HeadTrimmed e) { ++trimmed; });
+    waitIdle(doc);
+    assert(doc.messageCount == 0);
+
+    atomicStore(ring.ringLimit, 90);
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(ring.head == 180 && doc.state.head == 180, "its bytes go");
+    assert(!doc.state.openedTrimmed, "trimmed since it was opened");
+    assert(trimmed == 1);
+}
+
+@("LogDocument: a capture that can't be kept, opened anew with no record, says so")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(cast(const(ubyte)[]) "no record of these bytes\n");
+    source.spoolLost = true;
+    source.stream = true;
+    auto doc = new LogDocument(new SharedSource(source), new DltFormat());
+    scope (exit)
+        doc.destroy();
+    StreamWait[] told;
+    doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
+    waitIdle(doc);
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(told == [StreamWait.unkept]);
+}
+
+@("LogDocument: the format of a stream is detected by its bytes, a stream by its source alone")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(testDlt(3, "ECU1"));
+    source.stream = true;
+    auto doc = new LogDocument(source, new DltFormat()); // held once: not shared
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc.detectedStreamFormat == "dlt");
+}
+
+@("LogDocument: the bytes past the tail of its source are not of the log yet")
+unittest
+{
+    auto source = new MemorySource(64);
+    source.write("one\ntwo\n");
+    source.uncounted = 8; // in the mapping, not counted: a write under way
+    auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, false);
+    scope (exit)
+        doc.destroy();
+    assert(doc.formatTentative, "no byte told the format");
+    assert(doc.byteSize == 0 && doc.state.totalBytes == 0);
+    assert(doc._index.liveBytes.length == 0);
+}
+
+@("LogDocument: the load of a stream that is lost fails saying the stream")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 2));
+    atomicStore(ring.isLost, true); // its limit 0: a stream that keeps every byte
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    OperationFinished finished;
+    bool done;
+    doc.events.subscribe((const OperationFinished e) { finished = e; done = true; });
+    dispatchUntil(doc, () => done);
+    assert(finished.error == LogIndex.sourceLostText(true));
+}
+
+@("LogDocument: a stream whose document trims no more takes no more bytes")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 2));
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    size_t told;
+    doc.events.subscribe((const SourceLost e) { ++told; });
+    doc.giveUp();
+    assert(ring.stopped, "its holder follows it no more");
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(told == 1, "told lost, once: its rows are not followed");
+    assert(doc.sourceLost && doc.state.sourceLost, "the mark of its tab says it can't be seen");
+    assert(!doc.setAnchor(0, true), "it takes no request");
+
+    auto lost = new RingMemory(1024);
+    lost.write(numberedLines(0, 2));
+    auto gone = ringDocument(lost);
+    scope (exit)
+        gone.destroy();
+    waitIdle(gone);
+    atomicStore(lost.isLost, true);
+    gone.dispatchEvents();
+    assert(lost.stopped, "its source is lost: nobody trims it");
+}
+
+@("LogDocument: the files a trim took from the log are told changed")
+unittest
+{
+    import core.atomic : atomicStore;
+    import formats.dlt.testing_utils : VerboseArgs;
+
+    ubyte[] data = VerboseArgs().str("FLST").u32(7).str("a.bin").u32(3).str("today").u32(1).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
+    const second = data.length; // the record after the transfer
+    data ~= buildDltMessage();
+    data ~= buildDltMessage();
+    auto ring = new RingMemory(data.length);
+    ring.write(data);
+    auto doc = new LogDocument(ring, detectFormat("x.dlt", data));
+    doc._trimPortion = 1;
+    scope (exit)
+        doc.destroy();
+    size_t changed;
+    doc.events.subscribe((const AttachmentsChanged e) { ++changed; });
+    waitIdle(doc);
+    assert(doc.attachments.length == 1);
+    changed = 0;
+
+    atomicStore(ring.ringLimit, data.length - second);
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 2 && doc.attachments.length == 0);
+    assert(changed == 1, "the transfer went with its records");
+}
+
+@("LogDocument: the format of a capture whose head went is told by its live bytes, its records numbered from 0")
+unittest
+{
+    import std.conv : to;
+
+    // What went with the head reads as zeros: a format told by them would be no text
+    auto ring = new RingMemory(1024, 18);
+    ring.write(cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n");
+    auto doc = new LogDocument("tcp://h:1", new SharedSource(ring), FormatChoice.init, false);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc.formatChoice.id == "logcat", doc.formatChoice.id);
+    assert(doc.detectedStreamFormat == "logcat");
+    assert(doc.state.openedTrimmed, "its records count from 0, though some went");
+    DocumentItem item;
+    assert(doc.messageCount == 1 && doc.mainView.fetchItem(0, item) && item.message.payloadText.to!string == "text");
+}
+
+@("LogDocument: a trim at the end of a pass is told before the operations that end with it, the stream complete")
+unittest
+{
+    import core.atomic : atomicStore;
+    import std.conv : to;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12));
+    atomicStore(ring.stopped, true); // ended: what came is all there is
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    string[] told;
+    doc.events.subscribe((const HeadTrimmed e) { told ~= "trimmed"; });
+    doc.events.subscribe((const OperationFinished e) { told ~= e.operation.to!string; });
+
+    atomicStore(ring.ringLimit, 90); // a portion over it: trimmed when the pass of the search ends
+    doc.applySearchFilter(new ConstFilter(true));
+    waitIdle(doc);
+    assert(told == ["trimmed", "BuildSearchIndex"], told.to!string);
+    // A guard: complete, loadOver and filterOver compare absolute positions, which a trim keeps
+    assert(doc._index.firstMessage == 2 && doc.state.complete);
+}
+
+@("LogDocument: a stream whose load failed takes no more bytes")
+unittest
+{
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 2));
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    // What a pass that can't take the source to its end tells (a store that can't append, say)
+    doc.passFinished(PassFinished(OperationFinished.Result.Failed, uiText("the operation was terminated unexpectedly")));
+    assert(doc._failed && ring.stopped, "nobody trims it any more");
 }

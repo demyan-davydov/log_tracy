@@ -6,6 +6,7 @@
 module ui.detected_formats;
 
 import formats.registry : detectedFormatId, detectionHeadSize;
+import log_core.stream_address : isStreamAddress;
 
 import std.algorithm : min;
 
@@ -32,6 +33,9 @@ final class DetectedFormats
     string of(string path)
     {
         import std.file : DirEntry;
+
+        if (isStreamAddress(path))
+            return ""; // no file to read: opening it is what tells its format
 
         try
         {
@@ -116,4 +120,15 @@ unittest
     scope (exit)
         remove(path);
     assert(new DetectedFormats().of(path) == "logcat");
+}
+
+// A guard: it passed before the branch for the address too (DirEntry threw and was swallowed)
+@("DetectedFormats.of: the address of a stream is detected from no file, nothing is read")
+unittest
+{
+    size_t reads;
+    auto formats = new DetectedFormats(delegate const(ubyte)[](string path) { ++reads; return null; });
+    assert(formats.of("tcp://127.0.0.1:3490") == "");
+    assert(formats.of("serial:///dev/ttyUSB0?baud=9600") == "");
+    assert(reads == 0);
 }

@@ -14,7 +14,7 @@ import ptable.navigation : Key;
 import ptable.ports : Rect;
 import ptable.scrollplace : CellPosition;
 import ui.view_json : viewJson;
-import ptable.tablehit : CopyTarget, PointerKind;
+import ptable.tablehit : CopyTarget, HitKind, PointerKind;
 import sciter.api : sciterApi;
 import sciter.capi.api;
 import sciter.event_handler : SciterEventHandler;
@@ -31,7 +31,7 @@ import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOur
 
 import ui.sciter_table.sciter_host : SciterHost;
 import ptable.table : OverKinds, PointerMessage;
-import ui.table_messages : copyCutJson, currentRowJson, pointerJson, readsOf, rowChosenJson;
+import ui.table_messages : copyCutJson, currentRowJson, hitJson, pointerJson, readsOf, rowChosenJson;
 import ui.table_script : dispatch, ScriptArgs, ScriptResult, TableControl;
 
 import core.time : MonoTime;
@@ -74,7 +74,8 @@ bool runScript(TableControl control, const(char)[] method, const(SCITER_VALUE)* 
     final switch (answer.kind)
     {
     case ScriptResult.Kind.nothing: break;
-    case ScriptResult.Kind.number: resultView = cast(int) answer.value; break;
+    // A double: the rows of a stream are numbered past the int of Sciter with time
+    case ScriptResult.Kind.number: resultView = cast(double) answer.value; break;
     case ScriptResult.Kind.text: resultView = answer.text; break;
     }
     return true;
@@ -119,9 +120,9 @@ final class LogTableBehavior : SciterEventHandler
     }
 
     // The clipboard is the script's. An empty text leaves it as it was
-    private void copyToClipboard(CopyTarget target = CopyTarget.text, size_t row = 0, size_t column = 0)
+    private void copyToClipboard()
     {
-        const text = _log.table.textToCopy(target, row, column);
+        const text = _log.table.textToCopy();
         if (text.length)
             _hooks.tell("logTableCopy", text);
     }
@@ -373,6 +374,12 @@ final class LogTableBehavior : SciterEventHandler
             return currentRowJson(has, row, id).toUTF16;
         }
 
+        long rowOf(size_t message, bool nearest)
+        {
+            size_t row;
+            return _log.rowOf(message, nearest, row) ? cast(long) row : -1;
+        }
+
         wstring rowHeight(size_t index) { import std.conv : to; return _log.table.rowHeight(index).to!wstring; }
 
         void scrollTo(size_t row, size_t column, double dy, double dx, bool smooth)
@@ -429,8 +436,20 @@ final class LogTableBehavior : SciterEventHandler
         void select(double x1, double y1, double x2, double y2) { _log.table.selectBetween(x1, y1, x2, y2); }
         void selectWord(double x, double y, bool word) { _log.table.selectAt(x, y, word); }
         wstring copyText(bool wholeCellsInFull) { return _log.table.copyText(wholeCellsInFull); }
-        void copy(CopyTarget target, size_t row, size_t column) { copyToClipboard(target, row, column); }
-        wstring hitTest(double x, double y) { return _log.table.hitTest(x, y).toJson.toUTF16; }
+        void copy(CopyTarget target, size_t message, size_t column)
+        {
+            const text = _log.copyOf(target, message, column);
+            if (text.length)
+                _hooks.tell("logTableCopy", text);
+        }
+
+        wstring hitTest(double x, double y)
+        {
+            const hit = _log.table.hitTest(x, y);
+            ulong id;
+            const has = hit.kind == HitKind.cell && _log.table.rowId(hit.row, id);
+            return hitJson(hit, has, id).toUTF16;
+        }
 
         void contextPick(size_t row) { _log.table.contextPick(row); }
         void detach() { _log.table.detach(); }

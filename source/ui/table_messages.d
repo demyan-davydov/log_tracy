@@ -1,11 +1,24 @@
 //! What a log table tells the script and answers it, as the JSON the script parses (resources/log-table-view.js): a row the user
-//! chose, what the mouse did to a title or a cell, a copy cut by its limit, the current row. Free of Sciter: the behavior
+//! chose, what the mouse did to a title or a cell, a copy cut by its limit, the current row, what is at a point. A row in them is
+//! valid only at the moment it is told (the head of a stream's log may go from the top meanwhile): the script keeps the message
+//! (`id`), never the row. Free of Sciter: the behavior
 //! (ui/log_table_behavior) reads the facts off the table and sends the text.
 module ui.table_messages;
 
 import ptable.ports : Rect;
+import ptable.tablehit : HitKind, TableHit;
 import ptable.table : PointerAction, PointerMessage, PointerTarget, TargetKind;
 import std.json : JSONValue;
+
+/// What is at a point of the table (`TableHit.toJson`) with the message of its cell (`id`) if it has one: the script keeps the message,
+/// a row is valid only at the moment it is told (the head of a stream's log may go meanwhile)
+string hitJson(in TableHit hit, bool hasId, ulong id)
+{
+    auto json = hit.toJsonValue();
+    if (hasId)
+        json["id"] = id;
+    return json.toString;
+}
 
 /// A row was selected by the user, the other table follows it: which table, the item, the message, and whether it may move on
 string rowChosenJson(size_t table, size_t row, ulong id, bool delayed)
@@ -63,6 +76,19 @@ string copyCutJson(size_t table, size_t copied, size_t total)
 string currentRowJson(bool has, long row, ulong id)
 {
     return has ? JSONValue(["row": JSONValue(row), "id": JSONValue(id)]).toString : "null";
+}
+
+@("hitJson: a cell carries its message, what has none is as the table told it")
+unittest
+{
+    TableHit cell;
+    cell.kind = HitKind.cell;
+    cell.row = 4;
+    const json = parseOf(hitJson(cell, true, 1234));
+    assert(json["id"].integer == 1234 && json["row"].integer == 4);
+    TableHit header;
+    header.kind = HitKind.header;
+    assert(hitJson(header, false, 0) == header.toJson);
 }
 
 @("rowChosenJson: the table, the row, the message and whether it may move on")

@@ -12,6 +12,8 @@ import log_core.search_filter : SearchChip;
 import log_core.text_encoding : encodingByName, encodingName, TextEncoding;
 import ui.search_chips : chipsFromJson, chipsToJson;
 
+import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceExists, sourceKey, StreamAddress,
+    tryParseStreamAddress;
 import std.algorithm;
 import std.array;
 import std.conv : to;
@@ -22,10 +24,11 @@ import std.path;
 /// Length of the recent files list
 enum recentFilesMax = 8;
 
-/// The spelling of `path` in the recent list: absolute and normalized
+/// The spelling of `path` in the recent list: a file absolute and normalized, a stream by its
+/// address written the one way (log_core.stream_address.sourceKey)
 string recentFilePath(string path)
 {
-    return buildNormalizedPath(absolutePath(path));
+    return sourceKey(path);
 }
 
 /// Whether two paths name the same file of the recent list: compared
@@ -209,7 +212,7 @@ RecentFile[] withRecentFile(const RecentFile[] list, RecentFile file)
         {
             if (filenameCmp(saved.path, file.path) != 0)
                 continue;
-            if (!file.format.isSet)
+            if (!file.format.isSet && (saved.format.isSet || !file.format.descriptions.length))
                 file.format = saved.format;
             if (file.lastUsed == 0)
                 file.lastUsed = saved.lastUsed;
@@ -293,7 +296,23 @@ FormatChoice savedFormat(const RecentFile[] list, string path)
     return FormatChoice.init;
 }
 
-/// The recent list for the placeholder, the newest first: [{"path", "exists",
+/// The fields of an address, as the Open Stream window takes them (resources/stream-form.js)
+private JSONValue streamFields(in StreamAddress address)
+{
+    final switch (address.kind)
+    {
+    case StreamAddress.Kind.tcp:
+        return JSONValue(["kind": "tcp", "host": address.host, "port": address.port.to!string]);
+    case StreamAddress.Kind.serial:
+        return JSONValue([
+            "kind": JSONValue("serial"), "device": JSONValue(address.device), "baud": JSONValue(address.baud)
+        ]);
+    case StreamAddress.Kind.udp:
+        return JSONValue(["kind": "udp", "port": address.port.to!string]);
+    }
+}
+
+/// The recent list for the placeholder, the newest first: [{"path", "name", "dir", "stream", "fields" (of a stream), "exists",
 /// "opened" (one of `openPaths`), "format": {"id", "shortName", "name"} if known, "detected": the
 /// id of the format detection picks for the file if it is there and one fits,
 /// "lastUsed" (ms since the Unix epoch) if known}]
@@ -305,7 +324,16 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
     foreach (file; list)
     {
         JSONValue item = ["path": file.path];
-        const there = exists(file.path);
+        // The name and what goes under it: a stream by its host and port (or port and speed), the
+        // whole address under it; a file by its name, its folder under it
+        const stream = isStreamAddress(file.path);
+        item.object["stream"] = JSONValue(stream);
+        item.object["name"] = JSONValue(sourceDisplayName(file.path));
+        item.object["dir"] = JSONValue(stream ? file.path : file.path[0 .. $ - baseName(file.path).length]);
+        StreamAddress address;
+        if (stream && tryParseStreamAddress(file.path, address)) // the Open Stream window starts with them
+            item.object["fields"] = streamFields(address);
+        const there = sourceExists(file.path);
         item.object["exists"] = JSONValue(there);
         if (there && detectedOf !is null) // what "Detect automatically" would open it as, marked in its menu
         {
@@ -339,9 +367,10 @@ JSONValue recentFilesToJson(const RecentFile[] list)
             fv.object["variant"] = JSONValue(f.format.variant);
             if (f.format.encoding != TextEncoding.utf8)
                 fv.object["encoding"] = JSONValue(encodingName(f.format.encoding));
-            if (f.format.descriptions.length)
-                fv.object["descriptions"] = JSONValue(f.format.descriptions);
         }
+        // Also with no format told yet: those chosen by the user
+        if (f.format.descriptions.length)
+            fv.object["descriptions"] = JSONValue(f.format.descriptions);
         if (f.lastUsed > 0)
             fv.object["lastUsed"] = JSONValue(f.lastUsed);
         if (f.filters.length)
@@ -390,7 +419,13 @@ private FormatChoice formatOf(const JSONValue entry)
 {
     const id = "format" in entry;
     if (id is null || id.type != JSONType.string)
-        return FormatChoice.init;
+    {
+        FormatChoice none;
+        const chosen = "descriptions" in entry;
+        if (chosen !is null && chosen.type == JSONType.string)
+            none.descriptions = chosen.str;
+        return none;
+    }
     FormatChoice choice = FormatChoice(id.str);
     const variant = "variant" in entry;
     if (variant !is null && variant.type == JSONType.integer)
@@ -611,11 +646,45 @@ unittest
     assert(j[1]["path"].str == missing && !j[1]["exists"].boolean);
 }
 
+@("recentFilesJson: the name of a file and the folder it is in; of a stream its host and port, and the address under them")
+unittest
+{
+    const file = testPath("/logs/a.log");
+    auto j = parseJSON(recentFilesJson([RecentFile(file), RecentFile("tcp://logbox:3490"),
+        RecentFile("serial:///dev/ttyUSB0?baud=9600"), RecentFile("udp://:3491")]));
+    assert(j[0]["name"].str == "a.log" && j[0]["dir"].str == file[0 .. $ - "a.log".length]);
+    assert(!j[0]["stream"].boolean);
+    assert(j[1]["name"].str == "TCP logbox:3490" && j[1]["dir"].str == "tcp://logbox:3490");
+    assert(j[1]["stream"].boolean && j[1]["exists"].boolean);
+    assert(j[2]["name"].str == "UART ttyUSB0 @ 9600" && j[2]["stream"].boolean);
+    // The fields of the address, for the Open Stream window to start with: read by the backend only
+    assert(j[1]["fields"]["kind"].str == "tcp" && j[1]["fields"]["host"].str == "logbox" && j[1]["fields"]["port"].str == "3490");
+    assert(j[2]["fields"]["kind"].str == "serial" && j[2]["fields"]["device"].str == "/dev/ttyUSB0"
+        && j[2]["fields"]["baud"].integer == 9600);
+    assert(j[3]["name"].str == "UDP :3491" && j[3]["stream"].boolean);
+    assert(j[3]["fields"]["kind"].str == "udp" && j[3]["fields"]["port"].str == "3491", "the port as text, as tcp's");
+    assert("fields" !in j[0].object, "a file");
+}
+
 @("recentFilePath: a path is stored in the recent list the way it spells it")
 unittest
 {
     assert(recentFilePath(testPath("/logs/./x/../a.dlt")) == testPath("/logs/a.dlt"));
     assert(withRecentFile([], testPath("/logs/./x/../a.dlt")).pathsOf == [recentFilePath(testPath("/logs/./x/../a.dlt"))]);
+}
+
+@("recentFilePath: the address of a stream is kept as an address, and is there")
+unittest
+{
+    const address = "tcp://127.0.0.1:3490";
+    assert(recentFilePath(address) == address, "not a path of the folder it was opened from");
+    assert(recentFilePath("TCP://127.0.0.1:3490") == address);
+    assert(sameRecentFile("TCP://h:1", "tcp://h:1") && !sameRecentFile("tcp://h:1", "tcp://h:2"));
+    assert(withRecentFile([], address).pathsOf == [address]);
+
+    auto j = parseJSON(recentFilesJson(withRecentFile([], address), [address]));
+    assert(j[0]["path"].str == address && j[0]["exists"].boolean, "a stream is not a missing file");
+    assert(j[0]["opened"].boolean);
 }
 
 @("withRecentFile: a file opened again keeps its format, unless it was opened in another one")
@@ -645,6 +714,16 @@ unittest
     auto list = recentFilesFromJson(j);
     assert(savedFormat(list, testPath("/a.dlt")) == described);
     assert(savedFormat(list, testPath("/b.dlt")) == FormatChoice("dlt"));
+}
+
+@("recentFilesToJson: the descriptions of a log with no format told yet are saved too")
+unittest
+{
+    FormatChoice guessed;
+    guessed.descriptions = testPath("/fibex/ecu.xml");
+    auto j = recentFilesToJson([RecentFile(testPath("/a.dlt"), guessed)]);
+    assert("format" !in j[0] && j[0]["descriptions"].str == testPath("/fibex/ecu.xml"));
+    assert(savedFormat(recentFilesFromJson(j), testPath("/a.dlt")) == guessed);
 }
 
 @("recentFilesToJson: the encoding of a text format is saved, UTF-8 left out; an unknown one has the format detected again")

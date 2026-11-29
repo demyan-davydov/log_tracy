@@ -58,10 +58,29 @@ final class RowGeometry
             capacity *= 2;
         if (capacity == _ring.length || (capacity < _ring.length && capacity * 4 > _ring.length))
             return;
+        relocate(capacity, 0);
+    }
+
+    /// The rows before `gone` went from the top: they are forgotten, the others known as the rows they are now (`gone` lower), but
+    /// the new first one, whose margin was by the row above it
+    void dropHead(size_t gone)
+    {
+        if (gone == 0 || _ring.length == 0)
+            return;
+        relocate(_ring.length, gone);
+        removeRange(0, 0);
+    }
+
+    // A ring of `capacity` places with the rows known, less the first `gone` (the others renumbered)
+    private void relocate(size_t capacity, size_t gone)
+    {
         auto ring = new RowGeom[capacity];
-        foreach (ref geom; _ring)
-            if (geom.tag != size_t.max)
+        foreach (geom; _ring)
+            if (geom.tag != size_t.max && geom.tag >= gone)
+            {
+                geom.tag -= gone;
                 ring[geom.tag & (capacity - 1)] = geom; // of two rows at one place in a smaller ring, one stays
+            }
         _ring = ring;
     }
 
@@ -201,6 +220,28 @@ unittest
     foreach (i; 0 .. 300)
         cache.heightOf(i);
     assert(model.reads.get(150, 0) == 1, "300 rows are in a ring of 512: the second round reads nothing");
+}
+
+@("RowGeometry.dropHead: the rows left are known by their new numbers, not read again; the first one is measured again")
+unittest
+{
+    import std.algorithm : sum;
+
+    auto model = new DatedModel(1000, 10);
+    auto cache = new RowCache(model);
+    TableGeometry geometry;
+    cache.configure(model.columns(), 1, geometry);
+    cache.setFlexWidth(200);
+    cache.fit(10);
+    foreach (i; 0 .. 20)
+        cache.heightOf(i);
+    const reads = model.reads.values.sum;
+    cache.dropHead(5);
+    foreach (i; 1 .. 15)
+        cache.heightOf(i);
+    assert(model.reads.values.sum == reads, "known by their new numbers: nothing read");
+    cache.heightOf(0);
+    assert(model.reads.values.sum > reads, "the first one is measured again: its margin was by the row gone above it");
 }
 
 @("RowGeometry: a row measured sets no width of a column")

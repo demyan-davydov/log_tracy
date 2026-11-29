@@ -14,6 +14,43 @@ behaviour: `.ai/knowledge/sciter.md`.
 - Logic worth a test goes into a module free of both, tested by `tests/js` (it imports its
   neighbours with `./`).
 
+## Opening a Stream
+
+- File → Open Stream... and the link of the start screen open `resources/stream-dialog.htm`
+  (a modal like Settings): a serial port, TCP or UDP (a local port), in this order, each kind a button of
+  `#kinds` and a group of fields shown by the attribute `kind` of `main`. What its fields give is
+  decided by the pure `resources/stream-form.js` (`streamAddress`: spaces cut, the host in lower
+  case, what is wrong in which field), which also starts it with the stream opened last (the first address of the
+  recent list). The window closes with the address, opened by `openFile` as a path is.
+- The serial port is a combo box (`<select editable>`): typed or pasted, or chosen of the ports
+  found. A dialog calls no backend, so the script gives it the list as a parameter
+  (`backend.serialPorts`), taken once at each opening; the only port found is filled in when
+  the last stream wasn't a serial one (`startDevice`).
+- The recent list takes the name, the line under it and whether it is a stream from the backend
+  (`recentFilesJson`); a stream has no "Show in Folder".
+- The tab of a stream has a mark of its state before its name (`ux.md` 56): the document tells a
+  kind-free `StreamStatus` (`StreamStatusChanged`, `domain.document`), `DocumentUi` keeps a
+  `StreamMark` (`ui/stream_indicator`: the `StreamIndicator` of it, only for a stream by
+  `isStreamAddress` of its path; its first mark is told too, the tab of a document opened anew
+  shows the one before),
+  `AppSession` gives it in `workspaceInfoJson` (`"stream"`, null for a file) and tells a change by
+  `onStreamStatusChanged`; the pane keeps it (`DocumentPane.stream`), `TabStrip.setStatus` draws
+  `.tab-stream` (`icons/stream-*.svg`, fills by `[indicator]` in `style.css`, colors
+  `--stream-*` of the themes) with its title from `resources/stream-status.js`. Its receiving hold
+  ends on the rounds of `onIdle`, as the polls of the documents.
+- A stream with no record says why over its empty table: states of the main view
+  (`ui/main_view_fsm`: `streamConnecting`, `streamWaiting`, `streamUnkept` for one whose bytes
+  can't be kept, texts in `status-view.js`), told by
+  the document (`domain.document.streamWaitOf`, `StreamWaitChanged`); the states with a cover of
+  their own (a cancelled or failed filter, a lost source) stay on top. A stream had from a
+  port (udp, serial: `byPort` of the views and of the mark, from `StreamAddress.byPort`) is
+  worded by its port: "Opening the port..." while it can't be opened, "The port is open, no complete message yet" under the
+  title of the wait. The texts of a lost source, a failed load and a refused anchor say the
+  stream for a stream: the script knows it by the mark of the tab (`DocumentPane.stream`,
+  `ViewTable.isStream`), a refused anchor by its answer (`stream`; `gone`: the message went
+  with the earlier records). File Info tells what went by `documentInfo.firstRecord` and
+  `openedTrimmed` (`file-info.js` `droppedText`).
+
 ## Document Panels
 
 - Every open document has its own panel, `DocumentPane` (`resources/document-pane.js`): it
@@ -52,8 +89,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   Events). A panel remembers its focus by `focus`/`focusin`, not in `hide()`: the press has moved it to
   the strip by then.
 - The calls of a document's views, filters and search take its id first
-  (`backend.mainViewPosition(docId, message)`, ...); only the menu and Settings use the active
-  document.
+  (`backend.columns(docId)`, ...); only the menu and Settings use the active document. The row of
+  a message in a table is the table's (`LogTableView.rowOf`): the rows of a stream's table move
+  when the head of its log goes, so the script keeps messages, never rows.
 - The panel has one splitter, between the main table and the bottom panel (no side panel
   since the filters moved to the Filters page). Its size follows from the panel shown before
   and is written with the rest of `getAppState()` (`AppSettings.searchPanelHeight`; the
@@ -91,7 +129,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   the keys), `SelectionFollower` (`row-selection.js`) waits where it must, `jumpStep` decides where to scroll, `scrollTo` and the quiet
   `pickRow` do it (`ViewTable.showMessage`). Go to Message is `MainViewTable.goToMessage`.
 - A document opened anew in its tab (Retry, a file truncated or of a format its first bytes
-  tell: the backend's `onDocumentReopened`) resets the tab by `DocumentPane.reopened()`. The progress and Cancel of a filter or a search filling a table
+  tell: the backend's `onDocumentReopened`) resets the tab by `DocumentPane.reopened()`; told that the log is the same, read another way (its first bytes told the format), it runs the search again (`SearchBar.rerun`). The progress and Cancel of a filter or a search filling a table
   are in the strip under it (`.view-progress`, `showProgress` of `status-view.js`).
 
 ## Table Columns
@@ -189,9 +227,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   slider drawn like a switch, with marks under it; its `RangeSlider` (two knobs) sets the
   levels of a rule (`rule-editor.htm`; the places to levels: `levelRange`, `levelsOfRange` of
   `rule-form.js`)
-- Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`;
-  the row it lands on (the nearest shown when filtered out) is
-  `backend.mainViewNearestPosition`, `MainViewTable.goToMessage`
+- Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`
+  (the indexes from the first message left, `documentInfo.firstRecord`); the row it lands on (the
+  nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `nearest`),
+  `MainViewTable.goToMessage`
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
 - Recent files: `recent-time.js`, `recent-file-menu.js`

@@ -18,7 +18,7 @@ import { tr, trc } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { fileInfoRows } from "file-info.js";
 import { openAsButtonText, openAsListItems } from "open-as-menu.js";
-import { rememberJump } from "go-to-message.js";
+import { jumpRemembered, rememberJump } from "go-to-message.js";
 import { showNotice } from "notice.js";
 import { FilterPanel } from "filter-panel.js";
 import { SearchBar } from "search-bar.js";
@@ -48,7 +48,7 @@ function renderPane(splitters) {
                 </div>
                 <div class="status-view overlay source-lost" tabindex="0" style="display:none;">
                     <div class="status-body">
-                        <div class="status-title" data-tr="The file is no longer available" />
+                        <div class="status-title" /> {/* view-table.js: a file or a stream */}
                         <div class="status-detail status-path source-lost-path"></div>
                         <div class="status-detail status-error source-lost-error"></div>
                         <div class="status-actions">
@@ -178,14 +178,15 @@ export class DocumentPane {
         this.root.style.display = "none";
         translateTree(this.root); // the skeleton in the language now
         this.renderCollapsed();
+        this.stream = null; // the mark of its tab (onStreamStatusChanged), null for a file
         // The views shown by the machines of the document (onMainViewChanged,
         // onSearchViewChanged) are theirs, see view-table.js
         const $ = selector => this.root.$(selector);
         this.main = new MainViewTable(docId, { table: $(".log-table-slot.main-view"), status: $(".main-status"),
-            progress: $(".main-progress"), lost: $(".source-lost"),
+            progress: $(".main-progress"), lost: $(".source-lost"), isStream: () => this.stream !== null,
             cancelled: () => this.filterPanel.showResult("") });
         this.search = new SearchViewTable(docId, { table: $(".log-table-slot.search-view"), status: $(".search-status"),
-            progress: $(".search-progress") });
+            progress: $(".search-progress"), isStream: () => this.stream !== null });
         // A row the user selects in one table is shown in the other (followSelection): D tells the row chosen (`logTableRowChosen`)
         this.follower = new SelectionFollower(table => this.followSelection(table));
         for (const table of this.tables) table.logTable.rowChosen = (id, delayed) => this.rowChosen(table, delayed);
@@ -205,7 +206,8 @@ export class DocumentPane {
     // The machines of the document show other views (a snapshot of the
     // workspace, or an event of a view); rendered now if the panel is shown,
     // unless `render` is false (the caller refreshes the panel itself)
-    setViews({ mainView, searchView, path }, render = true) {
+    setViews({ mainView, searchView, path, stream }, render = true) {
+        if (stream !== undefined) this.stream = stream; // the mark of its tab: { indicator, byPort }, null for a file
         if (mainView !== undefined) this.main.view = mainView;
         if (searchView !== undefined) this.search.view = searchView;
         if (path !== undefined) this.main.path = path;
@@ -469,7 +471,9 @@ export class DocumentPane {
             this.shownFormat = null;
             for (const row of rows) {
                 list.append(<dt>{row.label}</dt>);
-                list.append(row.descriptions || row.openAs ? <dd class="descriptions" /> : <dd>{row.value}</dd>);
+                list.append(row.descriptions || row.openAs ? <dd class="descriptions" />
+                    : "dropped" in row ? <dd><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></dd>
+                    : <dd>{row.value}</dd>);
             }
         }
         rows.forEach((row, i) => {
@@ -477,8 +481,22 @@ export class DocumentPane {
             if (label.innerText !== row.label) label.innerText = row.label;
             if (row.descriptions) this.renderDescriptions(value, row);
             else if (row.openAs) this.renderFormat(value, row);
+            else if ("dropped" in row) this.renderSize(value, row);
             else if (value.innerText !== row.value) value.innerText = row.value;
         });
+    }
+
+    // The Size row (fileInfoRows): the size and the records kept, then what the ring of a stream let go,
+    // an element of its own (hidden while nothing went, with the space before it). Each set only when it
+    // changed: the text of the whole row would wipe the other and the selection at every round of a stream.
+    // The space is text, not a margin: a copy keeps it, and a row with nothing gone copies none
+    renderSize(dd, row) {
+        const value = dd.$(".size-value"), part = dd.$(".dropped-part"), dropped = dd.$(".dropped");
+        if (value.innerText !== row.value) value.innerText = row.value;
+        if (dropped.innerText !== (row.dropped ?? "")) dropped.innerText = row.dropped ?? "";
+        // by a class: style.display of Sciter may read the computed value, never the one set
+        const empty = !row.dropped;
+        if (part.classList.contains("empty") !== empty) part.classList.toggle("empty", empty);
     }
 
     // The Format row (fileInfoRows): the format the log is open in and "Reopen as", the list of the
@@ -588,10 +606,12 @@ export class DocumentPane {
         return this.main.followedMessage();
     }
 
-    // Go to Message, see MainViewTable.goToMessage()
+    // Go to Message, see MainViewTable.goToMessage(). A message that went with the head of a stream's log while its window was open is
+    // gone to as the first one left, and remembered so
     goToMessage(index) {
         if (!this.main.goToMessage(index)) return;
-        this.jumps = rememberJump(this.jumps, index);
+        const first = backend.documentInfo(this.docId)?.firstRecord ?? 0;
+        this.jumps = rememberJump(this.jumps, jumpRemembered(index, this.main.followedMessage(), first));
         this.follower.changed(this.main, false); // the search table follows it as a click
     }
 
@@ -678,12 +698,14 @@ export class DocumentPane {
         });
     }
 
-    // The file was opened anew in this tab (Retry, or a file truncated by a rotation):
-    // a new document with the same id. Its first rows start at the top, its filters are
-    // restored (no message of a command before), it has no search and no anchors yet
-    reopened() {
+    // The file was opened anew in this tab (Retry, a file truncated by a rotation, a log of
+    // another format told by its first bytes): a new document with the same id. Its first rows
+    // start at the top, its filters are restored (no message of a command before), it has no
+    // search yet unless `sameLog` (the same bytes read another way): the query runs again
+    reopened(sameLog = false) {
         for (const table of this.tables) table.reset();
-        this.searchBar.reset();
+        if (sameLog) this.searchBar.rerun();
+        else this.searchBar.reset();
         this.filterPanel.reopened();
         this.host.refreshTabs(); // the reopened document starts loading
     }

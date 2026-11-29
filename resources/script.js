@@ -1,6 +1,7 @@
 import { $ } from "@sciter";
 import { logTableLookChanged } from "log-table-view.js";
 import { plusShown, failureNote } from "new-tab.js";
+import { lastStream } from "stream-form.js";
 import {
     initialWindow, workspaceChanged, newTabRequested, newTabPressed, newTabClosed, documentPressed,
     documentOpened, openFailed, documentClosed, recentFileRemoved, shown, activeDocId
@@ -18,13 +19,14 @@ import { menuOpensByMouse, watchMenuInput } from "menu-gate.js";
 import { applyTheme } from "theme.js";
 import { showMainMenu } from "main-menu.js";
 import { shortcutTextOf } from "menu-shortcuts.js";
-import { currentCatalog, pseudoLocale, setCatalog, tr, trParts } from "i18n/i18n.js";
+import { currentCatalog, pseudoLocale, setCatalog, tr, trc, trParts } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { logFileFilter } from "file-types.js";
 import { requestedLocale } from "i18n/languages.js";
 import { showNotice } from "notice.js";
 import { restorableFrame } from "window-frame.js";
 import { defaultRows, savedSizesOf, splittersOf } from "panel-sizes.js";
+import { liveJumps } from "go-to-message.js";
 
 
 let currentTheme = "light";
@@ -141,23 +143,20 @@ function getRecentFiles() {
     }
 }
 
-function splitPath(path) {
-    const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    return { dir: path.slice(0, cut + 1), name: path.slice(cut + 1) };
-}
-
 // Fills the placeholder: the start screen while no document is open, the
 // content of the New Tab otherwise
 function renderPlaceholder() {
     const placeholder = $("#empty-placeholder");
     const title = win.newTab.active ? tr("Open a file") : tr("No file open");
     const openShortcut = shortcutTextOf(windowMenu.menus, "file.open");
-    const open = <button class="inline-button" id="btn-placeholder-open">{tr("Open")}</button>;
+    const file = <span class="text-link" id="btn-placeholder-open">{trc("start screen", "file")}</span>;
+    const stream = <span class="text-link" id="btn-placeholder-stream">{trc("start screen", "stream")}</span>;
     placeholder.content(<div class="placeholder-body">
         <div class="placeholder-title">{title}</div>
         <div class="placeholder-hint">{openShortcut
-            ? trParts("{open} a log with {shortcut}", { open, shortcut: <kbd>{openShortcut}</kbd> })
-            : trParts("{open} a log", { open })}
+            ? trParts("Open a {file} ({shortcut}) or a {stream} (UART, TCP, UDP)",
+                { file, stream, shortcut: <kbd>{openShortcut}</kbd> })
+            : trParts("Open a {file} or a {stream} (UART, TCP, UDP)", { file, stream })}
         </div>
     </div>);
     const recentFiles = getRecentFiles();
@@ -170,8 +169,7 @@ function renderPlaceholder() {
     </div>);
     const list = placeholder.$(".recent-files");
     const now = Date.now();
-    for (const { path, exists, opened, format, lastUsed, detected } of recentFiles) {
-        const { dir, name } = splitPath(path);
+    for (const { path, name, dir, stream, exists, opened, format, lastUsed, detected } of recentFiles) {
         // The badge of the format the file opens in; an empty one keeps the names aligned
         const badge = format
             ? <div class="recent-file-badge" title={format.name}>{format.shortName}</div>
@@ -184,7 +182,7 @@ function renderPlaceholder() {
                 </div>
                 <div class="recent-file-dir">{dir}</div>
             </div>
-            {recentFileMenuButton({ exists, opened, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, formats })}
+            {recentFileMenuButton({ exists, opened, stream, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, formats })}
         </div>;
         list.append(item);
         const added = list.lastElementChild;
@@ -221,7 +219,7 @@ function openAsMenuItem(label, formats, formatId, detectedId, docId) {
 function recentFileMenuButton(file) {
     const labels = {
         "show-in-folder": tr("Show in Folder"),
-        "copy-path": tr("Copy Path"),
+        "copy-path": file.stream ? tr("Copy Address") : tr("Copy Path"), // a stream has no file
         "open-as": tr("Open as"),
         "remove": tr("Remove from Recent"),
     };
@@ -373,16 +371,32 @@ function openSettingsAction(section = "appearance") {
 
 // Go to Message of the active document: its window asks for the index of a
 // message, its main table goes to it (DocumentPane.goToMessage). Nothing
-// without a document, or before a record is found
+// without a document, or before a record is found. The indexes go from the
+// first message left (the head of a stream's log goes); the jumps to messages
+// gone leave the history. A message that goes while the window is open is
+// gone to as the nearest one left (the first)
 function goToMessageAction() {
     const pane = shownPane;
-    const count = pane ? backend.documentInfo(pane.docId)?.records : 0;
+    const info = pane ? backend.documentInfo(pane.docId) : null;
+    const count = info?.records ?? 0; // the live ones
     if (!count) return;
+    const first = info.firstRecord ?? 0;
+    pane.jumps = liveJumps(pane.jumps, first, Infinity);
     const index = platform.showModal("go-to-message.htm", {
-        theme: currentTheme, catalog: currentCatalog(), count, current: pane.currentMessageIndex(),
+        theme: currentTheme, catalog: currentCatalog(), first, end: first + count, current: pane.currentMessageIndex(),
         jumps: pane.jumps
     });
     if (Number.isFinite(index) && pane === shownPane && !pane.destroyed) pane.goToMessage(index);
+}
+
+// Open Stream...: its window asks where the stream comes from, starting with the one
+// opened last; the address is opened as a file is
+function openStreamAction() {
+    const last = lastStream(getRecentFiles());
+    const address = platform.showModal("stream-dialog.htm", {
+        theme: currentTheme, catalog: currentCatalog(), last, ports: backend.serialPorts()
+    });
+    if (typeof address === "string") openFile(address);
 }
 
 function openFileAction() {
@@ -401,6 +415,9 @@ globalThis.onMenuCommand = function (id) {
             break;
         case "file.open":
             openFileAction();
+            break;
+        case "file.openStream":
+            openStreamAction();
             break;
         case "app.quit": // Windows, Linux (macOS: terminate: of the native menu)
             platform.closeWindow();
@@ -424,6 +441,7 @@ globalThis.onMenuCommand = function (id) {
 
 function setupEvents() {
     document.on("click", "#btn-placeholder-open", openFileAction);
+    document.on("click", "#btn-placeholder-stream", openStreamAction);
 
     document.on("click", ".recent-file", (evt, item) => {
         if (clickOpensRecentFile(evt.target)) openFile(item.getAttribute("path"));
@@ -435,13 +453,15 @@ function setupEvents() {
 
     // Context menus open by the mouse only, not by the keyboard (menu-gate.js)
     watchMenuInput(document);
-    // Context menu of a document's tab (not the + one): Copy Path and Copy File Name, of its file
+    // Context menu of a document's tab (not the + one): Copy Path and Copy File Name of its file;
+    // of a stream, which has no file, Copy Address and Copy Name
     document.on("contextmenu", `#tabs-container > .tab:not(#${NEW_TAB_ID})`, (evt, tab) => {
         if (!menuOpensByMouse()) return true; // the Menu key, Shift+F10: no menu
         const info = backend.documentInfo(parseInt(tab.id));
+        const stream = info?.stream === true;
         evt.source = Element.create(<menu class="context">
-            <li class="copy-tab-path" docid={tab.id}>{tr("Copy Path")}</li>
-            <li class="copy-tab-name" docid={tab.id}>{tr("Copy File Name")}</li>
+            <li class="copy-tab-path" docid={tab.id}>{stream ? tr("Copy Address") : tr("Copy Path")}</li>
+            <li class="copy-tab-name" docid={tab.id}>{stream ? tr("Copy Name") : tr("Copy File Name")}</li>
             {info?.format ? <hr /> : []}
             {info?.format ? openAsMenuItem(tr("Reopen as"), backend.formats(), info.formatId, info.detectedId, tab.id) : []}
         </menu>);
@@ -528,7 +548,8 @@ document.on("^keydown", () => { if (pressFocus.pressing) pressFocus.release(); }
 
 // Shows the status of the document (its panel) on its tab
 function showTabStatus(docId, pane) {
-    tabStrip.setStatus(docId, pane.main.view?.status, pane.search.view?.status, tabProgress(pane.main.view));
+    tabStrip.setStatus(docId, pane.main.view?.status, pane.search.view?.status, tabProgress(pane.main.view),
+        pane.stream);
 }
 
 // What a panel asks of the window
@@ -562,8 +583,8 @@ function refreshTabs() {
     for (const docId of changes.create)
         panes.set(docId, new DocumentPane(docId, $("#document-panes"), splitters, paneHost));
     for (const doc of docs)
-        panes.get(doc.id).setViews({ mainView: doc.mainView, searchView: doc.searchView, path: doc.path },
-            false); // rendered by showDocument() below
+        panes.get(doc.id).setViews({ mainView: doc.mainView, searchView: doc.searchView, path: doc.path,
+            stream: doc.stream }, false); // rendered by showDocument() below
 
     tabStrip.render(win.docs, win.newTab, plusShown(win.docs.length));
     for (const doc of docs) showTabStatus(doc.id, panes.get(doc.id));
@@ -667,6 +688,15 @@ globalThis.onMainViewChanged = function (docId, json) {
     showTabStatus(docId, pane);
 };
 
+// Native: the mark of a stream's tab changed. json: { indicator, byPort }, see
+// source/ui/stream_indicator.d. A tab not rendered yet takes it from the snapshot (refreshTabs)
+globalThis.onStreamStatusChanged = function (docId, json) {
+    const pane = panes.get(docId);
+    if (!pane) return;
+    pane.setViews({ stream: JSON.parse(json) }, false);
+    showTabStatus(docId, pane);
+};
+
 // Native: the files sent in the log of a document changed (backend.attachments):
 // told while the file loads, as their packets come. Nothing shows them yet
 // (docs/stories/file-transfer.md)
@@ -685,11 +715,12 @@ globalThis.onAnchorApplied = function (docId, json) {
     panes.get(docId)?.followAnchorRows(JSON.parse(json));
 };
 
-// Native: the file of a document was truncated (a rotation by copying it and emptying it)
-// and opened anew in its tab, from its start
-globalThis.onDocumentReopened = function (docId) {
-    console.log("Native: onDocumentReopened", docId);
-    panes.get(docId)?.reopened();
+// Native: a document was opened anew in its tab, from its start: its file was truncated (a
+// rotation by copying it and emptying it), or its first bytes told another format (json "true":
+// the same log read another way)
+globalThis.onDocumentReopened = function (docId, json) {
+    console.log("Native: onDocumentReopened", docId, json);
+    panes.get(docId)?.reopened(json === "true");
 };
 
 // Native: a file was opened, in a new document or in the one that had it open

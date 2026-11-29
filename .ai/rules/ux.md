@@ -44,8 +44,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
    Trying anyway shows a short notice (rule 19) next to the element, sliding out from left to
    right: a few words read at a glance ("16 anchors at most").
 9a. **Hints don't explain the obvious.** A placeholder or hint names what the control is for
-   ("Search in payload") and nothing more: no keys that do the expected thing (Enter runs,
-   → moves on), no instructions for basic editing. Behaviour should be self-evident.
+   ("Search in payload") or, where that serves better, shows an example of a value to type (a
+   host, a port in the stream dialog), and nothing more: no keys that do the expected thing
+   (Enter runs, → moves on), no instructions for basic editing. Behaviour should be
+   self-evident.
 
 46. **A control that opens a dialog ends in three dots.** A button or a menu item that opens a
     window of its own (a modal dialog, a system file dialog) is written with `...` at the end,
@@ -53,7 +55,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     Filter..., Load Filter.... A control that acts at once has none (Remove, Close). If the
     same words mean something else elsewhere (a new set is named "New Filter"), the button
     gets a key of its own for the translation. Exceptions: a button that is a part of a
-    phrase (the word "Open" in "Open a DLT log with ⌘O" on the start screen) and one whose
+    phrase (the words "file" and "stream" of the hint of the start screen) and one whose
     label is an icon, which has a tooltip instead.
 54. **Quit with a dialog open closes the dialog.** ⌘Q (Quit of the menu, of the Dock) while a
     dialog of the app is open closes that dialog as its close button does, and the app stays;
@@ -64,7 +66,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 10. **No overflow scrollbars.** Elements shrink to fit their container instead of causing a
     horizontal scrollbar; long text is cut in the middle, the full text available on hover
-    (only the overflow tooltip, no `title` tooltip on tabs). Exception: the log table (rule 26).
+    (only the overflow tooltip, no `title` tooltip on tabs). Exceptions: the log table (rule 26),
+    the mark of a stream's tab (rule 56), whose `title` says its state.
 11. **Content decides the size, no artificial caps.** A tab is as wide as its full name, with
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
@@ -79,6 +82,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 16. **Lists show what a click will pick.** An open dropdown list (and any list of choices)
     highlights the item under the mouse, only that item while the mouse is over the list, with
     the accent of the menu items.
+
+58. **One dropdown everywhere.** The dropdown lists of every window, those that can be typed
+    in too, have one look and one height, that of a text field beside them (the smaller of the
+    two the app had). The style is shared (`style.css`, `select`); a page sets only a width and
+    the mark of a wrong value.
 
 ## Direct Manipulation
 
@@ -119,9 +127,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 24. **"+" opens a New Tab, not a dialog.** With files open, "+" opens a "New Tab" (last in the
     strip, one at most; "+" again shows it) with the start screen: title "Open a file", recent
-    files, and the hint "Open a DLT log with ⌘O" whose first word "Open" is a link-like button
-    opening the dialog. A file opened from it takes its place; ⌘O / File → Open open the
-    dialog directly. Without files the start screen stays tabless and without "+"; the New Tab
+    files, and the hint, one line: "Open a file (⌘O) or a stream (UART, TCP, UDP)", whose
+    words "file" and "stream" are links opening their dialogs. A file opened from it takes its place; ⌘O /
+    File → Open open the dialog directly. Without files the start screen stays tabless and without "+"; the New Tab
     isn't saved between sessions.
 25. **One menu, drawn as GNOME's main menu.** The menu is described once in D (`ui/app_menu`);
     macOS gets it native; Windows and Linux get one flat list behind a round button at the
@@ -202,8 +210,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     scrolling (End, the wheel, the bar) does not turn it on, and a new list (another filter or search,
     a file opened anew), however short, starts at its top and not following: a load never starts it
     by chance. The selection has nothing to do with it. The other table doesn't follow these moves. A
-    line cut by the end of the file is shown once the file is quiet for a second; a file emptied by a
-    rotation is opened anew in its tab.
+    file emptied by a rotation is opened anew in its tab.
 
 ## Search
 
@@ -314,7 +321,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     The "Filters" tab has a dot after its name while some rule works on the log (an enabled,
     applied rule of an enabled set, markers too), so a filtered log is seen with another page
     open; the dot grows in and out, the tab keeps its width.
-43. **File Info.** Path, Size (physical size with the record count next to it), Format (a plate
+43. **File Info.** Path, Size (physical size with the record count next to it, of what is kept;
+    for a stream whose earliest records its ring let go, "· N earlier records removed" after it,
+    muted, wrapped as one piece; "· earlier records removed" with no count for a log opened anew
+    over such a capture, which counts its records from 0), Format (a plate
     with a ground, as the badge of a file of the New Tab, adding no height to the line; with
     "Reopen as" after it, rule 51; none for a log with no format, its file lost), and for a DLT
     log FIBEX last: the path of the FIBEX with "file" or "folder" after it (or that there is
@@ -380,3 +390,29 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     a `<span class="text-link">` (`behavior: button`: the click, the focus, Enter and Space), not
     a `<button>` with its look taken off: what is left of a button's style (the height, the font
     of the control, the baseline) shows as a link that does not sit in its line.
+60. **A record cut by the end of a file is shown when it is whole.** A log being written shows
+    a line, or a record of another format, once its end has come; a file is never taken as
+    finished, so what is cut by its end waits for as long as the file does not grow. Known
+    limitation, the user accepted it: the last line of a file with no line break after it stays
+    out (so does the last record of a format whose record ends where the next begins: kmsg), and
+    nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.
+55. **A log read another way keeps its search.** When a log opens anew by itself because its first
+    bytes told another format (a stream, a log empty when opened), the query it was searched by
+    runs again on the new rows; the user did nothing and loses nothing. The reopens the user asks
+    for or a rotation makes (Retry, Reopen as, a file truncated) start with no search, as before.
+56. **The tab of a stream shows its state by a mark before its name.** A shape and a color:
+    a green triangle (play) while bytes come, kept a while after the last ones so that a stream
+    sending in bursts doesn't flicker (2 s, a trial value to look at: `StreamReport.receivingHold`); a green dot when connected (a port open) and nothing
+    comes; a yellow dot while the connection (the port) is tried again; a grey square (stop)
+    when the stream has ended, what came kept; a red square when what comes can't be kept or
+    seen (its spool can't be written, its source can't be read, a pass over what came failed). Its `title` says the state only
+    (no address, no counts); a held tab shows no title. A tab of a file has no mark.
+57. **A stream is named by its kind, then where it comes from**, the kind as the stream dialog
+    names it and not translated: `TCP host:port`, `UDP :port`, `UART ttyUSB0 @ 9600`. So tabs of
+    two kinds on one port differ, and every name has the same form. Its menus say what it has:
+    Copy Address and Copy Name, not Copy Path and Copy File Name (a stream has no file); its
+    File Info page says Address, not Path. Its failures say the stream too ("The stream is no
+    longer available"); an empty one whose bytes can't be kept says so and what to do.
+59. **The kinds of streams go in one order: UART, TCP, UDP**, wherever they are listed (the
+    buttons of the stream dialog, the hint of the start screen): TCP and UDP side by side, as
+    the related ones.

@@ -270,6 +270,33 @@ align(1) struct MessageInfo
         return cast(LogLevel) mtin;
     }
 
+    //! Whether the message type (MSTP) is a reserved one: 4..7
+    bool reservedType() const pure nothrow @nogc @property
+    {
+        return messageType() > MessageType.Control;
+    }
+
+    //! Whether the type info (MTIN) is one its message type has: a level of a log message
+    //! (logLevel), a kind of a trace or of a control message; false for a reserved type. A
+    //! network trace may be of any kind but 0: some kinds are the user's own
+    bool typeInfoKnown() const pure nothrow @nogc @property
+    {
+        const mtin = messageTypeInfo();
+        switch (messageType())
+        {
+        case MessageType.Log:
+            return logLevel() != LogLevel.None;
+        case MessageType.AppTrace:
+            return mtin >= AppTraceType.Variable && mtin <= AppTraceType.Vfb;
+        case MessageType.NwTrace:
+            return mtin != 0;
+        case MessageType.Control:
+            return mtin >= ControlType.Request && mtin <= ControlType.Time;
+        default:
+            return false;
+        }
+    }
+
     AppTraceType appTraceType() const pure nothrow @nogc @property
     {
         if (isVerbose() && messageType() == MessageType.AppTrace)
@@ -696,4 +723,20 @@ unittest
     bytes[3] = 3;
     assert(readStorageHeader(bytes).size == 0, "unknown version");
     assert(!startsWithStoragePattern(bytes));
+}
+
+@("MessageInfo: the reserved message types, and the type infos each type has")
+unittest
+{
+    MessageInfo info(ubyte type, ubyte typeInfo)
+    {
+        return MessageInfo(cast(ubyte)(typeInfo << 4 | type << 1));
+    }
+
+    assert(info(MessageType.Log, LogLevel.Info).typeInfoKnown && !info(MessageType.Log, 0).typeInfoKnown);
+    assert(!info(MessageType.Log, 7).typeInfoKnown);
+    assert(info(MessageType.AppTrace, 5).typeInfoKnown && !info(MessageType.AppTrace, 6).typeInfoKnown);
+    assert(info(MessageType.NwTrace, 15).typeInfoKnown && !info(MessageType.NwTrace, 0).typeInfoKnown);
+    assert(info(MessageType.Control, 3).typeInfoKnown && !info(MessageType.Control, 4).typeInfoKnown);
+    assert(info(4, 1).reservedType && !info(4, 1).typeInfoKnown && !info(MessageType.Control, 1).reservedType);
 }

@@ -22,6 +22,18 @@ struct PassProgress
     size_t filtered; // of `records`, those the filter of the main view covers: all of them without one
     size_t rows; // of the main view
     size_t searched; // of `rows`, those the search covers: all of them when it isn't built
+    // Where the live part of each begins (the ring of a stream let the head go): the progress is
+    // that of the live part
+    ulong head; // of the bytes (ByteSource.State.head)
+    size_t firstRecord; // of the records (LogIndex.firstMessage)
+    size_t firstRow; // of the rows of the main view
+}
+
+//! A position of the live part of its total: from its start, which a stage covers by
+//! construction (the head goes only up to what was split, a stage is raised to it)
+ulong liveOf(ulong position, ulong start) pure nothrow @nogc @safe
+{
+    return position > start ? position - start : 0;
 }
 
 //! Publishes the positions of a pass, a part of them: the first ones, those where a position
@@ -51,10 +63,14 @@ struct ProgressReporter
 //! A position moved enough since `told` to be told again
 bool worthTelling(in PassProgress told, in PassProgress now) pure nothrow @nogc @safe
 {
+    // Of the live part: a step of all a stream ever had would be told less and less
     return now.loadBehind != told.loadBehind
-        || moved(told.loadedBytes, told.bytes, now.loadedBytes, now.bytes)
-        || moved(told.filtered, told.records, now.filtered, now.records)
-        || moved(told.searched, told.rows, now.searched, now.rows);
+        || moved(liveOf(told.loadedBytes, told.head), liveOf(told.bytes, told.head),
+            liveOf(now.loadedBytes, now.head), liveOf(now.bytes, now.head))
+        || moved(liveOf(told.filtered, told.firstRecord), liveOf(told.records, told.firstRecord),
+            liveOf(now.filtered, now.firstRecord), liveOf(now.records, now.firstRecord))
+        || moved(liveOf(told.searched, told.firstRow), liveOf(told.rows, told.firstRow),
+            liveOf(now.searched, now.firstRow), liveOf(now.rows, now.firstRow));
 }
 
 //! A position at its total that stays there as the total grows (a stage that isn't built,
@@ -111,6 +127,22 @@ unittest
     assert(worthTelling(told, now), "the load is at the end of the bytes it can split");
 
     assert(!worthTelling(told, told));
+}
+
+@("worthTelling: a step of the live part, not of every byte or record the log ever had")
+unittest
+{
+    // 100 GiB went with the head of a stream: a step of its total would be a GiB
+    enum ulong gone = 100UL << 30;
+    auto told = PassProgress(gone + 100, gone + 1000, true, 0, 0, 0, 0, gone);
+    auto now = told;
+    now.loadedBytes = gone + 110;
+    assert(worthTelling(told, now), "a step of the 1000 bytes left");
+
+    told = PassProgress(gone, gone, false, 1_001_000, 1_000_100, 0, 0, gone, 1_000_000);
+    now = told;
+    now.filtered = 1_000_110;
+    assert(worthTelling(told, now), "a step of the 1000 records left");
 }
 
 @("worthTelling: positions that stay at their totals as they grow are not told")

@@ -25,12 +25,21 @@ struct MatchStage
         _listsWithoutFilter = listsWithoutFilter;
     }
 
-    //! The stage is asked for with `filter`: from the start
-    void restart(Filter filter) pure nothrow @nogc @safe
+    //! The stage is asked for with `filter`: from `from`, the first position left of what it is
+    //! built over
+    void restart(Filter filter, size_t from = 0) pure nothrow @nogc @safe
     {
         this.filter = filter;
-        scanned = 0;
+        scanned = from;
         stopped = false;
+    }
+
+    //! The positions before `position` of what it is built over are gone: it covers them, a pass
+    //! goes on from the first left
+    void dropBefore(size_t position) pure nothrow @nogc @safe
+    {
+        if (scanned < position)
+            scanned = position;
     }
 
     //! Cancelled or failed: its index is left as it is
@@ -142,4 +151,16 @@ unittest
     assert(stage.takeNext(3) && stage.scanned == 4);
     stage.stop();
     assert(!stage.takeNext(4), "a stopped stage takes nothing");
+}
+
+@("MatchStage: a restart starts at the position given, a cut raises what it covers")
+unittest
+{
+    auto stage = MatchStage(true);
+    stage.restart(null, 5);
+    assert(stage.scanned == 5 && stage.behind(6) && !stage.behind(5));
+    stage.dropBefore(3);
+    assert(stage.scanned == 5, "it covers those already");
+    stage.dropBefore(9);
+    assert(stage.scanned == 9);
 }

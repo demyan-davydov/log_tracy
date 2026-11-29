@@ -1,7 +1,8 @@
 //! @brief State machine of the main view of one document: what the user sees
-//! while the file loads, a filter runs, after a failure or the loss of the file.
+//! while the file loads, a filter runs, after a failure or the loss of the file, and why a
+//! stream with no record waits.
 //!
-//! Input: the operation events of the document and the user's intents
+//! Input: the operation events of the document (StreamWaitChanged too) and the user's intents
 //! (CancelPressed). Output: MainViewModel shown through MainViewSink, and
 //! requests to the document through MainViewCommands. The machine knows nothing
 //! about Sciter or the Document implementation, so it is tested in isolation.
@@ -12,7 +13,8 @@
 module ui.main_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
-import domain.document : ContentGrown, Document, OperationFinished, OperationProgress, OperationStarted, SourceLost;
+import domain.document : ContentGrown, Document, OperationFinished, OperationProgress, OperationStarted, SourceLost,
+    StreamWait, StreamWaitChanged;
 
 import std.json : JSONValue;
 import utils.ui_text : plainText, say, TextForUser, UiText;
@@ -74,6 +76,30 @@ struct FilterFailedView
     UiText error; // for the user, see toJson
 }
 
+/// A stream with no record: its server or port is not there yet, or gone (a local port that
+/// can't be opened, for one had from a port), and is tried again
+struct StreamConnectingView
+{
+    enum status = "streamConnecting";
+    bool loading; /// the content under it is still being built (the load of the stream)
+    bool byPort; /// the stream is had from a port (udp, serial), see MainViewContext
+}
+
+/// A stream with no record: connected (its port open, for one had from a port), no whole message came yet
+struct StreamWaitingView
+{
+    enum status = "streamWaiting";
+    bool loading; /// as StreamConnectingView.loading
+    bool byPort; /// as StreamConnectingView.byPort
+}
+
+/// A stream with no record whose bytes can't be kept: the document has to be closed
+struct StreamUnkeptView
+{
+    enum status = "streamUnkept";
+    bool loading; /// as StreamConnectingView.loading
+}
+
 /// The file can't be read any more; the document has to be reopened or closed
 struct SourceLostView
 {
@@ -82,7 +108,7 @@ struct SourceLostView
 
 /// What the main view shows: exactly one of the views above
 alias MainViewModel = SumType!(LoadingFileView, LoadFailedView, ReadyView, FilteringView,
-    FilterCancelledView, FilterFailedView, SourceLostView);
+    FilterCancelledView, FilterFailedView, StreamConnectingView, StreamWaitingView, StreamUnkeptView, SourceLostView);
 
 /// Receives the view to show each time it changes
 interface MainViewSink
@@ -135,15 +161,20 @@ struct MainViewContext
     bool filterRuns; // a filter runs with the load of the file
     bool sameContent; // Filtering is entered for the filter that fills the view already
     UiText error; // of the failed operation, set before the transition to the failed state
+    StreamWait wait; // why a stream shows no record, none otherwise (StreamWaitChanged)
+    bool byPort; // the stream is had from a port: only carried to its views, which word it so
 }
 
 alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, Filtering, FilterCancelled, FilterFailed,
     LoadFailed, Lost);
 
 /// Creates the machine of a document whose file is being loaded; call start() on it.
-MainViewFsm makeMainViewFsm(MainViewSink view, MainViewCommands commands)
+/// Params: byPort = the document is a stream had from a port (log_core.stream_address.byPort)
+MainViewFsm makeMainViewFsm(MainViewSink view, MainViewCommands commands, bool byPort = false)
 {
-    return MainViewFsm(MainViewContext(view, commands));
+    auto context = MainViewContext(view, commands);
+    context.byPort = byPort;
+    return MainViewFsm(context);
 }
 
 private enum loadOperation = Document.Operation.BuildOffsetIndex;
@@ -152,6 +183,27 @@ private enum filterOperation = Document.Operation.BuildFilterIndex;
 private void show(View)(ref MainViewContext c, View v)
 {
     c.view.show(MainViewModel(v));
+}
+
+/// Shows `view`, the content of the view, or why a stream with no record waits instead of it
+private void showContent(View)(ref MainViewContext c, View view)
+{
+    enum loading = is(View == LoadingFileView);
+    final switch (c.wait)
+    {
+    case StreamWait.none:
+        show(c, view);
+        break;
+    case StreamWait.connecting:
+        show(c, StreamConnectingView(loading, c.byPort));
+        break;
+    case StreamWait.waiting:
+        show(c, StreamWaitingView(loading, c.byPort));
+        break;
+    case StreamWait.unkept:
+        show(c, StreamUnkeptView(loading));
+        break;
+    }
 }
 
 /// Initial state: the file is being loaded. The records found so far are shown
@@ -185,7 +237,13 @@ struct Loading
 
     private static void showLoading(ref MainViewContext c)
     {
-        c.show(LoadingFileView(c.loadProgress, c.dataVersion));
+        showContent(c, LoadingFileView(c.loadProgress, c.dataVersion));
+    }
+
+    void on(in StreamWaitChanged e, ref MainViewContext c)
+    {
+        c.wait = e.wait;
+        showLoading(c);
     }
 
     Transition on(in OperationFinished e, ref MainViewContext c)
@@ -225,7 +283,13 @@ struct Ready
 {
     void onEnter(ref MainViewContext c)
     {
-        c.show(ReadyView(c.dataVersion));
+        showContent(c, ReadyView(c.dataVersion));
+    }
+
+    void on(in StreamWaitChanged e, ref MainViewContext c)
+    {
+        c.wait = e.wait;
+        showContent(c, ReadyView(c.dataVersion));
     }
 
     Transition on(in OperationStarted e, ref MainViewContext c)
@@ -236,7 +300,7 @@ struct Ready
     /// The source of the document got more: the view shows more rows
     void on(in ContentGrown e, ref MainViewContext c)
     {
-        c.show(ReadyView(c.dataVersion));
+        showContent(c, ReadyView(c.dataVersion));
     }
 
     Transition on(in SourceLost e, ref MainViewContext c)
@@ -247,6 +311,12 @@ struct Ready
 
 struct Filtering
 {
+    /// Kept for the view once this state is left
+    void on(in StreamWaitChanged e, ref MainViewContext c)
+    {
+        c.wait = e.wait;
+    }
+
     void onEnter(ref MainViewContext c)
     {
         if (!c.sameContent)
@@ -293,6 +363,12 @@ struct Filtering
 /// Left by the next filter only
 struct FilterCancelled
 {
+    /// Kept for the view once this state is left
+    void on(in StreamWaitChanged e, ref MainViewContext c)
+    {
+        c.wait = e.wait;
+    }
+
     void onEnter(ref MainViewContext c)
     {
         c.show(FilterCancelledView());
@@ -312,6 +388,12 @@ struct FilterCancelled
 /// Left by the next filter only
 struct FilterFailed
 {
+    /// Kept for the view once this state is left
+    void on(in StreamWaitChanged e, ref MainViewContext c)
+    {
+        c.wait = e.wait;
+    }
+
     void onEnter(ref MainViewContext c)
     {
         c.show(FilterFailedView(c.error));
@@ -388,12 +470,12 @@ version (unittest) private
         CommandsMock commands;
         MainViewFsm fsm;
 
-        static Fixture started()
+        static Fixture started(bool byPort = false)
         {
             Fixture f;
             f.sink = new SinkMock;
             f.commands = new CommandsMock;
-            f.fsm = makeMainViewFsm(f.sink, f.commands);
+            f.fsm = makeMainViewFsm(f.sink, f.commands, byPort);
             f.fsm.start();
             return f;
         }
@@ -683,4 +765,101 @@ unittest
         return render(t, (string s) => s == "can't read the file: {reason}" ? "не удалось прочитать файл: {reason}" : s);
     }
     assert(toJson(view, &russian)["error"].str == "не удалось прочитать файл: I/O error");
+}
+
+@("MainViewFsm: a stream with no record says so over its table, until its first records")
+unittest
+{
+    import domain.document : StreamWait, StreamWaitChanged;
+
+    auto f = Fixture.started();
+    f.finish(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed);
+    const ready = f.sink.last.match!((ReadyView v) => v.dataVersion, _ => uint.max);
+    f.process(StreamWaitChanged(StreamWait.connecting));
+    assert(f.sink.last.match!((StreamConnectingView v) => true, _ => false));
+    f.process(StreamWaitChanged(StreamWait.waiting));
+    assert(f.sink.last.match!((StreamWaitingView v) => true, _ => false));
+    f.process(StreamWaitChanged(StreamWait.none));
+    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == ready, _ => false), "the same content");
+}
+
+@("MainViewFsm: a stream had from a port says so in both of its waits, others don't")
+unittest
+{
+    import domain.document : StreamWait, StreamWaitChanged;
+
+    foreach (byPort; [false, true])
+    {
+        auto f = Fixture.started(byPort);
+        f.process(StreamWaitChanged(StreamWait.connecting));
+        assert(f.sink.last.match!((StreamConnectingView v) => v.byPort == byPort, _ => false));
+        assert(toJson(f.sink.last)["byPort"].boolean == byPort, "the script is told");
+        f.process(StreamWaitChanged(StreamWait.waiting));
+        assert(f.sink.last.match!((StreamWaitingView v) => v.byPort == byPort, _ => false));
+    }
+}
+
+@("MainViewFsm: why a stream waits is kept through a load and a filter that leave it")
+unittest
+{
+    import domain.document : StreamWait, StreamWaitChanged;
+
+    auto f = Fixture.started();
+    f.process(StreamWaitChanged(StreamWait.connecting));
+    assert(f.sink.last.match!((StreamConnectingView v) => true, _ => false), "while it loads");
+    f.finish(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed);
+    assert(f.sink.last.match!((StreamConnectingView v) => true, _ => false), "and after");
+
+    f.start(Document.Operation.BuildFilterIndex);
+    f.finish(Document.Operation.BuildFilterIndex, OperationFinished.Result.Cancelled);
+    f.process(StreamWaitChanged(StreamWait.waiting));
+    assert(f.sink.last.match!((FilterCancelledView v) => true, _ => false), "the cancelled filter stays on top");
+    f.start(Document.Operation.BuildFilterIndex);
+    f.finish(Document.Operation.BuildFilterIndex, OperationFinished.Result.Completed);
+    assert(f.sink.last.match!((StreamWaitingView v) => true, _ => false), "the wait told meanwhile");
+
+    f.process(SourceLost());
+    assert(f.sink.last.match!((SourceLostView v) => true, _ => false), "a lost source is above all");
+}
+
+@("MainViewFsm: why a stream waits is kept while a filter runs or has failed")
+unittest
+{
+    import domain.document : StreamWait, StreamWaitChanged;
+
+    auto f = Fixture.started();
+    f.finish(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed);
+    f.start(Document.Operation.BuildFilterIndex);
+    f.process(StreamWaitChanged(StreamWait.connecting));
+    assert(f.sink.last.match!((FilteringView v) => true, _ => false), "the filter stays on top");
+    f.finish(Document.Operation.BuildFilterIndex, OperationFinished.Result.Failed, "bad");
+    f.process(StreamWaitChanged(StreamWait.waiting));
+    assert(f.sink.last.match!((FilterFailedView v) => true, _ => false));
+    f.start(Document.Operation.BuildFilterIndex);
+    f.finish(Document.Operation.BuildFilterIndex, OperationFinished.Result.Completed);
+    assert(f.sink.last.match!((StreamWaitingView v) => true, _ => false), "the wait told meanwhile");
+}
+
+@("MainViewFsm: a stream whose bytes can't be kept covers its empty view, saying so")
+unittest
+{
+    auto f = Fixture.started();
+    f.process(StreamWaitChanged(StreamWait.unkept));
+    assert(f.sink.last.match!((StreamUnkeptView v) => v.loading, _ => false));
+    f.finish(loadOperation, Result.Completed);
+    assert(f.sink.last.match!((StreamUnkeptView v) => !v.loading, _ => false), "loaded");
+}
+
+@("MainViewFsm: a wait shown instead of a load says the content is still being built")
+unittest
+{
+    import domain.document : StreamWait, StreamWaitChanged;
+
+    auto f = Fixture.started();
+    f.process(StreamWaitChanged(StreamWait.connecting));
+    assert(f.sink.last.match!((StreamConnectingView v) => v.loading, _ => false));
+    f.finish(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed);
+    assert(f.sink.last.match!((StreamConnectingView v) => !v.loading, _ => false));
+    f.process(StreamWaitChanged(StreamWait.waiting));
+    assert(f.sink.last.match!((StreamWaitingView v) => !v.loading, _ => false));
 }

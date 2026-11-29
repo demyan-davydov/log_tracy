@@ -124,6 +124,14 @@ export class LogTableView {
         return row === null ? null : row.id;
     }
 
+    // The row of the message `message` in this table, null if it shows none (or the table is not there yet); `nearest`: else of the
+    // first message after it the table shows, else its last row (Go to Message), null for no rows. The rows are the table's: a row is
+    // valid only now (the head of a stream's log may go from the top), so it is asked when it is used and never kept
+    rowOf(message, nearest = false) {
+        const row = this.call("rowOf", message, nearest ? 1 : 0);
+        return typeof row === "number" && row >= 0 ? row : null;
+    }
+
     // Shows the row of a step of `jumpStep` (pane-state.js): the table brings it into view when it is not (with room on the side it came from, or
     // at the top if it does not fit), by a glide; and the row is picked alone, quietly (the other table is not told, the keyboard stays where it is)
     showRow(step) {
@@ -205,12 +213,14 @@ export class LogTableView {
             if (hit.kind !== "cell") return false; // free space, the footer and the heads of groups have no menu
             if (!hit.picked) this.call("contextPick", hit.row);
             const table = this.tableId;
+            // The items name the message, not the row: the rows may move from under an open menu (the head of a stream's log goes)
+            const message = hit.id ?? -1;
             evt.source = Element.create(<menu class="context">
-                {hit.hasText ? <li class="log-table-copy" table={table} kind="0" row={hit.row} column={hit.index}>
+                {hit.hasText ? <li class="log-table-copy" table={table} kind="0" message={message} column={hit.index}>
                     {tr("Copy")}<span class="accesskey">{primaryShortcutText("C", isMac())}</span>
                 </li> : []}
-                <li class="log-table-copy" table={table} kind="2" row={hit.row} column={hit.index}>{tr("Copy Cell")}</li>
-                <li class="log-table-copy" table={table} kind="1" row={hit.row} column={hit.index}>{tr("Copy Row")}</li>
+                <li class="log-table-copy" table={table} kind="2" message={message} column={hit.index}>{tr("Copy Cell")}</li>
+                <li class="log-table-copy" table={table} kind="1" message={message} column={hit.index}>{tr("Copy Row")}</li>
             </menu>);
             return true;
         });
@@ -240,7 +250,7 @@ globalThis.logTableCopyCut = json => {
 // The items of that menu copy from their address (D puts the text on the clipboard)
 document.on("click", "menu.context > li.log-table-copy", (evt, item) => {
     const number = name => parseInt(item.getAttribute(name));
-    views.get(number("table"))?.call("copy", number("kind"), number("row"), number("column"));
+    views.get(number("table"))?.call("copy", number("kind"), number("message"), number("column"));
 });
 
 // A table tells what the mouse did to a title or a cell (JSON, `LogTableView.onPointer`); its view hands it to whoever listens

@@ -1,6 +1,6 @@
 //! The UI side of one open document: the machines of its main and search
-//! views, the views they show (sent to the script from the idle loop) and its
-//! filter sets.
+//! views, the views they show (sent to the script from the idle loop), its
+//! filter sets, and the mark of its tab if it is a stream (ui/stream_indicator).
 module ui.document_ui;
 
 import domain.document_store : DocumentStore;
@@ -9,8 +9,11 @@ import domain.document_id : DocumentId;
 import std.sumtype : match;
 import log_core.log_message : LogMessage;
 import log_core.rule_filter : RuleId;
+import log_core.stream_address : byPort, isStreamAddress;
+import ui.stream_indicator : StreamMark;
 import ui.filter_commands : DocumentFilters;
 import ui.search_chips : SearchColors;
+import domain.document : StreamStatusChanged, StreamWaitChanged;
 import ui.main_view_fsm;
 import ui.search_view_fsm;
 
@@ -32,12 +35,15 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     bool attachmentsChanged; // the files sent in the log changed since it was last told to JS
     bool fileInfoChanged; // its descriptions or format choice changed since it was last told to JS
     SearchColors searchColors; // the match colors of the chips of each search of the document (ui/search_chips)
+    StreamMark streamMark; // what the tab shows if it is a stream: told to JS when changed
 
     this(DocumentStore documents, DocumentId docId)
     {
         _documents = documents;
         _docId = docId;
-        _mainView = makeMainViewFsm(this, this);
+        const path = documents.sourcePath(docId);
+        streamMark = StreamMark(isStreamAddress(path), byPort(path));
+        _mainView = makeMainViewFsm(this, this, streamMark.byPort);
         _searchView = makeSearchViewFsm(this, this);
         _mainView.start();
         _searchView.start();
@@ -48,6 +54,18 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     {
         _mainView.process(e);
         _searchView.process(e);
+    }
+
+    /// The status of a stream: the mark of its tab (a document of a file has none)
+    void process(in StreamStatusChanged e)
+    {
+        streamMark.take(e.status);
+    }
+
+    /// Why a stream has no record is said by the main view alone
+    void process(in StreamWaitChanged e)
+    {
+        _mainView.process(e);
     }
 
     /// The filter sets of the main view of the document, created on first use
@@ -87,15 +105,27 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         _searchView.process(SearchCancelPressed());
     }
 
+    //! Whether `now` shows complete the content that `before` showed being built (a load, a
+    //! filter): the boxes of the filters are then what the view has
+    private static bool builtNow(in MainViewModel before, in MainViewModel now)
+    {
+        // A wait of a stream is shown instead of the content: it says whether that is built yet
+        const building = before.match!((in FilteringView _) => true, (in LoadingFileView _) => true,
+            (in StreamConnectingView v) => v.loading, (in StreamWaitingView v) => v.loading,
+            (in StreamUnkeptView v) => v.loading, (in _) => false);
+        const complete = now.match!((in ReadyView _) => true, (in StreamConnectingView v) => !v.loading,
+            (in StreamWaitingView v) => !v.loading, (in StreamUnkeptView v) => !v.loading, (in _) => false);
+        return building && complete;
+    }
+
     void show(in MainViewModel vm)
     {
-        // A load or a filter that just ended: the boxes are what the view shows. Not a ready view that
-        // only grew, a switch may have come since
-        const built = mainViewShown.match!((in FilteringView _) => true, (in LoadingFileView _) => true, (in _) => false);
-        const ready = vm.match!((in ReadyView _) => true, (in _) => false);
+        // A load or a filter that just ended: not a ready view that only grew, a switch may have
+        // come since
+        const built = builtNow(mainViewShown, vm);
         mainViewShown = vm;
         mainViewChanged = true;
-        if (built && ready && _filters !is null)
+        if (built && _filters !is null)
             _filters.markApplied();
     }
 
@@ -117,4 +147,24 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     {
         return _documents.doc(_docId).requestCancel(Document.Operation.BuildSearchIndex);
     }
+}
+
+@("DocumentUi.builtNow: a load or a filter that ends, a wait of a stream shown over it too")
+unittest
+{
+    import ui.main_view_fsm : FilteringView, LoadingFileView, ReadyView, StreamConnectingView,
+        StreamUnkeptView, StreamWaitingView;
+
+    alias built = DocumentUi.builtNow;
+    assert(built(MainViewModel(FilteringView()), MainViewModel(ReadyView(1))));
+    assert(built(MainViewModel(LoadingFileView()), MainViewModel(ReadyView(1))));
+    assert(built(MainViewModel(FilteringView()), MainViewModel(StreamWaitingView())), "a filter on an empty stream");
+    assert(built(MainViewModel(StreamConnectingView(true)), MainViewModel(StreamConnectingView(false))),
+        "the load of a stream that waits");
+    assert(!built(MainViewModel(ReadyView(1)), MainViewModel(ReadyView(1))), "grown only");
+    assert(!built(MainViewModel(StreamWaitingView()), MainViewModel(ReadyView(1))), "built before the wait");
+    assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamWaitingView(true))), "still loading");
+    assert(built(MainViewModel(StreamUnkeptView(true)), MainViewModel(StreamUnkeptView(false))),
+        "the load of a stream that can't be kept");
+    assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamUnkeptView(true))), "still loading");
 }

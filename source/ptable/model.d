@@ -60,6 +60,9 @@ struct ModelChange
         rows, /// the items from `first` to `last` (not including) changed, their count did not
         columns, /// the columns changed
         looks, /// the rows look another way (a mark, a color the world outside them gives), their texts and heights the same: read again
+        /// the items before `last` went from the top (`first` is 0); the others are the same items, `last` lower now. What the
+        /// table keeps of them (the place of the window, the rows picked, the text selected, the press) goes with them
+        headGone,
     }
 
     Kind kind;
@@ -99,6 +102,7 @@ version (unittest)
     class NumbersModel : TableModel
     {
         size_t count;
+        size_t base; /// the number of the item 0: those before it went from the top (`dropHead`)
         double line = 14; /// the height of the text of its columns
         ModelListener[size_t] listeners;
         size_t nextHandle;
@@ -123,16 +127,17 @@ version (unittest)
 
             if (index >= count)
                 return false;
-            row.id = index;
+            const n = base + index;
+            row.id = n;
             row.kind = ItemKind.real_;
-            row.cells = [CellData(index.to!wstring), CellData("row "w ~ index.to!wstring)];
+            row.cells = [CellData(n.to!wstring), CellData("row "w ~ n.to!wstring)];
             return true;
         }
 
         bool indexOf(ulong rowId, out size_t index)
         {
-            index = cast(size_t) rowId;
-            return rowId < count;
+            index = cast(size_t)(rowId - base);
+            return rowId >= base && rowId - base < count;
         }
 
         size_t subscribe(ModelListener listener)
@@ -160,6 +165,15 @@ version (unittest)
             count += more;
             foreach (l; listeners.values)
                 l(ModelChange(ModelChange.Kind.count, first, count));
+        }
+
+        /// The first `gone` items go from the top: tells the table
+        void dropHead(size_t gone)
+        {
+            base += gone;
+            count -= gone;
+            foreach (l; listeners.values)
+                l(ModelChange(ModelChange.Kind.headGone, 0, gone));
         }
     }
 }

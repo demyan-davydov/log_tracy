@@ -16,7 +16,7 @@ import domain.index.match_scan : scanMatches;
 static import match_scan = domain.index.match_scan;
 import domain.index.match_stage : MatchStage;
 import domain.index.progress : PassProgress, ProgressReporter;
-import domain.index.record_store : Records, RecordsLease, RecordStore;
+import domain.index.record_store : Records, RecordsLease, RecordStore, StoreTrim;
 import domain.index.views : ViewIndexes;
 import domain.anchors;
 import domain.attachments : Attachment, attachmentOf, writePackets = writeAttachment;
@@ -46,6 +46,14 @@ struct IndexGrown
 {
     bool records; // a source loaded to its end once got more records
     bool anchors; // the search view listed anchors, with no search filter
+}
+
+//! What the ring of a stream is decided by (LogIndex.ringRoom)
+struct RingRoom
+{
+    size_t head; // the offset of the first live record
+    size_t bound; // where the head may go now: 0, nowhere
+    size_t tail; // where the bytes counted end
 }
 
 //! A pass of LogIndex ended (see LogIndex.runPass). Published from the worker
@@ -93,6 +101,9 @@ struct LogIndex
     // thread while no pass runs, and by the worker of a pass; read by both likewise ──
 
     private size_t _seenBytes; // the bytes the source had when a pass last caught up with it
+    //! The tail of the bytes of the last pass, if it ended with a record cut by it, which waits
+    //! for its rest where it is; size_t.max if not. Written by the worker under the mutex
+    private size_t _tailWaitedAt = size_t.max;
     private bool _loaded; // a pass reached the end of the source once: the load is over
     private Anchors _anchors; // as they were when last told: the worker reads them
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
@@ -104,10 +115,11 @@ struct LogIndex
 
     @disable this(this); // copy constructor is disabled
 
-    this(ByteSource source, LogFormat format, SignalProducer events)
+    //! @param maxRecords - the records it numbers in its life at most (RecordStore); less for a test
+    this(ByteSource source, LogFormat format, SignalProducer events, size_t maxRecords = RecordStore.maxRecords)
     {
         _events = events;
-        _store = new RecordStore(source, format);
+        _store = new RecordStore(source, format, maxRecords);
 
         _backgroundSlot = BackgroundSlot(null);
 
@@ -177,8 +189,8 @@ struct LogIndex
         assert(!busy, "a pass is running");
         synchronized (mutex)
             _views.filterMain(filter !is null);
-        _view.restart(filter);
-        _search.restart(null); // the search asked for went with the view it ran over
+        _view.restart(filter, _store.first); // from the first record left
+        _search.restart(null, _views.mainFirst); // the search asked for went with the view it ran over
         _anchors = anchors;
     }
 
@@ -189,7 +201,7 @@ struct LogIndex
         assert(!busy, "a pass is running");
         synchronized (mutex)
             _views.clearSearch();
-        _search.restart(filter);
+        _search.restart(filter, _views.mainFirst);
         _anchors = anchors;
     }
 
@@ -215,12 +227,12 @@ struct LogIndex
         stopSearch();
     }
 
-    //! @brief Asks the source for the bytes written since and whether it is quiet
-    //! (PolledSource): a pass takes them, see behind(). While no pass runs
-    void poll(MonoTime now)
+    //! @brief Asks the source for the bytes written since (PolledSource): a pass takes
+    //! them, see behind(). While no pass runs
+    void poll()
     {
         assert(!busy, "a pass is running");
-        _store.poll(now);
+        _store.poll();
     }
 
     //! The source got shorter than what was read of it (PolledSource.truncated)
@@ -229,16 +241,45 @@ struct LogIndex
         return _store.truncated;
     }
 
-    //! No more bytes of the source are waited for now (ByteSource.complete)
-    bool sourceComplete() const nothrow @nogc
+    //! Bytes of the source are on their way (ByteSource.State.expectsMore)
+    bool sourceExpectsMore() const nothrow @nogc
     {
-        return _store.complete;
+        return _store.state.expectsMore;
     }
 
-    //! The bytes of the source so far
-    const(ubyte)[] bytes() const pure nothrow @nogc
+    //! The live bytes of the source so far: from its head (the ring of a stream let those before
+    //! it go, and nobody reads them)
+    const(ubyte)[] liveBytes() const nothrow @nogc
     {
-        return _store.data;
+        return _store.liveBytes;
+    }
+
+    //! The bytes the source keeps (RingSource.limit): 0, every one
+    //! ByteSource.isStream
+    bool isStream() const pure nothrow @nogc
+    {
+        return _store.isStream;
+    }
+
+    size_t ringLimit() const nothrow @nogc
+    {
+        return _store.ringLimit;
+    }
+
+    //! @brief What the policy of the ring decides by (domain/ring_trim), taken at once: where the live
+    //! records begin (RecordStore.firstOffset), where trim() could cut now (RecordStore.trimBound:
+    //! 0, nowhere), where the bytes the source counts end (ByteSource.State.tail). Also while a
+    //! pass runs
+    RingRoom ringRoom() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        return RingRoom(_store.firstOffset, _store.trimBound, _store.state.tail);
+    }
+
+    //! The source takes no more bytes: its holder trims it no more (RingSource.stopTaking)
+    void stopTaking() nothrow
+    {
+        _store.stopTaking();
     }
 
     //! @return true if a pass has something to do: the source has bytes not
@@ -247,13 +288,14 @@ struct LogIndex
     bool behind()
     {
         assert(!busy, "a pass is running");
-        if (_store.lost)
+        const state = _store.state;
+        if (state.unreadable)
             return false;
-        if (_store.data.length != _seenBytes)
+        if (state.tail != _seenBytes)
             return true;
         // A source may tell its end without more bytes: the records held for the parts of a
         // message, and a record cut by the end of the data, are let out
-        if (_store.complete && (_store.holding || _store.scannedBytes < _store.data.length))
+        if (state.ended && !_store.full && (_store.holding || _store.scannedBytes < state.tail))
             return true;
         if (_view.behind(_store.length))
             return true;
@@ -332,17 +374,49 @@ struct LogIndex
     private void enforceSourceAvailable()
     {
         if (_store.lost)
-            throw new UiTextException(sourceLostText());
+            throw new UiTextException(sourceLostText(_store.isStream));
     }
 
     /// The error of an operation the loss of the file fails
-    static UiText sourceLostText() @safe => uiText("the file is no longer available");
+    static UiText sourceLostText(bool stream = false) @safe
+    {
+        return stream ? uiText("the stream is no longer available") : uiText("the file is no longer available");
+    }
 
     //! @return the size of the log in bytes, as its source has it now: kept
     //! once its file is lost
     ulong byteSize() const nothrow @nogc
     {
-        return _store.data.length;
+        return _store.state.tail;
+    }
+
+    //! @brief The head of the log before `upToOffset` goes (RecordStore.trim): its records, their
+    //! rows from the top of the views, the files they opened. Nothing goes while the records are
+    //! leased. The numbers and the positions of what is left stay; a pass goes on from them. While
+    //! no pass runs
+    StoreTrim trim(size_t upToOffset)
+    {
+        assert(!busy, "a pass is running");
+        synchronized (mutex)
+        {
+            const cut = _store.trim(upToOffset);
+            if (cut.moved)
+            {
+                const first = _store.first;
+                _views.trim(first);
+                // What the stages are built over starts later: a pass goes on from there
+                _view.dropBefore(first);
+                _search.dropBefore(_views.mainFirst);
+            }
+            return cut;
+        }
+    }
+
+    //! The first message left (trim): those before it are gone, the numbers stay
+    size_t firstMessage() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        return _store.first;
     }
 
     //! @return the number of messages in the file (the offset index)
@@ -361,18 +435,20 @@ struct LogIndex
             return null;
         Transfer[] transfers;
         bool loading;
+        size_t first; // the transfers before it went with the head of the log (trim)
         synchronized (mutex)
         {
             const catalog = &_store.transfers();
-            transfers = new Transfer[catalog.length];
+            first = catalog.first;
+            transfers = new Transfer[catalog.length - first];
             foreach (i, ref t; transfers)
-                t = (*catalog)[i];
-            loading = !allRecordsFound;
+                t = (*catalog)[first + i];
+            loading = !completeNow;
         }
         const data = _store.data;
         auto list = new Attachment[transfers.length];
         foreach (i, ref a; list)
-            a = attachmentOf(i, transfers[i], format.transferOf(data, transfers[i].offset), loading);
+            a = attachmentOf(first + i, transfers[i], format.transferOf(data, transfers[i].offset), loading);
         return list;
     }
 
@@ -389,7 +465,7 @@ struct LogIndex
         synchronized (mutex)
         {
             const catalog = &_store.transfers();
-            if (format is null || id >= catalog.length)
+            if (format is null || id < catalog.first || id >= catalog.length)
                 throw new UiTextException(uiText("no such file in the log"));
             t = (*catalog)[id];
             packets = catalog.inTurnOf(id);
@@ -411,11 +487,32 @@ struct LogIndex
         return written;
     }
 
-    //! The source is complete and split into records to its end: no more records come.
-    //! Not `_loaded`, which is once for good: a source that grows has records to come again
-    private bool allRecordsFound() const nothrow @nogc
+    //! Every record the bytes taken hold is found: nothing is left to split but a record
+    //! cut by the end, which waits for its rest where it is (`_tailWaitedAt`; the records held
+    //! for the parts of a message that is still open wait the same way). A source that ended
+    //! lets those out: they are found once a pass did it
+    private bool allRecordsIndexed(in ByteSource.State state) const nothrow @nogc
     {
-        return _store.complete && _store.scannedBytes == _store.data.length && !_store.holding;
+        if (_store.full)
+            return true; // the rest is not taken (RecordStore.full), not waited for
+        if (state.ended)
+            return _store.scannedBytes == state.tail && !_store.holding;
+        return _store.scannedBytes == state.tail || _tailWaitedAt == state.tail;
+    }
+
+    //! The log is loaded: no bytes are on their way and every record of the bytes taken is
+    //! found. Not `_loaded`, which is once for good: a source that grows has records to come
+    //! again. Of any thread; the worker, which holds the mutex, asks completeNow
+    bool complete() nothrow @nogc
+    {
+        return state.complete;
+    }
+
+    //! `complete` of a caller that owns the indexes: the worker, or one that holds the mutex
+    private bool completeNow() const nothrow @nogc
+    {
+        const state = _store.state;
+        return !state.expectsMore && allRecordsIndexed(state);
     }
 
     //! What the files sent in the log were told as (AttachmentsChanged): the messages of
@@ -424,7 +521,7 @@ struct LogIndex
     private size_t attachmentsState() const nothrow @nogc
     {
         const messages = _store.transfers.messages;
-        return messages == 0 ? 0 : messages * 2 + (allRecordsFound ? 1 : 0);
+        return messages == 0 ? 0 : messages * 2 + (completeNow ? 1 : 0);
     }
 
     //! What the index has loaded now: the bytes split, the bytes, the records to read. The
@@ -434,14 +531,22 @@ struct LogIndex
         DocumentState state;
         auto lock = LockGuard(mutex);
         state.loadedBytes = _store.scannedBytes;
-        state.totalBytes = _store.data.length;
         state.records = _store.length;
+        state.firstRecord = _store.first;
+        const source = _store.state;
+        state.totalBytes = source.tail;
+        state.receivedBytes = source.received;
+        state.head = source.head;
+        state.expectsMore = source.expectsMore;
+        state.link = source.link;
+        state.spoolFailed = source.spoolFailed;
+        state.indexed = allRecordsIndexed(source);
         return state;
     }
 
     //! @brief A lease of the records found so far, to read on any thread (RecordsLease):
     //! they stay open while it is held, the index closed meanwhile marks them closing
-    RecordsLease leaseRecords() nothrow @nogc
+    RecordsLease leaseRecords() nothrow
     {
         auto lock = LockGuard(mutex);
         return _store.lease();
@@ -469,6 +574,8 @@ struct LogIndex
 
         _anchors = anchors;
         auto rows = AnchorRows(msgIndex, anchored);
+        if (msgIndex < _store.first)
+            return rows; // gone with the head of the log: no row shows it
         // Of an anchor cleared: whether the message stays in each view by its own match.
         // Worked out before the lock: it decodes
         bool inView = true, inSearch = false;
@@ -540,6 +647,7 @@ struct LogIndex
     private struct PassBytes
     {
         const(ubyte)[] data; // the bytes of this pass: a source that grows meanwhile is taken by the next one
+        size_t head; // where its live ones begin: it moves only between passes
         bool final_; // no more bytes will come
         bool loading; // the end of the source wasn't reached yet
         bool grows; // a source that was loaded got more
@@ -552,11 +660,14 @@ struct LogIndex
         PassProgress p;
         p.loadedBytes = _store.scannedBytes;
         p.bytes = bytes.data.length;
-        p.loadBehind = _store.scannedBytes < bytes.data.length && !bytes.tailWaits;
+        p.loadBehind = _store.scannedBytes < bytes.data.length && !bytes.tailWaits && !_store.full;
         p.records = _store.length;
         p.filtered = _view.live ? _view.scanned : p.records;
         p.rows = viewLength();
         p.searched = _search.live ? _search.scanned : p.rows;
+        p.head = bytes.head;
+        p.firstRecord = _store.first;
+        p.firstRow = _views.mainFirst;
         return p;
     }
 
@@ -568,12 +679,13 @@ struct LogIndex
     //! @return false if it was cancelled
     private bool pass(BackgroundSlot.Ctx* ctx, ref ProgressReporter progress, ref Operation stage)
     {
-        // Its end is asked first: asked after the bytes, a source that got its
-        // last ones in between would have the record cut by the end of `data`
-        // taken for a whole one
+        // The state is taken once and the bytes cut at its tail: a source that got its last
+        // ones in between would have the record cut by the end of `data` taken for a whole one
         PassBytes bytes;
-        bytes.final_ = _store.complete;
-        bytes.data = _store.data;
+        const source = _store.state;
+        bytes.final_ = source.ended;
+        bytes.data = _store.data[0 .. source.tail];
+        bytes.head = source.head;
         bytes.loading = !_loaded;
         bytes.grows = _loaded;
         scope void delegate() told = () { progress.report(positions(bytes)); };
@@ -602,7 +714,7 @@ struct LogIndex
                 _grown.records |= bytes.grows && _store.length != before;
             }
             // The load is over, whatever follows it: told at once
-            if (bytes.loading && (_store.scannedBytes == bytes.data.length || bytes.tailWaits))
+            if (bytes.loading && (_store.scannedBytes == bytes.data.length || bytes.tailWaits || _store.full))
             {
                 toldNow();
                 bytes.loading = false;
@@ -669,6 +781,8 @@ struct LogIndex
 
         enforceSourceAvailable(); // the last step may have read zeros
         _seenBytes = bytes.data.length;
+        synchronized (mutex)
+            _tailWaitedAt = bytes.tailWaits ? bytes.data.length : size_t.max;
         // Every index covers what it is built over
         assert(!bytes.loading);
         toldNow();
@@ -695,12 +809,20 @@ struct LogIndex
             {
                 assert(!bytes.final_, "scanning must make progress");
                 bytes.tailWaits = true;
+                // At once, not when the pass ends: the files told within the pass are of a log
+                // that has it
+                synchronized (mutex)
+                    _tailWaitedAt = bytes.data.length;
                 break;
             }
+            bool appended;
             synchronized (mutex)
+                appended = _store.append(bunch);
+            if (!appended)
             {
-                if (!_store.append(bunch))
-                    throw new UiTextException(uiText("the offset index can't grow: too many records or not enough memory"));
+                if (_store.full)
+                    break; // a stream that numbers no more ends with what it has (RecordStore.full)
+                throw new UiTextException(uiText("the offset index can't grow: too many records or not enough memory"));
             }
             taken += bunch.found.count;
             told();
@@ -713,7 +835,7 @@ struct LogIndex
     //! lets out
     private bool offsetsBehind(ref const PassBytes bytes) const nothrow @nogc
     {
-        if (bytes.tailWaits)
+        if (bytes.tailWaits || _store.full)
             return false;
         return _store.scannedBytes < bytes.data.length || bytes.final_ && _store.holding;
     }
@@ -787,6 +909,20 @@ struct LogIndex
         return _views.mainLength(_store.length);
     }
 
+    //! The first position of the main view: those before it went with the head of the log
+    size_t mainViewFirst() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        return _views.mainFirst;
+    }
+
+    //! The first position of the search view
+    size_t searchViewFirst() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        return _views.searchFirst;
+    }
+
     //! @brief The position in the main view of the message `realIndex`
     //! @return false if the view doesn't show it
     bool mainViewPositionOf(size_t realIndex, out size_t position) nothrow @nogc
@@ -825,8 +961,8 @@ struct LogIndex
         size_t message;
         {
             auto lock = LockGuard(mutex);
-            if (index >= _views.mainLength(_store.length))
-                return false;
+            if (index >= _views.mainLength(_store.length) || index < _views.mainFirst)
+                return false; // past the rows, or gone with the head of the log
             message = _views.mainRecordAt(index); // position in the view -> message index
             records = _store.records;
         }
@@ -847,7 +983,7 @@ struct LogIndex
         size_t message;
         {
             auto lock = LockGuard(mutex);
-            if (index >= _views.searchLength)
+            if (index >= _views.searchLength || index < _views.searchFirst)
                 return false;
             message = _views.searchRecordAt(index);
             records = _store.records;
@@ -1029,15 +1165,27 @@ version (unittest)
 
     //! Lines of text that come in parts: a source being written. Its bytes
     //! don't move as it grows
-    private final class GrowingSource : ByteSource
+    private class GrowingSource : ByteSource
     {
+        override bool isStream() const pure nothrow @nogc => false;
+
         private ubyte[] _room;
         private shared size_t _length;
         private shared bool _complete;
+        private shared bool _disconnected;
 
         this(size_t room)
         {
             _room = new ubyte[room];
+        }
+
+        //! The connection was closed for good: the bytes read stay readable, no more come
+        void disconnect() nothrow
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_complete, true);
+            atomicStore(_disconnected, true);
         }
 
         void write(string text)
@@ -1063,16 +1211,13 @@ version (unittest)
             return _room[0 .. atomicLoad(_length)];
         }
 
-        override bool complete() const nothrow @nogc
+        override State state() const nothrow @nogc
         {
             import core.atomic : atomicLoad;
 
-            return atomicLoad(_complete);
-        }
-
-        override bool lost() const nothrow @nogc
-        {
-            return false;
+            const ended = atomicLoad(_complete);
+            return State(data.length, ended ? Flow.ended : Flow.expectsMore,
+                atomicLoad(_disconnected) ? Link.disconnected : Link.online);
         }
 
         override void close() nothrow @nogc
@@ -1080,9 +1225,35 @@ version (unittest)
         }
     }
 
+    //! GrowingSource that keeps only some of its bytes: told to take no more, it is disconnected
+    private final class RingGrowing : GrowingSource, RingSource
+    {
+        override bool isStream() const pure nothrow @nogc => true;
+
+        this(size_t room)
+        {
+            super(room);
+        }
+
+        override size_t limit() const nothrow @nogc => 1;
+        size_t released; // the head
+
+        override void release(size_t head) nothrow @nogc { released = head; }
+        override void stopTaking() nothrow { disconnect(); }
+
+        override State state() const nothrow @nogc
+        {
+            auto state = super.state;
+            state.head = released;
+            return state;
+        }
+    }
+
     //! A file that can be lost on demand
     private final class LosableSource : ByteSource
     {
+        override bool isStream() const pure nothrow @nogc => false;
+
         private FileSource _file;
         shared bool isLost;
 
@@ -1096,16 +1267,12 @@ version (unittest)
             return _file.data;
         }
 
-        override bool complete() const nothrow @nogc
-        {
-            return true;
-        }
-
-        override bool lost() const nothrow @nogc
+        override State state() const nothrow @nogc
         {
             import core.atomic : atomicLoad;
 
-            return atomicLoad(isLost);
+            const lost = atomicLoad(isLost);
+            return State(_file.data.length, Flow.ended, lost ? Link.disconnected : Link.online, lost);
         }
 
         override void close() nothrow @nogc
@@ -1113,6 +1280,13 @@ version (unittest)
             _file.close();
         }
     }
+}
+
+@("LogIndex.sourceLostText: of a stream it says the stream")
+unittest
+{
+    assert(LogIndex.sourceLostText(true) == uiText("the stream is no longer available"));
+    assert(LogIndex.sourceLostText() == uiText("the file is no longer available"));
 }
 
 @("LogIndex: the indexes take memory as they fill, not for the whole file")
@@ -1211,6 +1385,154 @@ unittest
     }
     assert(index.searchViewItemsCount == 0, "the results of before are listed while the search is reset");
     waitForOperation(index, () => true);
+}
+
+@("LogIndex: a file with a line cut by its end is complete, the line waits for its rest")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.stdio : File;
+
+    import std.conv : to;
+    import std.process : thisProcessID;
+    const path = buildPath(tempDir(), "log_index_cut_tail_" ~ thisProcessID.to!string ~ ".log");
+    write(path, "one\ntwo\nth");
+    scope (exit)
+        remove(path);
+    auto source = new FileSource(path);
+    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    assert(index.messageCount == 2, "the line cut by the end of the file waits");
+    assert(!index.sourceExpectsMore);
+    assert(index.complete, "nothing is on its way and what can be split is");
+    assert(!index.behind);
+
+    File(path, "ab").rawWrite("ree\n");
+    index.poll();
+    assert(!index.complete, "the file grew: its new bytes are not split yet");
+    assert(index.behind);
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 3 && index.complete);
+}
+
+@("LogIndex: a stream closed for good is not a lost file: what it gave is read, its cut line let out")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new GrowingSource(1024);
+    source.write("one\ntw");
+    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    assert(index.messageCount == 1);
+
+    source.disconnect();
+    assert(!index.sourceLost, "the data is whole, only the connection is gone");
+    assert(index.behind, "ended: the cut line is to be let out");
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 2 && index.complete);
+    assert(!index.sourceLost);
+}
+
+@("LogIndex: a source with bytes on their way is not complete, its end lets the cut line out")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new GrowingSource(1024);
+    source.write("one\ntw");
+    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    assert(index.messageCount == 1 && index.sourceExpectsMore);
+    assert(!index.complete, "all that came is split, but more may come");
+
+    source.finish();
+    assert(!index.sourceExpectsMore && !index.complete, "the end is not taken yet");
+    assert(index.behind);
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 2, "ended: the cut line is a record");
+    assert(index.complete);
+}
+
+@("LogIndex: a StreamSource polled by the index: the cut line waits, the end of the stream lets it out")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import formats.plain_text : PlainTextFormat;
+    import log_core.stream_source : FakeTransport, StreamSource;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    // Polls and runs the passes until `until` holds, as the document does while it is open
+    static void settle(ref LogIndex index, scope bool delegate() until)
+    {
+        const deadline = MonoTime.currTime + 10.seconds;
+        for (;;)
+        {
+            waitForOperation(index, () => true);
+            if (until())
+                return;
+            assert(MonoTime.currTime < deadline, "the index didn't follow the stream");
+            index.poll();
+            if (index.behind)
+                waitForOperation(index, () => index.runPass());
+            Thread.sleep(1.msecs);
+        }
+    }
+
+    auto transport = new FakeTransport;
+    auto index = LogIndex(new StreamSource(transport), new PlainTextFormat(),
+        new EventBusAsync());
+    scope (exit)
+        transport.end();
+
+    transport.feed("one\ntw");
+    settle(index, () => index.messageCount == 1 && index.liveBytes.length == 6);
+    assert(index.sourceExpectsMore && !index.complete, "the cut line waits for its rest");
+
+    transport.feed("o\n");
+    settle(index, () => index.messageCount == 2);
+    assert(!index.complete, "more may come");
+
+    transport.feed("thr");
+    transport.end();
+    settle(index, () => index.complete);
+    assert(index.messageCount == 3, "the stream ended: the cut line is a record");
+    assert(!index.sourceExpectsMore && !index.sourceLost);
+}
+
+@("LogIndex: the files told at the end of a pass are those of a log whose last record is cut")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : VerboseArgs, buildDltMessage;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    ubyte[] data = buildDltMessage();
+    data ~= VerboseArgs().str("FLST").u32(7).str("a.bin").u32(7).str("today").u32(3).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
+    const cut = VerboseArgs().str("FLDA").u32(7).u32(2).raw([4, 5, 6]).str("FLDA").record();
+    data ~= cut[0 .. $ - 3]; // the last record is cut by the end of the file
+    import std.conv : to;
+    import std.process : thisProcessID;
+    const path = buildPath(tempDir(), "log_index_attachments_cut_" ~ thisProcessID.to!string ~ ".dlt");
+    write(path, data);
+    scope (exit)
+        remove(path);
+
+    auto index = LogIndex(new FileSource(path), new DltFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    assert(index.messageCount == 3, "the cut record waits");
+    assert(index.complete);
+    assert(index._toldAttachments == index.attachmentsState,
+        "what the files were told as is what the log is at the end of the pass");
 }
 
 @("LogIndex: a source that grows is taken by the next pass: every index gets what was added")
@@ -1526,4 +1848,134 @@ unittest
     });
     waitForOperation(index, () => index.runBuildFilterIndex(filter, Anchors.init));
     assert(endingOf(events).result == OperationFinished.Result.Cancelled);
+}
+
+@("LogIndex.trim: the head goes from the views, the rows left stay where they were, the next pass goes on")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.algorithm : map;
+    import std.array : array;
+    import std.range : iota;
+
+    auto source = new GrowingSource(1024);
+    source.write("a seven\nb\nc seven five\nd seven\ne five\n"); // 0, 8, 10, 23, 31
+    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    Anchors anchors;
+    waitForOperation(index, () => index.runBuildFilterIndex(SearchFilter.fromChips([SearchChip("seven")]), anchors));
+    waitForOperation(index, () => index.runBuildSearchIndex(SearchFilter.fromChips([SearchChip("five")]), anchors));
+    assert(index.mainViewItemsCount == 3 && index.searchViewItemsCount == 1);
+
+    const rows = index.trim(9);
+    assert(rows == StoreTrim(2, false, true), "a record at the offset or after it is the first left");
+    assert(index.mainViewFirst == 1 && index.searchViewFirst == 0, "the row of the first record gone from the main view");
+    assert(index.firstMessage == 2 && index.messageCount == 5);
+    assert(index.mainViewItemsCount == 3, "the positions stay");
+    DocumentItem item;
+    assert(!index.fetchMainViewItem(0, item), "a row gone");
+    assert(index.fetchMainViewItem(1, item) && item.realIndex == 2);
+    size_t position;
+    assert(index.mainViewNearestPositionOf(0, position) && position == 1);
+
+    source.write("f seven five\n");
+    waitForOperation(index, () => index.runPass());
+    assert(iota(1, index.mainViewItemsCount).map!(p => index._views.mainRecordAt(p)).array == [2, 3, 5]);
+    assert(iota(index.searchViewItemsCount).map!(p => index._views.searchRecordAt(p)).array == [2, 5]);
+
+    // Asked for again: from the first record left
+    waitForOperation(index, () => index.runBuildFilterIndex(SearchFilter.fromChips([SearchChip("five")]), anchors));
+    assert(iota(index.mainViewItemsCount).map!(p => index._views.mainRecordAt(p)).array == [2, 4, 5]);
+    waitForOperation(index, () => index.runBuildFilterIndex(null, anchors));
+    waitForOperation(index, () => index.runBuildSearchIndex(SearchFilter.fromChips([SearchChip("seven")]), anchors));
+    assert(iota(index.searchViewItemsCount).map!(p => index._views.searchRecordAt(p)).array == [2, 3, 5]);
+}
+
+@("LogIndex.trim: an anchor of a record gone changes no row")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+
+    auto source = new GrowingSource(1024);
+    source.write("a\nb\nc\n");
+    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    waitForOperation(index, () => index.runBuildFilterIndex(SearchFilter.fromChips([SearchChip("c")]), Anchors.init));
+    index.trim(4);
+    Anchors anchors;
+    anchors.set(0, true);
+    const rows = index.updateAnchor(0, true, anchors);
+    assert(!rows.moved && index.mainViewItemsCount == 1);
+}
+
+@("LogIndex.trim: the files the records gone opened go, the others keep their numbers")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : VerboseArgs, buildDltMessage;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    ubyte[] data = buildDltMessage();
+    data ~= VerboseArgs().str("FLST").u32(7).str("a.bin").u32(3).str("today").u32(1).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
+    data ~= VerboseArgs().str("FLFI").u32(7).str("FLFI").record();
+    const second = data.length;
+    data ~= VerboseArgs().str("FLST").u32(8).str("b.bin").u32(3).str("today").u32(1).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(8).u32(1).raw([4, 5, 6]).str("FLDA").record();
+    data ~= VerboseArgs().str("FLFI").u32(8).str("FLFI").record();
+    const path = buildPath(tempDir(), "log_index_trim_attachments_" ~ thisProcessID.to!string ~ ".dlt");
+    write(path, data);
+    scope (exit)
+        remove(path);
+
+    auto index = LogIndex(new FileSource(path), new DltFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    assert(index.attachments.length == 2);
+
+    const rows = index.trim(second);
+    assert(rows.transfers && index.firstMessage == 4);
+    const list = index.attachments;
+    assert(list.length == 1 && list[0].id == 1 && list[0].name == "b.bin");
+    ubyte[] written;
+    index.writeAttachment(1, () {}, (const(ubyte)[] bytes) { written ~= bytes; });
+    assert(written == [4, 5, 6]);
+    bool refused;
+    try
+        index.writeAttachment(0, () {}, (const(ubyte)[] bytes) {});
+    catch (UiTextException e)
+        refused = true;
+    assert(refused, "a file gone");
+}
+
+@("LogIndex: a stream that numbers no more records ends its pass and the load, takes no more, is complete")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new RingGrowing(1024);
+    source.write("one\ntwo\n");
+    auto events = new EventBusAsync();
+    auto index = LogIndex(source, new PlainTextFormat(), events, 3);
+    waitForOperation(index, () => true);
+    assert(index.messageCount == 2);
+    events.dispatch();
+
+    source.write("three\nfour\n");
+    assert(index.behind);
+    waitForOperation(index, () => index.runPass());
+    const ending = endingOf(events);
+    assert(ending.result == OperationFinished.Result.Completed, "not a failure: a limit of the log's life");
+    assert(!ending.last.loadBehind);
+    assert(index.messageCount == 2);
+    assert(!index.behind, "nothing more for a pass to do");
+
+    index.poll();
+    assert(!index.sourceExpectsMore && index.complete, "the stream ends with what it has");
 }

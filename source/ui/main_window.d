@@ -213,6 +213,9 @@ class MainWindow : SciterWindow
         case "getRecentFiles":
             answer(_session.recentFilesJson());
             return true;
+        case "getSerialPorts":
+            answer(_session.serialPortsJson());
+            return true;
         case "removeRecentFile":
             // removeRecentFile(path) -> whether it was removed (not an open file)
             resultView = _session.removeRecentFile(param!string(0));
@@ -286,31 +289,11 @@ class MainWindow : SciterWindow
             return true;
 
         // ── The views ───────────────────────────────────────────────────────
-        case "getMainViewNearestPosition":
-        case "getMainViewPosition":
-        case "getSearchViewPosition":
-            // get<Main|Search>ViewPosition(docId, messageIndex) -> its row in
-            // that view, null if the view doesn't show it; getMainViewNearestPosition:
-            // the row Go to Message lands on (AppSession.nearestMainViewPosition),
-            // null for an empty view. The script sends message indexes as doubles
-            double msgIndex = -1;
-            if (params.argc > 1)
-            {
-                SciterValueConstView valueView = SciterValueConstView(&params.argv[1]);
-                int asInt;
-                if (valueView.tryGet(asInt))
-                    msgIndex = asInt;
-                else
-                    valueView.tryGet(msgIndex);
-            }
-            size_t position;
-            const found = method == "getMainViewNearestPosition"
-                ? _session.nearestMainViewPosition(docParam(), msgIndex, position)
-                : _session.viewPosition(docParam(), method == "getSearchViewPosition", msgIndex, position);
-            if (found)
-                resultView = cast(int) position;
-            else
-                resultView.set(SciterValue.makeNull());
+        case "processDocuments":
+            // processDocuments(): from a timer while a modal dialog holds the loop of the window, so
+            // that onIdle() isn't called. The script is told by onIdle(), never from inside this call
+            if (!_session.closing)
+                _session.dispatchEvents();
             return true;
         case "getColumns":
             // getColumns(docId): all the columns of the document (the rules may
@@ -320,7 +303,9 @@ class MainWindow : SciterWindow
             return true;
         case "setAnchor":
             // setAnchor(docId, messageIndex, value) -> {"refused", "max", "full", "pending", "rows"}: AppSession.setAnchor
-            answer(_session.setAnchor(docParam(), param!int(1), param!bool(2)));
+            // The index as a double: an int ends at 2^31, a stream numbers past it. One that is no
+            // number, or none (-1), is refused
+            answer(_session.setAnchor(docParam(), param!double(1, -1), param!bool(2)));
             return true;
         case "cancelMainView":
             _session.cancelMainView(docParam());

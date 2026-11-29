@@ -30,7 +30,8 @@ struct DocumentEvent(E)
 
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationProgress, OperationFinished, ContentGrown,
-    SourceLost, ReopenWanted, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied);
+    SourceLost, ReopenWanted, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
+    StreamStatusChanged, HeadTrimmed);
 
 private class NullDocumentView : DocumentView
 {
@@ -52,6 +53,11 @@ private class NullDocumentView : DocumentView
     override bool nearestPositionOf(size_t realIndex, out size_t position)
     {
         return false;
+    }
+
+    override size_t firstPosition() nothrow @nogc
+    {
+        return 0;
     }
 }
 
@@ -77,6 +83,25 @@ private class NullDocument : Document
     }
 
     override const(LogFormat) format()
+    {
+        return null;
+    }
+
+    override bool formatTentative() const
+    {
+        return false;
+    }
+
+    override string detectedStreamFormat()
+    {
+        return "";
+    }
+
+    override void giveUp()
+    {
+    }
+
+    override Document reopenedOver(FormatChoice choice, bool byHand)
     {
         return null;
     }
@@ -385,11 +410,13 @@ final class DocumentStore
     //! @return Its id, or an invalid one if the file isn't open
     DocumentId findBySourcePath(string path) const
     {
-        import std.path : absolutePath, buildNormalizedPath, filenameCmp;
+        import log_core.stream_address : sourceKey;
+        import std.path : filenameCmp;
 
-        const key = buildNormalizedPath(absolutePath(path));
+        // A stream by its address written the one way, a file absolute and normalized
+        const key = sourceKey(path);
         foreach (record; _documents)
-            if (filenameCmp(buildNormalizedPath(absolutePath(record.sourcePath)), key) == 0)
+            if (filenameCmp(sourceKey(record.sourcePath), key) == 0)
                 return record.docId;
         return DocumentId.init;
     }
@@ -632,4 +659,14 @@ unittest
 
     store.release(holdA);
     assert(!store.findBySourcePath("/logs/a.dlt").isValid, "a closed file can be opened again");
+}
+
+@("DocumentStore.findBySourcePath: a stream is found by its address, written as it may be")
+unittest
+{
+    auto store = new DocumentStore();
+    const id = store.add(new NullDocument(), "tcp://127.0.0.1:3490").docId;
+    assert(store.findBySourcePath("TCP://127.0.0.1:3490") == id);
+    assert(!store.findBySourcePath("tcp://127.0.0.1:3491").isValid);
+    assert(!store.findBySourcePath("tcp://127.0.0.1").isValid);
 }

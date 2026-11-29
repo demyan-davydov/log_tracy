@@ -128,6 +128,28 @@ struct RowPicks
         return ranges.clear();
     }
 
+    /// The rows before `gone` went from the top of the list: the others stay picked, `gone` lower; a current row or an anchor
+    /// that went is none (-1), a drag goes on from where it is
+    void dropHead(size_t gone)
+    {
+        static long shifted(long row, size_t gone)
+        {
+            return row < 0 || row < cast(long) gone ? -1 : row - cast(long) gone;
+        }
+
+        ranges.dropHead(gone);
+        anchor = shifted(anchor, gone);
+        current = shifted(current, gone);
+        _dragRow = shifted(_dragRow, gone);
+        if (_base.length)
+        {
+            RowRanges base;
+            base.assign(_base);
+            base.dropHead(gone);
+            _base = base.ranges.dup;
+        }
+    }
+
     /// Nothing is picked and no row is current (the rows shown are other ones)
     bool reset()
     {
@@ -136,6 +158,27 @@ struct RowPicks
         anchor = current = -1;
         return had;
     }
+}
+
+@("RowPicks.dropHead: the rows left stay picked and current where they went; a current row or an anchor gone is none")
+unittest
+{
+    RowPicks p;
+    p.click(10);
+    p.pick(14, Pick.extend);
+    p.dropHead(4);
+    assert(p.ranges.ranges == [RowRange(6, 10)] && p.anchor == 6 && p.current == 10);
+    p.dropHead(8);
+    assert(p.ranges.ranges == [RowRange(0, 2)] && p.anchor == -1 && p.current == 2);
+    p.dropHead(3);
+    assert(p.ranges.empty && p.current == -1);
+
+    RowPicks d;
+    d.click(5);
+    d.beginDrag(true);
+    d.dragTo(9);
+    d.dropHead(2);
+    assert(d.dragTo(9) && d.ranges.ranges == [RowRange(3, 9)], "the drag goes on from the anchor, lower");
 }
 
 @("RowPicks: a click picks only its row and makes it current")

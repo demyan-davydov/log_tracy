@@ -1,6 +1,6 @@
 // What the File Info page of a document shows: its file, its size and how many
-// records it has, the format it was opened with, the FIBEX it is decoded by.
-// Sciter-free; tests: tests/js/file-info.test.mjs.
+// records it has, the format it was opened with, the FIBEX it is decoded by, and
+// what of a stream's log its ring let go (droppedText, for any place). Sciter-free; tests: tests/js/file-info.test.mjs.
 import { tr, trn } from "./i18n/i18n.js";
 
 // `n` with its digits grouped by three, by a no-break space: read the same in
@@ -31,9 +31,21 @@ export function sizeText(bytes) {
     return units[unit](value.toFixed(1));
 }
 
-// The rows of the page for `info` of backend.documentInfo ({name, path,
-// format, bytes, records, descriptions}, null if the document isn't open):
-// [{label, value}], the FIBEX row last with its `descriptions` (descriptionsRow)
+// What of the log of `info` (backend.documentInfo) is gone, null if nothing: the ring of a stream
+// let its head go. "N earlier records removed" by its first record left; a log opened anew over such
+// a capture counts its records from 0, so it tells only that some went, however many went since.
+// Said after the size and the records kept, a text of its own (the Size row puts the separator of its
+// line before it)
+export function droppedText(info) {
+    if (info?.openedTrimmed) return tr("earlier records removed");
+    if (!(info?.firstRecord > 0)) return null;
+    return trn("{count} earlier record removed", "{count} earlier records removed", info.firstRecord,
+        { count: groupDigits(info.firstRecord) });
+}
+
+// The rows of the page for `info` of backend.documentInfo ({name, path, stream,
+// format, bytes, records, firstRecord, openedTrimmed, descriptions}, null if the document isn't open):
+// [{label, value}], the Size row with `dropped` (droppedText, its own element), the FIBEX row last with its `descriptions` (descriptionsRow)
 // for a log that takes a FIBEX. The name is not repeated: the tab of the
 // document shows it, the path ends with it. `status`: of the main view
 // (source/ui/main_view_fsm.d); while the file loads the records are those found
@@ -45,11 +57,13 @@ export function fileInfoRows(info, status) {
     const records = status === "loadingFile" ? tr("{records}, loading...", { records: all })
         : status === "loadFailed" ? tr("{records}, not loaded completely", { records: all })
         : all;
+    const dropped = droppedText(info);
     const rows = [
-        { label: tr("Path"), value: info.path },
+        { label: info.stream ? tr("Address") : tr("Path"), value: info.path }, // a stream has no file
         {
             label: tr("Size"),
-            value: `${sizeText(info.bytes)} · ${records}`,
+            value: `${sizeText(info.bytes)} · ${records}`, // of what is kept
+            dropped: dropped && `· ${dropped}`, // an element of its own after the value
         },
         // openAs: where the log can be opened in another format (the format it is open in now);
         // a log with no format (its file is lost) has none to change

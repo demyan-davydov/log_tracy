@@ -1,7 +1,9 @@
 //! What the session tells those who listen to the views of the documents (the painted tables): a view shown anew, with the version of
-//! its content, the filter rules of a document changed, and the columns changed; and the list of the listeners, each of one document. Knows no table: what a table makes of it
-//! is ui/log_table/view_events. The rule of the version is that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view
-//! only grows, a new version replaces it. Free of Sciter.
+//! its content, the filter rules of a document changed, the columns changed, and the head of a stream's log gone; and the list of the
+//! listeners, each of one document. Knows no table: what a table makes of it is ui/log_table/view_events. The rule of the version is
+//! that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view grows at its end, a new version replaces it; the ring of a
+//! stream lets rows go from its top under the same version (the document's HeadTrimmed, told at once, before the views shown of its
+//! round: `headTrimmed`). Free of Sciter.
 module ui.view_listeners;
 
 import domain.document_id : DocumentId;
@@ -42,6 +44,9 @@ struct ViewListener
     void delegate(bool search, ViewVersion shown) viewShown; /// a view of the document was shown anew
     void delegate() columnsChanged; /// the columns the tables show changed (the Settings)
     void delegate() rulesChanged; /// the filter rules of the document changed: a row may match another one, of another color
+    /// the ring of a stream let the head of the log go (HeadTrimmed): each view begins at its first now (DocumentView.firstPosition),
+    /// the rows before it went from its top. Told at once, before the views shown of the round
+    void delegate() headTrimmed;
 }
 
 /// The listeners to the views, each of one document: a view shown is told to those of its document, a change of the columns to all.
@@ -84,6 +89,15 @@ struct ViewListeners
         tell((ref Entry e) {
             if (e.doc == doc && e.listener.viewShown !is null)
                 e.listener.viewShown(search, shown);
+        });
+    }
+
+    /// The ring of a stream let the head of the log of `doc` go
+    void headTrimmed(DocumentId doc)
+    {
+        tell((ref Entry e) {
+            if (e.doc == doc && e.listener.headTrimmed !is null)
+                e.listener.headTrimmed();
         });
     }
 
@@ -168,6 +182,21 @@ unittest
     listeners.subscribe(DocumentId(2), b);
     listeners.subscribe(DocumentId(1), ViewListener.init); // one without the hook is passed by
     listeners.rulesChanged(DocumentId(1));
+    assert(heard == ["a"]);
+}
+
+@("ViewListeners: the head of a log gone is heard by the listeners of its document")
+unittest
+{
+    ViewListeners listeners;
+    string[] heard;
+    ViewListener a, b;
+    a.headTrimmed = () { heard ~= "a"; };
+    b.headTrimmed = () { heard ~= "b"; };
+    listeners.subscribe(DocumentId(1), a);
+    listeners.subscribe(DocumentId(2), b);
+    listeners.subscribe(DocumentId(1), ViewListener.init);
+    listeners.headTrimmed(DocumentId(1));
     assert(heard == ["a"]);
 }
 

@@ -44,3 +44,10 @@ test("a click on a row opens its file, one on its menu button doesn't", () => {
 test("a click whose target is gone opens nothing: it may have been on the menu", () => {
     assert.equal(clickOpensRecentFile(null), false);
 });
+
+test("the address of a stream has no folder: Show in Folder isn't there at all", () => {
+    assert.deepEqual(commands(recentFileMenu({ exists: true, opened: false, stream: true })),
+        [["copy-path", true], ["open-as", true], ["remove", true]]);
+    assert.deepEqual(commands(recentFileMenu({ exists: true, opened: true, stream: true })),
+        [["copy-path", true], ["open-as", false]]);
+});

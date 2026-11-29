@@ -22,6 +22,7 @@ test("a call is the xcall of its name, the document first", () => {
     assert.deepEqual(callOf(() => backend.setAnchor(3, 42, true), true),
         { call: ["setAnchor", 3, 42, true], value: true });
     assert.deepEqual(callOf(() => backend.reorderTab(5, 0)).call, ["reorderTab", 5, 0]);
+    assert.deepEqual(callOf(() => backend.processDocuments()).call, ["processDocuments"]);
     assert.deepEqual(callOf(() => backend.removeRecentFile("/a.log"), true),
         { call: ["removeRecentFile", "/a.log"], value: true });
     assert.deepEqual(callOf(() => backend.showInFolder("/a.log"), ""), { call: ["showInFolder", "/a.log"], value: "" });
@@ -52,6 +53,12 @@ test("an attachment is saved where the script says, the error for the user comes
         { call: ["saveAttachment", 3, 1, "/tmp/a.bin"], value: "" });
     assert.equal(callOf(() => backend.saveAttachment(3, 1, "/tmp/a.bin"), "no such attachment").value,
         "no such attachment");
+});
+
+test("the serial ports of the machine come parsed, none when the backend gives none", () => {
+    assert.deepEqual(callOf(() => backend.serialPorts(), `["COM3"]`),
+        { call: ["getSerialPorts"], value: ["COM3"] });
+    assert.deepEqual(callOf(() => backend.serialPorts(), "").value, []);
 });
 
 test("no answer gives the value of nothing", () => {
@@ -102,10 +109,6 @@ test("openFile: the id of the document, or why the file can't be opened", () => 
 });
 
 test("results that are no JSON objects keep their shape", () => {
-    assert.equal(callOf(() => backend.mainViewPosition(3, 9), null).value, null);
-    assert.equal(callOf(() => backend.mainViewPosition(3, 9), 12).value, 12);
-    assert.equal(callOf(() => backend.mainViewNearestPosition(3, 9), 12).value, 12);
-    assert.equal(callOf(() => backend.mainViewNearestPosition(3, 9), null).value, null, "an empty view");
     assert.equal(callOf(() => backend.filterRule(3, 0, 1), "null").value, null, "no such rule");
     assert.equal(callOf(() => backend.checkFilterRuleJson(3, { name: "r" }), `{"error": ""}`).value,
         `{"error": ""}`, "as text: the rule editor window parses it");

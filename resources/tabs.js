@@ -6,6 +6,7 @@
 import { $, $$ } from "@sciter";
 import { setShift, pressItem, dragTo, drop, showDropMarker } from "drag-strip.js";
 import { translateTree } from "i18n/dom.js";
+import { streamTitle } from "stream-status.js";
 
 export const NEW_TAB_ID = "new-tab";
 
@@ -16,7 +17,8 @@ const DOC_TABS = `#tabs-container > .tab:not(#${NEW_TAB_ID})`;
 let strip = null;
 
 // Tooltip of the tab strip: the full name Sciter shows by itself for a name
-// cut by text-overflow (tabs have no title). style.css gives it this
+// cut by text-overflow, and the title of the mark of a stream's tab (a tab has
+// no title of its own). style.css gives it this
 // prototype: one that is about to appear while a tab is held is closed at
 // once, the shown ones are tracked to close them when a tab is pressed (they
 // can't be found with a selector).
@@ -133,6 +135,7 @@ export class TabStrip {
             for (const doc of docs) {
                 container.append(<div class="tab" id={doc.id}>
                     <span class="tab-sep"></span>
+                    <span class="tab-stream"></span>
                     <span class="tab-name"></span>
                     <span class="tab-close icon-close"></span>
                     <span class="tab-progress"><span class="tab-progress-done"></span></span>
@@ -152,12 +155,22 @@ export class TabStrip {
     }
 
     // Exposes the status of a document on its tab for CSS: main-status,
-    // search-status; progress (0..1, null: none) is the bar at its bottom
-    setStatus(docId, mainStatus, searchStatus, progress) {
+    // search-status; progress (0..1, null: none) is the bar at its bottom; stream
+    // ({ indicator, byPort }, null for a file) is the mark before its name, its title the state
+    setStatus(docId, mainStatus, searchStatus, progress, stream) {
         const tab = $(`#tabs-container > .tab[id="${docId}"]`);
         if (!tab) return;
         tab.setAttribute("main-status", mainStatus || "");
         tab.setAttribute("search-status", searchStatus || "");
+        // Written only when it changed: this runs at every change of the views of the document
+        const mark = tab.$(".tab-stream");
+        const display = stream ? "block" : "none";
+        if (mark.style.display !== display) mark.style.display = display;
+        if (stream) {
+            const title = streamTitle(stream);
+            if (mark.getAttribute("indicator") !== stream.indicator) mark.setAttribute("indicator", stream.indicator);
+            if (mark.getAttribute("title") !== title) mark.setAttribute("title", title);
+        }
         const bar = tab.$(".tab-progress");
         bar.style.display = progress === null ? "none" : "block";
         if (progress !== null) bar.$(".tab-progress-done").style.width = `${progress * 100}%`;

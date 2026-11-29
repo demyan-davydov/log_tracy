@@ -69,4 +69,32 @@ struct Anchors
 
         return true;
     }
+
+    //! The messages before `first` went with the head of the log (the ring of a stream): their
+    //! anchors go, the room for others with them
+    //! @return whether any went
+    bool dropBefore(size_t first)
+    {
+        bool any;
+        foreach (message; _anchors.keys)
+            if (message < first)
+            {
+                _anchors.remove(message);
+                any = true;
+            }
+        return any;
+    }
+}
+
+@("Anchors.dropBefore: the anchors of the messages gone go, the room for others with them")
+unittest
+{
+    Anchors anchors;
+    foreach (i; 0 .. Anchors.MaxAnchors)
+        assert(anchors.set(i * 10, true));
+    assert(!anchors.set(1000, true), "full");
+    assert(anchors.dropBefore(25));
+    assert(!anchors.has(0) && !anchors.has(20) && anchors.has(30) && anchors.length == Anchors.MaxAnchors - 3);
+    assert(anchors.set(1000, true), "room again");
+    assert(!anchors.dropBefore(25), "none left before it");
 }

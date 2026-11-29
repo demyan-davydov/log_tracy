@@ -4,7 +4,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { noSearch, runSearch, searchPending, searchActive, editRule, anchorRefusalText, filterFilesToLoad, filterExportDialog }
+import { noSearch, runSearch, rerunSearch, searchPending, searchActive, editRule, anchorRefusalText, filterFilesToLoad, filterExportDialog }
     from "../../resources/pane-commands.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -119,4 +119,34 @@ test("a set from a .dlf is offered as a .dlf first, where the log takes one", ()
     assert.deepEqual(filterExportDialog(false, "errors.dlf"),
         { caption: "Export Filter", extension: "logfilter", types: [native, any], path: "errors" },
         "a log that can't take a .dlf exports to a file of Log Tracy");
+});
+
+test("a document opened anew runs the query it had again, by its own chips and colors", () => {
+    const chips = [{ text: "a" }, { text: "b" }];
+    const ran = runSearch(noSearch, chips, () => [3, 5], () => "", () => "");
+    const started = [];
+    const again = rerunSearch(ran.search, c => { started.push(c); return ""; });
+    assert.deepEqual(started, [[{ text: "a", color: 3 }, { text: "b", color: 5 }]]);
+    assert.deepEqual(again.search, ran.search);
+    assert.equal(again.message, "");
+
+    // Again: still in the colors it ran with, whatever is in the editor meanwhile
+    rerunSearch(again.search, c => { started.push(c); return ""; });
+    assert.deepEqual(started[1], started[0]);
+});
+
+test("no query was run: nothing starts again; one that doesn't start any more says why", () => {
+    let starts = 0;
+    assert.deepEqual(rerunSearch(noSearch, () => { ++starts; return ""; }), { search: noSearch, message: "" });
+    assert.equal(starts, 0);
+    const ran = runSearch(noSearch, [{ text: "a" }], () => [], () => "", () => "");
+    const refused = rerunSearch(ran.search, () => "no such column");
+    assert.deepEqual(refused.search, noSearch);
+    assert.ok(refused.message.includes("no such column"));
+});
+
+test("a refused anchor of a stream, or of a message gone with the earlier records, says so", () => {
+    assert.equal(anchorRefusalText({ refused: "unavailable", max: 16, stream: true }), "The stream is no longer available");
+    assert.equal(anchorRefusalText({ refused: "gone", max: 16, stream: true }),
+        "The message was removed with the earlier records");
 });

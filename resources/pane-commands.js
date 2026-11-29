@@ -3,6 +3,7 @@
 // Tests: tests/js/pane-commands.test.mjs.
 import { tr, trn } from "./i18n/i18n.js";
 import { allFiles } from "./file-types.js";
+import { lostTitle } from "./status-view.js";
 
 // ── Search ───────────────────────────────────────────────────────────────────
 // The query is committed only by Enter or the Search button; editing it doesn't
@@ -16,16 +17,28 @@ export const noSearch = Object.freeze({ committed: "[]" });
 // -> its error, "" if none), the rest by the backend (start(chips) -> its error,
 // "" if the search started). The backend gets each chip with its match color
 // (colors(): by the place of the chip), which colors what the chip finds; the
-// colors are no part of the committed query.
+// colors are no part of the committed query (kept beside it, for a rerun).
 // @returns { search: committed now, started, message: for the toolbar, "" if none }
 export function runSearch(search, chips, colors, firstError, start) {
     let error = firstError();
+    let ran = [];
     if (!error) {
         const shades = colors();
-        error = start(chips.map((chip, i) => ({ ...chip, color: shades[i] ?? i })));
+        ran = chips.map((chip, i) => shades[i] ?? i);
+        error = start(chips.map((chip, i) => ({ ...chip, color: ran[i] })));
     }
     if (error) return { search, started: false, message: tr("Search error: {error}", { error }) };
-    return { search: Object.freeze({ committed: JSON.stringify(chips) }), started: true, message: "" };
+    return { search: Object.freeze({ committed: JSON.stringify(chips), colors: ran }), started: true, message: "" };
+}
+
+// The query of `search` (the one the results were found by) run again, in the colors it ran
+// with, for a document opened anew over the same log (its first bytes told another format).
+// `start` as of runSearch. Returns { search, message } as runSearch does, noSearch if no query
+// was run or it doesn't start any more
+export function rerunSearch(search, start) {
+    if (!searchActive(search)) return { search: noSearch, message: "" };
+    const run = runSearch(noSearch, JSON.parse(search.committed), () => search.colors ?? [], () => "", start);
+    return { search: run.search, message: run.message };
 }
 
 // Whether the chips typed aren't those the results were found by
@@ -84,9 +97,10 @@ export function filterExportDialog(canDlf, fileName) {
 // ── Anchors ──────────────────────────────────────────────────────────────────
 
 // What the user is told when the backend refused an anchor: its answer
-// { refused: "limit" | "unavailable" | null, max }; "" if it wasn't refused
+// { refused: "limit" | "unavailable" | "gone" | null, max, stream }; "" if it wasn't refused
 export function anchorRefusalText(answer) {
     if (answer.refused === "limit") return trn("{n} anchor at most", "{n} anchors at most", answer.max);
-    if (answer.refused === "unavailable") return tr("The file is no longer available");
+    if (answer.refused === "gone") return tr("The message was removed with the earlier records");
+    if (answer.refused === "unavailable") return lostTitle(answer.stream);
     return "";
 }
