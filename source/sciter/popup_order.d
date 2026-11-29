@@ -1,9 +1,10 @@
 //! A workaround for Sciter 6.0.5.6 on macOS, to be removed once it is fixed (.ai/knowledge/sciter.md, Popups): its windows
 //! don't stay above the ones they belong over. The window of a popup Sciter opens itself (the list of a <select>, a context
 //! menu) is ordered behind its window, a modal dialog goes behind the main window once that is clicked or dragged, and the
-//! main window still gets the mouse under it, and quitting while a modal dialog is open crashes it. `raisePopups()` makes
+//! main window still gets the mouse under it, and quitting once a modal dialog has been opened crashes it. `raisePopups()` makes
 //! every popup a child of the window it was opened over, keeps the dialogs at a higher window level, and while a dialog
-//! is open withholds the mouse from the main window and holds off quitting (Quit closes the dialog instead).
+//! is open withholds the mouse from the main window; Quit never terminates the application, which crashes Sciter once a
+//! dialog has been opened, but closes the open dialog or else the main window.
 module sciter.popup_order;
 
 /// Whether a window of the application is a popup of Sciter that no window holds above itself: of Sciter's window class
@@ -34,12 +35,20 @@ bool withheld(ulong eventType, bool isMain, bool dialogOpen) pure nothrow @nogc 
     return isMain && dialogOpen && ofMouse(eventType);
 }
 
-/// Whether quitting is held off: while a dialog is open. Sciter 6.0.5.6 crashes when the application terminates inside
-/// the loop of a modal dialog (notifyWindowClose of a window already gone): Quit closes the dialog instead, and the
-/// next Quit quits
-bool quitHeld(bool dialogOpen) pure nothrow @nogc @safe
+/// What Quit closes. Sciter 6.0.5.6 crashes in `terminate:` of the application once a modal dialog has been opened,
+/// open still or closed (notifyWindowClose of a window already gone): Quit never terminates. With a dialog open it
+/// closes the dialog and the application stays; else it closes the main window as its close button does, and the
+/// application ends as it does then, its event loop over
+enum QuitCloses
 {
-    return dialogOpen;
+    dialog,
+    mainWindow,
+}
+
+/// ditto
+QuitCloses quitCloses(bool dialogOpen) pure nothrow @nogc @safe
+{
+    return dialogOpen ? QuitCloses.dialog : QuitCloses.mainWindow;
 }
 
 /// The dialog Quit closes: the key window when it is a dialog (the topmost of dialogs opened from dialogs), else the
@@ -136,7 +145,7 @@ version (OSX)
     }
 
     private alias Terminate = extern (C) void function(void*, void*, void*) nothrow;
-    private __gshared Terminate appTerminate; // what the application's class did before
+    private __gshared Terminate appTerminate; // what the application's class did before: only if nothing else can quit
     private void* openDialog; // a dialog open, as the last turn of the run loop saw it
 
     // terminate: of the application from now on goes through onTerminate (Quit of the menu, of the Dock, logging out).
@@ -149,25 +158,34 @@ version (OSX)
         class_replaceMethod(appClass, terminate, cast(void*) &onTerminate, "v@:@");
     }
 
-    // With a dialog open Quit closes it as its own close button does (the dialog is cancelled) and the application
-    // stays: the next Quit quits, out of the dialog's loop
+    // Quit closes a window as its close button does (performClose:), never terminates (quitCloses): an open dialog,
+    // cancelled, the application staying; else the main window, its closerequest saving as always
     private extern (C) void onTerminate(void* app, void* selector, void* sender) nothrow
     {
-        if (!quitHeld(dialogOpen))
-            return appTerminate(app, selector, sender);
         try
         {
-            auto key = msg(app, "keyWindow");
-            const keyIsDialog = key !is null && isDialog(object_getClassName(key).fromStringz,
-                msg!ulong(key, "styleMask"), msg!bool(key, "isVisible"), key is mainNsWindow);
-            if (auto dialog = dialogToClose(key, keyIsDialog, openDialog))
-                return msg!void(dialog, "performClose:", null); // it beeps itself if it can't be closed
+            final switch (quitCloses(dialogOpen))
+            {
+            case QuitCloses.dialog:
+                auto key = msg(app, "keyWindow");
+                const keyIsDialog = key !is null && isDialog(object_getClassName(key).fromStringz,
+                    msg!ulong(key, "styleMask"), msg!bool(key, "isVisible"), key is mainNsWindow);
+                if (auto dialog = dialogToClose(key, keyIsDialog, openDialog))
+                    return msg!void(dialog, "performClose:", null); // it beeps itself if it can't be closed
+                break;
+            case QuitCloses.mainWindow:
+                if (mainNsWindow !is null)
+                    return msg!void(mainNsWindow, "performClose:", null);
+                break;
+            }
         }
         catch (Exception e)
         {
-            // the dialog stays open: the beep tells that Quit did nothing
+            // as if no window could be closed
         }
-        NSBeep();
+        if (dialogOpen)
+            return NSBeep(); // terminate: would crash in the dialog's loop: Quit does nothing
+        appTerminate(app, selector, sender); // no main window to close: the application has to quit
     }
 
     private extern (C) void onRunLoop(void*, size_t, void*) nothrow
@@ -301,11 +319,11 @@ unittest
         assert(!withheld(type, true, true));
 }
 
-@("quitHeld: while a dialog is open, not without one")
+@("quitCloses: the dialog while one is open, else the main window")
 unittest
 {
-    assert(quitHeld(true), "a dialog open: quitting would crash Sciter");
-    assert(!quitHeld(false));
+    assert(quitCloses(true) == QuitCloses.dialog, "a dialog open: Quit closes it, the application stays");
+    assert(quitCloses(false) == QuitCloses.mainWindow, "no dialog: the main window, never terminate:");
 }
 
 @("dialogToClose: the key window when it is a dialog, else the one seen open")

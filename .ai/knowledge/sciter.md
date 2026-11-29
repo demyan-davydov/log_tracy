@@ -336,13 +336,14 @@ Sciter is fixed.
   coming back from another app blinks the dialog. Quitting with a dialog open crashes Sciter in two ways (2026-11-29,
   both in bare `scapp` too): the main window's close button with a dialog opened from a popup menu item
   (`html::view::on_mouse` of the gone popup, the loop of the dialog runs inside `xwing::popup::on_mouse`), shut by the
-  mouse withheld; and `terminate:` while `show_modal()` runs, with any dialog (`notifyWindowClose` of a null window).
-  For the second `sciter/popup_order` replaces `terminate:` of the application's class: while a dialog is open Quit
-  closes the dialog (`performClose:`, as its own close button) and the app stays, the next Quit quits, as Sublime Text
-  does with its file dialog (the user's choice, 2026-11-29); quitting from the Dock or logging out closes the dialog
-  too and doesn't quit (macOS says the app interrupted the logout). The system's file dialog is no dialog of Sciter's:
-  Quit quits with it open. Once, on 2026-11-29, Quit from the menu bar crashed the same way with **no** dialog open
-  (no `show_modal` in the stack, after dialogs opened and closed): not reproduced, cause unknown.
+  mouse withheld; and `terminate:` of the application once a modal dialog has been opened, open still or closed
+  (`notifyWindowClose` of a null window; bare `scapp`: 6 of 6 after a closed dialog, 0 of 3 with no dialog ever).
+  For the second `sciter/popup_order` replaces `terminate:` of the application's class and never terminates: while a
+  dialog is open Quit closes the dialog (`performClose:`, as its own close button) and the app stays, the next Quit
+  quits, as Sublime Text does with its file dialog (the user's choice, 2026-11-29); else Quit closes the main window as
+  its close button does, and the app ends as then (`closerequest` saves, the event loop of `main()` is over). Quitting
+  from the Dock or logging out goes the same way. The system's file dialog is no dialog of Sciter's: Quit quits with it
+  open. `applicationShouldTerminate` of `ui/main_menu_loader` is reached only if there is no main window to close.
   `run.mjs` shows a crash as a silent exit code 1 (`result.status ?? 1`): run the binary or `lldb` to tell. Report:
   `docs/experiments/2026-11-28-sciter-modal-dialog.md`, the letter `docs/experiments/2026-11-29-sciter-follow-up.md`.
 - `Window.this.modal({url, alignment})`: `alignment` is a number of the numpad, 1..9 on the
