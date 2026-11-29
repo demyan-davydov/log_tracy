@@ -189,7 +189,7 @@ header {
     height: 18dip;
     margin: 0;
     padding: 0;
-    border: none;
+    border: 1dip solid var(--border-color); /* as the badge: its edges show */
     border-radius: 5dip;
     background: none;
     foreground-image: url(icons/more.svg);
