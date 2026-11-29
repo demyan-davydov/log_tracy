@@ -1,8 +1,9 @@
-<html theme="light" window-width="440" window-height="350">
+<html theme="light" window-width="440" window-height="390">
 
 <!-- About (the application menu of macOS, the menu button elsewhere), opened modal by
-     openAboutAction() of script.js: the program, its version, its license, the notice of
-     Sciter and its author. Parameters: { theme, catalog, version (see backend.appVersion) }.
+     openAboutAction() of script.js: the program, its version, its license, the notices of
+     Sciter and PCRE2 (the full licenses are in THIRD-PARTY-NOTICES.txt of the distribution) and
+     its author. Parameters: { theme, catalog, version (see backend.appVersion) }.
      Closes with null. -->
 
 <head>
@@ -27,8 +28,9 @@
         h1 { font-size: 15pt; font-weight: 600; margin: 0; }
         main > div { margin: 0; }
         #version { color: var(--text-label); }
-        /* The notice others ask for: apart, smaller */
-        #sciter { margin-top: *; font-size: 0.85em; color: var(--text-label); }
+        /* The notices others ask for: apart, smaller */
+        #sciter { margin-top: *; }
+        #sciter, #pcre2 { font-size: 0.85em; color: var(--text-label); }
         #btn-close { margin-left: *; }
     </style>
     <script type="module">
@@ -54,6 +56,8 @@
                 "github.com/demyan-davydov/log_tracy")]);
             fill($("#sciter"), trParts("This Application uses Sciter Engine ({site}), copyright Terra Informatica Software, Inc.",
                 { site: link("http://sciter.com/", "http://sciter.com/") }));
+            fill($("#pcre2"), trParts("Regular expressions by PCRE2 ({site}), copyright University of Cambridge and Philip Hazel; the licenses of the libraries are in THIRD-PARTY-NOTICES.txt",
+                { site: link("https://github.com/PCRE2Project/pcre2", "github.com/PCRE2Project/pcre2") }));
             $("#btn-close").focus(); // Enter closes; Escape does by the role
         });
 
@@ -71,6 +75,7 @@
         <div id="source"></div>
         <div data-tr="MIT License"></div>
         <div id="sciter"></div>
+        <div id="pcre2"></div>
         <div data-tr="Demian Davidov, 2026"></div>
     </main>
     <footer>

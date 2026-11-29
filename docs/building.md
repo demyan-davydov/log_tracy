@@ -203,6 +203,11 @@ user's folder, created on the first start:
 
 Every other build (debug, `--release`) keeps them next to itself, as above.
 
+Every distribution carries `THIRD-PARTY-NOTICES.txt`, the licenses of the libraries built into
+the program (PCRE2 and its JIT, the binding `pcre2-d`, dxml), as their binary distributions must:
+next to the program, in the `Resources` of the macOS bundle. When a dependency of `dub.sdl` is
+added or updated, update the file too.
+
 - **macOS**: `LogTracy.app`, signed ad-hoc, and `sign.command` next to it, and the same two
   in a disk image, `LogTracy-<version>-macos-<arch>.dmg`, next to a link to Applications to drag the
   program onto. macOS won't start a downloaded program: it is quarantined, and an ad-hoc

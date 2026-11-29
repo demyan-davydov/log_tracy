@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { parseCommand, dubArgs, distArch, infoPlist, desktopEntry, sciterLibrary, sciterLibraries, sciterArchive, unpackLibrary,
     packLibrary, packLibs, isLfsPointer, lfsPullArgs, jsTestArgs,
     compilerArgs, linkerArgs, genLogArgs, moduleTestArgs, commands, buildUsage, runUsage, testUsage, dmgName, debName, debControl, zipName, zipCommand,
-    makeDebRoot, signScript, dmgCommand } from "../../scripts/build.mjs";
+    makeDebRoot, signScript, dmgCommand, noticesFile } from "../../scripts/build.mjs";
 
 test("build in debug for the machine by default", () => {
     assert.deepEqual(parseCommand([]), { command: "build", release: false, arch: null });
@@ -112,12 +112,13 @@ test("the tree of the .deb: the program in /opt, the desktop entry in the system
     const dist = mkdtempSync(join(tmpdir(), "deb-dist-"));
     const root = mkdtempSync(join(tmpdir(), "deb-root-"));
     try {
-        for (const file of ["log_tracy", "libsciter.so", "app.png"]) writeFileSync(join(dist, file), file);
+        for (const file of ["log_tracy", "libsciter.so", "app.png", noticesFile]) writeFileSync(join(dist, file), file);
         makeDebRoot(root, { dist, version: "1.2.3", arch: "arm64" });
         const mode = (path) => statSync(join(root, path)).mode & 0o777;
         assert.equal(mode("opt/log_tracy/log_tracy"), 0o755);
         assert.equal(mode("opt/log_tracy/libsciter.so"), 0o644);
         assert.equal(mode("opt/log_tracy/app.png"), 0o644);
+        assert.equal(mode(`opt/log_tracy/${noticesFile}`), 0o644, "the licenses of what the program is built with");
         assert.match(readFileSync(join(root, "usr/share/applications/log_tracy.desktop"), "utf8"),
             /^Exec=\/opt\/log_tracy\/log_tracy$/m);
         assert.match(readFileSync(join(root, "DEBIAN/control"), "utf8"), /^Architecture: arm64$/m);
@@ -325,4 +326,10 @@ test("bench passes everything after it to scripts/utils/bench.mjs, its --help to
         { command: "bench", release: false, arch: null, toolArgs: ["big.dlt", "--runs", "5"] });
     assert.deepEqual(parseCommand(["bench", "--help"]), { command: "bench", release: false, arch: null, toolArgs: ["--help"] });
     assert.throws(() => parseCommand(["--release", "bench"]), /bench comes first/);
+});
+
+test("the notices of the licenses are in the repository, with every library built into the program", () => {
+    const notices = readFileSync(noticesFile, "utf8");
+    for (const name of ["PCRE2", "University of Cambridge", "Zoltan Herczeg", "pcre2-d", "dxml"])
+        assert.match(notices, new RegExp(name), name);
 });
