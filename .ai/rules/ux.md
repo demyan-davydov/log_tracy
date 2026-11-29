@@ -55,6 +55,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     gets a key of its own for the translation. Exceptions: a button that is a part of a
     phrase (the word "Open" in "Open a DLT log with ⌘O" on the start screen) and one whose
     label is an icon, which has a tooltip instead.
+54. **Quit with a dialog open closes the dialog.** ⌘Q (Quit of the menu, of the Dock) while a
+    dialog of the app is open closes that dialog as its close button does, and the app stays;
+    the next ⌘Q quits. Quit stays enabled. The system's file dialog is the system's: Quit
+    quits with it open.
 
 ## Shapes and Drawing
 

@@ -337,9 +337,12 @@ Sciter is fixed.
   both in bare `scapp` too): the main window's close button with a dialog opened from a popup menu item
   (`html::view::on_mouse` of the gone popup, the loop of the dialog runs inside `xwing::popup::on_mouse`), shut by the
   mouse withheld; and `terminate:` while `show_modal()` runs, with any dialog (`notifyWindowClose` of a null window).
-  For the second `sciter/popup_order` replaces `terminate:` and `validateMenuItem:` of the application's class: while a
-  dialog is open Quit is greyed and `terminate:` beeps and brings the dialog forward, as AppKit does for its own modal
-  windows; quitting from the Dock or logging out is refused then too (macOS says the app interrupted the logout).
+  For the second `sciter/popup_order` replaces `terminate:` of the application's class: while a dialog is open Quit
+  closes the dialog (`performClose:`, as its own close button) and the app stays, the next Quit quits, as Sublime Text
+  does with its file dialog (the user's choice, 2026-11-29); quitting from the Dock or logging out closes the dialog
+  too and doesn't quit (macOS says the app interrupted the logout). The system's file dialog is no dialog of Sciter's:
+  Quit quits with it open. Once, on 2026-11-29, Quit from the menu bar crashed the same way with **no** dialog open
+  (no `show_modal` in the stack, after dialogs opened and closed): not reproduced, cause unknown.
   `run.mjs` shows a crash as a silent exit code 1 (`result.status ?? 1`): run the binary or `lldb` to tell. Report:
   `docs/experiments/2026-11-28-sciter-modal-dialog.md`, the letter `docs/experiments/2026-11-29-sciter-follow-up.md`.
 - `Window.this.modal({url, alignment})`: `alignment` is a number of the numpad, 1..9 on the
