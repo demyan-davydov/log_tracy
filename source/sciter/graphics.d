@@ -74,6 +74,21 @@ struct Canvas
         api.gRectangle(handle, x, y, x + w, y + h);
     }
 
+    /// Rectangles of one color, drawn by `rect`: the line width and the fill color set once for them all, not for each (the dashes of
+    /// a dashed line)
+    void beginFill(SC_COLOR color) nothrow @nogc
+    {
+        auto api = graphicsApi();
+        api.gLineWidth(handle, 0);
+        api.gFillColor(handle, color);
+    }
+
+    /// A rectangle filled as `beginFill` set
+    void rect(float x, float y, float w, float h) nothrow @nogc
+    {
+        graphicsApi().gRectangle(handle, x, y, x + w, y + h);
+    }
+
     /// A filled rectangle as `fillRect` with its corners rounded by `radius`
     void fillRoundRect(float x, float y, float w, float h, float radius, SC_COLOR color) nothrow @nogc
     {

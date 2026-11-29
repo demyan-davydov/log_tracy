@@ -117,7 +117,8 @@ class Painter
     {
     }
 
-    /// What goes over a row once its cells (and the pinned strips) are drawn: a frame the lines of the columns must not cross
+    /// What goes over a row once all the rows (their cells, the pinned strips, the lines between them) are drawn: a frame the lines of the
+    /// columns must not cross, which may cover the line between the row and the next one
     void paintRowOver(Canvas canvas, ref const RowContext row, bool tableHasFocus)
     {
     }

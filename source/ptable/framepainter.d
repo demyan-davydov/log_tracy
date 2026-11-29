@@ -85,6 +85,8 @@ final class FramePainter
         canvas.pushClip(Rect(regions.rows.x, regions.rows.y, regions.rows.w, regions.rows.h));
         foreach (ref slot; slots)
             paintRow(canvas, slot, p, panes, picked);
+        foreach (ref slot; slots)
+            paintRowOver(canvas, slot, picked);
         canvas.popClip();
         _painter.endFrame(canvas); // the rows were given top down: what the painter learned of them is complete
         paintHeader(canvas, p, panes, picked.tableHasFocus);
@@ -271,6 +273,18 @@ final class FramePainter
             return;
         }
         paintRowCells(canvas, e, row, p, panes, picked);
+    }
+
+    // What goes over a row of data (not a virtual one), once all the rows are drawn: over what the rows under it drew too, the line
+    // between it and the next one
+    private void paintRowOver(Canvas canvas, ref const RowSlot slot, ref const Picked picked)
+    {
+        auto e = _store.entry(slot.index);
+        if (!e.valid || e.data.kind == ItemKind.virtual_)
+            return;
+        auto row = _rows.rowContextAt(e, slot.index, slot, picked.rows);
+        row.state.focused = cast(long) slot.index == picked.current;
+        row.state.hover = cast(long) slot.index == picked.hoverRow;
         _painter.paintRowOver(canvas, row, picked.tableHasFocus);
     }
 
@@ -418,8 +432,9 @@ unittest
     const p = f.store.places();
     const picked = Picked.init;
     f.painterOfFrame.paint(new RecordingCanvas, slots, p, picked);
-    assert(f.painter.calls == ["begin 0 2", "background", "row", "cell", "cell", "over", "row", "cell", "cell", "over", "end", "header", "title", "title"],
-        "the rows come top down between the begin and the end of the frame, each over its cells, the header after them");
+    assert(f.painter.calls == ["begin 0 2", "background", "row", "cell", "cell", "row", "cell", "cell", "over", "over", "end", "header", "title", "title"],
+        "the rows come top down between the begin and the end of the frame, what goes over them after all of them (over the line under a row "
+        ~ "too, which the row under it draws), the header after them");
     assert(f.painterOfFrame.frames == 1);
 }
 

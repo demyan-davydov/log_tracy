@@ -360,7 +360,7 @@ final class SciterCanvas : Canvas
     }
 
     /// Sciter's graphics have no dashed lines (sciter-x-graphics.h: a width, a color, caps and joins, no dash): a dashed one is its dashes
-    /// filled one by one (`eachDash`)
+    /// filled one by one (`eachDash`), its color set once for them all: a call of Sciter a dash
     void fillLine(Rect area, Color color, LineStyle style)
     {
         if (style == LineStyle.solid)
@@ -368,9 +368,9 @@ final class SciterCanvas : Canvas
             fillRect(area, color);
             return;
         }
-        const ink = rgba(color.r, color.g, color.b, color.a);
+        _gfx.beginFill(rgba(color.r, color.g, color.b, color.a));
         eachDash(area, (Rect dash) @trusted {
-            _gfx.fillRect(_ox + cast(float) dash.x, _oy + cast(float) dash.y, cast(float) dash.w, cast(float) dash.h, ink);
+            _gfx.rect(_ox + cast(float) dash.x, _oy + cast(float) dash.y, cast(float) dash.w, cast(float) dash.h);
         });
     }
 }

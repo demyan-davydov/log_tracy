@@ -186,7 +186,7 @@ class LogPainter : Painter
         canvas.fillRect(area, _palette.row);
     }
 
-    // A line under the last row (the rows have none between them) and a mark in the middle of the margin under it, scrolled with it: `area`
+    // A solid line under the last row (the dashed ones between the rows end there) and a mark in the middle of the margin under it, scrolled with it: `area`
     // is the part of the margin in view, it starts at the bottom of the last row (the background under it is already the color of the rows)
     override void paintEmpty(Canvas canvas, Rect area, EmptyZone zone)
     {
@@ -208,19 +208,25 @@ class LogPainter : Painter
 
     override void paintRow(Canvas canvas, ref const RowContext row, bool tableHasFocus)
     {
+        canvas.fillRect(row.area, backOf(row));
+    }
+
+    // The background of a row: one color for every row, odd or even (no stripes, the rows stand apart by the room in their cells and the
+    // line between them, ux.md 27); a selected one's, a found one's
+    private Color backOf(ref const RowContext row) const
+    {
         const found = row.data !is null && marksOf(row.data.extra).found;
-        // one color for every row, odd or even: no stripes, the rows stand apart by the room in their cells (ux.md 27)
-        const color = row.state.selected ? _palette.selected : found ? _palette.found : _palette.row;
-        canvas.fillRect(row.area, color);
+        return row.state.selected ? _palette.selected : found ? _palette.found : _palette.row;
     }
 
     // The row the keys move from has a frame over its cells, so the borders of the columns do not cross it; a paler one while the
-    // table has not the focus (the keys go to the other table)
+    // table has not the focus (the keys go to the other table). Its bottom is on the line between the row and the next one (the
+    // separator's width lower): that line is not seen under the frame
     override void paintRowOver(Canvas canvas, ref const RowContext row, bool tableHasFocus)
     {
         if (!row.state.focused)
             return;
-        const a = row.area;
+        const a = Rect(row.area.x, row.area.y, row.area.w, row.area.h + geometry().rowBorder);
         const color = tableHasFocus ? _palette.currentRow : _palette.currentRowInactive;
         canvas.fillRect(Rect(a.x, a.y, a.w, 1), color);
         canvas.fillRect(Rect(a.x, a.bottom - 1, a.w, 1), color);
@@ -235,8 +241,11 @@ class LogPainter : Painter
 
     // The line between two rows, dashed, in the color of the lines between the columns: the rows stand apart by it and by the room
     // in their cells, not by stripes, which the colors of the rules and of the search made motley
+    // Its room is the row's under it (above that row's area): on that row's background, so a block of selected or found rows is not cut by
+    // the room of the table's background between its rows
     override void paintRowLine(Canvas canvas, Rect area, ref const RowContext row)
     {
+        canvas.fillRect(area, backOf(row));
         canvas.fillLine(area, _palette.border, LineStyle.dashed);
     }
 
@@ -502,7 +511,7 @@ unittest
     assert(painter.geometry().columnBorder == 1 && painter.geometry().rowBorder == 1, "a line between the columns and one between the rows");
 }
 
-@("LogPainter: the line between two rows is dashed, in the color of the lines between the columns, all across its area")
+@("LogPainter: the line between two rows is dashed, in the color of the lines between the columns, all across its area, over the background of the row under it (a block of selected rows is not cut)")
 unittest
 {
     static final class Lines : Canvas
@@ -510,7 +519,8 @@ unittest
         Rect[] areas;
         Color[] colors;
         LineStyle[] styles;
-        void fillRect(Rect area, Color color) {}
+        Color[] backs;
+        void fillRect(Rect area, Color color) { backs ~= color; areas ~= area; }
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
@@ -520,11 +530,19 @@ unittest
         void fillLine(Rect area, Color color, LineStyle style) { areas ~= area; colors ~= color; styles ~= style; }
     }
 
+    const palette = defaultLogLook().palette;
     auto painter = new LogPainter;
     auto canvas = new Lines;
+    RowData data;
     RowContext row;
+    row.data = &data;
     painter.paintRowLine(canvas, Rect(0, 37, 400, 1), row);
-    assert(canvas.areas == [Rect(0, 37, 400, 1)] && canvas.colors == [defaultLogLook().palette.border] && canvas.styles == [LineStyle.dashed]);
+    assert(canvas.areas == [Rect(0, 37, 400, 1), Rect(0, 37, 400, 1)] && canvas.backs == [palette.row] && canvas.colors == [palette.border]
+        && canvas.styles == [LineStyle.dashed], "the row's background, then the line over it");
+    canvas = new Lines;
+    row.state.selected = true;
+    painter.paintRowLine(canvas, Rect(0, 37, 400, 1), row);
+    assert(canvas.backs == [palette.selected], "under a selected row: the selection's background, the block not cut");
 }
 
 @("LogPainter: the background, the header, the rows (one color, odd or even: no stripes), selected and the text selected are its own colors")
@@ -664,7 +682,7 @@ unittest
     assert(canvas.calls == ["text:7"] && canvas.colors[0] == Color(0, 0, 0), "no background over a selected row, its ink");
 }
 
-@("LogPainter: the row the keys move from has a frame over its cells in the color of the current row")
+@("LogPainter: the row the keys move from has a frame over its cells in the color of the current row, its bottom on the line between it and the row under it")
 unittest
 {
     static final class Fills : Canvas
@@ -695,9 +713,10 @@ unittest
     painter.paintRow(marked, row, true);
     assert(marked.areas.length == 1, "the frame is not under the cells");
     painter.paintRowOver(marked, row, true);
+    const line = painter.geometry().rowBorder;
     assert(marked.areas.length == 5 && marked.colors[1] == Color(1, 2, 3) && marked.areas[1] == Rect(0, 100, 300, 1)
-        && marked.areas[2] == Rect(0, 115, 300, 1) && marked.areas[3] == Rect(0, 101, 1, 14) && marked.areas[4] == Rect(299, 101, 1, 14),
-        "four sides, over the cells");
+        && marked.areas[2] == Rect(0, 115 + line, 300, 1) && marked.areas[3] == Rect(0, 101, 1, 14 + line)
+        && marked.areas[4] == Rect(299, 101, 1, 14 + line), "four sides, over the cells; the bottom one over the line under the row");
 }
 
 @("LogPainter: an anchored row has a circle with the anchor in it in the anchor column, a row without one has nothing")

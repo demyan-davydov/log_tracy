@@ -29,6 +29,9 @@
             white-space: nowrap;
         }
         #kinds > button + button { margin-left: -1dip; }
+        /* over its neighbours: the shared edge is its own, all its border is seen */
+        #kinds > button:hover, #kinds > button.chosen { position: relative; z-index: 1; }
+        #kinds > button:hover { z-index: 2; }
         #kinds > button:first-child { border-radius: 4dip 0 0 4dip; }
         #kinds > button:last-child { border-radius: 0 4dip 4dip 0; }
         #kinds > button:hover { border-color: var(--btn-primary-bg); }
