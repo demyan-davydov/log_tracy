@@ -187,6 +187,18 @@
         .theme-sample .sample-row { flow: horizontal; white-space: nowrap; background: var(--bg-row); }
         .theme-sample .sample-row:nth-child(odd) { background: var(--bg-row-stripe); }
         .theme-sample .sample-row.selected { background: var(--bg-row-selected); color: var(--text-row-selected); }
+        /* The header as the table's (table.css): the stripe of an odd row above outranks .column-header-row */
+        .theme-sample .sample-row.column-header-row { background: var(--bg-table-header); }
+        /* The levels as the table draws them (source/ui/log_table/log_columns.d, LevelColumn): in the color of
+           the level, the louder ones bold, a Fatal on a plate; on a selected row too */
+        .theme-sample .level-info { color: var(--log-info); }
+        .theme-sample .level-debug { color: var(--log-debug); }
+        .theme-sample .level-warn { color: var(--log-warn); font-weight: bold; }
+        .theme-sample .level-error { color: var(--log-error); font-weight: bold; }
+        .theme-sample .level-fatal > span {
+            padding: 0 3dip; border-radius: 3dip;
+            background: var(--log-fatal-bg); color: var(--log-fatal-text); font-weight: bold;
+        }
         .theme-sample .sample-row > * { padding: 2dip 4dip; border-right: 1dip solid var(--border-color); }
         .theme-sample .sample-row > :nth-child(1) { width: 24dip; text-align: right; }
         .theme-sample .sample-row > :nth-child(2) { width: 40dip; }
@@ -438,7 +450,13 @@
                     const levelClass = i === 0 ? "" : `level level-${level}`;
                     for (const [text, cls] of [[index, ""], [app, ""], [level, levelClass], [payload, ""]]) {
                         const cell = document.createElement("span");
-                        cell.textContent = text;
+                        if (cls.includes("level-fatal")) {
+                            // the plate of a Fatal around its text only, not the whole cell
+                            const plate = document.createElement("span");
+                            plate.textContent = text;
+                            cell.append(plate);
+                        } else
+                            cell.textContent = text;
                         cell.className = i === 0 ? "column-header" : cls;
                         row.append(cell);
                     }

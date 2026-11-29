@@ -682,7 +682,7 @@ frameset > splitter:active {
     width: 1em;
     height: 1em;
     vertical-align: middle;
-    stroke: var(--border-focus);
+    stroke: var(--text-link);
 }
 
 /* A link within a line of text (File Info: "Reopen as", "file...", "folder..."; the Filters toolbar): the
@@ -700,7 +700,7 @@ frameset > splitter:active {
     font: inherit;
     line-height: inherit;
     vertical-align: baseline;
-    color: var(--border-focus);
+    color: var(--text-link);
     cursor: pointer;
 }
 
@@ -829,7 +829,8 @@ span.text-link[type=menu] {
 
 /* The name edited in place (double-click): in the font of the name, wide
    enough for a usual one, no wider than the page */
-.filter-name-edit {
+/* A field in the line of a heading: lower than the controls of style.css, which it outranks */
+input[type=text].filter-name-edit {
     width: 16em;
     max-width: *;
     height: 1.4em;
@@ -1166,6 +1167,51 @@ main {
     width: 100%;
 }
 
+/* The controls of every window share one line: the font of the text (in pt, as the body; not
+   Sciter's own font of controls), one line height, 4dip of padding and a 1dip border above and
+   below. So a button, a field and a list beside it are as high as each other on any platform
+   and at any font size; none has a height of its own in dip. Its parts that ask for a line of
+   their own: `select > caption` (below), `.chip-editor` (search-editor.css), `.enum-option`
+   (rule-editor.htm) */
+button, input, select, textarea {
+    font: inherit;
+}
+
+button,
+input[type=text] {
+    line-height: 1.3em;
+}
+
+/* A text field of every window: a page gives it a width and the border of a wrong value */
+input[type=text] {
+    padding: 4dip 6dip;
+    border: 1dip solid var(--border-input);
+    border-radius: 4dip;
+    background: var(--bg-input);
+    color: var(--text-main);
+}
+
+input[type=text]:focus {
+    border-color: var(--border-focus);
+    outline: none;
+}
+
+/* A button of every window: flat, in the colors of the theme, not Sciter's gradient. A button
+   of another look (round icons, the "⋮" of a recent file, links, the switch of the stream
+   kinds) sets its own ground, border and padding */
+button {
+    padding: 4dip 12dip;
+    border: 1dip solid var(--border-input);
+    border-radius: 4dip;
+    background: var(--btn-default-bg);
+    color: var(--text-main);
+}
+
+button:hover,
+button:active {
+    background: var(--btn-default-hover);
+}
+
 /* Every <select> of the app, in every window: as high as a text field of the dialogs (the line
    of text, 4dip and the border on each side), its text at the field's 6dip. A page gives it a
    width and the border of a wrong value, nothing of its height or look. !important: Sciter's own
@@ -1186,6 +1232,7 @@ select:owns-focus {
 
 select > caption {
     padding: 4dip 6dip !important;
+    line-height: 1.3em !important; /* the line of the controls (above) */
 }
 
 /* The one that can be typed in (<select editable>): one frame, the select's */

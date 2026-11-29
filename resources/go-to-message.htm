@@ -24,15 +24,7 @@
         .row { flow: horizontal; border-spacing: 10dip; }
         .caption { flow: vertical; border-spacing: 2dip; white-space: nowrap; padding-top: 5dip; }
 
-        input[type=text] {
-            width: *;
-            padding: 4dip 6dip;
-            border: 1dip solid var(--border-input);
-            border-radius: 4dip;
-            background: var(--bg-input);
-            color: var(--text-main);
-        }
-        input[type=text]:focus { border-color: var(--border-focus); outline: none; }
+        input[type=text] { width: *; } /* the field looks as in style.css */
         /* Out of range (past the last message, below the first with no digits
            that would bring it in, or so when tried): the field and the range in red */
         main.invalid input[type=text] { border-color: var(--log-error); }
@@ -51,7 +43,7 @@
             border: 1dip solid var(--border-color);
             border-radius: 3dip;
             background: var(--bg-header);
-            color: var(--btn-primary-bg);
+            color: var(--text-link);
             font-size: 0.9em;
             white-space: nowrap;
             cursor: pointer;

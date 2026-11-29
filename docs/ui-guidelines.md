@@ -79,7 +79,7 @@
 ### 5.2. Строка поиска и чипы (Chip Search)
 - Тулбар: `.search-toolbar`, `padding: 2dip`, плавный переход фона `150ms`.
 - Неприменённый ввод: `.search-toolbar.pending { background: var(--bg-search-pending); }`.
-- Поле поиска (`.chip-editor`): `min-height: 1.6em`, `padding: 1dip 2dip`, рамка `1dip solid var(--border-input)`, фокус `var(--border-focus)`, скругление `3dip`.
+- Поле поиска (`.chip-editor`): высотой с контролы рядом (`ux.md` 58): `min-height: 1.6em`, `padding: 2dip 2dip`, рамка `1dip solid var(--border-input)`, фокус `var(--border-focus)`, скругление `3dip`.
 - Чип (`.chip`): `height: 1.3em`, скругление `3dip`, фон из палитры сопоставлений (`--match-color-0..15`).
 - Тумблеры чипа (`.chip-toggle`): `font-size: 0.8em`, `padding: 0 2dip`, активный цвет: `var(--chip-toggle-on)`.
 
@@ -102,8 +102,10 @@
 - Подвал (`footer`): `background: var(--bg-header)`, `padding: 5dip`, верхняя граница `1dip solid var(--border-color)`.
 - Размещение кнопок: кнопка отмены прижата влево через `margin-left: *`, кнопка действия справа (`.primary`).
 
-### 5.6. Выпадающие списки (`select`)
-- Один вид на всех окнах, общий стиль в `style.css`: высота текстового поля (строка текста, `4dip` и рамка `1dip` с каждой стороны, отдельной высоты нет), отступ текста `6dip`, рамка `var(--border-input)`, фокус `var(--border-focus)`, скругление `4dip`.
+### 5.6. Контролы: кнопки, поля, выпадающие списки (`button`, `input[type=text]`, `select`)
+- Один вид на всех окнах, общий стиль в `style.css` (`ux.md` 58): шрифт текста (`font: inherit`, не шрифт движка), строка `line-height: 1.3em`, `4dip` и рамка `1dip` сверху и снизу; отдельной высоты в dip нет, высота следует шрифту. Отступ текста поля и списка `6dip`, кнопки `12dip`; рамка `var(--border-input)`, фокус `var(--border-focus)`, скругление `4dip`.
+- Кнопка плоская: фон `var(--btn-default-bg)`, при наведении и нажатии `var(--btn-default-hover)`, текст `var(--text-main)`; основная `.primary` в `var(--btn-primary-bg)`. Кнопка своего вида (круглые иконки, «⋮» недавнего файла, переключатель видов потока) задает фон, рамку и отступы сама.
+- Ссылки (`.text-link`, плашки истории Go to Message): цвет `var(--text-link)`, свой в каждой теме (`ux.md` 61).
 - Страница задает только ширину и рамку неверного значения.
 - Редактируемый список (`select editable`): одна рамка, стрелка на фоне поля, как у остальных.
 - Строка списка, в котором нечего выбрать (`.empty-list`): отступы пункта, цвет подписи.
@@ -119,12 +121,8 @@
 1. **Единицы `px` вместо `dip`**:
    - `search-editor.css:175`: `.chip-search-message { padding: 2px 4px; }`.
    - `settings.htm`, `rule-editor.htm`: границы `1px solid` вместо `1dip solid`.
-2. **Отсутствие базового стиля кнопок**:
-   - Нет общего стиля тега `button`: кнопки панелей, диалогов и оверлеев статусов используют дефолтный стиль движка.
-3. **Фрагментация полей ввода**:
-   - Отсутствует глобальный стиль для `input[type=text]` в `style.css`.
-4. **Хардкод цвета ошибки**:
+2. **Хардкод цвета ошибки**:
    - `.chip-search-message` использует `color: red;` вместо темы `var(--log-error)`.
-5. **Мёртвые стили**:
+3. **Мёртвые стили**:
    - В `style.css` остаются неиспользуемые правила: `menu.window-menu`, `htmlarea.filter-input`, `plaintext.filter-input`.
 

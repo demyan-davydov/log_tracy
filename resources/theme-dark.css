@@ -37,12 +37,14 @@
 
     /* The list of sections of Settings; the labels of values */
     --bg-sidebar: #252526;
-    --text-label: #ccc;
+    --text-label: #9a9a9a; /* apart from --text-main, as #666 from #333 in the light theme */
 
     /* Inputs */
     --bg-input: #3c3c3c;
-    --border-input: #3e3e42;
+    --border-input: #5a5a5f;
     --border-focus: #0078d7;
+    /* the text of a link (.text-link): lighter than the accent, to read on the dark grounds */
+    --text-link: #4ea1ff;
     /* the edge of a dropdown list, so it stands apart from the window under it */
     --border-popup: #6a6a70;
     /* the edge of the menus (main-menu.css), faint */

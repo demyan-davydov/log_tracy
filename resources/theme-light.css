@@ -43,8 +43,10 @@
 
     /* Inputs */
     --bg-input: #fff;
-    --border-input: #ddd;
+    --border-input: #c2c2c2;
     --border-focus: #0078d7;
+    /* the text of a link (.text-link) */
+    --text-link: #0067c0;
     /* the edge of a dropdown list, so it stands apart from the window under it */
     --border-popup: #a6a6a6;
     /* the edge of the menus (main-menu.css), faint */

@@ -84,10 +84,17 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     highlights the item under the mouse, only that item while the mouse is over the list, with
     the accent of the menu items.
 
-58. **One dropdown everywhere.** The dropdown lists of every window, those that can be typed
-    in too, have one look and one height, that of a text field beside them (the smaller of the
-    two the app had). The style is shared (`style.css`, `select`); a page sets only a width and
-    the mark of a wrong value.
+58. **One look of the controls everywhere.** The buttons, text fields and dropdown lists (those
+    that can be typed in too) of every window are set in the font of the text, not the engine's,
+    and are as high as each other: one line height, the same padding and border above and below,
+    no height in dip of their own, so the height follows the font on every platform and at every
+    font size (the search field and the push buttons of the rule editor too). A button is flat,
+    in the colors of the theme, not the engine's gradient. The style is shared (`style.css`:
+    `button`, `input[type=text]`, `select`); a page sets only a width and the mark of a wrong
+    value. A button with a look of its own (a round icon, a link, a switch) sets it itself.
+61. **One color of links.** Every link (`.text-link`, the plates of the jump history) has one
+    color of its own in each theme (`--text-link`), bright enough to read on the dark grounds;
+    not the color of a border or of the accent of a button.
 
 ## Direct Manipulation
 

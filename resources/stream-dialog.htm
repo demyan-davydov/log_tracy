@@ -36,15 +36,7 @@
 
         .field { flow: horizontal; border-spacing: 10dip; }
         .field > label { width: 6em; white-space: nowrap; margin: * 0; /* Sciter: flexible margins center it vertically */ }
-        .field > input[type=text], .field > select { width: *; } /* the lists look as in style.css */
-        .field > input[type=text] {
-            padding: 4dip 6dip;
-            border: 1dip solid var(--border-input);
-            border-radius: 4dip;
-            background: var(--bg-input);
-            color: var(--text-main);
-        }
-        .field > input[type=text]:focus { border-color: var(--border-focus); outline: none; }
+        .field > input[type=text], .field > select { width: *; } /* the fields and the lists look as in style.css */
         .field > input.wrong, .field > input.wrong:focus,
         .field > select.wrong, .field > select.wrong:owns-focus { border-color: var(--log-error); }
 

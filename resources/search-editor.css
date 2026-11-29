@@ -4,10 +4,13 @@
     width: *;
     flow: horizontal-wrap;
     vertical-align: middle;
+    /* As high as the controls beside it (style.css: a line of 1.3em, 4dip and the border above and
+       below): a chip is 1.3em, its border and margin 2dip a side, the editor's padding 2dip. Empty,
+       its line is a gap of 1.3em with 1dip margins: the min-height makes up the 2dip */
     min-height: 1.6em;
-    padding: 1dip 2dip;
+    padding: 2dip 2dip;
     background: var(--bg-input);
-    border: 1dip solid var(--border-popup);
+    border: 1dip solid var(--border-input);
     border-radius: 3dip;
     cursor: text;
     transition: background-color linear 150ms, box-shadow ease-out 250ms;
@@ -140,6 +143,7 @@
 button.btn-chip-history {
     behavior: clickable;
     width: 12dip; /* its icon: the button has no text to size it */
+    padding: 4dip 7dip; /* about square, as high as the field beside it */
     stroke: var(--text-main);
 }
 
