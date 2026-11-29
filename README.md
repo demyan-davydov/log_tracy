@@ -1,6 +1,7 @@
 # Log Tracy
 
-**A modern DLT log viewer and investigation tool.** Stop reading logs. Start investigating.
+**A modern viewer and investigation tool for DLT and other logs.** Built for digging into a
+failure, not just watching log levels go by.
 
 Log Tracy is for automotive and embedded developers, test and integration engineers: anyone
 who gets a DLT capture with a bug report and has to find out what happened. It opens DLT and
