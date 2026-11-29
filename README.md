@@ -67,13 +67,14 @@ Log Tracy gets you from a huge capture to the messages that explain the failure.
 
 ## Download
 
-The latest release, for macOS (Apple silicon), Linux (x64) and Windows (x64):
+The latest release, for macOS (Apple silicon), Linux (x64, arm64) and Windows (x64):
 [github.com/demyan-davydov/log_tracy/releases/latest](https://github.com/demyan-davydov/log_tracy/releases/latest).
 
 - **macOS**: open the `.dmg` and drag Log Tracy into Applications, then open `sign.command`
   from the disk image once: the program isn't signed by Apple, and macOS won't start it
   otherwise.
-- **Linux** (Debian, Ubuntu): `sudo apt install ./LogTracy-<version>-linux-x64.deb`.
+- **Linux** (Debian, Ubuntu): `sudo apt install ./LogTracy-<version>-linux-<arch>.deb`, where
+  `<arch>` is `x64` or `arm64`.
 - **Windows**: unpack the `.zip` anywhere and run `log_tracy.exe`. The program isn't signed:
   on the first start SmartScreen warns about it, "More info", then "Run anyway".
 
