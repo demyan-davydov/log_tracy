@@ -6,16 +6,16 @@
 //! The meaning of an expression is PCRE2's with these settings: UTF mode,
 //! `\d \w \s \b` by the properties of Unicode (UCP: a letter of any script is of a
 //! word), `.` any character but `\n`, `$` only at the very end of a text (a line
-//! under `(?m)`), case by simple case folding of Unicode. An expression of the
-//! portable dialect (`utils/portable_regex`), which `TextRegex.of` writes in this
-//! syntax, is compiled without UCP: its `\b` is of ASCII words, as the dialect means.
+//! under `(?m)`), case by simple case folding of Unicode. `TextRegex.of` writes an
+//! expression of the portable dialect (`utils/portable_regex`) in this syntax; it is
+//! compiled the same way.
 //! A text that is not UTF-16 (a lone surrogate: a text cut, a log that is not
 //! what it says) is matched as if each lone surrogate were U+FFFD: of the same
 //! length, places in it hold.
 module utils.text_regex;
 
 import pcre2 : CompileError, Flags, getErrorMessage, MatchData, MatchStatus, Regex;
-import utils.portable_regex : ClassItem, GroupKind, Node, NodeKind, PortableRegex, RegexFlags;
+import utils.portable_regex : GroupKind, Node, NodeKind, PortableRegex, RegexFlags, Shorthand;
 import utils.text_search : TextPattern;
 
 //! A regular expression that is not valid; its message says why
@@ -65,20 +65,13 @@ struct TextRegex
     private Compiled _compiled;
     private immutable(wchar)[] _pattern;
     private bool _ignoreCase;
-    private bool _dialect; // of the portable dialect: compiled without UCP
 
     //! @throws RegexError if `pattern` is not a valid regular expression
     this(const(wchar)[] pattern, bool ignoreCase)
     {
-        this(pattern.idup, ignoreCase, false);
-    }
-
-    private this(immutable(wchar)[] pattern, bool ignoreCase, bool dialect)
-    {
-        _pattern = pattern;
+        _pattern = pattern.idup;
         _ignoreCase = ignoreCase;
-        _dialect = dialect;
-        _compiled = compile(_pattern, ignoreCase, dialect);
+        _compiled = compile(_pattern, ignoreCase);
     }
 
     //! @return `re` translated into the engine's syntax and compiled, its
@@ -89,7 +82,7 @@ struct TextRegex
 
         auto text = appender!(wchar[]);
         translate(re.root, re.flags, text);
-        return TextRegex(text[].idup, re.flags.ignoreCase, true);
+        return TextRegex(text[], re.flags.ignoreCase);
     }
 
     //! @returns the expression that finds `text` as it is, every character standing for itself
@@ -249,7 +242,7 @@ struct PlainText
             _byUnits = ByUnits(text, ignoreCase);
         const pattern = escaped(text);
         CompileError error;
-        auto compiled = tryCompile(pattern, ignoreCase, false, error);
+        auto compiled = tryCompile(pattern, ignoreCase, error);
         if (compiled.regex.valid)
         {
             _literal._compiled = compiled;
@@ -323,8 +316,7 @@ struct RegexSet
         immutable(TextRegex)[] joinable;
         foreach (ref one; all)
         {
-            // one join is compiled one way: by the dialect, without UCP, or not
-            if (canJoin(one._pattern) && (joinable.length == 0 || joinable[0]._dialect == one._dialect))
+            if (canJoin(one._pattern))
                 joinable ~= one;
             else
                 _apart ~= one;
@@ -385,7 +377,7 @@ struct RegexSet
                 continue;
             }
             try
-                _joins ~= compile(joined(group.members), false, group.members[0]._dialect);
+                _joins ~= compile(joined(group.members), false);
             catch (RegexError) // e.g. a group name used twice
                 _apart ~= group.members;
         }
@@ -426,8 +418,8 @@ struct RegexSet
 
 //! @brief Writes `node` in the syntax of PCRE2. The meaning of the dialect is spelled
 //! out where the engine's own differs (`^ $` under `m`: the ends of lines are `\n` only,
-//! and a `^` after a last `\n` is a place); `\b` is of ASCII words by the engine without UCP (the shorthands
-//! are ranges by the parser).
+//! and a `^` after a last `\n` is a place). The shorthands and `\b` are the engine's own,
+//! of Unicode.
 private void translate(Out)(const ref Node node, RegexFlags flags, ref Out text)
 {
     final switch (node.kind)
@@ -438,10 +430,11 @@ private void translate(Out)(const ref Node node, RegexFlags flags, ref Out text)
         writeChar(node.ch, text);
         break;
     case NodeKind.any:
-        text ~= flags.dotAll ? `[\s\S]`w : `[^\n]`w;
+        // `\p{Any}`, not `[\s\S]`: with UCP that class is a fifth slower
+        text ~= flags.dotAll ? `\p{Any}`w : `[^\n]`w;
         break;
     case NodeKind.charClass:
-        writeClass(node.items, node.negated, text);
+        writeClass(node, text);
         break;
     case NodeKind.textStart:
         text ~= flags.multiline ? `(?:^|(?<=\n))`w : `^`w;
@@ -523,10 +516,18 @@ private void writeRepeat(Out)(const ref Node node, RegexFlags flags, ref Out tex
         text ~= "?";
 }
 
-private void writeClass(Out)(const(ClassItem)[] items, bool negated, ref Out text)
+//! Writes a class; one shorthand alone bare (`[^\w]` as `\W`): the engine runs a class of
+//! one shorthand up to 1.5 times slower (docs/experiments/2026-11-25-pcre2-d.md)
+private void writeClass(Out)(const ref Node node, ref Out text)
 {
-    text ~= negated ? "[^" : "[";
-    foreach (item; items)
+    if (node.items.length == 0 && node.shorthands.length == 1)
+    {
+        const one = node.shorthands[0];
+        text ~= written(node.negated ? opposite(one) : one);
+        return;
+    }
+    text ~= node.negated ? "[^" : "[";
+    foreach (item; node.items)
     {
         writeChar(item.first, text, true);
         if (item.last != item.first)
@@ -535,7 +536,49 @@ private void writeClass(Out)(const(ClassItem)[] items, bool negated, ref Out tex
             writeChar(item.last, text, true);
         }
     }
+    foreach (one; node.shorthands)
+        text ~= written(one);
     text ~= "]";
+}
+
+//! @returns `shorthand` in the syntax of PCRE2
+private wstring written(Shorthand shorthand) pure nothrow @nogc
+{
+    final switch (shorthand)
+    {
+    case Shorthand.digit:
+        return `\d`;
+    case Shorthand.notDigit:
+        return `\D`;
+    case Shorthand.word:
+        return `\w`;
+    case Shorthand.notWord:
+        return `\W`;
+    case Shorthand.space:
+        return `\s`;
+    case Shorthand.notSpace:
+        return `\S`;
+    }
+}
+
+//! @returns the shorthand of the characters `shorthand` hasn't
+private Shorthand opposite(Shorthand shorthand) pure nothrow @nogc
+{
+    final switch (shorthand)
+    {
+    case Shorthand.digit:
+        return Shorthand.notDigit;
+    case Shorthand.notDigit:
+        return Shorthand.digit;
+    case Shorthand.word:
+        return Shorthand.notWord;
+    case Shorthand.notWord:
+        return Shorthand.word;
+    case Shorthand.space:
+        return Shorthand.notSpace;
+    case Shorthand.notSpace:
+        return Shorthand.space;
+    }
 }
 
 //! Writes a character to stand for itself, in a class (`inClass`) or outside
@@ -571,12 +614,12 @@ private void writePlain(Out)(dchar c, ref Out text)
 }
 
 //! @throws RegexError if `pattern` is not valid
-private Compiled compile(immutable(wchar)[] pattern, bool ignoreCase, bool dialect)
+private Compiled compile(immutable(wchar)[] pattern, bool ignoreCase)
 {
     import std.conv : to;
 
     CompileError error;
-    auto compiled = tryCompile(pattern, ignoreCase, dialect, error);
+    auto compiled = tryCompile(pattern, ignoreCase, error);
     if (!compiled.regex.valid)
     {
         char[256] buffer;
@@ -589,12 +632,11 @@ private Compiled compile(immutable(wchar)[] pattern, bool ignoreCase, bool diale
 private enum patternTooLarge = 120;
 
 //! @returns `pattern` compiled, its `regex` not valid if it isn't, and why in `error`
-private Compiled tryCompile(const(wchar)[] pattern, bool ignoreCase, bool dialect, out CompileError error)
+private Compiled tryCompile(const(wchar)[] pattern, bool ignoreCase, out CompileError error)
 {
     // `$` is the very end of a text, not before a last `\n`; UCP: `\w` takes the letters of any
-    // script, not so in the portable dialect
-    const flags = Flags.utf | (dialect ? Flags.none : Flags.ucp) | Flags.dollarEndOnly
-        | (ignoreCase ? Flags.caseless : Flags.none);
+    // script
+    const flags = Flags.utf | Flags.ucp | Flags.dollarEndOnly | (ignoreCase ? Flags.caseless : Flags.none);
     auto compiled = new Compiled(Regex.compile(pattern, flags, error));
     if (compiled.regex.valid && compiled.regex.jitEnabled)
     {
@@ -937,16 +979,21 @@ unittest
     const cases = [
         Case(`abc`, ``, "xabcx", true), Case(`abc`, ``, "ABC", false), Case(`abc`, `i`, "xABCx", true),
         Case(`ошибка`, `i`, "ОШИБКА", true), Case(`[а-я]+`, `i`, "Я", true),
-        // \d \w \b in the ASCII sense, as in JS
-        Case(`\d`, ``, "٣", false), Case(`\d+`, ``, "x42", true), Case(`\D`, ``, "٣", true),
-        Case(`\w`, ``, "ж", false), Case(`\W`, ``, "ж", true), Case(`\w`, ``, "_", true),
-        Case(`\ba`, ``, "жa", true), Case(`\ba`, ``, "ba", false), Case(`a\b`, ``, "a ", true),
-        Case(`a\B`, ``, "ab", true), Case(`a\B`, ``, "a.", false), Case(`\Ba`, ``, "жa", false),
-        Case(`[\d]`, ``, "٣", false), Case(`[^\d]`, ``, "٣", true), Case(`[x\D]`, ``, "1", false),
-        Case(`[x\D]`, ``, "ж", true), Case(`[^\W]`, ``, "ж", false), Case(`[^\W]`, ``, "q", true),
+        // \d \w \s \b by the properties of Unicode, as in the expressions of the window
+        Case(`\d`, ``, "٣", true), Case(`\d+`, ``, "x42", true), Case(`\D`, ``, "٣", false),
+        Case(`\d`, ``, "²", false), Case(`\w`, ``, "²", true), // a number, not a decimal digit
+        Case(`\w`, ``, "ж", true), Case(`\W`, ``, "ж", false), Case(`\w`, ``, "_", true),
+        Case(`\w`, ``, "\u0301", true), Case(`\w`, ``, ".", false), // a combining mark is of a word
+        Case(`\ba`, ``, "жa", false), Case(`\ba`, ``, " a", true), Case(`\ba`, ``, "ba", false),
+        Case(`a\b`, ``, "a ", true), Case(`a\B`, ``, "ab", true), Case(`a\B`, ``, "a.", false),
+        Case(`\Ba`, ``, "жa", true),
+        Case(`[\d]`, ``, "٣", true), Case(`[^\d]`, ``, "٣", false), Case(`[x\D]`, ``, "1", false),
+        Case(`[x\D]`, ``, "ж", true), Case(`[^\W]`, ``, "ж", true), Case(`[^\W]`, ``, ".", false),
+        Case(`[^x\D]`, ``, "٣", true), Case(`[^x\D]`, ``, "x", false), Case(`[a-c\d]+z`, ``, "b٣z", true),
         Case(`\s`, ``, "\t", true), Case(`[\S]`, ``, " ", false),
         // . is any character but \n; s takes \n too
         Case(`a.b`, ``, "a\rb", true), Case(`a.b`, ``, "a\nb", false), Case(`a.b`, `s`, "a\nb", true),
+        Case(`a.b`, `s`, "a😀b", true), // a pair of surrogates is one character
         // ^ $ are the ends of the text; m: of a line
         Case(`^b`, ``, "a\nb", false), Case(`^b`, `m`, "a\nb", true), Case(`a$`, ``, "a\n", false),
         Case(`a$`, `m`, "a\nb", true), Case(`^a$`, ``, "a", true), Case(`a$`, `m`, "a\rb", false),
@@ -957,8 +1004,9 @@ unittest
         Case(`\.\*\(\)\[\]\{\}\|\^\$\\\/\-`, ``, `.*()[]{}|^$\/-`, true),
         Case(`[\]\-\^\\]+`, ``, `]-^\`, true), Case(`[-a]`, ``, "-", true), Case(`\x41\t`, ``, "A\t", true),
         Case(`[&|~]`, ``, "~", true), Case(``, ``, "", true), Case(`a|`, ``, "b", true),
-        // \s is ASCII white space, as \d and \w are ASCII
-        Case(`\s`, ``, "\u00A0", false), Case(`\S`, ``, "\u00A0", true), Case(`[\s]`, ``, "\u2003", false),
+        // \s: the separators of Unicode and the controls of white space
+        Case(`\s`, ``, "\u00A0", true), Case(`\S`, ``, "\u00A0", false), Case(`[\s]`, ``, "\u2003", true),
+        Case(`\s`, ``, "\u0085", true), Case(`\s`, ``, "\u180E", true), Case(`\s`, ``, "\u200B", false),
         Case(`\s`, ``, "\x0B", true), Case(`[^\S]`, ``, "\f", true), Case(`[x\S]`, ``, " ", false),
         // \b, ^ and $ whatever the text around
         Case(`\bab\b`, ``, "x ab y", true), Case(`\bab\b`, ``, "xab", false), Case(`x\B`, ``, "x_", true),
@@ -982,7 +1030,8 @@ unittest
     assert(!re.capture("key=42"w, 3).found, "a group out of the match is not found");
     assert(re.capture("key=1x"w, 3) == Capture(true, 5, 6));
     assert(!re.capture("nothing"w, 0).found, "no match, nothing found");
-    assert(re.capture("ж=1"w, 0) == Capture(false, 0, 0), "\\w is ASCII");
+    assert(re.capture("ж=٣"w, 1) == Capture(true, 0, 1), "a letter and a digit of any script");
+    assert(re.capture("ж=٣"w, 2) == Capture(true, 2, 3));
 }
 
 @("TextRegex.capture: greedy and lazy quantifiers take as much or as little as they may")
@@ -1031,7 +1080,7 @@ unittest
     import std.conv : to;
 
     const set = RegexSet([portable(`\bok\b`), portable(`fail`, `i`), portable(`^a$`, `m`), re(`^z`)]);
-    assert(set._apart.length == 1, "the expression of the window apart from the translated ones");
+    assert(set._apart.length == 0, "the expression of the window with the translated ones");
     foreach (text; ["is ok"w, "okay"w, "жok"w, "FAIL"w, "x\na"w, "x\ra"w, "ba"w, "x\nz"w, "z"w, "a\nb"w])
     {
         bool any = false;
@@ -1039,6 +1088,20 @@ unittest
             any = any || one.foundIn(text);
         assert(set.foundIn(text) == any, "as any of them on \"" ~ text.to!string ~ "\"");
     }
+}
+
+@("TextRegex.of: a shorthand alone is written bare, in a class as it is, a dot under s as any character")
+unittest
+{
+    // Bare: the engine runs a class of one shorthand up to 1.5 times slower
+    assert(portable(`\w+\s\D`)._pattern == `\w+\s\D`w);
+    assert(portable(`[\d]`)._pattern == `\d`w);
+    assert(portable(`[^\w]`)._pattern == `\W`w);
+    assert(portable(`[^\W]`)._pattern == `\w`w);
+    assert(portable(`[^x\D]`)._pattern == `[^x\D]`w);
+    assert(portable(`[\s\d]`)._pattern == `[\s\d]`w);
+    assert(portable(`a.`, `s`)._pattern == `a\p{Any}`w);
+    assert(portable(`a.`)._pattern == `a[^\n]`w);
 }
 
 @("TextRegex.of: \\b and \\B are the engine's own, ^ and $ under m a lookaround of one line break")
@@ -1619,16 +1682,16 @@ unittest
     assert(found == 20);
 }
 
-@("RegexSet: an expression of the window and one of the dialect keep each its meaning of a word")
+@("RegexSet: an expression of the window and one of the dialect are joined, a word the same for both")
 unittest
 {
-    // `\b` of the window is of Unicode words, of the dialect of ASCII ones
     foreach (set; [RegexSet([re(`\bок\b`), portable(`a\b`)]), RegexSet([portable(`a\b`), re(`\bок\b`)]),
             RegexSet([re(`\bок\b`), re(`zz`), portable(`a\b`), portable(`yy`)])])
     {
-        assert(set.foundIn("aж"w), "a Cyrillic letter is no word character for the dialect");
-        assert(!set.foundIn("срок"w), "and is one for the window");
-        assert(set.foundIn("всё ок."w));
+        assert(set._apart.length == 0);
+        assert(!set.foundIn("aж"w), "a Cyrillic letter is a word character for the dialect");
+        assert(!set.foundIn("срок"w), "and for the window");
+        assert(set.foundIn("всё ок."w) && set.foundIn("a."w));
         assert(!set.foundIn("ab"w));
     }
 }

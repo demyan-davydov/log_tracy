@@ -1167,7 +1167,7 @@ unittest
     make(msg, Record("a42"));
     assert(onTag.matches(msg));
     make(msg, Record("٣"));
-    assert(!onTag.matches(msg), "the dialect's \\d is ASCII");
+    assert(onTag.matches(msg), "\\d takes the digits of any script");
     const onPayload = regexCondition(testColumns, "payload", digits);
     make(msg, Record("x", 1, 2, 0, LogLevel.Info, "code 7"));
     assert(onPayload.matches(msg));

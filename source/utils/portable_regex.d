@@ -1,10 +1,12 @@
 //! The portable dialect of regular expressions: parses a pattern into a tree,
 //! refusing, with its position, what the common dialects (JS, Python `re`,
-//! PCRE, Java, .NET) read differently. The meaning of the tree is fixed here,
-//! not by an engine: `\d \w \s \b` are ASCII, `.` is any character but `\n`,
-//! `^ $` are the ends of the text (of a line under `m`), `i` compares letters by
-//! simple case folding of Unicode. `utils/text_regex` translates the tree for
-//! its engine (docs/stories/record-sets.md).
+//! PCRE, Java, .NET) read differently. The meaning of the tree is fixed here:
+//! `.` is any character but `\n`, `^ $` are the ends of the text (of a line
+//! under `m`), `i` compares letters by simple case folding of Unicode.
+//! `\d \w \s \b` are of Unicode (`Shorthand`), in the expressions of the window
+//! too: the one place the dialects differ and the dialect takes a side (some of
+//! them read these as ASCII by default). `utils/text_regex` translates the tree
+//! for its engine (docs/stories/record-sets.md).
 module utils.portable_regex;
 
 import std.typecons : Nullable;
@@ -46,7 +48,7 @@ enum NodeKind
     empty, //!< matches the empty text
     literal, //!< one character, `Node.ch`
     any, //!< `.`
-    charClass, //!< `[...]`, `\d`, `\W` and alike: the ranges `Node.items`, `Node.negated`
+    charClass, //!< `[...]`, `\d`, `\W` and alike: `Node.items` and `Node.shorthands`, `Node.negated`
     textStart, //!< `^`
     textEnd, //!< `$`
     wordBoundary, //!< `\b`
@@ -73,36 +75,15 @@ struct ClassItem
     dchar last;
 }
 
-//! The characters of `\d`, in order: the meaning of the dialect, ASCII as in JS
-immutable ClassItem[] digitRanges = [ClassItem('0', '9')];
-
-//! The characters of `\w`, in order; `\b` is a boundary between them and others
-immutable ClassItem[] wordRanges = [ClassItem('0', '9'), ClassItem('A', 'Z'), ClassItem('_', '_'), ClassItem('a', 'z')];
-
-//! The characters of `\s`, in order: ASCII white space, `\t \n \v \f \r` and the space
-immutable ClassItem[] spaceRanges = [ClassItem('\t', '\r'), ClassItem(' ', ' ')];
-
-//! @return the code points (no surrogates) not in `ranges`, which are in order and apart
-immutable(ClassItem)[] complementOf(const(ClassItem)[] ranges) pure @safe
+//! A shorthand of a set of characters, by the properties of Unicode
+enum Shorthand
 {
-    enum dchar lastCodePoint = 0x10FFFF;
-    immutable ClassItem surrogates = ClassItem(0xD800, 0xDFFF);
-    import std.algorithm : sort;
-
-    ClassItem[] all = ranges.dup ~ surrogates;
-    all.sort!((a, b) => a.first < b.first);
-    immutable(ClassItem)[] result;
-    dchar next = 0; // the first not yet covered
-    foreach (range; all)
-    {
-        if (range.first > next)
-            result ~= ClassItem(next, cast(dchar)(range.first - 1));
-        if (range.last + 1 > next)
-            next = cast(dchar)(range.last + 1);
-    }
-    if (next <= lastCodePoint)
-        result ~= ClassItem(next, lastCodePoint);
-    return result;
+    digit, //!< `\d`: a decimal digit of any script (Nd)
+    notDigit, //!< `\D`
+    word, //!< `\w`: a letter, a number, a non-spacing mark or a connector as `_` (L, N, Mn, Pc); `\b` bounds these
+    notWord, //!< `\W`
+    space, //!< `\s`: a separator (Z) or white space: `\t \n \v \f \r`, U+0085, U+180E
+    notSpace, //!< `\S`
 }
 
 //! A node of the tree of an expression
@@ -111,6 +92,7 @@ struct Node
     NodeKind kind;
     dchar ch; // literal
     immutable(ClassItem)[] items; // charClass
+    immutable(Shorthand)[] shorthands; // charClass
     bool negated; // charClass
     GroupKind group; // group
     size_t number; // group: the number of a capturing group, from 1
@@ -455,7 +437,7 @@ private:
         switch (c)
         {
         case 'd', 'D', 'w', 'W', 's', 'S':
-            return charClass(shorthandRanges(c), isUpper(c));
+            return charClass(null, [shorthandOf(c)], false);
         case 'b':
             return immutable Node(NodeKind.wordBoundary);
         case 'B':
@@ -509,6 +491,7 @@ private:
         if (peek == ']')
             refuse(Refusal.unsupported, pos, "a ']' first in a class differs between dialects: write '\\]'");
         immutable(ClassItem)[] items;
+        immutable(Shorthand)[] shorthands;
         while (true)
         {
             if (atEnd)
@@ -517,25 +500,29 @@ private:
                 break;
             checkSetOperation();
             const itemAt = pos;
-            bool isShorthand;
-            auto item = classItem(isShorthand);
+            dchar first;
+            Shorthand shorthand;
+            const isShorthand = classItem(first, shorthand);
             if (peek == '-' && peek(1) != ']' && pos + 1 < text.length)
             {
                 ++pos; // -
                 checkSetOperation(pos - 1);
                 const endAt = pos;
-                bool endIsShorthand;
-                auto end = classItem(endIsShorthand);
-                if (isShorthand || endIsShorthand)
+                dchar last;
+                Shorthand endShorthand;
+                if (classItem(last, endShorthand) || isShorthand)
                     refuse(Refusal.unsupported, endAt - 1, "a range of a shorthand differs between dialects");
-                if (end[0].first < item[0].first)
+                if (last < first)
                     refuse(Refusal.invalid, itemAt, "the range goes down");
-                item = [ClassItem(item[0].first, end[0].first)];
+                items ~= ClassItem(first, last);
             }
-            items ~= item;
+            else if (isShorthand)
+                shorthands ~= shorthand;
+            else
+                items ~= ClassItem(first, first);
         }
         ++pos; // ]
-        return charClass(items, negated);
+        return charClass(items, shorthands, negated);
     }
 
     //! Refuses `&&`, `--`, `||`, `~~` at `at`: set operations in some dialects
@@ -549,8 +536,8 @@ private:
     }
 
     //! Reads one character or shorthand of a class
-    //! @return its ranges: one character, or the ranges of a shorthand (`isShorthand`)
-    immutable(ClassItem)[] classItem(out bool isShorthand)
+    //! @return true for a shorthand, in `shorthand`; false for a character, in `ch`
+    bool classItem(out dchar ch, out Shorthand shorthand)
     {
         const at = pos;
         const c = peek;
@@ -558,47 +545,52 @@ private:
             refuse(Refusal.unsupported, at, "a '[' in a class differs between dialects: write '\\['");
         ++pos;
         if (c != '\\')
-            return [ClassItem(c, c)];
+        {
+            ch = c;
+            return false;
+        }
         if (atEnd)
             refuse(Refusal.invalid, at, "missing ']'");
         const e = peek;
         ++pos;
         switch (e)
         {
-        case 'd', 'w', 's':
-            isShorthand = true;
-            return shorthandRanges(e);
-        case 'D', 'W', 'S':
-            isShorthand = true;
-            return complementOf(shorthandRanges(e)); // a class may hold more: no negation of the whole
+        case 'd', 'D', 'w', 'W', 's', 'S':
+            shorthand = shorthandOf(e);
+            return true;
         case 'b', 'B':
             refuse(Refusal.unsupported, at, "'\\" ~ e.toUtf8 ~ "' in a class differs between dialects");
         default:
-            const ch = escapedChar(e, at);
-            return [ClassItem(ch, ch)];
+            ch = escapedChar(e, at);
+            return false;
         }
     }
 
-    //! The ranges of shorthand `c` (`\d`, `\D` and alike), not negated
-    static immutable(ClassItem)[] shorthandRanges(dchar c)
+    //! The shorthand `\c`, `c` one of `dDwWsS`
+    static Shorthand shorthandOf(dchar c)
     {
-        switch (c | 0x20)
+        switch (c)
         {
         case 'd':
-            return digitRanges;
+            return Shorthand.digit;
+        case 'D':
+            return Shorthand.notDigit;
         case 'w':
-            return wordRanges;
+            return Shorthand.word;
+        case 'W':
+            return Shorthand.notWord;
+        case 's':
+            return Shorthand.space;
         default:
-            return spaceRanges;
+            return Shorthand.notSpace;
         }
     }
 
-    static bool isUpper(dchar c) => c >= 'A' && c <= 'Z';
-
-    static immutable(Node) charClass(immutable(ClassItem)[] items, bool negated)
+    static immutable(Node) charClass(immutable(ClassItem)[] items, immutable(Shorthand)[] shorthands, bool negated)
     {
         Node result = Node(NodeKind.charClass);
         result.items = items;
+        result.shorthands = shorthands;
         result.negated = negated;
         return cast(immutable) result;
     }
@@ -771,11 +763,17 @@ unittest
     assert(PortableRegex.parse(`abc`).groupCount == 0);
 }
 
-@("complementOf: the code points out of the ranges, surrogates left out")
+@("PortableRegex: a shorthand is kept as one, in a class beside its ranges")
 unittest
 {
-    assert(complementOf(digitRanges) == [ClassItem(0, '/'), ClassItem(':', 0xD7FF), ClassItem(0xE000, 0x10FFFF)]);
-    assert(complementOf(null) == [ClassItem(0, 0xD7FF), ClassItem(0xE000, 0x10FFFF)]);
-    assert(complementOf([ClassItem(0, 0x10FFFF)]) == null);
-    assert(complementOf([ClassItem(0x10FFFF, 0x10FFFF)]) == [ClassItem(0, 0xD7FF), ClassItem(0xE000, 0x10FFFE)]);
+    const alone = PortableRegex.parse(`\D`);
+    assert(alone.root.kind == NodeKind.charClass && !alone.root.negated);
+    assert(alone.root.shorthands == [Shorthand.notDigit] && alone.root.items.length == 0);
+    const mixed = PortableRegex.parse(`[^a-c\w\Sx]`);
+    assert(mixed.root.negated);
+    assert(mixed.root.items == [ClassItem('a', 'c'), ClassItem('x', 'x')]);
+    assert(mixed.root.shorthands == [Shorthand.word, Shorthand.notSpace]);
+    const all = PortableRegex.parse(`[\d\D\w\W\s\S]`);
+    with (Shorthand)
+        assert(all.root.shorthands == [digit, notDigit, word, notWord, space, notSpace]);
 }

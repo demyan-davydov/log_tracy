@@ -361,7 +361,7 @@ unittest
 unittest
 {
     auto t = TestRecords.make();
-    assert(t.matched(Predicate.matching("payload", re(`id=\d`))) == [0], "\\d is ASCII");
+    assert(t.matched(Predicate.matching("payload", re(`id=\d`))) == [0, 2], "\\d takes the digits of any script");
     assert(t.matched(Predicate.matching("tag", re(`^d`, "i"))) == [2, 3]);
 }
 
