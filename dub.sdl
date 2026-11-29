@@ -2,7 +2,7 @@ name "log_tracy"
 description "DLT file viewer"
 authors "Demian Davidov"
 copyright "Copyright © 2026, Demian Davidov"
-license "proprietary"
+license "MIT"
 dependency "dxml" version="~>0.4.5"
 stringImportPaths "resources" // the files of the interface, built in by ui/app_resources
 
