@@ -91,10 +91,13 @@
     --anchor-refused: #d07070;
 
     /* Details Panel */
-    --bg-details: #252526;
+    --bg-details: #2a2a2c; /* a card (the groups of the rule editor) seen on --bg-main */
     --bg-search-pending: #3d3520;
     --bg-input-search-pending: #54451c;
-    --input-glow: rgba(70, 160, 255, 0.8); /* the glow of the focused search field */
+    --input-glow: rgba(70, 160, 255, 0.45); /* the glow of the focused search field: fainter, it lit the header of the table under it */
+    /* the color of the shadows: darker than in the light theme, to be seen on the dark grounds */
+    --shadow-color: rgba(0, 0, 0, 0.5);
+    --slider-knob: #c8c8c8; /* the knob of a slider (slider.js): white glared */
     --search-state-synced: #5cbf7a;
     --search-state-pending: #f0c765;
 

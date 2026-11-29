@@ -115,7 +115,7 @@ popup.notice {
     border: 1dip solid var(--border-color);
     border-radius: 6dip;
     padding: 6dip 12dip;
-    box-shadow: 0 2dip 8dip rgba(0, 0, 0, 0.25);
+    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
 }
 
 popup.notice.below {
@@ -139,5 +139,5 @@ popup.column-tip {
     border: 1dip solid var(--border-color);
     border-radius: 0 4.5pt 4.5pt 4.5pt;
     padding: 2pt 6pt;
-    box-shadow: 0 1.5pt 4.5pt rgba(0, 0, 0, 0.2);
+    box-shadow: 0 1.5pt 4.5pt var(--shadow-color);
 }

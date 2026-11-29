@@ -30,13 +30,11 @@
 
 | Уровень / Назначение | Размер | Жирность | Цвет | Селекторы |
 | :--- | :--- | :--- | :--- | :--- |
-| **Display Title** | `15dip` | `600` | `var(--text-main)` | `.placeholder-title` |
-| **Section Title** | `1.25em` (~`15-16dip`) | `600` | `var(--text-main)` | `.section-title` (в диалогах) |
-| **Status Title** | `15dip` (compact: `13dip`) | `600` | `var(--text-main)` | `.status-title` |
+| **Title** | `12pt` (compact status: `10pt`) | `600` | `var(--text-main)` | `.placeholder-title`, `.section-title` (Settings), `.status-title` |
 | **Base Body / Controls** | `1em` | `400` | `var(--text-main)` | `body`, `.row`, `.tab`, кнопки, поля ввода |
-| **Secondary / Hints** | `0.9em` / `0.85em` | `400` (Opened: `600`) | `var(--text-label)` | `.hint`, `.filters-empty`, `.recent-file-dir`, `.recent-file-when` |
+| **Secondary / Hints** | `0.9em` | `400` (Opened: `600`) | `var(--text-label)` | `.hint`, `.filters-empty`, `.recent-file-dir`, `.recent-file-when` |
 | **Micro / Badges** | `0.8em` / `10dip` | `700` (бейджи), `400` (флаги) | `var(--text-label)` | `.chip-toggle`, `.recent-file-badge`, `.history-flag` |
-| **Error / Alerts** | `0.85em` | `400` | `var(--log-error)` | `.filter-note`, `.recent-file-note`, `.row-error` |
+| **Error / Alerts** | `0.9em` | `400` | `var(--log-error)` | `.filter-note`, `.recent-file-note`, `.row-error` |
 
 ---
 
@@ -59,11 +57,16 @@
 
 | Уровень | Радиус | Элементы |
 | :--- | :--- | :--- |
-| **Sharp / Micro** | `2dip` – `3dip` | Поле поиска `.chip-editor`, выпадающий список истории, чипы правил `.filter-chip` |
-| **Control** | `4dip` | Текстовые поля `input[type=text]`, заголовки наборов `.filter-set-head`, теги клавиш `<kbd>`, палитра цветов `.swatch` |
-| **Card / Tab** | `6dip` – `7dip` | Строки недавних файлов `.recent-file`, табы разделов настроек `.section-tab`, вкладки документа `.tab` (`7dip 7dip 0 0`) |
-| **Group Box** | `8dip` | Карточки группировки `.group` (в `rule-editor.htm`) |
-| **Circular** | `8dip` (16x16), `13dip` (26x26) | Круглые кнопки действий `.tab-close`, `.filter-button`, `.kept-remove`, кнопка `#btn-add-tab` |
+| **Micro** | `2dip` | Мелкое: переключатели чипа `.chip-toggle`, пункты истории поиска |
+| **Control** | `4dip` | Кнопки, поля, списки, поле поиска `.chip-editor` и его чипы, список истории, чипы правил `.filter-chip`, заголовки наборов, `<kbd>`, `.swatch` |
+| **Card** | `6dip` | Строки недавних файлов, бейдж и «⋮» недавнего файла, табы разделов настроек |
+| **Group Box** | `8dip` | Карточки `.group` (`rule-editor.htm`), пункты меню |
+| **Popup** | `12dip` | Меню и открытые списки |
+| **Circular** | половина размера | Круглые элементы: `.tab-close` (16/8), `#btn-add-tab` и кнопка меню (26/13), `.btn-bottom-panel` (24/12), слайдер (20/10). Не подчиняются шкале |
+
+Вне шкалы намеренно: вкладки документа `7dip 7dip 0 0` (и подсказка над ними); радиусы в `pt` у нижней полосы и в `em` у чипов текста и плашки формата, которые растут со шрифтом.
+
+**Тени:** два вида, цвет из темы `var(--shadow-color)` (светлая `0.25`, темная `0.5`): малая `0 1dip 2dip` (ручка слайдера), средняя `0 2dip 6dip` (всплывающие списки, наведенный чип фильтра, карточки Settings). «Язычок» чипа фильтра со своей тенью, смещенной влево.
 
 ---
 
@@ -119,11 +122,4 @@
 
 ## 6. Реестр выявленных противоречий для будущей нормализации
 
-1. **Единицы `px` вместо `dip`**:
-   - `search-editor.css:175`: `.chip-search-message { padding: 2px 4px; }`.
-   - `settings.htm`, `rule-editor.htm`: границы `1px solid` вместо `1dip solid`.
-2. **Хардкод цвета ошибки**:
-   - `.chip-search-message` использует `color: red;` вместо темы `var(--log-error)`.
-3. **Мёртвые стили**:
-   - В `style.css` остаются неиспользуемые правила: `menu.window-menu`, `htmlarea.filter-input`, `plaintext.filter-input`.
-
+Сейчас противоречий не известно: `px` в стилях не осталось, цвет ошибки и мёртвые стили исправлены.

@@ -175,6 +175,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     exception: a line wider than the widest column (`maxFitWidth`, 100 000 px; a record of 64 KB
     can be ~4 times wider) is cut and ends in `…` at the right side of its cell; selecting,
     copying and searching still take the whole record.
+    The values of the auxiliary columns matter less than the Payload: they are in a smaller font
+    (8pt) than the titles of the header (10pt) on purpose. Every title of the header is
+    centered and every value is at the right of its cell, except the Payload: its title and its
+    text are at the left.
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
     painted whole: its anchor cell is filled with the color, solid, on a selected row too, and its
     Index cell shows it as a gradient from the left edge fading out at about a third of the cell;
@@ -362,7 +366,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the other cells, the text of every other column (the anchor, the Index, the columns of the
     format; their marks with it) stays aligned in the part of its cell on the screen while the
     row is cut by the top or the bottom of the rows, never out of its cell's paddings. The
-    Payload does not move.
+    Payload does not move. That text is centered in the part of its cell on the screen (in the
+    whole cell while the row is all seen), not at the top by the first line of the Payload:
+    on purpose.
 46. **Scroll bars of the log tables.** Both (down the rows and, with single-line rows, sideways)
     behave the same and lie over the edge of the rows, taking no room from them. Either can be
     turned off. A bar is not shown while there is nothing to scroll that way; otherwise it is

@@ -42,7 +42,7 @@
         main { size: *; overflow-y: auto; padding: 16dip 20dip; }
         .section { flow: vertical; border-spacing: 12dip; }
         .section:not(.active) { display: none; }
-        .section-title { font-size: 1.25em; font-weight: 600; }
+        .section-title { font-size: 12pt; font-weight: 600; } /* a title, as the others of the app */
         .hint { color: var(--text-label); font-size: 0.9em; }
 
         .setting-group { margin-bottom: 0; }
@@ -123,7 +123,7 @@
         .column-cell.shifting { transition: transform cubic-out 150ms; }
         .column-cell.dragging {
             z-index: 10;
-            box-shadow: 0 1dip 6dip rgba(0, 0, 0, 0.25);
+            box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
         }
         .column-cell.dragging.settling { transition: transform cubic-out 150ms; }
         #column-drop-marker {
@@ -182,7 +182,7 @@
             background: var(--bg-table);
             color: var(--text-main);
             font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
-            font-size: 12dip;
+            font-size: 9pt;
         }
         .theme-sample .sample-row { flow: horizontal; white-space: nowrap; background: var(--bg-row); }
         .theme-sample .sample-row:nth-child(odd) { background: var(--bg-row-stripe); }

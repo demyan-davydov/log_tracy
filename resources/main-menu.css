@@ -142,17 +142,19 @@ menu li span.format-note {
     font-weight: normal;
 }
 
-/* An item with a nested menu: its arrow */
+/* An item with a nested menu: its arrow, a thin chevron in the color of the shortcuts (not
+   Sciter's filled black one, heavier than the text). The SVG takes the stroke of the item */
 menu li:has-child-of-type(menu) {
-    foreground-image: url(stock:arrow-right);
+    foreground-image: url(icons/chevron-right.svg);
     foreground-repeat: no-repeat;
-    foreground-position: top 50% right 2dip;
+    foreground-position: top 50% right 4dip;
+    foreground-size: 12dip 12dip;
+    stroke: var(--text-label);
 }
 
 menu li:has-child-of-type(menu):rtl {
-    foreground-image: url(stock:arrow-left);
-    foreground-repeat: no-repeat;
-    foreground-position: top 50% left 2dip;
+    foreground-image: url(icons/chevron-left.svg);
+    foreground-position: top 50% left 4dip;
 }
 
 /* The current item: a grey highlight, rounded. Sciter's own is a foreground

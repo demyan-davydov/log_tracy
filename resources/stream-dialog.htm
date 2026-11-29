@@ -17,20 +17,25 @@
         body { flow: vertical; }
         main { size: *; padding: 16dip 20dip; flow: vertical; border-spacing: 10dip; }
 
-        /* The kinds, as a switch: the chosen one filled */
-        #kinds { flow: horizontal; border-spacing: 2dip; }
+        /* The kinds, as a segmented switch: the buttons side by side on one border (each but the
+           first over the right edge of the one before), rounded at the ends; the chosen one filled */
+        #kinds { flow: horizontal; }
         #kinds > button {
             padding: 4dip 14dip;
-            border: 1dip solid var(--border-color);
-            border-radius: 4dip;
+            border: 1dip solid var(--border-input);
+            border-radius: 0;
             background: var(--bg-header);
             color: var(--text-main);
             white-space: nowrap;
         }
+        #kinds > button + button { margin-left: -1dip; }
+        #kinds > button:first-child { border-radius: 4dip 0 0 4dip; }
+        #kinds > button:last-child { border-radius: 0 4dip 4dip 0; }
         #kinds > button:hover { border-color: var(--btn-primary-bg); }
         #kinds > button:focus { outline: 2dip solid var(--border-focus) 1dip; }
         #kinds > button.chosen, #kinds > button.chosen:active {
             background: var(--btn-primary-bg);
+            border-color: var(--btn-primary-border);
             color: var(--btn-primary-text);
         }
 
@@ -41,7 +46,7 @@
         .field > select.wrong, .field > select.wrong:owns-focus { border-color: var(--log-error); }
 
         /* Why a field marked wrong is: a line of its own, so that nothing moves */
-        #problem { font-size: 0.85em; color: var(--log-error); min-height: 1.2em; }
+        #problem { font-size: 0.9em; color: var(--log-error); min-height: 1.2em; }
 
         /* Only the fields of the chosen kind (the attribute kind of main) */
         .group { flow: vertical; border-spacing: 8dip; }

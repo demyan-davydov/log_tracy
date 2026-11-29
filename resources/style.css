@@ -85,12 +85,16 @@ header {
 .placeholder-title {
     margin-top: 16dip;
     text-align: center;
-    font-size: 15dip;
+    font-size: 12pt; /* a title: as the ones of the status views and of the sections of Settings */
     font-weight: 600;
 }
 
 .placeholder-title kbd {
-    padding: 1dip 5dip;
+    display: inline-block; /* inline, its padding and border were not drawn: it stuck to the brackets */
+    margin: 0 1dip;
+    padding: 0 4dip;
+    line-height: 1.3em;
+    vertical-align: baseline;
     border: 1dip solid var(--border-color);
     border-radius: 4dip;
     background: var(--bg-header);
@@ -106,7 +110,7 @@ header {
 
 .recent-files-header {
     margin: 0 10dip 6dip;
-    font-size: 0.85em;
+    font-size: 0.9em;
     font-weight: 600;
     color: var(--text-label);
 }
@@ -130,7 +134,7 @@ header {
     size: 32dip;
     margin: * 10dip * 0;
     border: 1dip solid var(--border-color);
-    border-radius: 7dip;
+    border-radius: 6dip;
     background: var(--bg-header);
     color: var(--text-label);
     font-size: 8pt;
@@ -170,7 +174,7 @@ header {
 /* When the file was worked with last, or "Opened" for an open one */
 .recent-file-when {
     margin-left: 8dip;
-    font-size: 0.85em;
+    font-size: 0.9em;
     white-space: nowrap;
     color: var(--text-label);
 }
@@ -194,7 +198,7 @@ header {
     /* the edge of the controls: it shows on the hovered row it stands on (--border-color is about
        the ground of that row in the dark theme) */
     border: 1dip solid var(--border-input);
-    border-radius: 5dip;
+    border-radius: 6dip;
     background: none;
     foreground-image: url(icons/more.svg);
     foreground-repeat: no-repeat;
@@ -224,7 +228,7 @@ header {
 .recent-file-note {
     width: *;
     margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
-    font-size: 0.85em;
+    font-size: 0.9em;
     overflow-x: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -238,7 +242,7 @@ header {
 /* Folders have separators: path-ellipsis cuts them in the middle */
 .recent-file-dir {
     margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
-    font-size: 0.85em;
+    font-size: 0.9em;
     color: var(--text-label);
     text-overflow: path-ellipsis;
 }
@@ -530,16 +534,18 @@ frameset > splitter:active {
    a circle left of the tabs. Clickable, not a button: the keys stay where they were */
 .bottom-tabs > .btn-bottom-panel { /* over the stroke of the .icon-* rule */
     behavior: clickable;
-    width: 16pt;
-    height: 16pt;
+    /* As near the "+" of the tabs (26dip, 14dip its icon) as the strip holds: 24dip of its 28 are
+       left by its border and its bottom padding */
+    width: 24dip;
+    height: 24dip;
     margin: * 3pt * 0; /* Sciter: flexible margins center it vertically */
     padding: 0;
-    foreground-size: 12dip 12dip;
+    foreground-size: 14dip 14dip;
     stroke: var(--tab-text);
     fill: var(--tab-text);
     background: transparent;
     border: none;
-    border-radius: 8pt;
+    border-radius: 12dip; /* round */
     cursor: default;
     transition: background-color linear 120ms;
 }
@@ -877,7 +883,7 @@ input[type=text].filter-name-edit {
     height: 1.6em;
     padding: 0 3dip;
     border: 1dip solid var(--chip-border);
-    border-radius: 3dip;
+    border-radius: 4dip;
     background: var(--bg-main);
     position: relative; /* for its .filter-chip-actions */
     box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); /* no shadow: it grows and fades in, shrinks and fades out */
@@ -886,7 +892,7 @@ input[type=text].filter-name-edit {
 
 /* A soft shadow under the rule the mouse is on */
 .filter-chip:hover {
-    box-shadow: 0 2dip 6dip rgba(0, 0, 0, 0.25);
+    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
 }
 
 /* The page is tinted (--page-filters-bg): a hover of its own tint */
@@ -907,7 +913,7 @@ input[type=text].filter-name-edit {
 
 .filter-note {
     padding: 0 0 2pt 40dip; /* under the chips */
-    font-size: 0.85em;
+    font-size: 0.9em;
     color: var(--log-error);
 }
 
@@ -996,7 +1002,7 @@ input[type=text].filter-name-edit {
     /* The tab's shadow, here: the window clips what is inside it, not its own
        shadow. The chip's one, moved left and not spread to the right, so it
        doesn't darken the chip */
-    border-radius: 3dip 0 0 3dip;
+    border-radius: 4dip 0 0 4dip;
     box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
     transition: box-shadow ease-out 200ms;
 }
@@ -1004,7 +1010,7 @@ input[type=text].filter-name-edit {
 .filter-chip:hover > .filter-chip-actions {
     visibility: visible;
     animation: none;
-    box-shadow: -1dip 2dip 6dip -1dip rgba(0, 0, 0, 0.25);
+    box-shadow: -1dip 2dip 6dip -1dip var(--shadow-color);
 }
 
 @keyframes filter-tab-keep {
@@ -1023,7 +1029,7 @@ input[type=text].filter-name-edit {
     padding: 0 1dip 0 3dip; /* the right one over the chip's border */
     border: 1dip solid var(--chip-border);
     border-right: none;
-    border-radius: 3dip 0 0 3dip;
+    border-radius: 4dip 0 0 4dip;
     background: var(--page-filters-hover);
     transform: translate(100%, 0dip); /* Sciter: 0 needs a unit */
     transition: transform cubic-out 200ms;
@@ -1167,7 +1173,7 @@ main {
 .setting-group label {
     display: block;
     margin-bottom: 5dip;
-    font-weight: bold;
+    font-weight: 600; /* as every other heading */
 }
 
 .setting-group select {
@@ -1325,51 +1331,6 @@ button.primary {
     border: 1dip solid var(--btn-primary-border);
 }
 
-/* Native Menu */
-menu.window-menu {
-    behavior: window-menu;
-    display: none;
-    /* Safely hide from layout */
-}
-
-htmlarea.filter-input[multiline="false"] {
-    display: inline-block;
-    height: 30dip;
-    width: 200dip;
-    border: 1dip solid red;
-    white-space: nowrap;
-    /* Запрещаем перенос строк */
-    overflow-x: auto;
-    /* Позволяем скроллить текст по горизонтали */
-    /* Ограничиваем высоту одной строкой */
-    vertical-align: middle;
-    behavior: htmlarea;
-    /* Явно указываем поведение */
-    edit-selection-on-unused-char: false;
-}
-
-plaintext.filter-input {
-    //behavior: code;
-    /* Специальное поведение для подсветки */
-    flow: horizontal;
-    white-space: nowrap;
-    overflow-y: hidden;
-    height: 30dip;
-    size: *;
-}
-
-/* Описываем стили для ваших "красивых" элементов */
-plaintext.filter-input span.keyword {
-    color: blue;
-    font-weight: bold;
-}
-
-plaintext.filter-input span.number {
-    color: green;
-    background: #eee;
-    border-radius: 3dip;
-}
-
 /* A slider (slider.js), drawn like a switch: a rounded track with a white
    knob, the part left of the knob filled with the accent as a switch that is
    on, marks under it, the value on its right. No transitions: with one on
@@ -1410,8 +1371,8 @@ plaintext.filter-input span.number {
     width: 16dip; height: 16dip;
     margin-left: -8dip; /* left: its middle, set by the script */
     border-radius: 8dip;
-    background: white;
-    box-shadow: 0 1dip 2dip rgba(0, 0, 0, 0.25);
+    background: var(--slider-knob);
+    box-shadow: 0 1dip 2dip var(--shadow-color); /* the small shadow */
 }
 .slider-marks { position: relative; height: 2.2em; margin: 4dip 10dip 0; cursor: pointer; }
 .slider-mark {
@@ -1420,7 +1381,7 @@ plaintext.filter-input span.number {
     width: 40dip;
     margin-left: -20dip; /* left: its middle, set by the script */
     flow: vertical;
-    font-size: 0.85em;
+    font-size: 0.9em;
     color: var(--text-label);
 }
 .slider-tick { width: 1dip; height: 4dip; margin: 0 *; background: var(--text-label); }
@@ -1444,7 +1405,7 @@ plaintext.filter-input span.number {
     margin-left: -40dip; /* left: its middle, set by the script */
     text-align: center;
     white-space: nowrap;
-    font-size: 0.85em;
+    font-size: 0.9em;
 }
 /* At an end of the track: from its left end, or up to its right one */
 .slider-label.start { margin-left: -10dip; text-align: left; }

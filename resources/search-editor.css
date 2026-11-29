@@ -11,7 +11,7 @@
     padding: 2dip 2dip;
     background: var(--bg-input);
     border: 1dip solid var(--border-input);
-    border-radius: 3dip;
+    border-radius: 4dip;
     cursor: text;
     transition: background-color linear 150ms, box-shadow ease-out 250ms;
     /* The state of the search at the right edge of the field (see below): its
@@ -73,7 +73,7 @@
     padding: 0 1dip;
     /* the background is the chip's match color: a match-color-N class */
     border: 1dip solid var(--chip-border);
-    border-radius: 3dip;
+    border-radius: 4dip;
 }
 
 .chip-editor > .chip.active {
@@ -155,7 +155,7 @@ popup.search-history {
     padding: 2dip;
     background: var(--bg-input);
     border: 1dip solid var(--border-input);
-    border-radius: 3dip;
+    border-radius: 4dip;
 }
 
 popup.search-history > .history-empty {
@@ -223,7 +223,7 @@ popup.search-history .history-chip {
     padding: 0 4dip;
     white-space: pre;
     border: 1dip solid var(--chip-border);
-    border-radius: 3dip;
+    border-radius: 4dip;
 }
 
 popup.search-history .history-flag {
@@ -238,6 +238,6 @@ popup.search-history .history-text.regex {
 }
 
 .chip-search-message {
-    color: red;
+    color: var(--log-error);
     padding: 2dip 4dip;
 }
