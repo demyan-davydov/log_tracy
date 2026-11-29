@@ -392,8 +392,12 @@ Description: viewer of DLT and text logs
 `;
 }
 
+/// The licenses of the libraries built into the program, which their binary distributions must
+/// carry: in every distribution, next to the program (in the Resources of the macOS bundle).
+export const noticesFile = "THIRD-PARTY-NOTICES.txt";
+
 /// The tree a .deb is packed from (dpkg-deb --build), in `root`: the files of the Linux
-/// distribution `dist` (the program, libsciter.so, app.png) in /opt/log_tracy, the desktop
+/// distribution `dist` (the program, libsciter.so, app.png, the notices) in /opt/log_tracy, the desktop
 /// entry in /usr/share/applications for every user, DEBIAN/control. The modes are set here:
 /// dpkg-deb packs them as they are, the owner is root (--root-owner-group).
 export function makeDebRoot(root, { dist, version, arch }) {
@@ -403,7 +407,7 @@ export function makeDebRoot(root, { dist, version, arch }) {
     const applications = join(root, "usr", "share", "applications");
     const debian = join(root, "DEBIAN");
     for (const dir of [opt, applications, debian]) mkdirSync(dir, { recursive: true, mode: 0o755 });
-    for (const file of [program, "libsciter.so", "app.png"]) {
+    for (const file of [program, "libsciter.so", "app.png", noticesFile]) {
         copyFileSync(join(dist, file), join(opt, file));
         chmodSync(join(opt, file), file === program ? 0o755 : 0o644);
     }
@@ -655,6 +659,7 @@ function makeMacBundle(path, name, version, builtProgram) {
     // the library dub put next to the program: the one it was built and tested with
     copyFileSync(join(target, "libsciter.dylib"), join(contents, "MacOS", "libsciter.dylib"));
     copyFileSync("resources/app-icons/app.icns", join(contents, "Resources", "app.icns"));
+    copyFileSync(noticesFile, join(contents, "Resources", noticesFile));
     const tags = languages();
     for (const tag of tags) {
         mkdirSync(join(contents, "Resources", `${tag}.lproj`));
@@ -672,6 +677,7 @@ function distLinux(version, arch) {
         for (const file of [program, "libsciter.so"]) copyFileSync(join(target, file), join(staging, file));
         chmodSync(join(staging, program), 0o755);
         copyFileSync("resources/app-icons/app.png", join(staging, "app.png"));
+        copyFileSync(noticesFile, join(staging, noticesFile));
         writeFileSync(join(staging, `${program}.desktop`), desktopEntry({ installDir, program }));
         makeDeb(join(staging, debName({ version, arch })), { dist: staging, version, arch });
     });
@@ -703,6 +709,8 @@ function distWindows(version, arch) {
     return publish("windows", (staging) => {
         const files = ["log_tracy.exe", "sciter.dll"];
         for (const file of files) copyFileSync(join(target, file), join(staging, file));
+        copyFileSync(noticesFile, join(staging, noticesFile));
+        files.push(noticesFile);
         // the zip to download: a LogTracy folder with the program in it
         const folder = mkdtempSync(join(tmpdir(), "dlt-zip-"));
         try {
@@ -752,11 +760,25 @@ function dubCompilerFlags(cwd, configuration) {
     const library = sciterLibrary(process.platform, process.arch);
     if (cwd === undefined || resolve(cwd) === process.cwd()) checkSciterLibrary(process.arch);
     else if (!existsSync(join(cwd, library))) writeFileSync(join(cwd, library), "");
-    const described = run("dub", ["describe", "--compiler=ldc2", ...(configuration ? [`--config=${configuration}`] : []),
-        "--data=dflags,import-paths", "--data-0"],
-        { capture: true, cwd });
-    if (described.status !== 0) throw new BuildError(`dub describe failed:\n${described.stderr}`);
-    return compilerArgs(described.stdout);
+    const describeData = (data) => {
+        const described = run("dub", ["describe", "--compiler=ldc2", ...(configuration ? [`--config=${configuration}`] : []),
+            `--data=${data}`, "--data-0"],
+            { capture: true, cwd });
+        if (described.status !== 0) throw new BuildError(`dub describe failed:\n${described.stderr}`);
+        return compilerArgs(described.stdout);
+    };
+    return [...describeData("dflags,import-paths"), ...linkerArgs(describeData("lflags,libs"))];
+}
+
+/// The arguments of ldc2 that link what the dependencies of dub.sdl bring (the C library of
+/// `pcre2`), out of what `dub describe --compiler=ldc2 --data=lflags,libs` gives, already in the
+/// form of ldc2 (`-L-L/folder`, `-L-lpcre2d`): the folders of the libraries and the libraries. The rest
+/// of the lflags (the frameworks of macOS, the subsystem of Windows) belongs to the program of the
+/// application, not to a tool of the scripts. The libraries themselves are built by the dub build
+/// (the preGenerateCommands of the package).
+export function linkerArgs(described) {
+    return described.filter((arg) => arg.startsWith("-L-L") || arg.startsWith("-L-l") || arg.startsWith("-L/LIBPATH:")
+        || (arg.startsWith("-L") && arg.endsWith(".lib")));
 }
 
 /// Builds and runs the unittests of one module, `file` relative to `callerDir` (the folder the

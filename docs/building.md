@@ -21,7 +21,9 @@ You need:
 - **dub**, the D build tool.
 - **Node.js** 22 or newer: the build script, the JS tests, the translation tools.
 - **Git LFS**: the Sciter libraries in `libs/` are kept in it, packed.
-- A C toolchain for linking (below, per system).
+- A C toolchain for linking (below, per system). The build also compiles a C library: the
+  `pcre2` package (the regular expressions) builds PCRE2 from its sources with that toolchain
+  (`cc`; on Windows `cl.exe`, see below), nothing else to install and nothing downloaded but the package.
 
 ### macOS
 
@@ -79,6 +81,9 @@ hand: tell what had to be done differently.
 
 Run the commands below from a terminal that sees all of them (`ldc2 --version`,
 `dub --version`, `node --version`).
+The `pcre2` package compiles its C library with `cl.exe`: it has to be on the PATH too, so use
+the "x64 Native Tools Command Prompt for VS" or a Developer PowerShell. The CI sets up that
+environment itself (`.github/workflows/build.yml`); not yet checked by hand.
 
 ### Getting the sources
 
@@ -95,6 +100,11 @@ needs (`node scripts/build.mjs` runs `git lfs pull --include=<archive> --exclude
 it next to itself, the others stay pointers. The unpacked library is ignored by git; a build
 unpacks it again when the archive changes (a checkout, an update of Sciter). A plain
 `dub build` doesn't fetch nor unpack it: run a build of the script once first.
+
+The first `dub build` (or a build of the script) also builds the C library of the `pcre2` package
+into `~/.dub/packages/pcre2/<version>/pcre2/build/lib`. The commands of the script that compile
+by hand (`test --module`, `gen-log`, `bench`) link that library but don't build it: on a fresh
+clone run `node scripts/build.mjs` once before them.
 
 ## Commands
 
@@ -192,6 +202,11 @@ user's folder, created on the first start:
 - **Windows**: `%APPDATA%\Log Tracy\`
 
 Every other build (debug, `--release`) keeps them next to itself, as above.
+
+Every distribution carries `THIRD-PARTY-NOTICES.txt`, the licenses of the libraries built into
+the program (PCRE2 and its JIT, the binding `pcre2-d`, dxml), as their binary distributions must:
+next to the program, in the `Resources` of the macOS bundle. When a dependency of `dub.sdl` is
+added or updated, update the file too.
 
 - **macOS**: `LogTracy.app`, signed ad-hoc, and `sign.command` next to it, and the same two
   in a disk image, `LogTracy-<version>-macos-<arch>.dmg`, next to a link to Applications to drag the

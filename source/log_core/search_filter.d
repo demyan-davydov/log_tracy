@@ -5,8 +5,7 @@ module log_core.search_filter;
 import log_core.log_filter;
 import log_core.log_message;
 
-import utils.text_regex : RegexSet, TextRegex;
-import utils.text_search : TextPattern;
+import utils.text_regex : PlainText, RegexSet, TextRegex;
 import std.typecons : Nullable;
 
 //! One condition of a search query (a chip of the search editor): a text or a
@@ -62,8 +61,8 @@ final class SearchFilter : LogFilter!wchar
 {
     private static struct Rule
     {
-        TextPattern text; // plain text rule
-        TextRegex regex; // regex rule, compiled once when the rule is added
+        PlainText text; // a text chip
+        TextRegex regex; // a regex chip, compiled once when the rule is added
         bool isRegex;
         uint chip; // the place of its chip in the query
     }
@@ -71,8 +70,9 @@ final class SearchFilter : LogFilter!wchar
     alias Message = LogMessage!wchar;
 
     private Rule[] _rules;
-    //! The regex rules, tried in one pass by `matches` (utils/text_regex)
-    private RegexSet _regexes;
+    //! The text rules (their literals) and the regex rules, each kind tried in one pass by
+    //! `matches` (utils/text_regex). Apart: joined with expressions, literals are often slower
+    private RegexSet _literals, _regexes;
 
     this()
     {
@@ -85,7 +85,8 @@ final class SearchFilter : LogFilter!wchar
 
         // Regex is not const-copyable: copy rule by rule
         _rules = other._rules.map!(r => cast(Rule) r).array;
-        _regexes = cast(RegexSet) other._regexes; // only read: may be shared
+        _literals = cast(RegexSet) other._literals; // only read: may be shared
+        _regexes = cast(RegexSet) other._regexes;
     }
 
     //! @brief Builds the filter for the chips of a query: a message matches if any
@@ -102,21 +103,18 @@ final class SearchFilter : LogFilter!wchar
             if (chip.isRegex)
                 filter.addRegexRule(chip.text, chip.ignoreCase);
             else
-                filter.addText(chip.text, chip.ignoreCase);
+                filter.addTextRule(chip.text, chip.ignoreCase);
             filter._rules[$ - 1].chip = cast(uint) i;
         }
-        filter.joinRegexes(); // once for the query, not once for each chip
+        filter.join(); // once for the query, not once for each chip
         return filter._rules.length ? filter : null;
     }
 
     //! @brief Adds a rule matching payloads that contain `text`.
     void addText(const(char)[] textUtf8, bool caseInsensitive)
     {
-        import std.utf : toUTF16;
-
-        Rule rule;
-        rule.text = TextPattern(textUtf8.toUTF16(), caseInsensitive);
-        _rules ~= rule;
+        addTextRule(textUtf8, caseInsensitive);
+        join();
     }
 
     //! @brief Adds a rule matching payloads with a match of `patternUtf8`.
@@ -126,10 +124,20 @@ final class SearchFilter : LogFilter!wchar
     void addRegex(const(char)[] patternUtf8, bool caseInsensitive)
     {
         addRegexRule(patternUtf8, caseInsensitive);
-        joinRegexes();
+        join();
     }
 
-    //! addRegex without joinRegexes: the caller joins once for all of its rules
+    //! addText without join: the caller joins once for all of its rules
+    private void addTextRule(const(char)[] textUtf8, bool caseInsensitive)
+    {
+        import std.utf : toUTF16;
+
+        Rule rule;
+        rule.text = PlainText(textUtf8.toUTF16(), caseInsensitive);
+        _rules ~= rule;
+    }
+
+    //! addRegex without join
     private void addRegexRule(const(char)[] patternUtf8, bool caseInsensitive)
     {
         import std.utf : toUTF16;
@@ -140,27 +148,26 @@ final class SearchFilter : LogFilter!wchar
         _rules ~= rule;
     }
 
-    //! Builds the set `matches` tries the regex rules with
-    private void joinRegexes()
+    //! Builds the sets `matches` tries the rules with
+    private void join()
     {
         import std.algorithm : filter, map;
         import std.array : array;
 
+        _literals = RegexSet(_rules.filter!(r => !r.isRegex && r.text.literal !is null)
+            .map!(r => *r.text.literal).array);
         _regexes = RegexSet(_rules.filter!(r => r.isRegex).map!(r => r.regex).array);
     }
 
     private static bool matches(scope ref const(Rule) rule, scope ref const(Message) msg)
     {
-        if (rule.isRegex)
-            return rule.regex.foundIn(msg.payloadText);
-        return rule.text.foundIn(msg.payloadText);
+        return rule.isRegex ? rule.regex.foundIn(msg.payloadText) : rule.text.foundIn(msg.payloadText);
     }
 
     //! @brief The fragments of the payload of `msg` the chips found, to show them:
     //! the chips in their order, each over the whole payload; the part of a match
     //! already found by an earlier chip is left out, the rest of it is kept.
-    //! Empty matches are skipped. Allocates nothing for text chips (a regex
-    //! chip's matcher may).
+    //! Empty matches are skipped. Takes no GC memory.
     //! @param buffer - where the fragments are written (usually a MatchBuffer);
     //! its length is the most fragments: once it is full the chips left and the
     //! matches left are not looked for, so it holds the first ones in the order
@@ -202,41 +209,34 @@ final class SearchFilter : LogFilter!wchar
         {
             if (count == buffer.length)
                 break;
+            if (!rule.isRegex && rule.text.isEmpty)
+                continue; // only empty places, every one of the payload
+            bool full = false;
+            scope sink = (size_t start, size_t end) {
+                full = end > start && !add(start, end, rule.chip);
+                return !full;
+            };
             if (rule.isRegex)
-            {
-                bool full = false;
-                rule.regex.forEachMatch(text, (size_t start, size_t end) {
-                    full = end > start && !add(start, end, rule.chip);
-                    return !full;
-                });
-                if (full)
-                    break rules;
-            }
+                rule.regex.forEachMatch(text, sink);
             else
-            {
-                if (rule.text.isEmpty)
-                    continue; // only empty matches
-                size_t end;
-                for (ptrdiff_t at = rule.text.find(text, 0, end); at >= 0;
-                    at = rule.text.find(text, end, end))
-                {
-                    if (!add(at, end, rule.chip))
-                        break rules;
-                }
-            }
+                rule.text.forEachMatch(text, sink);
+            if (full)
+                break rules;
         }
         return buffer[0 .. count];
     }
 
-    // implement LogFilter. Every record of a search: the regex rules are
+    // implement LogFilter. Every record of a search: the rules of a kind are
     // tried in one pass, not by turns (utils/text_regex.RegexSet)
     bool matches(scope ref const(Message) item) const
     {
         const text = item.payloadText;
+        if (_literals.foundIn(text) || _regexes.foundIn(text))
+            return true;
         foreach (const ref rule; _rules)
-            if (!rule.isRegex && rule.text.foundIn(text))
-                return true;
-        return _regexes.foundIn(text);
+            if (!rule.isRegex && rule.text.literal is null && rule.text.foundIn(text))
+                return true; // too long for the engine
+        return false;
     }
 
     //! Scan all of rules and return index of first matched record or Nullable.init if no match
@@ -269,7 +269,7 @@ version (unittest)
         LogMessage!wchar msg;
         msg.beginRecord();
         auto builder = msg.payloadBuilder();
-        builder.appendAscii(payload);
+        builder.appendUtf8(payload);
         builder.storePayload();
         return msg;
     }
@@ -379,6 +379,47 @@ unittest
             assert(one.matches(msg) == !one.matchIndex(msg).isNull, payload);
         }
     }
+}
+
+@("SearchFilter: several text chips, each plain and in its case; matches agrees with matchIndex and the highlights")
+unittest
+{
+    const chips = [SearchChip("(a.b)"), SearchChip("ошибка", false, true), SearchChip(`\1`), SearchChip("s", false, true),
+        SearchChip("Timeout")];
+    auto filter = SearchFilter.fromChips(chips);
+    auto copy = cast(SearchFilter) filter.dup();
+    // ſ is an s in another case, by the simple case folding of Unicode
+    const payloads = ["x (a.b)", "aXb", "ОШИБКА", `\1`, "ſ", "Timeout", "timeout", "nothing"];
+    const expected = [true, false, true, true, true, true, false, false];
+    foreach (i, payload; payloads)
+    {
+        auto msg = messageWithPayload(payload);
+        foreach (one; [filter, copy])
+        {
+            assert(one.matches(msg) == expected[i], payload);
+            assert(one.matches(msg) == !one.matchIndex(msg).isNull, payload);
+            assert(one.matches(msg) == (matchesIn(one, msg).length > 0), payload);
+        }
+    }
+}
+
+@("SearchFilter: text chips too long for the engine, alone or together, are found and highlighted all the same")
+unittest
+{
+    import std.array : replicate;
+
+    const alone = "a".replicate(40_000) ~ "!";
+    const first = "b".replicate(20_000), second = "c".replicate(20_000);
+    auto filter = SearchFilter.fromChips([SearchChip(alone), SearchChip(first, false, true), SearchChip(second)]);
+    foreach (i, payload; [alone, "B".replicate(20_000), second])
+    {
+        auto msg = messageWithPayload(payload);
+        assert(filter.matches(msg));
+        assert(filter.matchIndex(msg).get == i);
+        assert(matchesIn(filter, msg) == [MatchRange(0, cast(uint) payload.length, cast(uint) i)]);
+    }
+    auto other = messageWithPayload("abc");
+    assert(!filter.matches(other));
 }
 
 @("checkRegex: the error of an invalid regex, nothing for a valid one")

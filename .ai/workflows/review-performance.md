@@ -34,7 +34,8 @@ of a gigabyte (tens of millions of records), and safe across the threads that ru
   variables are thread-local by default: a "global cache" there is silently one per thread.
 - Reading what another thread writes without the order `LogIndex` relies on (an index entry
   read before it is published, a length read without the mutex where the writer holds it).
-- A `std.regex` matcher or any object with internal state shared by the blocks.
+- A scratch of the regex engine (`MatchData` of `utils/text_regex`, once `std.regex`'s matcher) or any
+  object with internal state shared by the blocks: one per thread, never given to another.
 
 ## Red Flag: Blocking or Heavy Work on the UI Thread
 

@@ -4,6 +4,7 @@ authors "Demian Davidov"
 copyright "Copyright © 2026, Demian Davidov"
 license "MIT"
 dependency "dxml" version="~>0.4.5"
+dependency "pcre2" version="~>0.1.3" // PCRE2 (UTF-16) from the DUB registry; its C library is built from source by its preGenerateCommands
 stringImportPaths "resources" // the files of the interface, built in by ui/app_resources
 // VERSION, built in by ui/app_version. Not a path of stringImportPaths: dub would take every
 // file under the package, build/ too, for one the build depends on

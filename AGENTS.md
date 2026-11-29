@@ -47,7 +47,7 @@ node scripts/build.mjs --debug-channel          # the debug channel is in a buil
 node scripts/run.mjs                            # builds as above (same options) and starts the app, its stdout here
 node scripts/test.mjs                           # D unittests ("N test(s) run, 0 failed."), JS tests, stale names of .ai/
 node scripts/test.mjs --filter utils.fsm        # only the D unittests whose names start with it (repeatable), no JS tests
-node scripts/test.mjs --module source/log_core/text/text_format.d  # one Sciter-free module, no dub
+node scripts/test.mjs --module source/log_core/text/text_format.d  # one Sciter-free module, without dub's build
 node scripts/test.mjs --brief                   # any build/test command: only what failed, the rest in build/brief.log
 node scripts/build.mjs dist                     # release distribution in build/dist/<macos|linux|windows>/
 node scripts/build.mjs --help                   # the commands and options (run.mjs --help too)
@@ -74,7 +74,8 @@ node scripts/utils/backtrace.mjs [pid]          # stacks of every thread of a ru
   every `unittest` block is a test of its own, named by its `@("...")` string, and the ones
   after a failed one still run. `test --module` compiles one module and what it imports with
   the flags of `dub.sdl` and druntime's runner: no filter, a module stops at its first failing
-  `unittest`.
+  `unittest`. It, `gen-log` and `bench` link the C library of the `pcre2` package, which only a
+  dub build makes (its `preGenerateCommands`): on a fresh clone run `node scripts/build.mjs` first.
 - Keep the `-preview=in/dip1000/dtorfields` flags of `dub.sdl` when compiling by hand.
 - The files of `resources/` are built into the executable: a JS/CSS/HTML change needs a
   rebuild, a new file is added to `ui/app_resources`.

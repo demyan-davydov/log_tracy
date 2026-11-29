@@ -200,7 +200,9 @@ behaviour: `.ai/knowledge/sciter.md`.
 - About (`MenuCommand.about`) opens `resources/about-dialog.htm`, one window on every platform:
   first in the application menu of macOS, where `ui/main_menu_loader` takes the About item of
   the system out; after Settings in the list of the button. The version it shows is the file
-  `VERSION` built in (`ui/app_version`, `backend.appVersion`).
+  `VERSION` built in (`ui/app_version`, `backend.appVersion`). It names Sciter and PCRE2 as their
+  licenses ask; the full licenses of the libraries are `THIRD-PARTY-NOTICES.txt`, which `dist`
+  puts into every distribution (`noticesFile` of `scripts/build.mjs`).
 - A label that follows the state of the window is given by `MenuState` (`appMenu(platform, tr,
   state)`, kept by `AppSession`): the native item is retitled (`retitleAppMenu`), the list of the
   button drawn again from `backend.menu()`.

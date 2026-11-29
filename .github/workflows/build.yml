@@ -22,7 +22,7 @@ jobs:
             sciter: libs/windows/x64/sciter.dll.br
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The Sciter libraries of libs/ are in Git LFS, packed (<library>.br): scripts/build.mjs
       # fetches and unpacks only the one of this system, on the first build. Cached by its LFS object, so a run downloads it only
@@ -30,7 +30,7 @@ jobs:
       - name: The LFS object of the Sciter library
         shell: bash
         run: git lfs ls-files --long --include="${{ matrix.sciter }}" | cut -d ' ' -f1 > .lfs-objects
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .git/lfs
           key: lfs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.lfs-objects') }}
@@ -38,13 +38,27 @@ jobs:
       - uses: dlang-community/setup-dlang@v2
         with:
           compiler: ldc-1.43.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
       - name: GTK 3 (Sciter draws with it) and a virtual display
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev xvfb
+
+      # The pcre2 package builds PCRE2 with cl.exe (its preGenerateCommands), which a runner
+      # doesn't have on the PATH: the environment of MSVC, for every step after this one
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $before = @{}
+          Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          Get-Command cl.exe | Out-Null
+          Get-ChildItem env: | Where-Object { $before[$_.Name] -cne $_.Value } |
+            ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
 
       # the unittests load Sciter: on Linux with a display, should it need one
       - name: Test
@@ -61,12 +75,12 @@ jobs:
       - name: Pack the distribution
         shell: bash
         run: tar -czf log-tracy-${{ runner.os }}-${{ runner.arch }}.tar.gz -C build/dist .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: log-tracy-${{ runner.os }}-${{ runner.arch }}
           path: log-tracy-${{ runner.os }}-${{ runner.arch }}.tar.gz
       # the installers on their own: they keep what they install as it is, the zip harms nothing
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: log-tracy-${{ runner.os }}-${{ runner.arch }}-installer
           path: |
@@ -82,7 +96,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/utils/windows-start-check.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure() && runner.os == 'Windows'
         with:
           name: windows-start-check
@@ -99,8 +113,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: log-tracy-*-installer
           path: installers
