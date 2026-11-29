@@ -390,7 +390,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     a `<span class="text-link">` (`behavior: button`: the click, the focus, Enter and Space), not
     a `<button>` with its look taken off: what is left of a button's style (the height, the font
     of the control, the baseline) shows as a link that does not sit in its line.
-54. **A record cut by the end of a file is shown when it is whole.** A log being written shows
+60. **A record cut by the end of a file is shown when it is whole.** A log being written shows
     a line, or a record of another format, once its end has come; a file is never taken as
     finished, so what is cut by its end waits for as long as the file does not grow. Known
     limitation, the user accepted it: the last line of a file with no line break after it stays
