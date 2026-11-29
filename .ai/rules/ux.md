@@ -185,7 +185,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the rest of the row keeps its own background (the row's, the selection).
     The rows are not striped: every row has one background, the found ones theirs. With the colors
     of the rules and of the search the stripes only made the table motley; the rows stand apart
-    by the room above and under the text of every cell (`--row-pad`, the same above and under).
+    by the room above and under the text of every cell (`--row-pad`, the same above and under)
+    and by a dashed line between two rows, 1dip, in the color of the lines between the columns:
+    none under the last row, none above the first row of a group (its margin parts it), and it
+    takes no room there.
     A row the search found, in both tables, has a background a bit darker than a row
     (lighter in the dark theme), slightly warm (more so in the dark theme); the text keeps its
     contrast (no layer over it), the selection stays above it, its matches are in the colors

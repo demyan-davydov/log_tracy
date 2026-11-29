@@ -146,6 +146,7 @@ class LogPainter : Painter
         TableGeometry g;
         g.headerHeight = 0; // the header follows its font
         g.columnBorder = 1; // a line between two columns
+        g.rowBorder = 1; // a dashed line between two rows (none under the last, none above a group's first): the rows have no stripes
         g.groupHeight = -1; // a date over the rows of its day is a plate as high as the header
         g.groupPadTop = _look.spacing.groupPadTop; // with room above it: the groups stand apart
         g.groupPadBottom = _look.spacing.groupPadBottom;
@@ -230,6 +231,13 @@ class LogPainter : Painter
     override void paintTextSelection(Canvas canvas, Rect area, bool tableHasFocus)
     {
         canvas.fillRect(area, _palette.textSelected);
+    }
+
+    // The line between two rows, dashed, in the color of the lines between the columns: the rows stand apart by it and by the room
+    // in their cells, not by stripes, which the colors of the rules and of the search made motley
+    override void paintRowLine(Canvas canvas, Rect area, ref const RowContext row)
+    {
+        canvas.fillLine(area, _palette.border, LineStyle.dashed);
     }
 
     // The line between two columns in the room the table left for it (only between them), in the rows and in the header alike
@@ -491,7 +499,32 @@ unittest
     assert(canvas.areas == [Rect(58, 21, 1, 16), Rect(58, 0, 1, 21), Rect(398, 21, 1, 16)], "in the rows and in the header, after the flex column too");
     const border = defaultLogLook().palette.border;
     assert(canvas.colors == [border, border, border]);
-    assert(painter.geometry().columnBorder == 1 && painter.geometry().rowBorder == 0, "a line between the columns; the rows are told apart by their backs");
+    assert(painter.geometry().columnBorder == 1 && painter.geometry().rowBorder == 1, "a line between the columns and one between the rows");
+}
+
+@("LogPainter: the line between two rows is dashed, in the color of the lines between the columns, all across its area")
+unittest
+{
+    static final class Lines : Canvas
+    {
+        Rect[] areas;
+        Color[] colors;
+        LineStyle[] styles;
+        void fillRect(Rect area, Color color) {}
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { areas ~= area; colors ~= color; styles ~= style; }
+    }
+
+    auto painter = new LogPainter;
+    auto canvas = new Lines;
+    RowContext row;
+    painter.paintRowLine(canvas, Rect(0, 37, 400, 1), row);
+    assert(canvas.areas == [Rect(0, 37, 400, 1)] && canvas.colors == [defaultLogLook().palette.border] && canvas.styles == [LineStyle.dashed]);
 }
 
 @("LogPainter: the background, the header, the rows (one color, odd or even: no stripes), selected and the text selected are its own colors")
