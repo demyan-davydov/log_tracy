@@ -14,10 +14,15 @@
   One `MatchData` serves a whole thread and any expression (`threadScratch`, freed when the thread
   ends; a nested call from a `sink` gets a temporary one), so expressions tried by turns don't
   rebuild anything and nothing is allocated on the GC at a match.
-  A search has two `RegexSet`s, each one alternation with the case of each chip: its text chips
+  A search has two `RegexSet`s, alternations with the case of each chip: its text chips
   as literals of the engine (`PlainText.literal`) and its regex chips; the two are not joined
   together, joined with expressions literals are often slower
-  (`docs/experiments/2026-11-29-joined-text-chips.md`). A text found as it is, a text chip or a
+  (`docs/experiments/2026-11-29-joined-text-chips.md`). A `RegexSet` joins its expressions in
+  groups that keep the fast start of the JIT (`startsFast`: a first place of at most 2 units, or 4
+  in a row of at most 5, MAX_DIFF_CHARS of PCRE2 10.49): three words in any case of other letters
+  hold 6 units at every place and joined fell to a pass that stops at each of their first letters.
+  Expressions of no known start (`startUnits` gives none) are joined among themselves. Recheck the
+  rule when the engine is updated (`docs/experiments/2026-11-29-regex-join-start.md`). A text found as it is, a text chip or a
   substring of a rule (`Check.Contains`), is a `PlainText` of `utils/text_regex`: a literal of the
   engine, or a `TextPattern` for a text longer than the engine compiles (some 30 thousand units),
   which folds a few letters otherwise (`ſ` is no `s`, `İ` is an `i`); `PlainText` alone knows that

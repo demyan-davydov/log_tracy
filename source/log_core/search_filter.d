@@ -70,8 +70,8 @@ final class SearchFilter : LogFilter!wchar
     alias Message = LogMessage!wchar;
 
     private Rule[] _rules;
-    //! The text rules (their literals) and the regex rules, each kind tried in one pass by
-    //! `matches` (utils/text_regex). Apart: joined with expressions, literals are often slower
+    //! The text rules (their literals) and the regex rules, each kind tried by `matches` in a few
+    //! joins (utils/text_regex). Apart: joined with expressions, literals are often slower
     private RegexSet _literals, _regexes;
 
     this()
@@ -227,7 +227,7 @@ final class SearchFilter : LogFilter!wchar
     }
 
     // implement LogFilter. Every record of a search: the rules of a kind are
-    // tried in one pass, not by turns (utils/text_regex.RegexSet)
+    // tried in joins, not by turns (utils/text_regex.RegexSet)
     bool matches(scope ref const(Message) item) const
     {
         const text = item.payloadText;

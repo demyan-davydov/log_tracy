@@ -241,24 +241,26 @@ struct PlainText
     }
 }
 
-//! @brief Tells whether any of several expressions matches a text, in one
-//! pass where it can: they are joined into one alternation, each with its own
-//! case; the ones that can't be joined (inline flags, back-references, a join
-//! that doesn't compile) are tried apart. For literals (`TextRegex.literal`) one
-//! pass is much faster than tries by turns; for other expressions it is faster or
-//! slower by what they are (docs/experiments/2026-11-29-joined-text-chips.md). Matching only reads it: one may be
-//! used from many threads at once, its copies too.
+//! @brief Tells whether any of several expressions matches a text, in few passes:
+//! they are joined into alternations, each with its own case; the ones that can't
+//! be joined (inline flags, back-references, a join that doesn't compile) are tried
+//! apart. A join is one pass, but the JIT of PCRE2 finds where a match may start
+//! fast only while the first places of the join hold few units, and a word alone
+//! always does: three words in any case of other letters hold 6 at every place,
+//! and their join was 1.5 times slower than the words by turns. So the words go in
+//! groups that keep that start (`startsFast`), at most `mostGroups` of them, and the
+//! expressions of no known start are joined among themselves (docs/experiments/2026-11-29-regex-join-start.md).
+//! The groups change only the time: the answers are those of the expressions by turns.
+//! Matching only reads it: one may be used from many threads at once, its copies too.
 struct RegexSet
 {
-    private Compiled _join; // the joined expressions, if _joined
-    private bool _joined;
-    private const(TextRegex)[] _apart; // tried one by one
+    private Compiled[] _joins; // the groups of joined expressions
+    private const(TextRegex)[] _alone; // the expressions of a group of their own
+    private const(TextRegex)[] _apart; // ones that can't be joined, tried one by one
 
     //! @param all - the expressions; none: the set matches nothing
     this(const(TextRegex)[] all)
     {
-        import std.array : appender;
-
         const(TextRegex)[] joinable;
         foreach (ref one; all)
         {
@@ -272,9 +274,70 @@ struct RegexSet
             _apart ~= joinable;
             return;
         }
-        // An inline flag holds to the end of its group: each alternative sets its case
+        // The first group that keeps its fast start with it, or a new one
+        static struct Group
+        {
+            wchar[][] start;
+            const(TextRegex)[] members;
+        }
+
+        Group[] groups;
+        const(TextRegex)[] unknown; // of no known start: alone or joined, a pass by the first unit
+        foreach (ref one; joinable)
+        {
+            auto start = startUnits(one._pattern, one._ignoreCase);
+            if (!startsFast(start))
+            {
+                unknown ~= one;
+                continue;
+            }
+            bool placed;
+            foreach (ref group; groups)
+            {
+                auto both = unitsOfBoth(group.start, start);
+                if (startsFast(both))
+                {
+                    group.start = both;
+                    group.members ~= one;
+                    placed = true;
+                    break;
+                }
+            }
+            if (!placed)
+                groups ~= Group(start, [one]);
+        }
+        if (groups.length > mostGroups)
+        {
+            // many words of other letters: one pass that stops at each of their first letters costs
+            // less than a pass of each group
+            const(TextRegex)[] words;
+            foreach (ref group; groups)
+                words ~= group.members;
+            groups = [Group(null, words)];
+        }
+        if (unknown.length)
+            groups ~= Group(null, unknown);
+        foreach (ref group; groups)
+        {
+            if (group.members.length == 1)
+            {
+                _alone ~= group.members[0];
+                continue;
+            }
+            try
+                _joins ~= compile(joined(group.members), false);
+            catch (RegexError) // e.g. a group name used twice
+                _apart ~= group.members;
+        }
+    }
+
+    //! @returns the alternation of `members`: an inline flag holds to the end of its group, each sets its case
+    private static immutable(wchar)[] joined(const(TextRegex)[] members)
+    {
+        import std.array : appender;
+
         auto text = appender!(wchar[]);
-        foreach (i, ref one; joinable)
+        foreach (i, ref one; members)
         {
             if (i > 0)
                 text ~= "|";
@@ -282,20 +345,18 @@ struct RegexSet
             text ~= one._pattern;
             text ~= ")";
         }
-        try
-        {
-            _join = compile(text[].idup, false);
-            _joined = true;
-        }
-        catch (RegexError) // e.g. a group name used twice
-            _apart ~= joinable;
+        return text[].idup;
     }
 
     //! @return true if any of the expressions matches somewhere in `text`
     bool foundIn(const(wchar)[] text) const
     {
-        if (_joined && found(_join, text))
-            return true;
+        foreach (ref join; _joins)
+            if (found(join, text))
+                return true;
+        foreach (ref one; _alone)
+            if (one.foundIn(text))
+                return true;
         foreach (ref one; _apart)
             if (one.foundIn(text))
                 return true;
@@ -477,6 +538,159 @@ private bool canJoin(const(wchar)[] pattern) pure nothrow @nogc
     return true;
 }
 
+//! The most groups of words a `RegexSet` tries by turns; with more it joins them all: three
+//! passes of groups cost as much as one pass by the first unit, or more
+//! (docs/experiments/2026-11-29-regex-join-start.md)
+private enum mostGroups = 2;
+
+//! The most places of the start of an expression the JIT of PCRE2 looks at (MAX_N_CHARS of
+//! pcre2_jit_compile.c, 10.49)
+private enum startPlaces = 12;
+
+//! @returns the units each first place of `pattern` may hold, as the JIT of PCRE2 sees them where
+//!   it is plain to tell: the characters that stand for themselves from the start (past the ones of
+//!   no width there, `^ \b \B \A`) up to anything else, in any case each with its other cases;
+//!   empty if the start is not known so (an alternation at the top, a class first). A wrong guess
+//!   costs only time: the groups of `RegexSet` change no answer
+private wchar[][] startUnits(const(wchar)[] pattern, bool ignoreCase) pure
+{
+    if (alternatesAtTop(pattern))
+        return null;
+    size_t i;
+    while (i < pattern.length)
+    {
+        if (pattern[i] == '^')
+            ++i;
+        else if (pattern[i] == '\\' && i + 1 < pattern.length
+            && (pattern[i + 1] == 'b' || pattern[i + 1] == 'B' || pattern[i + 1] == 'A'))
+            i += 2;
+        else
+            break;
+    }
+    wchar[][] places;
+    while (i < pattern.length && places.length < startPlaces)
+    {
+        wchar unit = pattern[i];
+        size_t next = i + 1;
+        if (unit == '\\')
+        {
+            if (next == pattern.length)
+                break;
+            unit = pattern[next++];
+            const letterOrDigit = (unit >= '0' && unit <= '9') || (unit >= 'a' && unit <= 'z')
+                || (unit >= 'A' && unit <= 'Z');
+            if (letterOrDigit)
+                break; // a class, a character by its code, an assertion
+        }
+        else if (unit == '^' || unit == '$' || unit == '.' || unit == '[' || unit == '(' || unit == ')'
+            || unit == '|' || unit == '?' || unit == '*' || unit == '+' || unit == '{')
+            break;
+        if (unit >= 0xD800 && unit <= 0xDFFF)
+            break; // a character of two units
+        const after = next < pattern.length ? pattern[next] : wchar.init;
+        if (after == '?' || after == '*' || after == '{')
+            break; // it may be absent
+        places ~= casesOf(unit, ignoreCase);
+        if (after == '+')
+            break; // the places after it are not known
+        i = next;
+    }
+    return places;
+}
+
+//! @return true if `pattern` is an alternation at its top: `|` out of every group and class
+private bool alternatesAtTop(const(wchar)[] pattern) pure nothrow @nogc
+{
+    size_t depth;
+    for (size_t i = 0; i < pattern.length; ++i)
+    {
+        const unit = pattern[i];
+        if (unit == '\\')
+            ++i;
+        else if (unit == '[')
+        {
+            // `]` first in a class (after `^` too) is one of its characters
+            ++i;
+            if (i < pattern.length && pattern[i] == '^')
+                ++i;
+            if (i < pattern.length && pattern[i] == ']')
+                ++i;
+            for (; i < pattern.length && pattern[i] != ']'; ++i)
+                if (pattern[i] == '\\')
+                    ++i;
+        }
+        else if (unit == '(')
+            ++depth;
+        else if (unit == ')' && depth > 0)
+            --depth;
+        else if (unit == '|' && depth == 0)
+            return true;
+    }
+    return false;
+}
+
+//! @returns `unit` and, in any case, its other cases by simple case folding (the ones of the BMP)
+private wchar[] casesOf(wchar unit, bool ignoreCase) pure
+{
+    import std.algorithm : canFind;
+    import std.uni : toLower, toUpper;
+
+    wchar[] all = [unit];
+    if (!ignoreCase)
+        return all;
+    void add(dchar other)
+    {
+        if (other <= 0xFFFF && !all.canFind(other))
+            all ~= cast(wchar) other;
+    }
+
+    const folded = toLower(toUpper(unit));
+    add(folded);
+    add(toUpper(folded));
+    // the cases not of the upper and the lower ones
+    if (folded == 'k')
+        add(0x212A); // the Kelvin sign
+    else if (folded == 's')
+        add(0x017F); // ſ
+    else if (folded == 'σ')
+        add('ς');
+    return all;
+}
+
+//! @returns the start of a join of two: the places both have, each with the units of both
+private wchar[][] unitsOfBoth(const(wchar[])[] first, const(wchar[])[] second) pure
+{
+    import std.algorithm : canFind, min;
+
+    auto both = new wchar[][min(first.length, second.length)];
+    foreach (i, ref units; both)
+    {
+        units = first[i].dup;
+        foreach (unit; second[i])
+            if (!units.canFind(unit))
+                units ~= unit;
+    }
+    return both;
+}
+
+//! @return true if the JIT of PCRE2 finds where a match may start with these first places without
+//!   a pass by the first unit (`fast_forward_first_n_chars` of pcre2_jit_compile.c, 10.49): a place
+//!   of at most 2 units (by SIMD), or 4 places in a row of at most 5 each (MAX_DIFF_CHARS: a table
+//!   of skips). Without them every unit that may start a match stops the pass
+private bool startsFast(const(wchar[])[] places) pure nothrow @nogc
+{
+    size_t run;
+    foreach (units; places)
+    {
+        if (units.length <= 2)
+            return true;
+        run = units.length <= 5 ? run + 1 : 0;
+        if (run >= 4)
+            return true;
+    }
+    return false;
+}
+
 version (unittest)
 {
     private TextRegex re(wstring pattern, bool ignoreCase = false)
@@ -531,14 +745,14 @@ unittest
     foreach (text; texts)
         literals ~= TextRegex.literal(text, false);
     const set = RegexSet(literals);
-    assert(set._joined && set._apart.length == 0);
+    assert(set._joins.length > 0 && set._apart.length == 0, "none is kept apart for what it holds");
     foreach (text; texts)
         assert(set.foundIn("<"w ~ text ~ ">"w));
     assert(!set.foundIn("a b x"w));
 
     const first = "a"w.replicate(20_000), second = "b"w.replicate(20_000);
     const long_ = RegexSet([TextRegex.literal(first, false), TextRegex.literal(second, false)]);
-    assert(!long_._joined && long_._apart.length == 2);
+    assert(long_._joins.length == 0 && long_._apart.length == 2);
     assert(long_.foundIn(first) && long_.foundIn(second) && !long_.foundIn("ab"w));
 }
 
@@ -738,8 +952,80 @@ unittest
 unittest
 {
     const set = RegexSet([re(`err\w+`), re(`FAIL`, true), re(`(?i)x`), re(`(a)\1`), re(`b`)]);
-    assert(set._joined, "the plain ones are joined");
+    assert(set._joins.length == 1, "the plain ones are joined");
     assert(set._apart.length == 2, "the others are tried apart");
+}
+
+@("RegexSet: words are joined while the start of the join keeps few units at a place")
+unittest
+{
+    TextRegex[] words(bool ignoreCase, wstring[] all...)
+    {
+        TextRegex[] made;
+        foreach (one; all)
+            made ~= re(one, ignoreCase);
+        return made;
+    }
+
+    // in any case three words of other letters hold 6 units at every place
+    auto three = RegexSet(words(true, "error", "timeout", "failed"));
+    assert(three._joins.length == 1 && three._alone.length == 1, "two joined, the third alone");
+    auto two = RegexSet(words(true, "error", "timeout"));
+    assert(two._joins.length == 1 && two._alone.length == 0, "4 units at a place: joined");
+    auto inCase = RegexSet(words(false, "error", "timeout", "failed"));
+    assert(inCase._joins.length == 1 && inCase._alone.length == 0, "3 units at a place: joined");
+    auto common = RegexSet(words(true, "zzq1", "zzq2", "zzq3", "zzq4", "zzq5"));
+    assert(common._joins.length == 1 && common._alone.length == 0, "a start in common: joined");
+    auto group = RegexSet(words(true, "error", "timeout", "fail(ed|ure)"));
+    assert(group._joins.length == 1 && group._alone.length == 1, "the start of a word before its group");
+    auto five = RegexSet(words(true, "error", "timeout", "failed", "warning", "disconnect"));
+    assert(five._joins.length == 1 && five._alone.length == 0, "more than two groups: one join, as many passes cost more");
+    auto bounded = RegexSet(words(false, `\bERROR\b`, `^WARN`, `\bINFO`));
+    assert(bounded._joins.length == 1 && bounded._alone.length == 0, "a start of no width is no unit");
+}
+
+@("startUnits: the characters that stand for themselves from the start, each with its cases")
+unittest
+{
+    assert(startUnits(`ab?c`, false) == ["a"w], "a character that may be absent ends it");
+    assert(startUnits(`ab+c`, false) == ["a"w, "b"w], "a repeated one is its last place");
+    assert(startUnits(`\.x\d`, false) == ["."w, "x"w], "an escaped sign stands for itself");
+    assert(startUnits(`^\bok`, false) == ["o"w, "k"w], "no width at the start");
+    assert(startUnits(`k`, true) == ["kKK"w] && startUnits(`ſ`, true) == ["ſsS"w]);
+    assert(startUnits(`Ж`, true) == ["Жж"w]);
+    foreach (unknown; [`a|b`w, `[(]|x`w, `(ab)`w, `[ab]c`w, `.x`w, `\wx`w])
+        assert(startUnits(unknown, false).length == 0, "no known start");
+    assert(startUnits(`x[|]`, false) == ["x"w] && startUnits(`x(a|b)`, false) == ["x"w], "| in a class or a group");
+}
+
+@("RegexSet: expressions of no known start are joined among themselves, apart from words")
+unittest
+{
+    auto set = RegexSet([re(`error`, true), re(`\d{4,}`), re(`[a-z]+x`), re(`timeout`, true),
+        re(`a|b`), re(`x?yz`)]);
+    assert(set._joins.length == 2 && set._alone.length == 0, "the words, and the others");
+    foreach (text; ["ERROR"w, "1234"w, "qx"w, "TimeOut"w, "b"w, "yz"w, "123 Q"w])
+        assert(set.foundIn(text) == (text != "123 Q"w));
+}
+
+@("RegexSet: words split into groups find what each of them finds")
+unittest
+{
+    const three = [re(`error`, true), re(`timeout`, true), re(`fail(ed|ure)`, true)];
+    const many = three ~ [re(`kill`, true), re(`stop`, true), re(`ok`), re(`Ошибка`, true)];
+    assert(RegexSet(three)._alone.length == 1, "split");
+    foreach (all; [three, many])
+    {
+        const set = RegexSet(all);
+        foreach (text; ["ERROR"w, "a TimeOut"w, "FAILURE"w, "failing"w, "KILL"w, "Kill"w, "ſtop"w,
+                "ok"w, "OK"w, "ОШИБКА"w, "nothing"w, ""w])
+        {
+            bool any;
+            foreach (ref one; all)
+                any = any || one.foundIn(text);
+            assert(set.foundIn(text) == any);
+        }
+    }
 }
 
 @("TextRegex: \\d \\w \\s \\b mean Unicode: letters, digits and spaces of any script")
@@ -824,7 +1110,7 @@ unittest
 unittest
 {
     const set = RegexSet([re(`(a)(?1)`), re(`(b)\g{1}`), re(`\Qa.b`), re(`(*SKIP)x`), re(`(?R)?y`), re(`(?<n>q)(?&n)`), re(`ok`), re(`fine`)]);
-    assert(set._joined, "the plain ones are joined");
+    assert(set._joins.length == 1, "the plain ones are joined");
     assert(set._apart.length == 6, "the others are tried apart");
     assert(RegexSet([re(`\Qa.b`), re(`fine`)]).foundIn("a.b"w) && !RegexSet([re(`\Qa.b`), re(`fine`)]).foundIn("axb"w));
 }
@@ -836,7 +1122,7 @@ unittest
     const set = RegexSet([re(`(q)`), byNumber]);
     assert(set._apart.length == 2, "the number would be of a group of another expression");
     assert(byNumber.foundIn("xa"w) && set.foundIn("xa"w));
-    assert(RegexSet([re(`(q)`), re(`(x)?(?(-1)a|b)`)])._joined, "a relative number holds in a join");
+    assert(RegexSet([re(`(q)`), re(`(x)?(?(-1)a|b)`)])._joins.length == 1, "a relative number holds in a join");
 }
 
 @("TextRegex: more expressions than a thread keeps, and a sink that matches another")
