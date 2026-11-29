@@ -55,7 +55,11 @@
 
 /* A popup menu */
 menu {
-    font: system;
+    /* The font of the text at the body's size (style.css), not the system's of menus (9pt): the
+       menus as large as the rest of the window */
+    font-family: inherit;
+    font-size: 10pt;
+    font-weight: normal;
     font-rendering-mode: classic;
     behavior: menu;
     flow: vertical;
@@ -96,10 +100,13 @@ menu li {
     padding-left: 12dip;
     padding-right: 12dip;
     /* More above the text than below: the line box has the room of a descender under
-       the baseline, so equal paddings leave the text low in the item; in em, with the font */
-    padding-top: 0.7em;
-    padding-bottom: 0.4em;
+       the baseline, so equal paddings leave the text low in the item. In dip: in em they
+       were rounded apart, an item of a context menu a pixel or two higher than of the main one */
+    padding-top: 9dip;
+    padding-bottom: 5dip;
     color: var(--text-main);
+    /* from the left in every menu: the one of the menu button took the centering of its button */
+    text-align: left;
 }
 
 menu li:rtl {
@@ -120,8 +127,8 @@ menu li span.format-note {
     width: max-content;
     white-space: nowrap;
     margin-left: *;
-    /* spring to attach it to the right */
-    padding-left: 1em;
+    /* spring to attach it to the right; apart from the longest item's text */
+    padding-left: 24dip;
     color: var(--text-label);
 }
 

@@ -1,7 +1,9 @@
 /* Basic Clean Style */
 
 html {
-    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    /* The system's font; the names of the ones of Windows and Linux after it, for a Sciter that knows no
+       system-ui there. A name of several words in quotes: Sciter splits a bare one into two */
+    font-family: system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif;
     color: var(--text-main);
     background: var(--bg-main);
 }
@@ -189,7 +191,9 @@ header {
     height: 18dip;
     margin: 0;
     padding: 0;
-    border: 1dip solid var(--border-color); /* as the badge: its edges show */
+    /* the edge of the controls: it shows on the hovered row it stands on (--border-color is about
+       the ground of that row in the dark theme) */
+    border: 1dip solid var(--border-input);
     border-radius: 5dip;
     background: none;
     foreground-image: url(icons/more.svg);
@@ -730,7 +734,8 @@ span.text-link[type=menu] {
 }
 
 /* The parts take the line of the chip's text: no height of their own (a button has one
-   by default), the room above and below the text is in em */
+   by default), no room above and below it, on its baseline. So the chip adds only its border
+   to the line, and its label stands level with the text around */
 .text-chip .text-chip-label,
 .text-chip .text-chip-body,
 .text-chip .text-chip-sep,
@@ -741,11 +746,12 @@ span.text-link[type=menu] {
     margin: 0;
     font: inherit;
     line-height: inherit;
+    vertical-align: baseline;
 }
 
 .text-chip .text-chip-label {
-    display: inline-block; /* a gray ground with a room above and below the text */
-    padding: 0.1em 0.5em 0.1em 0.65em;
+    display: inline-block; /* a gray ground of the line of the text */
+    padding: 0 0.5em 0 0.65em;
     border-right: 1dip solid var(--chip-border);
     border-radius: 0.8em 0 0 0.8em;
     background: var(--bg-tab-inactive);
@@ -754,7 +760,7 @@ span.text-link[type=menu] {
 
 .text-chip .text-chip-body {
     display: inline-block;
-    padding: 0.1em 0.65em 0.1em 0.5em;
+    padding: 0 0.65em 0 0.5em;
 }
 
 .text-chip .text-chip-sep {
@@ -1125,6 +1131,8 @@ input[type=text].filter-name-edit {
     cursor: text;
     display: inline-block;
     padding: 0 0.5em;
+    line-height: inherit; /* the line of the row: the plate makes it no higher */
+    vertical-align: baseline;
     border-radius: 0.4em;
     background: var(--bg-tab-inactive);
     font-weight: 600;
@@ -1272,7 +1280,7 @@ select[editable] > caption[hint]:empty::marker {
    the selector matches */
 select > popup > option,
 select > popup > .empty-list {
-    padding: 0.7em 12dip 0.4em 12dip !important; /* more above: see menu li */
+    padding: 9dip 12dip 5dip 12dip !important; /* as menu li (main-menu.css): more above */
     border-radius: 8dip !important;
 }
 

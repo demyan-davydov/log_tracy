@@ -15,7 +15,7 @@
     <style>
         html, body { background: var(--bg-main); color: var(--text-main); }
         body { flow: vertical; }
-        main { size: *; overflow-y: auto; padding: 14dip 18dip; flow: vertical; border-spacing: 10dip; }
+        main { size: *; overflow-y: auto; padding: 16dip 20dip; flow: vertical; border-spacing: 10dip; }
 
         /* A row: [switch + label] [value] [options]; the columns line up */
         .row { flow: horizontal; vertical-align: middle; border-spacing: 8dip; }
@@ -78,7 +78,7 @@
         /* A condition on a column the log doesn't have: not applied, not a mistake */
         .kept-error.missing { color: var(--text-label); }
         .kept { flow: horizontal; vertical-align: middle; border-spacing: 8dip; }
-        .kept > .text { width: *; font-family: monospace; }
+        .kept > .text { width: *; font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
         .kept-remove { width: 16dip; height: 16dip; border-radius: 8dip; cursor: pointer; color: var(--tab-close); }
         .kept-remove:hover { background: var(--tab-close-hover); }
 

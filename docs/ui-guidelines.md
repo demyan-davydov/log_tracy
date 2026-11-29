@@ -23,9 +23,10 @@
 ## 2. Типографика
 
 - **Шрифты**:
-  - Основной UI: `system-ui, -apple-system, Segoe UI, sans-serif`
-  - Меню: `font: system; font-rendering-mode: classic;`
-  - Код / диапазоны / регулярные выражения: `monospace`
+  - Основной UI: `system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif` (после `system-ui` шрифты Windows и Linux; имя из нескольких слов в кавычках, иначе Sciter делит его на два)
+  - Меню и открытые списки `select`: шрифт текста `10pt` (не `font: system`, он давал 9pt), `font-rendering-mode: classic`; отступы пункта в dip (`9dip 12dip 5dip`), чтобы пункты всех меню были одной высоты
+  - Тонкий моноширинный (ячейки и шапка таблицы, образец темы): `'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace` (на Linux Courier New обычно нет, у Liberation Mono те же метрики)
+  - Код / диапазоны / регулярные выражения, уровни: `Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace` (как `levelFamily` в `source/ui/log_table/log_look.d`)
 
 | Уровень / Назначение | Размер | Жирность | Цвет | Селекторы |
 | :--- | :--- | :--- | :--- | :--- |
@@ -48,8 +49,8 @@
 | **Small** | `5dip` – `6dip` | Паддинг подвала диалогов (`footer: 5dip`), полей ввода (`4dip 6dip`), строк недавних файлов (`6dip 10dip`) |
 | **Medium 1** | `8dip` | Шаг между строками формы (`border-spacing: 8dip`) |
 | **Medium 2** | `10dip` – `12dip` | Шаг между секциями (`border-spacing: 12dip`) |
-| **Large** | `14dip` – `16dip` | Внутренние вертикальные отступы модальных окон `main`, отступ заголовка под шляпой на стартовом экране |
-| **X-Large** | `18dip` – `20dip` | Внутренние горизонтальные отступы модальных окон `main` |
+| **Large** | `16dip` | Внутренние вертикальные отступы модальных окон `main` (у всех диалогов), отступ заголовка под шляпой на стартовом экране |
+| **X-Large** | `20dip` | Внутренние горизонтальные отступы модальных окон `main` (у всех диалогов) |
 | **Container**| `24dip` – `28dip` | Центрированный контейнер стартового экрана (`.placeholder-body`) |
 
 ---
@@ -97,8 +98,8 @@
 - Тело (`.status-body`): ширина `380dip`, отступы `12dip 16dip` (в compact: `6dip 16dip`).
 - Прогресс-бар: `height: 6dip`, `margin-top: 10dip` (в compact: `6dip`).
 
-### 5.5. Диалоги (Settings, Rule Editor)
-- Контейнер `main`: `overflow-y: auto`, внутренние отступы `16dip 20dip`, шаг между элементами `border-spacing: 12dip`.
+### 5.5. Диалоги
+- Контейнер `main`: внутренние отступы `16dip 20dip` у всех диалогов; у Settings и Rule Editor `overflow-y: auto`, шаг между элементами `border-spacing: 12dip`.
 - Подвал (`footer`): `background: var(--bg-header)`, `padding: 5dip`, верхняя граница `1dip solid var(--border-color)`.
 - Размещение кнопок: кнопка отмены прижата влево через `margin-left: *`, кнопка действия справа (`.primary`).
 

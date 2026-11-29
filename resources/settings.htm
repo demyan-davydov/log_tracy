@@ -1,4 +1,4 @@
-<html theme="light" window-width="920" window-height="460">
+<html theme="light" window-width="920" window-height="520">
 
 <!-- The Settings dialog, opened modal by openSettingsAction() in script.js.
      Its sections are listed on the left; Save applies all of them at once.
@@ -51,7 +51,7 @@
         /* A checkbox setting: the box and its text on one line, the text not bold */
         .setting-group label.check { flow: horizontal; vertical-align: middle; border-spacing: 6dip; font-weight: normal; }
         /* The word of the monospace font set in it: the font of the Payload when the setting is on (ui/log_table/log_look.d, levelFamily) */
-        .monospace-word { font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Courier New', monospace; }
+        .monospace-word { font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
 
         /* Columns: a strip of column headers as the log table shows them
            (table.css), Index first, the movable ones, Payload last taking the
@@ -100,7 +100,7 @@
             border-top: 1dip solid var(--border-color); /* a row of its own, under the checkboxes */
             padding: 2dip 3dip;
             white-space: nowrap;
-            font-family: 'Courier New', Courier, monospace;
+            font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
             color: var(--text-label);
             border-right: 1dip solid var(--border-color);
         }
@@ -181,7 +181,7 @@
             flow: vertical;
             background: var(--bg-table);
             color: var(--text-main);
-            font-family: 'Courier New', Courier, monospace;
+            font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
             font-size: 12dip;
         }
         .theme-sample .sample-row { flow: horizontal; white-space: nowrap; background: var(--bg-row); }

@@ -96,7 +96,7 @@
    own header, source/ui/log_table/painter.d) */
 .column-header-row {
     cursor: default;
-    font-family: 'Courier New', Courier, monospace;
+    font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
     background-color: var(--bg-table-header);
 }
 
@@ -104,7 +104,7 @@
     cursor: default;
     padding: 2dip 3dip;
     white-space: nowrap;
-    font-family: 'Courier New', Courier, monospace;
+    font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
     border-right: 1dip solid var(--border-color);
 }
 
@@ -135,7 +135,7 @@ popup.notice.right {
 popup.column-tip {
     background-color: var(--bg-table-header);
     color: var(--text-main);
-    font-family: 'Courier New', Courier, monospace;
+    font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
     border: 1dip solid var(--border-color);
     border-radius: 0 4.5pt 4.5pt 4.5pt;
     padding: 2pt 6pt;

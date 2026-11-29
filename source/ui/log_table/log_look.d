@@ -23,8 +23,11 @@ enum LogFont : FontId
 /// The families of the fonts: the system's (the Payload, the sign), the thin monospace one of the other columns, and the
 /// monospace one of the levels and of the monospace Payload, of thicker strokes, the first a system has (the Settings dialog sets
 /// the word of the monospace Payload in it too, resources/settings.htm `.monospace-word`)
-enum wstring bodyFamily = "system-ui, 'Segoe UI', sans-serif"w, monospaceFamily = "'Courier New', Courier, monospace"w,
-    levelFamily = "Menlo, Consolas, 'DejaVu Sans Mono', 'Courier New', monospace"w;
+/// After each, the names Windows and Linux have: Linux mostly has no Courier New, and Liberation Mono has its metrics (the widths
+/// of the columns are in its em); resources/style.css and table.css name the same
+enum wstring bodyFamily = "system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif"w,
+    monospaceFamily = "'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace"w,
+    levelFamily = "Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace"w;
 
 /// The fonts by `LogFont`
 immutable(FontSpec)[] logFonts = [
