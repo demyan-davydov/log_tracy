@@ -5,8 +5,7 @@ module log_core.search_filter;
 import log_core.log_filter;
 import log_core.log_message;
 
-import utils.text_regex : RegexError, RegexSet, TextRegex;
-import utils.text_search : TextPattern;
+import utils.text_regex : PlainText, RegexSet, TextRegex;
 import std.typecons : Nullable;
 
 //! One condition of a search query (a chip of the search editor): a text or a
@@ -62,24 +61,17 @@ final class SearchFilter : LogFilter!wchar
 {
     private static struct Rule
     {
-        enum Kind : ubyte
-        {
-            regex, // a regex chip
-            literal, // a text chip, found by the engine of the expressions
-            longText, // a text chip too long for the engine
-        }
-
-        Kind kind;
-        TextPattern text; // longText
-        TextRegex regex; // regex, literal: compiled once when the rule is added
+        PlainText text; // a text chip
+        TextRegex regex; // a regex chip, compiled once when the rule is added
+        bool isRegex;
         uint chip; // the place of its chip in the query
     }
 
     alias Message = LogMessage!wchar;
 
     private Rule[] _rules;
-    //! The literal and the regex rules, each kind tried in one pass by `matches`
-    //! (utils/text_regex). Apart: joined with expressions, literals are often slower
+    //! The text rules (their literals) and the regex rules, each kind tried in one pass by
+    //! `matches` (utils/text_regex). Apart: joined with expressions, literals are often slower
     private RegexSet _literals, _regexes;
 
     this()
@@ -140,18 +132,8 @@ final class SearchFilter : LogFilter!wchar
     {
         import std.utf : toUTF16;
 
-        const text = textUtf8.toUTF16();
         Rule rule;
-        try
-        {
-            rule.regex = TextRegex.literal(text, caseInsensitive);
-            rule.kind = Rule.Kind.literal;
-        }
-        catch (RegexError) // longer than the engine compiles
-        {
-            rule.text = TextPattern(text, caseInsensitive);
-            rule.kind = Rule.Kind.longText;
-        }
+        rule.text = PlainText(textUtf8.toUTF16(), caseInsensitive);
         _rules ~= rule;
     }
 
@@ -162,30 +144,24 @@ final class SearchFilter : LogFilter!wchar
 
         Rule rule;
         rule.regex = TextRegex(patternUtf8.toUTF16(), caseInsensitive);
-        rule.kind = Rule.Kind.regex;
+        rule.isRegex = true;
         _rules ~= rule;
     }
 
     //! Builds the sets `matches` tries the rules with
     private void join()
     {
-        _literals = setOf(Rule.Kind.literal);
-        _regexes = setOf(Rule.Kind.regex);
-    }
-
-    private RegexSet setOf(Rule.Kind kind)
-    {
         import std.algorithm : filter, map;
         import std.array : array;
 
-        return RegexSet(_rules.filter!(r => r.kind == kind).map!(r => r.regex).array);
+        _literals = RegexSet(_rules.filter!(r => !r.isRegex && r.text.literal !is null)
+            .map!(r => *r.text.literal).array);
+        _regexes = RegexSet(_rules.filter!(r => r.isRegex).map!(r => r.regex).array);
     }
 
     private static bool matches(scope ref const(Rule) rule, scope ref const(Message) msg)
     {
-        if (rule.kind == Rule.Kind.longText)
-            return rule.text.foundIn(msg.payloadText);
-        return rule.regex.foundIn(msg.payloadText);
+        return rule.isRegex ? rule.regex.foundIn(msg.payloadText) : rule.text.foundIn(msg.payloadText);
     }
 
     //! @brief The fragments of the payload of `msg` the chips found, to show them:
@@ -233,26 +209,17 @@ final class SearchFilter : LogFilter!wchar
         {
             if (count == buffer.length)
                 break;
-            if (rule.kind != Rule.Kind.longText)
-            {
-                bool full = false;
-                rule.regex.forEachMatch(text, (size_t start, size_t end) {
-                    full = end > start && !add(start, end, rule.chip);
-                    return !full;
-                });
-                if (full)
-                    break rules;
-            }
+            bool full = false;
+            scope sink = (size_t start, size_t end) {
+                full = end > start && !add(start, end, rule.chip);
+                return !full;
+            };
+            if (rule.isRegex)
+                rule.regex.forEachMatch(text, sink);
             else
-            {
-                size_t end;
-                for (ptrdiff_t at = rule.text.find(text, 0, end); at >= 0;
-                    at = rule.text.find(text, end, end))
-                {
-                    if (!add(at, end, rule.chip))
-                        break rules;
-                }
-            }
+                rule.text.forEachMatch(text, sink);
+            if (full)
+                break rules;
         }
         return buffer[0 .. count];
     }
@@ -265,8 +232,8 @@ final class SearchFilter : LogFilter!wchar
         if (_literals.foundIn(text) || _regexes.foundIn(text))
             return true;
         foreach (const ref rule; _rules)
-            if (rule.kind == Rule.Kind.longText && rule.text.foundIn(text))
-                return true;
+            if (!rule.isRegex && rule.text.literal is null && rule.text.foundIn(text))
+                return true; // too long for the engine
         return false;
     }
 

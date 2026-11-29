@@ -151,7 +151,7 @@
     "Recent files": "Недавние файлы",
     "Recent:": "Недавние:",
     "Regular expression": "Регулярное выражение",
-    "Regular expressions by PCRE2 ({site}), copyright University of Cambridge and Philip Hazel; the licenses of the libraries are in THIRD-PARTY-NOTICES.txt": "Регулярные выражения — PCRE2 ({site}), © University of Cambridge и Philip Hazel; лицензии библиотек — в THIRD-PARTY-NOTICES.txt",
+    "Regular expressions by PCRE2 ({site}), copyright University of Cambridge and Philip Hazel": "Регулярные выражения — PCRE2 ({site}), © University of Cambridge и Philip Hazel",
     "Remove from Recent": "Убрать из недавних",
     "Remove this condition": "Удалить условие",
     "Remove this filter": "Удалить фильтр",

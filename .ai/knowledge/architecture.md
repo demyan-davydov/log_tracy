@@ -70,9 +70,9 @@ ptable  ←  ptable_text  ←  ui
   of Sciter), `ui/sciter_table/generations` (the cache of two generations both its layouts and its widths are kept in, Sciter-free: a hit in the older moves to the current, bounded by count, what goes is released `releasedPerKeep` at each `keep` after it), `ui/log_table_behavior` (the native behavior `log-table`: events of Sciter into a `ScrolledTable`).
 - `utils/`: what knows nothing of logs and could move to another project as it is: chunked
   array, mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
-  (`utils/event_bus/`), parallel scan, single instance, `ui_text`, substrings in any case
-  (`utils/text_search`), regular expressions (`utils/text_regex`, the only module that uses
-  PCRE2), keys by name (`utils/keys`,
+  (`utils/event_bus/`), parallel scan, single instance, `ui_text`, regular expressions and texts
+  found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
+  uses PCRE2), substrings by code units for a text too long for the engine (`utils/text_search`), keys by name (`utils/keys`,
   whatever the system) and their codes of macOS (`utils/mac_keys`), Objective-C calls
   (`utils/objc`), the boundary of callbacks of foreign code (`utils/foreign_callback`), the
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs

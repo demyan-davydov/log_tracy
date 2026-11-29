@@ -13,6 +13,7 @@
 module utils.text_regex;
 
 import pcre2 : CompileError, Flags, getErrorMessage, MatchData, MatchStatus, Regex;
+import utils.text_search : TextPattern;
 
 //! A regular expression that is not valid; its message says why
 class RegexError : Exception
@@ -23,10 +24,14 @@ class RegexError : Exception
     }
 }
 
-//! A compiled expression
+//! A compiled expression: by the JIT where the library has it, and by the interpreter for the
+//! texts the stack of the JIT is too small for. The binding gives the JIT 1 MB, and a group
+//! repeated by the character (`(.)*x`, `"(?:\\.|[^"])*"`) takes it all at some 40 thousand units:
+//! the interpreter keeps its frames on the heap and goes on (`Limits.heap`)
 private struct Compiled
 {
     Regex regex;
+    Regex interpreted; // only if `regex` runs by the JIT
 }
 
 //! @brief One regular expression, compiled once for many texts.
@@ -50,21 +55,7 @@ struct TextRegex
     //! @throws RegexError if the engine doesn't compile it: a text longer than some 30 thousand units
     static TextRegex literal(const(wchar)[] text, bool ignoreCase)
     {
-        wchar[] pattern;
-        pattern.reserve(text.length);
-        foreach (wchar unit; text)
-        {
-            switch (unit)
-            {
-            case '\\', '^', '$', '.', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}':
-                pattern ~= '\\';
-                break;
-            default:
-                break;
-            }
-            pattern ~= unit;
-        }
-        return TextRegex(pattern, ignoreCase);
+        return TextRegex(escaped(text), ignoreCase);
     }
 
     //! @return true if the expression matches somewhere in `text`
@@ -77,14 +68,84 @@ struct TextRegex
     //! not overlapping, empty ones too, until it returns false.
     void forEachMatch(const(wchar)[] text, scope bool delegate(size_t start, size_t end) sink) const
     {
-        auto scratch = Scratch(_compiled);
+        auto scratch = Scratch.take();
+        size_t given; // the matches given to the sink
         // A lone surrogate is read as U+FFFD: of the same length, the offsets are those of `text`
-        for (auto matches = scratch.data.matchesLossy(_compiled.regex, text); !matches.empty; matches.popFront())
+        auto matches = scratch.data.matchesLossy(_compiled.regex, text);
+        for (; !matches.empty; matches.popFront())
         {
             const one = matches.front;
+            ++given;
             if (!sink(one.begin, one.end))
                 return;
         }
+        if (matches.status != MatchStatus.jitStackLimit || !_compiled.interpreted.valid)
+            return;
+        // the stack of the JIT ran out: the interpreter gives the same matches, the ones given skipped
+        size_t seen;
+        for (auto again = scratch.data.matchesLossy(_compiled.interpreted, text); !again.empty; again.popFront())
+        {
+            if (seen++ < given)
+                continue;
+            const one = again.front;
+            if (!sink(one.begin, one.end))
+                return;
+        }
+    }
+}
+
+//! @brief A text to find as it is, in its case or in any: a literal of the engine, so it folds
+//! letters as the expressions do (`ſ` is an `s`). A text longer than the engine compiles (some
+//! 30 thousand units) is looked for by code units (`utils/text_search`), which folds a few letters
+//! otherwise (`ſ` is no `s`, `İ` is an `i`). Matching only reads it, from many threads at once too.
+struct PlainText
+{
+    private TextRegex _literal; // unless _isLong
+    private TextPattern _long;
+    private bool _isLong;
+
+    this(const(wchar)[] text, bool ignoreCase)
+    {
+        const pattern = escaped(text);
+        CompileError error;
+        auto compiled = tryCompile(pattern, ignoreCase, error);
+        if (compiled.regex.valid)
+        {
+            _literal._compiled = compiled;
+            _literal._pattern = pattern;
+            _literal._ignoreCase = ignoreCase;
+        }
+        else
+        {
+            // every character of a literal is escaped: its one way to fail is its length
+            assert(error.code == patternTooLarge, "a literal that is not valid");
+            _long = TextPattern(text, ignoreCase);
+            _isLong = true;
+        }
+    }
+
+    //! @return true if the text is in `value`; an empty text is in any
+    bool foundIn(const(wchar)[] value) const
+    {
+        return _isLong ? _long.foundIn(value) : _literal.foundIn(value);
+    }
+
+    //! @brief Calls `sink(start, end)` for each place of the text in `value`, in order and not
+    //! overlapping, until it returns false. An empty text gives empty places, as an expression does
+    void forEachMatch(const(wchar)[] value, scope bool delegate(size_t start, size_t end) sink) const
+    {
+        if (!_isLong)
+            return _literal.forEachMatch(value, sink);
+        size_t end; // a long text is never empty
+        for (ptrdiff_t at = _long.find(value, 0, end); at >= 0; at = _long.find(value, end, end))
+            if (!sink(at, end))
+                return;
+    }
+
+    //! @returns the literal, to join in a `RegexSet`; null for a text too long for the engine
+    const(TextRegex)* literal() const return
+    {
+        return _isLong ? null : &_literal;
     }
 }
 
@@ -153,18 +214,53 @@ struct RegexSet
 //! @throws RegexError if `pattern` is not valid
 private Compiled compile(immutable(wchar)[] pattern, bool ignoreCase)
 {
-    CompileError error;
-    // `$` is the very end of a text, not before a last `\n`; UCP: `\w` takes the letters of any script
-    auto regex = Regex.compile(pattern,
-        Flags.utf | Flags.ucp | Flags.dollarEndOnly | (ignoreCase ? Flags.caseless : Flags.none), error);
-    if (!regex.valid)
-    {
-        import std.conv : to;
+    import std.conv : to;
 
+    CompileError error;
+    auto compiled = tryCompile(pattern, ignoreCase, error);
+    if (!compiled.regex.valid)
+    {
         char[256] buffer;
         throw new RegexError(getErrorMessage(error.code, buffer[]).idup ~ " at " ~ error.offset.to!string);
     }
-    return Compiled(regex);
+    return compiled;
+}
+
+//! PCRE2_ERROR_PATTERN_TOO_LARGE: the one way a literal fails to compile
+private enum patternTooLarge = 120;
+
+//! @returns `pattern` compiled, its `regex` not valid if it isn't, and why in `error`
+private Compiled tryCompile(const(wchar)[] pattern, bool ignoreCase, out CompileError error)
+{
+    // `$` is the very end of a text, not before a last `\n`; UCP: `\w` takes the letters of any script
+    const flags = Flags.utf | Flags.ucp | Flags.dollarEndOnly | (ignoreCase ? Flags.caseless : Flags.none);
+    Compiled compiled = {regex: Regex.compile(pattern, flags, error)};
+    if (compiled.regex.valid && compiled.regex.jitEnabled)
+    {
+        CompileError none; // it compiled once: it does again
+        compiled.interpreted = Regex.compile(pattern, flags | Flags.noJit, none);
+    }
+    return compiled;
+}
+
+//! @returns `text` as an expression that finds it as it is: every special character escaped
+private immutable(wchar)[] escaped(const(wchar)[] text) pure
+{
+    wchar[] pattern;
+    pattern.reserve(text.length);
+    foreach (wchar unit; text)
+    {
+        switch (unit)
+        {
+        case '\\', '^', '$', '.', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}':
+            pattern ~= '\\';
+            break;
+        default:
+            break;
+        }
+        pattern ~= unit;
+    }
+    return cast(immutable) pattern;
 }
 
 //! @return true if the expression matches somewhere in `text`. An expression
@@ -173,8 +269,11 @@ private Compiled compile(immutable(wchar)[] pattern, bool ignoreCase)
 //!   with no surrogate at all is not checked by the engine (`matchLossy` of the binding)
 private bool found(ref const Compiled compiled, const(wchar)[] text)
 {
-    auto scratch = Scratch(compiled);
-    return scratch.data.matchLossy(compiled.regex, text) == MatchStatus.match;
+    auto scratch = Scratch.take();
+    const status = scratch.data.matchLossy(compiled.regex, text);
+    if (status == MatchStatus.jitStackLimit && compiled.interpreted.valid)
+        return scratch.data.matchLossy(compiled.interpreted, text) == MatchStatus.match;
+    return status == MatchStatus.match;
 }
 
 // The scratch of matching (`MatchData`) is of one thread and fits any expression (the binding
@@ -200,25 +299,28 @@ private struct Scratch
 
     @disable this(this);
 
-    this(ref const Compiled) @trusted
+    //! @returns the scratch of the thread, or one of its own while that is in use
+    static Scratch take() @trusted
     {
+        Scratch scratch;
         if (!threadScratchBusy)
         {
             if (threadScratch is null)
                 threadScratch = make();
             threadScratchBusy = true;
-            shared_ = true;
-            data = threadScratch;
+            scratch.shared_ = true;
+            scratch.data = threadScratch;
         }
         else
-            data = make();
+            scratch.data = make();
+        return scratch;
     }
 
     ~this() @trusted
     {
         if (shared_)
             threadScratchBusy = false;
-        else
+        else if (data !is null) // null: make() threw
             dispose(data);
     }
 }
@@ -344,6 +446,50 @@ unittest
     const long_ = RegexSet([TextRegex.literal(first, false), TextRegex.literal(second, false)]);
     assert(!long_._joined && long_._apart.length == 2);
     assert(long_.foundIn(first) && long_.foundIn(second) && !long_.foundIn("ab"w));
+}
+
+@("TextRegex, RegexSet: a group repeated over a long text is found past the stack of the JIT")
+unittest
+{
+    import std.array : replicate;
+
+    // a repeated group takes the stack of the JIT by the character: 1 MB is some 40 thousand of them
+    const long_ = "a"w.replicate(64_000);
+    assert(re(`(.)*x`).foundIn(long_ ~ "x"w));
+    assert(!re(`(.)*x`).foundIn(long_));
+    const quoted = `"`w ~ long_ ~ `"`w;
+    assert(re(`"(?:\\.|[^"])*"`).foundIn(quoted), "a quoted string of JSON");
+    assert(RegexSet([re(`(.)*x`), re(`zz`)]).foundIn(long_ ~ "x"w), "joined too");
+
+    size_t[2][] all;
+    re(`(?:a|b)*c`).forEachMatch("c"w ~ long_ ~ "c"w ~ "ac"w, (size_t start, size_t end) {
+        all ~= [start, end];
+        return true;
+    });
+    assert(all == [[0, 1], [1, 64_002], [64_002, 64_004]], "every match once, in order, the short ones too");
+}
+
+@("PlainText: a text as it is, by the engine, or by code units when too long for it")
+unittest
+{
+    import std.array : replicate;
+    import std.conv : to;
+
+    const short_ = PlainText("a.b(c)"w, true);
+    assert(short_.literal !is null && short_.foundIn("x A.B(C) y"w) && !short_.foundIn("axb(c)"w));
+    assert(PlainText("s"w, true).foundIn("ſ"w), "folded as the expressions fold");
+    size_t[2][] all;
+    short_.forEachMatch("a.b(c)a.b(c)"w, (size_t start, size_t end) { all ~= [start, end]; return true; });
+    assert(all == [[0, 6], [6, 12]]);
+
+    const text = "q".replicate(40_000);
+    const long_ = PlainText(text.to!wstring, false);
+    assert(long_.literal is null, "too long for the engine");
+    const value = ("z" ~ text ~ "z" ~ text).to!wstring;
+    assert(long_.foundIn(value) && !long_.foundIn("qq"w));
+    all = null;
+    long_.forEachMatch(value, (size_t start, size_t end) { all ~= [start, end]; return true; });
+    assert(all == [[1, 40_001], [40_002, 80_002]]);
 }
 
 @("TextRegex: an invalid expression is an error that says why")

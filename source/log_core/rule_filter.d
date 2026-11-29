@@ -16,11 +16,10 @@ import std.algorithm.iteration : map;
 import std.algorithm.searching : countUntil;
 import std.array : array;
 import std.format : format;
-import utils.text_regex : RegexError, TextRegex;
+import utils.text_regex : PlainText, TextRegex;
 import std.typecons : Nullable;
 import std.uni : icmp, sicmp;
 import std.utf : toUTF16;
-import utils.text_search : TextPattern;
 import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
 
 //! What a rule does with the records it matches
@@ -98,11 +97,8 @@ private struct CompiledCondition
     wstring text; // Equals and Regex on texts
     long min, max; // Equals (min) and Range on numbers, levels and enums
     bool ignoreCase;
-    //! Contains on texts: a literal of the engine, as a text chip of the search is (one case
-    //! folding for both); longSubstring if it is longer than the engine compiles
-    TextRegex substring;
-    TextPattern longSubstring;
-    bool isLong;
+    //! Contains on texts: found as a text chip of the search is (one case folding for both)
+    PlainText substring;
     TextRegex regex;
 
     //! How much a check costs, roughly: a number, a field, the payload, a
@@ -153,7 +149,7 @@ private struct CompiledCondition
             // simple case folding, as the engine folds a substring (no ﬁ = fi of full folding)
             return ignoreCase ? sicmp(value, text) == 0 : value == text;
         case Check.Contains:
-            return isLong ? longSubstring.foundIn(value) : substring.foundIn(value);
+            return substring.foundIn(value);
         case Check.Regex:
             return regex.foundIn(value);
         default:
@@ -205,16 +201,7 @@ private CompiledCondition compileCondition(const(ColumnInfo)[] columns, ref cons
     case ColumnKind.Text:
     case ColumnKind.Payload:
         if (condition.check == Check.Contains)
-        {
-            const text = condition.text.toUTF16;
-            try
-                compiled.substring = TextRegex.literal(text, condition.ignoreCase);
-            catch (RegexError) // longer than the engine compiles
-            {
-                compiled.longSubstring = TextPattern(text, condition.ignoreCase);
-                compiled.isLong = true;
-            }
-        }
+            compiled.substring = PlainText(condition.text.toUTF16, condition.ignoreCase);
         else
             compiled.text = condition.text.toUTF16;
         if (condition.check == Check.Regex)
@@ -950,7 +937,7 @@ unittest
     assert(conditionMatches(text("tag", Check.Equals, "", true), r));
 }
 
-@("RuleFilter: a whole text longer than the engine compiles is compared all the same")
+@("RuleFilter: a whole text of any length in any case: a guard, the engine is not called for it")
 unittest
 {
     import std.array : replicate;
