@@ -1,4 +1,4 @@
-<html theme="light" window-width="920" window-height="460">
+<html theme="light" window-width="920" window-height="520">
 
 <!-- The Settings dialog, opened modal by openSettingsAction() in script.js.
      Its sections are listed on the left; Save applies all of them at once.
@@ -42,7 +42,7 @@
         main { size: *; overflow-y: auto; padding: 16dip 20dip; }
         .section { flow: vertical; border-spacing: 12dip; }
         .section:not(.active) { display: none; }
-        .section-title { font-size: 1.25em; font-weight: 600; }
+        .section-title { font-size: 12pt; font-weight: 600; } /* a title, as the others of the app */
         .hint { color: var(--text-label); font-size: 0.9em; }
 
         .setting-group { margin-bottom: 0; }
@@ -51,7 +51,7 @@
         /* A checkbox setting: the box and its text on one line, the text not bold */
         .setting-group label.check { flow: horizontal; vertical-align: middle; border-spacing: 6dip; font-weight: normal; }
         /* The word of the monospace font set in it: the font of the Payload when the setting is on (ui/log_table/log_look.d, levelFamily) */
-        .monospace-word { font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Courier New', monospace; }
+        .monospace-word { font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
 
         /* Columns: a strip of column headers as the log table shows them
            (table.css), Index first, the movable ones, Payload last taking the
@@ -100,7 +100,7 @@
             border-top: 1dip solid var(--border-color); /* a row of its own, under the checkboxes */
             padding: 2dip 3dip;
             white-space: nowrap;
-            font-family: 'Courier New', Courier, monospace;
+            font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
             color: var(--text-label);
             border-right: 1dip solid var(--border-color);
         }
@@ -123,7 +123,7 @@
         .column-cell.shifting { transition: transform cubic-out 150ms; }
         .column-cell.dragging {
             z-index: 10;
-            box-shadow: 0 1dip 6dip rgba(0, 0, 0, 0.25);
+            box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
         }
         .column-cell.dragging.settling { transition: transform cubic-out 150ms; }
         #column-drop-marker {
@@ -181,12 +181,23 @@
             flow: vertical;
             background: var(--bg-table);
             color: var(--text-main);
-            font-family: 'Courier New', Courier, monospace;
-            font-size: 12dip;
+            font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
+            font-size: 9pt;
         }
         .theme-sample .sample-row { flow: horizontal; white-space: nowrap; background: var(--bg-row); }
-        .theme-sample .sample-row:nth-child(odd) { background: var(--bg-row-stripe); }
         .theme-sample .sample-row.selected { background: var(--bg-row-selected); color: var(--text-row-selected); }
+        /* The header as the table's (table.css): .sample-row above outranks .column-header-row */
+        .theme-sample .sample-row.column-header-row { background: var(--bg-table-header); }
+        /* The levels as the table draws them (source/ui/log_table/log_columns.d, LevelColumn): in the color of
+           the level, the louder ones bold, a Fatal on a plate; on a selected row too */
+        .theme-sample .level-info { color: var(--log-info); }
+        .theme-sample .level-debug { color: var(--log-debug); }
+        .theme-sample .level-warn { color: var(--log-warn); font-weight: bold; }
+        .theme-sample .level-error { color: var(--log-error); font-weight: bold; }
+        .theme-sample .level-fatal > span {
+            padding: 0 3dip; border-radius: 3dip;
+            background: var(--log-fatal-bg); color: var(--log-fatal-text); font-weight: bold;
+        }
         .theme-sample .sample-row > * { padding: 2dip 4dip; border-right: 1dip solid var(--border-color); }
         .theme-sample .sample-row > :nth-child(1) { width: 24dip; text-align: right; }
         .theme-sample .sample-row > :nth-child(2) { width: 40dip; }
@@ -438,7 +449,13 @@
                     const levelClass = i === 0 ? "" : `level level-${level}`;
                     for (const [text, cls] of [[index, ""], [app, ""], [level, levelClass], [payload, ""]]) {
                         const cell = document.createElement("span");
-                        cell.textContent = text;
+                        if (cls.includes("level-fatal")) {
+                            // the plate of a Fatal around its text only, not the whole cell
+                            const plate = document.createElement("span");
+                            plate.textContent = text;
+                            cell.append(plate);
+                        } else
+                            cell.textContent = text;
                         cell.className = i === 0 ? "column-header" : cls;
                         row.append(cell);
                     }

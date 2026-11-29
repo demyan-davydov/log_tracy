@@ -84,10 +84,17 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     highlights the item under the mouse, only that item while the mouse is over the list, with
     the accent of the menu items.
 
-58. **One dropdown everywhere.** The dropdown lists of every window, those that can be typed
-    in too, have one look and one height, that of a text field beside them (the smaller of the
-    two the app had). The style is shared (`style.css`, `select`); a page sets only a width and
-    the mark of a wrong value.
+58. **One look of the controls everywhere.** The buttons, text fields and dropdown lists (those
+    that can be typed in too) of every window are set in the font of the text, not the engine's,
+    and are as high as each other: one line height, the same padding and border above and below,
+    no height in dip of their own, so the height follows the font on every platform and at every
+    font size (the search field and the push buttons of the rule editor too). A button is flat,
+    in the colors of the theme, not the engine's gradient. The style is shared (`style.css`:
+    `button`, `input[type=text]`, `select`); a page sets only a width and the mark of a wrong
+    value. A button with a look of its own (a round icon, a link, a switch) sets it itself.
+61. **One color of links.** Every link (`.text-link`, the plates of the jump history) has one
+    color of its own in each theme (`--text-link`), bright enough to read on the dark grounds;
+    not the color of a border or of the accent of a button.
 
 ## Direct Manipulation
 
@@ -168,12 +175,22 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     exception: a line wider than the widest column (`maxFitWidth`, 100 000 px; a record of 64 KB
     can be ~4 times wider) is cut and ends in `…` at the right side of its cell; selecting,
     copying and searching still take the whole record.
+    The values of the auxiliary columns matter less than the Payload: they are in a smaller font
+    (8pt) than the titles of the header (10pt) on purpose. Every title of the header is
+    centered and every value is at the right of its cell, except the Payload: its title and its
+    text are at the left.
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
     painted whole: its anchor cell is filled with the color, solid, on a selected row too, and its
     Index cell shows it as a gradient from the left edge fading out at about a third of the cell;
-    the rest of the row keeps its own background (stripes, selection).
-    A row the search found, in both tables, has a background a bit darker than its stripe
-    (lighter in the dark theme), slightly warm (more so in the dark theme), so the stripes still show; the text keeps its
+    the rest of the row keeps its own background (the row's, the selection).
+    The rows are not striped: every row has one background, the found ones theirs. With the colors
+    of the rules and of the search the stripes only made the table motley; the rows stand apart
+    by the room above and under the text of every cell (`--row-pad`, the same above and under)
+    and by a dashed line between two rows, 1dip, in the color of the lines between the columns:
+    none under the last row, none above the first row of a group (its margin parts it), and it
+    takes no room there.
+    A row the search found, in both tables, has a background a bit darker than a row
+    (lighter in the dark theme), slightly warm (more so in the dark theme); the text keeps its
     contrast (no layer over it), the selection stays above it, its matches are in the colors
     of their chips.
     The level cell keeps the color of its level on a selected row too, and a Fatal one its
@@ -355,7 +372,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the other cells, the text of every other column (the anchor, the Index, the columns of the
     format; their marks with it) stays aligned in the part of its cell on the screen while the
     row is cut by the top or the bottom of the rows, never out of its cell's paddings. The
-    Payload does not move.
+    Payload does not move. That text is centered in the part of its cell on the screen (in the
+    whole cell while the row is all seen), not at the top by the first line of the Payload:
+    on purpose.
 46. **Scroll bars of the log tables.** Both (down the rows and, with single-line rows, sideways)
     behave the same and lie over the edge of the rows, taking no room from them. Either can be
     turned off. A bar is not shown while there is nothing to scroll that way; otherwise it is

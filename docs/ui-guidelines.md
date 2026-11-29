@@ -23,19 +23,18 @@
 ## 2. Типографика
 
 - **Шрифты**:
-  - Основной UI: `system-ui, -apple-system, Segoe UI, sans-serif`
-  - Меню: `font: system; font-rendering-mode: classic;`
-  - Код / диапазоны / регулярные выражения: `monospace`
+  - Основной UI: `system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif` (после `system-ui` шрифты Windows и Linux; имя из нескольких слов в кавычках, иначе Sciter делит его на два)
+  - Меню и открытые списки `select`: шрифт текста `10pt` (не `font: system`, он давал 9pt), `font-rendering-mode: classic`; отступы пункта в dip (`9dip 12dip 5dip`), чтобы пункты всех меню были одной высоты
+  - Тонкий моноширинный (ячейки и шапка таблицы, образец темы): `'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace` (на Linux Courier New обычно нет, у Liberation Mono те же метрики)
+  - Код / диапазоны / регулярные выражения, уровни: `Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace` (как `levelFamily` в `source/ui/log_table/log_look.d`)
 
 | Уровень / Назначение | Размер | Жирность | Цвет | Селекторы |
 | :--- | :--- | :--- | :--- | :--- |
-| **Display Title** | `15dip` | `600` | `var(--text-main)` | `.placeholder-title` |
-| **Section Title** | `1.25em` (~`15-16dip`) | `600` | `var(--text-main)` | `.section-title` (в диалогах) |
-| **Status Title** | `15dip` (compact: `13dip`) | `600` | `var(--text-main)` | `.status-title` |
+| **Title** | `12pt` (compact status: `10pt`) | `600` | `var(--text-main)` | `.placeholder-title`, `.section-title` (Settings), `.status-title` |
 | **Base Body / Controls** | `1em` | `400` | `var(--text-main)` | `body`, `.row`, `.tab`, кнопки, поля ввода |
-| **Secondary / Hints** | `0.9em` / `0.85em` | `400` (Opened: `600`) | `var(--text-label)` | `.hint`, `.filters-empty`, `.recent-file-dir`, `.recent-file-when` |
+| **Secondary / Hints** | `0.9em` | `400` (Opened: `600`) | `var(--text-label)` | `.hint`, `.filters-empty`, `.recent-file-dir`, `.recent-file-when` |
 | **Micro / Badges** | `0.8em` / `10dip` | `700` (бейджи), `400` (флаги) | `var(--text-label)` | `.chip-toggle`, `.recent-file-badge`, `.history-flag` |
-| **Error / Alerts** | `0.85em` | `400` | `var(--log-error)` | `.filter-note`, `.recent-file-note`, `.row-error` |
+| **Error / Alerts** | `0.9em` | `400` | `var(--log-error)` | `.filter-note`, `.recent-file-note`, `.row-error` |
 
 ---
 
@@ -48,8 +47,8 @@
 | **Small** | `5dip` – `6dip` | Паддинг подвала диалогов (`footer: 5dip`), полей ввода (`4dip 6dip`), строк недавних файлов (`6dip 10dip`) |
 | **Medium 1** | `8dip` | Шаг между строками формы (`border-spacing: 8dip`) |
 | **Medium 2** | `10dip` – `12dip` | Шаг между секциями (`border-spacing: 12dip`) |
-| **Large** | `14dip` – `16dip` | Внутренние вертикальные отступы модальных окон `main`, отступ заголовка под шляпой на стартовом экране |
-| **X-Large** | `18dip` – `20dip` | Внутренние горизонтальные отступы модальных окон `main` |
+| **Large** | `16dip` | Внутренние вертикальные отступы модальных окон `main` (у всех диалогов), отступ заголовка под шляпой на стартовом экране |
+| **X-Large** | `20dip` | Внутренние горизонтальные отступы модальных окон `main` (у всех диалогов) |
 | **Container**| `24dip` – `28dip` | Центрированный контейнер стартового экрана (`.placeholder-body`) |
 
 ---
@@ -58,11 +57,16 @@
 
 | Уровень | Радиус | Элементы |
 | :--- | :--- | :--- |
-| **Sharp / Micro** | `2dip` – `3dip` | Поле поиска `.chip-editor`, выпадающий список истории, чипы правил `.filter-chip` |
-| **Control** | `4dip` | Текстовые поля `input[type=text]`, заголовки наборов `.filter-set-head`, теги клавиш `<kbd>`, палитра цветов `.swatch` |
-| **Card / Tab** | `6dip` – `7dip` | Строки недавних файлов `.recent-file`, табы разделов настроек `.section-tab`, вкладки документа `.tab` (`7dip 7dip 0 0`) |
-| **Group Box** | `8dip` | Карточки группировки `.group` (в `rule-editor.htm`) |
-| **Circular** | `8dip` (16x16), `13dip` (26x26) | Круглые кнопки действий `.tab-close`, `.filter-button`, `.kept-remove`, кнопка `#btn-add-tab` |
+| **Micro** | `2dip` | Мелкое: переключатели чипа `.chip-toggle`, пункты истории поиска |
+| **Control** | `4dip` | Кнопки, поля, списки, поле поиска `.chip-editor` и его чипы, список истории, чипы правил `.filter-chip`, заголовки наборов, `<kbd>`, `.swatch` |
+| **Card** | `6dip` | Строки недавних файлов, бейдж и «⋮» недавнего файла, табы разделов настроек |
+| **Group Box** | `8dip` | Карточки `.group` (`rule-editor.htm`), пункты меню |
+| **Popup** | `12dip` | Меню и открытые списки |
+| **Circular** | половина размера | Круглые элементы: `.tab-close` (16/8), `#btn-add-tab` и кнопка меню (26/13), `.btn-bottom-panel` (24/12), слайдер (20/10). Не подчиняются шкале |
+
+Вне шкалы намеренно: вкладки документа `7dip 7dip 0 0` (и подсказка над ними); радиусы в `pt` у нижней полосы и в `em` у чипов текста и плашки формата, которые растут со шрифтом.
+
+**Тени:** два вида, цвет из темы `var(--shadow-color)` (светлая `0.25`, темная `0.5`): малая `0 1dip 2dip` (ручка слайдера), средняя `0 2dip 6dip` (всплывающие списки, наведенный чип фильтра, карточки Settings). «Язычок» чипа фильтра со своей тенью, смещенной влево.
 
 ---
 
@@ -79,7 +83,7 @@
 ### 5.2. Строка поиска и чипы (Chip Search)
 - Тулбар: `.search-toolbar`, `padding: 2dip`, плавный переход фона `150ms`.
 - Неприменённый ввод: `.search-toolbar.pending { background: var(--bg-search-pending); }`.
-- Поле поиска (`.chip-editor`): `min-height: 1.6em`, `padding: 1dip 2dip`, рамка `1dip solid var(--border-input)`, фокус `var(--border-focus)`, скругление `3dip`.
+- Поле поиска (`.chip-editor`): высотой с контролы рядом (`ux.md` 58): `min-height: 1.6em`, `padding: 2dip 2dip`, рамка `1dip solid var(--border-input)`, фокус `var(--border-focus)`, скругление `3dip`.
 - Чип (`.chip`): `height: 1.3em`, скругление `3dip`, фон из палитры сопоставлений (`--match-color-0..15`).
 - Тумблеры чипа (`.chip-toggle`): `font-size: 0.8em`, `padding: 0 2dip`, активный цвет: `var(--chip-toggle-on)`.
 
@@ -97,13 +101,15 @@
 - Тело (`.status-body`): ширина `380dip`, отступы `12dip 16dip` (в compact: `6dip 16dip`).
 - Прогресс-бар: `height: 6dip`, `margin-top: 10dip` (в compact: `6dip`).
 
-### 5.5. Диалоги (Settings, Rule Editor)
-- Контейнер `main`: `overflow-y: auto`, внутренние отступы `16dip 20dip`, шаг между элементами `border-spacing: 12dip`.
+### 5.5. Диалоги
+- Контейнер `main`: внутренние отступы `16dip 20dip` у всех диалогов; у Settings и Rule Editor `overflow-y: auto`, шаг между элементами `border-spacing: 12dip`.
 - Подвал (`footer`): `background: var(--bg-header)`, `padding: 5dip`, верхняя граница `1dip solid var(--border-color)`.
 - Размещение кнопок: кнопка отмены прижата влево через `margin-left: *`, кнопка действия справа (`.primary`).
 
-### 5.6. Выпадающие списки (`select`)
-- Один вид на всех окнах, общий стиль в `style.css`: высота текстового поля (строка текста, `4dip` и рамка `1dip` с каждой стороны, отдельной высоты нет), отступ текста `6dip`, рамка `var(--border-input)`, фокус `var(--border-focus)`, скругление `4dip`.
+### 5.6. Контролы: кнопки, поля, выпадающие списки (`button`, `input[type=text]`, `select`)
+- Один вид на всех окнах, общий стиль в `style.css` (`ux.md` 58): шрифт текста (`font: inherit`, не шрифт движка), строка `line-height: 1.3em`, `4dip` и рамка `1dip` сверху и снизу; отдельной высоты в dip нет, высота следует шрифту. Отступ текста поля и списка `6dip`, кнопки `12dip`; рамка `var(--border-input)`, фокус `var(--border-focus)`, скругление `4dip`.
+- Кнопка плоская: фон `var(--btn-default-bg)`, при наведении и нажатии `var(--btn-default-hover)`, текст `var(--text-main)`; основная `.primary` в `var(--btn-primary-bg)`. Кнопка своего вида (круглые иконки, «⋮» недавнего файла, переключатель видов потока) задает фон, рамку и отступы сама.
+- Ссылки (`.text-link`, плашки истории Go to Message): цвет `var(--text-link)`, свой в каждой теме (`ux.md` 61).
 - Страница задает только ширину и рамку неверного значения.
 - Редактируемый список (`select editable`): одна рамка, стрелка на фоне поля, как у остальных.
 - Строка списка, в котором нечего выбрать (`.empty-list`): отступы пункта, цвет подписи.
@@ -116,15 +122,4 @@
 
 ## 6. Реестр выявленных противоречий для будущей нормализации
 
-1. **Единицы `px` вместо `dip`**:
-   - `search-editor.css:175`: `.chip-search-message { padding: 2px 4px; }`.
-   - `settings.htm`, `rule-editor.htm`: границы `1px solid` вместо `1dip solid`.
-2. **Отсутствие базового стиля кнопок**:
-   - Нет общего стиля тега `button`: кнопки панелей, диалогов и оверлеев статусов используют дефолтный стиль движка.
-3. **Фрагментация полей ввода**:
-   - Отсутствует глобальный стиль для `input[type=text]` в `style.css`.
-4. **Хардкод цвета ошибки**:
-   - `.chip-search-message` использует `color: red;` вместо темы `var(--log-error)`.
-5. **Мёртвые стили**:
-   - В `style.css` остаются неиспользуемые правила: `menu.window-menu`, `htmlarea.filter-input`, `plaintext.filter-input`.
-
+Сейчас противоречий не известно: `px` в стилях не осталось, цвет ошибки и мёртвые стили исправлены.

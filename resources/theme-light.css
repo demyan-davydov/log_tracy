@@ -43,8 +43,10 @@
 
     /* Inputs */
     --bg-input: #fff;
-    --border-input: #ddd;
+    --border-input: #c2c2c2;
     --border-focus: #0078d7;
+    /* the text of a link (.text-link) */
+    --text-link: #0067c0;
     /* the edge of a dropdown list, so it stands apart from the window under it */
     --border-popup: #a6a6a6;
     /* the edge of the menus (main-menu.css), faint */
@@ -70,12 +72,9 @@
     --bg-group-plate: var(--bg-table-header);
     --group-line-color: var(--border-color);
     --text-group-plate: var(--text-main);
-    --bg-row: #ffffff;
-    --bg-row-stripe: #f4f4f4;
-    /* The rows the search found, in both tables: the row and the stripe a bit
-       darker and warmer (morph: sepia), see table.css */
+    --bg-row: #ffffff; /* every row: no stripes */
+    /* The rows the search found, in both tables: the row a bit darker and warmer (morph: sepia) */
     --bg-row-found: morph(var(--bg-row), darken:12%, sepia:20%);
-    --bg-row-found-stripe: morph(var(--bg-row-stripe), darken:12%, sepia:20%);
     /* Text selected in the cells of a log table (the log table, ptable/selection), on any row */
     --bg-text-selected: #7fdc94;
     /* Selected rows of a log table, their text; the frame of the current row */
@@ -95,6 +94,9 @@
     --bg-search-pending: #fff3cd;
     --bg-input-search-pending: #ffe9a6;
     --input-glow: rgba(0, 120, 215, 0.8); /* the glow of the focused search field */
+    /* the color of the shadows: the small one (0 1dip 2dip) and the middle one (0 2dip 6dip) */
+    --shadow-color: rgba(0, 0, 0, 0.25);
+    --slider-knob: #fff; /* the knob of a slider (slider.js) */
     /* the state mark in the search field: results match the query, the query isn't searched yet */
     --search-state-synced: #2e9a4f;
     --search-state-pending: #8a6100;

@@ -32,6 +32,8 @@ private enum string[] builtIn = [
     "icons/bottom-panel-shown.svg",
     "icons/check.svg",
     "icons/chevron-down.svg",
+    "icons/chevron-left.svg",
+    "icons/chevron-right.svg",
     "icons/close.svg",
     "icons/edit.svg",
     "icons/enter.svg",

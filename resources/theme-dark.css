@@ -37,12 +37,14 @@
 
     /* The list of sections of Settings; the labels of values */
     --bg-sidebar: #252526;
-    --text-label: #ccc;
+    --text-label: #9a9a9a; /* apart from --text-main, as #666 from #333 in the light theme */
 
     /* Inputs */
     --bg-input: #3c3c3c;
-    --border-input: #3e3e42;
+    --border-input: #5a5a5f;
     --border-focus: #0078d7;
+    /* the text of a link (.text-link): lighter than the accent, to read on the dark grounds */
+    --text-link: #4ea1ff;
     /* the edge of a dropdown list, so it stands apart from the window under it */
     --border-popup: #6a6a70;
     /* the edge of the menus (main-menu.css), faint */
@@ -68,12 +70,9 @@
     --bg-group-plate: var(--bg-table-header);
     --group-line-color: var(--border-color);
     --text-group-plate: var(--text-main);
-    --bg-row: #1d1d1d;
-    --bg-row-stripe: #282828;
-    /* The rows the search found, in both tables: the row and the stripe a bit
-       lighter and warmer (morph: sepia), see table.css */
+    --bg-row: #1d1d1d; /* every row: no stripes */
+    /* The rows the search found, in both tables: the row a bit lighter and warmer (morph: sepia) */
     --bg-row-found: morph(var(--bg-row), lighten:12%, sepia:35%);
-    --bg-row-found-stripe: morph(var(--bg-row-stripe), lighten:12%, sepia:35%);
     /* Text selected in the cells of a log table (the log table, ptable/selection), on any row */
     --bg-text-selected: #1a7f37;
     /* Selected rows of a log table, their text; the frame of the current row */
@@ -89,10 +88,13 @@
     --anchor-refused: #d07070;
 
     /* Details Panel */
-    --bg-details: #252526;
+    --bg-details: #2a2a2c; /* a card (the groups of the rule editor) seen on --bg-main */
     --bg-search-pending: #3d3520;
     --bg-input-search-pending: #54451c;
-    --input-glow: rgba(70, 160, 255, 0.8); /* the glow of the focused search field */
+    --input-glow: rgba(70, 160, 255, 0.45); /* the glow of the focused search field: fainter, it lit the header of the table under it */
+    /* the color of the shadows: darker than in the light theme, to be seen on the dark grounds */
+    --shadow-color: rgba(0, 0, 0, 0.5);
+    --slider-knob: #c8c8c8; /* the knob of a slider (slider.js): white glared */
     --search-state-synced: #5cbf7a;
     --search-state-pending: #f0c765;
 

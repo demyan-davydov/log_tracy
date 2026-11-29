@@ -1,7 +1,9 @@
 /* Basic Clean Style */
 
 html {
-    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    /* The system's font; the names of the ones of Windows and Linux after it, for a Sciter that knows no
+       system-ui there. A name of several words in quotes: Sciter splits a bare one into two */
+    font-family: system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif;
     color: var(--text-main);
     background: var(--bg-main);
 }
@@ -83,12 +85,16 @@ header {
 .placeholder-title {
     margin-top: 16dip;
     text-align: center;
-    font-size: 15dip;
+    font-size: 12pt; /* a title: as the ones of the status views and of the sections of Settings */
     font-weight: 600;
 }
 
 .placeholder-title kbd {
-    padding: 1dip 5dip;
+    display: inline-block; /* inline, its padding and border were not drawn: it stuck to the brackets */
+    margin: 0 1dip;
+    padding: 0 4dip;
+    line-height: 1.3em;
+    vertical-align: baseline;
     border: 1dip solid var(--border-color);
     border-radius: 4dip;
     background: var(--bg-header);
@@ -104,7 +110,7 @@ header {
 
 .recent-files-header {
     margin: 0 10dip 6dip;
-    font-size: 0.85em;
+    font-size: 0.9em;
     font-weight: 600;
     color: var(--text-label);
 }
@@ -128,7 +134,7 @@ header {
     size: 32dip;
     margin: * 10dip * 0;
     border: 1dip solid var(--border-color);
-    border-radius: 7dip;
+    border-radius: 6dip;
     background: var(--bg-header);
     color: var(--text-label);
     font-size: 8pt;
@@ -168,7 +174,7 @@ header {
 /* When the file was worked with last, or "Opened" for an open one */
 .recent-file-when {
     margin-left: 8dip;
-    font-size: 0.85em;
+    font-size: 0.9em;
     white-space: nowrap;
     color: var(--text-label);
 }
@@ -189,8 +195,10 @@ header {
     height: 18dip;
     margin: 0;
     padding: 0;
-    border: 1dip solid var(--border-color); /* as the badge: its edges show */
-    border-radius: 5dip;
+    /* the edge of the controls: it shows on the hovered row it stands on (--border-color is about
+       the ground of that row in the dark theme) */
+    border: 1dip solid var(--border-input);
+    border-radius: 6dip;
     background: none;
     foreground-image: url(icons/more.svg);
     foreground-repeat: no-repeat;
@@ -220,7 +228,7 @@ header {
 .recent-file-note {
     width: *;
     margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
-    font-size: 0.85em;
+    font-size: 0.9em;
     overflow-x: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -234,7 +242,7 @@ header {
 /* Folders have separators: path-ellipsis cuts them in the middle */
 .recent-file-dir {
     margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
-    font-size: 0.85em;
+    font-size: 0.9em;
     color: var(--text-label);
     text-overflow: path-ellipsis;
 }
@@ -526,16 +534,18 @@ frameset > splitter:active {
    a circle left of the tabs. Clickable, not a button: the keys stay where they were */
 .bottom-tabs > .btn-bottom-panel { /* over the stroke of the .icon-* rule */
     behavior: clickable;
-    width: 16pt;
-    height: 16pt;
+    /* As near the "+" of the tabs (26dip, 14dip its icon) as the strip holds: 24dip of its 28 are
+       left by its border and its bottom padding */
+    width: 24dip;
+    height: 24dip;
     margin: * 3pt * 0; /* Sciter: flexible margins center it vertically */
     padding: 0;
-    foreground-size: 12dip 12dip;
+    foreground-size: 14dip 14dip;
     stroke: var(--tab-text);
     fill: var(--tab-text);
     background: transparent;
     border: none;
-    border-radius: 8pt;
+    border-radius: 12dip; /* round */
     cursor: default;
     transition: background-color linear 120ms;
 }
@@ -682,7 +692,7 @@ frameset > splitter:active {
     width: 1em;
     height: 1em;
     vertical-align: middle;
-    stroke: var(--border-focus);
+    stroke: var(--text-link);
 }
 
 /* A link within a line of text (File Info: "Reopen as", "file...", "folder..."; the Filters toolbar): the
@@ -700,7 +710,7 @@ frameset > splitter:active {
     font: inherit;
     line-height: inherit;
     vertical-align: baseline;
-    color: var(--border-focus);
+    color: var(--text-link);
     cursor: pointer;
 }
 
@@ -730,7 +740,8 @@ span.text-link[type=menu] {
 }
 
 /* The parts take the line of the chip's text: no height of their own (a button has one
-   by default), the room above and below the text is in em */
+   by default), no room above and below it, on its baseline. So the chip adds only its border
+   to the line, and its label stands level with the text around */
 .text-chip .text-chip-label,
 .text-chip .text-chip-body,
 .text-chip .text-chip-sep,
@@ -741,11 +752,12 @@ span.text-link[type=menu] {
     margin: 0;
     font: inherit;
     line-height: inherit;
+    vertical-align: baseline;
 }
 
 .text-chip .text-chip-label {
-    display: inline-block; /* a gray ground with a room above and below the text */
-    padding: 0.1em 0.5em 0.1em 0.65em;
+    display: inline-block; /* a gray ground of the line of the text */
+    padding: 0 0.5em 0 0.65em;
     border-right: 1dip solid var(--chip-border);
     border-radius: 0.8em 0 0 0.8em;
     background: var(--bg-tab-inactive);
@@ -754,7 +766,7 @@ span.text-link[type=menu] {
 
 .text-chip .text-chip-body {
     display: inline-block;
-    padding: 0.1em 0.65em 0.1em 0.5em;
+    padding: 0 0.65em 0 0.5em;
 }
 
 .text-chip .text-chip-sep {
@@ -829,7 +841,8 @@ span.text-link[type=menu] {
 
 /* The name edited in place (double-click): in the font of the name, wide
    enough for a usual one, no wider than the page */
-.filter-name-edit {
+/* A field in the line of a heading: lower than the controls of style.css, which it outranks */
+input[type=text].filter-name-edit {
     width: 16em;
     max-width: *;
     height: 1.4em;
@@ -870,7 +883,7 @@ span.text-link[type=menu] {
     height: 1.6em;
     padding: 0 3dip;
     border: 1dip solid var(--chip-border);
-    border-radius: 3dip;
+    border-radius: 4dip;
     background: var(--bg-main);
     position: relative; /* for its .filter-chip-actions */
     box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); /* no shadow: it grows and fades in, shrinks and fades out */
@@ -879,7 +892,7 @@ span.text-link[type=menu] {
 
 /* A soft shadow under the rule the mouse is on */
 .filter-chip:hover {
-    box-shadow: 0 2dip 6dip rgba(0, 0, 0, 0.25);
+    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
 }
 
 /* The page is tinted (--page-filters-bg): a hover of its own tint */
@@ -900,7 +913,7 @@ span.text-link[type=menu] {
 
 .filter-note {
     padding: 0 0 2pt 40dip; /* under the chips */
-    font-size: 0.85em;
+    font-size: 0.9em;
     color: var(--log-error);
 }
 
@@ -989,7 +1002,7 @@ span.text-link[type=menu] {
     /* The tab's shadow, here: the window clips what is inside it, not its own
        shadow. The chip's one, moved left and not spread to the right, so it
        doesn't darken the chip */
-    border-radius: 3dip 0 0 3dip;
+    border-radius: 4dip 0 0 4dip;
     box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
     transition: box-shadow ease-out 200ms;
 }
@@ -997,7 +1010,7 @@ span.text-link[type=menu] {
 .filter-chip:hover > .filter-chip-actions {
     visibility: visible;
     animation: none;
-    box-shadow: -1dip 2dip 6dip -1dip rgba(0, 0, 0, 0.25);
+    box-shadow: -1dip 2dip 6dip -1dip var(--shadow-color);
 }
 
 @keyframes filter-tab-keep {
@@ -1016,7 +1029,7 @@ span.text-link[type=menu] {
     padding: 0 1dip 0 3dip; /* the right one over the chip's border */
     border: 1dip solid var(--chip-border);
     border-right: none;
-    border-radius: 3dip 0 0 3dip;
+    border-radius: 4dip 0 0 4dip;
     background: var(--page-filters-hover);
     transform: translate(100%, 0dip); /* Sciter: 0 needs a unit */
     transition: transform cubic-out 200ms;
@@ -1124,6 +1137,8 @@ span.text-link[type=menu] {
     cursor: text;
     display: inline-block;
     padding: 0 0.5em;
+    line-height: inherit; /* the line of the row: the plate makes it no higher */
+    vertical-align: baseline;
     border-radius: 0.4em;
     background: var(--bg-tab-inactive);
     font-weight: 600;
@@ -1158,12 +1173,57 @@ main {
 .setting-group label {
     display: block;
     margin-bottom: 5dip;
-    font-weight: bold;
+    font-weight: 600; /* as every other heading */
 }
 
 .setting-group select {
     display: block;
     width: 100%;
+}
+
+/* The controls of every window share one line: the font of the text (in pt, as the body; not
+   Sciter's own font of controls), one line height, 4dip of padding and a 1dip border above and
+   below. So a button, a field and a list beside it are as high as each other on any platform
+   and at any font size; none has a height of its own in dip. Its parts that ask for a line of
+   their own: `select > caption` (below), `.chip-editor` (search-editor.css), `.enum-option`
+   (rule-editor.htm) */
+button, input, select, textarea {
+    font: inherit;
+}
+
+button,
+input[type=text] {
+    line-height: 1.3em;
+}
+
+/* A text field of every window: a page gives it a width and the border of a wrong value */
+input[type=text] {
+    padding: 4dip 6dip;
+    border: 1dip solid var(--border-input);
+    border-radius: 4dip;
+    background: var(--bg-input);
+    color: var(--text-main);
+}
+
+input[type=text]:focus {
+    border-color: var(--border-focus);
+    outline: none;
+}
+
+/* A button of every window: flat, in the colors of the theme, not Sciter's gradient. A button
+   of another look (round icons, the "⋮" of a recent file, links, the switch of the stream
+   kinds) sets its own ground, border and padding */
+button {
+    padding: 4dip 12dip;
+    border: 1dip solid var(--border-input);
+    border-radius: 4dip;
+    background: var(--btn-default-bg);
+    color: var(--text-main);
+}
+
+button:hover,
+button:active {
+    background: var(--btn-default-hover);
 }
 
 /* Every <select> of the app, in every window: as high as a text field of the dialogs (the line
@@ -1186,6 +1246,7 @@ select:owns-focus {
 
 select > caption {
     padding: 4dip 6dip !important;
+    line-height: 1.3em !important; /* the line of the controls (above) */
 }
 
 /* The one that can be typed in (<select editable>): one frame, the select's */
@@ -1225,7 +1286,7 @@ select[editable] > caption[hint]:empty::marker {
    the selector matches */
 select > popup > option,
 select > popup > .empty-list {
-    padding: 0.7em 12dip 0.4em 12dip !important; /* more above: see menu li */
+    padding: 9dip 12dip 5dip 12dip !important; /* as menu li (main-menu.css): more above */
     border-radius: 8dip !important;
 }
 
@@ -1270,51 +1331,6 @@ button.primary {
     border: 1dip solid var(--btn-primary-border);
 }
 
-/* Native Menu */
-menu.window-menu {
-    behavior: window-menu;
-    display: none;
-    /* Safely hide from layout */
-}
-
-htmlarea.filter-input[multiline="false"] {
-    display: inline-block;
-    height: 30dip;
-    width: 200dip;
-    border: 1dip solid red;
-    white-space: nowrap;
-    /* Запрещаем перенос строк */
-    overflow-x: auto;
-    /* Позволяем скроллить текст по горизонтали */
-    /* Ограничиваем высоту одной строкой */
-    vertical-align: middle;
-    behavior: htmlarea;
-    /* Явно указываем поведение */
-    edit-selection-on-unused-char: false;
-}
-
-plaintext.filter-input {
-    //behavior: code;
-    /* Специальное поведение для подсветки */
-    flow: horizontal;
-    white-space: nowrap;
-    overflow-y: hidden;
-    height: 30dip;
-    size: *;
-}
-
-/* Описываем стили для ваших "красивых" элементов */
-plaintext.filter-input span.keyword {
-    color: blue;
-    font-weight: bold;
-}
-
-plaintext.filter-input span.number {
-    color: green;
-    background: #eee;
-    border-radius: 3dip;
-}
-
 /* A slider (slider.js), drawn like a switch: a rounded track with a white
    knob, the part left of the knob filled with the accent as a switch that is
    on, marks under it, the value on its right. No transitions: with one on
@@ -1355,8 +1371,8 @@ plaintext.filter-input span.number {
     width: 16dip; height: 16dip;
     margin-left: -8dip; /* left: its middle, set by the script */
     border-radius: 8dip;
-    background: white;
-    box-shadow: 0 1dip 2dip rgba(0, 0, 0, 0.25);
+    background: var(--slider-knob);
+    box-shadow: 0 1dip 2dip var(--shadow-color); /* the small shadow */
 }
 .slider-marks { position: relative; height: 2.2em; margin: 4dip 10dip 0; cursor: pointer; }
 .slider-mark {
@@ -1365,7 +1381,7 @@ plaintext.filter-input span.number {
     width: 40dip;
     margin-left: -20dip; /* left: its middle, set by the script */
     flow: vertical;
-    font-size: 0.85em;
+    font-size: 0.9em;
     color: var(--text-label);
 }
 .slider-tick { width: 1dip; height: 4dip; margin: 0 *; background: var(--text-label); }
@@ -1389,7 +1405,7 @@ plaintext.filter-input span.number {
     margin-left: -40dip; /* left: its middle, set by the script */
     text-align: center;
     white-space: nowrap;
-    font-size: 0.85em;
+    font-size: 0.9em;
 }
 /* At an end of the track: from its left end, or up to its right one */
 .slider-label.start { margin-left: -10dip; text-align: left; }

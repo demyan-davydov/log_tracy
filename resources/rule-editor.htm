@@ -15,7 +15,7 @@
     <style>
         html, body { background: var(--bg-main); color: var(--text-main); }
         body { flow: vertical; }
-        main { size: *; overflow-y: auto; padding: 14dip 18dip; flow: vertical; border-spacing: 10dip; }
+        main { size: *; overflow-y: auto; padding: 16dip 20dip; flow: vertical; border-spacing: 10dip; }
 
         /* A row: [switch + label] [value] [options]; the columns line up */
         .row { flow: horizontal; vertical-align: middle; border-spacing: 8dip; }
@@ -30,7 +30,8 @@
            row of them. Not <button>s: a button takes the focus after a press */
         .enum-buttons { flow: horizontal; border-spacing: 4dip; }
         .enum-option {
-            padding: 3dip 10dip;
+            padding: 4dip 10dip;
+            line-height: 1.3em; /* the line of the controls (style.css): as high as a field */
             border: 1dip solid var(--border-input);
             border-radius: 4dip;
             background: var(--btn-default-bg);
@@ -46,23 +47,17 @@
         }
         label { flow: horizontal; vertical-align: middle; border-spacing: 4dip; white-space: nowrap; }
 
-        input[type=text] {
-            padding: 4dip 6dip;
-            border: 1dip solid var(--border-input);
-            border-radius: 4dip;
-            background: var(--bg-input);
-            color: var(--text-main);
-        }
-        input[type=text]:focus { border-color: var(--border-focus); outline: none; }
 
         /* A group of related fields: Type, Color */
         .group { flow: vertical; border-spacing: 8dip; padding: 10dip 12dip; border-radius: 8dip; background: var(--bg-details); }
+        /* The values in a group in the column of those of the conditions: its padding off the labels */
+        .group .row > .label { width: 138dip; }
         .group-title { font-weight: 600; color: var(--text-label); }
         .row > .value.radios { border-spacing: 24dip; }
         .separator { height: 1dip; background: var(--border-color); margin: 4dip 0; }
         .section-title { font-weight: 600; color: var(--text-label); }
 
-        .palette { flow: horizontal; vertical-align: middle; border-spacing: 8dip; margin-left: 158dip; }
+        .palette { flow: horizontal; vertical-align: middle; border-spacing: 8dip; margin-left: 146dip; } /* under the values of its group (.group .row > .label) */
         .swatch {
             width: 20dip; height: 20dip; border-radius: 4dip; cursor: pointer;
             border: 1dip solid var(--border-color);
@@ -76,20 +71,20 @@
         .condition.invalid .value select { border-color: var(--log-error); }
         .condition.invalid .slider-track { outline: 1dip solid var(--log-error); }
         .condition.invalid .label { color: var(--log-error); }
-        .row-error { margin-left: 158dip; font-size: 0.85em; color: var(--log-error); }
+        .row-error { margin-left: 158dip; font-size: 0.9em; color: var(--log-error); }
         .row-error:empty { display: none; }
         .kept-error { margin-left: 0; }
-        #ok-hint { width: *; margin: * 0; text-align: left; font-size: 0.85em; color: var(--text-label); }
+        #ok-hint { width: *; margin: * 0; text-align: left; font-size: 0.9em; color: var(--text-label); }
         /* Blocked while a condition is wrong */
         #btn-ok:disabled { opacity: 0.4; cursor: default; }
         /* A condition on a column the log doesn't have: not applied, not a mistake */
         .kept-error.missing { color: var(--text-label); }
         .kept { flow: horizontal; vertical-align: middle; border-spacing: 8dip; }
-        .kept > .text { width: *; font-family: monospace; }
+        .kept > .text { width: *; font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
         .kept-remove { width: 16dip; height: 16dip; border-radius: 8dip; cursor: pointer; color: var(--tab-close); }
         .kept-remove:hover { background: var(--tab-close-hover); }
 
-        .hint { font-size: 0.85em; color: var(--text-label); }
+        .hint { font-size: 0.9em; color: var(--text-label); }
         #rule-error { color: var(--log-error); }
         #rule-error:empty { display: none; }
         /* OK and Cancel on the right, as in dialogs of the system */

@@ -15,7 +15,7 @@
     <style>
         html, body { background: var(--bg-main); color: var(--text-main); overflow: hidden; }
         body { flow: vertical; min-height: min-content; } /* opens the window as high as its content */
-        main { size: *; padding: 18dip 22dip; flow: vertical; border-spacing: 8dip; text-align: center; }
+        main { size: *; padding: 16dip 20dip; flow: vertical; border-spacing: 8dip; text-align: center; }
         /* The hat of the program's logo, as on the start screen */
         #logo {
             width: 96dip;
@@ -29,11 +29,13 @@
         h1 { font-size: 15pt; font-weight: 600; margin: 0; }
         main > div { margin: 0; }
         #version { color: var(--text-label); }
+        /* A notice kept on one line: a name not cut from its first name ("Philip Hazel") */
+        .nowrap { white-space: nowrap; }
         /* The components of others and the notices they ask for: apart, smaller */
         /* the section and the author after it, apart from the rest by the same space */
         #third-party, #author { margin-top: 12pt; }
         #third-party { flow: vertical; border-spacing: 6dip; }
-        #third-party > div { font-size: 0.85em; color: var(--text-label); }
+        #third-party > div { font-size: 0.9em; color: var(--text-label); }
         #third-party > h2 { font-size: 1em; font-weight: 600; color: var(--text-label); margin: 0; }
         #btn-close { margin-left: *; }
     </style>
@@ -78,7 +80,7 @@
                 data-tr=", © Terra Informatica Software, Inc.">, © Terra Informatica Software, Inc.</span></div>
             <div><span data-tr="Regular expressions by PCRE2">Regular expressions by PCRE2</span>
                 (<span class="text-link" url="https://github.com/PCRE2Project/pcre2">github.com/PCRE2Project/pcre2</span>)<span
-                data-tr=", © University of Cambridge and Philip Hazel">, © University of Cambridge and Philip Hazel</span></div>
+                class="nowrap" data-tr=", © University of Cambridge and Philip Hazel">, © University of Cambridge and Philip Hazel</span></div>
         </section>
         <div id="author" data-tr="Demian Davidov, 2026">Demian Davidov, 2026</div>
     </main>

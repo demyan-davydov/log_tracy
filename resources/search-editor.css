@@ -4,11 +4,14 @@
     width: *;
     flow: horizontal-wrap;
     vertical-align: middle;
+    /* As high as the controls beside it (style.css: a line of 1.3em, 4dip and the border above and
+       below): a chip is 1.3em, its border and margin 2dip a side, the editor's padding 2dip. Empty,
+       its line is a gap of 1.3em with 1dip margins: the min-height makes up the 2dip */
     min-height: 1.6em;
-    padding: 1dip 2dip;
+    padding: 2dip 2dip;
     background: var(--bg-input);
-    border: 1dip solid var(--border-popup);
-    border-radius: 3dip;
+    border: 1dip solid var(--border-input);
+    border-radius: 4dip;
     cursor: text;
     transition: background-color linear 150ms, box-shadow ease-out 250ms;
     /* The state of the search at the right edge of the field (see below): its
@@ -70,7 +73,7 @@
     padding: 0 1dip;
     /* the background is the chip's match color: a match-color-N class */
     border: 1dip solid var(--chip-border);
-    border-radius: 3dip;
+    border-radius: 4dip;
 }
 
 .chip-editor > .chip.active {
@@ -103,7 +106,7 @@
 }
 
 .chip-editor .chip.regex > .chip-text {
-    font-family: monospace;
+    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; /* the levels' (log_look.d, levelFamily) */
 }
 
 /* Spaces at the edges of a chip are significant: they are shaded, the same on
@@ -140,6 +143,7 @@
 button.btn-chip-history {
     behavior: clickable;
     width: 12dip; /* its icon: the button has no text to size it */
+    padding: 4dip 7dip; /* about square, as high as the field beside it */
     stroke: var(--text-main);
 }
 
@@ -151,7 +155,7 @@ popup.search-history {
     padding: 2dip;
     background: var(--bg-input);
     border: 1dip solid var(--border-input);
-    border-radius: 3dip;
+    border-radius: 4dip;
 }
 
 popup.search-history > .history-empty {
@@ -219,7 +223,7 @@ popup.search-history .history-chip {
     padding: 0 4dip;
     white-space: pre;
     border: 1dip solid var(--chip-border);
-    border-radius: 3dip;
+    border-radius: 4dip;
 }
 
 popup.search-history .history-flag {
@@ -230,10 +234,10 @@ popup.search-history .history-flag {
 }
 
 popup.search-history .history-text.regex {
-    font-family: monospace;
+    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; /* the levels' (log_look.d, levelFamily) */
 }
 
 .chip-search-message {
-    color: red;
+    color: var(--log-error);
     padding: 2dip 4dip;
 }

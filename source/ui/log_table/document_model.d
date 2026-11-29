@@ -54,6 +54,7 @@ struct LogColumnLook
     string formatId; /// the format of the document: its columns have the least widths the CSS names by it (`dlt-time`)
     double[string] minWidths; /// the least widths of the columns in dips by their keys (`ui.log_table.column_widths`); none: those of the code
     bool delegate(RuleId rule, out Color color) ruleColor; /// the color of a filter rule the anchor and the Index show; null: none
+    double rowPad = -1; /// the room above and under the text of every cell, the same; less than 0: the geometry's
 }
 
 /// A row of a view of a document as the log table reads it: the record and its marks, found once when it is read (`DocumentRows.fetch`):
@@ -87,6 +88,8 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
     anchor.style.header.halign = index.style.header.halign = Halign.center;
     anchor.style.cell.font = index.style.cell.font = LogFont.aux;
     anchor.style.cell.keepInViewY = index.style.cell.keepInViewY = true; // in a row the Payload makes tall, they stay in the part seen
+    // the room above and under the text, the same in every cell: the rows stand apart by it, not by stripes
+    anchor.style.cell.padTop = anchor.style.cell.padBottom = index.style.cell.padTop = index.style.cell.padBottom = look.rowPad;
     TableColumn[] made = [anchor, index];
     foreach (i, ref c; columns)
     {
@@ -100,6 +103,7 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
         column.style.cell.font = c.kind == ColumnKind.Level ? LogFont.level : LogFont.aux;
         column.style.header.halign = Halign.center;
         column.style.cell.keepInViewY = !def.flex; // the Payload makes the row tall, the others stay in the part of it seen
+        column.style.cell.padTop = column.style.cell.padBottom = look.rowPad;
         if (def.flex)
         {
             column.style.cell.halign = column.style.header.halign = Halign.left;
@@ -547,6 +551,20 @@ unittest
     assert(styleOf(defs[1]).cell.padLeft < 0 && styleOf(defs[2]).cell.padLeft < 0 && styleOf(defs[3]).cell.padLeft == 5.33 && styleOf(defs[3]).header.padLeft == 5.33 && defs[3].def.flex && !styleOf(defs[3]).wrap && styleOf(defs[2]).wrap);
     assert(styleOf(defs[1]).cell.padRight < 0 && styleOf(defs[2]).cell.padRight < 0 && styleOf(defs[3]).cell.padRight == 7 && styleOf(defs[3]).header.padRight == 7,
         "the Payload text ends where the style says, the other columns leave it to the geometry");
+}
+
+@("logColumns: the cells of every column have the room above and under the text the look says, the same above and under; none: the geometry's")
+unittest
+{
+    const ColumnInfo[] infos = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("level", "Level", ColumnKind.Level),
+        ColumnInfo("payload", "Payload", ColumnKind.Payload)];
+    LogColumnLook look;
+    look.rowPad = 2;
+    foreach (column; logColumns(infos, look))
+        assert(styleOf(column).cell.padTop == 2 && styleOf(column).cell.padBottom == 2 && styleOf(column).header.padTop < 0,
+            "every cell, the anchor and the Index too; the header keeps its own");
+    foreach (column; logColumns(infos))
+        assert(styleOf(column).cell.padTop < 0 && styleOf(column).cell.padBottom < 0);
 }
 
 @("logColumns: the numbers and the texts of the columns are set in the small font, the levels and the Payload each in its own")
