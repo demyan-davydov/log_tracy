@@ -110,6 +110,7 @@ header {
 }
 
 .recent-file {
+    position: relative; /* for its .recent-file-menu */
     flow: horizontal;
     padding: 6dip 10dip;
     border-radius: 6dip;
@@ -177,11 +178,16 @@ header {
 }
 
 /* The menu of a file (Show in Folder, Copy Path, Remove from Recent): its
-   button has a place of its own at the right, so nothing moves when it is
-   shown, on hover of the file and while its menu is open */
+   button stands at the bottom right, under the time of the file, shown on
+   hover of the file and while its menu is open. The lines beside it keep its
+   place free, so nothing moves */
 .recent-file-menu {
-    size: 22dip;
-    margin: * 0 * 6dip;
+    position: absolute;
+    right: 10dip;
+    bottom: 5dip;
+    width: 22dip;
+    height: 18dip;
+    margin: 0;
     padding: 0;
     border: none;
     border-radius: 5dip;
@@ -192,7 +198,6 @@ header {
     foreground-size: 12dip 12dip;
     fill: var(--tab-close);
     stroke: none;
-    vertical-align: middle;
     visibility: hidden;
 }
 
@@ -214,7 +219,7 @@ header {
 
 .recent-file-note {
     width: *;
-    margin-top: 2dip;
+    margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
     font-size: 0.85em;
     overflow-x: hidden;
     white-space: nowrap;
@@ -228,7 +233,7 @@ header {
 
 /* Folders have separators: path-ellipsis cuts them in the middle */
 .recent-file-dir {
-    margin-top: 2dip;
+    margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
     font-size: 0.85em;
     color: var(--text-label);
     text-overflow: path-ellipsis;

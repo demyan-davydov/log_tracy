@@ -272,17 +272,19 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     time, not by detection; with no saved format it is detected and then remembered. The
     format is shown left of the name as a badge; all badges look uniform (three-letter
     abbreviations of the same shape).
-37. **Recent files tell when they were used.** Right of the name: "Opened" for an open file
+37. **Recent files tell when they were used.** Right of the name, at the right edge of the row
+    (as far from it as the format badge is from the left one): "Opened" for an open file
     (clicking it switches to its tab), otherwise when it was worked with last: "Just now",
     "N minutes/hours ago" within 24 h, "Yesterday, 14:05", "2 days ago, 14:05",
     "3 Nov, 14:05", the year only if not this one. Notes go on a line under the path. No live
     refresh while the screen is shown.
-38. **Actions in a per-row menu.** Hovering a recent file shows a "⋮" button at the right of
-    its row, in a slot of its own (nothing moves); it stays while its menu is open. The menu
-    acts on that file only: Show in Folder, Copy Path, Open as (a submenu, rule 51), then apart
-    Remove from Recent. The labels are the same on every system. An open file has no Remove and
-    no Open as (its tab has it); a file not found has Show in Folder and Open as disabled. No
-    "Clear all recent". Remove has no confirmation and no undo for now.
+38. **Actions in a per-row menu.** Hovering a recent file shows a "⋮" button at the bottom
+    right of its row, under the time, in a slot of its own beside the lines under the name
+    (nothing moves); it stays while its menu is open. The menu acts on that file only: Show in
+    Folder, Copy Path, Open as (a submenu, rule 51), then apart Remove from Recent. The labels are
+    the same on every system. An open file has no Remove and no Open as (its tab has it); a file not
+    found has Show in Folder and Open as disabled. No "Clear all recent". Remove has no confirmation
+    and no undo for now.
 
 ## Settings
 
