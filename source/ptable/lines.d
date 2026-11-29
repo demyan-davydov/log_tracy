@@ -7,7 +7,7 @@ import std.algorithm.comparison : max, min;
 import std.math : floor;
 
 /// The length of a dash and of a gap of a dashed line, in dips
-enum double dashLength = 2, dashGap = 2;
+enum double dashLength = 3, dashGap = 3;
 
 /// Gives `put` the dashes of a dashed line that fills `area` along its longer side (its thickness is the shorter one). The dashes stand on a
 /// grid from 0 of the coordinates (the left or the top edge of the table), not from the start of the line: the dashes of lines one under
@@ -28,16 +28,16 @@ void eachDash(Rect area, scope void delegate(Rect dash) nothrow @safe put) nothr
     }
 }
 
-@("eachDash: dashes of 2 and gaps of 2 on a grid from 0, cut at the ends; along the longer side; nothing for an empty area")
+@("eachDash: dashes of 3 and gaps of 3 on a grid from 0, cut at the ends; along the longer side; nothing for an empty area")
 @safe unittest
 {
     Rect[] dashes;
     void put(Rect r) nothrow @safe { dashes ~= r; }
-    eachDash(Rect(1, 10, 9, 1), &put);
-    assert(dashes == [Rect(1, 10, 1, 1), Rect(4, 10, 2, 1), Rect(8, 10, 2, 1)], "from 1 to 10: the grid's dashes at 0, 4, 8, the first cut");
+    eachDash(Rect(1, 10, 13, 1), &put);
+    assert(dashes == [Rect(1, 10, 2, 1), Rect(6, 10, 3, 1), Rect(12, 10, 2, 1)], "from 1 to 14: the grid's dashes at 0, 6, 12, the first and the last cut");
     dashes = null;
-    eachDash(Rect(5, 0, 2, 6), &put);
-    assert(dashes == [Rect(5, 0, 2, 2), Rect(5, 4, 2, 2)], "a vertical line: down");
+    eachDash(Rect(5, 0, 2, 9), &put);
+    assert(dashes == [Rect(5, 0, 2, 3), Rect(5, 6, 2, 3)], "a vertical line: down");
     dashes = null;
     eachDash(Rect(0, 0, 0, 1), &put);
     assert(dashes.length == 0);

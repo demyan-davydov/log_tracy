@@ -73,7 +73,7 @@ alias FontId = uint;
 enum LineStyle : ubyte
 {
     solid, /// filled all along
-    dashed, /// dashes of 2 dips and gaps of 2, on a grid from the left (or top) edge of the table: the dashes of lines one under the other stand
+    dashed, /// dashes of 3 dips and gaps of 3 (`ptable.lines`), on a grid from the left (or top) edge of the table: the dashes of lines one under the other stand
             /// one under the other
 }
 
