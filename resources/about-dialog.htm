@@ -1,10 +1,10 @@
-<html theme="light">
+<html theme="light" window-width="630dip" window-height="380dip"
+      window-min-width="630dip" window-min-height="380dip">
 
 <!-- About (the application menu of macOS, the menu button elsewhere), opened modal by
      openAboutAction() of script.js: the program, its version and its license, the third-party
      components with their notices, Sciter (its text as its license asks, © for "copyright") and PCRE2
      (the full licenses are in THIRD-PARTY-NOTICES.txt of the distribution), and the author last.
-     Its height is that of its content.
      Parameters: { theme, catalog, version (see backend.appVersion) }. Closes with null. -->
 
 <head>
@@ -14,8 +14,7 @@
     <style src="style.css" />
     <style>
         html, body { background: var(--bg-main); color: var(--text-main); overflow: hidden; }
-        html { width: 630dip; height: 370dip; min-width: 630dip; min-height: 370dip; }
-        body { width: *; height: *; min-width: 630dip; min-height: min-content; flow: vertical; }
+        body { flow: vertical; min-height: min-content; } /* opens the window as high as its content */
         main { size: *; padding: 18dip 22dip; flow: vertical; border-spacing: 8dip; text-align: center; }
         /* The hat of the program's logo, as on the start screen */
         #logo {

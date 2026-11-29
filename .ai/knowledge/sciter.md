@@ -435,6 +435,13 @@ Sciter is fixed.
 
 ## CSS and Layout
 
+- The size of a window is set by the attributes of its `<html>` (`window-width`, `window-height`,
+  `window-min-width`, `window-min-height`, `window-resizable`; `Window.this.minSize` from the
+  script), not by CSS: `width`, `min-height` on `html` or `body` lay out the document inside the
+  window and don't hold the window, which a dialog of `Window.this.modal` lets the user shrink
+  by default. The one exception is the first size: `body { min-height: min-content; }` opens
+  the window as high as its content. `window-height="max-content"` / `"min-content"` gave the
+  About dialog a strip of no height instead (6.0.5.6, macOS, 2026-11-29).
 - A `:before` with `position: absolute` and a width is not sized/positioned as in browsers:
   use a real child element. On `:before`, `visibility: hidden` and `opacity` are ignored;
   `color: transparent` hides it, `color: inherit` shows it. Changing its `content` relayouts
