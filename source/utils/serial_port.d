@@ -462,17 +462,22 @@ unittest
     assert(!missing.isOpen);
 }
 
-// Linux only: macOS drops what the master of a pty sent when it closes (poll tells POLLIN|POLLHUP
-// and the read finds nothing), so the test can't show the bytes of the last moment there
-version (linux)
+// Over a pipe: a pty can't show it. Linux and macOS drop what its master sent when it closes
+// (the poll tells POLLIN and POLLHUP, and the read finds nothing); a pipe tells the same and
+// keeps its bytes
+version (Posix)
 @("SerialPort: the bytes sent before the device went away are read before the port is gone")
 unittest
 {
-    auto pty = Pty.make();
+    import core.sys.posix.unistd : posixClose = close, pipe, write;
+
+    int[2] ends;
+    assert(pipe(ends) == 0);
     SerialPort port;
-    port.open(pty.slavePath, 115_200);
-    pty.send("last words\n");
-    pty.hangUp();
+    port._fd = ends[0]; // the port owns it from here
+    const text = "last words\n";
+    assert(write(ends[1], text.ptr, text.length) == text.length);
+    posixClose(ends[1]);
 
     ubyte[64] buffer;
     size_t got;
