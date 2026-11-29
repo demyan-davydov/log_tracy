@@ -1,10 +1,11 @@
-<html theme="light" window-width="440" window-height="370">
+<html theme="light">
 
 <!-- About (the application menu of macOS, the menu button elsewhere), opened modal by
-     openAboutAction() of script.js: the program, its version, its license, the notices of
-     Sciter and PCRE2 (the full licenses are in THIRD-PARTY-NOTICES.txt of the distribution) and
-     its author. Parameters: { theme, catalog, version (see backend.appVersion) }.
-     Closes with null. -->
+     openAboutAction() of script.js: the program, its version and its license, the third-party
+     components with their notices, Sciter (its text as its license asks, © for "copyright") and PCRE2
+     (the full licenses are in THIRD-PARTY-NOTICES.txt of the distribution), and the author last.
+     Its height is that of its content.
+     Parameters: { theme, catalog, version (see backend.appVersion) }. Closes with null. -->
 
 <head>
     <title>About</title>
@@ -13,7 +14,8 @@
     <style src="style.css" />
     <style>
         html, body { background: var(--bg-main); color: var(--text-main); overflow: hidden; }
-        body { flow: vertical; }
+        html { width: 630dip; height: 370dip; min-width: 630dip; min-height: 370dip; }
+        body { width: *; height: *; min-width: 630dip; min-height: min-content; flow: vertical; }
         main { size: *; padding: 18dip 22dip; flow: vertical; border-spacing: 8dip; text-align: center; }
         /* The hat of the program's logo, as on the start screen */
         #logo {
@@ -28,36 +30,29 @@
         h1 { font-size: 15pt; font-weight: 600; margin: 0; }
         main > div { margin: 0; }
         #version { color: var(--text-label); }
-        /* The notices others ask for: apart, smaller */
-        #sciter { margin-top: *; }
-        #sciter, #pcre2 { font-size: 0.85em; color: var(--text-label); }
+        /* The components of others and the notices they ask for: apart, smaller */
+        /* the section and the author after it, apart from the rest by the same space */
+        #third-party, #author { margin-top: 12pt; }
+        #third-party { flow: vertical; border-spacing: 6dip; }
+        #third-party > div { font-size: 0.85em; color: var(--text-label); }
+        #third-party > h2 { font-size: 1em; font-weight: 600; color: var(--text-label); margin: 0; }
         #btn-close { margin-left: *; }
     </style>
     <script type="module">
         import { $ } from "@sciter";
         import * as platform from "platform.js";
         import { applyTheme } from "theme.js";
-        import { setCatalog, tr, trParts } from "i18n/i18n.js";
+        import { setCatalog, tr } from "i18n/i18n.js";
         import { translateTree } from "i18n/dom.js";
 
         const params = platform.dialogParameters() || {};
         setCatalog(params.catalog || null);
-
-        const link = (url, text) => <span class="text-link" url={url}>{text}</span>;
-        // Element.append takes one node
-        const fill = (element, parts) => { for (const part of parts) element.append(part); };
 
         document.on("ready", () => {
             if (params.theme === "dark") applyTheme("dark");
             translateTree(document);
             platform.setDialogTitle(tr("About"));
             $("#version").innerText = tr("Version {version}", { version: params.version || "" });
-            fill($("#source"), [link("https://github.com/demyan-davydov/log_tracy",
-                "github.com/demyan-davydov/log_tracy")]);
-            fill($("#sciter"), trParts("This Application uses Sciter Engine ({site}), copyright Terra Informatica Software, Inc.",
-                { site: link("http://sciter.com/", "http://sciter.com/") }));
-            fill($("#pcre2"), trParts("Regular expressions by PCRE2 ({site}), copyright University of Cambridge and Philip Hazel",
-                { site: link("https://github.com/PCRE2Project/pcre2", "github.com/PCRE2Project/pcre2") }));
             $("#btn-close").focus(); // Enter closes; Escape does by the role
         });
 
@@ -67,19 +62,29 @@
 </head>
 
 <body>
+    <!-- Every text is in the markup, in English (data-tr translates it): the window takes the height
+         of its content as it loads. Only the version comes from the script -->
     <main>
         <div id="logo"></div>
         <h1>Log Tracy</h1>
-        <div id="version"></div>
-        <div data-tr="A viewer and investigation tool for DLT and other logs"></div>
-        <div id="source"></div>
-        <div data-tr="MIT License"></div>
-        <div id="sciter"></div>
-        <div id="pcre2"></div>
-        <div data-tr="Demian Davidov, 2026"></div>
+        <div id="version">Version</div>
+        <div data-tr="A viewer and investigation tool for DLT and other logs">A viewer and investigation tool for DLT and other logs</div>
+        <div><span class="text-link" url="https://github.com/demyan-davydov/log_tracy">github.com/demyan-davydov/log_tracy</span></div>
+        <div data-tr="MIT License">MIT License</div>
+        <section id="third-party">
+            <h2 data-tr="Third-party components">Third-party components</h2>
+            <!-- the text of Sciter as its license asks, © for "copyright" -->
+            <div><span data-tr="This Application uses Sciter Engine">This Application uses Sciter Engine</span>
+                (<span class="text-link" url="http://sciter.com">http://sciter.com</span>)<span
+                data-tr=", © Terra Informatica Software, Inc.">, © Terra Informatica Software, Inc.</span></div>
+            <div><span data-tr="Regular expressions by PCRE2">Regular expressions by PCRE2</span>
+                (<span class="text-link" url="https://github.com/PCRE2Project/pcre2">github.com/PCRE2Project/pcre2</span>)<span
+                data-tr=", © University of Cambridge and Philip Hazel">, © University of Cambridge and Philip Hazel</span></div>
+        </section>
+        <div id="author" data-tr="Demian Davidov, 2026">Demian Davidov, 2026</div>
     </main>
     <footer>
-        <button id="btn-close" role="cancel-button" data-tr="Close"></button>
+        <button id="btn-close" role="cancel-button" data-tr="Close">Close</button>
     </footer>
 </body>
 
