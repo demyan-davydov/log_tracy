@@ -22,8 +22,11 @@
   engine, or a `TextPattern` for a text longer than the engine compiles (some 30 thousand units),
   which folds a few letters otherwise (`ſ` is no `s`, `İ` is an `i`); `PlainText` alone knows that
   limit. So, short of that length, so in any case both fold letters as PCRE2 does (`ſ` is an `s`, `ς` a `σ`,
-  `İ` no `i`). On a payload a literal is about a third cheaper than `TextPattern`; on a short field
-  (an AppId) it costs some 15 ns a check against 2–4 (`docs/experiments/2026-11-29-joined-text-chips.md`).
+  `İ` no `i`). On a payload a literal is about a third cheaper than `TextPattern`; a value of up to 16
+  units (an AppId, a CtxId) is matched by code units without a call of the engine (`ByUnits`, 1–4 ns
+  against 15): in its case a text without surrogates and U+FFFD, in any case an ASCII one, folding
+  `ſ` to `s` and the Kelvin sign to `k` as PCRE2 does, which a test over every unit of the BMP holds
+  against the engine (`docs/experiments/2026-11-29-joined-text-chips.md`).
   `Check.Equals` in any case is `sicmp`: the same simple case folding, without a call of the engine. Expressions
   saved before PCRE2 (`std.regex`) that write a character as `\uXXXX` no longer compile: PCRE2
   writes it `\x{XXXX}`. Kept so on purpose: such a rule shows its error (`ruleError`), a chip is
@@ -45,8 +48,8 @@
   - a rule has a `RuleId` while its document is open (given by `DocumentFilters`, not saved);
     `RuleMatcher` finds the first rule *with a color* a record matches, of any kind: it
     colors the row. It runs for every row shown on the UI thread: keep matching
-    cheap (the conditions of a rule are checked cheapest first; a substring is a call of the
-    engine, some 15 ns on a short field, cheaper than `TextPattern` on a payload).
+    cheap (the conditions of a rule are checked cheapest first; a substring on a short field is
+    a few compares of code units, on a payload a call of the engine).
     A fallback idea if it gets slow is in `docs/backlog.md`.
 
 ## Filter Files

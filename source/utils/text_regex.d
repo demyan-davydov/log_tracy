@@ -94,18 +94,102 @@ struct TextRegex
     }
 }
 
+//! A value this long or shorter is matched by units (`ByUnits`) where the text allows: a call of the
+//! engine costs more than the compares on a short field (an AppId), while on a longer value the
+//! engine finds faster; both cost the same at some 20 units in any case, 32 in its case
+//! (docs/experiments/2026-11-29-joined-text-chips.md)
+private enum byUnitsUpTo = 16;
+
+//! @brief A text to find as it is, in its case or in any, matched by code units without a call of
+//! the engine, as the engine matches it (proved by a test over every unit of the BMP). It takes in
+//! its case a text with no surrogate and no U+FFFD (the engine reads a lone surrogate of a value as
+//! U+FFFD), in any case an ASCII text: by simple case folding of Unicode the one letters beyond
+//! ASCII that fold to ASCII ones are `ſ` (an `s`) and the Kelvin sign `K` (a `k`)
+private struct ByUnits
+{
+    private immutable(wchar)[] _text; // lowered in any case
+    private bool _ignoreCase;
+
+    //! @return true if `text` is matched by units as the engine matches it
+    static bool fits(const(wchar)[] text, bool ignoreCase) pure nothrow @nogc
+    {
+        foreach (unit; text)
+            if (ignoreCase ? unit >= 0x80 : (unit >= 0xD800 && unit <= 0xDFFF) || unit == 0xFFFD)
+                return false;
+        return true;
+    }
+
+    this(const(wchar)[] text, bool ignoreCase) pure
+    {
+        assert(fits(text, ignoreCase));
+        _ignoreCase = ignoreCase;
+        if (!ignoreCase)
+        {
+            _text = text.idup;
+            return;
+        }
+        auto lowered = new wchar[text.length];
+        foreach (i, unit; text)
+            lowered[i] = folded(unit);
+        _text = cast(immutable) lowered;
+    }
+
+    //! @return true if the text is in `value`; an empty text is in any
+    bool foundIn(const(wchar)[] value) const pure nothrow @nogc
+    {
+        return _ignoreCase ? find!true(value) : find!false(value);
+    }
+
+    private bool find(bool fold)(const(wchar)[] value) const pure nothrow @nogc
+    {
+        if (_text.length == 0)
+            return true;
+        if (value.length < _text.length)
+            return false;
+        const first = _text[0];
+        outer: foreach (i; 0 .. value.length - _text.length + 1)
+        {
+            if ((fold ? folded(value[i]) : value[i]) != first)
+                continue;
+            foreach (j; 1 .. _text.length)
+                if ((fold ? folded(value[i + j]) : value[i + j]) != _text[j])
+                    continue outer;
+            return true;
+        }
+        return false;
+    }
+
+    //! @returns the ASCII unit `unit` folds to, lowered; 0xFFFF, no ASCII unit, for the others
+    private static wchar folded(wchar unit) pure nothrow @nogc
+    {
+        if (unit < 0x80)
+            return unit >= 'A' && unit <= 'Z' ? cast(wchar)(unit + ('a' - 'A')) : unit;
+        if (unit == 0x017F) // ſ
+            return 's';
+        if (unit == 0x212A) // the Kelvin sign
+            return 'k';
+        return 0xFFFF;
+    }
+}
+
 //! @brief A text to find as it is, in its case or in any: a literal of the engine, so it folds
-//! letters as the expressions do (`ſ` is an `s`). A text longer than the engine compiles (some
-//! 30 thousand units) is looked for by code units (`utils/text_search`), which folds a few letters
-//! otherwise (`ſ` is no `s`, `İ` is an `i`). Matching only reads it, from many threads at once too.
+//! letters as the expressions do (`ſ` is an `s`). A short value is matched by units (`ByUnits`) where
+//! the text allows, with the same answers. A text longer than the engine compiles (some 30 thousand
+//! units) is looked for by code units (`utils/text_search`), which folds a few letters otherwise
+//! (`ſ` is no `s`, `İ` is an `i`). Matching only reads it, from many threads at once too.
 struct PlainText
 {
     private TextRegex _literal; // unless _isLong
     private TextPattern _long;
     private bool _isLong;
+    private ByUnits _byUnits; // for a value up to `byUnitsUpTo`, if _hasByUnits
+    private bool _hasByUnits;
 
     this(const(wchar)[] text, bool ignoreCase)
     {
+        _hasByUnits = ByUnits.fits(text, ignoreCase);
+        if (_hasByUnits)
+            _byUnits = ByUnits(text, ignoreCase);
         const pattern = escaped(text);
         CompileError error;
         auto compiled = tryCompile(pattern, ignoreCase, error);
@@ -127,6 +211,8 @@ struct PlainText
     //! @return true if the text is in `value`; an empty text is in any
     bool foundIn(const(wchar)[] value) const
     {
+        if (_hasByUnits && value.length <= byUnitsUpTo)
+            return _byUnits.foundIn(value);
         return _isLong ? _long.foundIn(value) : _literal.foundIn(value);
     }
 
@@ -140,6 +226,12 @@ struct PlainText
         for (ptrdiff_t at = _long.find(value, 0, end); at >= 0; at = _long.find(value, end, end))
             if (!sink(at, end))
                 return;
+    }
+
+    //! @return true for an empty text: found anywhere, with only empty places
+    bool isEmpty() const pure nothrow @nogc
+    {
+        return _isLong ? false : _literal._pattern.length == 0;
     }
 
     //! @returns the literal, to join in a `RegexSet`; null for a text too long for the engine
@@ -351,7 +443,7 @@ private void dispose(MatchData* data) @trusted
 }
 
 //! @return false if `pattern` changes its flags inline (they would hold for
-//!   the expressions after it), refers to its groups by number or by name of
+//!   the expressions after it), refers to its groups by number (a condition too) or by name of
 //!   another place (the numbers change in a join), or works at a place of the
 //!   whole expression (`\Q` runs to the end of it, `(*VERB)`)
 private bool canJoin(const(wchar)[] pattern) pure nothrow @nogc
@@ -372,10 +464,12 @@ private bool canJoin(const(wchar)[] pattern) pure nothrow @nogc
         else if (pattern[i] == '(' && next == '?' && i + 2 < pattern.length)
         {
             const flag = pattern[i + 2];
-            // flags, and the calls of groups: (?1) (?-1) (?+1) (?R) (?&n) (?P>n) (?P=n)
+            // flags, the calls of groups: (?1) (?-1) (?+1) (?R) (?&n) (?P>n) (?P=n), and a condition
+            // on a group by its number, (?(1)...); by a relative one, (?(-1)...), it holds in a join
             if (flag == 'i' || flag == 'm' || flag == 's' || flag == 'x' || flag == '-' || flag == 'J'
                 || flag == 'n' || flag == 'U' || flag == '^' || flag == '+' || flag == 'R' || flag == '&'
                 || (flag >= '0' && flag <= '9')
+                || (flag == '(' && i + 3 < pattern.length && pattern[i + 3] >= '0' && pattern[i + 3] <= '9')
                 || (flag == 'P' && i + 3 < pattern.length && (pattern[i + 3] == '=' || pattern[i + 3] == '>')))
                 return false;
         }
@@ -482,14 +576,110 @@ unittest
     short_.forEachMatch("a.b(c)a.b(c)"w, (size_t start, size_t end) { all ~= [start, end]; return true; });
     assert(all == [[0, 6], [6, 12]]);
 
+    assert(PlainText(""w, true).isEmpty && !short_.isEmpty);
+
     const text = "q".replicate(40_000);
     const long_ = PlainText(text.to!wstring, false);
+    assert(!long_.isEmpty);
     assert(long_.literal is null, "too long for the engine");
     const value = ("z" ~ text ~ "z" ~ text).to!wstring;
     assert(long_.foundIn(value) && !long_.foundIn("qq"w));
     all = null;
     long_.forEachMatch(value, (size_t start, size_t end) { all ~= [start, end]; return true; });
     assert(all == [[1, 40_001], [40_002, 80_002]]);
+}
+
+@("PlainText by units: every unit of the BMP matched as the engine matches it, for every ASCII text of one unit")
+unittest
+{
+    import std.format : format;
+
+    foreach (ignoreCase; [false, true])
+        foreach (wchar unit; 0 .. 0x80)
+        {
+            const wchar[1] text = [unit];
+            assert(ByUnits.fits(text[], ignoreCase));
+            const byUnits = ByUnits(text[], ignoreCase);
+            const engine = TextRegex.literal(text[], ignoreCase);
+            foreach (uint other; 0 .. 0x10000)
+            {
+                const wchar[1] value = [cast(wchar) other];
+                assert(byUnits.foundIn(value[]) == engine.foundIn(value[]),
+                    format!"U+%04X in U+%04X, ignoreCase %s"(other, unit, ignoreCase));
+            }
+        }
+}
+
+@("PlainText by units: in its case any text but surrogates and U+FFFD, in any case ASCII only")
+unittest
+{
+    import std.format : format;
+
+    foreach (wchar unit; ['ж', 'Ж', 'ſ', 'K', 'İ', 'ı', 'ß', 'µ', 'ς', 'Σ', ' ', '￿'])
+    {
+        const wchar[1] text = [unit];
+        assert(ByUnits.fits(text[], false) && !ByUnits.fits(text[], true));
+        const byUnits = ByUnits(text[], false);
+        const engine = TextRegex.literal(text[], false);
+        foreach (uint other; 0 .. 0x10000)
+        {
+            const wchar[1] value = [cast(wchar) other];
+            assert(byUnits.foundIn(value[]) == engine.foundIn(value[]), format!"U+%04X in U+%04X"(other, unit));
+        }
+    }
+    foreach (ignoreCase; [false, true])
+    {
+        assert(!ByUnits.fits("a�"w, ignoreCase), "the engine finds U+FFFD at a lone surrogate");
+        assert(!ByUnits.fits("a😀"w, ignoreCase));
+    }
+}
+
+@("PlainText by units: texts of several units as the engine finds them, at every place of a value")
+unittest
+{
+    import std.format : format;
+
+    immutable wchar[] alphabet = ['a', 'S', 's', 'ſ', 'k', 'K', 'ж', '.', 0xDC00, 0xFFFD];
+    // every value of up to three units of the alphabet
+    wstring[] values = [""w];
+    for (size_t from = 0, length = 0; length < 3; ++length)
+    {
+        const to = values.length;
+        foreach (value; values[from .. to])
+            foreach (unit; alphabet)
+                values ~= value ~ unit;
+        from = to;
+    }
+    foreach (ignoreCase; [false, true])
+        foreach (text; [""w, "a"w, "sk"w, "SK"w, "ks"w, "a.s"w, "ss"w, "ж."w, "жs"w])
+        {
+            if (!ByUnits.fits(text, ignoreCase))
+                continue;
+            const byUnits = ByUnits(text, ignoreCase);
+            const engine = TextRegex.literal(text, ignoreCase);
+            foreach (value; values)
+                assert(byUnits.foundIn(value) == engine.foundIn(value),
+                    format!"%s in %(%04X %), ignoreCase %s"(text, cast(const(ushort)[]) value, ignoreCase));
+        }
+}
+
+@("PlainText: a short value is matched by units, a long one by the engine, with the same answers")
+unittest
+{
+    import std.array : replicate;
+
+    assert(PlainText("Error"w, true)._hasByUnits && PlainText("Ошибка"w, false)._hasByUnits);
+    assert(!PlainText("Ошибка"w, true)._hasByUnits, "beyond ASCII in any case: the engine");
+    foreach (length; [byUnitsUpTo - 1, byUnitsUpTo, byUnitsUpTo + 1, 4 * byUnitsUpTo])
+    {
+        const head = "x"w.replicate(length - 3);
+        foreach (ignoreCase; [false, true])
+        {
+            const text = PlainText("sk"w, ignoreCase);
+            assert(text.foundIn(head ~ "sk!"w) && !text.foundIn(head ~ "s!k"w));
+            assert(text.foundIn(head ~ "ſK!"w) == ignoreCase, "ſ and the Kelvin sign in any case only");
+        }
+    }
 }
 
 @("TextRegex: an invalid expression is an error that says why")
@@ -637,6 +827,16 @@ unittest
     assert(set._joined, "the plain ones are joined");
     assert(set._apart.length == 6, "the others are tried apart");
     assert(RegexSet([re(`\Qa.b`), re(`fine`)]).foundIn("a.b"w) && !RegexSet([re(`\Qa.b`), re(`fine`)]).foundIn("axb"w));
+}
+
+@("RegexSet: a condition on a group by its number is not joined, one by a relative number is")
+unittest
+{
+    const byNumber = re(`(x)?(?(1)a|b)`);
+    const set = RegexSet([re(`(q)`), byNumber]);
+    assert(set._apart.length == 2, "the number would be of a group of another expression");
+    assert(byNumber.foundIn("xa"w) && set.foundIn("xa"w));
+    assert(RegexSet([re(`(q)`), re(`(x)?(?(-1)a|b)`)])._joined, "a relative number holds in a join");
 }
 
 @("TextRegex: more expressions than a thread keeps, and a sink that matches another")

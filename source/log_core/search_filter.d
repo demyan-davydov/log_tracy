@@ -209,6 +209,8 @@ final class SearchFilter : LogFilter!wchar
         {
             if (count == buffer.length)
                 break;
+            if (!rule.isRegex && rule.text.isEmpty)
+                continue; // only empty places, every one of the payload
             bool full = false;
             scope sink = (size_t start, size_t end) {
                 full = end > start && !add(start, end, rule.chip);
