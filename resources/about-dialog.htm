@@ -1,0 +1,81 @@
+<html theme="light" window-width="440" window-height="350">
+
+<!-- About (the application menu of macOS, the menu button elsewhere), opened modal by
+     openAboutAction() of script.js: the program, its version, its license, the notice of
+     Sciter and its author. Parameters: { theme, catalog, version (see backend.appVersion) }.
+     Closes with null. -->
+
+<head>
+    <title>About</title>
+    <style src="theme-light.css" />
+    <style src="theme-dark.css" />
+    <style src="style.css" />
+    <style>
+        html, body { background: var(--bg-main); color: var(--text-main); overflow: hidden; }
+        body { flow: vertical; }
+        main { size: *; padding: 18dip 22dip; flow: vertical; border-spacing: 8dip; text-align: center; }
+        /* The hat of the program's logo, as on the start screen */
+        #logo {
+            width: 96dip;
+            height: 42dip;
+            margin: 0 *;
+            foreground-image: url(icons/hat-light.png);
+            foreground-size: contain;
+            foreground-repeat: no-repeat;
+        }
+        :root[theme="dark"] #logo { foreground-image: url(icons/hat.png); }
+        h1 { font-size: 15pt; font-weight: 600; margin: 0; }
+        main > div { margin: 0; }
+        #version { color: var(--text-label); }
+        /* The notice others ask for: apart, smaller */
+        #sciter { margin-top: *; font-size: 0.85em; color: var(--text-label); }
+        #btn-close { margin-left: *; }
+    </style>
+    <script type="module">
+        import { $ } from "@sciter";
+        import * as platform from "platform.js";
+        import { applyTheme } from "theme.js";
+        import { setCatalog, tr, trParts } from "i18n/i18n.js";
+        import { translateTree } from "i18n/dom.js";
+
+        const params = platform.dialogParameters() || {};
+        setCatalog(params.catalog || null);
+
+        const link = (url, text) => <span class="text-link" url={url}>{text}</span>;
+        // Element.append takes one node
+        const fill = (element, parts) => { for (const part of parts) element.append(part); };
+
+        document.on("ready", () => {
+            if (params.theme === "dark") applyTheme("dark");
+            translateTree(document);
+            platform.setDialogTitle(tr("About"));
+            $("#version").innerText = tr("Version {version}", { version: params.version || "" });
+            fill($("#source"), [link("https://github.com/demyan-davydov/log_tracy",
+                "github.com/demyan-davydov/log_tracy")]);
+            fill($("#sciter"), trParts("This Application uses Sciter Engine ({site}), copyright Terra Informatica Software, Inc.",
+                { site: link("http://sciter.com/", "http://sciter.com/") }));
+            $("#btn-close").focus(); // Enter closes; Escape does by the role
+        });
+
+        document.on("click", "span.text-link", (evt, element) => platform.openUrl(element.getAttribute("url")));
+        $("#btn-close").on("click", () => platform.closeDialog(null));
+    </script>
+</head>
+
+<body>
+    <main>
+        <div id="logo"></div>
+        <h1>Log Tracy</h1>
+        <div id="version"></div>
+        <div data-tr="A viewer and investigation tool for DLT and other logs"></div>
+        <div id="source"></div>
+        <div data-tr="MIT License"></div>
+        <div id="sciter"></div>
+        <div data-tr="Demian Davidov, 2026"></div>
+    </main>
+    <footer>
+        <button id="btn-close" role="cancel-button" data-tr="Close"></button>
+    </footer>
+</body>
+
+</html>

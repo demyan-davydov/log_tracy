@@ -12,6 +12,7 @@ enum appResourceUrl = "this://app/";
 /// here or in `notBuiltIn`: a unittest checks it.
 private enum string[] builtIn = [
     "backend.js",
+    "about-dialog.htm",
     "column-settings.js",
     "document-pane.js",
     "drag-order.js",

@@ -50,6 +50,7 @@ enum MenuCommand : string
 {
     settings = "app.settings",
     quit = "app.quit",
+    about = "app.about",
     openFile = "file.open",
     openStream = "file.openStream",
     minimize = "window.minimize",
@@ -165,6 +166,7 @@ MenuItem[] appMenu(MenuPlatform platform, scope Translate tr, MenuState state = 
     auto openFile = command(MenuCommand.openFile, tr("Open File..."), primary("O"));
     auto openStream = command(MenuCommand.openStream, tr("Open Stream..."));
     auto settings = command(MenuCommand.settings, tr("Settings..."), primary(","));
+    auto about = command(MenuCommand.about, tr("About"));
     auto bottomPanel = command(MenuCommand.bottomPanel,
         state.bottomPanelShown ? tr("Hide Bottom Panel") : tr("Show Bottom Panel"), primary("J"));
     auto find = command(MenuCommand.find, tr("Find"), primary("F"));
@@ -174,7 +176,7 @@ MenuItem[] appMenu(MenuPlatform platform, scope Translate tr, MenuState state = 
     auto flat(MenuItem quit) => [
         openFile, openStream, separator(),
         find, goToMessage, bottomPanel, separator(),
-        settings, separator(),
+        settings, about, separator(),
         quit,
     ];
     final switch (platform)
@@ -182,7 +184,7 @@ MenuItem[] appMenu(MenuPlatform platform, scope Translate tr, MenuState state = 
     case MenuPlatform.mac:
         return [
             submenu("Log Tracy", [
-                settings, separator(), command(MenuCommand.quit, tr("Quit"), primary("Q")),
+                about, separator(), settings, separator(), command(MenuCommand.quit, tr("Quit"), primary("Q")),
             ], MenuRole.app),
             submenu(tr("File"), [openFile, openStream]),
             submenu(tr("View"), [bottomPanel]),
@@ -359,7 +361,7 @@ unittest
     {
         auto bar = appMenu(platform);
         foreach (id; [MenuCommand.openFile, MenuCommand.settings, MenuCommand.quit, MenuCommand.goToMessage, MenuCommand.find,
-                MenuCommand.bottomPanel])
+                MenuCommand.bottomPanel, MenuCommand.about])
             assert(find(bar, id) !is null, "a platform lacks " ~ id);
     }
 }
@@ -462,6 +464,24 @@ unittest
     }
 }
 
+@("About: first in the application menu of macOS, after Settings before the way out elsewhere; no shortcut")
+unittest
+{
+    auto mac = appMenu(MenuPlatform.mac)[0].items;
+    assert(mac[0].id == MenuCommand.about && mac[1].kind == MenuItemKind.separator, "first, apart");
+    foreach (platform; [MenuPlatform.windows, MenuPlatform.linux])
+    {
+        auto list = appMenu(platform);
+        assert(list[$ - 4].id == MenuCommand.settings && list[$ - 3].id == MenuCommand.about);
+        assert(list[$ - 2].kind == MenuItemKind.separator && list[$ - 1].id == MenuCommand.quit);
+    }
+    foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
+    {
+        auto about = find(appMenu(platform), MenuCommand.about);
+        assert(about !is null && about.label == "About" && about.shortcut.isNone);
+    }
+}
+
 @("the labels of every menu are as shown: no mnemonics")
 unittest
 {
@@ -507,9 +527,11 @@ unittest
 unittest
 {
     auto merged = macAppMenuMerge(appMenu(MenuPlatform.mac)[0].items);
-    assert(merged.length == 2);
-    assert(merged[0].id == MenuCommand.settings);
+    assert(merged.length == 4);
+    assert(merged[0].id == MenuCommand.about);
     assert(merged[1].kind == MenuItemKind.separator);
+    assert(merged[2].id == MenuCommand.settings);
+    assert(merged[3].kind == MenuItemKind.separator);
 
     auto items = [separator(), command("a", "A"), separator(), separator(), command("b", "B"),
         separator(), command(MenuCommand.quit, "Quit")];

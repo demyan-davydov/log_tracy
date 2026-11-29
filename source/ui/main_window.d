@@ -216,6 +216,9 @@ class MainWindow : SciterWindow
         case "getSerialPorts":
             answer(_session.serialPortsJson());
             return true;
+        case "getAppVersion":
+            answer(AppSession.appVersion);
+            return true;
         case "removeRecentFile":
             // removeRecentFile(path) -> whether it was removed (not an open file)
             resultView = _session.removeRecentFile(param!string(0));

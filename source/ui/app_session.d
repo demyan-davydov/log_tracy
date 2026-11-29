@@ -666,6 +666,14 @@ final class AppSession
         return ui.app_settings.recentFilesJson(_settings.recentFiles, openPaths(), &_detected.of);
     }
 
+    /// The version of the application, for the About window
+    static string appVersion()
+    {
+        import ui.app_version : built = appVersion;
+
+        return built;
+    }
+
     /// The serial ports of the machine now, for the window that opens a stream: their paths
     string serialPortsJson()
     {
@@ -1616,6 +1624,14 @@ version (unittest)
 
 // A smoke check: it lists the ports twice and compares, on a machine with no port two empty
 // arrays; the order and the filtering are tested in utils/serial_port_list
+@("AppSession.appVersion: the version the program is built as")
+unittest
+{
+    import ui.app_version : built = appVersion;
+
+    assert(AppSession.appVersion == built && built.length != 0);
+}
+
 @("AppSession.serialPortsJson: smoke, the paths of the ports of the machine as a JSON array")
 unittest
 {

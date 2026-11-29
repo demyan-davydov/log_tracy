@@ -388,6 +388,11 @@ function goToMessageAction() {
     if (Number.isFinite(index) && pane === shownPane && !pane.destroyed) pane.goToMessage(index);
 }
 
+// About: the program, its version, its license
+function openAboutAction() {
+    platform.showModal("about-dialog.htm", { theme: currentTheme, catalog: currentCatalog(), version: backend.appVersion() });
+}
+
 // Open Stream...: its window asks where the stream comes from, starting with the one
 // opened last; the address is opened as a file is
 function openStreamAction() {
@@ -409,6 +414,9 @@ function openFileAction() {
 // Called from the main menu (source/ui/app_menu.d): the native one on macOS
 globalThis.onMenuCommand = function (id) {
     switch (id) {
+        case "app.about":
+            openAboutAction();
+            break;
         case "app.settings":
             openSettingsAction();
             break;

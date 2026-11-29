@@ -197,6 +197,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`main.htm`): the dialogs are windows of their own and nobody sets it there. `main-menu.css`
   shows the button by it; the look of every menu (GNOME's, the context menus and the open lists
   of a `<select>` too) is the same on every platform.
+- About (`MenuCommand.about`) opens `resources/about-dialog.htm`, one window on every platform:
+  first in the application menu of macOS, where `ui/main_menu_loader` takes the About item of
+  the system out; after Settings in the list of the button. The version it shows is the file
+  `VERSION` built in (`ui/app_version`, `backend.appVersion`).
 - A label that follows the state of the window is given by `MenuState` (`appMenu(platform, tr,
   state)`, kept by `AppSession`): the native item is retitled (`retitleAppMenu`), the list of the
   button drawn again from `backend.menu()`.

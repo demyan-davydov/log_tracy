@@ -5,6 +5,10 @@ copyright "Copyright © 2026, Demian Davidov"
 license "MIT"
 dependency "dxml" version="~>0.4.5"
 stringImportPaths "resources" // the files of the interface, built in by ui/app_resources
+// VERSION, built in by ui/app_version. Not a path of stringImportPaths: dub would take every
+// file under the package, build/ too, for one the build depends on
+dflags "-J$PACKAGE_DIR"
+extraDependencyFiles "VERSION"
 
 // Every build in its own folder (osx-aarch64-debug, linux-x86_64-unittest, ...) with the Sciter
 // library next to the program, `dub test` too. scripts/build.mjs builds through dub, after it

@@ -84,6 +84,21 @@ private void clickMenuItem(void* sender)
     win.callScript("onMenuCommand", id.toUTF16());
 }
 
+// Takes the About item of the system out of the application menu `menu`, with the separator
+// after it: ours stands in its place
+private void removeSystemAbout(void* menu)
+{
+    const about = sel_registerName("orderFrontStandardAboutPanel:");
+    foreach_reverse (i; 0 .. msg!long(menu, "numberOfItems"))
+    {
+        if (msg(msg(menu, "itemAtIndex:", i), "action") != about)
+            continue;
+        msg!void(menu, "removeItemAtIndex:", i);
+        if (i < msg!long(menu, "numberOfItems") && msg!bool(msg(menu, "itemAtIndex:", i), "isSeparatorItem"))
+            msg!void(menu, "removeItemAtIndex:", i);
+    }
+}
+
 private void* makeItem(in MenuItem sub, MainWindow window)
 {
     string id = sub.id;
@@ -182,6 +197,9 @@ private void buildMenuBarOSX(MainWindow window, MenuItem[] bar)
         if (menuObj.kind != MenuItemKind.submenu)
             continue;
 
+        if (patchAppMenu)
+            removeSystemAbout(menu);
+
         long insertIdx = 0;
         void put(void* item)
         {
@@ -267,6 +285,40 @@ private void setupMainMenuOSX(MainWindow window, MenuItem[] bar)
         msg!void(hwnd, "makeKeyAndOrderFront:", cast(void*) null);
         msg!void(hwnd, "orderFrontRegardless");
     }
+}
+
+@("removeSystemAbout: the system's About goes with its separator, the other items stay")
+unittest
+{
+    void* menu = make("NSMenu");
+    void add(string title, const(char)* action)
+    {
+        msg!void(menu, "addItem:", msg(alloc("NSMenuItem"), "initWithTitle:action:keyEquivalent:",
+            makeNSString(title), sel_registerName(action), makeNSString("")));
+    }
+
+    string[] titles()
+    {
+        string[] all;
+        foreach (i; 0 .. msg!long(menu, "numberOfItems"))
+        {
+            auto item = msg(menu, "itemAtIndex:", i);
+            all ~= msg!bool(item, "isSeparatorItem") ? "-"
+                : fromStringz(msg!(const(char)*)(msg(item, "title"), "UTF8String")).idup;
+        }
+        return all;
+    }
+
+    add("About x", "orderFrontStandardAboutPanel:");
+    msg!void(menu, "addItem:", msg(cls("NSMenuItem"), "separatorItem"));
+    add("Services", "submenuAction:");
+    msg!void(menu, "addItem:", msg(cls("NSMenuItem"), "separatorItem"));
+    add("Hide x", "hide:");
+
+    removeSystemAbout(menu);
+    assert(titles() == ["Services", "-", "Hide x"]);
+    removeSystemAbout(menu);
+    assert(titles() == ["Services", "-", "Hide x"], "none left: nothing goes");
 }
 
 @("menuItemClicked, applicationShouldTerminate: nothing thrown unwinds into Cocoa")

@@ -15,6 +15,9 @@ export const isWindows = () => env.PLATFORM === "Windows";
 // The language of the user in the system and its country: two letters each ("ru", "KZ")
 export const systemLanguage = () => ({ language: env.language() || "", country: env.country() || "" });
 
+// Opens the page `url` in the browser of the system
+export const openUrl = url => env.launch(url);
+
 // ── Dialogs ──────────────────────────────────────────────────────────────────
 
 // The path of the file to open, null if cancelled

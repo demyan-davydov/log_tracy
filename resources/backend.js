@@ -59,6 +59,8 @@ export const setColumnLayouts = layouts => xcall("setColumnLayouts", JSON.string
 export const recentFiles = () => parsed(xcall("getRecentFiles"), []);
 // The paths of the serial ports of the machine now
 export const serialPorts = () => parsed(xcall("getSerialPorts"), []);
+// The version of the application ("1.2.3"), for the About window
+export const appVersion = () => message(xcall("getAppVersion"));
 // Removes a file from the recent files, with its saved filters and searches:
 // whether it was removed (an open file isn't)
 export const removeRecentFile = path => xcall("removeRecentFile", path) === true;

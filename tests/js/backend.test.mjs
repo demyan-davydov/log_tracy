@@ -61,6 +61,11 @@ test("the serial ports of the machine come parsed, none when the backend gives n
     assert.deepEqual(callOf(() => backend.serialPorts(), "").value, []);
 });
 
+test("the version of the application comes as it is, an empty one when the backend gives none", () => {
+    assert.deepEqual(callOf(() => backend.appVersion(), "1.2.3"), { call: ["getAppVersion"], value: "1.2.3" });
+    assert.equal(callOf(() => backend.appVersion(), undefined).value, "");
+});
+
 test("no answer gives the value of nothing", () => {
     assert.deepEqual(callOf(() => backend.recentFiles(), "").value, []);
     assert.deepEqual(callOf(() => backend.columns(3), undefined).value, []);
