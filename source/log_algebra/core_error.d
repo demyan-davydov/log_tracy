@@ -83,8 +83,7 @@ CoreError coreErrorOf(Exception e, string where, CoreErrorKind windowText = Core
     if (auto regex = cast(PortableRegexError) e)
         return CoreError(CoreErrorKind.badArgument, where, format!"%s, at character %s of the %s"(regex.msg,
             regex.position, regex.refusal == Refusal.badFlag ? "flags" : "expression"),
-            regex.refusal == Refusal.unsupported ? "write it in the portable dialect: what JS, Python and PCRE read alike"
-            : null);
+            regex.refusal == Refusal.unsupported ? "write it in the portable dialect" : null);
     if (cast(ConditionValueError) e)
         return CoreError(CoreErrorKind.badArgument, where, e.msg);
     return CoreError(cast(UiTextException) e ? windowText : CoreErrorKind.internal, where, message);

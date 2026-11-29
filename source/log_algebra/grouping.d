@@ -393,3 +393,16 @@ unittest
         "groupBy");
     assert(textOf(keyCells(keyBytes(byExtract, msg).get)[0]) == "�");
 }
+
+@("CompiledGrouping: by extract, a word and a number of any script are the value as they are")
+unittest
+{
+    const(imported!"log_core.log_format".ColumnInfo)[] columns;
+    auto msgs = decoded("code=сбой7 id=٣\n", columns);
+    foreach (pattern, value; [`code=(\w+)`: "сбой7", `id=(\d+)`: "٣"])
+    {
+        const g = compile(Grouping.byExtract(PortableRegex.parse(pattern), 1), columns, LogClock.init, "groupBy");
+        const key = keyBytes(g, msgs[0]);
+        assert(!key.isNull && textOf(keyCells(key.get)[0]) == value, pattern);
+    }
+}
