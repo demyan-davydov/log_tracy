@@ -961,10 +961,11 @@ final class AppSession
     }
 
     /// The files sent in the log of the document (Document.attachments): [{id, name, date,
-    /// size, packets, received, inTurn, state, record, serial, error, osError}], [] if it
-    /// isn't open. state: "sending", "complete", "incomplete", "failed"; serial null if
-    /// unknown; record: the index of the message that opened the transfer, as
-    /// a table's rowOf takes it (not a row of the main view: a filter hides rows)
+    /// size, packets, received, inTurn, state, record, lastRecord, serial, error, osError}],
+    /// [] if it isn't open. state: "sending", "complete", "incomplete", "failed"; serial null
+    /// if unknown; record: the index of the message that opened the transfer, lastRecord: of
+    /// the last message it took, as a table's rowOf takes them (not rows of the main view: a
+    /// filter hides rows)
     string attachmentsJson(DocumentId docId)
     {
         import std.conv : to;
@@ -983,6 +984,7 @@ final class AppSession
                 "inTurn": JSONValue(a.inTurn),
                 "state": JSONValue(a.state.to!string),
                 "record": JSONValue(a.record),
+                "lastRecord": JSONValue(a.lastRecord),
                 "serial": a.hasSerial ? JSONValue(a.serial) : JSONValue(null),
                 "error": JSONValue(a.error),
                 "osError": JSONValue(a.osError),
@@ -2528,6 +2530,7 @@ unittest
     a.inTurn = 32_590;
     a.state = AttachmentState.incomplete;
     a.record = 1234;
+    a.lastRecord = 5678;
     a.hasSerial = true;
     a.serial = 3_033_975_044;
     Attachment b;
@@ -2544,6 +2547,7 @@ unittest
     assert(list[0]["size"].integer == 119_480_325 && list[0]["packets"].integer == 116_681);
     assert(list[0]["received"].integer == 32_590 && list[0]["inTurn"].integer == 32_590);
     assert(list[0]["state"].str == "incomplete" && list[0]["record"].integer == 1234);
+    assert(list[0]["lastRecord"].integer == 5678);
     assert(list[0]["serial"].integer == 3_033_975_044);
     assert(list[1]["state"].str == "failed" && list[1]["serial"].isNull);
     assert(list[1]["error"].integer == -400 && list[1]["osError"].integer == -2);

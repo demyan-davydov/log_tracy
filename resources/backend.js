@@ -149,7 +149,7 @@ export const checkRegex = (pattern, matchCase) => message(xcall("checkRegex", pa
 // The files sent in the log of the document so far (onAttachmentsChanged tells a
 // change): [{ id, name, date, size, packets, received, inTurn, state ("sending",
 // "complete", "incomplete", "failed"), record (the message that opened it),
-// serial (null if unknown), error, osError }]
+// lastRecord (the last message it took), serial (null if unknown), error, osError }]
 export const attachments = docId => parsed(xcall("getAttachments", docId), []);
 // Saves the file `id` to `path`: its bytes from its first packet in turn.
 // Returns: the error, "" if it was saved

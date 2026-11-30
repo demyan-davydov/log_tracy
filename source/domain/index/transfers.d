@@ -22,6 +22,8 @@ struct Transfer
     bool failed; // the writer said it can't send the file
     size_t received; // packets, in turn or not
     size_t inTurn; // packets 1 .. inTurn came in turn: the file up to there can be read
+    size_t lastRecord; // the last message it took: its start, a packet (in turn or not), its end or its error
+    int error, osError; // failed by an error while it was open: the codes it told
     private size_t firstPacket = Transfers.none, lastPacket = Transfers.none; // in turn
     private bool outOfTurn; // a packet came out of turn: no more are in turn
 }
@@ -81,16 +83,20 @@ struct Transfers
             begin(t);
             return;
         case TransferKind.data:
-            ++_messages;
             size_t open = openOf(message.serial);
             if (open == none)
             {
-                // The log began during the transfer
+                // The log began during the transfer, or its transfer was pushed out of the open
+                // ones. While all are taken it opens none: a transfer without its start would push
+                // out the next oldest, whose next packet would push out the next, all of them in turn
+                if (_openCount == maxOpen)
+                    return;
                 if (!begin(opened(message, record, offset)))
                     return;
                 open = _openCount - 1;
             }
-            addPacket(_open[open], message.packet, offset);
+            ++_messages;
+            addPacket(_open[open], message.packet, record, offset);
             return;
         case TransferKind.end:
             const open = openOf(message.serial);
@@ -99,6 +105,7 @@ struct Transfers
             ++_messages;
             Transfer t = _transfers[_open[open]];
             t.ended = true;
+            t.lastRecord = record;
             _transfers[_open[open]] = t;
             leave(open);
             return;
@@ -107,14 +114,17 @@ struct Transfers
             const open = message.hasSerial ? openOf(message.serial) : none;
             if (open == none)
             {
+                // Never open: it pushes none out
                 Transfer t = opened(message, record, offset);
                 t.failed = true;
-                if (begin(t))
-                    leave(_openCount - 1);
+                append(t);
                 return;
             }
             Transfer t = _transfers[_open[open]];
             t.failed = true;
+            t.lastRecord = record;
+            t.error = clampToInt(message.error);
+            t.osError = clampToInt(message.osError);
             _transfers[_open[open]] = t;
             leave(open);
             return;
@@ -126,6 +136,7 @@ struct Transfers
     {
         Transfer t;
         t.record = record;
+        t.lastRecord = record;
         t.offset = offset;
         t.hasSerial = message.hasSerial;
         t.serial = message.serial;
@@ -141,15 +152,29 @@ struct Transfers
         return none;
     }
 
-    //! Appends the transfer `t` and opens it, the newest one
+    //! Appends the transfer `t`, not open
+    //! @returns false if there is no memory for it: no more transfers are kept
+    private bool append(Transfer t) nothrow @nogc
+    {
+        if (_transfers.append(t))
+            return true;
+        _full = true;
+        return false;
+    }
+
+    //! The codes of an error as the catalog keeps them: they come as 16 or 32 bits
+    private static int clampToInt(long code) pure nothrow @nogc
+    {
+        return code < int.min ? int.min : code > int.max ? int.max : cast(int) code;
+    }
+
+    //! Appends the transfer `t` and opens it, the newest one: past maxOpen the oldest open one
+    //! is no longer open
     //! @returns false if there is no memory for it: no more transfers are kept
     private bool begin(Transfer t) nothrow @nogc
     {
-        if (!_transfers.append(t))
-        {
-            _full = true;
+        if (!append(t))
             return false;
-        }
         if (_openCount == maxOpen)
             leave(0);
         _open[_openCount++] = _transfers.length - 1;
@@ -164,11 +189,12 @@ struct Transfers
         --_openCount;
     }
 
-    //! Adds the packet `number` at `offset` to the transfer `i`
-    private void addPacket(size_t i, uint number, size_t offset) nothrow @nogc
+    //! Adds the packet `number` of the record `record` at `offset` to the transfer `i`
+    private void addPacket(size_t i, uint number, size_t record, size_t offset) nothrow @nogc
     {
         Transfer t = _transfers[i];
         ++t.received;
+        t.lastRecord = record;
         if (!t.outOfTurn && number == t.inTurn + 1)
         {
             if (!_packets.append(Packet(offset)))
@@ -366,6 +392,23 @@ unittest
     assert(t.inTurnOffsets(0) == [200, 300, 400]);
 }
 
+@("Transfers: lastRecord is the last message the transfer took: a packet in turn or not, its end, its error")
+unittest
+{
+    Log log;
+    log.add(start(1, 5), start(2));
+    auto t = &log.t;
+    assert((*t)[0].lastRecord == 0 && (*t)[1].lastRecord == 1, "its start");
+    log.add(data(1, 1), data(2, 1));
+    log.skip(3);
+    log.add(data(1, 3)); // out of turn
+    assert((*t)[0].lastRecord == 7 && (*t)[1].lastRecord == 3);
+    log.add(end(1), error(2));
+    assert((*t)[0].lastRecord == 8 && (*t)[1].lastRecord == 9);
+    log.add(data(1, 4), end(2));
+    assert((*t)[0].lastRecord == 8 && (*t)[1].lastRecord == 9, "a closed transfer takes nothing more");
+}
+
 @("Transfers: the packets of transfers sent at once go each to its own, by serial")
 unittest
 {
@@ -459,7 +502,7 @@ unittest
     assert(log.t.length == 0);
 }
 
-@("Transfers: past maxOpen open transfers the oldest one is no longer open")
+@("Transfers: past maxOpen open transfers the oldest one is no longer open; while all are taken its packets open none")
 unittest
 {
     Log log;
@@ -467,8 +510,53 @@ unittest
         log.add(start(serial));
     log.add(data(1, 1), data(0, 1));
     auto t = &log.t;
-    assert(t.length == Transfers.maxOpen + 2, "the packet of the oldest opens a transfer of its own");
+    assert(t.length == Transfers.maxOpen + 1, "a transfer without its start pushes none out");
     assert((*t)[0].received == 0 && (*t)[1].received == 1);
+}
+
+@("Transfers: more transfers at once than maxOpen spoil only the ones pushed out, not all of them in turn")
+unittest
+{
+    Log log;
+    enum count = Transfers.maxOpen + 1;
+    foreach (uint serial; 0 .. count)
+        log.add(start(serial, 2));
+    foreach (uint packet; 1 .. 3)
+        foreach (uint serial; 0 .. count)
+            log.add(data(serial, packet));
+    foreach (uint serial; 0 .. count)
+        log.add(end(serial));
+    auto t = &log.t;
+    assert(t.length == count);
+    assert((*t)[0].received == 0 && !(*t)[0].ended, "pushed out by the last start");
+    foreach (i; 1 .. count)
+        assert((*t)[i].inTurn == 2 && (*t)[i].ended, "the others whole");
+}
+
+@("Transfers: an error of no open transfer pushes none out")
+unittest
+{
+    TransferMessage unread;
+    unread.kind = TransferKind.error;
+    Log log;
+    foreach (uint serial; 0 .. Transfers.maxOpen)
+        log.add(start(serial));
+    log.add(unread, data(0, 1));
+    auto t = &log.t;
+    assert(t.length == Transfers.maxOpen + 1 && (*t)[Transfers.maxOpen].failed);
+    assert((*t)[0].received == 1, "the oldest is still open");
+}
+
+@("Transfers: the codes of the error that failed an open transfer")
+unittest
+{
+    Log log;
+    auto e = error(7);
+    e.error = -400;
+    e.osError = 5;
+    log.add(start(7), data(7, 1), e);
+    auto t = &log.t;
+    assert((*t)[0].failed && (*t)[0].error == -400 && (*t)[0].osError == 5);
 }
 
 @("Transfers: messages counts the messages taken: it changes whenever the catalog does")

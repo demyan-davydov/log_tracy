@@ -1159,6 +1159,111 @@ input[type=text].filter-name-edit {
     border-spacing: 8dip;
 }
 
+/* The files sent in the log, under the rows of File Info (attachment-panel.js): only while there are
+   some, then the rows take their height and the files the rest of the page */
+.file-info-page:not(.has-files) > .attachments {
+    display: none;
+}
+
+.file-info-page.has-files > .file-info {
+    height: max-content;
+}
+
+.file-info-page > .attachments {
+    width: *;
+    height: *;
+    border-top: 1dip solid var(--border-color);
+}
+
+/* The splitter between the list and the file selected: across, as wide as that of the panel is high */
+.attachments > splitter {
+    width: 6dip;
+    height: auto;
+}
+
+/* The list: a file on two lines, its name and its size and state */
+.attachment-list {
+    margin: 0;
+    padding: 3pt;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.attachment {
+    padding: 3pt 6pt;
+    border-radius: 4pt;
+    cursor: default;
+    transition: background-color linear 100ms;
+}
+
+.attachment:hover {
+    background: var(--bg-tab-hover);
+}
+
+.attachment.selected {
+    background: var(--bg-row-selected);
+}
+
+.attachment-name,
+.attachment-detail {
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+}
+
+.attachment-name {
+    color: var(--text-main);
+}
+
+/* A transfer whose start is not in the log: its placeholder of a name, in italics */
+.attachment.unnamed .attachment-name,
+.attachment-title.unnamed {
+    font-style: italic;
+}
+
+.attachment-detail,
+.attachment-facts,
+.attachment-date {
+    color: var(--text-label);
+}
+
+/* The file selected: what it is and where its messages are; "Select a file" while none is */
+.attachment-view {
+    padding: 6pt 9pt;
+    overflow: auto;
+}
+
+.attachment-view.none > .attachment-head,
+.attachment-view:not(.none) > .attachment-none {
+    display: none;
+}
+
+.attachment-none {
+    margin: *; /* Sciter: flexible margins center it */
+    color: var(--text-label);
+}
+
+.attachment-title {
+    color: var(--text-main);
+    overflow-wrap: break-word; /* a long path wraps instead of a scrollbar */
+}
+
+.attachment-title,
+.attachment-facts,
+.attachment-date {
+    behavior: selectable;
+    cursor: text;
+    padding: 1pt 0;
+}
+
+.attachment-links {
+    padding-top: 4pt;
+}
+
+.attachment-links > * + * {
+    margin-left: 8dip;
+}
+
 /* Settings Dialog */
 main {
     padding: 20dip;

@@ -705,9 +705,10 @@ globalThis.onStreamStatusChanged = function (docId, json) {
 };
 
 // Native: the files sent in the log of a document changed (backend.attachments):
-// told while the file loads, as their packets come. Nothing shows them yet
-// (docs/stories/file-transfer.md)
+// told while the file loads, as their packets come; its File Info page lists them
+// (attachment-panel.js, docs/stories/file-transfer.md)
 globalThis.onAttachmentsChanged = function (docId) {
+    panes.get(docId)?.attachments.changed();
 };
 
 // Native: what the File Info page shows of a document changed: its FIBEX is read,

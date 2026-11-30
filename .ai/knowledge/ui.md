@@ -242,7 +242,10 @@ behaviour: `.ai/knowledge/sciter.md`.
 - Recent files: `recent-time.js`, `recent-file-menu.js`
 - File Info page: `file-info.js` (the rows; the FIBEX row of a DLT log: what decodes it, a
   read going on or why one failed, Load File / Load Folder / Unload), rendered by
-  `DocumentPane.updateFileInfo`, refreshed by `onFileInfoChanged`
+  `DocumentPane.updateFileInfo`, refreshed by `onFileInfoChanged`. Under its rows, the files
+  sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
+  kept by id): read on show, on a language change, on reopen, and by `onAttachmentsChanged`
+  at most every 250 ms (`throttle.js`), never by `updateFileInfo`
 - Notices: `notice.js`; a popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
 - The tip of a short column title (the full name, `hint` of `getColumns`): `column-tip.js` (when it shows and hides, pure), shown by
   `LogTableView.makeTip` through `onPointer` (`hintsOf`); it hides on a wheel, a pan, a key, a context menu, the window losing the focus

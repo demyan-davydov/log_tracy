@@ -5,14 +5,15 @@
 module domain.attachments;
 
 import domain.index.transfers : Transfer;
+import std.string : strip;
 import log_core.log_format : TransferKind, TransferMessage;
 
 //! Where a file sent in the log stands
 enum AttachmentState : ubyte
 {
     sending, // its end has not come, but the log is still loading
-    complete, // every packet came in turn: the file is whole
-    incomplete, // packets are missing (the log ended, a packet was lost): its start can be saved
+    complete, // every packet came in turn: the file is whole, its end come or not
+    incomplete, // packets are missing (its end came, the log ended, a packet was lost): its start can be saved
     failed, // the writer said it can't send it
 }
 
@@ -21,16 +22,17 @@ struct Attachment
 {
     size_t id; // in the catalog of its document
     string name; // as the writer gave it (a path, maybe): empty if its start is not in the log
-    string date; // as the writer wrote it
+    string date; // as the writer wrote it, without the spaces and line feeds around it
     ulong size; // bytes, 0 if unknown
     uint packets; // 0 if unknown
     size_t received; // packets, in turn or not
     size_t inTurn; // packets from the first one: what can be saved
     AttachmentState state;
     size_t record; // the record that opened it: its start, else its first packet or its error
+    size_t lastRecord; // the last message it took: its start, a packet, its end or its error
     bool hasSerial;
     uint serial;
-    long error, osError; // failed: what the writer told
+    long error, osError; // failed: what the writer told (of its error, after its start or not)
 }
 
 //! @brief What the transfer `t` is to the user
@@ -41,6 +43,7 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
     Attachment a;
     a.id = id;
     a.record = t.record;
+    a.lastRecord = t.lastRecord;
     a.hasSerial = t.hasSerial;
     a.serial = t.serial;
     a.received = t.received;
@@ -48,7 +51,7 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
     if (opening.kind == TransferKind.start || opening.kind == TransferKind.error)
     {
         a.name = opening.name.idup;
-        a.date = opening.date.idup;
+        a.date = opening.date.strip.idup;
     }
     if (t.started)
     {
@@ -60,14 +63,20 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
         a.error = opening.error;
         a.osError = opening.osError;
     }
+    else if (t.failed)
+    {
+        // An error after its start: the catalog kept its codes
+        a.error = t.error;
+        a.osError = t.osError;
+    }
 
-    const whole = t.started && t.inTurn == t.packets;
+    // Every packet in turn: whole without its end too (no packet can change it any more)
     if (t.failed)
         a.state = AttachmentState.failed;
-    else if (t.ended)
-        a.state = whole ? AttachmentState.complete : AttachmentState.incomplete;
+    else if (t.started && t.inTurn == t.packets)
+        a.state = AttachmentState.complete;
     else
-        a.state = loading ? AttachmentState.sending : AttachmentState.incomplete;
+        a.state = loading && !t.ended ? AttachmentState.sending : AttachmentState.incomplete;
     return a;
 }
 
@@ -152,8 +161,42 @@ unittest
     const opening = startMessage();
     assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, true).state == AttachmentState.sending);
     assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, false).state == AttachmentState.incomplete);
-    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, false).state == AttachmentState.incomplete,
-        "every packet, but no end");
+}
+
+@("attachmentOf: every packet in turn is a whole file, without its end and while the log loads")
+unittest
+{
+    const opening = startMessage();
+    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, false).state == AttachmentState.complete);
+    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, true).state == AttachmentState.complete);
+    assert(attachmentOf(0, transfer(true, false, true, 3, 3), opening, false).state == AttachmentState.failed,
+        "unless the writer said it failed");
+}
+
+@("attachmentOf: the date without the spaces and the line feed its writer put around it")
+unittest
+{
+    TransferMessage opening = startMessage();
+    opening.date = " Mon Nov  3 10:19:51 2025\n";
+    assert(attachmentOf(0, transfer(true, false, false, 1, 1), opening, true).date == "Mon Nov  3 10:19:51 2025");
+}
+
+@("attachmentOf: a transfer failed by an error after its start has the codes of the error")
+unittest
+{
+    Transfer t = transfer(true, false, true, 1, 1);
+    t.error = -400;
+    t.osError = 5;
+    const a = attachmentOf(0, t, startMessage(), false);
+    assert(a.state == AttachmentState.failed && a.error == -400 && a.osError == 5);
+}
+
+@("attachmentOf: the last message the transfer took")
+unittest
+{
+    Transfer t = transfer(true, false, false, 1, 1);
+    t.lastRecord = 9;
+    assert(attachmentOf(0, t, startMessage(), true).lastRecord == 9);
 }
 
 @("attachmentOf: an end with packets missing is incomplete, an error failed")

@@ -21,6 +21,7 @@ import { openAsButtonText, openAsListItems } from "open-as-menu.js";
 import { jumpRemembered, rememberJump } from "go-to-message.js";
 import { showNotice } from "notice.js";
 import { FilterPanel } from "filter-panel.js";
+import { AttachmentPanel } from "attachment-panel.js";
 import { SearchBar } from "search-bar.js";
 import { MainViewTable, SearchViewTable } from "view-table.js";
 import { activeTabOf, collapseStep } from "panel-sizes.js";
@@ -115,6 +116,22 @@ function renderPane(splitters) {
             </div>
             <div class="bottom-page file-info-page" data-page="file-info" style="display:none;">
                 <dl class="file-info"></dl>
+                {/* The files sent in the log (attachment-panel.js), while there are some: the class has-files of the page */}
+                <frameset class="attachments" cols="200dip,*">
+                    <ul class="attachment-list" />
+                    <div class="attachment-view none">
+                        <div class="attachment-none" data-tr="Select a file" />
+                        <div class="attachment-head">
+                            <div class="attachment-title" />
+                            <div class="attachment-facts" />
+                            <div class="attachment-date" />
+                            <div class="attachment-links">
+                                <span class="text-link btn-first-message" data-tr="Go to first message" />
+                                <span class="text-link btn-last-message" data-tr="Go to last message" />
+                            </div>
+                        </div>
+                    </div>
+                </frameset>
             </div>
             {/* Of the whole application, not of the document: only a placeholder for now, not translated */}
             <div class="bottom-page mcp-page" data-page="mcp" style="display:none;">
@@ -196,6 +213,10 @@ export class DocumentPane {
             setActive: active => this.markTab("filters", active),
         });
         this.searchBar = new SearchBar(this.root.$(".search-bar"), docId, active => this.markTab("search", active));
+        this.attachments = new AttachmentPanel(this.root.$(".file-info-page"), docId, {
+            shown: () => this.visible && !this.destroyed && !this.pageHidden(this.bottomPageElement("file-info")),
+            goToMessage: index => this.goToMessage(index),
+        });
         this.bind();
     }
 
@@ -234,6 +255,7 @@ export class DocumentPane {
         for (const table of this.tables) table.renderTexts();
         this.shownDescriptions = null; // its buttons in the new language too
         this.updateFileInfo();
+        this.attachments.update(); // the words of their states
     }
 
     // Shows the panel, up to date. `splitters` is the splitter of the panel
@@ -334,6 +356,7 @@ export class DocumentPane {
         const splitters = { ...this.sizesNow(), bottomPage: this.bottomPage };
         this.visible = false;
         this.follower.cancel(); // not into a hidden panel
+        this.attachments.hide();
         this.root.style.display = "none";
         return splitters;
     }
@@ -342,6 +365,7 @@ export class DocumentPane {
     destroy() {
         this.destroyed = true;
         this.follower.cancel();
+        this.attachments.destroy();
         for (const table of this.tables) table.logTable.destroy();
         this.searchBar.destroy();
         this.root.remove();
@@ -353,6 +377,7 @@ export class DocumentPane {
         this.updateMainView();
         this.updateSearchView();
         this.updateFileInfo();
+        this.attachments.update();
     }
 
     // ---- the bottom panel ----
@@ -369,6 +394,7 @@ export class DocumentPane {
         this.setBottomPanelCollapsed(false);
         this.selectBottomPage(name);
         this.updateFileInfo();
+        this.attachments.update();
     }
 
     // Collapses the bottom panel to the strip of its tabs (true) or expands it
@@ -385,6 +411,8 @@ export class DocumentPane {
         this.renderCollapsed();
         if (!step.rowsFirst) this.root.frameset.state = step.rows;
         this.hostSearchTable();
+        if (collapsed) this.attachments.hide();
+        else this.attachments.update(); // not read while its page was hidden
         if (collapsed && this.inHiddenPage(document.$(":focus"))) this.defaultFocus().state.focus = true;
         this.host.bottomPanelChanged(!collapsed);
     }
@@ -707,6 +735,7 @@ export class DocumentPane {
         if (sameLog) this.searchBar.rerun();
         else this.searchBar.reset();
         this.filterPanel.reopened();
+        this.attachments.reopened();
         this.host.refreshTabs(); // the reopened document starts loading
     }
 }

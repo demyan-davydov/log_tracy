@@ -616,7 +616,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `domain/operation_progress`
 - Formats and detection: `formats/registry` (see `.ai/knowledge/formats.md`)
 - Files sent in a log (the file transfer of DLT): `formats/dlt/file_transfer`,
-  `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`
+  `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`;
+  in the script `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)
 - Looking inside the running app (builds with `--debug-channel`): `ui/debug_channel`, `ui/debug_protocol`,
   `resources/debug-eval.js`, the client `scripts/utils/app.mjs` (`.ai/workflows/preview-ui.md`)
