@@ -21,8 +21,6 @@ import domain.index.views : ViewIndexes;
 import domain.anchors;
 import domain.attachments : Attachment, AttachmentBytes, attachmentOf, HeldAttachment;
 import domain.index.transfers : Transfer, Transfers;
-import log_core.log_format : TransferKind;
-import utils.file_type : fileTypeOf;
 import utils.background_slot;
 import domain.document_item;
 import domain.document : AnchorRows, AttachmentsChanged, Document, DocumentState, OperationFinished;
@@ -459,16 +457,10 @@ struct LogIndex
         auto list = new Attachment[transfers.length];
         foreach (i, ref a; list)
         {
-            a = attachmentOf(first + i, transfers[i], format.transferOf(data, transfers[i].offset), loading);
-            // Its type by the bytes of its first packet, else by its name
-            const(ubyte)[] head;
-            if (firstPackets[i] != Transfers.none)
-            {
-                const packet = format.transferOf(data, firstPackets[i]);
-                if (packet.kind == TransferKind.data)
-                    head = packet.bytes;
-            }
-            a.type = fileTypeOf(head, a.name);
+            const opening = format.transferOf(data, transfers[i].offset);
+            const firstPacket = firstPackets[i] != Transfers.none
+                ? format.transferOf(data, firstPackets[i]) : TransferMessage.init;
+            a = attachmentOf(first + i, transfers[i], opening, firstPacket, loading);
         }
         return list;
     }

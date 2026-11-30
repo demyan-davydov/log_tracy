@@ -358,7 +358,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   and `RecordStore.trim` releases the bytes of the records gone. It cuts up to the bytes split
   into records (`trimBound`; not past the last record while a message is open, nor past the lowest
   offset held: `RecordHold`, RAII, its offset kept by the store while it lives, a lease holding from
-  its first record, a file opened to be read from its start): the last record
+  its first record, a file opened to be read from its start; while a file of a stream is saved,
+  the spool may grow past `spoolLimit`, a decision: the file is not lost): the last record
   stays unless more bytes without a record follow it than a record can be (`lastRecordRoom`),
   an open message closes after that many too (`RecordStore.append`),
   and a log that makes no record (a format that doesn't read the stream) lets its bytes go too,
@@ -532,8 +533,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     asks `transferOf` of the records marked a transfer and gives the catalog the message
     with the number and offset of the record. The catalog keeps numbers only (the record
     that opened each transfer, the offsets of its packets in turn); `LogIndex.attachments`
-    names them from the opening records and tells their types by their first packets (on the UI
-    thread, without a hold: the trim is on that thread too), and `openAttachment` opens one to be read on any
+    reads the opening record and the first packet of each (on the UI thread, without a hold: the
+    trim is on that thread too) and `attachmentOf` makes the file of them, its name and its type, and `openAttachment` opens one to be read on any
     thread (`domain/attachments`: what a transfer is to the user; `AttachmentBytes`): the offsets
     of its packets in turn taken under the lock, the log held from the record that opened it
     (`RecordHold`), read after its document is closed or replaced too, closed explicitly once read.
@@ -641,7 +642,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`,
   the save `ui/attachment_save` (`AppSession.startSaveAttachment`), the type of a file by its first
   packet `utils/file_type` (it knows nothing of logs), its text for the DOM `ui/attachment_text`
-  (decoded, cleaned as the table's text: `ptable_text/safetext`); in the script
+  (decoded), every text of a log for the DOM `ui/dom_text` (cleaned as the table's text:
+  `ptable_text/safetext`); in the script
   `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)
 - Looking inside the running app (builds with `--debug-channel`): `ui/debug_channel`, `ui/debug_protocol`,

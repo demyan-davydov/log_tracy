@@ -39,7 +39,7 @@ import ui.search_view_fsm : toJson;
 import std.json : JSONValue;
 import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
 import ui.attachment_saves : AttachmentSaves;
-import ui.attachment_text : safeForDom;
+import ui.dom_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
 static import utils.file_manager;
@@ -202,9 +202,10 @@ final class AppSession
         _documents.doc(docId).giveUp();
     }
 
-    /// The calls of the script queued since the last time, in order: the
-    /// documents opened and the anchors applied (onAnchorApplied), as they
-    /// came, then the views that changed. An anchor comes before the views of
+    /// The calls of the script queued since the last time, in order: the news
+    /// of the save of a file (onAttachmentSaved), then the documents opened and
+    /// the anchors applied (onAnchorApplied), as they came, then the views that
+    /// changed. An anchor comes before the views of
     /// its round: the table edits the row of the anchor in place before it
     /// counts the rows its view grew by, which take that row in already
     ScriptCall[] takeScriptCalls()
@@ -988,7 +989,7 @@ final class AppSession
         foreach (a; _documents.doc(docId).attachments)
             list ~= JSONValue([
                 "id": JSONValue(a.id),
-                // Texts of the log, shown in the DOM: safe there (ui/attachment_text)
+                // Texts of the log, shown in the DOM: safe there (ui/dom_text)
                 "name": JSONValue(safeForDom(a.name)),
                 "date": JSONValue(safeForDom(a.date)),
                 "size": JSONValue(a.size),

@@ -192,6 +192,11 @@ version (unittest)
             return content !is null ? 1 : 3;
         }
 
+        ulong size() const
+        {
+            return 0;
+        }
+
         ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled)
         {
             import utils.ui_text : UiTextException;

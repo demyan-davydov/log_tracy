@@ -184,8 +184,10 @@ export class AttachmentPanel {
     render(rows) {
         const had = this.rows;
         this.rows = rows;
-        setClass(this.page, "has-files", rows.length > 0);
         const list = this.root.$(".attachment-list");
+        // No files: the list hides, the keys leave it (the ring let them go, the log was opened anew)
+        if (rows.length === 0 && list.state.focus) this.host.keysBack();
+        setClass(this.page, "has-files", rows.length > 0);
         // The items are made again only when the files are others: the progress of a file sets texts
         const same = had.length === rows.length && had.every((r, i) => r.id === rows[i].id);
         if (!same) {

@@ -3,12 +3,12 @@
 //! packets that came in turn; and a file opened to be read on any thread (AttachmentBytes,
 //! HeldAttachment): its packets, its format and a hold of the log from its start (RecordHold),
 //! let go by close(). Free of LogIndex, of its lock and of files: LogIndex gives the transfer,
-//! the message that opened it and the packets, and opens a file under its lock.
+//! the message that opened it, the one of its first packet and the packets, and opens a file under its lock.
 module domain.attachments;
 
 import domain.index.record_store : RecordHold;
 import domain.index.transfers : Transfer;
-import utils.file_type : FileType;
+import utils.file_type : FileType, fileTypeOf;
 import std.string : strip;
 import log_core.log_format : TransferKind, TransferMessage;
 
@@ -37,13 +37,16 @@ struct Attachment
     bool hasSerial;
     uint serial;
     long error, osError; // failed: what the writer told (of its error, after its start or not)
-    FileType type; // by its first packet, else by its name (LogIndex.attachments)
+    FileType type; // by its first packet, else by its name
 }
 
 //! @brief What the transfer `t` is to the user
 //! @param opening - the message of its record (t.offset): its start, a packet or an error
+//! @param firstPacket - the message of its first packet: its type by its bytes, else by its name
+//!     (no packet, not in the log: TransferMessage.init)
 //! @param loading - the log is still loading: more of its packets may come
-Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bool loading) pure
+Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, in TransferMessage firstPacket,
+    bool loading)
 {
     Attachment a;
     a.id = id;
@@ -82,6 +85,7 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
         a.state = AttachmentState.complete;
     else
         a.state = loading && !t.ended ? AttachmentState.sending : AttachmentState.incomplete;
+    a.type = fileTypeOf(firstPacket.kind == TransferKind.data ? firstPacket.bytes : null, a.name);
     return a;
 }
 
@@ -93,6 +97,9 @@ interface AttachmentBytes
 {
     //! The packets write() writes
     size_t packets() const;
+
+    //! Its size as its start told, 0 if unknown
+    ulong size() const;
 
     //! @brief Writes its bytes: those of its packets, cut at its size when it is known. Throws
     //! UiTextException: the log was lost, a packet can't be read
@@ -130,6 +137,11 @@ final class HeldAttachment : AttachmentBytes
         return _offsets.length;
     }
 
+    ulong size() const
+    {
+        return _size;
+    }
+
     ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null)
     {
         import utils.ui_text : uiText, UiTextException;
@@ -157,9 +169,12 @@ final class HeldAttachment : AttachmentBytes
 //! closed. Throws UiTextException: the log was lost, a packet can't be read
 ubyte[] readAttachment(AttachmentBytes file, size_t max)
 {
+    import std.algorithm : min;
+
     scope (exit)
         file.close();
     ubyte[] bytes;
+    bytes.reserve(cast(size_t) min(max, file.size)); // one block: a picture is read whole
     file.write((const(ubyte)[] packet) {
         const room = max - bytes.length;
         bytes ~= packet.length > room ? packet[0 .. room] : packet;
@@ -237,7 +252,7 @@ unittest
 {
     char[] name = "a.bin".dup;
     const opening = startMessage(name);
-    const a = attachmentOf(2, transfer(true, true, false, 3, 3), opening, false);
+    const a = attachmentOf(2, transfer(true, true, false, 3, 3), opening, TransferMessage.init, false);
     assert(a.id == 2 && a.name == "a.bin" && a.date == "today" && a.size == 25 && a.packets == 3);
     assert(a.received == 3 && a.inTurn == 3 && a.state == AttachmentState.complete);
     assert(a.record == 5 && a.hasSerial && a.serial == 7);
@@ -249,17 +264,17 @@ unittest
 unittest
 {
     const opening = startMessage();
-    assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, true).state == AttachmentState.sending);
-    assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, false).state == AttachmentState.incomplete);
+    assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, TransferMessage.init, true).state == AttachmentState.sending);
+    assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, TransferMessage.init, false).state == AttachmentState.incomplete);
 }
 
 @("attachmentOf: every packet in turn is a whole file, without its end and while the log loads")
 unittest
 {
     const opening = startMessage();
-    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, false).state == AttachmentState.complete);
-    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, true).state == AttachmentState.complete);
-    assert(attachmentOf(0, transfer(true, false, true, 3, 3), opening, false).state == AttachmentState.failed,
+    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, TransferMessage.init, false).state == AttachmentState.complete);
+    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, TransferMessage.init, true).state == AttachmentState.complete);
+    assert(attachmentOf(0, transfer(true, false, true, 3, 3), opening, TransferMessage.init, false).state == AttachmentState.failed,
         "unless the writer said it failed");
 }
 
@@ -268,7 +283,7 @@ unittest
 {
     TransferMessage opening = startMessage();
     opening.date = " Mon Nov  3 10:19:51 2025\n";
-    assert(attachmentOf(0, transfer(true, false, false, 1, 1), opening, true).date == "Mon Nov  3 10:19:51 2025");
+    assert(attachmentOf(0, transfer(true, false, false, 1, 1), opening, TransferMessage.init, true).date == "Mon Nov  3 10:19:51 2025");
 }
 
 @("attachmentOf: a transfer failed by an error after its start has the codes of the error")
@@ -277,7 +292,7 @@ unittest
     Transfer t = transfer(true, false, true, 1, 1);
     t.error = -400;
     t.osError = 5;
-    const a = attachmentOf(0, t, startMessage(), false);
+    const a = attachmentOf(0, t, startMessage(), TransferMessage.init, false);
     assert(a.state == AttachmentState.failed && a.error == -400 && a.osError == 5);
 }
 
@@ -286,15 +301,15 @@ unittest
 {
     Transfer t = transfer(true, false, false, 1, 1);
     t.lastRecord = 9;
-    assert(attachmentOf(0, t, startMessage(), true).lastRecord == 9);
+    assert(attachmentOf(0, t, startMessage(), TransferMessage.init, true).lastRecord == 9);
 }
 
 @("attachmentOf: an end with packets missing is incomplete, an error failed")
 unittest
 {
     const opening = startMessage();
-    assert(attachmentOf(0, transfer(true, true, false, 1, 3), opening, false).state == AttachmentState.incomplete);
-    assert(attachmentOf(0, transfer(true, false, true, 1, 1), opening, true).state == AttachmentState.failed);
+    assert(attachmentOf(0, transfer(true, true, false, 1, 3), opening, TransferMessage.init, false).state == AttachmentState.incomplete);
+    assert(attachmentOf(0, transfer(true, false, true, 1, 1), opening, TransferMessage.init, true).state == AttachmentState.failed);
 }
 
 @("attachmentOf: a transfer opened by a packet has no name; by an error, the name and codes of the error")
@@ -302,7 +317,7 @@ unittest
 {
     TransferMessage packet;
     packet.kind = TransferKind.data;
-    const a = attachmentOf(0, transfer(false, true, false, 0, 4), packet, false);
+    const a = attachmentOf(0, transfer(false, true, false, 0, 4), packet, TransferMessage.init, false);
     assert(a.name.length == 0 && a.size == 0 && a.packets == 0 && a.state == AttachmentState.incomplete);
 
     TransferMessage error;
@@ -310,8 +325,22 @@ unittest
     error.name = "/no/such";
     error.error = -400;
     error.osError = -2;
-    const e = attachmentOf(0, transfer(false, false, true, 0, 0), error, false);
+    const e = attachmentOf(0, transfer(false, false, true, 0, 0), error, TransferMessage.init, false);
     assert(e.name == "/no/such" && e.state == AttachmentState.failed && e.error == -400 && e.osError == -2);
+}
+
+@("attachmentOf: its type by the bytes of its first packet, else by its name")
+unittest
+{
+    TransferMessage first;
+    first.kind = TransferKind.data;
+    const(ubyte)[] png = cast(const(ubyte)[]) "\x89PNG\r\n\x1A\n....";
+    first.bytes = png;
+    char[] name = "shot.txt".dup;
+    assert(attachmentOf(0, transfer(true, false, false, 1, 1), startMessage(name), first, true).type.id == "png");
+
+    TransferMessage none; // its first packet is not in the log
+    assert(attachmentOf(0, transfer(true, false, false, 0, 0), startMessage(name), none, true).type.id == "text");
 }
 
 @("writeAttachment: the bytes of the packets in order, cut at the size")
@@ -384,6 +413,11 @@ unittest
         size_t packets() const
         {
             return 3;
+        }
+
+        ulong size() const
+        {
+            return 7;
         }
 
         ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null)

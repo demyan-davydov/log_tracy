@@ -1159,18 +1159,10 @@ input[type=text].filter-name-edit {
     margin-left: 8dip;
 }
 
-/* The format as a plate, as the badge of a file of the New Tab (a ground, no border: it adds no
-   height to the line, and the row can share a line with other text) */
+/* The format as a plate: the look of the type of a file sent in the log (.file-format below), selectable */
 .file-info .format-name {
     behavior: selectable;
     cursor: text;
-    display: inline-block;
-    padding: 0 0.5em;
-    line-height: inherit; /* the line of the row: the plate makes it no higher */
-    vertical-align: baseline;
-    border-radius: 0.4em;
-    background: var(--bg-tab-inactive);
-    font-weight: 600;
 }
 
 /* Inline children (a baseline for all), not a flow row: the gaps are margins */
@@ -1229,8 +1221,8 @@ input[type=text].filter-name-edit {
 }
 
 .attachment {
-    padding: 3pt 6pt;
-    border-radius: 4pt;
+    padding: 4dip 8dip; /* two lines: lower than a section of the Settings */
+    border-radius: 6dip; /* as a section of the Settings */
     cursor: default;
     transition: background-color linear 100ms;
 }
@@ -1339,10 +1331,12 @@ input[type=text].filter-name-edit {
     padding-top: 2pt;
 }
 
-/* The type of a file on a plate, as the format of the log in the head of the page, with a light edge
+/* The type of a file on a plate, with a light edge
    drawn inside (inset: it adds no height and moves no baseline); after the size with a gap, not a
-   "·". The look of a type of its own: file-formats.css */
-.file-format {
+   "·". The look of a type of its own: file-formats.css. The format of the log in the head of File Info
+   is on the same plate */
+.file-format,
+.file-info .format-name {
     display: inline-block;
     padding: 0 2pt;
     margin: 0 2pt;

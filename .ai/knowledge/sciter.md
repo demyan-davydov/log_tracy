@@ -90,8 +90,8 @@ Sciter is fixed.
   the payload keep the original text (copy, search, export). Only that edge cleans: a new way of the text of the log table into
   Sciter goes through `SciterTextCache`. The text of the DOM (names, paths, messages, the values of File Info) is not cleaned: with a NUL in it
   it faults Sciter too (the author of the project says so; not reproduced here), left for later. The one way the bytes of a log go into the
-  DOM whole, the text of a file sent in it (File Info), is cleaned by the same rule (`ui/attachment_text`), and so are the
-  other texts of the log the list of its files shows (the name and the date a writer sent: `safeForDom`). A report to the author of Sciter is not made yet (`docs/backlog.md`).
+  DOM whole, the text of a file sent in it (File Info), is cleaned by the same rule (`ui/dom_text`: `safeForDom`), and so are the
+  other texts of the log the list of its files shows (the name and the date a writer sent). A new text of a log for the DOM goes through it too. A report to the author of Sciter is not made yet (`docs/backlog.md`).
 
 - A native behavior of CSS `behavior: name` reaches the host callback as `SC_ATTACH_BEHAVIOR`
   (`SciterWindow.createBehavior` answers it; a handler Sciter holds by a bare pointer is kept from

@@ -26,7 +26,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
    the bottom panel (View → Hide/Show Bottom Panel). Actions that belong to a
    panel's content live in that panel (Load Filter next to the filters on their page; the
    links "file...", "folder..." and the cross that unloads the FIBEX on the File Info page of a
-   DLT log, under the path of the FIBEX).
+   DLT log, after the path of the FIBEX on its line).
 4. **Settings, not quick toggles.** Rarely changed preferences (the theme) live in Settings; no
    separate toggle button or menu item.
 5. **Hide what can't be used.** Panels that only work with a document (filters, document view,
@@ -351,8 +351,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     The pieces: the size (physical size with the record count next to it, of what is kept;
     for a stream whose earliest records its ring let go, "· N earlier records removed" after it,
     muted, wrapped as one piece; "· earlier records removed" with no count for a log opened anew
-    over such a capture, which counts its records from 0), the format (a plate
-    with a ground, as the badge of a file of the New Tab, adding no height to the line; with
+    over such a capture, which counts its records from 0), the format (on the
+    plate of the type of a file sent in the log, a light edge drawn inside, adding no height to the line; with
     "Reopen as" after it, rule 51; none for a log with no format, its file lost), and for a DLT
     log the FIBEX last: the path of the FIBEX with "file" or "folder" after it (or that there is
     none; the remembered one muted while it is read or if it can't be), a note under
@@ -362,9 +362,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     (the tab shows it). Every value that carries information is selectable. The list of the files and
     the file selected look as the sections and a section of Settings: the list on their ground with
     a line on its right edge, the file on the ground of the window. A file of the list: its
-    name, under it a smaller line (0.85em) of its state by a mark of a shape and a color (receiving,
+    name, under it a smaller line (`.details`, rule 62) of its state by a mark of a shape and a color (receiving,
     complete, incomplete, failed; the state and how much came in its tooltip), its size and its type
-    on a plate (as the format of the log, with a light edge drawn inside; no "·" between them), and
+    on a plate (the plate of the format of the log; no "·" between them), and
     Save... (a link) on the right while it is selected. The file selected on the right: its name or
     path on a line, then one smaller line of its size, type on its plate, state in words and date,
     the links to its first and last message; what it holds takes the rest of the height.
@@ -450,8 +450,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 57. **A stream is named by its kind, then where it comes from**, the kind as the stream dialog
     names it and not translated: `TCP host:port`, `UDP :port`, `UART ttyUSB0 @ 9600`. So tabs of
     two kinds on one port differ, and every name has the same form. Its menus say what it has:
-    Copy Address and Copy Name, not Copy Path and Copy File Name (a stream has no file); its
-    File Info page says Address, not Path. Its failures say the stream too ("The stream is no
+    Copy Address and Copy Name, not Copy Path and Copy File Name (a stream has no file); the
+    head of its File Info page shows its address where a file has its path. Its failures say the stream too ("The stream is no
     longer available"); an empty one whose bytes can't be kept says so and what to do.
 59. **The kinds of streams go in one order: UART, TCP, UDP**, wherever they are listed (the
     buttons of the stream dialog, the hint of the start screen): TCP and UDP side by side, as
@@ -462,4 +462,6 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     `--font-tiny` 8pt), mostly through a shared class of what the text is: `.hint` (what a
     setting or a field does, an empty state), `.error-note` (what is wrong, under a field or a
     rule), `.details` (the size, format, date, folder of a file), `.flag-mark` (the `.*` and `Aa`
-    of a chip). Related elements share the class, never a copied number.
+    of a chip). Related elements share the class, never a copied number. A note that stands in
+    the place of content (no file selected, a binary file, a status view) is in the body's size,
+    not a hint.
