@@ -121,7 +121,7 @@ function renderPane(splitters) {
                     Sciter drops a plain one at the end of its span, and the "·" goes to the next line with its piece */}
                 <div class="file-info">
                     <div class="file-path" />
-                    <div class="file-facts">
+                    <div class="file-facts small-text">
                         <span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span>
                         <span class="format-part"><span class="fact-sep">{" ·\u00a0"}</span><span class="format-cell" /></span>
                         <span class="fibex-part"><span class="fact-sep">{" ·\u00a0"}</span><span class="fibex-label">FIBEX</span>{"\u00a0"}<span class="fibex-cell" /></span>

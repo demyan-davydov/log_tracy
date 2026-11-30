@@ -99,13 +99,18 @@ header {
     border-radius: 4dip;
     background: var(--bg-header);
     font-family: inherit;
-    font-size: 0.85em;
+    font-size: 0.9em;
     font-weight: 400;
 }
 
 .recent-files {
     flow: vertical;
     margin-top: 28dip;
+}
+
+.small-text {
+    font-size: 9pt;
+    color: var(--text-label);
 }
 
 .recent-files-header {
@@ -718,8 +723,12 @@ span.text-link {
     behavior: button;
 }
 
+/* A box of its own (inline-block, on the baseline of the text): Sciter puts the list of an inline
+   owner under the nearest element with a box, not under the link ("Reopen as" opened its list under
+   the DLT plate before it) */
 span.text-link[type=menu] {
     behavior: button popup-menu;
+    display: inline-block;
 }
 
 .text-link:hover {
@@ -1234,7 +1243,7 @@ input[type=text].filter-name-edit {
 .attachment-line2 {
     flow: horizontal;
     vertical-align: middle;
-    font-size: 0.85em;
+    font-size: 0.9em;
 }
 
 .attachment-detail {
@@ -1321,7 +1330,7 @@ input[type=text].filter-name-edit {
     border-spacing: 2pt 12dip;
     vertical-align: middle;
     padding-top: 2pt;
-    font-size: 0.85em;
+    font-size: 0.9em;
 }
 
 /* The type of a file on a plate, as the format of the log in the head of the page, with a light edge
@@ -1329,14 +1338,15 @@ input[type=text].filter-name-edit {
    "·". The look of a type of its own: file-formats.css */
 .file-format {
     display: inline-block;
-    padding: 0 0.4em;
-    line-height: inherit;
-    vertical-align: baseline;
-    border-radius: 0.4em;
+    padding: 0 2pt;
+    margin: 0 2pt;
+    font-size: inherit;
+    vertical-align: middle;
+    border-radius: 4dip;
     background: var(--bg-tab-inactive);
-    box-shadow: inset 0 0 0 1dip var(--border-color);
+    outline: 1dip solid var(--border-color);
+    outline-offset: -1dip;
     color: var(--text-main);
-    font-weight: 600;
     white-space: nowrap;
 }
 
