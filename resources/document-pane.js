@@ -130,7 +130,7 @@ function renderPane(splitters) {
                 </div>
                 {/* The files sent in the log (attachment-panel.js), while there are some: the class has-files of the page */}
                 <frameset class="attachments" cols="200dip,*">
-                    <ul class="attachment-list" />
+                    <ul class="attachment-list" tabindex="0" />
                     <splitter />
                     <div class="attachment-view none">
                         <div class="attachment-none" data-tr="Select a file" />

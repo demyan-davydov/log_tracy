@@ -72,6 +72,17 @@ export function selectionAfter(selected, list) {
     return selected !== null && list.some(a => a.id === selected) ? selected : null;
 }
 
+// The file the arrow `code` (evt.code) selects in the list of `ids` (in its order) from `selected`:
+// the next one or the one before; with none selected Down takes the first, Up the last
+// @returns its id, null if nothing moves (an end of the list, no files, another key)
+export function selectionByKey(selected, ids, code) {
+    const step = code === "ArrowDown" ? 1 : code === "ArrowUp" ? -1 : 0;
+    if (!step || ids.length === 0) return null;
+    const at = ids.indexOf(selected);
+    const next = at < 0 ? (step > 0 ? 0 : ids.length - 1) : at + step;
+    return next >= 0 && next < ids.length ? ids[next] : null;
+}
+
 // The name the file `a` is saved by, offered by the dialog: its own without its folders (its
 // serial without one); ".incomplete" before its extension (a.ext, found by the backend, a
 // compound one whole) unless it is whole, so the type stays seen by its programs:

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { attachmentRow, attachmentRows, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
-    textCutNote, textNote, viewerOf }
+    selectionByKey, textCutNote, textNote, viewerOf }
     from "../../resources/attachment-list.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -89,6 +89,18 @@ test("the selection after a new list: kept while its file is there, none once it
     assert.equal(selectionAfter(4, list), null, "the ring of a stream let it go");
     assert.equal(selectionAfter(null, list), null, "nothing selected stays so");
     assert.equal(selectionAfter(3, []), null);
+});
+
+test("the arrows select the next file or the one before; at an end nothing moves", () => {
+    const ids = [3, 5, 8];
+    assert.equal(selectionByKey(5, ids, "ArrowDown"), 8);
+    assert.equal(selectionByKey(5, ids, "ArrowUp"), 3);
+    assert.equal(selectionByKey(8, ids, "ArrowDown"), null, "the last: no move");
+    assert.equal(selectionByKey(3, ids, "ArrowUp"), null, "the first: no move");
+    assert.equal(selectionByKey(null, ids, "ArrowDown"), 3, "none selected: down takes the first");
+    assert.equal(selectionByKey(null, ids, "ArrowUp"), 8, "none selected: up takes the last");
+    assert.equal(selectionByKey(null, [], "ArrowDown"), null, "no files");
+    assert.equal(selectionByKey(5, ids, "Home"), null, "another key is not the list's");
 });
 
 test("the name a file is saved by: its own without folders; .incomplete before the extension the backend found", () => {

@@ -13,7 +13,7 @@ import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
-import { attachmentRows, listWidthToApply, saveRefusal, saveStatus, selectionAfter, textNote, viewerOf } from "attachment-list.js";
+import { attachmentRows, listWidthToApply, saveRefusal, saveStatus, selectionAfter, selectionByKey, textNote, viewerOf } from "attachment-list.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,
@@ -66,7 +66,19 @@ export class AttachmentPanel {
         this.textNote = null; // the note under that text (textNote): shown at every render, not only when read
         this.imageFailed = null; // the address of a picture Sciter couldn't show
         this.throttle = new Throttle(() => this.update(), refreshPeriod);
-        this.root.on("click", ".attachment", (evt, item) => this.select(Number(item.getAttribute("data-id"))));
+        // A click selects a file and gives the list the keys: the arrows go through the files (selectionByKey)
+        const list = this.root.$(".attachment-list");
+        this.root.on("click", ".attachment", (evt, item) => {
+            if (!list.state.focus) list.state.focus = true;
+            this.select(Number(item.getAttribute("data-id")));
+        });
+        list.on("keydown", evt => {
+            const id = selectionByKey(this.selected, this.rows.map(r => r.id), evt.code);
+            if (id === null) return false;
+            this.select(id);
+            list.$(`.attachment[data-id="${id}"]`)?.scrollIntoView();
+            return true;
+        });
         this.root.on("click", ".btn-first-message", () => this.goTo(row => row.record));
         this.root.on("click", ".btn-last-message", () => this.goTo(row => row.lastRecord));
         this.root.on("click", ".btn-save-attachment", (evt, button) => this.save(button));
