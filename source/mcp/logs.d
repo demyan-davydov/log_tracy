@@ -298,6 +298,10 @@ final class SessionLogs
 
         auto opened = new AttachmentBytes[files.length];
         auto why = new string[files.length];
+        scope (failure) // the store's thread may fail after it opened them: a hold left to the GC is never let go
+            foreach (file; opened)
+                if (file !is null)
+                    file.close();
         _lock.lock();
         scope (exit)
             _lock.unlock();

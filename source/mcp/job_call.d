@@ -73,7 +73,12 @@ ToolResult callJob(Jobs jobs, in JobCall call, CallContext context, scope bool d
         auto prepared = prepare(early);
         if (prepared is null)
             return early;
-        job = jobs.start(call.key, call.log, call.generation, prepared, fits);
+        {
+            // Its lease is let go now: one left to the GC holds the log for good
+            scope (failure)
+                prepared.close();
+            job = jobs.start(call.key, call.log, call.generation, prepared, fits);
+        }
         if (job.work !is prepared)
             prepared.close(); // another call started the same job first
     }
@@ -220,6 +225,24 @@ unittest
     auto unfinished = new TestWork;
     atomicStore(unfinished.isFinished, false);
     assert(errorOf(() { ask(unfinished, "count d", Answered.whole); }) == "lost", "its records lost");
+}
+
+@("callJob: a work prepared that no job can take any more (the session ending) is closed")
+unittest
+{
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto jobs = new Jobs(scans);
+    jobs.end();
+    auto work = new TestWork; // it holds a lease: left to the GC, the ring of a stream would cut no more
+    const error = errorOf(() {
+        callJob(jobs, JobCall("count a", 1, 1, "count", "counting", 20.seconds), CallContext.init, (JobWork w) => true,
+            (out ToolResult early) => cast(ToolWork) work,
+            (ToolWork w, bool ended, out Answered answered) => ToolResult("never"), () => new Exception("lost"));
+    });
+    assert(error == "the session is ending: no scan starts any more", error);
+    assert(atomicLoad(work.closed));
 }
 
 @("callJob: a work at its end whose thread hasn't ended yet, answered whole, goes")
