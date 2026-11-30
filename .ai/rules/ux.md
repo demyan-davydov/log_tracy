@@ -328,10 +328,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 42. **Tabs below the pages.** The panel under the main table is a set of pages with a tab strip
     at its bottom (IDE-like; the active tab merges with its page above). No title header inside
     a page when its tab already names it. The strip under the tabs stays grey (`--bg-header`).
-    Each page has its own color, so the page open is seen at a glance: Search that of its results table (`--bg-table`),
-    Filters mint, File Info blue, MCP Server lavender (`--page-<page>-bg`; pale in the light
-    theme, dark tints in the dark one). A page and its active tab share that color; inactive
-    tabs stay on the grey of the strip.
+    Every page and its active tab have one color, that of the results table of Search
+    (`--bg-table`): no color of its own per page (a colored page each was tried and dropped as
+    gaudy). Inactive tabs stay on the grey of the strip.
     Tabs of the current document (data source) are on the left, in this order: "Search",
     "Filters", "File Info"; tabs of the whole application are on the right: "MCP Server".
     A round button left of the tabs (before "Search") collapses the panel to its strip of tabs and

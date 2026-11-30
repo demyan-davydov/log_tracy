@@ -635,16 +635,10 @@ frameset > splitter:active {
     font-size: var(--font-small);
 }
 
-/* A page and its active tab share the page's color (--page-<page>-bg); an
-   inactive tab stays on the grey of the strip, as that of Search does. The
-   Search page ends in its results table, so its tab takes the table's color */
-.bottom-tab.active[data-page=search] { background: var(--bg-table); }
-.bottom-page[data-page=filters],
-.bottom-tab.active[data-page=filters] { background: var(--page-filters-bg); }
-.bottom-page[data-page=file-info],
-.bottom-tab.active[data-page=file-info] { background: var(--page-file-info-bg); }
-.bottom-page[data-page=mcp],
-.bottom-tab.active[data-page=mcp] { background: var(--page-mcp-bg); }
+/* Every page and its active tab have the color of the results table of Search
+   (the Search page ends in it); an inactive tab stays on the grey of the strip */
+.bottom-page,
+.bottom-tab.active { background: var(--bg-table); }
 
 /* The placeholder of the MCP page, in its centre */
 .mcp-wip {
@@ -918,10 +912,10 @@ input[type=text].filter-name-edit {
     box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
 }
 
-/* The page is tinted (--page-filters-bg): a hover of its own tint */
+/* A hover of the tabs' grey */
 .filter-set-head:hover,
 .filter-chip:hover {
-    background: var(--page-filters-hover);
+    background: var(--bg-tab-hover);
 }
 
 .filter-chip.error {
@@ -1046,7 +1040,7 @@ input[type=text].filter-name-edit {
     border: 1dip solid var(--chip-border);
     border-right: none;
     border-radius: 4dip 0 0 4dip;
-    background: var(--page-filters-hover);
+    background: var(--bg-tab-hover);
     transform: translate(100%, 0dip); /* Sciter: 0 needs a unit */
     transition: transform cubic-out 200ms;
 }
