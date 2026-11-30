@@ -245,7 +245,12 @@ behaviour: `.ai/knowledge/sciter.md`.
   `DocumentPane.updateFileInfo`, refreshed by `onFileInfoChanged`. Under its rows, the files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
   kept by id): read on show, on a language change, on reopen, and by `onAttachmentsChanged`
-  at most every 250 ms (`throttle.js`), never by `updateFileInfo`
+  at most every 250 ms (`throttle.js`), never by `updateFileInfo`. Save... of the file selected:
+  its name with `.incomplete` (`saveName`), refused with its reason (`saveRefusal`), the save in the
+  background of the backend, one in the application (the module's `save`): its line under the files
+  (`saveStatus`) is the same on the File Info page of every document, followed by the pane shown
+  (`onAttachmentSaveProgress`, `onAttachmentSaved`), not tied to a row (a log opened anew numbers its
+  files anew)
 - Notices: `notice.js`; a popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
 - The tip of a short column title (the full name, `hint` of `getColumns`): `column-tip.js` (when it shows and hides, pure), shown by
   `LogTableView.makeTip` through `onPointer` (`hintsOf`); it hides on a wheel, a pan, a key, a context menu, the window losing the focus

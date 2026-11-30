@@ -2,7 +2,10 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attachmentRow, attachmentRows, selectionAfter } from "../../resources/attachment-list.js";
+import { readFileSync } from "node:fs";
+import { attachmentRow, attachmentRows, saveName, saveRefusal, saveStatus, savingText, selectionAfter }
+    from "../../resources/attachment-list.js";
+import { setCatalog } from "../../resources/i18n/i18n.js";
 
 // As backend.attachments gives one
 const file = {
@@ -70,4 +73,65 @@ test("the selection after a new list: kept while its file is there, none once it
     assert.equal(selectionAfter(4, list), null, "the ring of a stream let it go");
     assert.equal(selectionAfter(null, list), null, "nothing selected stays so");
     assert.equal(selectionAfter(3, []), null);
+});
+
+test("the name a file is saved by: its own without folders; .incomplete before its extension if not whole", () => {
+    const whole = { ...file, state: "complete" };
+    assert.equal(saveName(whole), "trigger.tar.lz4");
+    assert.equal(saveName(file), "trigger.incomplete.tar.lz4", "a compressed archive keeps its whole extension");
+    assert.equal(saveName({ ...file, name: "C:\\logs\\a.png", state: "sending" }), "a.incomplete.png");
+    assert.equal(saveName({ ...file, name: "log.txt.gz" }), "log.incomplete.txt.gz");
+    assert.equal(saveName({ ...file, name: "report.v2.pdf" }), "report.v2.incomplete.pdf", "only the last one otherwise");
+    assert.equal(saveName({ ...file, name: "core" }), "core.incomplete", "no extension");
+    assert.equal(saveName({ ...file, name: ".profile" }), ".profile.incomplete", "a name that starts with its dot");
+    assert.equal(saveName({ ...file, name: "a.bin", state: "failed" }), "a.incomplete.bin");
+    assert.equal(saveName({ ...file, name: "", serial: 4343 }), "file-4343.incomplete", "no name: its serial");
+    assert.equal(saveName({ ...file, name: "", serial: null, id: 2 }), "file-2.incomplete");
+});
+
+test("a row: whether something of the file can be saved, and its name", () => {
+    assert.equal(attachmentRow(file).canSave, true);
+    assert.equal(attachmentRow(file).saveName, "trigger.incomplete.tar.lz4");
+    assert.equal(attachmentRow({ ...file, inTurn: 0 }).canSave, false, "its first packet is missing");
+    assert.equal(attachmentRow({ ...file, size: 0, packets: 0, inTurn: 0, state: "complete" }).canSave, true,
+        "an empty file");
+});
+
+test("the progress of a save in words, with the name of its file", () => {
+    assert.equal(savingText(null, "a.bin"), "Saving a.bin...");
+    assert.equal(savingText({ written: 0, packets: 0 }, "a.bin"), "Saving a.bin...");
+    assert.equal(savingText({ written: 45, packets: 100 }, "a.bin"), "Saving a.bin... 45%");
+    assert.equal(savingText({ written: 100, packets: 100 }, "a.bin"), "Saving a.bin... 100%");
+});
+
+test("the line of the save of the application: running, written where, failed; nothing after a cancel or none", () => {
+    assert.equal(saveStatus(null), null);
+    assert.deepEqual(saveStatus({ running: true, name: "a.bin", progress: { written: 1, packets: 4 } }),
+        { text: "Saving a.bin... 25%", running: true, error: false });
+    assert.deepEqual(saveStatus({ running: false, name: "a.bin", path: "/tmp/a.bin", error: "", cancelled: false }),
+        { text: "a.bin saved: /tmp/a.bin", running: false, error: false });
+    assert.deepEqual(saveStatus({ running: false, name: "a.bin", path: "/tmp/a.bin", error: "Can't save the file: x", cancelled: false }),
+        { text: "Can't save the file: x", running: false, error: true });
+    assert.equal(saveStatus({ running: false, name: "a.bin", path: "/tmp/a.bin", error: "", cancelled: true }), null,
+        "the user cancelled it: nothing to tell");
+});
+
+test("why Save... can't save a file now: its start is missing, another file is being saved; null if it can", () => {
+    const row = attachmentRow(file);
+    assert.equal(saveRefusal(row, null), null);
+    assert.equal(saveRefusal(attachmentRow({ ...file, inTurn: 0 }), null), "The start of this file is not in the log");
+    assert.equal(saveRefusal(row, { running: true }), "Another file is being saved");
+    assert.equal(saveRefusal(row, { running: false, error: "" }), null, "one ended: it may save again");
+});
+
+test("in russian: how much came agrees with the number of packets", () => {
+    setCatalog(JSON.parse(readFileSync(new URL("../../resources/i18n/translations/ru.json", import.meta.url), "utf8")));
+    try {
+        const of = packets => attachmentRow({ ...file, packets, received: 1 }).progress;
+        assert.equal(of(21), "1 из 21 пакета, 4%");
+        assert.equal(of(3), "1 из 3 пакетов, 33%");
+        assert.equal(of(5), "1 из 5 пакетов, 20%");
+    } finally {
+        setCatalog(null);
+    }
 });

@@ -18,7 +18,7 @@ import log_core.log_filter;
 
 import domain.anchors;
 import core.time : MonoTime;
-import domain.attachments : Attachment, AttachmentState;
+import domain.attachments : Attachment, AttachmentBytes, AttachmentState;
 import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
@@ -634,9 +634,9 @@ class LogDocument : Document
         return _index.attachments;
     }
 
-    override ulong writeAttachment(size_t id, scope void delegate() begin, scope void delegate(const(ubyte)[] bytes) write)
+    override AttachmentBytes openAttachment(size_t id)
     {
-        return _index.writeAttachment(id, begin, write);
+        return _index.openAttachment(id);
     }
 
     //! @brief Rebuilds the main view with `filter`. A pass that runs is stopped
@@ -3746,7 +3746,11 @@ unittest
     {
         written = null;
         begun = 0;
-        return doc.writeAttachment(id, () { ++begun; }, (const(ubyte)[] bytes) { written ~= bytes; });
+        auto file = doc.openAttachment(id);
+        scope (exit)
+            file.close();
+        ++begun;
+        return file.write((const(ubyte)[] bytes) { written ~= bytes; });
     }
 
     assert(writeOf(0) == 7 && begun == 1);
@@ -4489,7 +4493,7 @@ unittest
         auto lease = doc.leaseRecords();
         ring.write(numberedLines(12, 2));
         waitIdle(doc);
-        assert(doc._index.firstMessage == 2, "nothing goes while the records are leased");
+        assert(doc._index.firstMessage == 2, "not past the first record of the lease (2)");
     }
     doc.dispatchEvents();
     doc.dispatchEvents();

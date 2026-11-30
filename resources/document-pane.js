@@ -129,9 +129,18 @@ function renderPane(splitters) {
                                 <span class="text-link btn-first-message" data-tr="Go to first message" />
                                 <span class="text-link btn-last-message" data-tr="Go to last message" />
                             </div>
+                            <div class="attachment-save">
+                                <button class="btn-save-attachment" data-tr="Save..." />
+                            </div>
                         </div>
                     </div>
                 </frameset>
+                {/* The save of the application (one at a time), on the page of every document: how far it got and
+                    Cancel while it runs (class running), then where it went or why it failed (class error) */}
+                <div class="save-status none">
+                    <span class="save-status-text" />
+                    <button class="btn-cancel-save" data-tr="Cancel" />
+                </div>
             </div>
             {/* Of the whole application, not of the document: only a placeholder for now, not translated */}
             <div class="bottom-page mcp-page" data-page="mcp" style="display:none;">
@@ -216,6 +225,7 @@ export class DocumentPane {
         this.attachments = new AttachmentPanel(this.root.$(".file-info-page"), docId, {
             shown: () => this.visible && !this.destroyed && !this.pageHidden(this.bottomPageElement("file-info")),
             goToMessage: index => this.goToMessage(index),
+            keysBack: () => { this.defaultFocus().state.focus = true; },
         });
         this.bind();
     }

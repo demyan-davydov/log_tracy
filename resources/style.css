@@ -1165,13 +1165,16 @@ input[type=text].filter-name-edit {
     display: none;
 }
 
+/* Its rows take their height, at most half the page (then they scroll): a low panel keeps the files seen */
 .file-info-page.has-files > .file-info {
     height: max-content;
+    max-height: 50%;
 }
 
 .file-info-page > .attachments {
     width: *;
     height: *;
+    min-height: 48dip;
     border-top: 1dip solid var(--border-color);
 }
 
@@ -1197,18 +1200,19 @@ input[type=text].filter-name-edit {
 }
 
 .attachment:hover {
-    background: var(--bg-tab-hover);
+    background: var(--page-file-info-hover);
 }
 
 .attachment.selected {
     background: var(--bg-row-selected);
 }
 
+/* Cut in the middle, as the names of the tabs: the end of a name tells files apart */
 .attachment-name,
 .attachment-detail {
     white-space: nowrap;
     overflow-x: hidden;
-    text-overflow: ellipsis;
+    text-overflow: path-ellipsis;
 }
 
 .attachment-name {
@@ -1262,6 +1266,42 @@ input[type=text].filter-name-edit {
 
 .attachment-links > * + * {
     margin-left: 8dip;
+}
+
+.attachment-save {
+    padding-top: 6pt;
+}
+
+/* Save... that can't save the file now: a "not possible" mark on hover, why when pressed */
+.btn-save-attachment.refused {
+    cursor: not-allowed;
+    color: var(--text-label);
+}
+
+/* The save of the application, under the files: how far it got and Cancel while it runs, then where
+   it went or why it failed; on a narrow page Cancel goes to the next line */
+.save-status {
+    flow: horizontal-wrap;
+    border-spacing: 8dip;
+    padding: 4pt 9pt;
+    border-top: 1dip solid var(--border-color);
+}
+
+.save-status.none,
+.save-status:not(.running) > .btn-cancel-save {
+    display: none;
+}
+
+.save-status-text {
+    margin: * 0; /* Sciter: flexible margins center it vertically */
+    color: var(--text-label);
+    overflow-wrap: break-word;
+    behavior: selectable;
+    cursor: text;
+}
+
+.save-status.error > .save-status-text {
+    color: var(--log-error);
 }
 
 /* Settings Dialog */

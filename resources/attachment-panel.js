@@ -1,20 +1,46 @@
 // The files sent in the log of a document, at the bottom of its File Info page: their list on the
-// left, the one selected on the right (its facts and the links to its first and last messages; its
-// viewer later). The rows and what stays selected are attachment-list.js; this module renders them.
+// left, the one selected on the right (its facts, the links to its first and last messages, Save...;
+// its viewer later), and under them the line of the save of the application. The rows, what stays
+// selected and what the save line says are attachment-list.js; this module renders them.
 // The list is read anew when the page is shown and, while it is, at most every refreshPeriod as the
 // backend tells it changed (onAttachmentsChanged): a stream's packets tell it almost every round.
+// One save at a time in the application, of whatever document (the backend runs it in the
+// background: onAttachmentSaveProgress, onAttachmentSaved): its line is the same on the page of
+// every document, and goes on after the tab of its document closed or its log was opened anew.
 
 import * as backend from "backend.js";
-import { attachmentRows, selectionAfter } from "attachment-list.js";
+import * as platform from "platform.js";
+import { tr } from "i18n/i18n.js";
+import { allFiles, fileFilter } from "file-types.js";
+import { showNotice } from "notice.js";
+import { attachmentRows, saveRefusal, saveStatus, selectionAfter } from "attachment-list.js";
 import { Throttle } from "throttle.js";
+
+// The save of the application as saveStatus takes it: the one running ({running: true, name,
+// progress}), or the last one ended ({running: false, name, path, error, cancelled}); null if none
+let save = null;
+
+// How far the save got (onAttachmentSaveProgress: {written, packets})
+export function attachmentSaveProgress(progress) {
+    if (save?.running) save.progress = progress;
+}
+
+// The save ended (onAttachmentSaved: {path, error, cancelled}): its line tells it till the next one
+// @returns what its line says now, null if nothing (a cancel)
+export function attachmentSaveEnded(result) {
+    save = { running: false, name: save?.name ?? "", path: result.path, error: result.error, cancelled: result.cancelled };
+    return saveStatus(save);
+}
 
 // How often, at most, the list is read again while its file loads or its stream comes (ms)
 const refreshPeriod = 250;
 
 export class AttachmentPanel {
-    // @param page - the File Info page: the block is its `.attachments`, `has-files` its class while there are files
+    // @param page - the File Info page: the block is its `.attachments`, `has-files` its class while there are
+    //   files; the line of the save is its `.save-status`
     // @param docId - the id of the document in the backend
-    // @param host - shown() -> the page is seen now; goToMessage(index) - the main table goes to the message
+    // @param host - shown() -> the page is seen now; goToMessage(index) - the main table goes to the message;
+    //   keysBack() - the keys go back to the panel (what had them is hidden)
     constructor(page, docId, host) {
         this.page = page;
         this.root = page.$(".attachments");
@@ -26,6 +52,35 @@ export class AttachmentPanel {
         this.root.on("click", ".attachment", (evt, item) => this.select(Number(item.getAttribute("data-id"))));
         this.root.on("click", ".btn-first-message", () => this.goTo(row => row.record));
         this.root.on("click", ".btn-last-message", () => this.goTo(row => row.lastRecord));
+        this.root.on("click", ".btn-save-attachment", (evt, button) => this.save(button));
+        page.on("click", ".btn-cancel-save", () => backend.cancelAttachmentSave());
+    }
+
+    // Asks where the file selected goes and starts its save; one that can't be saved now says why
+    save(button) {
+        const row = this.rows.find(r => r.id === this.selected);
+        if (!row) return;
+        const refusal = saveRefusal(row, save);
+        if (refusal) {
+            showNotice(button, refusal);
+            return;
+        }
+        const path = platform.chooseFileToSave({ caption: tr("Save File"), path: row.saveName, filter: fileFilter([allFiles()]) });
+        if (!path) return;
+        const error = backend.startSaveAttachment(this.docId, row.id, path);
+        if (error) {
+            showNotice(button, error);
+            return;
+        }
+        save = { running: true, name: path.replace(/^.*[\\/]/, ""), progress: null };
+        this.saveChanged();
+    }
+
+    // The save of the application changed (started, got further, ended): its line and Save... anew, if seen
+    saveChanged() {
+        if (!this.host.shown()) return;
+        this.renderSave();
+        this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
     }
 
     // The backend told the files changed: read again now or at the end of the period, if seen
@@ -92,6 +147,21 @@ export class AttachmentPanel {
             setClass(item, "selected", row.id === this.selected);
         });
         this.renderSelected(rows.find(r => r.id === this.selected) ?? null);
+        this.renderSave();
+    }
+
+    // The line of the save of the application: hidden while there is nothing to tell. The keys leave
+    // Cancel once the save ended (it hides)
+    renderSave() {
+        const line = this.page.$(".save-status");
+        const status = saveStatus(save);
+        const cancel = line.$(".btn-cancel-save");
+        if (!status?.running && document.$(":focus") === cancel) this.host.keysBack();
+        setClass(line, "none", !status);
+        if (!status) return;
+        setText(line.$(".save-status-text"), status.text);
+        setClass(line, "running", status.running);
+        setClass(line, "error", status.error);
     }
 
     // The right part: the file selected, else what to do
@@ -103,6 +173,8 @@ export class AttachmentPanel {
         setClass(view.$(".attachment-title"), "unnamed", row.unnamed);
         setText(view.$(".attachment-facts"), [row.size, row.state, row.progress].filter(Boolean).join(" · "));
         setText(view.$(".attachment-date"), row.date);
+        // Not off while it can't save: it says why when pressed, and shows it can't on hover (ux.md 9)
+        setClass(view.$(".btn-save-attachment"), "refused", saveRefusal(row, save) !== null);
     }
 }
 

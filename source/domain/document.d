@@ -9,7 +9,7 @@ import log_core.log_filter : LogFilter;
 import utils.ui_text : UiText;
 import core.time : Duration;
 
-import domain.attachments : Attachment;
+import domain.attachments : Attachment, AttachmentBytes;
 import domain.index.record_store : RecordsLease;
 import domain.document_id;
 import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo, LogFormat;
@@ -260,7 +260,8 @@ interface Document
 
     //! @brief The records of the log found so far, for a reader of its own on any thread
     //! (another holder of the document): they stay readable while the lease is held, the
-    //! document closed too. Closing the document doesn't wait for the leases: their
+    //! document closed too; the ring of a stream cuts no further than its first record meanwhile.
+    //! Closing the document doesn't wait for the leases: their
     //! reader stops once they are closing (RecordsLease.closing), as for a cancel. Taken
     //! on the thread of the document's store; empty for a document without records
     RecordsLease leaseRecords();
@@ -273,15 +274,11 @@ interface Document
     //! changes while the file loads, AttachmentsChanged tells it
     Attachment[] attachments();
 
-    //! @brief Writes the bytes of the attachment `id` that can be read: those of its
-    //! packets from the first one in turn, cut at its size. Throws UiTextException: no
-    //! such attachment, the log doesn't have its start, the log was lost or a packet
-    //! can't be read meanwhile
-    //! @param begin - called once the attachment can be written, before its bytes: where
-    //!   they go is made there, not for an attachment refused
-    //! @param write - takes the bytes, in order
-    //! @returns the bytes written
-    ulong writeAttachment(size_t id, scope void delegate() begin, scope void delegate(const(ubyte)[] bytes) write);
+    //! @brief Opens the attachment `id` to be read on any thread (AttachmentBytes): its packets
+    //! from the first one in turn as they are now. The log is held from the start of the file till
+    //! it is closed, after the document is closed or replaced too. Throws UiTextException: no such
+    //! attachment, the log doesn't have its start
+    AttachmentBytes openAttachment(size_t id);
 
     //! Columns of the log table, as declared by the format of the document
     final const(ColumnInfo)[] columns()

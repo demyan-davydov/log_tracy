@@ -338,9 +338,13 @@ class MainWindow : SciterWindow
             // getAttachments(docId) -> [{id, name, ...}], see AppSession.attachmentsJson
             answer(_session.attachmentsJson(docParam()));
             return true;
-        case "saveAttachment":
-            // saveAttachment(docId, id, path) -> error message, "" if saved
-            answer(_session.saveAttachment(docParam(), param!int(1), pathOfFileUrl(param!string(2))));
+        case "startSaveAttachment":
+            // startSaveAttachment(docId, id, path) -> why it can't start, "" if it did: onAttachmentSaved tells its end
+            answer(_session.startSaveAttachment(docParam(), param!int(1), pathOfFileUrl(param!string(2))));
+            return true;
+        case "cancelAttachmentSave":
+            // cancelAttachmentSave(): the save running stops, onAttachmentSaved tells it was cancelled
+            _session.cancelAttachmentSave();
             return true;
         case "getSearchHistory":
             // getSearchHistory(docId) -> [[chips]] of the document, the latest first

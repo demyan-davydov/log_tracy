@@ -36,7 +36,7 @@ private struct Packet
 }
 
 //! The packets in turn of a transfer at a time (Transfers.inTurnOf)
-struct InTurn
+private struct InTurn
 {
     private size_t first = Transfers.none;
     size_t count;
@@ -237,18 +237,17 @@ struct Transfers
         return _transfers[i];
     }
 
-    //! The packets 1 .. inTurn of the transfer `i` as they are now, to read by offsetsOf
-    //! apart from the holder's lock: those packets and their links don't change any more,
-    //! the writer only appends after them (utils/chunked_array: entries never move)
-    InTurn inTurnOf(size_t i) const pure nothrow @nogc
+    //! The packets 1 .. inTurn of the transfer `i` as they are now
+    private InTurn inTurnOf(size_t i) const pure nothrow @nogc
     {
         const t = _transfers[i];
         return InTurn(t.firstPacket, t.inTurn);
     }
 
-    //! The offsets of the records of the packets `packets`, in order: read while the
-    //! catalog grows (see inTurnOf)
-    size_t[] offsetsOf(InTurn packets) const pure nothrow
+    //! The offsets of the records of the packets `packets`, in order. Those packets and their
+    //! links don't change any more (the writer only appends after them), but a trim lets the head
+    //! of the packets go: read under the holder's lock, as inTurnOffsets is
+    private size_t[] offsetsOf(InTurn packets) const pure nothrow
     {
         auto offsets = new size_t[packets.count];
         size_t packet = packets.first;
@@ -261,7 +260,8 @@ struct Transfers
         return offsets;
     }
 
-    //! The offsets of the records of the packets 1 .. inTurn of the transfer `i`, in order
+    //! The offsets of the records of the packets 1 .. inTurn of the transfer `i`, in order. By the
+    //! holder, under its lock: a trim lets the head of the packets go
     size_t[] inTurnOffsets(size_t i) const pure nothrow
     {
         return offsetsOf(inTurnOf(i));
@@ -276,7 +276,8 @@ struct Transfers
     //! @brief The head of the log before the record `record` (at `offset`) goes: the transfers it
     //! opened go, open ones too (their next packets open a transfer of their own, as for a log
     //! begun during the transfer), and the packets before `offset`. Nobody reads what went
-    //! from now on: called while no other thread reads the catalog
+    //! from now on. By the holder, under its lock: the catalog is read under it (a file opened to
+    //! be read takes its packets there)
     //! @return true if a transfer went
     bool trim(size_t record, size_t offset) nothrow @nogc
     {
@@ -571,7 +572,7 @@ unittest
     assert(log.t.messages == 4, "an end of no open transfer changes nothing");
 }
 
-@("Transfers: the packets in turn taken at a time are read as they were while more come")
+@("Transfers: the packets in turn taken at a time stay as they were while more come")
 unittest
 {
     Log log;

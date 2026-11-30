@@ -10,6 +10,7 @@ import { lastUsedText } from "recent-time.js";
 import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
 import { openAsListItems } from "open-as-menu.js";
 import { DocumentPane } from "document-pane.js";
+import { attachmentSaveEnded, attachmentSaveProgress } from "attachment-panel.js";
 import { paneChanges, tabProgress } from "pane-state.js";
 import { TabStrip, NEW_TAB_ID } from "tabs.js";
 import { PressFocus } from "press-focus.js";
@@ -709,6 +710,22 @@ globalThis.onStreamStatusChanged = function (docId, json) {
 // (attachment-panel.js, docs/stories/file-transfer.md)
 globalThis.onAttachmentsChanged = function (docId) {
     panes.get(docId)?.attachments.changed();
+};
+
+// Native: how far the save of a file sent in the log got: json {id, written, packets}
+// The line of the save is on the page of every document: the one shown follows it, the others
+// render it when shown
+globalThis.onAttachmentSaveProgress = function (docId, json) {
+    attachmentSaveProgress(JSON.parse(json));
+    shownPane?.attachments.saveChanged();
+};
+
+// Native: the save of a file sent in the log ended: json {id, path, error, cancelled}. Its tab
+// may be closed already: the line of the tab shown tells it; with no tab, only the log does
+globalThis.onAttachmentSaved = function (docId, json) {
+    const status = attachmentSaveEnded(JSON.parse(json));
+    if (shownPane) shownPane.attachments.saveChanged();
+    else if (status) console.log(`The save ended with no tab open: ${status.text}`);
 };
 
 // Native: what the File Info page shows of a document changed: its FIBEX is read,

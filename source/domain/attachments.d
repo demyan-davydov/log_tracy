@@ -1,9 +1,12 @@
 //! The files sent in a log as the UI sees them: Attachment, what a transfer of the
 //! catalog (domain/index/transfers) is to the user, and the writing of its bytes from the
-//! packets that came in turn. Free of LogIndex, of its lock and of files: LogIndex gives the
-//! transfer, the message that opened it and the packets.
+//! packets that came in turn; and a file opened to be read on any thread (AttachmentBytes,
+//! HeldAttachment): its packets, its format and a hold of the log from its start (RecordHold),
+//! let go by close(). Free of LogIndex, of its lock and of files: LogIndex gives the transfer,
+//! the message that opened it and the packets, and opens a file under its lock.
 module domain.attachments;
 
+import domain.index.record_store : RecordHold;
 import domain.index.transfers : Transfer;
 import std.string : strip;
 import log_core.log_format : TransferKind, TransferMessage;
@@ -80,6 +83,74 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
     return a;
 }
 
+//! @brief A file sent in the log opened to be read (Document.openAttachment): its packets in turn
+//! as they were when it was opened. Read on any thread, also once its document is closed or
+//! replaced: the log is held from the start of the file meanwhile, the ring of a stream cuts no
+//! further. close() once done (on any thread): the hold goes then, never by the GC
+interface AttachmentBytes
+{
+    //! The packets write() writes
+    size_t packets() const;
+
+    //! @brief Writes its bytes: those of its packets, cut at its size when it is known. Throws
+    //! UiTextException: the log was lost, a packet can't be read
+    //! @param write - takes the bytes of each packet, in order
+    //! @param cancelled - asked before each packet: true stops it there (null: never)
+    //! @returns the bytes written
+    ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null);
+
+    //! Lets the log go: no more write() then
+    void close();
+}
+
+//! A file of a log of a TransferringFormat held from the record that opened it (LogIndex)
+final class HeldAttachment : AttachmentBytes
+{
+    import log_core.log_format : TransferringFormat;
+    import std.typecons : Rebindable;
+
+    private RecordHold _hold;
+    private const(size_t)[] _offsets; // of its packets in turn
+    private ulong _size; // 0 if unknown
+    private Rebindable!(const TransferringFormat) _format;
+
+    //! @param hold - of the log from the record that opened it: owned from now on
+    this(RecordHold hold, const(size_t)[] offsets, ulong size, const TransferringFormat format)
+    {
+        _hold = hold;
+        _offsets = offsets;
+        _size = size;
+        _format = format;
+    }
+
+    size_t packets() const
+    {
+        return _offsets.length;
+    }
+
+    ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null)
+    {
+        import utils.ui_text : uiText, UiTextException;
+
+        assert(_hold.held, "closed");
+        const data = _hold.data;
+        const format = _format.get;
+        bool unreadable;
+        const written = writeAttachment((size_t offset) => format.transferOf(data, offset), _offsets, _size, write,
+            unreadable, cancelled);
+        if (_hold.lost)
+            throw new UiTextException(uiText("the log is no longer available"));
+        if (unreadable)
+            throw new UiTextException(uiText("a packet of the file can't be read from the log"));
+        return written;
+    }
+
+    void close()
+    {
+        destroy(_hold);
+    }
+}
+
 //! @brief Writes the bytes of a file: those of its packets in turn, cut at its size when
 //! it is known (the last packet may be padded)
 //! @param packetAt - the message of the packet at an offset of the data
@@ -87,13 +158,16 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
 //! @param size - of the file, 0 if unknown
 //! @param write - takes the bytes, in order
 //! @param unreadable - set if a packet can't be read (a lost file): the bytes stop before it
+//! @param cancelled - asked before each packet: true stops it there (null: never)
 //! @returns the bytes written
 ulong writeAttachment(scope TransferMessage delegate(size_t offset) packetAt, const(size_t)[] offsets, ulong size,
-    scope void delegate(const(ubyte)[] bytes) write, out bool unreadable)
+    scope void delegate(const(ubyte)[] bytes) write, out bool unreadable, scope bool delegate() cancelled = null)
 {
     ulong written = 0;
     foreach (offset; offsets)
     {
+        if (cancelled !is null && cancelled())
+            break;
         const packet = packetAt(offset);
         if (packet.kind != TransferKind.data)
         {
@@ -258,4 +332,27 @@ unittest
     assert(writeAttachment(&packetAt, [100, 666, 300], 0, &write, unreadable) == 3 && written == [1, 2, 3],
         "a packet that can't be read stops it");
     assert(unreadable, "and is told");
+}
+
+@("writeAttachment: a cancel stops it before the next packet")
+unittest
+{
+    TransferMessage packetAt(size_t offset)
+    {
+        TransferMessage m;
+        m.kind = TransferKind.data;
+        m.bytes = [1, 2, 3];
+        return m;
+    }
+
+    bool unreadable;
+    size_t packets;
+    bool cancelled()
+    {
+        return packets == 2;
+    }
+
+    assert(writeAttachment(&packetAt, [100, 200, 300], 0, (const(ubyte)[] bytes) { ++packets; }, unreadable,
+        &cancelled) == 6);
+    assert(packets == 2 && !unreadable);
 }

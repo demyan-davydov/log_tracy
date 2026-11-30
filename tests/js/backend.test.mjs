@@ -48,11 +48,12 @@ test("JSON results come parsed", () => {
         { call: ["getAttachments", 3], value: [{ id: 0 }] });
 });
 
-test("an attachment is saved where the script says, the error for the user comes back", () => {
-    assert.deepEqual(callOf(() => backend.saveAttachment(3, 1, "/tmp/a.bin"), ""),
-        { call: ["saveAttachment", 3, 1, "/tmp/a.bin"], value: "" });
-    assert.equal(callOf(() => backend.saveAttachment(3, 1, "/tmp/a.bin"), "no such attachment").value,
-        "no such attachment");
+test("an attachment is saved in the background where the script says; why it can't start comes back", () => {
+    assert.deepEqual(callOf(() => backend.startSaveAttachment(3, 1, "/tmp/a.bin"), ""),
+        { call: ["startSaveAttachment", 3, 1, "/tmp/a.bin"], value: "" });
+    assert.equal(callOf(() => backend.startSaveAttachment(3, 1, "/tmp/a.bin"), "a file is being saved already").value,
+        "a file is being saved already");
+    assert.deepEqual(callOf(() => backend.cancelAttachmentSave(), undefined).call, ["cancelAttachmentSave"]);
 });
 
 test("the serial ports of the machine come parsed, none when the backend gives none", () => {

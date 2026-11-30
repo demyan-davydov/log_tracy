@@ -5,30 +5,36 @@
 //! numbered parts of a message (PartedFormat) are one record of it (domain/index/message_parts);
 //! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers).
 //!
-//! Not thread-safe, but for one promise: the records from first to a length a reader was given
-//! (Records, records()) may be read by any number of threads at once while one writer
-//! appends after them. Their entries never move (utils/chunked_array) and none is removed
-//! while they are read. The rest is the holder's to synchronize (LogIndex): reading length()
-//! while a record is appended, appending, trim() (while no reader but itself reads), and
-//! release(). The holder gives a reader its Records so that the reader sees the records below
-//! its length (a lock both take, or starting the thread or the task that reads), and closes the
-//! store only once no reader reads it any more: the bytes of a closed store are gone, and a
-//! reader of them crashes.
+//! Not thread-safe, but for two promises. The records from first to a length a reader was given
+//! (Records, records()) may be read by any number of threads at once while one writer appends
+//! after them: their entries never move (utils/chunked_array). And a trim cuts the head while
+//! readers read: never past the bytes held (RecordHold: a lease, a file being saved), so a reader
+//! reads only what is at its hold or after it, and a trim lets go only whole chunks before the cut
+//! (the chunk of the cut stays). So a reader of Records reads them only under a hold at the offset
+//! of their first record or before it: Records of one lease read under a later hold are not safe.
+//! The rest is the holder's to synchronize (LogIndex): reading length() while a record is
+//! appended, appending, trim() (while no reader of its own runs: its passes, its scans), taking a
+//! hold (hold(), lease()), and release(). The holder gives a reader its Records so that the reader
+//! sees the records below its length (a lock both take, or starting the thread or the task that
+//! reads), and closes the store only once no reader reads it any more: the bytes of a closed store
+//! are gone, and a reader of them crashes.
 //!
 //! The format that decodes the records may be replaced by one that splits them the same way
 //! (replaceFormat(): a format decoding them another way), by the holder while no record is
 //! found nor appended. A reader decodes by the format of its Records, taken with them: one
 //! given before the replacement goes on with the format of before, with no race on it.
 //!
-//! A reader the holder doesn't wait for (another reader of the log, on its own thread)
-//! leases the records instead (lease(), RecordsLease): the store is counted, its holder and
-//! each lease, and the last of them to let it go closes it (release()). A holder that is done
-//! with the store marks it closing first (markClosing()): a reader of a lease stops at its
-//! next check (Records.closing) instead of being waited for.
+//! A reader the holder doesn't wait for (another reader of the log, on its own thread) holds the
+//! log instead (hold(), RecordHold; lease(), RecordsLease: a hold from the first record of the
+//! records leased): the store is counted, its holder and each hold, and the last of them to let it
+//! go closes it (release(), on any thread: a source that waits for its writer then waits there).
+//! A holder that is done with the store marks it closing first (markClosing()): a reader of a
+//! lease stops at its next check (Records.closing) instead of being waited for.
 module domain.index.record_store;
 
 import domain.index.message_parts : JoinsSeen, MessageParts, Placement;
 import domain.index.offset_index : OffsetIndex, OffsetIndexItem;
+import domain.index.record_holds : RecordHolds;
 import domain.index.transfers : Transfers;
 import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource, RingSource;
 
@@ -104,6 +110,7 @@ final class RecordStore
     private OffsetIndex _offsets;
     private size_t _scannedBytes; // the bytes of the source split into records
     private size_t _liveFrom; // the bytes before it were let go: the head at first, then by trim()
+    private RecordHolds _holds; // the offsets held (RecordHold), from which the bytes never go
     private size_t _lastFound; // the offset of the last record found, a fragment of a message too
     private MessageParts _parts; // the messages cut into parts (PartedFormat)
     private bool _broken; // an append failed half done: the joins may not match the records
@@ -124,6 +131,7 @@ final class RecordStore
         _maxRecords = maxRecords;
         _liveFrom = source.state.head; // a capture opened anew over a ring: from its head
         _scannedBytes = _liveFrom;
+        _holds = new RecordHolds;
     }
 
     //! The format the records are split and decoded by
@@ -211,18 +219,18 @@ final class RecordStore
     }
 
     //! @brief Where trim() could cut now: the end of the bytes split into records; while a
-    //! message is open (holding()), the offset of the last record that can be read. 0 when
-    //! nothing may go (leased, no record before the open message): by the holder
+    //! message is open (holding()), the offset of the last record that can be read; not past the
+    //! lowest offset held (RecordHold, a lease too). 0 when nothing may go (no record before the
+    //! open message): by the holder, under its lock
     size_t trimBound() const nothrow @nogc
     {
-        import core.atomic : atomicLoad;
+        import std.algorithm.comparison : min;
 
-        if (atomicLoad(_users) != 1)
-            return 0;
+        const held = _holds.lowest;
         if (!holding)
-            return _scannedBytes;
+            return min(_scannedBytes, held);
         const readable = length;
-        return readable > _offsets.first + 1 ? _offsets[readable - 1].offset : 0;
+        return readable > _offsets.first + 1 ? min(_offsets[readable - 1].offset, held) : 0;
     }
 
     //! Where the live bytes begin: where the last trim() cut (the head of the source before any),
@@ -247,15 +255,15 @@ final class RecordStore
     //! owner the store is). The last record found that can be read
     //! (length()) stays, unless more bytes that made no record follow it up to the cut than a
     //! record can be (lastRecordRoom): then it goes too, and the bytes up to the cut. So do the
-    //! bytes of a log that made no record at all. Not past trimBound(). Nothing goes while the
-    //! records are leased (RecordsLease): a reader of a lease is not waited for. By the holder,
-    //! while no reader but itself reads the store
+    //! bytes of a log that made no record at all. Not past trimBound(): not past the bytes held
+    //! (RecordHold, a lease), whose readers read on meanwhile. By the holder, under its lock, while
+    //! no reader of its own (a pass, a scan) runs
     //! @return what went; nothing (StoreTrim.init) if the live bytes begin where they did
     StoreTrim trim(size_t upToOffset) nothrow @nogc
     {
         const bound = trimBound;
         if (bound == 0)
-            return StoreTrim.init; // leased, or no record before the open message
+            return StoreTrim.init; // held at the first record left, or no record before the open message
         if (upToOffset > bound)
             upToOffset = bound;
         const from = _offsets.first;
@@ -343,7 +351,31 @@ final class RecordStore
     //! holder, not while a record is being appended
     RecordsLease lease() nothrow
     {
-        return RecordsLease(this, records);
+        const given = records;
+        // From its first record on; a lease of no records holds no bytes, only the store
+        auto hold = given.first < given.length ? hold(_offsets[given.first].offset) : RecordHold(this, 0, false);
+        return RecordsLease(hold, given);
+    }
+
+    //! @brief A hold of the bytes from `offset` (the start of a record) on (RecordHold): the head
+    //! of the log from there stays while it lives. By the holder, under its lock (trim moves the
+    //! head under it): it is let go on any thread
+    //! @returns an empty hold if those bytes went already
+    RecordHold hold(size_t offset) nothrow
+    {
+        if (!keep(offset))
+            return RecordHold.init;
+        return RecordHold(this, offset, true);
+    }
+
+    //! The bytes from `offset` on are held once more: false if they went already. By the holder,
+    //! under its lock
+    private bool keep(size_t offset) nothrow
+    {
+        if (offset < _liveFrom)
+            return false;
+        _holds.add(offset);
+        return true;
     }
 
     //! The holder is done with the store: the readers of its leases stop at their next
@@ -639,6 +671,69 @@ struct Records
     }
 }
 
+//! @brief A hold of the bytes of a RecordStore from an offset on (RecordStore.hold): the head of
+//! the log from there never goes (trim cuts before it at most, the record there stays), and the
+//! store stays open while a copy of it lives, after its holder released the store too. The bytes
+//! are read on any thread, from the offset on; below the head of the source they can't be read at
+//! all (a ring's spool lets them go: zeros, or a fault on Windows). A copy is a hold of its own,
+//! of the same offset. Empty when refused (held() false): those bytes went already.
+//! Let it go deterministically (a scope, destroy()): one the GC collects in an object it finalizes
+//! never lets go, so the ring of a stream cuts no further for good and the store stays open.
+struct RecordHold
+{
+    private RecordStore _store; // null: empty
+    private size_t _offset;
+    private bool _keeps; // the bytes from _offset on: else only the store (a lease of no records)
+
+    private this(RecordStore store, size_t offset, bool keeps) nothrow @nogc
+    {
+        _store = store;
+        _offset = offset;
+        _keeps = keeps;
+        store.retain();
+    }
+
+    this(this) nothrow @nogc
+    {
+        if (_store is null)
+            return;
+        if (_keeps)
+            _store._holds.addAgain(_offset);
+        _store.retain();
+    }
+
+    ~this() nothrow
+    {
+        import core.memory : GC;
+
+        // In a finalizer the store, its lock, its source and its offsets may be finalized already
+        // (their vtables gone): letting go of them would crash
+        if (_store is null || GC.inFinalizer)
+            return;
+        if (_keeps)
+            _store._holds.remove(_offset);
+        _store.release();
+    }
+
+    //! It holds the store: false if refused or empty
+    bool held() const pure nothrow @nogc
+    {
+        return _store !is null;
+    }
+
+    //! The bytes of the source (RecordStore.data): read from offset() on
+    const(ubyte)[] data() const nothrow @nogc
+    {
+        return _store is null ? null : _store.data;
+    }
+
+    //! The bytes can't be read any more: what was read may be zeros
+    bool lost() const nothrow @nogc
+    {
+        return _store !is null && _store.lost;
+    }
+}
+
 //! @brief A lease of the records of a RecordStore (RecordStore.lease): they stay open while
 //! a copy of it lives, wherever the store's holder is. Read records() on any thread, from
 //! Records.first on (a lease taken after a trim has its head gone: a record below it is freed
@@ -650,30 +745,13 @@ struct Records
 //! Windows the file can't be deleted or renamed then until the program exits).
 struct RecordsLease
 {
-    private RecordStore _store; // null: empty
+    private RecordHold _hold; // from its first record on: empty for RecordsLease.init
     private Records _records;
 
-    private this(RecordStore store, Records records) nothrow @nogc
+    private this(RecordHold hold, Records records) nothrow
     {
-        _store = store;
+        _hold = hold;
         _records = records;
-        store.retain();
-    }
-
-    this(this) nothrow @nogc
-    {
-        if (_store !is null)
-            _store.retain();
-    }
-
-    ~this() nothrow
-    {
-        import core.memory : GC;
-
-        // In a finalizer the store, its source and its offsets may be finalized already
-        // (their vtables gone): closing them would crash
-        if (_store !is null && !GC.inFinalizer)
-            _store.release();
     }
 
     //! The records leased, read while the lease is held
@@ -1231,21 +1309,150 @@ unittest
     assert(store.length == 4 && payloadOf(store.records, 2) == "he|llo" && payloadOf(store.records, 3) == "z");
 }
 
-@("RecordStore.trim: nothing goes while the records are leased")
+@("RecordStore.trim: a lease lets go what is before its first record, not after")
 unittest
 {
     import formats.plain_text : PlainTextFormat;
 
-    auto store = new RecordStore(new TextSource("one\ntwo\nthree\n"), new PlainTextFormat());
+    // one@0, two@4, three@8, four@14
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
     scanAll(store, true);
+    store.trim(4);
     {
         auto lease = store.lease();
-        assert(store.trimBound == 0, "nothing may go while leased");
-        assert(store.trim(100) == StoreTrim.init && store.first == 0);
+        assert(lease.records.first == 1);
+        assert(store.trimBound == 4, "not past its first record");
+        assert(store.trim(100) == StoreTrim.init && store.first == 1);
+        assert(payloadOf(lease.records, 1) == "two" && payloadOf(lease.records, 3) == "four");
     }
-    assert(store.trimBound == 14 && store.firstOffset == 0, "all that is split");
-    assert(store.trim(100) == StoreTrim(2, false, true), "the lease is gone");
-    assert(store.firstOffset == 8, "the first record left, though this source keeps its bytes");
+    assert(store.trim(100) == StoreTrim(2, false, true), "the lease is gone: as far as a cut goes");
+    assert(store.firstOffset == 14);
+}
+
+@("RecordStore.hold: the bytes from the offset on never go, the record there stays; let go, they go")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    {
+        auto hold = store.hold(8);
+        assert(hold.held);
+        assert(store.trimBound == 8, "not past the bytes held");
+        assert(store.trim(100) == StoreTrim(2, false, true), "the records before it go");
+        assert(store.first == 2 && store.firstOffset == 8, "the record at it stays");
+        assert(store.trim(100) == StoreTrim.init, "nothing more goes");
+    }
+    assert(store.trim(100) == StoreTrim(1, false, true), "let go: the last record stays, as before");
+    assert(store.firstOffset == 14);
+}
+
+@("RecordStore.hold: the lowest of the holds bounds the cut; a copy holds as well")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    auto high = store.hold(8);
+    auto low = store.hold(4);
+    assert(store.trimBound == 4);
+    auto copy = low;
+    destroy(low);
+    assert(store.trimBound == 4, "its copy still holds it");
+    destroy(copy);
+    assert(store.trimBound == 8, "the next one");
+    destroy(high);
+    assert(store.trimBound == 19, "none: all that is split");
+}
+
+@("RecordStore.hold: holds of one offset, taken apart (a lease, a file opened), each hold it till the last goes")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    // one@0, two@4, three@8, four@14
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    store.trim(4);
+    auto first = store.hold(4);
+    auto second = store.hold(4);
+    auto lease = store.lease(); // from its first record: two@4 as well
+    auto later = store.hold(8);
+    assert(store.trimBound == 4);
+    destroy(first);
+    assert(store.trimBound == 4, "the others hold it");
+    destroy(lease);
+    assert(store.trimBound == 4, "the last one holds it");
+    destroy(second);
+    assert(store.trimBound == 8, "none of it left: the next one");
+    assert(store.trim(100) == StoreTrim(1, false, true) && store.firstOffset == 8);
+    destroy(later);
+    assert(store.trimBound == 19);
+}
+
+@("RecordStore.hold: bytes already gone can't be held")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    store.trim(8);
+    auto gone = store.hold(4);
+    assert(!gone.held, "before the first record left");
+    assert(store.trimBound == 19, "nothing held");
+    assert(store.hold(8).held, "the first record left");
+}
+
+@("RecordStore.hold: a hold keeps the store open after its holder, the last one closes it")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new TextSource("one\ntwo\n");
+    auto store = new RecordStore(source, new PlainTextFormat());
+    scanAll(store, true);
+    auto hold = store.hold(4);
+    store.markClosing();
+    store.release();
+    assert(!source.closed, "held");
+    assert(hold.data.length == 8, "readable");
+    destroy(hold);
+    assert(source.closed);
+}
+
+@("RecordsLease: a lease of no records holds no bytes, only the store")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new TextSource("");
+    auto store = new RecordStore(source, new PlainTextFormat());
+    scanAll(store, true);
+    auto lease = store.lease();
+    assert(lease.records.length == 0);
+    assert(store.trimBound == store.scannedBytes, "no bytes held");
+    store.release();
+    assert(!source.closed, "the store is");
+    destroy(lease);
+    assert(source.closed);
+}
+
+@("RecordsLease: a joined record read from a lease after a cut up to its start")
+unittest
+{
+    // x@0, A1@2 joined with A2@15, B@13, C1@27 joined with C2@39, D@37, y@49
+    const text = "x\nA1 1/2: he\nB\nA2 2/2: llo\nC1 1/2: c\nD\nC2 2/2: d\ny\n";
+    auto store = new RecordStore(new RingText(text), new PartedText());
+    scanAll(store, true);
+    store.trim(26); // the first record left: C1
+    auto lease = store.lease();
+    assert(lease.records.first == 3);
+    store.trim(1000);
+    assert(store.first == 3, "not past the lease");
+    assert(payloadOf(lease.records, 3) == "c|d" && lease.records.partsOf(3) == 2);
 }
 
 @("RecordStore.trim: the transfers the records gone opened go with them")

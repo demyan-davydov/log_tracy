@@ -19,8 +19,8 @@ import domain.index.progress : PassProgress, ProgressReporter;
 import domain.index.record_store : Records, RecordsLease, RecordStore, StoreTrim;
 import domain.index.views : ViewIndexes;
 import domain.anchors;
-import domain.attachments : Attachment, attachmentOf, writePackets = writeAttachment;
-import domain.index.transfers : InTurn, Transfer;
+import domain.attachments : Attachment, AttachmentBytes, attachmentOf, HeldAttachment;
+import domain.index.transfers : Transfer;
 import utils.background_slot;
 import domain.document_item;
 import domain.document : AnchorRows, AttachmentsChanged, Document, DocumentState, OperationFinished;
@@ -68,14 +68,16 @@ struct PassFinished
 }
 
 //! @brief The indexes of a log and the passes that bring them up to date.
-//! Its own methods are called from the UI thread only. A pass runs on the worker thread
+//! Its own methods are called from the UI thread only; a file opened (openAttachment) and a lease
+//! (leaseRecords) are read on any thread, under a hold of the log. A pass runs on the worker thread
 //! of its BackgroundSlot and scans on the task pool; the mutex makes what it appends
 //! (records, rows) safe to read from the UI thread meanwhile. What the parts are told
 //! between passes (setViewFilter, ...) is told while no pass runs.
 //! It lets the records go only once no pass reads them: the destructor stops and joins the
 //! worker first, and a scan returns only once its blocks are done (utils/parallel_scan).
-//! Another reader leases them (leaseRecords): they are closed when the last of the index
-//! and the leases lets them go, the index doesn't wait for the leases.
+//! Another reader holds them (leaseRecords, openAttachment: a RecordHold): they are closed when
+//! the last of the index and the holds lets them go, the index doesn't wait for the holds; a trim
+//! cuts no further than the bytes held.
 struct LogIndex
 {
     private alias ScopedMutex = typeof(scoped!Mutex());
@@ -391,9 +393,9 @@ struct LogIndex
     }
 
     //! @brief The head of the log before `upToOffset` goes (RecordStore.trim): its records, their
-    //! rows from the top of the views, the files they opened. Nothing goes while the records are
-    //! leased. The numbers and the positions of what is left stay; a pass goes on from them. While
-    //! no pass runs
+    //! rows from the top of the views, the files they opened. Not past the bytes held (a lease, a
+    //! file opened): their readers read on. The numbers and the positions of what is left stay; a
+    //! pass goes on from them. While no pass runs
     StoreTrim trim(size_t upToOffset)
     {
         assert(!busy, "a pass is running");
@@ -452,39 +454,33 @@ struct LogIndex
         return list;
     }
 
-    //! @brief Writes the bytes of the attachment `id` that can be read: its packets from the
-    //! first one in turn, cut at its size (Document.writeAttachment). Throws UiTextException
-    //! @param begin - called once the attachment can be written, before the bytes
-    //! @param write - takes the bytes, in order
-    //! @returns the bytes written
-    ulong writeAttachment(size_t id, scope void delegate() begin, scope void delegate(const(ubyte)[] bytes) write)
+    //! @brief Opens the attachment `id` to be read on any thread (Document.openAttachment): its
+    //! packets in turn as they are now, the head of the log held from the record that opened it
+    //! (RecordHold), the ring of a stream cuts no further till it is closed. Throws
+    //! UiTextException: no such file in the log, the log doesn't have its start (never had, or its
+    //! ring let it go)
+    AttachmentBytes openAttachment(size_t id)
     {
-        const format = _store.transferring;
-        Transfer t;
-        InTurn packets;
         synchronized (mutex)
         {
+            const format = _store.transferring;
             const catalog = &_store.transfers();
-            if (format is null || id < catalog.first || id >= catalog.length)
+            if (format is null || id >= catalog.length)
                 throw new UiTextException(uiText("no such file in the log"));
-            t = (*catalog)[id];
-            packets = catalog.inTurnOf(id);
+            if (id < catalog.first) // the ring of a stream let it go
+                throw new UiTextException(uiText("the start of this file is no longer in the log"));
+            const t = (*catalog)[id];
+            // Under the lock: a trim lets the head of the catalog go
+            const offsets = catalog.inTurnOffsets(id);
+            const empty = t.started && t.ended && t.packets == 0; // a whole file of no bytes
+            if (offsets.length == 0 && !empty)
+                throw new UiTextException(uiText("the log doesn't have the start of this file"));
+            // Its records stay till it is read: the ring of a stream would cut them meanwhile
+            auto hold = _store.hold(t.offset);
+            if (!hold.held)
+                throw new UiTextException(uiText("the start of this file is no longer in the log"));
+            return new HeldAttachment(hold, offsets, t.started ? t.size : 0, format);
         }
-        // Apart from the lock: the packets in turn don't change while the pass appends
-        const offsets = _store.transfers.offsetsOf(packets);
-        const empty = t.started && t.ended && t.packets == 0; // a whole file of no bytes
-        if (offsets.length == 0 && !empty)
-            throw new UiTextException(uiText("the log doesn't have the start of this file"));
-        begin();
-        const data = _store.data;
-        bool unreadable;
-        const written = writePackets((size_t offset) => format.transferOf(data, offset), offsets,
-            t.started ? t.size : 0, write, unreadable);
-        if (_store.lost)
-            throw new UiTextException(uiText("the log is no longer available"));
-        if (unreadable)
-            throw new UiTextException(uiText("a packet of the file can't be read from the log"));
-        return written;
     }
 
     //! Every record the bytes taken hold is found: nothing is left to split but a record
@@ -1943,14 +1939,85 @@ unittest
     const list = index.attachments;
     assert(list.length == 1 && list[0].id == 1 && list[0].name == "b.bin");
     ubyte[] written;
-    index.writeAttachment(1, () {}, (const(ubyte)[] bytes) { written ~= bytes; });
+    auto file = index.openAttachment(1);
+    file.write((const(ubyte)[] bytes) { written ~= bytes; });
+    file.close();
     assert(written == [4, 5, 6]);
-    bool refused;
+    string refused;
     try
-        index.writeAttachment(0, () {}, (const(ubyte)[] bytes) {});
+        index.openAttachment(0);
     catch (UiTextException e)
-        refused = true;
-    assert(refused, "a file gone");
+        refused = e.msg;
+    assert(refused == "the start of this file is no longer in the log", "a file the ring let go: " ~ refused);
+    try
+        index.openAttachment(7);
+    catch (UiTextException e)
+        refused = e.msg;
+    assert(refused == "no such file in the log", "a number no file has");
+}
+
+@("LogIndex.openAttachment: the head of the log from the start of the file stays till it is closed; its packets as they were")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : VerboseArgs, buildDltMessage;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    ubyte[] data = buildDltMessage() ~ buildDltMessage();
+    data ~= VerboseArgs().str("FLST").u32(7).str("a.bin").u32(6).str("today").u32(2).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(2).raw([4, 5, 6]).str("FLDA").record();
+    data ~= buildDltMessage() ~ buildDltMessage();
+    const path = buildPath(tempDir(), "log_index_open_attachment_" ~ thisProcessID.to!string ~ ".dlt");
+    write(path, data);
+    scope (exit)
+        remove(path);
+
+    auto index = LogIndex(new FileSource(path), new DltFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    auto file = index.openAttachment(0);
+    assert(file.packets == 2);
+    index.trim(data.length); // the ring of a stream cuts meanwhile
+    assert(index.firstMessage == 2, "not past the start of the file");
+    ubyte[] written;
+    assert(file.write((const(ubyte)[] bytes) { written ~= bytes; }) == 6);
+    assert(written == [1, 2, 3, 4, 5, 6]);
+    file.close();
+    index.trim(data.length);
+    assert(index.firstMessage == 6, "let go once closed: the last record stays");
+}
+
+@("LogIndex.openAttachment: a file opened is read after its index is gone")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : VerboseArgs, buildDltMessage;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    ubyte[] data = buildDltMessage();
+    data ~= VerboseArgs().str("FLST").u32(7).str("a.bin").u32(3).str("today").u32(1).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
+    const path = buildPath(tempDir(), "log_index_open_attachment_gone_" ~ thisProcessID.to!string ~ ".dlt");
+    write(path, data);
+    scope (exit)
+        remove(path);
+
+    auto index = new LogIndex(new FileSource(path), new DltFormat(), new EventBusAsync());
+    waitForOperation(*index, () => true);
+    auto file = index.openAttachment(0);
+    destroy(*index); // its document closed, or replaced (Retry, Open as)
+    ubyte[] written;
+    file.write((const(ubyte)[] bytes) { written ~= bytes; });
+    file.close();
+    assert(written == [1, 2, 3]);
 }
 
 @("LogIndex: a stream that numbers no more records ends its pass and the load, takes no more, is complete")

@@ -28,6 +28,7 @@
     --page-mcp-bg: #eeeaf8;
     /* a hovered element on the Filters page: --bg-tab-hover would be a grey patch on the mint */
     --page-filters-hover: #d3e9da;
+    --page-file-info-hover: #d3e1f3; /* a file of the list under the mouse, on the File Info page */
     /* the bar of the loading progress on a tab: the track, the loaded part */
     --tab-progress-bg: #d0d0d0;
     --tab-progress-done: #0078d7;
