@@ -109,7 +109,8 @@ final class AppSession
     private DocumentUi[DocumentId] _documentUis;
     private TableColumns _tableColumns; // the columns the tables show for each format
     private DocumentFactory _open;
-    private DetectedFormats _detected = new DetectedFormats; // what detection picks for a file, kept while it is the same
+    private DetectedFormats _detected; // what detection picks for a file, kept while it is the same (made by the
+                                       // constructor: an initializer here would make one object for every session)
     private SettingsWriter _write;
     private FileShower _showInFolder;
     private ScriptCall[] _scriptCalls; // queued for the idle loop
@@ -135,6 +136,7 @@ final class AppSession
     this(AppSettings settings, DocumentStore documents, DocumentFactory open, SettingsWriter write = null,
         FileShower showInFolder = null)
     {
+        _detected = new DetectedFormats;
         assert(documents !is null && open !is null);
         _settings = settings;
         _documents = documents;
@@ -2652,6 +2654,15 @@ unittest
     const error = f.session.saveAttachment(id, 0, buildPath(dir, "no", "such", "c.bin"));
     assert(error.startsWith("Can't save the file: "), error);
     assert(f.session.saveAttachment(DocumentId.init, 0, path) == "the document is not open");
+}
+
+@("AppSession: each session has its own formats detected, not one of every session")
+unittest
+{
+    auto f = Fixture.make();
+    auto g = Fixture.make();
+    assert(f.session._detected !is null && f.session._detected !is g.session._detected,
+        "an initializer of a field of a class with `new` makes one object for all of them");
 }
 
 @("AppSession: a document that isn't open has no info")

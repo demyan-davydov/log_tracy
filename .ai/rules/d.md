@@ -43,6 +43,8 @@ logic needs in types.
 
 ## Known Traps
 
+- A field of a class initialized by `new` (`private X _x = new X;`) is made once, at compile time:
+  every object of the class shares that one object. Make it in the constructor.
 - `std.datetime`'s `valid!"days"` halts the process on a month outside 1..12, even in release
   builds: check the month first.
 - UFCS accessors (e.g. `formats/dlt/fields`) don't work through a pointer.
