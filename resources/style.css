@@ -1300,11 +1300,6 @@ input[type=text].filter-name-edit {
     background: var(--bg-main);
 }
 
-.attachment-view.none > .attachment-head,
-.attachment-view:not(.none) > .attachment-none {
-    display: none;
-}
-
 .attachment-none {
     margin: *; /* Sciter: flexible margins center it */
     color: var(--text-label);
@@ -1375,8 +1370,11 @@ input[type=text].filter-name-edit {
     margin-left: 8dip;
 }
 
+/* The parts of the view are shown and hidden by their style (attachment-panel.js setShown), not by a
+   class: Sciter 6.0.5.6 often kept one hidden so, the view empty till the next change */
 .attachment-head {
     flow: vertical;
+    display: none; /* till a file is chosen */
 }
 
 /* What the file is, under its facts: its picture (no larger than the part), its text, or a note */
@@ -1386,13 +1384,7 @@ input[type=text].filter-name-edit {
 }
 
 .attachment-preview > * {
-    display: none;
-}
-
-.attachment-preview.image > .preview-image,
-.attachment-preview.text > .preview-text,
-.attachment-preview.note > .preview-note {
-    display: block;
+    display: none; /* till shown (setShown) */
 }
 
 .preview-image {
@@ -1403,16 +1395,16 @@ input[type=text].filter-name-edit {
    no larger than it (the part scrolls no picture). Sciter: a max-height in percent of a flexible height
    is 0 there (the picture is gone), and an <img> given both sizes stretches; so the <img> takes the
    whole rest, no more than its own size, and draws its picture in it by its proportions (contain) */
-.attachment-view.fits > .attachment-head {
+.attachment-head.fits {
     height: *;
 }
 
-.attachment-view.fits .attachment-preview {
+.attachment-preview.fits {
     height: *;
     overflow: hidden;
 }
 
-.attachment-view.fits .preview-image {
+.preview-image.fits {
     width: *;
     height: *;
     max-width: max-content;
@@ -1439,7 +1431,7 @@ input[type=text].filter-name-edit {
 }
 
 /* Why the text can't be read: as the failure of a save */
-.attachment-preview.error > .preview-note {
+.preview-note.error {
     color: var(--log-error);
 }
 

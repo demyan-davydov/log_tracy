@@ -132,7 +132,7 @@ function renderPane(splitters) {
                 <frameset class="attachments" cols="200dip,*">
                     <ul class="attachment-list" tabindex="0" />
                     <splitter />
-                    <div class="attachment-view none">
+                    <div class="attachment-view">
                         <div class="attachment-none" data-tr="Select a file" />
                         <div class="attachment-head">
                             <div class="attachment-title" />

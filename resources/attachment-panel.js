@@ -65,6 +65,7 @@ export class AttachmentPanel {
         this.textShown = null; // "<id>:<state>" of the file whose text is shown: read anew when it changes
         this.textNote = null; // the note under that text (textNote): shown at every render, not only when read
         this.imageFailed = null; // the address of a picture Sciter couldn't show
+        this.viewShown = null; // the id of the file the right part shows: scrolled to its start when another
         this.throttle = new Throttle(() => this.update(), refreshPeriod);
         // A click selects a file and gives the list the keys: the arrows go through the files (selectionByKey)
         const list = this.root.$(".attachment-list");
@@ -160,6 +161,7 @@ export class AttachmentPanel {
     reopened() {
         this.throttle.cancel();
         this.selected = null;
+        this.viewShown = null;
         this.textShown = null;
         this.textNote = null;
         this.update();
@@ -236,7 +238,15 @@ export class AttachmentPanel {
     // The right part: the file selected, else what to do
     renderSelected(row) {
         const view = this.root.$(".attachment-view");
-        setClass(view, "none", !row);
+        setShown(view.$(".attachment-head"), !!row);
+        setShown(view.$(".attachment-none"), !row);
+        // Another file is shown from its start: the part kept the scroll of the one before, past the end of
+        // a shorter one (the part looked empty); the same file updated keeps it
+        const id = row?.id ?? null;
+        if (id !== this.viewShown) {
+            this.viewShown = id;
+            view.scrollTo(0, 0);
+        }
         if (!row) return;
         setText(view.$(".attachment-title"), row.unnamed ? row.name : row.path);
         setClass(view.$(".attachment-title"), "unnamed", row.unnamed);
@@ -249,13 +259,16 @@ export class AttachmentPanel {
         // hover (ux.md 9)
         const saveLink = this.root.$(`.attachment[data-id="${row.id}"] .btn-save-attachment`);
         if (saveLink) setClass(saveLink, "refused", saveRefusal(row, save) !== null);
-        this.renderPreview(view.$(".attachment-preview"), row);
+        const preview = view.$(".attachment-preview");
+        const image = this.renderPreview(preview, row);
         // A picture fits the part in both directions: the part lays out to its height then (the CSS)
-        setClass(view, "fits", view.$(".attachment-preview").classList.contains("image"));
+        for (const part of [view.$(".attachment-head"), preview, preview.$(".preview-image")])
+            setClass(part, "fits", image);
     }
 
     // What the file of `row` is: its picture (Sciter reads it by its address, anew when the address
-    // changes: with the state of the file), its text (read when another file or state is shown), or a note
+    // changes: with the state of the file), its text (read when another file or state is shown), or a note.
+    // @returns whether it is a picture
     renderPreview(preview, row) {
         let viewer = viewerOf(row);
         if (viewer.kind === "image" && viewer.src === this.imageFailed)
@@ -276,11 +289,13 @@ export class AttachmentPanel {
             }
             note = this.textNote;
         }
-        setClass(preview, "image", viewer.kind === "image");
-        setClass(preview, "text", viewer.kind === "text");
-        setClass(preview, "note", note !== null);
-        setClass(preview, "error", note?.error === true);
-        if (note) setText(preview.$(".preview-note"), note.text);
+        const noteBox = preview.$(".preview-note");
+        setShown(preview.$(".preview-image"), viewer.kind === "image");
+        setShown(preview.$(".preview-text"), viewer.kind === "text");
+        setShown(noteBox, note !== null);
+        setClass(noteBox, "error", note?.error === true);
+        if (note) setText(noteBox, note.text);
+        return viewer.kind === "image";
     }
 }
 
@@ -298,6 +313,12 @@ function renderSizeAndType(box, row) {
 // Sets the text of `element` only when it changed: a value being selected stays selected
 function setText(element, text) {
     if (element.innerText !== text) element.innerText = text;
+}
+
+// Shows or hides a part of the view by its own style: Sciter 6.0.5.6 often kept a part hidden (the view
+// empty till the next change) when it was shown by a class, of its parent or its own
+function setShown(element, on) {
+    element.style.display = on ? "block" : "none";
 }
 
 // Sets the class `name` of `element` only when it changed: the styles of the panel aren't computed

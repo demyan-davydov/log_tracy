@@ -193,6 +193,12 @@ Sciter is fixed.
   properties went missing after a while (2026-11-15; an element held by the script kept them,
   the cause wasn't pinned down). Keep it in JS, by the element's place (elementIndex).
 - `el.attributes["x"] = null` sets the text "null"; use `removeAttribute` / `setAttribute`.
+- A part shown by a class (`display` by `.parent.x > .child` or by a class of its own) often stays
+  hidden after the class changes (6.0.5.6, macOS, 2026-11-30): the right part of File Info was empty
+  after about every other choice of a file, till the next change; a class toggled twice more on the
+  child showed it. The parts of the view are shown by `style.display` (resources/attachment-panel.js
+  `setShown`): 26 choices in a row right. Reproduced by the debug channel and a system screenshot;
+  why only there, with other pages showing parts by classes fine, is not known.
 - Any `classList` call (`add`, `remove`, `toggle`, even `contains`) on an element taken out of
   the DOM with `remove()` segfaults (6.0.5.5, 2026-11-15; `JS_GetPropertyInternal`). An element
   never inserted yet (`Element.create`) is fine; `className`, `setAttribute`, `textContent`
