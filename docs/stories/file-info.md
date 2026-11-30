@@ -23,7 +23,7 @@
   `AppSession.documentInfoJson`: `{name, path, format, bytes, records}`, `null` для закрытого
   документа. Число записей — новый `Document.messageCount()` (длина индекса смещений), размер —
   `Document.byteSize()` (длина данных источника, у потерянного файла остаётся прежней).
-- Строки страницы собирает Sciter-free `resources/file-info.js` (`fileInfoRows`), разряды
+- Шапку страницы собирает Sciter-free `resources/file-info.js` (`fileInfoHeader`), разряды
   числа разделены неразрывным пробелом (узкий U+202F Sciter не рисует).
 - `DocumentPane.showBottomPage(name)` переключает страницы по `data-page` (у страницы и её
   вкладки), страница не активной вкладки — `display: none` (таблица поиска скрыта предком, это

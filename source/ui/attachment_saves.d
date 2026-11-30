@@ -1,0 +1,202 @@
+//! The save of a file sent in a log the application runs, one at a time (ui/attachment_save): of
+//! which document, and what the script is told of it: its progress as it changes
+//! (onAttachmentSaveProgress, {id, packets, written}), its end (onAttachmentSaved, {id, path,
+//! error, cancelled}). Polled by the session on the UI thread. Free of Sciter.
+module ui.attachment_saves;
+
+import domain.attachments : AttachmentBytes;
+import domain.document_id : DocumentId;
+import ui.attachment_save : AttachmentSave;
+import utils.ui_text : UiText;
+
+//! What the script is told of the save: name(docId, json)
+struct SaveNews
+{
+    string name;
+    DocumentId docId;
+    string json;
+}
+
+//! The one save of the application
+final class AttachmentSaves
+{
+    private AttachmentSave _save; // null: none runs
+    private DocumentId _docId; // of the save
+    private size_t _id; // of the file in the catalog of its document
+    private AttachmentSave.Progress _told; // the progress the script was told last
+
+    //! A save runs: no other starts
+    bool busy() const
+    {
+        return _save !is null;
+    }
+
+    //! Starts saving `file`, the file `id` of the document `docId`, to `path`: not while busy
+    void start(DocumentId docId, size_t id, string path, AttachmentBytes file)
+    {
+        assert(!busy, "one save at a time");
+        _docId = docId;
+        _id = id;
+        _told = AttachmentSave.Progress.init;
+        // A save that doesn't start (its thread refused) would never let the log go: the ring of a
+        // stream would cut no further
+        scope (failure)
+            file.close();
+        _save = new AttachmentSave(path, file);
+    }
+
+    //! Stops the save running at its next packet: its end tells it was cancelled
+    void cancel()
+    {
+        if (_save !is null)
+            _save.cancel();
+    }
+
+    //! @brief What the script is to be told now: its end once it ended (none runs then), else its
+    //! progress if it changed since it was told; nothing else
+    //! @param translate - the failure in the language of the interface
+    SaveNews[] take(scope string delegate(UiText) translate)
+    {
+        import std.format : format;
+        import std.json : JSONValue;
+
+        if (_save is null)
+            return null;
+        if (_save.ended)
+        {
+            _save.join();
+            const outcome = _save.outcome;
+            auto told = JSONValue([
+                "id": JSONValue(_id),
+                "path": JSONValue(_save.path),
+                "error": JSONValue(outcome.failed ? translate(outcome.failure) : ""),
+                "cancelled": JSONValue(outcome.cancelled),
+            ]);
+            dropSave();
+            return [SaveNews("onAttachmentSaved", _docId, told.toString())];
+        }
+        const progress = _save.progress;
+        if (progress == _told)
+            return null;
+        _told = progress;
+        return [SaveNews("onAttachmentSaveProgress", _docId,
+            format(`{"id":%s,"packets":%s,"written":%s}`, _id, progress.packets, progress.written))];
+    }
+
+    //! The application ends: the save running is cancelled and waited for (no ".part" is left)
+    void stop()
+    {
+        if (_save is null)
+            return;
+        _save.cancel();
+        _save.join();
+        dropSave();
+    }
+
+    //! The save ended and was joined: its slot goes now, not by the GC (whose finalizer must not
+    //! join a thread)
+    private void dropSave()
+    {
+        destroy(_save);
+        _save = null;
+    }
+}
+
+version (unittest)
+{
+    import ui.attachment_save : FakeBytes, testDir;
+    import utils.ui_text : english;
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs, seconds, MonoTime;
+    import std.file : exists, rmdirRecurse;
+    import std.json : parseJSON;
+    import std.path : buildPath;
+
+    //! The news till its end (5 s at most)
+    private SaveNews[] newsTillEnd(AttachmentSaves saves)
+    {
+        SaveNews[] all;
+        const until = MonoTime.currTime + 5.seconds;
+        while (saves.busy && MonoTime.currTime < until)
+        {
+            all ~= saves.take((UiText t) => english(t));
+            Thread.sleep(1.msecs);
+        }
+        return all;
+    }
+}
+
+@("AttachmentSaves: one save at a time; its end is told once, with where it went")
+unittest
+{
+    const dir = testDir("saves_end");
+    scope (exit)
+        rmdirRecurse(dir);
+    auto saves = new AttachmentSaves;
+    const doc = DocumentId(7);
+    saves.start(doc, 3, buildPath(dir, "a.bin"), new FakeBytes);
+    assert(saves.busy);
+    const news = newsTillEnd(saves);
+    assert(!saves.busy && news.length && news[$ - 1].name == "onAttachmentSaved" && news[$ - 1].docId == doc);
+    const told = parseJSON(news[$ - 1].json);
+    assert(told["id"].integer == 3 && told["path"].str == buildPath(dir, "a.bin"));
+    assert(told["error"].str == "" && !told["cancelled"].boolean);
+    assert(saves.take((UiText t) => english(t)).length == 0, "told once");
+}
+
+@("AttachmentSaves: the progress is told as it changes, in packets")
+unittest
+{
+    const dir = testDir("saves_progress");
+    scope (exit)
+        rmdirRecurse(dir);
+    auto saves = new AttachmentSaves;
+    auto bytes = new FakeBytes;
+    atomicStore(bytes.gate, false);
+    saves.start(DocumentId(1), 0, buildPath(dir, "a.bin"), bytes);
+    bytes.waitAtGate();
+    const first = saves.take((UiText t) => english(t));
+    assert(first.length == 1 && first[0] == SaveNews("onAttachmentSaveProgress", DocumentId(1),
+        `{"id":0,"packets":3,"written":1}`));
+    assert(saves.take((UiText t) => english(t)).length == 0, "not again while it doesn't change");
+    atomicStore(bytes.gate, true);
+    newsTillEnd(saves);
+}
+
+@("AttachmentSaves: a cancel and a failure are told in the language of the interface")
+unittest
+{
+    const dir = testDir("saves_cancel");
+    scope (exit)
+        rmdirRecurse(dir);
+    auto saves = new AttachmentSaves;
+    auto bytes = new FakeBytes;
+    atomicStore(bytes.gate, false);
+    saves.start(DocumentId(1), 0, buildPath(dir, "a.bin"), bytes);
+    bytes.waitAtGate();
+    saves.cancel();
+    auto news = newsTillEnd(saves);
+    assert(parseJSON(news[$ - 1].json)["cancelled"].boolean);
+
+    auto failing = new FakeBytes;
+    atomicStore(failing.failMidway, true);
+    saves.start(DocumentId(1), 0, buildPath(dir, "b.bin"), failing);
+    news = newsTillEnd(saves);
+    assert(parseJSON(news[$ - 1].json)["error"].str == "Can't save the file: the log is no longer available");
+}
+
+@("AttachmentSaves: stop cancels the save running and waits for it: no file is left")
+unittest
+{
+    const dir = testDir("saves_stop");
+    scope (exit)
+        rmdirRecurse(dir);
+    auto saves = new AttachmentSaves;
+    auto bytes = new FakeBytes;
+    atomicStore(bytes.gate, false);
+    saves.start(DocumentId(1), 0, buildPath(dir, "a.bin"), bytes);
+    bytes.waitAtGate();
+    saves.stop(); // the gate stays shut: its cancel ends it
+    assert(!saves.busy && !exists(buildPath(dir, "a.bin")) && atomicLoad(bytes.closed));
+}

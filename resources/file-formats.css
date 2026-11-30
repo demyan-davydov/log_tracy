@@ -1,0 +1,56 @@
+/* The plates of the types of the files sent in a log (File Info: the list and the file selected).
+   Every plate has the class file-format (its look: style.css) and the class of its type
+   (attachment-list.js formatClass): the id of utils/file_type with a dash for a dot, binary for a
+   file of no type known. Empty for now: a place to give a type a look of its own */
+
+/* Texts */
+.file-format.text {}
+.file-format.xml {}
+.file-format.html {}
+.file-format.json {}
+.file-format.csv {}
+
+/* Pictures */
+.file-format.png {}
+.file-format.jpeg {}
+.file-format.gif {}
+.file-format.webp {}
+.file-format.bmp {}
+.file-format.svg {}
+
+/* Sound and video */
+.file-format.wav {}
+.file-format.mp3 {}
+.file-format.ogg {}
+.file-format.flac {}
+.file-format.m4a {}
+.file-format.aac {}
+.file-format.mp4 {}
+.file-format.mov {}
+.file-format.webm {}
+.file-format.mkv {}
+.file-format.avi {}
+
+/* Documents */
+.file-format.pdf {}
+
+/* Archives and compressed files */
+.file-format.zip {}
+/* 7z: a class that starts with a digit is written escaped, .file-format.\37 z, if it is ever needed */
+.file-format.rar {}
+.file-format.tar {}
+.file-format.tar-gz {}
+.file-format.tar-xz {}
+.file-format.tar-zst {}
+.file-format.tar-lz4 {}
+.file-format.tar-bz2 {}
+.file-format.gz {}
+.file-format.xz {}
+.file-format.zst {}
+.file-format.lz4 {}
+.file-format.bz2 {}
+
+/* Programs and their dumps, the rest */
+.file-format.elf {}
+.file-format.core {}
+.file-format.binary {}

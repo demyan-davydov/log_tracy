@@ -8,6 +8,14 @@ html {
     background: var(--bg-main);
 }
 
+/* The sizes of the text smaller than the body's, in points as the titles (a size of text, not of a space
+   around it): the secondary text (.hint, .error-note, .details, the captions of a slider) and the marks of
+   a few letters (the switches of a chip, the format on a plate of a recent file) */
+:root {
+    --font-small: 9pt;
+    --font-tiny: 8pt;
+}
+
 body {
     margin: 0;
     padding: 0;
@@ -99,7 +107,7 @@ header {
     border-radius: 4dip;
     background: var(--bg-header);
     font-family: inherit;
-    font-size: 0.85em;
+    font-size: 0.9em; /* in em: a key in the line of the title, sized by the title */
     font-weight: 400;
 }
 
@@ -108,9 +116,28 @@ header {
     margin-top: 28dip;
 }
 
+/* The secondary text, smaller and grey. A hint: what a setting or a field does, what a part shows
+   when it has nothing */
+.hint {
+    font-size: var(--font-small);
+    color: var(--text-label);
+}
+
+/* What is wrong with a field or a rule, under it */
+.error-note {
+    font-size: var(--font-small);
+    color: var(--log-error);
+}
+
+/* The details of an item under or beside its name: the size, the format, the date, the folder of a file */
+.details {
+    font-size: var(--font-small);
+    color: var(--text-label);
+}
+
 .recent-files-header {
     margin: 0 10dip 6dip;
-    font-size: 0.9em;
+    font-size: var(--font-small);
     font-weight: 600;
     color: var(--text-label);
 }
@@ -137,7 +164,7 @@ header {
     border-radius: 6dip;
     background: var(--bg-header);
     color: var(--text-label);
-    font-size: 8pt;
+    font-size: var(--font-tiny);
     font-weight: 700;
     line-height: 30dip;
     text-align: center;
@@ -174,9 +201,7 @@ header {
 /* When the file was worked with last, or "Opened" for an open one */
 .recent-file-when {
     margin-left: 8dip;
-    font-size: 0.9em;
     white-space: nowrap;
-    color: var(--text-label);
 }
 
 .recent-file-when.opened {
@@ -228,11 +253,9 @@ header {
 .recent-file-note {
     width: *;
     margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
-    font-size: 0.9em;
     overflow-x: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    color: var(--text-label);
 }
 
 .recent-file.failed .recent-file-note {
@@ -242,8 +265,6 @@ header {
 /* Folders have separators: path-ellipsis cuts them in the middle */
 .recent-file-dir {
     margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
-    font-size: 0.9em;
-    color: var(--text-label);
     text-overflow: path-ellipsis;
 }
 
@@ -611,7 +632,7 @@ frameset > splitter:active {
 
 .bottom-tab .bottom-tab-name {
     margin: * 0; /* Sciter: flexible margins center it vertically */
-    font-size: 9pt;
+    font-size: var(--font-small);
 }
 
 /* A page and its active tab share the page's color (--page-<page>-bg); an
@@ -718,8 +739,12 @@ span.text-link {
     behavior: button;
 }
 
+/* A box of its own (inline-block, on the baseline of the text): Sciter puts the list of an inline
+   owner under the nearest element with a box, not under the link ("Reopen as" opened its list under
+   the DLT plate before it) */
 span.text-link[type=menu] {
     behavior: button popup-menu;
+    display: inline-block;
 }
 
 .text-link:hover {
@@ -801,8 +826,6 @@ span.text-link[type=menu] {
 .filters-empty {
     margin: * 0; /* Sciter: flexible margins center it vertically */
     text-align: center;
-    color: var(--text-label);
-    font-size: 0.9em;
 }
 
 /* A block per set: its head, then its rules as chips wrapping under it,
@@ -906,15 +929,8 @@ input[type=text].filter-name-edit {
 }
 
 /* Why a rule isn't applied: under the chips of its set, across the row */
-.filter-no-rules {
-    color: var(--text-label);
-    font-size: 0.9em;
-}
-
 .filter-note {
     padding: 0 0 2pt 40dip; /* under the chips */
-    font-size: 0.9em;
-    color: var(--log-error);
 }
 
 /* Takes what the chip leaves, cut when the chip reaches its max-width. Its
@@ -1066,38 +1082,55 @@ input[type=text].filter-name-edit {
     opacity: 0.5;
 }
 
-/* The File Info page: a label and its value on each row */
+/* The head of the File Info page (fileInfoHeader): two lines with no labels, as high as they are;
+   the files take the rest of the page under it */
 .file-info {
-    flow: row(dt, dd);
-    flow-columns: max-content *;
-    size: *;
     margin: 0;
     padding: 6pt 9pt;
-    overflow: auto;
+    color: var(--text-main);
 }
 
-.file-info dt {
-    padding: 2pt 12pt 2pt 0;
+/* The path (a stream's address) on a line of its own: cut in its middle, whole in the tooltip */
+.file-path {
+    padding: 2pt 0;
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: path-ellipsis;
+}
+
+/* The size, the format and the FIBEX on one line of inline pieces; on a narrow page a piece goes to
+   the next line whole (the size, the format with Reopen as), the path of the FIBEX may wrap */
+.file-facts {
+    padding: 2pt 0;
+    overflow-wrap: break-word; /* a long path of a FIBEX wraps instead of a scrollbar */
+}
+
+.file-info .size-value,
+.file-info .format-part {
+    white-space: nowrap;
+}
+
+/* A piece the log has none of: the format of a log whose file is lost, the FIBEX of a log that takes
+   none, the earlier records gone (with the space before it) */
+.file-info .empty {
+    display: none;
+}
+
+.file-info .fibex-label {
     color: var(--text-label);
 }
 
-.file-info dd {
-    margin: 0;
-    padding: 2pt 0;
-    color: var(--text-main);
-    overflow-wrap: break-word; /* a long path wraps instead of a scrollbar */
-}
-
-/* The values are selected and copied; not the buttons of the FIBEX row */
-.file-info dd:not(.descriptions),
+/* The values are selected and copied; not the buttons of the format and the FIBEX */
+.file-path,
+.file-info .size-part,
 .file-info .descriptions-path,
 .file-info .descriptions-note {
     behavior: selectable;
     cursor: text;
 }
 
-/* The FIBEX row: what decodes the log (muted: remembered, not decoded by), whether it
-   is a file or a folder, a note under it (a read going on, why one failed), its buttons */
+/* The FIBEX: what decodes the log (muted: remembered, not decoded by), whether it
+   is a file or a folder, a note under the line (a read going on, why one failed), its buttons */
 .file-info .descriptions-path.muted,
 .file-info .descriptions-kind,
 .file-info .descriptions-note {
@@ -1109,42 +1142,30 @@ input[type=text].filter-name-edit {
     white-space: nowrap;
 }
 
-/* The Size row: the earlier records a stream let go (its ring), muted (by design, not a failure),
+/* The earlier records a stream let go (its ring), muted (by design, not a failure),
    wrapped as one piece */
 .file-info .dropped {
     color: var(--text-label);
     white-space: nowrap;
 }
 
-.file-info .dropped-part.empty {
-    display: none; /* nothing went: nor the space before it */
-}
-
 .file-info .descriptions-note.error {
     color: var(--log-error);
 }
 
-/* The Format row: its name (selected and copied, not the button) and "Open as" after it; the
+/* The format: its name (selected and copied, not the button) and "Reopen as" after it; the
    format the log is open in is bold in the list, as the menus have no check */
 .file-info .format-line > * + * {
     margin-left: 8dip;
 }
 
-/* The format as a plate, as the badge of a file of the New Tab (a ground, no border: it adds no
-   height to the line, and the row can share a line with other text) */
+/* The format as a plate: the look of the type of a file sent in the log (.file-format below), selectable */
 .file-info .format-name {
     behavior: selectable;
     cursor: text;
-    display: inline-block;
-    padding: 0 0.5em;
-    line-height: inherit; /* the line of the row: the plate makes it no higher */
-    vertical-align: baseline;
-    border-radius: 0.4em;
-    background: var(--bg-tab-inactive);
-    font-weight: 600;
 }
 
-/* One line of inline children (a baseline for all), not a flow row: the gaps are margins */
+/* Inline children (a baseline for all), not a flow row: the gaps are margins */
 .file-info .descriptions-line > * + * {
     margin-left: 8dip;
 }
@@ -1157,6 +1178,293 @@ input[type=text].filter-name-edit {
 .file-info .descriptions-note {
     flow: horizontal;
     border-spacing: 8dip;
+    padding: 2pt 0;
+}
+
+/* The files sent in the log, under the head of File Info (attachment-panel.js): only while there are
+   some, then they take the rest of the page */
+.file-info-page:not(.has-files) > .attachments {
+    display: none;
+}
+
+.file-info-page > .attachments {
+    width: *;
+    height: *;
+    min-height: 48dip;
+    border-top: 1dip solid var(--border-color);
+}
+
+/* The list and the file selected as the sections and a section of the Settings: the list on the
+   ground of the sections with a line on its right edge, the file on the ground of the window. The
+   splitter is of the ground of the file, so the line is all that is seen; it is caught wider than the
+   line and lit as the splitter of the panel under the mouse and while dragged */
+.attachments > splitter {
+    width: 4dip;
+    height: auto;
+    background: var(--bg-main);
+}
+
+/* The list: a file on two lines, its name, then its state, size and type (a trial: the ground of the
+   list on this page is to be chosen) */
+.attachment-list {
+    background: var(--bg-sidebar);
+    border-right: 1dip solid var(--border-color);
+    margin: 0;
+    padding: 3pt;
+    overflow-y: auto;
+    list-style: none;
+}
+
+/* It has the keys (the arrows go through the files): a frame inside it, as a slider's */
+.attachment-list:focus {
+    outline: 2dip solid var(--border-focus) -2dip;
+}
+
+.attachment {
+    padding: 4dip 8dip; /* two lines: lower than a section of the Settings */
+    border-radius: 6dip; /* as a section of the Settings */
+    cursor: default;
+    transition: background-color linear 100ms;
+}
+
+.attachment:hover {
+    background: var(--bg-tab-hover); /* as a section of the Settings */
+}
+
+.attachment.selected {
+    background: var(--bg-row-selected);
+}
+
+/* Cut in the middle, as the names of the tabs: the end of a name tells files apart */
+.attachment-name,
+.attachment-detail {
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: path-ellipsis;
+}
+
+/* The second line of a file (.details): its mark, its size and type (cut first), Save... of the file selected */
+.attachment-line2 {
+    flow: horizontal;
+    vertical-align: middle;
+}
+
+.attachment-detail {
+    width: *;
+    text-overflow: ellipsis; /* pieces, not a path */
+}
+
+.attachment-line2 > .btn-save-attachment {
+    margin-left: 8dip;
+    white-space: nowrap;
+}
+
+.attachment:not(.selected) .btn-save-attachment {
+    display: none;
+}
+
+/* The state of a file by a shape and a color, the words in its tooltip. The icons have no color of
+   their own: it is set here, the fill of the shapes, the stroke of the cross */
+.attachment-mark {
+    width: 10dip;
+    height: 10dip;
+    min-width: 10dip;
+    margin: * 5dip * 0; /* Sciter: flexible top/bottom margins center it */
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 10dip 10dip;
+    stroke: none;
+}
+
+.attachment-mark[mark=sending] { foreground-image: url(icons/arrow-down.svg); fill: var(--file-receiving); }
+.attachment-mark[mark=complete] { foreground-image: url(icons/check.svg); fill: var(--file-complete); }
+.attachment-mark[mark=incomplete] { foreground-image: url(icons/half.svg); fill: var(--file-incomplete); }
+.attachment-mark[mark=failed] { foreground-image: url(icons/close.svg); fill: none; stroke: var(--file-failed); }
+
+.attachment-name {
+    color: var(--text-main);
+}
+
+/* A transfer whose start is not in the log: its placeholder of a name, in italics */
+.attachment.unnamed .attachment-name,
+.attachment-title.unnamed {
+    font-style: italic;
+}
+
+/* The file selected: what it is and where its messages are; "Select a file" while none is. On the
+   ground of the window, as a section of the Settings */
+.attachment-view {
+    flow: vertical; /* always: a flow changed at once with the file kind collapses the part in its frameset (Sciter) */
+    padding: 6pt 9pt;
+    overflow: auto;
+    background: var(--bg-main);
+}
+
+.attachment-none {
+    margin: *; /* Sciter: flexible margins center it */
+    color: var(--text-label);
+}
+
+.attachment-title {
+    color: var(--text-main);
+    overflow-wrap: break-word; /* a long path wraps instead of a scrollbar */
+    padding: 1pt 0;
+}
+
+.attachment-title,
+.attachment-facts {
+    behavior: selectable;
+    cursor: text;
+}
+
+/* Its size, type, state and date, its links on one line (.details, as the line under a file of the list);
+   on a narrow page a piece goes to the next line whole */
+.attachment-line {
+    flow: horizontal-wrap;
+    border-spacing: 2pt 12dip;
+    vertical-align: middle;
+    padding-top: 2pt;
+}
+
+/* The type of a file on a plate, with a light edge
+   drawn inside (inset: it adds no height and moves no baseline); after the size with a gap, not a
+   "·". The look of a type of its own: file-formats.css. The format of the log in the head of File Info
+   is on the same plate */
+.file-format,
+.file-info .format-name {
+    display: inline-block;
+    padding: 0 2pt;
+    margin: 0 2pt;
+    font-size: inherit;
+    vertical-align: middle;
+    border-radius: 4dip;
+    background: var(--bg-tab-inactive);
+    outline: 1dip solid var(--border-color);
+    outline-offset: -1dip;
+    color: var(--text-main);
+    white-space: nowrap;
+}
+
+.attachment-size {
+    white-space: nowrap;
+}
+
+.attachment-size + .file-format {
+    margin-left: 4dip;
+}
+
+.attachment-size.empty {
+    display: none; /* no size: the plate first */
+}
+
+/* The state, how much came, the date after the plate, from a "·" */
+.attachment-more {
+    margin-left: 4dip;
+}
+
+.attachment-more.empty {
+    display: none;
+}
+
+.attachment-links > * + * {
+    margin-left: 8dip;
+}
+
+/* The parts of the view are shown and hidden by their style (attachment-panel.js setShown), not by a
+   class: Sciter 6.0.5.6 often kept one hidden so, the view empty till the next change */
+.attachment-head {
+    flow: vertical;
+    display: none; /* till a file is chosen */
+}
+
+/* What the file is, under its facts: its picture (no larger than the part), its text, or a note */
+.attachment-preview {
+    flow: vertical; /* a height of * of the picture is spread only in an explicit vertical flow (Sciter) */
+    padding-top: 6pt;
+}
+
+.attachment-preview > * {
+    display: none; /* till shown (setShown) */
+}
+
+.preview-image {
+    max-width: 100%;
+}
+
+/* A picture fits the part in height too: the head of the file, then the picture in the rest of the height,
+   no larger than it (the part scrolls no picture). Sciter: a max-height in percent of a flexible height
+   is 0 there (the picture is gone), and an <img> given both sizes stretches; so the <img> takes the
+   whole rest, no more than its own size, and draws its picture in it by its proportions (contain) */
+.attachment-head.fits {
+    height: *;
+}
+
+.attachment-preview.fits {
+    height: *;
+    overflow: hidden;
+}
+
+.preview-image.fits {
+    width: *;
+    height: *;
+    max-width: max-content;
+    max-height: max-content;
+    foreground-size: contain;
+    foreground-repeat: no-repeat;
+    foreground-position: 0% 0%;
+}
+
+.preview-text {
+    margin: 0;
+    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; /* the levels' (log_look.d, levelFamily) */
+    white-space: pre-wrap;
+    overflow-wrap: break-word; /* a long line wraps instead of a scrollbar */
+    behavior: selectable;
+    cursor: text;
+}
+
+.preview-note {
+    padding-top: 4pt;
+    color: var(--text-label);
+    behavior: selectable;
+    cursor: text;
+}
+
+/* Why the text can't be read: as the failure of a save */
+.preview-note.error {
+    color: var(--log-error);
+}
+
+/* Save... that can't save the file now: a "not possible" mark on hover, why when pressed */
+.btn-save-attachment.refused {
+    cursor: not-allowed;
+    color: var(--text-label);
+}
+
+/* The save of the application, under the files: how far it got and Cancel while it runs, then where
+   it went or why it failed; on a narrow page Cancel goes to the next line */
+.save-status {
+    flow: horizontal-wrap;
+    border-spacing: 8dip;
+    padding: 4pt 9pt;
+    border-top: 1dip solid var(--border-color);
+}
+
+.save-status.none,
+.save-status:not(.running) > .btn-cancel-save {
+    display: none;
+}
+
+.save-status-text {
+    margin: * 0; /* Sciter: flexible margins center it vertically */
+    color: var(--text-label);
+    overflow-wrap: break-word;
+    behavior: selectable;
+    cursor: text;
+}
+
+.save-status.error > .save-status-text {
+    color: var(--log-error);
 }
 
 /* Settings Dialog */
@@ -1381,7 +1689,7 @@ button.primary {
     width: 40dip;
     margin-left: -20dip; /* left: its middle, set by the script */
     flow: vertical;
-    font-size: 0.9em;
+    font-size: var(--font-small);
     color: var(--text-label);
 }
 .slider-tick { width: 1dip; height: 4dip; margin: 0 *; background: var(--text-label); }
@@ -1405,7 +1713,7 @@ button.primary {
     margin-left: -40dip; /* left: its middle, set by the script */
     text-align: center;
     white-space: nowrap;
-    font-size: 0.9em;
+    font-size: var(--font-small);
 }
 /* At an end of the track: from its left end, or up to its right one */
 .slider-label.start { margin-left: -10dip; text-align: left; }

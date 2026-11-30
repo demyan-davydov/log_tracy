@@ -7,6 +7,7 @@
 // when there is none. The backend tells the script
 // what changed by calling the global functions of script.js (onDocumentOpened,
 // onMainViewChanged, onSearchViewChanged, onAnchorApplied, onAttachmentsChanged,
+// onAttachmentSaveProgress, onAttachmentSaved,
 // onFileInfoChanged, onStreamStatusChanged, onDocumentReopened, getAppState),
 // never from inside one of these calls. Kept free of Sciter but for Window:
 // tests/js.
@@ -149,11 +150,21 @@ export const checkRegex = (pattern, matchCase) => message(xcall("checkRegex", pa
 // The files sent in the log of the document so far (onAttachmentsChanged tells a
 // change): [{ id, name, date, size, packets, received, inTurn, state ("sending",
 // "complete", "incomplete", "failed"), record (the message that opened it),
-// serial (null if unknown), error, osError }]
+// lastRecord (the last message it took), serial (null if unknown), error, osError, type (its id:
+// "png", "tar.lz4", "text", "binary"...), kind ("image", "text", "audio", "video", "archive",
+// "document", "binary"), ext (of its name, a compound one whole), preview (the address of its
+// picture, "" for none) }]
 export const attachments = docId => parsed(xcall("getAttachments", docId), []);
-// Saves the file `id` to `path`: its bytes from its first packet in turn.
-// Returns: the error, "" if it was saved
-export const saveAttachment = (docId, id, path) => message(xcall("saveAttachment", docId, id, path));
+// The text of the file `id` as the File Info page shows it: { text (its first bytes, safe), cut (it
+// goes on past them), shown (the bytes the text is of) }, or { error } for the user
+export const attachmentText = (docId, id) => parsed(xcall("getAttachmentText", docId, id), { error: "" });
+// Starts saving the file `id` to `path` in the background: its bytes from its first packet in
+// turn. onAttachmentSaveProgress(docId, {id, written, packets}) tells how far it got,
+// onAttachmentSaved(docId, {id, path, error, cancelled}) its end. One save at a time.
+// Returns: why it can't start, "" if it did
+export const startSaveAttachment = (docId, id, path) => message(xcall("startSaveAttachment", docId, id, path));
+// Stops the save running: onAttachmentSaved tells it was cancelled
+export const cancelAttachmentSave = () => { xcall("cancelAttachmentSave"); };
 
 // ── Filters ──────────────────────────────────────────────────────────────────
 // The commands return a message for the user (an error, what was lost), "" if none

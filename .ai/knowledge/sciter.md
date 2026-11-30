@@ -89,7 +89,9 @@ Sciter is fixed.
   the raw text, the cleaning is on a miss). Every field of every column goes that way, not the payload alone; the model and
   the payload keep the original text (copy, search, export). Only that edge cleans: a new way of the text of the log table into
   Sciter goes through `SciterTextCache`. The text of the DOM (names, paths, messages, the values of File Info) is not cleaned: with a NUL in it
-  it faults Sciter too (the author of the project says so; not reproduced here), left for later. A report to the author of Sciter is not made yet (`docs/backlog.md`).
+  it faults Sciter too (the author of the project says so; not reproduced here), left for later. The one way the bytes of a log go into the
+  DOM whole, the text of a file sent in it (File Info), is cleaned by the same rule (`ui/dom_text`: `safeForDom`), and so are the
+  other texts of the log the list of its files shows (the name and the date a writer sent). A new text of a log for the DOM goes through it too. A report to the author of Sciter is not made yet (`docs/backlog.md`).
 
 - A native behavior of CSS `behavior: name` reaches the host callback as `SC_ATTACH_BEHAVIOR`
   (`SciterWindow.createBehavior` answers it; a handler Sciter holds by a bare pointer is kept from
@@ -191,6 +193,12 @@ Sciter is fixed.
   properties went missing after a while (2026-11-15; an element held by the script kept them,
   the cause wasn't pinned down). Keep it in JS, by the element's place (elementIndex).
 - `el.attributes["x"] = null` sets the text "null"; use `removeAttribute` / `setAttribute`.
+- A part shown by a class (`display` by `.parent.x > .child` or by a class of its own) often stays
+  hidden after the class changes (6.0.5.6, macOS, 2026-11-30): the right part of File Info was empty
+  after about every other choice of a file, till the next change; a class toggled twice more on the
+  child showed it. The parts of the view are shown by `style.display` (resources/attachment-panel.js
+  `setShown`): 26 choices in a row right. Reproduced by the debug channel and a system screenshot;
+  why only there, with other pages showing parts by classes fine, is not known.
 - Any `classList` call (`add`, `remove`, `toggle`, even `contains`) on an element taken out of
   the DOM with `remove()` segfaults (6.0.5.5, 2026-11-15; `JS_GetPropertyInternal`). An element
   never inserted yet (`Element.create`) is fine; `className`, `setAttribute`, `textContent`
@@ -547,6 +555,14 @@ Sciter is fixed.
 - `text-shadow` is faint (no halo that keeps a white glyph seen on white) and a list of
   shadows draws none; a glyph in a small box sits ~1px low. For a mark on any color draw an
   icon of `resources/icons/` (below).
+- An `<img>` fitted to the rest of a part (6.0.5.6, File Info): `max-height: 100%` of a parent of
+  `height: *` is 0 (the picture is gone); both sizes given stretch it out of its proportions. What
+  works: the parent in an explicit `flow: vertical` (a `height: *` of a child isn't spread
+  without it), the `<img>` `width: *; height: *; max-width: max-content; max-height: max-content;
+  foreground-size: contain` (no larger than its own size). `state.box("dimension", "content")`
+  of an `<img>` is 0x0 even when drawn: measure its `"rect", "border"`. A `flow` of a child of a
+  `frameset` changed by a class at run time collapsed that child to 0x0: keep the flow fixed,
+  switch only sizes.
 - An SVG file as an image (`foreground-image: url(x.svg)`, `background-image`, `<img>`) takes
   the `fill` and `stroke` of its element (a variable and `:hover` too), but only where the file
   sets none: an attribute of the file wins over the CSS, `stroke-width` too. `currentColor`, in

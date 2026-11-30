@@ -10,6 +10,7 @@ import { lastUsedText } from "recent-time.js";
 import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
 import { openAsListItems } from "open-as-menu.js";
 import { DocumentPane } from "document-pane.js";
+import { attachmentListWidth, attachmentSaveEnded, attachmentSaveProgress, setAttachmentListWidth } from "attachment-panel.js";
 import { paneChanges, tabProgress } from "pane-state.js";
 import { TabStrip, NEW_TAB_ID } from "tabs.js";
 import { PressFocus } from "press-focus.js";
@@ -123,6 +124,7 @@ function restoreSettings(settings) {
             if (settings.tableFontSize) setTableFontSize(settings.tableFontSize);
             setSingleLineRows(settings.singleLineRows === true);
             setMonospacePayload(settings.monospacePayload === true);
+            setAttachmentListWidth(settings.attachmentListWidth || null);
         }
     } catch (e) {
         console.error("Failed to restore settings:", e);
@@ -179,7 +181,7 @@ function renderPlaceholder() {
                 <div class="recent-file-head">
                     <div class="recent-file-name">{name}</div>
                 </div>
-                <div class="recent-file-dir">{dir}</div>
+                <div class="recent-file-dir details">{dir}</div>
             </div>
             {recentFileMenuButton({ exists, opened, stream, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, formats })}
         </div>;
@@ -188,16 +190,16 @@ function renderPlaceholder() {
         // Right of the name: an open file is only switched to; the others show
         // when they were worked with last, if that is known
         if (opened)
-            added.$(".recent-file-head").append(<div class="recent-file-when opened">{tr("Opened")}</div>);
+            added.$(".recent-file-head").append(<div class="recent-file-when details opened">{tr("Opened")}</div>);
         else if (lastUsed)
-            added.$(".recent-file-head").append(<div class="recent-file-when">{lastUsedText(lastUsed, now)}</div>);
+            added.$(".recent-file-head").append(<div class="recent-file-when details">{lastUsedText(lastUsed, now)}</div>);
         // Under the path: why the file can't be opened
         const failure = win.failure;
         const failed = failure && failure.path === path;
         if (failed || !exists) {
             added.classList.add(failed ? "failed" : "missing");
             const note = failed ? failureNote(failure) : tr("File not found");
-            added.$(".recent-file-text").append(<div class="recent-file-note">{note}</div>);
+            added.$(".recent-file-text").append(<div class="recent-file-note details">{note}</div>);
         }
     }
 }
@@ -705,9 +707,26 @@ globalThis.onStreamStatusChanged = function (docId, json) {
 };
 
 // Native: the files sent in the log of a document changed (backend.attachments):
-// told while the file loads, as their packets come. Nothing shows them yet
-// (docs/stories/file-transfer.md)
+// told while the file loads, as their packets come; its File Info page lists them
+// (attachment-panel.js, docs/stories/file-transfer.md)
 globalThis.onAttachmentsChanged = function (docId) {
+    panes.get(docId)?.attachments.changed();
+};
+
+// Native: how far the save of a file sent in the log got: json {id, written, packets}
+// The line of the save is on the page of every document: the one shown follows it, the others
+// render it when shown
+globalThis.onAttachmentSaveProgress = function (docId, json) {
+    attachmentSaveProgress(JSON.parse(json));
+    shownPane?.attachments.saveChanged();
+};
+
+// Native: the save of a file sent in the log ended: json {id, path, error, cancelled}. Its tab
+// may be closed already: the line of the tab shown tells it; with no tab, only the log does
+globalThis.onAttachmentSaved = function (docId, json) {
+    const status = attachmentSaveEnded(JSON.parse(json));
+    if (shownPane) shownPane.attachments.saveChanged();
+    else if (status) console.log(`The save ended with no tab open: ${status.text}`);
 };
 
 // Native: what the File Info page shows of a document changed: its FIBEX is read,
@@ -753,6 +772,7 @@ globalThis.getAppState = function () {
         singleLineRows,
         monospacePayload,
         language: currentLanguage,
+        attachmentListWidth: attachmentListWidth() ?? undefined, // the one saved stays while none was moved
         ...sizes
     });
 }

@@ -13,7 +13,7 @@
 module ui.app_session;
 
 import core.time : Duration, MonoTime;
-import domain.attachments : Attachment, AttachmentState;
+import domain.attachments : Attachment, AttachmentBytes, AttachmentState;
 import domain.document;
 import domain.document_id;
 import domain.document_item : DocumentItem;
@@ -37,7 +37,11 @@ import ui.main_view_fsm : toJson;
 import ui.search_view_fsm : toJson;
 
 import std.json : JSONValue;
-import utils.ui_text : english, uiText, uiTextOf, UiText;
+import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
+import ui.attachment_saves : AttachmentSaves;
+import ui.dom_text : safeForDom;
+import ui.attachment_url : attachmentUrl;
+import utils.file_type : FileKind;
 static import utils.file_manager;
 
 
@@ -114,6 +118,8 @@ final class AppSession
     private SettingsWriter _write;
     private FileShower _showInFolder;
     private ScriptCall[] _scriptCalls; // queued for the idle loop
+    private AttachmentSaves _saves; // of the files sent in the logs, one at a time (made by the constructor: an
+                                    // initializer here would make one object for every session)
     private void delegate(DocumentId)[] _documentClosed; // told when the tab of a document goes
     private ViewListeners _viewListeners; // the painted tables, each hearing the views of its document
     private Reopening[] _reopen; // to be opened anew after the dispatch (ReopenWanted)
@@ -137,6 +143,7 @@ final class AppSession
         FileShower showInFolder = null)
     {
         _detected = new DetectedFormats;
+        _saves = new AttachmentSaves;
         assert(documents !is null && open !is null);
         _settings = settings;
         _documents = documents;
@@ -195,13 +202,16 @@ final class AppSession
         _documents.doc(docId).giveUp();
     }
 
-    /// The calls of the script queued since the last time, in order: the
-    /// documents opened and the anchors applied (onAnchorApplied), as they
-    /// came, then the views that changed. An anchor comes before the views of
+    /// The calls of the script queued since the last time, in order: the news
+    /// of the save of a file (onAttachmentSaved), then the documents opened and
+    /// the anchors applied (onAnchorApplied), as they came, then the views that
+    /// changed. An anchor comes before the views of
     /// its round: the table edits the row of the anchor in place before it
     /// counts the rows its view grew by, which take that row in already
     ScriptCall[] takeScriptCalls()
     {
+        foreach (news; _saves.take((UiText t) => _catalog.translate(t)))
+            _scriptCalls ~= ScriptCall(news.name, idOf(news.docId), news.json);
 
         foreach (docId, ui; _documentUis)
         {
@@ -284,6 +294,7 @@ final class AppSession
     {
         if (_settingsChanged)
             saveSettings("{}");
+        _saves.stop(); // no ".part" is left behind
         closeAll();
     }
 
@@ -961,10 +972,13 @@ final class AppSession
     }
 
     /// The files sent in the log of the document (Document.attachments): [{id, name, date,
-    /// size, packets, received, inTurn, state, record, serial, error, osError}], [] if it
-    /// isn't open. state: "sending", "complete", "incomplete", "failed"; serial null if
-    /// unknown; record: the index of the message that opened the transfer, as
-    /// a table's rowOf takes it (not a row of the main view: a filter hides rows)
+    /// size, packets, received, inTurn, state, record, lastRecord, serial, error, osError, type, kind
+    /// (utils/file_type: "image", "text", ...), ext (of its name, a compound one whole), preview (the
+    /// address of a picture, ui/attachment_url; "" for none)}],
+    /// [] if it isn't open. state: "sending", "complete", "incomplete", "failed"; serial null
+    /// if unknown; record: the index of the message that opened the transfer, lastRecord: of
+    /// the last message it took, as a table's rowOf takes them (not rows of the main view: a
+    /// filter hides rows)
     string attachmentsJson(DocumentId docId)
     {
         import std.conv : to;
@@ -975,57 +989,104 @@ final class AppSession
         foreach (a; _documents.doc(docId).attachments)
             list ~= JSONValue([
                 "id": JSONValue(a.id),
-                "name": JSONValue(a.name),
-                "date": JSONValue(a.date),
+                // Texts of the log, shown in the DOM: safe there (ui/dom_text)
+                "name": JSONValue(safeForDom(a.name)),
+                "date": JSONValue(safeForDom(a.date)),
                 "size": JSONValue(a.size),
                 "packets": JSONValue(a.packets),
                 "received": JSONValue(a.received),
                 "inTurn": JSONValue(a.inTurn),
                 "state": JSONValue(a.state.to!string),
                 "record": JSONValue(a.record),
+                "lastRecord": JSONValue(a.lastRecord),
                 "serial": a.hasSerial ? JSONValue(a.serial) : JSONValue(null),
                 "error": JSONValue(a.error),
                 "osError": JSONValue(a.osError),
+                "type": JSONValue(a.type.id),
+                "kind": JSONValue(a.type.kind.to!string),
+                "ext": JSONValue(a.type.extension),
+                // A picture of which something came: the address it is loaded by, anew when its state changes
+                "preview": JSONValue(a.type.kind == FileKind.image && a.inTurn > 0
+                    ? attachmentUrl(idOf(docId), _documents.generation(docId), a.id, a.state.to!string) : ""),
             ]);
         return JSONValue(list).toString();
     }
 
-    /// Saves the attachment `id` of the document to the file `path`, whole or not at all: its
-    /// bytes go to "<path>.part", which takes the place of `path` once they are all there, so
-    /// a file saved over stays as it was if the save fails.
-    /// Returns: the error for the user, "" if it was saved
-    string saveAttachment(DocumentId docId, size_t id, string path)
+    /// The bytes of the picture at `url` (ui/attachment_url: the list gives it, MainWindow.onLoadData
+    /// asks): the whole file, read now on the calling thread. Null if the address names no file: of
+    /// no document open, of a log opened anew since (its files are numbered anew), a file that can't
+    /// be opened or read (told by nothing: the picture is not shown)
+    immutable(ubyte)[] attachmentBytesOfUrl(string url)
     {
-        import std.file : exists, remove, rename;
-        import std.stdio : File;
+        import domain.attachments : readAttachment;
+        import ui.attachment_url : AttachmentUrl, parseAttachmentUrl;
+
+        AttachmentUrl named;
+        if (!parseAttachmentUrl(url, named))
+            return null;
+        const docId = findDocument(named.docId);
+        if (!sourcePathOf(docId).length || _documents.generation(docId) != named.generation)
+            return null;
+        try
+            return cast(immutable) readAttachment(_documents.doc(docId).openAttachment(named.id), size_t.max);
+        catch (UiTextException)
+            return null;
+    }
+
+    /// The text of the attachment `id` of the document, as the File Info page shows it
+    /// (ui/attachment_text: its first textShown bytes, safe for the DOM): {text, cut (the file goes
+    /// on past it), shown (the bytes it is of)}, or {error} for the user
+    string attachmentTextJson(DocumentId docId, size_t id)
+    {
+        import domain.attachments : readAttachment;
+        import ui.attachment_text : attachmentText, textShown;
 
         if (!sourcePathOf(docId).length)
-            return _catalog.translate(uiText("the document is not open"));
-        const part = path ~ ".part";
-        File file;
+            return JSONValue(["error": _catalog.translate(uiText("the document is not open"))]).toString();
         try
         {
-            // Made once the attachment can be written: not for one refused
-            _documents.doc(docId).writeAttachment(id, () { file = File(part, "wb"); },
-                (const(ubyte)[] bytes) { file.rawWrite(bytes); });
-            file.close();
-            rename(part, path);
-            return "";
+            const bytes = readAttachment(_documents.doc(docId).openAttachment(id), textShown + 1);
+            const cut = bytes.length > textShown;
+            const shown = cut ? bytes[0 .. textShown] : bytes;
+            return JSONValue([
+                "text": JSONValue(attachmentText(shown, cut)),
+                "cut": JSONValue(cut),
+                "shown": JSONValue(shown.length),
+            ]).toString();
         }
-        catch (Exception e)
+        catch (UiTextException e)
+            return JSONValue(["error": _catalog.translate(uiTextOf(e))]).toString();
+    }
+
+    /// Starts saving the attachment `id` of the document to the file `path` in the background
+    /// (ui/attachment_saves): the script is told its progress (onAttachmentSaveProgress, {id,
+    /// written, packets}) and its end (onAttachmentSaved, {id, path, error, cancelled}). The file
+    /// is opened now (Document.openAttachment): the save goes on after its document is closed or
+    /// opened anew. One save at a time in the application.
+    /// Returns: why it can't start, "" if it did
+    string startSaveAttachment(DocumentId docId, size_t id, string path)
+    {
+        UiText refused(UiText reason)
         {
-            try
-            {
-                if (file.isOpen)
-                    file.close();
-                if (exists(part))
-                    remove(part);
-            }
-            catch (Exception)
-            {
-            }
-            return _catalog.translate(uiText("Can't save the file: {reason}", "reason", uiTextOf(e)));
+            return uiText("Can't save the file: {reason}", "reason", reason);
         }
+
+        if (!sourcePathOf(docId).length)
+            return _catalog.translate(refused(uiText("the document is not open")));
+        if (_saves.busy)
+            return _catalog.translate(refused(uiText("another file is being saved")));
+        try
+            _saves.start(docId, id, path, _documents.doc(docId).openAttachment(id));
+        catch (UiTextException e)
+            return _catalog.translate(refused(uiTextOf(e)));
+        return "";
+    }
+
+    /// Stops the save running at its next packet: what it wrote is removed, the script is told
+    /// it was cancelled
+    void cancelAttachmentSave()
+    {
+        _saves.cancel();
     }
 
     /// The queries searched in the file of the document, the latest first: [[chips]]
@@ -1400,6 +1461,8 @@ final class AppSession
 
 version (unittest)
 {
+    import ui.attachment_url : attachmentUrl;
+    import utils.file_type : FileKind, FileType;
     import log_core.log_filter : LogFilter;
     import log_core.log_format : LogFormat;
     import formats.plain_text : PlainTextFormat;
@@ -1530,24 +1593,26 @@ version (unittest)
             state.totalBytes = bytes;
             return state;
         }
-        // The files sent in the log, and how writing one goes: refused before its bytes
-        // (no such file), or failing after the first two of them (the log lost)
+        // The files sent in the log, and how opening one goes: refused (no such file), or a file
+        // whose save fails after its first packet (the log lost), or waits at its gate
         Attachment[] files;
-        ubyte[] fileBytes = [1, 2, 3, 4, 5];
-        bool refuse, failMidway;
+        bool refuse, failMidway, gateClosed;
+        immutable(ubyte)[] fileContent; // set: the file opened is these bytes
+        import ui.attachment_save : FakeBytes;
+        FakeBytes opened; // the file opened last
         Attachment[] attachments() { return files; }
-        ulong writeAttachment(size_t id, scope void delegate() begin, scope void delegate(const(ubyte)[] bytes) write)
+        AttachmentBytes openAttachment(size_t id)
         {
+            import core.atomic : atomicStore;
             import utils.ui_text : uiText, UiTextException;
 
             if (refuse)
                 throw new UiTextException(uiText("no such file in the log"));
-            begin();
-            write(fileBytes[0 .. 2]);
-            if (failMidway)
-                throw new UiTextException(uiText("the log is no longer available"));
-            write(fileBytes[2 .. $]);
-            return fileBytes.length;
+            opened = new FakeBytes;
+            atomicStore(opened.failMidway, failMidway);
+            atomicStore(opened.gate, !gateClosed);
+            opened.content = fileContent;
+            return opened;
         }
     }
 
@@ -2528,9 +2593,12 @@ unittest
     a.inTurn = 32_590;
     a.state = AttachmentState.incomplete;
     a.record = 1234;
+    a.lastRecord = 5678;
     a.hasSerial = true;
     a.serial = 3_033_975_044;
+    a.type = FileType("tar.lz4", FileKind.archive, "tar.lz4");
     Attachment b;
+    b.type = FileType("binary", FileKind.binary, "");
     b.id = 1;
     b.state = AttachmentState.failed;
     b.error = -400;
@@ -2544,10 +2612,75 @@ unittest
     assert(list[0]["size"].integer == 119_480_325 && list[0]["packets"].integer == 116_681);
     assert(list[0]["received"].integer == 32_590 && list[0]["inTurn"].integer == 32_590);
     assert(list[0]["state"].str == "incomplete" && list[0]["record"].integer == 1234);
+    assert(list[0]["lastRecord"].integer == 5678);
     assert(list[0]["serial"].integer == 3_033_975_044);
     assert(list[1]["state"].str == "failed" && list[1]["serial"].isNull);
     assert(list[1]["error"].integer == -400 && list[1]["osError"].integer == -2);
+    assert(list[0]["type"].str == "tar.lz4" && list[0]["kind"].str == "archive" && list[0]["ext"].str == "tar.lz4");
+    assert(list[0]["preview"].str == "", "no picture");
+    assert(list[1]["type"].str == "binary" && list[1]["kind"].str == "binary" && list[1]["ext"].str == "");
     assert(f.session.attachmentsJson(DocumentId.init) == "[]", "a document that isn't open");
+
+    // The texts of the log go to the DOM: safe there (a NUL faults Sciter), as the text of a file
+    Attachment d;
+    d.id = 3;
+    d.name = "a\x00b\x07.bin";
+    d.date = "today\x00";
+    f.docOf(testPath("/logs/a.dlt")).files = [d];
+    const cleaned = parseJSON(f.session.attachmentsJson(id)).array[0];
+    assert(cleaned["name"].str == "a\u2400b\u2407.bin" && cleaned["date"].str == "today\u2400");
+
+    // A picture: the address it is loaded by, of the generation of the document and its state
+    Attachment c;
+    c.id = 2;
+    c.name = "shot.png";
+    c.inTurn = 3;
+    c.state = AttachmentState.sending;
+    c.type = FileType("png", FileKind.image, "png");
+    f.docOf(testPath("/logs/a.dlt")).files = [a, b, c];
+    const picture = parseJSON(f.session.attachmentsJson(id)).array[2];
+    assert(picture["kind"].str == "image");
+    assert(picture["preview"].str == attachmentUrl(cast(int) id.toInt(), 1, 2, "sending"));
+    c.inTurn = 0;
+    f.docOf(testPath("/logs/a.dlt")).files = [c];
+    assert(parseJSON(f.session.attachmentsJson(id)).array[0]["preview"].str == "", "nothing of it came");
+}
+
+@("AppSession: the bytes of a picture by its address; none for an address of a log opened anew, or of no file")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    const doc = cast(int) id.toInt();
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) == [1, 2, 3, 4, 5]);
+    assert(f.session.attachmentBytesOfUrl("this://attachment/x") is null);
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc + 1, 1, 0, "complete")) is null, "no such document");
+    f.docOf(testPath("/logs/a.dlt")).refuse = true;
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) is null, "a file that can't be opened");
+    assert(f.session.retryDocument(doc) == "");
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) is null,
+        "the log opened anew numbers its files anew: the address of before names no file");
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 2, 0, "complete")) == [1, 2, 3, 4, 5]);
+}
+
+@("AppSession: the text of a file, safe for the DOM; whether it goes on past what is shown")
+unittest
+{
+    import ui.attachment_text : textShown;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    doc.fileContent = cast(immutable(ubyte)[]) "a\x00b\n";
+    auto told = parseJSON(f.session.attachmentTextJson(id, 0));
+    assert(told["text"].str == "a\u2400b\n" && !told["cut"].boolean && told["shown"].integer == 4);
+    doc.fileContent = new immutable(ubyte)[](textShown + 10);
+    told = parseJSON(f.session.attachmentTextJson(id, 0));
+    assert(told["cut"].boolean && told["text"].str.length > 0 && told["shown"].integer == textShown,
+        "the bytes shown: the script tells them, it doesn't know the limit");
+    doc.refuse = true;
+    told = parseJSON(f.session.attachmentTextJson(id, 0));
+    assert(told["error"].str == "no such file in the log");
 }
 
 @("AppSession: the script is told when the files sent in a log change, once a change")
@@ -2617,10 +2750,33 @@ unittest
     rows.unsubscribe(handle);
 }
 
-@("AppSession: an attachment is saved where the script says, whole or not at all")
+version (unittest)
+{
+    //! The calls of the script about the save, till it is told it ended (5 s at most)
+    private ScriptCall[] saveCalls(AppSession session)
+    {
+        import core.thread : Thread;
+        import core.time : msecs, seconds, MonoTime;
+        import std.algorithm : canFind, filter, startsWith;
+        import std.array : array;
+
+        ScriptCall[] calls;
+        const until = MonoTime.currTime + 5.seconds;
+        while (MonoTime.currTime < until)
+        {
+            calls ~= session.takeScriptCalls().filter!(c => c.name.startsWith("onAttachmentSave")).array;
+            if (calls.canFind!(c => c.name == "onAttachmentSaved"))
+                break;
+            Thread.sleep(1.msecs);
+        }
+        return calls;
+    }
+}
+
+@("AppSession: an attachment is saved in the background where the script says; its end is told")
 unittest
 {
-    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir, write;
+    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir;
     import std.path : buildPath;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments");
@@ -2631,29 +2787,127 @@ unittest
 
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    assert(f.session.startSaveAttachment(id, 3, path) == "");
+    const calls = saveCalls(f.session);
+    assert(calls.length && calls[$ - 1].name == "onAttachmentSaved" && calls[$ - 1].docId == cast(int) id.toInt());
+    const told = parseJSON(calls[$ - 1].json);
+    assert(told["id"].integer == 3 && told["path"].str == path);
+    assert(told["error"].str == "" && !told["cancelled"].boolean);
+    assert(cast(const(ubyte)[]) read(path) == [1, 2, 3, 4, 5] && !exists(path ~ ".part"));
+}
+
+@("AppSession: a file that can't be opened is refused at once; a failure is told at the end; one save at a time")
+unittest
+{
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+
+    const dir = buildPath(tempDir(), "dlt_session_attachments_failed");
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     auto doc = f.docOf(testPath("/logs/a.dlt"));
-    assert(f.session.saveAttachment(id, 0, path) == "");
-    assert(cast(const(ubyte)[]) read(path) == [1, 2, 3, 4, 5]);
-    assert(!exists(path ~ ".part"), "written beside, then put in its place");
-
-    write(path, "old");
-    doc.failMidway = true;
-    assert(f.session.saveAttachment(id, 0, path) == "Can't save the file: the log is no longer available");
-    assert(cast(const(char)[]) read(path) == "old", "a file saved over stays as it was");
-    assert(!exists(path ~ ".part"), "the bytes written are not left behind");
-
-    const fresh = buildPath(dir, "b.bin");
     doc.refuse = true;
-    assert(f.session.saveAttachment(id, 0, fresh) == "Can't save the file: no such file in the log");
-    assert(!exists(fresh) && !exists(fresh ~ ".part"), "no file for an attachment refused");
+    assert(f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin")) == "Can't save the file: no such file in the log");
+    assert(!exists(buildPath(dir, "a.bin")) && !exists(buildPath(dir, "a.bin.part")), "no file for a file refused");
 
     doc.refuse = false;
-    doc.failMidway = false;
-    import std.algorithm : startsWith;
+    doc.failMidway = true;
+    assert(f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin")) == "");
+    assert(f.session.startSaveAttachment(id, 1, buildPath(dir, "b.bin")) == "Can't save the file: another file is being saved");
+    const calls = saveCalls(f.session);
+    assert(parseJSON(calls[$ - 1].json)["error"].str == "Can't save the file: the log is no longer available");
+    assert(f.session.startSaveAttachment(DocumentId.init, 0, buildPath(dir, "c.bin")) == "Can't save the file: the document is not open");
+}
 
-    const error = f.session.saveAttachment(id, 0, buildPath(dir, "no", "such", "c.bin"));
-    assert(error.startsWith("Can't save the file: "), error);
-    assert(f.session.saveAttachment(DocumentId.init, 0, path) == "the document is not open");
+@("AppSession: each session saves on its own: the one save at a time is of a session, not of every one")
+unittest
+{
+    import core.atomic : atomicStore;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+
+    const dir = buildPath(tempDir(), "dlt_session_attachments_two");
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    auto f = Fixture.make();
+    auto g = Fixture.make();
+    const one = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    const two = g.session.openFile(testPath("/logs/a.dlt")).docId;
+    f.docOf(testPath("/logs/a.dlt")).gateClosed = true;
+    assert(f.session.startSaveAttachment(one, 0, buildPath(dir, "a.bin")) == "");
+    assert(g.session.startSaveAttachment(two, 0, buildPath(dir, "b.bin")) == "", "the other session saves too");
+    saveCalls(g.session);
+    f.session.cancelAttachmentSave();
+    saveCalls(f.session);
+}
+
+@("AppSession: a save cancelled is told so; the progress is told in packets")
+unittest
+{
+    import core.atomic : atomicStore;
+    import std.algorithm : canFind;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+
+    const dir = buildPath(tempDir(), "dlt_session_attachments_cancel");
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    const path = buildPath(dir, "a.bin");
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    doc.gateClosed = true;
+    assert(f.session.startSaveAttachment(id, 0, path) == "");
+    doc.opened.waitAtGate();
+    assert(f.session.takeScriptCalls().canFind(ScriptCall("onAttachmentSaveProgress", cast(int) id.toInt(),
+        `{"id":0,"packets":3,"written":1}`)));
+    f.session.cancelAttachmentSave(); // the gate stays shut: the cancel alone ends it
+    const told = parseJSON(saveCalls(f.session)[$ - 1].json);
+    assert(told["cancelled"].boolean && told["error"].str == "");
+    assert(!exists(path) && !exists(path ~ ".part"));
+}
+
+@("AppSession: a save goes on after its document is opened anew or its tab closes; the end of the application stops it")
+unittest
+{
+    import core.atomic : atomicStore;
+    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+
+    const dir = buildPath(tempDir(), "dlt_session_attachments_reopen");
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    doc.gateClosed = true;
+    assert(f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin")) == "");
+    auto bytes = doc.opened; // Retry destroys the fake document
+    bytes.waitAtGate();
+    assert(f.session.retryDocument(cast(int) id.toInt()) == "");
+    f.session.closeAll();
+    atomicStore(bytes.gate, true);
+    const told = parseJSON(saveCalls(f.session)[$ - 1].json);
+    assert(told["error"].str == "" && !told["cancelled"].boolean);
+    assert(cast(const(ubyte)[]) read(buildPath(dir, "a.bin")) == [1, 2, 3, 4, 5], "its file opened holds the log");
+
+    auto g = Fixture.make();
+    const other = g.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto otherDoc = g.docOf(testPath("/logs/a.dlt"));
+    otherDoc.gateClosed = true;
+    assert(g.session.startSaveAttachment(other, 0, buildPath(dir, "b.bin")) == "");
+    otherDoc.opened.waitAtGate();
+    g.session.finish(); // the gate stays shut: the cancel of the end ends it
+    assert(!exists(buildPath(dir, "b.bin")) && !exists(buildPath(dir, "b.bin.part")), "cancelled, nothing left");
 }
 
 @("AppSession: each session has its own formats detected, not one of every session")

@@ -30,8 +30,6 @@
         main.invalid input[type=text] { border-color: var(--log-error); }
         main.invalid #range { color: var(--log-error); }
 
-        /* Under the label */
-        #range { font-size: 0.9em; color: var(--text-label); }
         /* The history of jumps: from the left edge, as the label; each number on a
            plate of its own, so the groups of digits of two numbers don't merge */
         #history { flow: horizontal-wrap; vertical-align: middle; border-spacing: 6dip 4dip; margin-top: 4dip; }
@@ -44,7 +42,7 @@
             border-radius: 4dip;
             background: var(--bg-header);
             color: var(--text-link);
-            font-size: 0.9em;
+            font-size: var(--font-small);
             white-space: nowrap;
             cursor: pointer;
         }
@@ -127,7 +125,7 @@
         <div class="row">
             <div class="caption">
                 <label for="index" data-tr="Message index"></label>
-                <span id="range"></span>
+                <span id="range" class="hint"></span>
             </div>
             <input type="text" id="index" filter="0~9" />
         </div>

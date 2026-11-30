@@ -240,9 +240,22 @@ behaviour: `.ai/knowledge/sciter.md`.
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
 - Recent files: `recent-time.js`, `recent-file-menu.js`
-- File Info page: `file-info.js` (the rows; the FIBEX row of a DLT log: what decodes it, a
-  read going on or why one failed, Load File / Load Folder / Unload), rendered by
-  `DocumentPane.updateFileInfo`, refreshed by `onFileInfoChanged`
+- File Info page: `file-info.js` (`fileInfoHeader`, its head of two lines: the path; the size,
+  the format and, of a DLT log, the FIBEX: what decodes it, a read going on or why one failed,
+  Load File / Load Folder / Unload), rendered in place by `DocumentPane.updateFileInfo`, refreshed
+  by `onFileInfoChanged`. Under its head, the files
+  sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
+  kept by id; the state of a file by a mark, `mark` and `stateTip` of its row; its type on a plate
+  of the class `formatClass`, a look of a type of its own in `file-formats.css`): read on show, on a language change, on reopen, and by `onAttachmentsChanged`
+  at most every 250 ms (`throttle.js`), never by `updateFileInfo`. Save... of the file selected, in its row:
+  its name with `.incomplete` (`saveName`), refused with its reason (`saveRefusal`), the save in the
+  background of the backend, one in the application (the module's `save`): its line under the files
+  (`saveStatus`) is the same on the File Info page of every document, followed by the pane shown
+  (`onAttachmentSaveProgress`, `onAttachmentSaved`), not tied to a row (a log opened anew numbers its
+  files anew). Under the facts of the file selected, what it is (`viewerOf`): its picture by the
+  address the list gives (`preview`: anew when its state changes), its text (`backend.attachmentText`,
+  read when another file or state is shown), or a note ("Binary file"). The width of the list is the
+  same on every page (the module's `listWidth`, `attachmentListWidth` of the settings)
 - Notices: `notice.js`; a popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
 - The tip of a short column title (the full name, `hint` of `getColumns`): `column-tip.js` (when it shows and hides, pure), shown by
   `LogTableView.makeTip` through `onPointer` (`hintsOf`); it hides on a wheel, a pan, a key, a context menu, the window losing the focus

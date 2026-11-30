@@ -148,7 +148,11 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   events delivered and a stream's log trimmed, while what the script is told waits for
   `onIdle()`. The file dialogs of the system run no timer of the script (`docs/backlog.md`).
 - The resources are built into the executable (`ui/app_resources`, string imports) and served
-  to Sciter at `this://app/<path>` (`SciterWindow.onLoadData`). The icons of the program are not built in:
+  to Sciter at `this://app/<path>` (`SciterWindow.onLoadData`). The one other address it serves:
+  `this://attachment/<doc>/<generation>/<file>/<version>`, a picture sent in a log (`<img src>`):
+  built by the session into the list of the files (`preview`; the script never makes one), parsed
+  by `ui/attachment_url`, read whole by `AppSession.attachmentBytesOfUrl` on the UI thread, no limit
+  of size; the window only hands it on. The icons of the program are not built in:
   `resources/app-icons/`, made of its `logo.png` by `scripts/utils/make-icons.mjs`, are taken by `dist`.
 - The script's `console.log` goes to the program's log (`appLog` of `utils/app_log`, which never
   throws) as `info [script]: ...` lines (errors as `error [script]: ...`): stdout, next to the
@@ -263,6 +267,11 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   UI thread if it is of the last request (`_descriptionsRequest`), else dropped and the read
   asked after it started. A request gives the running read up (`withDescriptions`' `stop`),
   so closing a document doesn't wait for a long read.
+- The save of a file sent in a log runs on a `BackgroundSlot` of its own (`ui/attachment_save`),
+  one at a time in the application (`ui/attachment_saves`): it reads an `AttachmentBytes` opened on
+  the UI thread (a hold of the log), so it needs neither the document nor its lock; the session
+  polls its end in `takeScriptCalls` (a slot's `onFinished` runs on the worker, where the script
+  can't be called) and cancels and joins it only when the application ends.
 - `LogIndex` runs one pass at a time in a `BackgroundSlot` (`runPass`). A pass brings the
   indexes up to date, each over the range it doesn't cover yet: the offset index over the new
   bytes of the source, the filter index over the new records, the search index over the new
@@ -347,15 +356,20 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   is to keep about `spoolLimit` bytes (`RingSource`, `docs/stories/stream-ring.md`): its document
   trims the head of the log between passes (`domain/ring_trim`: the policy, `LogIndex.trim`),
   and `RecordStore.trim` releases the bytes of the records gone. It cuts up to the bytes split
-  into records (`trimBound`; not past the last record while a message is open): the last record
+  into records (`trimBound`; not past the last record while a message is open, nor past the lowest
+  offset held: `RecordHold`, RAII, its offset kept by the store while it lives, a lease holding from
+  its first record, a file opened to be read from its start; while a file of a stream is saved,
+  the spool may grow past `spoolLimit`, a decision: the file is not lost): the last record
   stays unless more bytes without a record follow it than a record can be (`lastRecordRoom`),
   an open message closes after that many too (`RecordStore.append`),
   and a log that makes no record (a format that doesn't read the stream) lets its bytes go too,
   or its spool would have no limit. So a trim may take bytes and no record (`StoreTrim.moved`),
   and the live bytes may begin inside what a format would call a record; every reader of the bytes
   stops at the head (`State.head`: the format detection reads `data[head .. tail]`, the index and
-  the catalog of transfers only what they hold). Only one holder of a `SharedSource` releases,
-  and only while it is the one holder (a lease of another could read below); the policy decides by
+  the catalog of transfers only what they hold; a reader that holds the log reads from its hold on:
+  below the head nothing can be read, on Windows a read there faults). Only one holder of a
+  `SharedSource` releases, and only while it is the one holder (a hold of another store could read
+  below); the policy decides by
   the first live record, which a trim moves either way. A document that will trim no more (it
   failed, its source is lost) tells its stream to take no more bytes (`RingSource.stopTaking`),
   and so does a holder that follows a document no more: `AppSession` tells one whose reopen
@@ -519,22 +533,30 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     asks `transferOf` of the records marked a transfer and gives the catalog the message
     with the number and offset of the record. The catalog keeps numbers only (the record
     that opened each transfer, the offsets of its packets in turn); `LogIndex.attachments`
-    names them from the opening records and `writeAttachment` reads the bytes from the
-    packets (`domain/attachments`: what a transfer is to the user), the list of the packets
-    taken under the lock (`Transfers.inTurnOf`) and read apart from it: the packets in turn
-    don't change. A pass publishes `AttachmentsChanged` when the catalog or its loaded state
-    changed; the session writes a file of the bytes (`AppSession.saveAttachment`: beside it,
-    then in its place). Its one promise
-    across threads: the records below the length of a `Records` a reader was given are
-    read by any number of threads while one writer appends after them. The holder gives a
+    reads the opening record and the first packet of each (on the UI thread, without a hold: the
+    trim is on that thread too) and `attachmentOf` makes the file of them, its name and its type, and `openAttachment` opens one to be read on any
+    thread (`domain/attachments`: what a transfer is to the user; `AttachmentBytes`): the offsets
+    of its packets in turn taken under the lock, the log held from the record that opened it
+    (`RecordHold`), read after its document is closed or replaced too, closed explicitly once read.
+    A pass publishes `AttachmentsChanged` when the catalog or its loaded state changed; the session
+    writes a file of the bytes in the background (`AppSession.startSaveAttachment`,
+    `ui/attachment_saves`: one save at a time, what the script is told; `ui/attachment_save`: a
+    `BackgroundSlot` of its own, beside the file, then in its place), cancelled and joined only when
+    the application ends. Its promises across threads: the records below the length of a `Records`
+    a reader was given are read by any number of threads while one writer appends after them, and
+    while a trim cuts no further than the bytes held. The holder gives a
     reader its `Records` (under the mutex, or by starting the thread or task that reads)
     and lets the store go (`release()`) only once no scan reads it: `LogIndex` joins its
     worker first, and a scan returns only when its blocks are done. Closing the store (the
     last `release()`) frees the offset index too: it is a class, and the GC doesn't see that
     memory. A reader on a
     thread of its own (another holder of the document) leases the records instead
-    (`Document.leaseRecords`, `RecordsLease`, taken under the mutex): the store is counted,
-    `LogIndex` and each lease, and the last to let it go closes it. Closing the document only
+    (`Document.leaseRecords`, `RecordsLease`, taken under the mutex: a `RecordHold` from their
+    first record, so the ring cuts before them and not after; a lease of no records holds no
+    bytes): the store is counted, `LogIndex` and each hold, and the last to let it go closes it, on
+    any thread (a stream's source waits for its writer there). Records are read only under a hold at
+    or before their first record. A hold kept by an object the GC finalizes never lets go (its
+    destructor can't touch the store then): the ring cuts no further for good. Closing the document only
     marks the store closing (`Records.closing`) and doesn't wait for the leases: a reader of
     one may be waiting for the thread that closes it. A scan checks the mark with a cancel
     and a lost file;
@@ -557,7 +579,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   - entries never move, which is what lets the indexing thread read the offset index without
     the mutex while the UI thread reads under it;
   - their head may be let go (`releaseBefore`, whole chunks), the numbers of the entries left
-    staying: only a ring's trim does, while nobody else reads them (`first`);
+    staying: only a ring's trim does, while the readers that hold the log read the entries after
+    the cut (the chunk of the cut stays; `first` is read by them only in the asserts of a debug build);
   - the filter and search indexes are `BaseIndex!uint32_t`, 4 bytes a record found;
   - the offset index (`OffsetIndex` = `CompactOffsets`, `offset_index`) is an array of
     `OffsetIndexItem` to `RecordStore`, 4 bytes a record inside: blocks of 4096 records keep
@@ -616,7 +639,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `domain/operation_progress`
 - Formats and detection: `formats/registry` (see `.ai/knowledge/formats.md`)
 - Files sent in a log (the file transfer of DLT): `formats/dlt/file_transfer`,
-  `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`
+  `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`,
+  the save `ui/attachment_save` (`AppSession.startSaveAttachment`), the type of a file by its first
+  packet `utils/file_type` (it knows nothing of logs), its text for the DOM `ui/attachment_text`
+  (decoded), every text of a log for the DOM `ui/dom_text` (cleaned as the table's text:
+  `ptable_text/safetext`); in the script
+  `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)
 - Looking inside the running app (builds with `--debug-channel`): `ui/debug_channel`, `ui/debug_protocol`,
   `resources/debug-eval.js`, the client `scripts/utils/app.mjs` (`.ai/workflows/preview-ui.md`)

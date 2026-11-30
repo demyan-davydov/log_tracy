@@ -1,18 +1,23 @@
 //! The files sent in a log as the UI sees them: Attachment, what a transfer of the
 //! catalog (domain/index/transfers) is to the user, and the writing of its bytes from the
-//! packets that came in turn. Free of LogIndex, of its lock and of files: LogIndex gives the
-//! transfer, the message that opened it and the packets.
+//! packets that came in turn; and a file opened to be read on any thread (AttachmentBytes,
+//! HeldAttachment): its packets, its format and a hold of the log from its start (RecordHold),
+//! let go by close(). Free of LogIndex, of its lock and of files: LogIndex gives the transfer,
+//! the message that opened it, the one of its first packet and the packets, and opens a file under its lock.
 module domain.attachments;
 
+import domain.index.record_store : RecordHold;
 import domain.index.transfers : Transfer;
+import utils.file_type : FileType, fileTypeOf;
+import std.string : strip;
 import log_core.log_format : TransferKind, TransferMessage;
 
 //! Where a file sent in the log stands
 enum AttachmentState : ubyte
 {
     sending, // its end has not come, but the log is still loading
-    complete, // every packet came in turn: the file is whole
-    incomplete, // packets are missing (the log ended, a packet was lost): its start can be saved
+    complete, // every packet came in turn: the file is whole, its end come or not
+    incomplete, // packets are missing (its end came, the log ended, a packet was lost): its start can be saved
     failed, // the writer said it can't send it
 }
 
@@ -21,26 +26,32 @@ struct Attachment
 {
     size_t id; // in the catalog of its document
     string name; // as the writer gave it (a path, maybe): empty if its start is not in the log
-    string date; // as the writer wrote it
+    string date; // as the writer wrote it, without the spaces and line feeds around it
     ulong size; // bytes, 0 if unknown
     uint packets; // 0 if unknown
     size_t received; // packets, in turn or not
     size_t inTurn; // packets from the first one: what can be saved
     AttachmentState state;
     size_t record; // the record that opened it: its start, else its first packet or its error
+    size_t lastRecord; // the last message it took: its start, a packet, its end or its error
     bool hasSerial;
     uint serial;
-    long error, osError; // failed: what the writer told
+    long error, osError; // failed: what the writer told (of its error, after its start or not)
+    FileType type; // by its first packet, else by its name
 }
 
 //! @brief What the transfer `t` is to the user
 //! @param opening - the message of its record (t.offset): its start, a packet or an error
+//! @param firstPacket - the message of its first packet: its type by its bytes, else by its name
+//!     (no packet, not in the log: TransferMessage.init)
 //! @param loading - the log is still loading: more of its packets may come
-Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bool loading) pure
+Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, in TransferMessage firstPacket,
+    bool loading)
 {
     Attachment a;
     a.id = id;
     a.record = t.record;
+    a.lastRecord = t.lastRecord;
     a.hasSerial = t.hasSerial;
     a.serial = t.serial;
     a.received = t.received;
@@ -48,7 +59,7 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
     if (opening.kind == TransferKind.start || opening.kind == TransferKind.error)
     {
         a.name = opening.name.idup;
-        a.date = opening.date.idup;
+        a.date = opening.date.strip.idup;
     }
     if (t.started)
     {
@@ -60,15 +71,115 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
         a.error = opening.error;
         a.osError = opening.osError;
     }
+    else if (t.failed)
+    {
+        // An error after its start: the catalog kept its codes
+        a.error = t.error;
+        a.osError = t.osError;
+    }
 
-    const whole = t.started && t.inTurn == t.packets;
+    // Every packet in turn: whole without its end too (no packet can change it any more)
     if (t.failed)
         a.state = AttachmentState.failed;
-    else if (t.ended)
-        a.state = whole ? AttachmentState.complete : AttachmentState.incomplete;
+    else if (t.started && t.inTurn == t.packets)
+        a.state = AttachmentState.complete;
     else
-        a.state = loading ? AttachmentState.sending : AttachmentState.incomplete;
+        a.state = loading && !t.ended ? AttachmentState.sending : AttachmentState.incomplete;
+    a.type = fileTypeOf(firstPacket.kind == TransferKind.data ? firstPacket.bytes : null, a.name);
     return a;
+}
+
+//! @brief A file sent in the log opened to be read (Document.openAttachment): its packets in turn
+//! as they were when it was opened. Read on any thread, also once its document is closed or
+//! replaced: the log is held from the start of the file meanwhile, the ring of a stream cuts no
+//! further. close() once done (on any thread): the hold goes then, never by the GC
+interface AttachmentBytes
+{
+    //! The packets write() writes
+    size_t packets() const;
+
+    //! Its size as its start told, 0 if unknown
+    ulong size() const;
+
+    //! @brief Writes its bytes: those of its packets, cut at its size when it is known. Throws
+    //! UiTextException: the log was lost, a packet can't be read
+    //! @param write - takes the bytes of each packet, in order
+    //! @param cancelled - asked before each packet: true stops it there (null: never)
+    //! @returns the bytes written
+    ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null);
+
+    //! Lets the log go: no more write() then
+    void close();
+}
+
+//! A file of a log of a TransferringFormat held from the record that opened it (LogIndex)
+final class HeldAttachment : AttachmentBytes
+{
+    import log_core.log_format : TransferringFormat;
+    import std.typecons : Rebindable;
+
+    private RecordHold _hold;
+    private const(size_t)[] _offsets; // of its packets in turn
+    private ulong _size; // 0 if unknown
+    private Rebindable!(const TransferringFormat) _format;
+
+    //! @param hold - of the log from the record that opened it: owned from now on
+    this(RecordHold hold, const(size_t)[] offsets, ulong size, const TransferringFormat format)
+    {
+        _hold = hold;
+        _offsets = offsets;
+        _size = size;
+        _format = format;
+    }
+
+    size_t packets() const
+    {
+        return _offsets.length;
+    }
+
+    ulong size() const
+    {
+        return _size;
+    }
+
+    ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null)
+    {
+        import utils.ui_text : uiText, UiTextException;
+
+        assert(_hold.held, "closed");
+        const data = _hold.data;
+        const format = _format.get;
+        bool unreadable;
+        const written = writeAttachment((size_t offset) => format.transferOf(data, offset), _offsets, _size, write,
+            unreadable, cancelled);
+        if (_hold.lost)
+            throw new UiTextException(uiText("the log is no longer available"));
+        if (unreadable)
+            throw new UiTextException(uiText("a packet of the file can't be read from the log"));
+        return written;
+    }
+
+    void close()
+    {
+        destroy(_hold);
+    }
+}
+
+//! @brief The bytes of `file`, at most `max` of them (no packet is read past them); the file is
+//! closed. Throws UiTextException: the log was lost, a packet can't be read
+ubyte[] readAttachment(AttachmentBytes file, size_t max)
+{
+    import std.algorithm : min;
+
+    scope (exit)
+        file.close();
+    ubyte[] bytes;
+    bytes.reserve(cast(size_t) min(max, file.size)); // one block: a picture is read whole
+    file.write((const(ubyte)[] packet) {
+        const room = max - bytes.length;
+        bytes ~= packet.length > room ? packet[0 .. room] : packet;
+    }, () => bytes.length >= max);
+    return bytes;
 }
 
 //! @brief Writes the bytes of a file: those of its packets in turn, cut at its size when
@@ -78,13 +189,16 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, bo
 //! @param size - of the file, 0 if unknown
 //! @param write - takes the bytes, in order
 //! @param unreadable - set if a packet can't be read (a lost file): the bytes stop before it
+//! @param cancelled - asked before each packet: true stops it there (null: never)
 //! @returns the bytes written
 ulong writeAttachment(scope TransferMessage delegate(size_t offset) packetAt, const(size_t)[] offsets, ulong size,
-    scope void delegate(const(ubyte)[] bytes) write, out bool unreadable)
+    scope void delegate(const(ubyte)[] bytes) write, out bool unreadable, scope bool delegate() cancelled = null)
 {
     ulong written = 0;
     foreach (offset; offsets)
     {
+        if (cancelled !is null && cancelled())
+            break;
         const packet = packetAt(offset);
         if (packet.kind != TransferKind.data)
         {
@@ -138,7 +252,7 @@ unittest
 {
     char[] name = "a.bin".dup;
     const opening = startMessage(name);
-    const a = attachmentOf(2, transfer(true, true, false, 3, 3), opening, false);
+    const a = attachmentOf(2, transfer(true, true, false, 3, 3), opening, TransferMessage.init, false);
     assert(a.id == 2 && a.name == "a.bin" && a.date == "today" && a.size == 25 && a.packets == 3);
     assert(a.received == 3 && a.inTurn == 3 && a.state == AttachmentState.complete);
     assert(a.record == 5 && a.hasSerial && a.serial == 7);
@@ -150,18 +264,52 @@ unittest
 unittest
 {
     const opening = startMessage();
-    assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, true).state == AttachmentState.sending);
-    assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, false).state == AttachmentState.incomplete);
-    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, false).state == AttachmentState.incomplete,
-        "every packet, but no end");
+    assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, TransferMessage.init, true).state == AttachmentState.sending);
+    assert(attachmentOf(0, transfer(true, false, false, 2, 2), opening, TransferMessage.init, false).state == AttachmentState.incomplete);
+}
+
+@("attachmentOf: every packet in turn is a whole file, without its end and while the log loads")
+unittest
+{
+    const opening = startMessage();
+    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, TransferMessage.init, false).state == AttachmentState.complete);
+    assert(attachmentOf(0, transfer(true, false, false, 3, 3), opening, TransferMessage.init, true).state == AttachmentState.complete);
+    assert(attachmentOf(0, transfer(true, false, true, 3, 3), opening, TransferMessage.init, false).state == AttachmentState.failed,
+        "unless the writer said it failed");
+}
+
+@("attachmentOf: the date without the spaces and the line feed its writer put around it")
+unittest
+{
+    TransferMessage opening = startMessage();
+    opening.date = " Mon Nov  3 10:19:51 2025\n";
+    assert(attachmentOf(0, transfer(true, false, false, 1, 1), opening, TransferMessage.init, true).date == "Mon Nov  3 10:19:51 2025");
+}
+
+@("attachmentOf: a transfer failed by an error after its start has the codes of the error")
+unittest
+{
+    Transfer t = transfer(true, false, true, 1, 1);
+    t.error = -400;
+    t.osError = 5;
+    const a = attachmentOf(0, t, startMessage(), TransferMessage.init, false);
+    assert(a.state == AttachmentState.failed && a.error == -400 && a.osError == 5);
+}
+
+@("attachmentOf: the last message the transfer took")
+unittest
+{
+    Transfer t = transfer(true, false, false, 1, 1);
+    t.lastRecord = 9;
+    assert(attachmentOf(0, t, startMessage(), TransferMessage.init, true).lastRecord == 9);
 }
 
 @("attachmentOf: an end with packets missing is incomplete, an error failed")
 unittest
 {
     const opening = startMessage();
-    assert(attachmentOf(0, transfer(true, true, false, 1, 3), opening, false).state == AttachmentState.incomplete);
-    assert(attachmentOf(0, transfer(true, false, true, 1, 1), opening, true).state == AttachmentState.failed);
+    assert(attachmentOf(0, transfer(true, true, false, 1, 3), opening, TransferMessage.init, false).state == AttachmentState.incomplete);
+    assert(attachmentOf(0, transfer(true, false, true, 1, 1), opening, TransferMessage.init, true).state == AttachmentState.failed);
 }
 
 @("attachmentOf: a transfer opened by a packet has no name; by an error, the name and codes of the error")
@@ -169,7 +317,7 @@ unittest
 {
     TransferMessage packet;
     packet.kind = TransferKind.data;
-    const a = attachmentOf(0, transfer(false, true, false, 0, 4), packet, false);
+    const a = attachmentOf(0, transfer(false, true, false, 0, 4), packet, TransferMessage.init, false);
     assert(a.name.length == 0 && a.size == 0 && a.packets == 0 && a.state == AttachmentState.incomplete);
 
     TransferMessage error;
@@ -177,8 +325,22 @@ unittest
     error.name = "/no/such";
     error.error = -400;
     error.osError = -2;
-    const e = attachmentOf(0, transfer(false, false, true, 0, 0), error, false);
+    const e = attachmentOf(0, transfer(false, false, true, 0, 0), error, TransferMessage.init, false);
     assert(e.name == "/no/such" && e.state == AttachmentState.failed && e.error == -400 && e.osError == -2);
+}
+
+@("attachmentOf: its type by the bytes of its first packet, else by its name")
+unittest
+{
+    TransferMessage first;
+    first.kind = TransferKind.data;
+    const(ubyte)[] png = cast(const(ubyte)[]) "\x89PNG\r\n\x1A\n....";
+    first.bytes = png;
+    char[] name = "shot.txt".dup;
+    assert(attachmentOf(0, transfer(true, false, false, 1, 1), startMessage(name), first, true).type.id == "png");
+
+    TransferMessage none; // its first packet is not in the log
+    assert(attachmentOf(0, transfer(true, false, false, 0, 0), startMessage(name), none, true).type.id == "text");
 }
 
 @("writeAttachment: the bytes of the packets in order, cut at the size")
@@ -215,4 +377,71 @@ unittest
     assert(writeAttachment(&packetAt, [100, 666, 300], 0, &write, unreadable) == 3 && written == [1, 2, 3],
         "a packet that can't be read stops it");
     assert(unreadable, "and is told");
+}
+
+@("writeAttachment: a cancel stops it before the next packet")
+unittest
+{
+    TransferMessage packetAt(size_t offset)
+    {
+        TransferMessage m;
+        m.kind = TransferKind.data;
+        m.bytes = [1, 2, 3];
+        return m;
+    }
+
+    bool unreadable;
+    size_t packets;
+    bool cancelled()
+    {
+        return packets == 2;
+    }
+
+    assert(writeAttachment(&packetAt, [100, 200, 300], 0, (const(ubyte)[] bytes) { ++packets; }, unreadable,
+        &cancelled) == 6);
+    assert(packets == 2 && !unreadable);
+}
+
+@("readAttachment: the bytes of a file, at most so many, and the file closed")
+unittest
+{
+    static final class Packets : AttachmentBytes
+    {
+        bool closed;
+        size_t written;
+
+        size_t packets() const
+        {
+            return 3;
+        }
+
+        ulong size() const
+        {
+            return 7;
+        }
+
+        ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null)
+        {
+            static immutable ubyte[][] all = [[1, 2, 3], [4, 5, 6], [7]];
+            foreach (packet; all)
+            {
+                if (cancelled !is null && cancelled())
+                    break;
+                write(packet);
+                ++written;
+            }
+            return 0;
+        }
+
+        void close()
+        {
+            closed = true;
+        }
+    }
+
+    auto whole = new Packets;
+    assert(readAttachment(whole, 100) == [1, 2, 3, 4, 5, 6, 7] && whole.closed);
+    auto head = new Packets;
+    assert(readAttachment(head, 4) == [1, 2, 3, 4], "cut at the most asked for");
+    assert(head.written == 2 && head.closed, "no packet read past it");
 }

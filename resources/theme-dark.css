@@ -34,6 +34,11 @@
     --stream-retrying: #e6b422;
     --stream-ended: #8a8a8a;
     --stream-failed: #ff5252;
+    /* The mark of a file sent in the log (File Info): receiving, complete, incomplete, failed (trial values) */
+    --file-receiving: #4ea1ff;
+    --file-complete: #4cc764;
+    --file-incomplete: #e6b422;
+    --file-failed: #ff5252;
 
     /* The list of sections of Settings; the labels of values */
     --bg-sidebar: #252526;

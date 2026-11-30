@@ -49,7 +49,7 @@
         .field > select.wrong, .field > select.wrong:owns-focus { border-color: var(--log-error); }
 
         /* Why a field marked wrong is: a line of its own, so that nothing moves */
-        #problem { font-size: 0.9em; color: var(--log-error); min-height: 1.2em; }
+        #problem { min-height: 1.2em; }
 
         /* Only the fields of the chosen kind (the attribute kind of main) */
         .group { flow: vertical; border-spacing: 8dip; }
@@ -195,7 +195,7 @@
                 <select id="baud"></select>
             </div>
         </div>
-        <div id="problem"></div>
+        <div id="problem" class="error-note"></div>
     </main>
     <footer>
         <button id="btn-cancel" role="cancel-button" data-tr="Cancel"></button>

@@ -16,11 +16,12 @@ import { anchorRefusalText } from "pane-commands.js";
 import { SelectionFollower } from "row-selection.js";
 import { tr, trc } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
-import { fileInfoRows } from "file-info.js";
+import { fileInfoHeader } from "file-info.js";
 import { openAsButtonText, openAsListItems } from "open-as-menu.js";
 import { jumpRemembered, rememberJump } from "go-to-message.js";
 import { showNotice } from "notice.js";
 import { FilterPanel } from "filter-panel.js";
+import { AttachmentPanel } from "attachment-panel.js";
 import { SearchBar } from "search-bar.js";
 import { MainViewTable, SearchViewTable } from "view-table.js";
 import { activeTabOf, collapseStep } from "panel-sizes.js";
@@ -114,7 +115,52 @@ function renderPane(splitters) {
                 <div class="filter-sets"></div>
             </div>
             <div class="bottom-page file-info-page" data-page="file-info" style="display:none;">
-                <dl class="file-info"></dl>
+                {/* The head (file-info.js fileInfoHeader), two lines with no labels: the path (cut in its
+                    middle, whole in the tooltip); the size, the format and the FIBEX, the pieces wrapped
+                    whole on a narrow page; a note of the FIBEX under them. The space after a "·" is a no-break one:
+                    Sciter drops a plain one at the end of its span, and the "·" goes to the next line with its piece */}
+                <div class="file-info">
+                    <div class="file-path" />
+                    <div class="file-facts details">
+                        <span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span>
+                        <span class="format-part"><span class="fact-sep">{" ·\u00a0"}</span><span class="format-cell" /></span>
+                        <span class="fibex-part"><span class="fact-sep">{" ·\u00a0"}</span><span class="fibex-label">FIBEX</span>{"\u00a0"}<span class="fibex-cell" /></span>
+                    </div>
+                    <div class="fibex-note" />
+                </div>
+                {/* The files sent in the log (attachment-panel.js), while there are some: the class has-files of the page */}
+                <frameset class="attachments" cols="200dip,*">
+                    <ul class="attachment-list" tabindex="0" />
+                    <splitter />
+                    <div class="attachment-view">
+                        <div class="attachment-none" data-tr="Select a file" />
+                        <div class="attachment-head">
+                            <div class="attachment-title" />
+                            {/* One line, its pieces wrapped whole on a narrow page: what the file is and its
+                                date, where its messages are (Save... is in its row of the list); the rest of the
+                                height for what it holds */}
+                            <div class="attachment-line details">
+                                <span class="attachment-facts"><span class="attachment-size" /><span class="file-format" /><span class="attachment-more" /></span>
+                                <span class="attachment-links">
+                                    <span class="text-link btn-first-message" data-tr="Go to first message" />
+                                    <span class="text-link btn-last-message" data-tr="Go to last message" />
+                                </span>
+                            </div>
+                            {/* What it is (attachment-list.js viewerOf): its picture, its text, or a note; the class is its kind */}
+                            <div class="attachment-preview">
+                                <img class="preview-image" />
+                                <pre class="preview-text" />
+                                <div class="preview-note" />
+                            </div>
+                        </div>
+                    </div>
+                </frameset>
+                {/* The save of the application (one at a time), on the page of every document: how far it got and
+                    Cancel while it runs (class running), then where it went or why it failed (class error) */}
+                <div class="save-status none">
+                    <span class="save-status-text" />
+                    <button class="btn-cancel-save" data-tr="Cancel" />
+                </div>
             </div>
             {/* Of the whole application, not of the document: only a placeholder for now, not translated */}
             <div class="bottom-page mcp-page" data-page="mcp" style="display:none;">
@@ -196,6 +242,11 @@ export class DocumentPane {
             setActive: active => this.markTab("filters", active),
         });
         this.searchBar = new SearchBar(this.root.$(".search-bar"), docId, active => this.markTab("search", active));
+        this.attachments = new AttachmentPanel(this.root.$(".file-info-page"), docId, {
+            shown: () => this.visible && !this.destroyed && !this.pageHidden(this.bottomPageElement("file-info")),
+            goToMessage: index => this.goToMessage(index),
+            keysBack: () => { this.defaultFocus().state.focus = true; },
+        });
         this.bind();
     }
 
@@ -234,6 +285,7 @@ export class DocumentPane {
         for (const table of this.tables) table.renderTexts();
         this.shownDescriptions = null; // its buttons in the new language too
         this.updateFileInfo();
+        this.attachments.languageChanged();
     }
 
     // Shows the panel, up to date. `splitters` is the splitter of the panel
@@ -334,6 +386,7 @@ export class DocumentPane {
         const splitters = { ...this.sizesNow(), bottomPage: this.bottomPage };
         this.visible = false;
         this.follower.cancel(); // not into a hidden panel
+        this.attachments.hide();
         this.root.style.display = "none";
         return splitters;
     }
@@ -342,6 +395,7 @@ export class DocumentPane {
     destroy() {
         this.destroyed = true;
         this.follower.cancel();
+        this.attachments.destroy();
         for (const table of this.tables) table.logTable.destroy();
         this.searchBar.destroy();
         this.root.remove();
@@ -353,6 +407,7 @@ export class DocumentPane {
         this.updateMainView();
         this.updateSearchView();
         this.updateFileInfo();
+        this.attachments.update();
     }
 
     // ---- the bottom panel ----
@@ -369,6 +424,7 @@ export class DocumentPane {
         this.setBottomPanelCollapsed(false);
         this.selectBottomPage(name);
         this.updateFileInfo();
+        this.attachments.update();
     }
 
     // Collapses the bottom panel to the strip of its tabs (true) or expands it
@@ -385,6 +441,8 @@ export class DocumentPane {
         this.renderCollapsed();
         if (!step.rowsFirst) this.root.frameset.state = step.rows;
         this.hostSearchTable();
+        if (collapsed) this.attachments.hide();
+        else this.attachments.update(); // not read while its page was hidden
         if (collapsed && this.inHiddenPage(document.$(":focus"))) this.defaultFocus().state.focus = true;
         this.host.bottomPanelChanged(!collapsed);
     }
@@ -458,71 +516,58 @@ export class DocumentPane {
         return true;
     }
 
-    // Fills the File Info page with what the backend knows of the document now,
-    // if it is shown. Only the texts that changed are set: the rows are not
-    // rebuilt by the progress of a load, a value being selected stays selected.
+    // Fills the head of the File Info page with what the backend knows of the document now,
+    // if it is shown. Only the texts that changed are set: nothing is rebuilt by the progress
+    // of a load, a value being selected stays selected.
     updateFileInfo() {
         if (!this.visible || this.bottomPage !== "file-info") return;
-        const rows = fileInfoRows(backend.documentInfo(this.docId), this.main.view?.status);
-        const list = this.root.$(".file-info");
-        if (list.children.length !== rows.length * 2) {
-            list.innerHTML = "";
-            this.shownDescriptions = null;
-            this.shownFormat = null;
-            for (const row of rows) {
-                list.append(<dt>{row.label}</dt>);
-                list.append(row.descriptions || row.openAs ? <dd class="descriptions" />
-                    : "dropped" in row ? <dd><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></dd>
-                    : <dd>{row.value}</dd>);
-            }
-        }
-        rows.forEach((row, i) => {
-            const label = list.children[2 * i], value = list.children[2 * i + 1];
-            if (label.innerText !== row.label) label.innerText = row.label;
-            if (row.descriptions) this.renderDescriptions(value, row);
-            else if (row.openAs) this.renderFormat(value, row);
-            else if ("dropped" in row) this.renderSize(value, row);
-            else if (value.innerText !== row.value) value.innerText = row.value;
-        });
+        const head = fileInfoHeader(backend.documentInfo(this.docId), this.main.view?.status);
+        const box = this.root.$(".file-info");
+        const path = box.$(".file-path");
+        if (path.innerText !== (head?.path ?? "")) path.innerText = head?.path ?? "";
+        this.renderSize(box.$(".size-part"), head);
+        toggleEmpty(box.$(".format-part"), !head?.format);
+        if (head?.format) this.renderFormat(box.$(".format-cell"), head.format);
+        toggleEmpty(box.$(".fibex-part"), !head?.fibex);
+        if (head?.fibex) this.renderDescriptions(box.$(".fibex-cell"), box.$(".fibex-note"), head.fibex);
+        else this.renderDescriptions(null, box.$(".fibex-note"), null);
     }
 
-    // The Size row (fileInfoRows): the size and the records kept, then what the ring of a stream let go,
+    // The size and the records kept (fileInfoHeader), then what the ring of a stream let go,
     // an element of its own (hidden while nothing went, with the space before it). Each set only when it
-    // changed: the text of the whole row would wipe the other and the selection at every round of a stream.
-    // The space is text, not a margin: a copy keeps it, and a row with nothing gone copies none
-    renderSize(dd, row) {
-        const value = dd.$(".size-value"), part = dd.$(".dropped-part"), dropped = dd.$(".dropped");
-        if (value.innerText !== row.value) value.innerText = row.value;
-        if (dropped.innerText !== (row.dropped ?? "")) dropped.innerText = row.dropped ?? "";
-        // by a class: style.display of Sciter may read the computed value, never the one set
-        const empty = !row.dropped;
-        if (part.classList.contains("empty") !== empty) part.classList.toggle("empty", empty);
+    // changed: the text of the whole part would wipe the other and the selection at every round of a stream.
+    // The space is text, not a margin: a copy keeps it, and a part with nothing gone copies none
+    renderSize(part, head) {
+        const value = part.$(".size-value"), droppedPart = part.$(".dropped-part"), dropped = part.$(".dropped");
+        if (value.innerText !== (head?.size ?? "")) value.innerText = head?.size ?? "";
+        if (dropped.innerText !== (head?.dropped ?? "")) dropped.innerText = head?.dropped ?? "";
+        toggleEmpty(droppedPart, !head?.dropped);
     }
 
-    // The Format row (fileInfoRows): the format the log is open in and "Reopen as", the list of the
+    // The format the log is open in and "Reopen as" (fileInfoHeader `format`), the list of the
     // formats to open it anew in (the one it is open in current). A `<span type="menu">` with the behavior
     // of a menu button (`popup-menu`, see style.css), as the "⋮" of a recent file: Sciter opens its list on
     // a press and shuts it on the next one. Changed only when it changed, and in place: the link that owns
     // the list stays (a list open under it is shut first), as an owner taken away under its open list
     // leaves the popup and the next click is lost
-    renderFormat(cell, row) {
-        const key = JSON.stringify([row, tr("Reopen as")]);
+    renderFormat(cell, format) {
+        const key = JSON.stringify([format, tr("Reopen as")]);
         if (this.shownFormat === key) return;
         this.shownFormat = key;
         let list = cell.$(".btn-open-as menu");
         if (!list) {
             cell.innerHTML = "";
-            cell.append(<div class="format-line">
+            cell.append(<span class="format-line">
                 <span class="format-name"></span>
                 <span type="menu" class="text-link btn-open-as"><span class="open-as-label"></span><menu class="popup"></menu></span>
-            </div>);
+            </span>);
             list = cell.$(".btn-open-as menu");
         }
-        cell.$(".format-name").innerText = row.value;
+        cell.$(".format-name").innerText = format.name;
         cell.$(".open-as-label").innerText = openAsButtonText(tr("Reopen as"));
         if (list.state.popup) list.state.popup = false;
         list.innerHTML = "";
-        for (const item of openAsListItems(backend.formats(), row.openAs.current, row.openAs.detected)) list.append(item);
+        for (const item of openAsListItems(backend.formats(), format.current, format.detected)) list.append(item);
     }
 
     // Opens the file of the log anew in this tab in the format `formatId` ("": detected again);
@@ -533,25 +578,29 @@ export class DocumentPane {
         else this.reopened();
     }
 
-    // The FIBEX row (fileInfoRows): what decodes the log, a note under it (a read
-    // going on, why one failed), its buttons. Rendered anew only when it changed:
-    // not by the progress of a load, a path being selected stays selected
-    renderDescriptions(cell, row) {
+    // The FIBEX of the head (fileInfoHeader `fibex`, null for a log that takes none): what decodes the
+    // log and its buttons in `cell`, on the line of the size; a note (a read going on, why one failed)
+    // in `noteBox`, under that line. Rendered anew only when it changed: not by the progress of a
+    // load, a path being selected stays selected
+    renderDescriptions(cell, noteBox, row) {
         const key = JSON.stringify(row);
         if (this.shownDescriptions === key) return;
         this.shownDescriptions = key;
-        const d = row.descriptions;
         // The link that had the keys keeps them: the links are made anew
         const focused = document.$(":focus");
+        const inside = focused && ((cell && isInside(focused, cell)) || isInside(focused, noteBox));
         // The link that had the keys, by its own class (btn-...): all of them are `text-link`
-        const focusedLink = focused && isInside(focused, cell) ? focused.className.split(" ").find(c => c.startsWith("btn-")) : null;
-        cell.innerHTML = "";
+        const focusedLink = inside ? focused.className.split(" ").find(c => c.startsWith("btn-")) : null;
+        if (cell) cell.innerHTML = "";
+        noteBox.innerHTML = "";
+        if (!row) return;
+        const d = row.descriptions;
         // JSX gives a description of the elements, not elements: built whole, then appended
-        // One line: the FIBEX (or "None", in italics), its × (unload: only with a FIBEX),
-        // the chip "Load file | folder" that loads one. A note goes under it; a failed load with no FIBEX
-        // keeps its × on the note, the only way to drop the note
+        // One piece of the line: the FIBEX (or "None", in italics), its × (unload: only with a FIBEX),
+        // the chip "Load file | folder" that loads one. A note goes under the line; a failed load with
+        // no FIBEX keeps its × on the note, the only way to drop the note
         const unload = <span class="text-link btn-fibex-unload icon-close" title={tr("Unload")}></span>;
-        cell.append(<div class="descriptions-line">
+        cell.append(<span class="descriptions-line">
             <span class={(d.muted ? "descriptions-path muted" : "descriptions-path") + (d.none ? " none" : "")}>{row.value}</span>
             {d.kind ? <span class="descriptions-kind">{d.kind}</span> : []}
             {d.hasPath ? unload : []}
@@ -563,14 +612,14 @@ export class DocumentPane {
                     <span class="text-link btn-fibex-folder">{trc("object", "folder...")}</span>
                 </span>
             </span>
-        </div>);
+        </span>);
         if (d.note) {
-            cell.append(<div class={d.error ? "descriptions-note error" : "descriptions-note"}>
+            noteBox.append(<div class={d.error ? "descriptions-note error" : "descriptions-note"}>
                 <span>{d.note}</span>
                 {d.canUnload && !d.hasPath ? <span class="text-link btn-fibex-unload icon-close" title={tr("Unload")}></span> : []}
             </div>);
         }
-        const refocus = focusedLink && cell.$("." + focusedLink);
+        const refocus = focusedLink && (cell.$("." + focusedLink) || noteBox.$("." + focusedLink));
         if (refocus && !refocus.state.disabled) refocus.state.focus = true;
     }
 
@@ -707,6 +756,13 @@ export class DocumentPane {
         if (sameLog) this.searchBar.rerun();
         else this.searchBar.reset();
         this.filterPanel.reopened();
+        this.attachments.reopened();
         this.host.refreshTabs(); // the reopened document starts loading
     }
+}
+
+// Hides `element` by the class `empty` (style.css) when `empty`, shows it otherwise; the class is
+// set only when it changes: style.display of Sciter may read the computed value, never the one set
+function toggleEmpty(element, empty) {
+    if (element.classList.contains("empty") !== empty) element.classList.toggle("empty", empty);
 }

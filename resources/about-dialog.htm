@@ -35,7 +35,6 @@
         /* the section and the author after it, apart from the rest by the same space */
         #third-party, #author { margin-top: 12pt; }
         #third-party { flow: vertical; border-spacing: 6dip; }
-        #third-party > div { font-size: 0.9em; color: var(--text-label); }
         #third-party > h2 { font-size: 1em; font-weight: 600; color: var(--text-label); margin: 0; }
         #btn-close { margin-left: *; }
     </style>
@@ -75,10 +74,10 @@
         <section id="third-party">
             <h2 data-tr="Third-party components">Third-party components</h2>
             <!-- the text of Sciter as its license asks, © for "copyright" -->
-            <div><span data-tr="This Application uses Sciter Engine">This Application uses Sciter Engine</span>
+            <div class="details"><span data-tr="This Application uses Sciter Engine">This Application uses Sciter Engine</span>
                 (<span class="text-link" url="http://sciter.com">http://sciter.com</span>)<span
                 data-tr=", © Terra Informatica Software, Inc.">, © Terra Informatica Software, Inc.</span></div>
-            <div><span data-tr="Regular expressions by PCRE2">Regular expressions by PCRE2</span>
+            <div class="details"><span data-tr="Regular expressions by PCRE2">Regular expressions by PCRE2</span>
                 (<span class="text-link" url="https://github.com/PCRE2Project/pcre2">github.com/PCRE2Project/pcre2</span>)<span
                 class="nowrap" data-tr=", © University of Cambridge and Philip Hazel">, © University of Cambridge and Philip Hazel</span></div>
         </section>

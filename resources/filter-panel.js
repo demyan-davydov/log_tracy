@@ -86,7 +86,7 @@ function renderSets(panel, sets, renaming) {
         if (edit) edit.value = set.name;
         row.append(<div class="filter-chips" />);
         const chips = row.lastElementChild;
-        if (set.rules.length === 0) chips.append(<span class="filter-no-rules">{tr("No rules")}</span>);
+        if (set.rules.length === 0) chips.append(<span class="hint">{tr("No rules")}</span>);
         set.rules.forEach((rule, r) => {
             chips.append(ruleChip(rule, s, r));
             const chip = chips.lastElementChild;
@@ -94,7 +94,7 @@ function renderSets(panel, sets, renaming) {
         });
         for (const rule of set.rules)
             if (rule.error)
-                panel.append(<div class="filter-note">{tr("{rule}: not applied: {error}",
+                panel.append(<div class="filter-note error-note">{tr("{rule}: not applied: {error}",
                     { rule: rule.name || tr("(no name)"), error: rule.error })}</div>);
     });
 }
@@ -159,7 +159,7 @@ export class FilterPanel {
         // Built from scratch, as the quick filter was: reused inputs keep their state
         panel.clear();
         if (sets.length === 0)
-            panel.append(<div class="filters-empty">{info.canFilter
+            panel.append(<div class="filters-empty hint">{info.canFilter
                 ? tr("No filters: load a filter file or create a new one")
                 : tr("This log has no columns to filter by")}</div>);
         if (this.renaming !== null && !sets[this.renaming]) this.renaming = null;

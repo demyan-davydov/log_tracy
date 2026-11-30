@@ -347,7 +347,9 @@ final class StreamSource : ByteSource, PolledSource, RingSource
     private Transport _transport;
     private SpoolWriter _writer;
     private MappedFile _file; // the spool as the reader sees it: polled from one thread
-    private size_t _head; // release(): where the live bytes begin
+    // release(): where the live bytes begin. Written on the UI thread, read by state() on the
+    // threads of the readers that hold the log (RecordHold, a lease) too: atomic
+    private shared size_t _head;
     private size_t _tailAtClose; // what state() tells after close(): the tail never gets smaller
     private bool _shut;
     private bool _stalled; // the mapping can never follow the spool (it has no room to grow)
@@ -428,7 +430,9 @@ final class StreamSource : ByteSource, PolledSource, RingSource
 
     private State withHead(State state) const nothrow @nogc
     {
-        state.head = _head;
+        import core.atomic : atomicLoad;
+
+        state.head = atomicLoad(_head);
         return state;
     }
 
@@ -441,10 +445,12 @@ final class StreamSource : ByteSource, PolledSource, RingSource
     //! with the next write of the thread
     override void release(size_t head) nothrow @nogc
     {
-        if (head <= _head || _shut)
+        import core.atomic : atomicLoad, atomicStore;
+
+        if (head <= atomicLoad(_head) || _shut)
             return;
         assert(head <= _file.data.length, "released past the bytes the reader has");
-        _head = head;
+        atomicStore(_head, head);
         _file.dropHead(head);
         _writer.releaseTo(head);
     }

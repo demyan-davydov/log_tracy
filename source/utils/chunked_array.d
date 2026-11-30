@@ -123,8 +123,9 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
     //! @brief Lets the elements before `n` go: the chunks wholly before it give their memory back
     //! (the chunk of `n` stays, the elements before `n` in it unread), the others don't move and
     //! keep their numbers; length() still counts from 0. Nobody reads an element before `n` from
-    //! now on. Called while no other thread reads the array (first is a plain field: between the
-    //! passes of an index); one that read an element before `n` would fault
+    //! now on: one that did would fault. Other threads may read the elements from `n` on meanwhile
+    //! (the chunks they are in stay); first() is a plain field, read by them only in the asserts of
+    //! a debug build, where it only grows
     //! @param n - first <= n <= length
     void releaseBefore(size_t n) nothrow @nogc
     {

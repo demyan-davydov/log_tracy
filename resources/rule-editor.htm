@@ -71,10 +71,10 @@
         .condition.invalid .value select { border-color: var(--log-error); }
         .condition.invalid .slider-track { outline: 1dip solid var(--log-error); }
         .condition.invalid .label { color: var(--log-error); }
-        .row-error { margin-left: 158dip; font-size: 0.9em; color: var(--log-error); }
+        .row-error { margin-left: 158dip; }
         .row-error:empty { display: none; }
         .kept-error { margin-left: 0; }
-        #ok-hint { width: *; margin: * 0; text-align: left; font-size: 0.9em; color: var(--text-label); }
+        #ok-hint { width: *; margin: * 0; text-align: left; }
         /* Blocked while a condition is wrong */
         #btn-ok:disabled { opacity: 0.4; cursor: default; }
         /* A condition on a column the log doesn't have: not applied, not a mistake */
@@ -84,7 +84,6 @@
         .kept-remove { width: 16dip; height: 16dip; border-radius: 8dip; cursor: pointer; color: var(--tab-close); }
         .kept-remove:hover { background: var(--tab-close-hover); }
 
-        .hint { font-size: 0.9em; color: var(--text-label); }
         #rule-error { color: var(--log-error); }
         #rule-error:empty { display: none; }
         /* OK and Cancel on the right, as in dialogs of the system */
@@ -153,7 +152,7 @@
                     <div class="value">{value}</div>
                     <div class="options">{textual ? <label title={tr("Ignore case")}><input type="checkbox" role="ignoreCase" /> Aa</label> : []}</div>
                 </div>
-                <div class="row-error"></div>
+                <div class="row-error error-note"></div>
             </div>;
         }
 
@@ -232,7 +231,7 @@
                     <span class="text">{describeCondition(condition)}</span>
                     <span class="kept-remove icon-close" index={i} title={tr("Remove this condition")}></span>
                 </div>);
-                list.append(<div class="row-error kept-error" index={i}></div>);
+                list.append(<div class="row-error error-note kept-error" index={i}></div>);
             });
             validate();
         }
@@ -398,7 +397,7 @@
         </div>
     </main>
     <footer>
-        <span id="ok-hint"></span>
+        <span id="ok-hint" class="hint"></span>
         <button id="btn-cancel" role="cancel-button" data-tr="Cancel"></button>
         <button id="btn-ok" class="primary" role="default-button" data-tr="OK"></button>
     </footer>

@@ -4,9 +4,10 @@
 //! fragment. A reader follows the list to decode the message as one record
 //! (domain/index/record_store).
 //!
-//! Not thread-safe, but for the promise of the store: the joins a reader was given (seen()) are
+//! Not thread-safe, but for the promises of the store: the joins a reader was given (seen()) are
 //! those of the messages closed, which never change, and may be read by any number of threads
-//! while one writer adds after them. The rest is the store's holder's to synchronize.
+//! while one writer adds after them, and while a trim lets go those of the records before the
+//! bytes the reader holds (RecordStore: a hold). The rest is the store's holder's to synchronize.
 module domain.index.message_parts;
 
 import domain.index.part_joiner : PartJoiner, StepKind;
@@ -162,7 +163,8 @@ struct MessageParts
     }
 
     //! @brief The joins of the records before `record` go, and the fragments before the offset
-    //! `head`: the bytes before it are read by nobody. By the holder, while no reader reads
+    //! `head`: the bytes before it are read by nobody. By the holder; the readers of the records
+    //! at `record` and after it (a hold of their bytes) read on meanwhile
     void trim(size_t record, size_t head) nothrow @nogc
     {
         // The joins are in the order of their records, the fragments of the file: a fragment of

@@ -4,7 +4,7 @@
 //! the active one are the window's (`ui/document_tabs`).
 module domain.document_store;
 
-import domain.attachments : Attachment;
+import domain.attachments : Attachment, AttachmentBytes;
 import domain.document;
 import domain.document_id;
 import domain.document_item : DocumentItem;
@@ -145,7 +145,7 @@ private class NullDocument : Document
         return null;
     }
 
-    override ulong writeAttachment(size_t id, scope void delegate() begin, scope void delegate(const(ubyte)[] bytes) write)
+    override AttachmentBytes openAttachment(size_t id)
     {
         throw new UiTextException(uiText("no such file in the log"));
     }

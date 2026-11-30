@@ -77,7 +77,8 @@ final class SharedSource : ByteSource, PolledSource, RingSource
     }
 
     //! Released by the one holder only: while another holds it too (a document opened anew over the
-    //! capture, a lease of the one before that outlived it), it may read below the new head
+    //! capture, a lease or a file being saved of the one before that outlived it), it may read
+    //! below the new head: the holds of one store are not known to the other
     override void release(size_t head) nothrow @nogc
     {
         if (_closed || atomicLoad(_core.holders) > 1)
