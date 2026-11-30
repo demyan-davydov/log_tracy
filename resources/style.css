@@ -1165,9 +1165,10 @@ input[type=text].filter-name-edit {
     display: none;
 }
 
-/* Its rows take their height, at most half the page (then they scroll): a low panel keeps the files seen */
+/* Its rows take their height, at most half the page (then they scroll): a low panel keeps the files seen.
+   auto, not max-content: with max-content Sciter laid the FIBEX row lower than its label */
 .file-info-page.has-files > .file-info {
-    height: max-content;
+    height: auto;
     max-height: 50%;
 }
 
