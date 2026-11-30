@@ -8,6 +8,7 @@ module domain.attachments;
 
 import domain.index.record_store : RecordHold;
 import domain.index.transfers : Transfer;
+import utils.file_type : FileType;
 import std.string : strip;
 import log_core.log_format : TransferKind, TransferMessage;
 
@@ -36,6 +37,7 @@ struct Attachment
     bool hasSerial;
     uint serial;
     long error, osError; // failed: what the writer told (of its error, after its start or not)
+    FileType type; // by its first packet, else by its name (LogIndex.attachments)
 }
 
 //! @brief What the transfer `t` is to the user
@@ -149,6 +151,20 @@ final class HeldAttachment : AttachmentBytes
     {
         destroy(_hold);
     }
+}
+
+//! @brief The bytes of `file`, at most `max` of them (no packet is read past them); the file is
+//! closed. Throws UiTextException: the log was lost, a packet can't be read
+ubyte[] readAttachment(AttachmentBytes file, size_t max)
+{
+    scope (exit)
+        file.close();
+    ubyte[] bytes;
+    file.write((const(ubyte)[] packet) {
+        const room = max - bytes.length;
+        bytes ~= packet.length > room ? packet[0 .. room] : packet;
+    }, () => bytes.length >= max);
+    return bytes;
 }
 
 //! @brief Writes the bytes of a file: those of its packets in turn, cut at its size when
@@ -355,4 +371,43 @@ unittest
     assert(writeAttachment(&packetAt, [100, 200, 300], 0, (const(ubyte)[] bytes) { ++packets; }, unreadable,
         &cancelled) == 6);
     assert(packets == 2 && !unreadable);
+}
+
+@("readAttachment: the bytes of a file, at most so many, and the file closed")
+unittest
+{
+    static final class Packets : AttachmentBytes
+    {
+        bool closed;
+        size_t written;
+
+        size_t packets() const
+        {
+            return 3;
+        }
+
+        ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null)
+        {
+            static immutable ubyte[][] all = [[1, 2, 3], [4, 5, 6], [7]];
+            foreach (packet; all)
+            {
+                if (cancelled !is null && cancelled())
+                    break;
+                write(packet);
+                ++written;
+            }
+            return 0;
+        }
+
+        void close()
+        {
+            closed = true;
+        }
+    }
+
+    auto whole = new Packets;
+    assert(readAttachment(whole, 100) == [1, 2, 3, 4, 5, 6, 7] && whole.closed);
+    auto head = new Packets;
+    assert(readAttachment(head, 4) == [1, 2, 3, 4], "cut at the most asked for");
+    assert(head.written == 2 && head.closed, "no packet read past it");
 }

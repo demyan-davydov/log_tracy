@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { attachmentRow, attachmentRows, saveName, saveRefusal, saveStatus, savingText, selectionAfter }
+import { attachmentRow, attachmentRows, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
+    textCutNote, textNote, viewerOf }
     from "../../resources/attachment-list.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -11,7 +12,7 @@ import { setCatalog } from "../../resources/i18n/i18n.js";
 const file = {
     id: 3, name: "/var/log/trigger.tar.lz4", date: "Mon Nov  3 10:19:51 2025", size: 119_480_325, packets: 116_681,
     received: 32_590, inTurn: 32_590, state: "incomplete", record: 1_840_918, lastRecord: 2_310_004, serial: 7,
-    error: 0, osError: 0,
+    error: 0, osError: 0, type: "tar.lz4", kind: "archive", ext: "tar.lz4", preview: "",
 };
 
 test("a row: the name without its folder, the whole path, size, date and where its messages are", () => {
@@ -75,18 +76,57 @@ test("the selection after a new list: kept while its file is there, none once it
     assert.equal(selectionAfter(3, []), null);
 });
 
-test("the name a file is saved by: its own without folders; .incomplete before its extension if not whole", () => {
+test("the name a file is saved by: its own without folders; .incomplete before the extension the backend found", () => {
     const whole = { ...file, state: "complete" };
     assert.equal(saveName(whole), "trigger.tar.lz4");
     assert.equal(saveName(file), "trigger.incomplete.tar.lz4", "a compressed archive keeps its whole extension");
-    assert.equal(saveName({ ...file, name: "C:\\logs\\a.png", state: "sending" }), "a.incomplete.png");
-    assert.equal(saveName({ ...file, name: "log.txt.gz" }), "log.incomplete.txt.gz");
-    assert.equal(saveName({ ...file, name: "report.v2.pdf" }), "report.v2.incomplete.pdf", "only the last one otherwise");
-    assert.equal(saveName({ ...file, name: "core" }), "core.incomplete", "no extension");
-    assert.equal(saveName({ ...file, name: ".profile" }), ".profile.incomplete", "a name that starts with its dot");
-    assert.equal(saveName({ ...file, name: "a.bin", state: "failed" }), "a.incomplete.bin");
-    assert.equal(saveName({ ...file, name: "", serial: 4343 }), "file-4343.incomplete", "no name: its serial");
-    assert.equal(saveName({ ...file, name: "", serial: null, id: 2 }), "file-2.incomplete");
+    assert.equal(saveName({ ...file, name: "C:\\logs\\a.PNG", ext: "png", state: "sending" }), "a.incomplete.PNG",
+        "its extension as it is written");
+    assert.equal(saveName({ ...file, name: "log.txt.gz", ext: "txt.gz" }), "log.incomplete.txt.gz");
+    assert.equal(saveName({ ...file, name: "report.v2.pdf", ext: "pdf" }), "report.v2.incomplete.pdf");
+    assert.equal(saveName({ ...file, name: "core", ext: "" }), "core.incomplete", "no extension");
+    assert.equal(saveName({ ...file, name: ".profile", ext: "" }), ".profile.incomplete", "a name that starts with its dot");
+    assert.equal(saveName({ ...file, name: "a.bin", ext: "bin", state: "failed" }), "a.incomplete.bin");
+    assert.equal(saveName({ ...file, name: "", ext: "", serial: 4343 }), "file-4343.incomplete", "no name: its serial");
+    assert.equal(saveName({ ...file, name: "", ext: "", serial: null, id: 2 }), "file-2.incomplete");
+});
+
+test("a row: its type in words, by the id the backend gives", () => {
+    assert.equal(attachmentRow(file).type, "TAR.LZ4");
+    assert.equal(attachmentRow({ ...file, type: "png", kind: "image" }).type, "PNG");
+    assert.equal(attachmentRow({ ...file, type: "text", kind: "text" }).type, "text");
+    assert.equal(attachmentRow({ ...file, type: "binary", kind: "binary" }).type, "binary");
+});
+
+test("what the right part shows of a file: its picture, its text, or a note", () => {
+    const picture = { ...file, type: "png", kind: "image", preview: "this://attachment/1/1/3/complete" };
+    assert.deepEqual(viewerOf(attachmentRow(picture)), { kind: "image", src: "this://attachment/1/1/3/complete" });
+    assert.deepEqual(viewerOf(attachmentRow({ ...file, type: "json", kind: "text" })), { kind: "text" });
+    assert.deepEqual(viewerOf(attachmentRow(file)), { kind: "note", text: "Binary file" });
+    assert.deepEqual(viewerOf(attachmentRow({ ...file, type: "json", kind: "text", inTurn: 0 })),
+        { kind: "note", text: "The start of this file is not in the log" }, "as Save... says why");
+    assert.deepEqual(viewerOf(attachmentRow({ ...picture, preview: "", inTurn: 0 })),
+        { kind: "note", text: "The start of this file is not in the log" });
+});
+
+test("the note under the text of a file: an error, how much of it is shown, an empty file; none for a whole text", () => {
+    assert.deepEqual(textNote({ error: "Can't read" }, 10), { text: "Can't read", error: true });
+    assert.deepEqual(textNote({ text: "a", cut: true, shown: 262_144 }, 400_000),
+        { text: "Shown 256.0 KB of 390.6 KB", error: false });
+    assert.deepEqual(textNote({ text: "", cut: false, shown: 0 }, 0), { text: "Empty file", error: false });
+    assert.equal(textNote({ text: "a", cut: false, shown: 1 }, 1), null);
+});
+
+test("the width of the list a page gives its frameset: the one known, once; none while none is known", () => {
+    assert.equal(listWidthToApply(null, null), null, "the width of the markup");
+    assert.equal(listWidthToApply("240dip", null), "240dip");
+    assert.equal(listWidthToApply("240dip", "240dip"), null, "given already");
+    assert.equal(listWidthToApply("260dip", "240dip"), "260dip", "another page moved it");
+});
+
+test("the note under a text shown in part: how much of how much, the bytes shown as the backend tells", () => {
+    assert.equal(textCutNote(262_144, 400_000), "Shown 256.0 KB of 390.6 KB");
+    assert.equal(textCutNote(131_072, 400_000), "Shown 128.0 KB of 390.6 KB");
 });
 
 test("a row: whether something of the file can be saved, and its name", () => {

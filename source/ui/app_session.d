@@ -39,6 +39,8 @@ import ui.search_view_fsm : toJson;
 import std.json : JSONValue;
 import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
 import ui.attachment_saves : AttachmentSaves;
+import ui.attachment_url : attachmentUrl;
+import utils.file_type : FileKind;
 static import utils.file_manager;
 
 
@@ -968,7 +970,9 @@ final class AppSession
     }
 
     /// The files sent in the log of the document (Document.attachments): [{id, name, date,
-    /// size, packets, received, inTurn, state, record, lastRecord, serial, error, osError}],
+    /// size, packets, received, inTurn, state, record, lastRecord, serial, error, osError, type, kind
+    /// (utils/file_type: "image", "text", ...), ext (of its name, a compound one whole), preview (the
+    /// address of a picture, ui/attachment_url; "" for none)}],
     /// [] if it isn't open. state: "sending", "complete", "incomplete", "failed"; serial null
     /// if unknown; record: the index of the message that opened the transfer, lastRecord: of
     /// the last message it took, as a table's rowOf takes them (not rows of the main view: a
@@ -995,8 +999,60 @@ final class AppSession
                 "serial": a.hasSerial ? JSONValue(a.serial) : JSONValue(null),
                 "error": JSONValue(a.error),
                 "osError": JSONValue(a.osError),
+                "type": JSONValue(a.type.id),
+                "kind": JSONValue(a.type.kind.to!string),
+                "ext": JSONValue(a.type.extension),
+                // A picture of which something came: the address it is loaded by, anew when its state changes
+                "preview": JSONValue(a.type.kind == FileKind.image && a.inTurn > 0
+                    ? attachmentUrl(idOf(docId), _documents.generation(docId), a.id, a.state.to!string) : ""),
             ]);
         return JSONValue(list).toString();
+    }
+
+    /// The bytes of the picture at `url` (ui/attachment_url: the list gives it, MainWindow.onLoadData
+    /// asks): the whole file, read now on the calling thread. Null if the address names no file: of
+    /// no document open, of a log opened anew since (its files are numbered anew), a file that can't
+    /// be opened or read (told by nothing: the picture is not shown)
+    immutable(ubyte)[] attachmentBytesOfUrl(string url)
+    {
+        import domain.attachments : readAttachment;
+        import ui.attachment_url : AttachmentUrl, parseAttachmentUrl;
+
+        AttachmentUrl named;
+        if (!parseAttachmentUrl(url, named))
+            return null;
+        const docId = findDocument(named.docId);
+        if (!sourcePathOf(docId).length || _documents.generation(docId) != named.generation)
+            return null;
+        try
+            return cast(immutable) readAttachment(_documents.doc(docId).openAttachment(named.id), size_t.max);
+        catch (UiTextException)
+            return null;
+    }
+
+    /// The text of the attachment `id` of the document, as the File Info page shows it
+    /// (ui/attachment_text: its first textShown bytes, safe for the DOM): {text, cut (the file goes
+    /// on past it), shown (the bytes it is of)}, or {error} for the user
+    string attachmentTextJson(DocumentId docId, size_t id)
+    {
+        import domain.attachments : readAttachment;
+        import ui.attachment_text : attachmentText, textShown;
+
+        if (!sourcePathOf(docId).length)
+            return JSONValue(["error": _catalog.translate(uiText("the document is not open"))]).toString();
+        try
+        {
+            const bytes = readAttachment(_documents.doc(docId).openAttachment(id), textShown + 1);
+            const cut = bytes.length > textShown;
+            const shown = cut ? bytes[0 .. textShown] : bytes;
+            return JSONValue([
+                "text": JSONValue(attachmentText(shown, cut)),
+                "cut": JSONValue(cut),
+                "shown": JSONValue(shown.length),
+            ]).toString();
+        }
+        catch (UiTextException e)
+            return JSONValue(["error": _catalog.translate(uiTextOf(e))]).toString();
     }
 
     /// Starts saving the attachment `id` of the document to the file `path` in the background
@@ -1402,6 +1458,8 @@ final class AppSession
 
 version (unittest)
 {
+    import ui.attachment_url : attachmentUrl;
+    import utils.file_type : FileKind, FileType;
     import log_core.log_filter : LogFilter;
     import log_core.log_format : LogFormat;
     import formats.plain_text : PlainTextFormat;
@@ -1536,6 +1594,7 @@ version (unittest)
         // whose save fails after its first packet (the log lost), or waits at its gate
         Attachment[] files;
         bool refuse, failMidway, gateClosed;
+        immutable(ubyte)[] fileContent; // set: the file opened is these bytes
         import ui.attachment_save : FakeBytes;
         FakeBytes opened; // the file opened last
         Attachment[] attachments() { return files; }
@@ -1549,6 +1608,7 @@ version (unittest)
             opened = new FakeBytes;
             atomicStore(opened.failMidway, failMidway);
             atomicStore(opened.gate, !gateClosed);
+            opened.content = fileContent;
             return opened;
         }
     }
@@ -2533,7 +2593,9 @@ unittest
     a.lastRecord = 5678;
     a.hasSerial = true;
     a.serial = 3_033_975_044;
+    a.type = FileType("tar.lz4", FileKind.archive, "tar.lz4");
     Attachment b;
+    b.type = FileType("binary", FileKind.binary, "");
     b.id = 1;
     b.state = AttachmentState.failed;
     b.error = -400;
@@ -2551,7 +2613,62 @@ unittest
     assert(list[0]["serial"].integer == 3_033_975_044);
     assert(list[1]["state"].str == "failed" && list[1]["serial"].isNull);
     assert(list[1]["error"].integer == -400 && list[1]["osError"].integer == -2);
+    assert(list[0]["type"].str == "tar.lz4" && list[0]["kind"].str == "archive" && list[0]["ext"].str == "tar.lz4");
+    assert(list[0]["preview"].str == "", "no picture");
+    assert(list[1]["type"].str == "binary" && list[1]["kind"].str == "binary" && list[1]["ext"].str == "");
     assert(f.session.attachmentsJson(DocumentId.init) == "[]", "a document that isn't open");
+
+    // A picture: the address it is loaded by, of the generation of the document and its state
+    Attachment c;
+    c.id = 2;
+    c.name = "shot.png";
+    c.inTurn = 3;
+    c.state = AttachmentState.sending;
+    c.type = FileType("png", FileKind.image, "png");
+    f.docOf(testPath("/logs/a.dlt")).files = [a, b, c];
+    const picture = parseJSON(f.session.attachmentsJson(id)).array[2];
+    assert(picture["kind"].str == "image");
+    assert(picture["preview"].str == attachmentUrl(cast(int) id.toInt(), 1, 2, "sending"));
+    c.inTurn = 0;
+    f.docOf(testPath("/logs/a.dlt")).files = [c];
+    assert(parseJSON(f.session.attachmentsJson(id)).array[0]["preview"].str == "", "nothing of it came");
+}
+
+@("AppSession: the bytes of a picture by its address; none for an address of a log opened anew, or of no file")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    const doc = cast(int) id.toInt();
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) == [1, 2, 3, 4, 5]);
+    assert(f.session.attachmentBytesOfUrl("this://attachment/x") is null);
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc + 1, 1, 0, "complete")) is null, "no such document");
+    f.docOf(testPath("/logs/a.dlt")).refuse = true;
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) is null, "a file that can't be opened");
+    assert(f.session.retryDocument(doc) == "");
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) is null,
+        "the log opened anew numbers its files anew: the address of before names no file");
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 2, 0, "complete")) == [1, 2, 3, 4, 5]);
+}
+
+@("AppSession: the text of a file, safe for the DOM; whether it goes on past what is shown")
+unittest
+{
+    import ui.attachment_text : textShown;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    doc.fileContent = cast(immutable(ubyte)[]) "a\x00b\n";
+    auto told = parseJSON(f.session.attachmentTextJson(id, 0));
+    assert(told["text"].str == "a\u2400b\n" && !told["cut"].boolean && told["shown"].integer == 4);
+    doc.fileContent = new immutable(ubyte)[](textShown + 10);
+    told = parseJSON(f.session.attachmentTextJson(id, 0));
+    assert(told["cut"].boolean && told["text"].str.length > 0 && told["shown"].integer == textShown,
+        "the bytes shown: the script tells them, it doesn't know the limit");
+    doc.refuse = true;
+    told = parseJSON(f.session.attachmentTextJson(id, 0));
+    assert(told["error"].str == "no such file in the log");
 }
 
 @("AppSession: the script is told when the files sent in a log change, once a change")

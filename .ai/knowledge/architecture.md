@@ -148,7 +148,11 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   events delivered and a stream's log trimmed, while what the script is told waits for
   `onIdle()`. The file dialogs of the system run no timer of the script (`docs/backlog.md`).
 - The resources are built into the executable (`ui/app_resources`, string imports) and served
-  to Sciter at `this://app/<path>` (`SciterWindow.onLoadData`). The icons of the program are not built in:
+  to Sciter at `this://app/<path>` (`SciterWindow.onLoadData`). The one other address it serves:
+  `this://attachment/<doc>/<generation>/<file>/<version>`, a picture sent in a log (`<img src>`):
+  built by the session into the list of the files (`preview`; the script never makes one), parsed
+  by `ui/attachment_url`, read whole by `AppSession.attachmentBytesOfUrl` on the UI thread, no limit
+  of size; the window only hands it on. The icons of the program are not built in:
   `resources/app-icons/`, made of its `logo.png` by `scripts/utils/make-icons.mjs`, are taken by `dist`.
 - The script's `console.log` goes to the program's log (`appLog` of `utils/app_log`, which never
   throws) as `info [script]: ...` lines (errors as `error [script]: ...`): stdout, next to the
@@ -528,7 +532,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     asks `transferOf` of the records marked a transfer and gives the catalog the message
     with the number and offset of the record. The catalog keeps numbers only (the record
     that opened each transfer, the offsets of its packets in turn); `LogIndex.attachments`
-    names them from the opening records and `openAttachment` opens one to be read on any
+    names them from the opening records and tells their types by their first packets (on the UI
+    thread, without a hold: the trim is on that thread too), and `openAttachment` opens one to be read on any
     thread (`domain/attachments`: what a transfer is to the user; `AttachmentBytes`): the offsets
     of its packets in turn taken under the lock, the log held from the record that opened it
     (`RecordHold`), read after its document is closed or replaced too, closed explicitly once read.
@@ -634,7 +639,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
 - Formats and detection: `formats/registry` (see `.ai/knowledge/formats.md`)
 - Files sent in a log (the file transfer of DLT): `formats/dlt/file_transfer`,
   `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`,
-  the save `ui/attachment_save` (`AppSession.startSaveAttachment`); in the script
+  the save `ui/attachment_save` (`AppSession.startSaveAttachment`), the type of a file by its first
+  packet `utils/file_type` (it knows nothing of logs), its text for the DOM `ui/attachment_text`
+  (decoded, cleaned as the table's text: `ptable_text/safetext`); in the script
   `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)
 - Looking inside the running app (builds with `--debug-channel`): `ui/debug_channel`, `ui/debug_protocol`,

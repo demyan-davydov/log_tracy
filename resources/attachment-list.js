@@ -30,7 +30,8 @@ function progressText(a) {
 
 // The row of the file `a` of backend.attachments: {id, name (without its folders), path (as the
 // writer gave it), unnamed (its start is not in the log), size (null if unknown), state, progress
-// (progressText), date, record, lastRecord (its first and last messages), canSave, saveName (saveName)}
+// (progressText), date, record, lastRecord (its first and last messages), canSave, saveName (saveName),
+// type (in words), kind and preview (utils/file_type, viewerOf)}
 export function attachmentRow(a) {
     const unnamed = !a.name;
     return {
@@ -39,6 +40,7 @@ export function attachmentRow(a) {
         path: a.name,
         unnamed,
         size: unnamed ? null : sizeText(a.size),
+        bytes: a.size,
         state: stateText(a.state),
         progress: progressText(a),
         date: a.date,
@@ -46,6 +48,9 @@ export function attachmentRow(a) {
         lastRecord: a.lastRecord,
         canSave: canSave(a),
         saveName: saveName(a),
+        type: typeText(a),
+        kind: a.kind,
+        preview: a.preview,
     };
 }
 
@@ -60,23 +65,19 @@ export function selectionAfter(selected, list) {
     return selected !== null && list.some(a => a.id === selected) ? selected : null;
 }
 
-// The extensions of a compression: the one before them belongs to the name's extension too
-// (.tar.gz, .txt.gz, .tar.lz4)
-const compressions = new Set(["gz", "bz2", "xz", "lz4", "zst", "lzma", "z", "lz"]);
-
 // The name the file `a` is saved by, offered by the dialog: its own without its folders (its
-// serial without one); ".incomplete" before its extension unless it is whole, so the type
-// stays seen by its programs: trigger.incomplete.tar.lz4
+// serial without one); ".incomplete" before its extension (a.ext, found by the backend, a
+// compound one whole) unless it is whole, so the type stays seen by its programs:
+// trigger.incomplete.tar.lz4
 export function saveName(a) {
     const name = a.name ? a.name.replace(/^.*[\\/]/, "") : `file-${a.serial ?? a.id}`;
     if (a.state === "complete") return name;
-    const parts = name.split(".");
-    // parts[0] is the name before its first dot: empty for ".profile"
-    let stem = parts.length - 1;
-    if (stem < 1 || (stem === 1 && parts[0] === "")) return `${name}.incomplete`;
-    if (stem > 1 && compressions.has(parts[stem].toLowerCase())) stem--;
-    if (stem === 1 && parts[0] === "") return `${name}.incomplete`;
-    return [...parts.slice(0, stem), "incomplete", ...parts.slice(stem)].join(".");
+    const ext = a.ext ? `.${a.ext}` : "";
+    const stem = name.length - ext.length;
+    // The extension as the name writes it (in any case); a name that is its extension alone has none
+    if (ext && stem > 0 && name.slice(stem).toLowerCase() === ext.toLowerCase())
+        return `${name.slice(0, stem)}.incomplete${name.slice(stem)}`;
+    return `${name}.incomplete`;
 }
 
 // True if something of the file `a` can be saved: its packets from the first one, or it is an
@@ -110,4 +111,44 @@ export function saveRefusal(row, save) {
     if (!row.canSave) return tr("The start of this file is not in the log");
     if (save?.running) return tr("Another file is being saved");
     return null;
+}
+
+// The type of a file in words: a text and a binary file by words, else its id (utils/file_type) as
+// it is written, upper case and not translated on purpose: "PNG", "TAR.LZ4" are the names of
+// formats in every language
+function typeText(a) {
+    if (a.type === "text") return trc("file type", "text");
+    if (!a.type || a.type === "binary") return trc("file type", "binary");
+    return a.type.toUpperCase();
+}
+
+// What the right part shows of the file of `row`: {kind: "image", src} its picture (by the address
+// the backend gave), {kind: "text"} its text (backend.attachmentText), {kind: "note", text} a note
+export function viewerOf(row) {
+    if (!row.canSave || (row.kind === "image" && !row.preview))
+        return { kind: "note", text: tr("The start of this file is not in the log") }; // as Save... says
+    if (row.kind === "image") return { kind: "image", src: row.preview };
+    if (row.kind === "text") return { kind: "text" };
+    return { kind: "note", text: tr("Binary file") };
+}
+
+// The note under the text of a file shown in part: its first `shown` bytes (as the backend tells) of `size`
+export function textCutNote(shown, size) {
+    return tr("Shown {shown} of {size}", { shown: sizeText(shown), size: sizeText(size) });
+}
+
+// The note under the text of a file of `size` bytes (backend.attachmentText: {text, cut, shown} or
+// {error}): {text, error} — why it can't be read, how much of it is shown, an empty file; null for
+// a whole text
+export function textNote(told, size) {
+    if (told.error) return { text: told.error, error: true };
+    if (told.cut) return { text: textCutNote(told.shown, size), error: false };
+    if (!told.text) return { text: tr("Empty file"), error: false };
+    return null;
+}
+
+// The width of the list a page gives its frameset now: the one `known` (saved, or moved on any page)
+// unless it gave it already (`applied`); null: none to give
+export function listWidthToApply(known, applied) {
+    return known && known !== applied ? known : null;
 }

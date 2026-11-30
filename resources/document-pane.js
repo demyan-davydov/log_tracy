@@ -132,6 +132,12 @@ function renderPane(splitters) {
                             <div class="attachment-save">
                                 <button class="btn-save-attachment" data-tr="Save..." />
                             </div>
+                            {/* What it is (attachment-list.js viewerOf): its picture, its text, or a note; the class is its kind */}
+                            <div class="attachment-preview">
+                                <img class="preview-image" />
+                                <pre class="preview-text" />
+                                <div class="preview-note" />
+                            </div>
                         </div>
                     </div>
                 </frameset>
@@ -265,7 +271,7 @@ export class DocumentPane {
         for (const table of this.tables) table.renderTexts();
         this.shownDescriptions = null; // its buttons in the new language too
         this.updateFileInfo();
-        this.attachments.update(); // the words of their states
+        this.attachments.languageChanged();
     }
 
     // Shows the panel, up to date. `splitters` is the splitter of the panel

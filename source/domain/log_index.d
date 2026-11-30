@@ -20,7 +20,9 @@ import domain.index.record_store : Records, RecordsLease, RecordStore, StoreTrim
 import domain.index.views : ViewIndexes;
 import domain.anchors;
 import domain.attachments : Attachment, AttachmentBytes, attachmentOf, HeldAttachment;
-import domain.index.transfers : Transfer;
+import domain.index.transfers : Transfer, Transfers;
+import log_core.log_format : TransferKind;
+import utils.file_type : fileTypeOf;
 import utils.background_slot;
 import domain.document_item;
 import domain.document : AnchorRows, AttachmentsChanged, Document, DocumentState, OperationFinished;
@@ -436,6 +438,7 @@ struct LogIndex
         if (format is null)
             return null;
         Transfer[] transfers;
+        size_t[] firstPackets; // their offsets, Transfers.none for none
         bool loading;
         size_t first; // the transfers before it went with the head of the log (trim)
         synchronized (mutex)
@@ -443,14 +446,30 @@ struct LogIndex
             const catalog = &_store.transfers();
             first = catalog.first;
             transfers = new Transfer[catalog.length - first];
+            firstPackets = new size_t[transfers.length];
             foreach (i, ref t; transfers)
+            {
                 t = (*catalog)[first + i];
+                firstPackets[i] = catalog.firstPacketOffset(first + i);
+            }
             loading = !completeNow;
         }
+        // On the UI thread, the one that trims: the records read stay meanwhile
         const data = _store.data;
         auto list = new Attachment[transfers.length];
         foreach (i, ref a; list)
+        {
             a = attachmentOf(first + i, transfers[i], format.transferOf(data, transfers[i].offset), loading);
+            // Its type by the bytes of its first packet, else by its name
+            const(ubyte)[] head;
+            if (firstPackets[i] != Transfers.none)
+            {
+                const packet = format.transferOf(data, firstPackets[i]);
+                if (packet.kind == TransferKind.data)
+                    head = packet.bytes;
+            }
+            a.type = fileTypeOf(head, a.name);
+        }
         return list;
     }
 

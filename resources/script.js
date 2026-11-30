@@ -10,7 +10,7 @@ import { lastUsedText } from "recent-time.js";
 import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
 import { openAsListItems } from "open-as-menu.js";
 import { DocumentPane } from "document-pane.js";
-import { attachmentSaveEnded, attachmentSaveProgress } from "attachment-panel.js";
+import { attachmentListWidth, attachmentSaveEnded, attachmentSaveProgress, setAttachmentListWidth } from "attachment-panel.js";
 import { paneChanges, tabProgress } from "pane-state.js";
 import { TabStrip, NEW_TAB_ID } from "tabs.js";
 import { PressFocus } from "press-focus.js";
@@ -124,6 +124,7 @@ function restoreSettings(settings) {
             if (settings.tableFontSize) setTableFontSize(settings.tableFontSize);
             setSingleLineRows(settings.singleLineRows === true);
             setMonospacePayload(settings.monospacePayload === true);
+            setAttachmentListWidth(settings.attachmentListWidth || null);
         }
     } catch (e) {
         console.error("Failed to restore settings:", e);
@@ -771,6 +772,7 @@ globalThis.getAppState = function () {
         singleLineRows,
         monospacePayload,
         language: currentLanguage,
+        attachmentListWidth: attachmentListWidth() ?? undefined, // the one saved stays while none was moved
         ...sizes
     });
 }

@@ -267,6 +267,14 @@ struct Transfers
         return offsetsOf(inTurnOf(i));
     }
 
+    //! The offset of the record of the first packet in turn of the transfer `i` (its type is told
+    //! by its bytes), none if it didn't come. By the holder, under its lock
+    size_t firstPacketOffset(size_t i) const pure nothrow @nogc
+    {
+        const t = _transfers[i];
+        return t.firstPacket == none ? none : _packets[t.firstPacket].offset;
+    }
+
     //! The first transfer left (trim): those before it are gone, the numbers of the others stay
     size_t first() const pure nothrow @nogc
     {
@@ -570,6 +578,20 @@ unittest
     assert(log.t.messages == 4, "a packet out of turn changes what is received");
     log.add(end(7));
     assert(log.t.messages == 4, "an end of no open transfer changes nothing");
+}
+
+@("Transfers.firstPacketOffset: the offset of the first packet in turn of a transfer; none without one")
+unittest
+{
+    Log log;
+    log.add(start(7), data(7, 1), data(7, 2));
+    log.skip(1);
+    log.add(start(8));
+    log.add(data(9, 3)); // no start, packet 3
+    auto t = &log.t;
+    assert(t.firstPacketOffset(0) == 200);
+    assert(t.firstPacketOffset(1) == Transfers.none, "no packet came yet");
+    assert(t.firstPacketOffset(2) == Transfers.none, "its first packet is not in the log");
 }
 
 @("Transfers: the packets in turn taken at a time stay as they were while more come")

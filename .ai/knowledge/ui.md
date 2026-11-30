@@ -250,7 +250,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   background of the backend, one in the application (the module's `save`): its line under the files
   (`saveStatus`) is the same on the File Info page of every document, followed by the pane shown
   (`onAttachmentSaveProgress`, `onAttachmentSaved`), not tied to a row (a log opened anew numbers its
-  files anew)
+  files anew). Under the facts of the file selected, what it is (`viewerOf`): its picture by the
+  address the list gives (`preview`: anew when its state changes), its text (`backend.attachmentText`,
+  read when another file or state is shown), or a note ("Binary file"). The width of the list is the
+  same on every page (the module's `listWidth`, `attachmentListWidth` of the settings)
 - Notices: `notice.js`; a popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
 - The tip of a short column title (the full name, `hint` of `getColumns`): `column-tip.js` (when it shows and hides, pure), shown by
   `LogTableView.makeTip` through `onPointer` (`hintsOf`); it hides on a wheel, a pan, a key, a context menu, the window losing the focus

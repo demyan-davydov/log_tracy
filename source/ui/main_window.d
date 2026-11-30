@@ -15,6 +15,7 @@ import ui.main_menu_loader : retitleAppMenu;
 import utils.file_url : pathOfFileUrl;
 import utils.ui_text : UiText;
 import ui.app_resources : appResourceOfUrl, appResourceUrl, builtInCatalogs;
+import ui.attachment_url : attachmentUrlScheme;
 import ui.app_session : AppSession;
 import ui.app_settings : toJSON;
 import ui.filter_commands : DocumentFilters;
@@ -46,9 +47,12 @@ class MainWindow : SciterWindow
     private LogTables _tables; // the log tables: what the script asks of them is done there, the window converts the values
     private ScriptQueue _tableCalls; // what the tables tell the script, sent by onIdle()
 
-    /// The files of the interface are built in (`this://app/...`), for the dialogs too
+    /// The files of the interface are built in (`this://app/...`), for the dialogs too; the pictures
+    /// sent in a log (`this://attachment/...`) are the session's to read
     override protected immutable(ubyte)[] onLoadData(string uri)
     {
+        if (uri.startsWith(attachmentUrlScheme))
+            return _session.attachmentBytesOfUrl(uri);
         auto data = appResourceOfUrl(uri);
         if (data is null && uri.startsWith(appResourceUrl))
             writeln("No file of the interface is built in at ", uri);
@@ -337,6 +341,10 @@ class MainWindow : SciterWindow
         case "getAttachments":
             // getAttachments(docId) -> [{id, name, ...}], see AppSession.attachmentsJson
             answer(_session.attachmentsJson(docParam()));
+            return true;
+        case "getAttachmentText":
+            // getAttachmentText(docId, id) -> {text, cut} or {error}, see AppSession.attachmentTextJson
+            answer(_session.attachmentTextJson(docParam(), param!int(1)));
             return true;
         case "startSaveAttachment":
             // startSaveAttachment(docId, id, path) -> why it can't start, "" if it did: onAttachmentSaved tells its end

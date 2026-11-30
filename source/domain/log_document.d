@@ -3706,6 +3706,7 @@ unittest
     import formats.dlt.testing_utils : VerboseArgs;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
+    import utils.file_type : FileKind, FileType;
     import utils.ui_text : UiTextException;
 
     ubyte[] data = buildDltMessage();
@@ -3739,6 +3740,10 @@ unittest
     assert(list[0].state == AttachmentState.complete);
     assert(list[1].name.length == 0 && list[1].serial == 9 && list[1].state == AttachmentState.incomplete);
     assert(list[2].name == "empty" && list[2].state == AttachmentState.complete);
+    // Their types by their first packets, else by their names
+    assert(list[0].type == FileType("binary", FileKind.binary, "bin"), "bytes 1, 2, 3");
+    assert(list[1].type == FileType("binary", FileKind.binary, ""), "no first packet, no name");
+    assert(list[2].type == FileType("binary", FileKind.binary, ""), "no packet: by its name, which tells nothing");
 
     ubyte[] written;
     size_t begun;

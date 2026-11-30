@@ -184,17 +184,23 @@ version (unittest)
     package final class FakeBytes : AttachmentBytes
     {
         shared bool gate = true, failMidway, errorMidway, closed;
+        immutable(ubyte)[] content; // set: the file is these bytes, one packet, no gate
         shared size_t waiting; // the packet that waits at the gate is written
 
         size_t packets() const
         {
-            return 3;
+            return content !is null ? 1 : 3;
         }
 
         ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled)
         {
             import utils.ui_text : UiTextException;
 
+            if (content !is null)
+            {
+                write(content);
+                return content.length;
+            }
             write([1, 2]);
             atomicStore(waiting, 1);
             while (!atomicLoad(gate) && !cancelled())

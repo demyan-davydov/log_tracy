@@ -48,6 +48,11 @@ test("JSON results come parsed", () => {
         { call: ["getAttachments", 3], value: [{ id: 0 }] });
 });
 
+test("the text of an attachment comes parsed", () => {
+    assert.deepEqual(callOf(() => backend.attachmentText(3, 1), `{"text": "a", "cut": false}`),
+        { call: ["getAttachmentText", 3, 1], value: { text: "a", cut: false } });
+});
+
 test("an attachment is saved in the background where the script says; why it can't start comes back", () => {
     assert.deepEqual(callOf(() => backend.startSaveAttachment(3, 1, "/tmp/a.bin"), ""),
         { call: ["startSaveAttachment", 3, 1, "/tmp/a.bin"], value: "" });

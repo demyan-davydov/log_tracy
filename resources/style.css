@@ -1272,6 +1272,46 @@ input[type=text].filter-name-edit {
     padding-top: 6pt;
 }
 
+/* What the file is, under its facts: its picture (no larger than the part), its text, or a note */
+.attachment-preview {
+    padding-top: 6pt;
+}
+
+.attachment-preview > * {
+    display: none;
+}
+
+.attachment-preview.image > .preview-image,
+.attachment-preview.text > .preview-text,
+.attachment-preview.note > .preview-note {
+    display: block;
+}
+
+.preview-image {
+    max-width: 100%;
+}
+
+.preview-text {
+    margin: 0;
+    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; /* the levels' (log_look.d, levelFamily) */
+    white-space: pre-wrap;
+    overflow-wrap: break-word; /* a long line wraps instead of a scrollbar */
+    behavior: selectable;
+    cursor: text;
+}
+
+.preview-note {
+    padding-top: 4pt;
+    color: var(--text-label);
+    behavior: selectable;
+    cursor: text;
+}
+
+/* Why the text can't be read: as the failure of a save */
+.attachment-preview.error > .preview-note {
+    color: var(--log-error);
+}
+
 /* Save... that can't save the file now: a "not possible" mark on hover, why when pressed */
 .btn-save-attachment.refused {
     cursor: not-allowed;

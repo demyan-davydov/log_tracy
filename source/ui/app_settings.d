@@ -176,6 +176,7 @@ struct AppSettings
     string searchPanelHeight; /// of the search (bottom) panel of the documents, as on exit ("250dip"); "": the script's own
     /// the bottom panel is collapsed to its tabs; `searchPanelHeight` is then the height it expands to
     bool bottomPanelCollapsed;
+    string attachmentListWidth; /// of the list of the files sent in a log (File Info), as on exit ("240dip"); "": the script's own
 
     this(ref return scope const AppSettings rhs)
     {
@@ -191,6 +192,7 @@ struct AppSettings
         this.language = rhs.language;
         this.searchPanelHeight = rhs.searchPanelHeight;
         this.bottomPanelCollapsed = rhs.bottomPanelCollapsed;
+        this.attachmentListWidth = rhs.attachmentListWidth;
     }
 
     void opAssign(const AppSettings rhs)
@@ -207,6 +209,7 @@ struct AppSettings
         this.language = rhs.language;
         this.searchPanelHeight = rhs.searchPanelHeight;
         this.bottomPanelCollapsed = rhs.bottomPanelCollapsed;
+        this.attachmentListWidth = rhs.attachmentListWidth;
     }
 
     bool opEquals(const ref AppSettings rhs) const
@@ -222,7 +225,8 @@ struct AppSettings
             columnLayouts == rhs.columnLayouts &&
             language == rhs.language &&
             searchPanelHeight == rhs.searchPanelHeight &&
-            bottomPanelCollapsed == rhs.bottomPanelCollapsed;
+            bottomPanelCollapsed == rhs.bottomPanelCollapsed &&
+            attachmentListWidth == rhs.attachmentListWidth;
     }
 
     size_t toHash() const @safe nothrow
@@ -238,6 +242,7 @@ struct AppSettings
         hash = hashOf(language, hash);
         hash = hashOf(searchPanelHeight, hash);
         hash = hashOf(bottomPanelCollapsed, hash);
+        hash = hashOf(attachmentListWidth, hash);
         foreach (id, layout; columnLayouts) // in no order: summed
             hash += hashOf(layout, hashOf(id));
         return hash;
@@ -376,6 +381,7 @@ static JSONValue toJSON(in AppSettings settings)
     j.object["language"] = JSONValue(settings.language);
     j.object["searchPanelHeight"] = JSONValue(settings.searchPanelHeight);
     j.object["bottomPanelCollapsed"] = JSONValue(settings.bottomPanelCollapsed);
+    j.object["attachmentListWidth"] = JSONValue(settings.attachmentListWidth);
     if (settings.columnLayouts.length)
         j.object["columnLayouts"] = columnLayoutsToJson(settings.columnLayouts);
 
@@ -467,7 +473,8 @@ AppSettings mergeAppStateFromScript(const AppSettings base, const(char)[] appSta
 
 /// Reads what both the settings file and the state of the script hold: the
 /// window rect, the theme, the font size of the tables, whether their rows are
-/// single-line, whether their payload is monospace, the language, the height of the search panel and whether it is collapsed. Keys `j`
+/// single-line, whether their payload is monospace, the language, the height of the search panel and whether it is collapsed,
+/// the width of the list of the files sent in a log. Keys `j`
 /// doesn't have leave their values in `settings` (a key it no longer knows, as
 /// the sidePanelWidth of the removed side panel, is ignored).
 private void readPreferences(in JSONValue j, ref AppSettings settings)
@@ -492,6 +499,8 @@ private void readPreferences(in JSONValue j, ref AppSettings settings)
     if (const collapsed = "bottomPanelCollapsed" in j)
         if (collapsed.type == JSONType.true_ || collapsed.type == JSONType.false_)
             settings.bottomPanelCollapsed = collapsed.boolean;
+    if (const width = "attachmentListWidth" in j)
+        settings.attachmentListWidth = width.type == JSONType.string ? width.str : "";
 }
 
 void saveSettings(in AppSettings settings, string path = defaultSettingsPath())
@@ -546,6 +555,34 @@ unittest
     std.file.write(path, `{"theme": "dark", "singleLineRows": 1}`);
     const bad = loadSettings(path);
     assert(!bad.singleLineRows && bad.theme == "dark", "a value not a bool is ignored");
+}
+
+@("mergeAppStateFromScript: the width of the list of the files sent in a log comes from the script, kept when not sent")
+unittest
+{
+    AppSettings base;
+    assert(mergeAppStateFromScript(base, `{"attachmentListWidth": "240dip"}`).attachmentListWidth == "240dip");
+    base.attachmentListWidth = "240dip";
+    assert(mergeAppStateFromScript(base, `{"theme": "dark"}`).attachmentListWidth == "240dip", "kept when not sent");
+    AppSettings other = base;
+    assert(other == base && other.toHash == base.toHash, "copied, compared and hashed with the rest");
+    other.attachmentListWidth = "";
+    assert(other != base);
+}
+
+@("saveSettings: the width of the list of the files sent in a log is written and read back")
+unittest
+{
+    import std.file : remove, tempDir;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "app_settings_attachment_list.json");
+    scope (exit)
+        remove(path);
+    AppSettings settings;
+    settings.attachmentListWidth = "260dip";
+    saveSettings(settings, path);
+    assert(loadSettings(path).attachmentListWidth == "260dip");
 }
 
 @("mergeAppStateFromScript: single-line rows come from the script")

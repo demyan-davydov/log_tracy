@@ -13,7 +13,7 @@ import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
-import { attachmentRows, saveRefusal, saveStatus, selectionAfter } from "attachment-list.js";
+import { attachmentRows, listWidthToApply, saveRefusal, saveStatus, selectionAfter, textNote, viewerOf } from "attachment-list.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,
@@ -32,6 +32,20 @@ export function attachmentSaveEnded(result) {
     return saveStatus(save);
 }
 
+// The width of the list of the files ("240dip"), the same on the page of every document: the one
+// saved (settings), then the one its splitter was moved to last; null: the width of the markup
+let listWidth = null;
+
+// The width saved in the settings, at the start
+export function setAttachmentListWidth(width) {
+    listWidth = width;
+}
+
+// The width to save (getAppState), null if none is known
+export function attachmentListWidth() {
+    return listWidth;
+}
+
 // How often, at most, the list is read again while its file loads or its stream comes (ms)
 const refreshPeriod = 250;
 
@@ -48,12 +62,34 @@ export class AttachmentPanel {
         this.host = host;
         this.rows = []; // shown, attachmentRow of each file
         this.selected = null; // the id of the file selected
+        this.textShown = null; // "<id>:<state>" of the file whose text is shown: read anew when it changes
+        this.textNote = null; // the note under that text (textNote): shown at every render, not only when read
+        this.imageFailed = null; // the address of a picture Sciter couldn't show
         this.throttle = new Throttle(() => this.update(), refreshPeriod);
         this.root.on("click", ".attachment", (evt, item) => this.select(Number(item.getAttribute("data-id"))));
         this.root.on("click", ".btn-first-message", () => this.goTo(row => row.record));
         this.root.on("click", ".btn-last-message", () => this.goTo(row => row.lastRecord));
         this.root.on("click", ".btn-save-attachment", (evt, button) => this.save(button));
         page.on("click", ".btn-cancel-save", () => backend.cancelAttachmentSave());
+        // A picture Sciter couldn't read or decode (the backend gave nothing, its bytes are no picture): said so
+        this.root.on("error", ".preview-image", (evt, image) => {
+            this.imageFailed = image.getAttribute("src");
+            this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
+        });
+        // Its splitter moved: the width of the list for every document, measured as a frameset sizes it
+        this.root.on("statechange", () => {
+            const width = this.root.$(".attachment-list").state.box("width", "inner");
+            if (width > 0) listWidth = this.appliedWidth = `${Math.round(width)}dip`;
+        });
+        this.appliedWidth = null; // the width of the list given to the frameset last
+    }
+
+    // The width of the list another page set (or the settings): given to the frameset, if another
+    applyListWidth() {
+        const width = listWidthToApply(listWidth, this.appliedWidth);
+        if (!width) return;
+        this.appliedWidth = width;
+        this.root.frameset.state = [width, "*"];
     }
 
     // Asks where the file selected goes and starts its save; one that can't be saved now says why
@@ -91,9 +127,16 @@ export class AttachmentPanel {
     // Reads the list and shows it, if the page is seen (a hidden one is read when shown)
     update() {
         if (!this.host.shown()) return;
+        this.applyListWidth();
         const list = backend.attachments(this.docId);
         this.selected = selectionAfter(this.selected, list);
         this.render(attachmentRows(list));
+    }
+
+    // The language changed: the words of their states, and the note under a text, in it
+    languageChanged() {
+        this.textShown = null; // read again: its note is said anew
+        this.update();
     }
 
     // The page is hidden: no read waits for it
@@ -105,6 +148,8 @@ export class AttachmentPanel {
     reopened() {
         this.throttle.cancel();
         this.selected = null;
+        this.textShown = null;
+        this.textNote = null;
         this.update();
     }
 
@@ -142,7 +187,7 @@ export class AttachmentPanel {
         rows.forEach((row, i) => {
             const item = list.children[i];
             setText(item.$(".attachment-name"), row.name);
-            setText(item.$(".attachment-detail"), [row.size, row.state].filter(Boolean).join(" · "));
+            setText(item.$(".attachment-detail"), [row.size, row.type, row.state].filter(Boolean).join(" · "));
             setClass(item, "unnamed", row.unnamed);
             setClass(item, "selected", row.id === this.selected);
         });
@@ -171,10 +216,40 @@ export class AttachmentPanel {
         if (!row) return;
         setText(view.$(".attachment-title"), row.unnamed ? row.name : row.path);
         setClass(view.$(".attachment-title"), "unnamed", row.unnamed);
-        setText(view.$(".attachment-facts"), [row.size, row.state, row.progress].filter(Boolean).join(" · "));
+        setText(view.$(".attachment-facts"), [row.size, row.type, row.state, row.progress].filter(Boolean).join(" · "));
         setText(view.$(".attachment-date"), row.date);
         // Not off while it can't save: it says why when pressed, and shows it can't on hover (ux.md 9)
         setClass(view.$(".btn-save-attachment"), "refused", saveRefusal(row, save) !== null);
+        this.renderPreview(view.$(".attachment-preview"), row);
+    }
+
+    // What the file of `row` is: its picture (Sciter reads it by its address, anew when the address
+    // changes: with the state of the file), its text (read when another file or state is shown), or a note
+    renderPreview(preview, row) {
+        let viewer = viewerOf(row);
+        if (viewer.kind === "image" && viewer.src === this.imageFailed)
+            viewer = { kind: "note", text: tr("The picture can't be shown") };
+        let note = null; // under what is shown: {text, error}
+        if (viewer.kind === "image") {
+            const image = preview.$(".preview-image");
+            if (image.getAttribute("src") !== viewer.src) image.setAttribute("src", viewer.src);
+        } else if (viewer.kind === "note")
+            note = { text: viewer.text, error: false };
+        else {
+            const key = `${row.id}:${row.state}`;
+            if (this.textShown !== key) {
+                this.textShown = key;
+                const told = backend.attachmentText(this.docId, row.id);
+                setText(preview.$(".preview-text"), told.error ? "" : told.text);
+                this.textNote = textNote(told, row.bytes);
+            }
+            note = this.textNote;
+        }
+        setClass(preview, "image", viewer.kind === "image");
+        setClass(preview, "text", viewer.kind === "text");
+        setClass(preview, "note", note !== null);
+        setClass(preview, "error", note?.error === true);
+        if (note) setText(preview.$(".preview-note"), note.text);
     }
 }
 
