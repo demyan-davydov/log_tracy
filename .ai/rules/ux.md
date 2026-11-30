@@ -343,18 +343,31 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     The "Filters" tab has a dot after its name while some rule works on the log (an enabled,
     applied rule of an enabled set, markers too), so a filtered log is seen with another page
     open; the dot grows in and out, the tab keeps its width.
-43. **File Info.** Path, Size (physical size with the record count next to it, of what is kept;
+43. **File Info.** A head of two lines with no labels, the values tell what they are (only "FIBEX"
+    has its label: its path would read as the log's); the files sent in the log under it take the
+    rest of the page. The first line is the path (a stream's address), one line cut in its middle,
+    whole in the tooltip. The second line has the pieces below, separated by " · ", each going to the
+    next line whole on a narrow page (the FIBEX path may wrap); a note of the FIBEX goes under it.
+    The pieces: the size (physical size with the record count next to it, of what is kept;
     for a stream whose earliest records its ring let go, "· N earlier records removed" after it,
     muted, wrapped as one piece; "· earlier records removed" with no count for a log opened anew
-    over such a capture, which counts its records from 0), Format (a plate
+    over such a capture, which counts its records from 0), the format (a plate
     with a ground, as the badge of a file of the New Tab, adding no height to the line; with
     "Reopen as" after it, rule 51; none for a log with no format, its file lost), and for a DLT
-    log FIBEX last: the path of the FIBEX with "file" or "folder" after it (or that there is
+    log the FIBEX last: the path of the FIBEX with "file" or "folder" after it (or that there is
     none; the remembered one muted while it is read or if it can't be), a note under
-    it (reading, or why it can't be read: the one before stays), and the links "file..." and
+    the line (reading, or why it can't be read: the one before stays), and the links "file..." and
     "folder..." after "Load" (the system dialogs pick files or folders, not both) and the cross
-    that unloads (links of rule 53). No Name row
-    (the tab shows it). Every value that carries information is selectable.
+    that unloads (links of rule 53). No name
+    (the tab shows it). Every value that carries information is selectable. The list of the files and
+    the file selected look as the sections and a section of Settings: the list on their ground with
+    a line on its right edge, the file on the ground of the window. A file of the list: its
+    name, under it a smaller line (0.85em) of its state by a mark of a shape and a color (receiving,
+    complete, incomplete, failed; the state and how much came in its tooltip), its size and its type
+    on a plate (as the format of the log, with a light edge drawn inside; no "·" between them), and
+    Save... (a link) on the right while it is selected. The file selected on the right: its name or
+    path on a line, then one smaller line of its size, type on its plate, state in words and date,
+    the links to its first and last message; what it holds takes the rest of the height.
 44. **Filters as chips.** The Filters page shows a block per filter set: its head (switch,
     name, buttons) on its own line, as wide as its content, its buttons shown right of the
     name only while the mouse is on the head (no animation); a double-click on the name edits

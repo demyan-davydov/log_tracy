@@ -39,6 +39,21 @@ test("a row: the state in words", () => {
     assert.equal(attachmentRow({ ...file, state: "failed" }).state, "transfer failed");
 });
 
+test("a row: its state as the list marks it, an unknown one as incomplete", () => {
+    assert.equal(attachmentRow({ ...file, state: "sending" }).mark, "sending");
+    assert.equal(attachmentRow({ ...file, state: "complete" }).mark, "complete");
+    assert.equal(attachmentRow({ ...file, state: "incomplete" }).mark, "incomplete");
+    assert.equal(attachmentRow({ ...file, state: "failed" }).mark, "failed");
+    assert.equal(attachmentRow({ ...file, state: "" }).mark, "incomplete");
+});
+
+test("a row: the tooltip of its mark, the state and how much came while it comes or is incomplete", () => {
+    assert.equal(attachmentRow(file).stateTip, "incomplete · 32\u00a0590 of 116\u00a0681 packets, 27%");
+    assert.equal(attachmentRow({ ...file, state: "sending", received: 1 }).stateTip, "receiving · 1 of 116\u00a0681 packets, 0%");
+    assert.equal(attachmentRow({ ...file, state: "complete", received: 116_681 }).stateTip, "complete");
+    assert.equal(attachmentRow({ ...file, state: "failed" }).stateTip, "transfer failed");
+});
+
 test("a row: how much came, while it comes and when it is incomplete; nothing for a whole file", () => {
     assert.equal(attachmentRow(file).progress, "32\u00a0590 of 116\u00a0681 packets, 27%");
     assert.equal(attachmentRow({ ...file, state: "sending", received: 116_680 }).progress,
@@ -96,6 +111,14 @@ test("a row: its type in words, by the id the backend gives", () => {
     assert.equal(attachmentRow({ ...file, type: "png", kind: "image" }).type, "PNG");
     assert.equal(attachmentRow({ ...file, type: "text", kind: "text" }).type, "text");
     assert.equal(attachmentRow({ ...file, type: "binary", kind: "binary" }).type, "binary");
+});
+
+test("a row: the class of the plate of its type, the id with a dash for a dot; binary for none", () => {
+    assert.equal(attachmentRow(file).formatClass, "tar-lz4");
+    assert.equal(attachmentRow({ ...file, type: "png" }).formatClass, "png");
+    assert.equal(attachmentRow({ ...file, type: "text" }).formatClass, "text");
+    assert.equal(attachmentRow({ ...file, type: "binary" }).formatClass, "binary");
+    assert.equal(attachmentRow({ ...file, type: "" }).formatClass, "binary");
 });
 
 test("what the right part shows of a file: its picture, its text, or a note", () => {

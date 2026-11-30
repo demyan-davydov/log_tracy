@@ -30,10 +30,14 @@ function progressText(a) {
 
 // The row of the file `a` of backend.attachments: {id, name (without its folders), path (as the
 // writer gave it), unnamed (its start is not in the log), size (null if unknown), state, progress
-// (progressText), date, record, lastRecord (its first and last messages), canSave, saveName (saveName),
-// type (in words), kind and preview (utils/file_type, viewerOf)}
+// (progressText), mark (the state as the list marks it: "sending", "complete", "incomplete", "failed"),
+// stateTip (the tooltip of the mark: the state and how much came), date, record, lastRecord (its first
+// and last messages), canSave, saveName (saveName), type (in words), formatClass (the class of the plate
+// of its type: file-formats.css), kind and preview (utils/file_type, viewerOf)}
 export function attachmentRow(a) {
     const unnamed = !a.name;
+    const state = stateText(a.state);
+    const progress = progressText(a);
     return {
         id: a.id,
         name: unnamed ? tr("No name, its start is not in the log") : a.name.replace(/^.*[\\/]/, ""),
@@ -41,14 +45,17 @@ export function attachmentRow(a) {
         unnamed,
         size: unnamed ? null : sizeText(a.size),
         bytes: a.size,
-        state: stateText(a.state),
-        progress: progressText(a),
+        state,
+        progress,
+        mark: ["sending", "complete", "failed"].includes(a.state) ? a.state : "incomplete", // as stateText
+        stateTip: [state, progress].filter(Boolean).join(" · "),
         date: a.date,
         record: a.record,
         lastRecord: a.lastRecord,
         canSave: canSave(a),
         saveName: saveName(a),
         type: typeText(a),
+        formatClass: formatClass(a),
         kind: a.kind,
         preview: a.preview,
     };
@@ -120,6 +127,13 @@ function typeText(a) {
     if (a.type === "text") return trc("file type", "text");
     if (!a.type || a.type === "binary") return trc("file type", "binary");
     return a.type.toUpperCase();
+}
+
+// The class of the plate of the type of the file `a` (file-formats.css): its id (utils/file_type), a dash
+// for a dot ("tar.lz4" is tar-lz4); "binary" for a file of no type known
+function formatClass(a) {
+    if (!a.type || a.type === "binary") return "binary";
+    return a.type.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 }
 
 // What the right part shows of the file of `row`: {kind: "image", src} its picture (by the address

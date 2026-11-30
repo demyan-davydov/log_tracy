@@ -3,17 +3,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { droppedText, fileInfoRows, groupDigits, sizeText } from "../../resources/file-info.js";
+import { droppedText, fileInfoHeader, groupDigits, sizeText } from "../../resources/file-info.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
 const info = { name: "a.dlt", path: "/logs/a.dlt", format: "DLT", formatId: "dlt", detectedId: "text", bytes: 257_215_283, records: 1234567 };
 
-test("the rows: the full path, the size with the number of records, the format last", () => {
-    assert.deepEqual(fileInfoRows(info, "ready"), [
-        { label: "Path", value: "/logs/a.dlt" },
-        { label: "Size", value: "245.3 MB · 1 234 567 records", dropped: null },
-        { label: "Format", value: "DLT", openAs: { current: "dlt", detected: "text" } },
-    ]);
+test("the head: the full path, the size with the number of records, the format to open it anew in; no labels", () => {
+    assert.deepEqual(fileInfoHeader(info, "ready"), {
+        path: "/logs/a.dlt",
+        size: "245.3 MB · 1 234 567 records",
+        dropped: null,
+        format: { name: "DLT", current: "dlt", detected: "text" },
+        fibex: null,
+    });
 });
 
 // The ring of a stream let its head go (documentInfo: firstRecord, the records gone; openedTrimmed,
@@ -28,8 +30,9 @@ test("a log whose head is all there tells nothing gone, its size as before", () 
 });
 
 test("a stream whose head went tells how many earlier records went, after the size it keeps", () => {
-    assert.deepEqual(fileInfoRows(trimmed, "ready")[1],
-        { label: "Size", value: "245.3 MB · 1 234 567 records", dropped: "· 5 000 000 earlier records removed" });
+    const head = fileInfoHeader(trimmed, "ready");
+    assert.equal(head.size, "245.3 MB · 1 234 567 records");
+    assert.equal(head.dropped, "· 5 000 000 earlier records removed");
     assert.equal(droppedText(trimmed), "5 000 000 earlier records removed", "the text alone, for any place");
 });
 
@@ -44,10 +47,12 @@ test("a log opened anew over a capture whose head went tells it went, not how mu
 });
 
 test("what went stays apart from the count while it loads or after a failed load", () => {
-    assert.deepEqual(fileInfoRows(trimmed, "loadingFile")[1],
-        { label: "Size", value: "245.3 MB · 1 234 567 records, loading...", dropped: "· 5 000 000 earlier records removed" });
-    assert.deepEqual(fileInfoRows(trimmed, "loadFailed")[1],
-        { label: "Size", value: "245.3 MB · 1 234 567 records, not loaded completely", dropped: "· 5 000 000 earlier records removed" });
+    const loading = fileInfoHeader(trimmed, "loadingFile");
+    assert.equal(loading.size, "245.3 MB · 1 234 567 records, loading...");
+    assert.equal(loading.dropped, "· 5 000 000 earlier records removed");
+    const failed = fileInfoHeader(trimmed, "loadFailed");
+    assert.equal(failed.size, "245.3 MB · 1 234 567 records, not loaded completely");
+    assert.equal(failed.dropped, "· 5 000 000 earlier records removed");
 });
 
 test("in russian: what went agrees with its count by the catalog", () => {
@@ -63,31 +68,29 @@ test("in russian: what went agrees with its count by the catalog", () => {
     }
 });
 
-test("a stream has an address, not a path", () => {
-    const row = fileInfoRows({ ...info, path: "tcp://127.0.0.1:3490", stream: true }, "ready")[0];
-    assert.deepEqual(row, { label: "Address", value: "tcp://127.0.0.1:3490" });
+test("a stream shows its address where a file shows its path", () => {
+    assert.equal(fileInfoHeader({ ...info, path: "tcp://127.0.0.1:3490", stream: true }, "ready").path, "tcp://127.0.0.1:3490");
 });
 
 test("a log with no format (its file lost) offers no Open as", () => {
-    const row = fileInfoRows({ ...info, format: "", formatId: "" }, "ready")[2];
-    assert.deepEqual(row, { label: "Format", value: "" });
+    assert.equal(fileInfoHeader({ ...info, format: "", formatId: "" }, "ready").format, null);
 });
 
 test("one record is a record", () => {
-    assert.equal(fileInfoRows({ ...info, records: 1 }, "ready")[1].value, "245.3 MB · 1 record");
+    assert.equal(fileInfoHeader({ ...info, records: 1 }, "ready").size, "245.3 MB · 1 record");
 });
 
 test("while the file loads the number of records is the count so far", () => {
-    assert.equal(fileInfoRows(info, "loadingFile")[1].value, "245.3 MB · 1 234 567 records, loading...");
+    assert.equal(fileInfoHeader(info, "loadingFile").size, "245.3 MB · 1 234 567 records, loading...");
 });
 
 test("after a failed load the number of records is only of the part loaded", () => {
-    assert.equal(fileInfoRows(info, "loadFailed")[1].value,
+    assert.equal(fileInfoHeader(info, "loadFailed").size,
         "245.3 MB · 1\u00a0234\u00a0567 records, not loaded completely");
 });
 
-test("a document that isn't open has no rows", () => {
-    assert.deepEqual(fileInfoRows(null, "ready"), []);
+test("a document that isn't open has no head", () => {
+    assert.equal(fileInfoHeader(null, "ready"), null);
 });
 
 test("digits are grouped by three with a no-break space", () => {
@@ -113,18 +116,18 @@ test("a size that rounds up to 1024 of a unit is shown in the next one", () => {
     assert.equal(sizeText(1024 ** 3 - 1), "1.0 GB");
 });
 
-// The FIBEX row: descriptions of documentInfo (source/ui/app_session.d, documentInfoJson)
+// The FIBEX part: descriptions of documentInfo (source/ui/app_session.d, documentInfoJson)
 const none = { taken: "", folder: false, choice: "", read: "", reading: false, problem: "" };
-const fibexRow = (descriptions) => fileInfoRows({ ...info, descriptions }, "ready")[3];
+const fibexRow = (descriptions) => fileInfoHeader({ ...info, descriptions }, "ready").fibex;
 
-test("a log that takes no FIBEX has no FIBEX row", () => {
-    assert.equal(fileInfoRows({ ...info, descriptions: null }, "ready").length, 3);
-    assert.equal(fileInfoRows(info, "ready").length, 3);
+test("a log that takes no FIBEX has no FIBEX part", () => {
+    assert.equal(fileInfoHeader({ ...info, descriptions: null }, "ready").fibex, null);
+    assert.equal(fileInfoHeader(info, "ready").fibex, null);
 });
 
-test("the FIBEX row last: none, nothing to unload", () => {
+test("the FIBEX part: none, nothing to unload", () => {
     assert.deepEqual(fibexRow(none), {
-        label: "FIBEX", value: "None", descriptions: { kind: "", muted: true, none: true, note: "", error: false, hasPath: false, canUnload: false },
+        value: "None", descriptions: { kind: "", muted: true, none: true, note: "", error: false, hasPath: false, canUnload: false },
     });
 });
 

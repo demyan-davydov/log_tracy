@@ -26,7 +26,6 @@
     --page-mcp-bg: #23202b;
     /* a hovered element on the Filters page, of its tint */
     --page-filters-hover: #2b3a30;
-    --page-file-info-hover: #2a3340; /* a file of the list under the mouse, on the File Info page */
     /* the bar of the loading progress on a tab: the track, the loaded part */
     --tab-progress-bg: #4a4a4e;
     --tab-progress-done: #0078d7;
@@ -35,6 +34,11 @@
     --stream-retrying: #e6b422;
     --stream-ended: #8a8a8a;
     --stream-failed: #ff5252;
+    /* The mark of a file sent in the log (File Info): receiving, complete, incomplete, failed (trial values) */
+    --file-receiving: #4ea1ff;
+    --file-complete: #4cc764;
+    --file-incomplete: #e6b422;
+    --file-failed: #ff5252;
 
     /* The list of sections of Settings; the labels of values */
     --bg-sidebar: #252526;

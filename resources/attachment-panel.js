@@ -179,15 +179,25 @@ export class AttachmentPanel {
         if (!same) {
             list.innerHTML = "";
             for (const row of rows)
+                // Its name; under it its state by a mark (the state and how much came in its tooltip),
+                // its size and type, and Save... while it is selected
                 list.append(<li class="attachment" data-id={String(row.id)}>
                     <div class="attachment-name" />
-                    <div class="attachment-detail" />
+                    <div class="attachment-line2">
+                        <span class="attachment-mark" />
+                        <span class="attachment-detail"><span class="attachment-size" /><span class="file-format" /></span>
+                        <span class="text-link btn-save-attachment">{tr("Save...")}</span>
+                    </div>
                 </li>);
         }
         rows.forEach((row, i) => {
             const item = list.children[i];
             setText(item.$(".attachment-name"), row.name);
-            setText(item.$(".attachment-detail"), [row.size, row.type, row.state].filter(Boolean).join(" · "));
+            renderSizeAndType(item.$(".attachment-detail"), row);
+            const mark = item.$(".attachment-mark");
+            if (mark.getAttribute("mark") !== row.mark) mark.setAttribute("mark", row.mark);
+            if (mark.getAttribute("title") !== row.stateTip) mark.setAttribute("title", row.stateTip);
+            setText(item.$(".btn-save-attachment"), tr("Save...")); // the items stay over a change of the language
             setClass(item, "unnamed", row.unnamed);
             setClass(item, "selected", row.id === this.selected);
         });
@@ -216,10 +226,15 @@ export class AttachmentPanel {
         if (!row) return;
         setText(view.$(".attachment-title"), row.unnamed ? row.name : row.path);
         setClass(view.$(".attachment-title"), "unnamed", row.unnamed);
-        setText(view.$(".attachment-facts"), [row.size, row.type, row.state, row.progress].filter(Boolean).join(" · "));
-        setText(view.$(".attachment-date"), row.date);
-        // Not off while it can't save: it says why when pressed, and shows it can't on hover (ux.md 9)
-        setClass(view.$(".btn-save-attachment"), "refused", saveRefusal(row, save) !== null);
+        const facts = view.$(".attachment-facts");
+        renderSizeAndType(facts, row);
+        const more = [row.state, row.progress, row.date].filter(Boolean).join(" · ");
+        setText(facts.$(".attachment-more"), more && `· ${more}`);
+        setClass(facts.$(".attachment-more"), "empty", !more);
+        // Save... of its row: not off while it can't save, it says why when pressed, and shows it can't on
+        // hover (ux.md 9)
+        const saveLink = this.root.$(`.attachment[data-id="${row.id}"] .btn-save-attachment`);
+        if (saveLink) setClass(saveLink, "refused", saveRefusal(row, save) !== null);
         this.renderPreview(view.$(".attachment-preview"), row);
     }
 
@@ -251,6 +266,17 @@ export class AttachmentPanel {
         setClass(preview, "error", note?.error === true);
         if (note) setText(preview.$(".preview-note"), note.text);
     }
+}
+
+// The size of the file of `row` and its type on a plate (file-formats.css: the class of its type), in
+// `box`, its .attachment-size and .file-format; no size for a file whose start is not in the log
+function renderSizeAndType(box, row) {
+    const size = box.$(".attachment-size"), plate = box.$(".file-format");
+    setText(size, row.size ?? "");
+    setClass(size, "empty", !row.size);
+    setText(plate, row.type);
+    const className = `file-format ${row.formatClass}`;
+    if (plate.className !== className) plate.className = className;
 }
 
 // Sets the text of `element` only when it changed: a value being selected stays selected
