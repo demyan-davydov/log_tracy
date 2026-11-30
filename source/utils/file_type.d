@@ -64,6 +64,29 @@ private string extensionOf(string name)
     return last;
 }
 
+//! A Matroska file (EBML) as WebM or MKV, by the DocType of its header: its element 42 82, a size of
+//! one byte (80 | length), the text. With no DocType in the first bytes: by `ext`, else MKV
+private string matroskaId(const(ubyte)[] h, string ext)
+{
+    enum headerScan = 64; // the EBML header of ffmpeg and mkvmerge puts the DocType within it
+    const scan = h.length < headerScan ? h : h[0 .. headerScan];
+    foreach (i; 4 .. scan.length >= 3 ? scan.length - 2 : 4)
+    {
+        if (scan[i] != 0x42 || scan[i + 1] != 0x82 || (scan[i + 2] & 0x80) == 0)
+            continue;
+        const length = scan[i + 2] & 0x7F, from = i + 3;
+        if (from + length > h.length)
+            break;
+        const docType = cast(const(char)[]) h[from .. from + length];
+        if (docType == "webm")
+            return "webm";
+        if (docType == "matroska")
+            return "mkv";
+        break;
+    }
+    return ext == "webm" ? "webm" : "mkv";
+}
+
 //! The type the first bytes tell, id "" if none; `ext`: of the name (a compressed tar by it)
 private FileType bySignature(const(ubyte)[] h, string ext)
 {
@@ -108,7 +131,7 @@ private FileType bySignature(const(ubyte)[] h, string ext)
         return FileType("mp4", FileKind.video);
     }
     if (at(0, "\x1A\x45\xDF\xA3"))
-        return FileType("webm", FileKind.video);
+        return FileType(matroskaId(h, ext), FileKind.video);
     if (at(0, "%PDF-"))
         return FileType("pdf", FileKind.document);
     if (at(0, "PK\x03\x04"))
@@ -294,6 +317,20 @@ unittest
     assert(fileTypeOf(bytes("\x00\x00\x00\x14ftypqt  "), "a.mov").id == "mov");
     assert(fileTypeOf(bytes("\x00\x00\x00\x1CftypM4A "), "a.m4a") == FileType("m4a", FileKind.audio, "m4a"));
     assert(fileTypeOf(cast(const(ubyte)[]) x"1A45DFA39F4286", "a.webm").id == "webm");
+}
+
+@("fileTypeOf: Matroska and WebM told apart by the DocType of their EBML header")
+unittest
+{
+    // The headers ffmpeg writes: EBML ... DocType (42 82, its size, the text) ...
+    const mkv = cast(const(ubyte)[]) x"1A45DFA3A3428681014287F7810142F2810442F381084282886D6174726F736B61428781";
+    const webm = cast(const(ubyte)[]) x"1A45DFA39F428681014287F7810142F2810442F381084282847765626D428781";
+    assert(fileTypeOf(mkv, "clip.mkv") == FileType("mkv", FileKind.video, "mkv"));
+    assert(fileTypeOf(mkv, "clip.webm").id == "mkv", "the bytes over the name");
+    assert(fileTypeOf(webm, "clip.mkv").id == "webm", "the bytes over the name");
+    assert(fileTypeOf(cast(const(ubyte)[]) x"1A45DFA3", "clip.mkv").id == "mkv", "no DocType: by the name");
+    assert(fileTypeOf(cast(const(ubyte)[]) x"1A45DFA3", "clip").id == "mkv", "no DocType, no name: Matroska");
+    assert(fileTypeOf(cast(const(ubyte)[]) x"1A45DFA3A34282FF", "clip.webm").id == "webm", "a DocType cut short");
 }
 
 @("fileTypeOf: archives and compressed files; a compressed tar by its name too")
