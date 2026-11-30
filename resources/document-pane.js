@@ -121,7 +121,7 @@ function renderPane(splitters) {
                     Sciter drops a plain one at the end of its span, and the "·" goes to the next line with its piece */}
                 <div class="file-info">
                     <div class="file-path" />
-                    <div class="file-facts small-text">
+                    <div class="file-facts details">
                         <span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span>
                         <span class="format-part"><span class="fact-sep">{" ·\u00a0"}</span><span class="format-cell" /></span>
                         <span class="fibex-part"><span class="fact-sep">{" ·\u00a0"}</span><span class="fibex-label">FIBEX</span>{"\u00a0"}<span class="fibex-cell" /></span>
@@ -139,7 +139,7 @@ function renderPane(splitters) {
                             {/* One line, its pieces wrapped whole on a narrow page: what the file is and its
                                 date, where its messages are (Save... is in its row of the list); the rest of the
                                 height for what it holds */}
-                            <div class="attachment-line">
+                            <div class="attachment-line details">
                                 <span class="attachment-facts"><span class="attachment-size" /><span class="file-format" /><span class="attachment-more" /></span>
                                 <span class="attachment-links">
                                     <span class="text-link btn-first-message" data-tr="Go to first message" />

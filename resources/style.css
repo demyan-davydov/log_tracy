@@ -8,6 +8,14 @@ html {
     background: var(--bg-main);
 }
 
+/* The sizes of the text smaller than the body's, in points as the titles (a size of text, not of a space
+   around it): the secondary text (.hint, .error-note, .details, the captions of a slider) and the marks of
+   a few letters (the switches of a chip, the format on a plate of a recent file) */
+:root {
+    --font-small: 9pt;
+    --font-tiny: 8pt;
+}
+
 body {
     margin: 0;
     padding: 0;
@@ -99,7 +107,7 @@ header {
     border-radius: 4dip;
     background: var(--bg-header);
     font-family: inherit;
-    font-size: 0.9em;
+    font-size: 0.9em; /* in em: a key in the line of the title, sized by the title */
     font-weight: 400;
 }
 
@@ -108,14 +116,28 @@ header {
     margin-top: 28dip;
 }
 
-.small-text {
-    font-size: 9pt;
+/* The secondary text, smaller and grey. A hint: what a setting or a field does, what a part shows
+   when it has nothing */
+.hint {
+    font-size: var(--font-small);
+    color: var(--text-label);
+}
+
+/* What is wrong with a field or a rule, under it */
+.error-note {
+    font-size: var(--font-small);
+    color: var(--log-error);
+}
+
+/* The details of an item under or beside its name: the size, the format, the date, the folder of a file */
+.details {
+    font-size: var(--font-small);
     color: var(--text-label);
 }
 
 .recent-files-header {
     margin: 0 10dip 6dip;
-    font-size: 0.9em;
+    font-size: var(--font-small);
     font-weight: 600;
     color: var(--text-label);
 }
@@ -142,7 +164,7 @@ header {
     border-radius: 6dip;
     background: var(--bg-header);
     color: var(--text-label);
-    font-size: 8pt;
+    font-size: var(--font-tiny);
     font-weight: 700;
     line-height: 30dip;
     text-align: center;
@@ -179,9 +201,7 @@ header {
 /* When the file was worked with last, or "Opened" for an open one */
 .recent-file-when {
     margin-left: 8dip;
-    font-size: 0.9em;
     white-space: nowrap;
-    color: var(--text-label);
 }
 
 .recent-file-when.opened {
@@ -233,11 +253,9 @@ header {
 .recent-file-note {
     width: *;
     margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
-    font-size: 0.9em;
     overflow-x: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    color: var(--text-label);
 }
 
 .recent-file.failed .recent-file-note {
@@ -247,8 +265,6 @@ header {
 /* Folders have separators: path-ellipsis cuts them in the middle */
 .recent-file-dir {
     margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
-    font-size: 0.9em;
-    color: var(--text-label);
     text-overflow: path-ellipsis;
 }
 
@@ -616,7 +632,7 @@ frameset > splitter:active {
 
 .bottom-tab .bottom-tab-name {
     margin: * 0; /* Sciter: flexible margins center it vertically */
-    font-size: 9pt;
+    font-size: var(--font-small);
 }
 
 /* A page and its active tab share the page's color (--page-<page>-bg); an
@@ -810,8 +826,6 @@ span.text-link[type=menu] {
 .filters-empty {
     margin: * 0; /* Sciter: flexible margins center it vertically */
     text-align: center;
-    color: var(--text-label);
-    font-size: 0.9em;
 }
 
 /* A block per set: its head, then its rules as chips wrapping under it,
@@ -915,15 +929,8 @@ input[type=text].filter-name-edit {
 }
 
 /* Why a rule isn't applied: under the chips of its set, across the row */
-.filter-no-rules {
-    color: var(--text-label);
-    font-size: 0.9em;
-}
-
 .filter-note {
     padding: 0 0 2pt 40dip; /* under the chips */
-    font-size: 0.9em;
-    color: var(--log-error);
 }
 
 /* Takes what the chip leaves, cut when the chip reaches its max-width. Its
@@ -1244,11 +1251,10 @@ input[type=text].filter-name-edit {
     text-overflow: path-ellipsis;
 }
 
-/* The second line of a file, smaller: its mark, its size and type (cut first), Save... of the file selected */
+/* The second line of a file (.details): its mark, its size and type (cut first), Save... of the file selected */
 .attachment-line2 {
     flow: horizontal;
     vertical-align: middle;
-    font-size: 0.9em;
 }
 
 .attachment-detail {
@@ -1293,11 +1299,6 @@ input[type=text].filter-name-edit {
     font-style: italic;
 }
 
-.attachment-detail,
-.attachment-facts {
-    color: var(--text-label);
-}
-
 /* The file selected: what it is and where its messages are; "Select a file" while none is. On the
    ground of the window, as a section of the Settings */
 .attachment-view {
@@ -1329,14 +1330,13 @@ input[type=text].filter-name-edit {
     cursor: text;
 }
 
-/* Its size, type, state and date, its links on one line, smaller, as the line under a file of the list;
+/* Its size, type, state and date, its links on one line (.details, as the line under a file of the list);
    on a narrow page a piece goes to the next line whole */
 .attachment-line {
     flow: horizontal-wrap;
     border-spacing: 2pt 12dip;
     vertical-align: middle;
     padding-top: 2pt;
-    font-size: 0.9em;
 }
 
 /* The type of a file on a plate, as the format of the log in the head of the page, with a light edge
@@ -1703,7 +1703,7 @@ button.primary {
     width: 40dip;
     margin-left: -20dip; /* left: its middle, set by the script */
     flow: vertical;
-    font-size: 0.9em;
+    font-size: var(--font-small);
     color: var(--text-label);
 }
 .slider-tick { width: 1dip; height: 4dip; margin: 0 *; background: var(--text-label); }
@@ -1727,7 +1727,7 @@ button.primary {
     margin-left: -40dip; /* left: its middle, set by the script */
     text-align: center;
     white-space: nowrap;
-    font-size: 0.9em;
+    font-size: var(--font-small);
 }
 /* At an end of the track: from its left end, or up to its right one */
 .slider-label.start { margin-left: -10dip; text-align: left; }

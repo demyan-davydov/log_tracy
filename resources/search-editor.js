@@ -165,8 +165,8 @@ export class SearchEditor {
             if (i === chips.length) break;
             const chip = chips[i];
             root.append(<span class={`chip ${matchColorClass(chip.color ?? i)}`} data-chip={i}>
-                <span class="chip-toggle chip-regex" data-tr-title="Regular expression">.*</span>
-                <span class="chip-toggle chip-case" data-tr-title="Match case">Aa</span>
+                <span class="chip-toggle flag-mark chip-regex" data-tr-title="Regular expression">.*</span>
+                <span class="chip-toggle flag-mark chip-case" data-tr-title="Match case">Aa</span>
                 <span class="chip-text"></span>
             </span>);
             root.lastElementChild.$(".chip-text").value = chip.text;
@@ -507,8 +507,8 @@ export class SearchEditor {
                 <div class="history-chips">
                     {assignColors(query, matchColorCount).map(chip =>
                         <span class={`history-chip ${matchColorClass(chip.color)}`}>
-                            {chip.isRegex ? <span class="history-flag">.*</span> : ""}
-                            {chip.matchCase ? <span class="history-flag">Aa</span> : ""}
+                            {chip.isRegex ? <span class="history-flag flag-mark">.*</span> : ""}
+                            {chip.matchCase ? <span class="history-flag flag-mark">Aa</span> : ""}
                             <span class={chip.isRegex ? "history-text regex" : "history-text"}>{chip.text}</span>
                         </span>)}
                 </div>

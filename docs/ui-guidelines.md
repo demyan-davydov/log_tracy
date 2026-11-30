@@ -32,9 +32,11 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Title** | `12pt` (compact status: `10pt`) | `600` | `var(--text-main)` | `.placeholder-title`, `.section-title` (Settings), `.status-title` |
 | **Base Body / Controls** | `1em` | `400` | `var(--text-main)` | `body`, `.row`, `.tab`, кнопки, поля ввода |
-| **Secondary / Hints** | `0.9em` | `400` (Opened: `600`) | `var(--text-label)` | `.hint`, `.filters-empty`, `.recent-file-dir`, `.recent-file-when` |
-| **Micro / Badges** | `0.8em` / `10dip` | `700` (бейджи), `400` (флаги) | `var(--text-label)` | `.chip-toggle`, `.recent-file-badge`, `.history-flag` |
-| **Error / Alerts** | `0.9em` | `400` | `var(--log-error)` | `.filter-note`, `.recent-file-note`, `.row-error` |
+| **Secondary / Hints** | `var(--font-small)` (9pt) | `400` | `var(--text-label)` | `.hint` (пояснения, пустые состояния), `.details` (сведения о файле: размер, формат, дата, папка), подписи ползунка, `.recent-files-header` (`600`) |
+| **Micro / Badges** | `var(--font-tiny)` (8pt) | `700` (бейджи), `400` (флаги) | `var(--text-label)` | `.flag-mark` (`.*` и `Aa` чипа и истории), `.recent-file-badge` |
+| **Error / Alerts** | `var(--font-small)` (9pt) | `400` | `var(--log-error)` | `.error-note` (ошибка под полем или правилом) |
+
+Размер текста задаётся в пунктах: мелкий текст — переменными `--font-small` и `--font-tiny` (`:root` в `style.css`), чаще через общий класс по смыслу (`.hint`, `.error-note`, `.details`, `.flag-mark`), а не числом в каждом стиле. В `em` — только размер, который следует за окружающим текстом (клавиша `kbd` в строке заголовка).
 
 ---
 

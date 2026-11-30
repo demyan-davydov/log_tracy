@@ -181,7 +181,7 @@ function renderPlaceholder() {
                 <div class="recent-file-head">
                     <div class="recent-file-name">{name}</div>
                 </div>
-                <div class="recent-file-dir">{dir}</div>
+                <div class="recent-file-dir details">{dir}</div>
             </div>
             {recentFileMenuButton({ exists, opened, stream, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, formats })}
         </div>;
@@ -190,16 +190,16 @@ function renderPlaceholder() {
         // Right of the name: an open file is only switched to; the others show
         // when they were worked with last, if that is known
         if (opened)
-            added.$(".recent-file-head").append(<div class="recent-file-when opened">{tr("Opened")}</div>);
+            added.$(".recent-file-head").append(<div class="recent-file-when details opened">{tr("Opened")}</div>);
         else if (lastUsed)
-            added.$(".recent-file-head").append(<div class="recent-file-when">{lastUsedText(lastUsed, now)}</div>);
+            added.$(".recent-file-head").append(<div class="recent-file-when details">{lastUsedText(lastUsed, now)}</div>);
         // Under the path: why the file can't be opened
         const failure = win.failure;
         const failed = failure && failure.path === path;
         if (failed || !exists) {
             added.classList.add(failed ? "failed" : "missing");
             const note = failed ? failureNote(failure) : tr("File not found");
-            added.$(".recent-file-text").append(<div class="recent-file-note">{note}</div>);
+            added.$(".recent-file-text").append(<div class="recent-file-note details">{note}</div>);
         }
     }
 }

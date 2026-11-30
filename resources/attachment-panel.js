@@ -195,7 +195,7 @@ export class AttachmentPanel {
                 // its size and type, and Save... while it is selected
                 list.append(<li class="attachment" data-id={String(row.id)}>
                     <div class="attachment-name" />
-                    <div class="attachment-line2">
+                    <div class="attachment-line2 details">
                         <span class="attachment-mark" />
                         <span class="attachment-detail"><span class="attachment-size" /><span class="file-format" /></span>
                         <span class="text-link btn-save-attachment">{tr("Save...")}</span>

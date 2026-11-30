@@ -456,3 +456,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 59. **The kinds of streams go in one order: UART, TCP, UDP**, wherever they are listed (the
     buttons of the stream dialog, the hint of the start screen): TCP and UDP side by side, as
     the related ones.
+62. **Text sizes in points, by meaning.** A size of text is in points, not in em: em is for a
+    space or a size that follows the text around it (a key in a line of a title). The text
+    smaller than the body's takes the variables of `style.css` (`--font-small` 9pt,
+    `--font-tiny` 8pt), mostly through a shared class of what the text is: `.hint` (what a
+    setting or a field does, an empty state), `.error-note` (what is wrong, under a field or a
+    rule), `.details` (the size, format, date, folder of a file), `.flag-mark` (the `.*` and `Aa`
+    of a chip). Related elements share the class, never a copied number.

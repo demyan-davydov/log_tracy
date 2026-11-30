@@ -115,10 +115,14 @@
     background: var(--chip-edge-space);
 }
 
-/* The switches of a chip, on its left: always shown, so nothing moves when one
+/* A mark of a switch of a chip (.* a regular expression, Aa the case): on the chip and in the history */
+.flag-mark {
+    font-size: var(--font-tiny);
+}
+
+/* The switches of a chip (.flag-mark), on its left: always shown, so nothing moves when one
    is switched; the ones on are accented */
 .chip-editor .chip-toggle {
-    font-size: 0.8em;
     line-height: 1.6em;
     padding: 0 2dip;
     color: var(--text-label);
@@ -227,7 +231,6 @@ popup.search-history .history-chip {
 }
 
 popup.search-history .history-flag {
-    font-size: 0.8em;
     color: var(--border-focus);
     padding-right: 3dip;
     vertical-align: middle;
