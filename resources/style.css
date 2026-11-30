@@ -1296,6 +1296,7 @@ input[type=text].filter-name-edit {
 /* The file selected: what it is and where its messages are; "Select a file" while none is. On the
    ground of the window, as a section of the Settings */
 .attachment-view {
+    flow: vertical; /* always: a flow changed at once with the file kind collapses the part in its frameset (Sciter) */
     padding: 6pt 9pt;
     overflow: auto;
     background: var(--bg-main);
@@ -1375,8 +1376,13 @@ input[type=text].filter-name-edit {
     margin-left: 8dip;
 }
 
+.attachment-head {
+    flow: vertical;
+}
+
 /* What the file is, under its facts: its picture (no larger than the part), its text, or a note */
 .attachment-preview {
+    flow: vertical; /* a height of * of the picture is spread only in an explicit vertical flow (Sciter) */
     padding-top: 6pt;
 }
 
@@ -1392,6 +1398,29 @@ input[type=text].filter-name-edit {
 
 .preview-image {
     max-width: 100%;
+}
+
+/* A picture fits the part in height too: the head of the file, then the picture in the rest of the height,
+   no larger than it (the part scrolls no picture). Sciter: a max-height in percent of a flexible height
+   is 0 there (the picture is gone), and an <img> given both sizes stretches; so the <img> takes the
+   whole rest, no more than its own size, and draws its picture in it by its proportions (contain) */
+.attachment-view.fits > .attachment-head {
+    height: *;
+}
+
+.attachment-view.fits .attachment-preview {
+    height: *;
+    overflow: hidden;
+}
+
+.attachment-view.fits .preview-image {
+    width: *;
+    height: *;
+    max-width: max-content;
+    max-height: max-content;
+    foreground-size: contain;
+    foreground-repeat: no-repeat;
+    foreground-position: 0% 0%;
 }
 
 .preview-text {

@@ -39,6 +39,7 @@ import ui.search_view_fsm : toJson;
 import std.json : JSONValue;
 import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
 import ui.attachment_saves : AttachmentSaves;
+import ui.attachment_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
 static import utils.file_manager;
@@ -987,8 +988,9 @@ final class AppSession
         foreach (a; _documents.doc(docId).attachments)
             list ~= JSONValue([
                 "id": JSONValue(a.id),
-                "name": JSONValue(a.name),
-                "date": JSONValue(a.date),
+                // Texts of the log, shown in the DOM: safe there (ui/attachment_text)
+                "name": JSONValue(safeForDom(a.name)),
+                "date": JSONValue(safeForDom(a.date)),
                 "size": JSONValue(a.size),
                 "packets": JSONValue(a.packets),
                 "received": JSONValue(a.received),
@@ -2617,6 +2619,15 @@ unittest
     assert(list[0]["preview"].str == "", "no picture");
     assert(list[1]["type"].str == "binary" && list[1]["kind"].str == "binary" && list[1]["ext"].str == "");
     assert(f.session.attachmentsJson(DocumentId.init) == "[]", "a document that isn't open");
+
+    // The texts of the log go to the DOM: safe there (a NUL faults Sciter), as the text of a file
+    Attachment d;
+    d.id = 3;
+    d.name = "a\x00b\x07.bin";
+    d.date = "today\x00";
+    f.docOf(testPath("/logs/a.dlt")).files = [d];
+    const cleaned = parseJSON(f.session.attachmentsJson(id)).array[0];
+    assert(cleaned["name"].str == "a\u2400b\u2407.bin" && cleaned["date"].str == "today\u2400");
 
     // A picture: the address it is loaded by, of the generation of the document and its state
     Attachment c;

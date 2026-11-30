@@ -236,6 +236,8 @@ export class AttachmentPanel {
         const saveLink = this.root.$(`.attachment[data-id="${row.id}"] .btn-save-attachment`);
         if (saveLink) setClass(saveLink, "refused", saveRefusal(row, save) !== null);
         this.renderPreview(view.$(".attachment-preview"), row);
+        // A picture fits the part in both directions: the part lays out to its height then (the CSS)
+        setClass(view, "fits", view.$(".attachment-preview").classList.contains("image"));
     }
 
     // What the file of `row` is: its picture (Sciter reads it by its address, anew when the address

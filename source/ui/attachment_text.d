@@ -1,7 +1,8 @@
 //! The text of a file sent in a log as the File Info page shows it: its first bytes (the session reads
 //! at most `textShown` of them) decoded (UTF-8, its BOM left out; UTF-16 by its BOM; an invalid byte as
 //! U+FFFD; a character cut by the end left out) and made safe for the DOM of Sciter (ptable_text/
-//! safetext: a NUL there faults it; a control character becomes its picture). Sciter-free.
+//! safetext: a NUL there faults it; a control character becomes its picture); and the other texts of the
+//! log that go to the DOM, its name and its date (safeForDom). Sciter-free.
 module ui.attachment_text;
 
 //! The bytes of a file shown as text at most
@@ -29,6 +30,28 @@ string attachmentText(const(ubyte)[] head, bool cut)
     const utf8 = sanitize(bytes.idup); // an invalid byte is U+FFFD
     auto scratch = Buffer!wchar(mallocAllocator());
     return toUTF8(safeText(toUTF16(utf8), scratch));
+}
+
+//! @brief A text of the log (a name, a date a writer sent) safe for the DOM of Sciter, by the rule of
+//! the text of a file: a NUL faults Sciter, a control character becomes its picture; an invalid byte
+//! of UTF-8 is U+FFFD
+string safeForDom(string text)
+{
+    import ptable.memory : Buffer, mallocAllocator;
+    import ptable_text.safetext : safeText;
+    import std.encoding : sanitize;
+    import std.utf : toUTF16, toUTF8;
+
+    auto scratch = Buffer!wchar(mallocAllocator());
+    return toUTF8(safeText(toUTF16(sanitize(text)), scratch));
+}
+
+@("safeForDom: a NUL and other controls are their pictures; a text of nothing unsafe is itself")
+unittest
+{
+    assert(safeForDom("a\x00b\x1Bc") == "a\u2400b\u241Bc");
+    assert(safeForDom("trigger.tar.lz4") == "trigger.tar.lz4");
+    assert(safeForDom("") == "");
 }
 
 @("attachmentText: UTF-8 as it is, its BOM left out, line feeds and tabs kept")
