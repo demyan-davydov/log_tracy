@@ -1214,7 +1214,6 @@ input[type=text].filter-name-edit {
     padding: 4dip 8dip; /* two lines: lower than a section of the Settings */
     border-radius: 6dip; /* as a section of the Settings */
     cursor: default;
-    transition: background-color linear 100ms;
 }
 
 .attachment:hover {
@@ -1270,7 +1269,6 @@ input[type=text].filter-name-edit {
     foreground-position: 50% 50%;
     foreground-size: auto 80%; /* the icon is 80% of the button's height, its proportions kept */
     stroke: var(--text-row-selected);
-    transition: background-color linear 100ms;
 }
 
 .btn-copy-attachment:hover {
