@@ -40,7 +40,10 @@ You need:
    ```
 
    Homebrew's LDC builds for the architecture of the machine only (its runtime is arm64 on
-   Apple silicon), which is all the build needs now.
+   Apple silicon): enough for every build but the universal distribution (`dist`), which
+   needs the runtime of both. The official LDC package, `ldc2-<version>-osx-universal` from
+   the [LDC releases](https://github.com/ldc-developers/ldc/releases) (the CI's), has both;
+   with Homebrew's, `dist --arch arm64` makes the distribution of the machine.
 
 ### Linux
 
@@ -102,7 +105,9 @@ unpacks it again when the archive changes (a checkout, an update of Sciter). A p
 `dub build` doesn't fetch nor unpack it: run a build of the script once first.
 
 The first `dub build` (or a build of the script) also builds the C library of the `pcre2` package
-into `~/.dub/packages/pcre2/<version>/pcre2/build/lib`. The commands of the script that compile
+into `~/.dub/packages/pcre2/<version>/pcre2/build/lib`. On macOS the script builds it for both
+architectures (`CFLAGS="-arch arm64 -arch x86_64"`, on every call of dub: `dub describe` builds
+it too), one library for the builds of either; a plain `dub build` builds it anew for the machine. The commands of the script that compile
 by hand (`test --module`, `gen-log`, `bench`) link that library but don't build it: on a fresh
 clone run `node scripts/build.mjs` once before them.
 
@@ -123,7 +128,7 @@ node scripts/build.mjs --debug-channel    # with the debug channel (also with --
 node scripts/build.mjs --arch x64         # another architecture: x64 or arm64
 node scripts/test.mjs                     # the D unittests, the JS tests, the names of .ai/
 node scripts/test.mjs --module <file.d>   # the unittests of one D module (see "Tests")
-node scripts/build.mjs dist               # a distribution
+node scripts/build.mjs dist               # a distribution (on macOS universal, see below)
 node scripts/build.mjs gen-log <file> ... # a test log (see "A test log" below)
 node scripts/build.mjs bench [log] ...    # this tree against master (see "Measuring" below)
 node scripts/build.mjs pack-libs          # the Sciter libraries into their archives (see below)
@@ -209,13 +214,15 @@ next to the program, in the `Resources` of the macOS bundle. When a dependency o
 added or updated, update the file too.
 
 - **macOS**: `LogTracy.app`, signed ad-hoc, and `sign.command` next to it, and the same two
-  in a disk image, `LogTracy-<version>-macos-<arch>.dmg`, next to a link to Applications to drag the
+  in a disk image, `LogTracy-<version>-macos-universal.dmg`, next to a link to Applications to drag the
   program onto. macOS won't start a downloaded program: it is quarantined, and an ad-hoc
   signature holds only on the machine that made it. `sign.command` (opens from Finder) clears
   the quarantine and signs the program again: the one next to it, or, opened from the disk
   image, the one already dragged into Applications. The disk image doesn't change that: only a
-  Developer ID signature and notarization would. For now it is built for the architecture of the machine only; a universal program is
-  in `docs/backlog.md`.
+  Developer ID signature and notarization would. The program is universal (arm64 and x86_64):
+  a release build for each architecture, this machine's first, joined by `lipo`; it needs an
+  LDC with the runtime of both (see macOS above). `dist --arch arm64|x64` makes the program of
+  one architecture, `LogTracy-<version>-macos-<arch>.dmg`.
 - **Linux**: the program, `libsciter.so`, the icon and `log_tracy.desktop`, and the package
   `LogTracy-<version>-linux-<x64|arm64>.deb`, made where `dpkg-deb` is (Debian, Ubuntu, the CI).
   To install, `sudo apt install ./LogTracy-<version>-linux-x64.deb`: the program goes to

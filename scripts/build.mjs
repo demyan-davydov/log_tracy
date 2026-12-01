@@ -58,7 +58,8 @@ Options:
   --debug-channel also build the debug channel, in a debug or a release build
                   (scripts/utils/app.mjs drives the app through it)
   --arch x64|arm64
-                  another architecture than this machine's (build, test, dist)
+                  another architecture than this machine's (build, test, dist); dist on
+                  macOS builds both into one universal program unless one is named
   --brief         only what failed: compile errors, failed tests with their places and the
                   summary; the whole output goes to ${briefLogPath} (build, test, dist)
   -h, --help      this help
@@ -180,14 +181,35 @@ export function dubArgs(command, { release, installed, arch, debugChannel, filte
     return args;
 }
 
-/// The architecture a distribution is built for: the one asked, else this machine's
-/// (`hostArch` is Node's, `process.arch`). No universal macOS program yet: docs/backlog.md.
-export function distArch(arch, hostArch) {
-    if (arch) return arch;
+/// The architectures a distribution is built for: the one asked, else this machine's
+/// (`hostArch` is Node's, `process.arch`); on macOS (`platform`) both unless one is asked, a
+/// universal program, this machine's first: a compile error shows on it, so a failure of the
+/// other is almost surely its missing runtime.
+export function distArches(platform, arch, hostArch) {
+    if (arch) return [arch];
     if (!arches.includes(hostArch))
         throw new BuildError(`no build for this machine's architecture "${hostArch}": `
             + `name one with --arch (${arches.join(", ")})`);
-    return hostArch;
+    return platform === "darwin" ? [hostArch, ...arches.filter((other) => other !== hostArch)] : [hostArch];
+}
+
+/// The architecture in the name of a distribution: "universal" for a program of several.
+export function distArchName(distArchitectures) {
+    return distArchitectures.length > 1 ? "universal" : distArchitectures[0];
+}
+
+/// The arguments of lipo joining the programs of several architectures into `output`.
+export function lipoArgs(programs, output) {
+    return ["-create", ...programs, "-output", output];
+}
+
+/// The environment dub runs in, over this one (`env`): on macOS the C library of `pcre2`
+/// (its preGenerateCommands, which take CFLAGS) is built for both architectures, one library
+/// that every build links, either architecture; undefined elsewhere. Every call of dub needs
+/// it, `dub describe` too, which runs those commands as well and would build the library anew.
+export function dubEnv(platform, env) {
+    if (platform !== "darwin") return undefined;
+    return { CFLAGS: [env.CFLAGS, "-arch arm64 -arch x86_64"].filter(Boolean).join(" ") };
 }
 
 /// The Sciter library of libs/ for a system (`process.platform`) and an architecture.
@@ -463,6 +485,8 @@ function run(program, args, { capture = false, echo = !capture, cwd, env } = {})
     // dub on Windows may be a dub.cmd (a shim of scoop or chocolatey), which only a shell
     // starts; its arguments here are options without spaces, joined by the shell as they are
     const shell = process.platform === "win32" && program === "dub";
+    // every call of dub, describe too, runs the preGenerateCommands of pcre2: all in one environment
+    if (program === "dub") env = { ...dubEnv(process.platform, process.env), ...env };
     const options = { encoding: "utf8", shell, cwd, env: env && { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 };
     if (!brief) {
         const result = spawnSync(program, args, { ...options, stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit" });
@@ -492,8 +516,8 @@ function run(program, args, { capture = false, echo = !capture, cwd, env } = {})
     }
 }
 
-function runOrFail(program, args, failure) {
-    if (run(program, args).status !== 0) throw new BuildError(failure);
+function runOrFail(program, args, failure, options) {
+    if (run(program, args, options).status !== 0) throw new BuildError(failure);
 }
 
 /// What dub describes of the build of these arguments, one line per item.
@@ -598,12 +622,26 @@ function languages() {
     return ["en", ...tags.filter((tag) => tag !== "en")]; // english is the source
 }
 
-function distMac(version, arch) {
+/// The macOS distribution of the architectures `distArchitectures`, several joined by lipo into
+/// one universal program.
+function distMac(version, distArchitectures) {
     const name = "LogTracy";
-    const program = join(build({ release: true, installed: true, arch }), "log_tracy");
+    const programs = distArchitectures.map((arch, i) => {
+        try {
+            return join(build({ release: true, installed: true, arch }), "log_tracy");
+        } catch (error) {
+            // the first, this machine's, has compiled the same code: the second lacks its runtime
+            if (i === 0 || !(error instanceof BuildError)) throw error;
+            throw new BuildError(`The build for ${arch} failed, though the one for ${distArchitectures[0]} didn't: `
+                + `most likely this LDC has no druntime and phobos for ${arch} (Homebrew's has only the machine's). `
+                + "Install the official LDC package (osx-universal), or build for one architecture: "
+                + `node scripts/build.mjs dist --arch ${distArchitectures[0]} (docs/building.md).`);
+        }
+    });
+    const arch = distArchName(distArchitectures);
     return publish("macos", (staging) => {
         const bundle = `${name}.app`;
-        makeMacBundle(join(staging, bundle), name, version, program);
+        makeMacBundle(join(staging, bundle), name, version, programs);
         const sign = join(staging, "sign.command");
         writeFileSync(sign, signScript(bundle), { mode: 0o755 });
         runOrFail("bash", [sign], "Signing failed.");
@@ -648,15 +686,17 @@ function publish(system, make) {
     }
 }
 
-function makeMacBundle(path, name, version, builtProgram) {
-    const target = dirname(builtProgram);
+/// The bundle of the programs built (one per architecture, several joined by lipo).
+function makeMacBundle(path, name, version, builtPrograms) {
+    const target = dirname(builtPrograms[0]);
     const contents = join(path, "Contents");
     mkdirSync(join(contents, "MacOS"), { recursive: true });
     mkdirSync(join(contents, "Resources"), { recursive: true });
     const program = join(contents, "MacOS", name);
-    copyFileSync(builtProgram, program);
+    if (builtPrograms.length === 1) copyFileSync(builtPrograms[0], program);
+    else runOrFail("lipo", lipoArgs(builtPrograms, program), "Joining the programs of the architectures failed.");
     chmodSync(program, 0o755);
-    // the library dub put next to the program: the one it was built and tested with
+    // the library dub put next to the program: the one it was built and tested with, universal
     copyFileSync(join(target, "libsciter.dylib"), join(contents, "MacOS", "libsciter.dylib"));
     copyFileSync("resources/app-icons/app.icns", join(contents, "Resources", "app.icns"));
     copyFileSync(noticesFile, join(contents, "Resources", noticesFile));
@@ -726,11 +766,11 @@ function distWindows(version, arch) {
 
 function dist(arch) {
     const version = readFileSync("VERSION", "utf8").trim();
-    const distArchitecture = distArch(arch, process.arch);
-    const dir = process.platform === "darwin" ? distMac(version, distArchitecture)
-        : process.platform === "win32" ? distWindows(version, distArchitecture)
-        : distLinux(version, distArchitecture);
-    console.log(`Log Tracy ${version} (${distArchitecture}): ${dir}`);
+    const distArchitectures = distArches(process.platform, arch, process.arch);
+    const dir = process.platform === "darwin" ? distMac(version, distArchitectures)
+        : process.platform === "win32" ? distWindows(version, distArchitectures[0])
+        : distLinux(version, distArchitectures[0]);
+    console.log(`Log Tracy ${version} (${distArchName(distArchitectures)}): ${dir}`);
 }
 
 /// The arguments of ldc2 for the log generator, `dubFlags` the flags and import paths of

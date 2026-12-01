@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCommand, dubArgs, distArch, infoPlist, desktopEntry, sciterLibrary, sciterLibraries, sciterArchive, unpackLibrary,
+import { parseCommand, dubArgs, distArches, distArchName, lipoArgs, dubEnv, infoPlist, desktopEntry, sciterLibrary, sciterLibraries, sciterArchive, unpackLibrary,
     packLibrary, packLibs, isLfsPointer, lfsPullArgs, jsTestArgs,
     compilerArgs, linkerArgs, genLogArgs, moduleTestArgs, commands, buildUsage, runUsage, testUsage, dmgName, debName, debControl, zipName, zipCommand,
     makeDebRoot, signScript, dmgCommand, noticesFile } from "../../scripts/build.mjs";
@@ -53,15 +53,40 @@ test("a distribution builds the installed program: dub's build type dist", () =>
         ["build", "--compiler=ldc2", "--build=dist"]);
 });
 
-test("a distribution is for the architecture asked, else this machine's: no universal macOS one yet", () => {
-    assert.equal(distArch(null, "arm64"), "arm64");
-    assert.equal(distArch("x64", "arm64"), "x64");
-    assert.equal(distArch(null, "x64"), "x64");
+test("a distribution is for the architecture asked, else this machine's", () => {
+    assert.deepEqual(distArches("linux", null, "arm64"), ["arm64"]);
+    assert.deepEqual(distArches("linux", "x64", "arm64"), ["x64"]);
+    assert.deepEqual(distArches("win32", null, "x64"), ["x64"]);
+    assert.deepEqual(distArches("darwin", "x64", "arm64"), ["x64"]);
+});
+
+test("a macOS distribution is universal unless one architecture is asked: this machine's built first", () => {
+    assert.deepEqual(distArches("darwin", null, "arm64"), ["arm64", "x64"]);
+    assert.deepEqual(distArches("darwin", null, "x64"), ["x64", "arm64"]);
 });
 
 test("a machine of an architecture not known is told to name one", () => {
-    assert.throws(() => distArch(null, "ia32"), /ia32.*--arch/);
-    assert.equal(distArch("arm64", "ia32"), "arm64");
+    assert.throws(() => distArches("linux", null, "ia32"), /ia32.*--arch/);
+    assert.throws(() => distArches("darwin", null, "ia32"), /ia32.*--arch/);
+    assert.deepEqual(distArches("linux", "arm64", "ia32"), ["arm64"]);
+});
+
+test("a distribution of two architectures is named universal", () => {
+    assert.equal(distArchName(["arm64", "x64"]), "universal");
+    assert.equal(distArchName(["x64"]), "x64");
+    assert.equal(dmgName({ version: "1.2.3", arch: distArchName(["arm64", "x64"]) }), "LogTracy-1.2.3-macos-universal.dmg");
+});
+
+test("lipo joins the programs of the architectures into one", () => {
+    assert.deepEqual(lipoArgs(["a/log_tracy", "b/log_tracy"], "out/LogTracy"),
+        ["-create", "a/log_tracy", "b/log_tracy", "-output", "out/LogTracy"]);
+});
+
+test("on macOS dub builds the C library of pcre2 for both architectures, the user's CFLAGS kept", () => {
+    assert.deepEqual(dubEnv("darwin", {}), { CFLAGS: "-arch arm64 -arch x86_64" });
+    assert.deepEqual(dubEnv("darwin", { CFLAGS: "-g" }), { CFLAGS: "-g -arch arm64 -arch x86_64" });
+    assert.equal(dubEnv("linux", {}), undefined);
+    assert.equal(dubEnv("win32", { CFLAGS: "-g" }), undefined);
 });
 
 test("the Info.plist names the version and the languages", () => {
