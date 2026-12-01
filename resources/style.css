@@ -1210,11 +1210,6 @@ input[type=text].filter-name-edit {
     list-style: none;
 }
 
-/* It has the keys (the arrows go through the files): a frame inside it, as a slider's */
-.attachment-list:focus {
-    outline: 2dip solid var(--border-focus) -2dip;
-}
-
 .attachment {
     padding: 4dip 8dip; /* two lines: lower than a section of the Settings */
     border-radius: 6dip; /* as a section of the Settings */

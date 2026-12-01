@@ -367,7 +367,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     Save... (a link) on the right while it is selected. The file selected on the right: its name or
     path on a line, then one smaller line of its size, type on its plate, state in words and date,
     the links to its first and last message; what it holds takes the rest of the height.
-    A click on a file gives the list the keys (a frame of the focus inside it): Down and Up select
+    A click on a file gives the list the keys (no frame of the focus: it overlapped the scroll bar and the frames of the neighbours): Down and Up select
     the next file and the one before at once (no rest, unlike the log table), the file kept in view;
     at an end nothing moves; with none selected Down takes the first, Up the last. Only the arrows.
 44. **Filters as chips.** The Filters page shows a block per filter set: its head (switch,
