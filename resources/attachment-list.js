@@ -251,3 +251,10 @@ export function copyRefusal(id, state) {
 export function listWidthToApply(known, applied) {
     return known && known !== applied ? known : null;
 }
+
+// Whether a step of the wheel (deltaY > 0 down) goes past the limit of a list scrolled to `top` of 0..`maxTop`:
+// Sciter starts its scroll animation on every step even then, and takes :hover off the row under the mouse
+// for its run (.ai/knowledge/sciter.md, the wheel and the trackpad): the row blinks while the wheel turns
+export function wheelAtLimit(top, maxTop, deltaY) {
+    return (deltaY > 0 && top >= maxTop) || (deltaY < 0 && top <= 0);
+}

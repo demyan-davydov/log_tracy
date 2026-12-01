@@ -310,6 +310,12 @@ Sciter is fixed.
     Sciter animates only an element with a native scroll of its own (`scrollanimationstart`
     / `end`, ~1 s). An element scrolled by script makes its own inertia.
   - `overflow: hidden-scroll` scrolls by the wheel and the trackpad without a scrollbar.
+  - An element with a native scroll (`overflow-y: auto`) runs a scroll animation of each real wheel step even
+    at its limit (6.0.5.6, macOS, 2026-12-01): `scrollanimationstart`, `scrollanimationend` 10–30 ms later,
+    `scrollTop` unchanged. For the run it takes `:hover` off the element under the mouse (`mouseleave`, then
+    `mouseenter` after the end): a wheel turning on at the limit makes it blink. A `scrollTo` by script, smooth
+    or not, and a WheelEvent dispatched by script don't do it. The `wheel` eaten at the limit (handler returns
+    true) starts no animation (`wheelAtLimit` of `resources/attachment-list.js`).
   - `SciterRequestAnimationFrameEvent(he, code, 0)` (6.0.5.5, macOS, 2026-11-18): the element gets the
     behavior event `code` at the next animation frame, and again every frame for as long as its handler
     returns true. Never ask again from that handler: each ask adds a chain of frames, they come back to back

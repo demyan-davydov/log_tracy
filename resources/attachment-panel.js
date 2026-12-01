@@ -14,7 +14,7 @@ import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
 import { attachmentRows, copyKind, fittedSize, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadDelay, textReadEnded,
-    textReadSlow, textReadStarted, viewerOf } from "attachment-list.js";
+    textReadSlow, textReadStarted, viewerOf, wheelAtLimit } from "attachment-list.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,
@@ -79,6 +79,13 @@ export class AttachmentPanel {
             if (id === null) return false;
             this.select(id);
             list.$(`.attachment[data-id="${id}"]`)?.scrollIntoView();
+            return true;
+        });
+        // The wheel past the end of the list is eaten: Sciter would run an empty scroll animation of each step,
+        // taking the highlight off the file under the mouse for its run (wheelAtLimit)
+        list.on("wheel", evt => {
+            if (!wheelAtLimit(list.scrollTop, list.scrollHeight - list.clientHeight, evt.deltaY)) return false;
+            evt.preventDefault();
             return true;
         });
         this.root.on("click", ".btn-first-message", () => this.goTo(row => row.record));

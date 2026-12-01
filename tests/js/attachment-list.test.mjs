@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { attachmentRow, attachmentRows, copyKind, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
     fittedSize, pixelsText, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadEnded, textReadSlow, textReadStarted,
-    viewerOf }
+    viewerOf, wheelAtLimit }
     from "../../resources/attachment-list.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -303,4 +303,20 @@ test("copy: a picture Sciter couldn't show is not copied", () => {
     const row = attachmentRow({ ...file, kind: "image", preview: "this://attachment/1/1/3/complete" });
     assert.equal(copyKind(row, "this://attachment/1/1/3/complete"), null);
     assert.equal(copyKind(row, "this://attachment/1/1/9/complete"), "image");
+});
+
+test("wheel: a step past the end of the list is at its limit, one back from it or inside it is not", () => {
+    // deltaY > 0 scrolls down; the list scrolls 0..2451
+    assert.equal(wheelAtLimit(2451, 2451, 120), true, "down at the bottom");
+    assert.equal(wheelAtLimit(0, 2451, -120), true, "up at the top");
+    assert.equal(wheelAtLimit(2451, 2451, -120), false, "up from the bottom");
+    assert.equal(wheelAtLimit(0, 2451, 120), false, "down from the top");
+    assert.equal(wheelAtLimit(1200, 2451, 120), false, "inside");
+    assert.equal(wheelAtLimit(1200, 2451, -120), false, "inside");
+    assert.equal(wheelAtLimit(0, 0, 0), false, "no step");
+});
+
+test("wheel: a list that doesn't scroll is at its limit both ways", () => {
+    assert.equal(wheelAtLimit(0, 0, 120), true);
+    assert.equal(wheelAtLimit(0, 0, -120), true);
 });
