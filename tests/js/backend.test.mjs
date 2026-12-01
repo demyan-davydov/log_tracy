@@ -48,9 +48,11 @@ test("JSON results come parsed", () => {
         { call: ["getAttachments", 3], value: [{ id: 0 }] });
 });
 
-test("the text of an attachment comes parsed", () => {
-    assert.deepEqual(callOf(() => backend.attachmentText(3, 1), `{"text": "a"}`),
-        { call: ["getAttachmentText", 3, 1], value: { text: "a" } });
+test("the read of the text of an attachment starts: its number, or why it can't, comes parsed", () => {
+    assert.deepEqual(callOf(() => backend.startAttachmentText(3, 1), `{"read": 2}`),
+        { call: ["startAttachmentText", 3, 1], value: { read: 2 } });
+    assert.deepEqual(callOf(() => backend.startAttachmentText(3, 1), `{"error": "no such file in the log"}`).value,
+        { error: "no such file in the log" });
 });
 
 test("an attachment is saved in the background where the script says; why it can't start comes back", () => {

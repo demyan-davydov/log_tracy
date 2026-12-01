@@ -104,7 +104,8 @@ final class AttachmentSaves
 
 version (unittest)
 {
-    import ui.attachment_save : FakeBytes, testDir;
+    import ui.attachment_job : FakeBytes;
+    import ui.attachment_save : testDir;
     import utils.ui_text : english;
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;

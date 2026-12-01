@@ -253,8 +253,12 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`saveStatus`) is the same on the File Info page of every document, followed by the pane shown
   (`onAttachmentSaveProgress`, `onAttachmentSaved`), not tied to a row (a log opened anew numbers its
   files anew). Under the facts of the file selected, what it is (`viewerOf`): its picture by the
-  address the list gives (`preview`: anew when its state changes), its text (`backend.attachmentText`,
-  read when another file or state is shown), or a note ("Binary file"). The width of the list is the
+  address the list gives (`preview`: anew when its state changes), its text (`backend.startAttachmentText`,
+  read in the background when another file or state is shown, taken by `onAttachmentText` if it is the read
+  the page waits for; one state, `noText` and its functions in `attachment-list.js`: put into its element
+  once, then let go by the script; the note said at every render; no frame and "Reading..." at its place only
+  while the page has no text of the file and its read runs past `textReadDelay`, by a timer, not a CSS animation;
+  Copy takes the text from the element, `copyRefusal`), or a note ("Binary file"). The width of the list is the
   same on every page (the module's `listWidth`, `attachmentListWidth` of the settings)
 - Notices: `notice.js`; a popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
 - The tip of a short column title (the full name, `hint` of `getColumns`): `column-tip.js` (when it shows and hides, pure), shown by

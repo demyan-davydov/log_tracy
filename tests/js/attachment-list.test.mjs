@@ -4,7 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { attachmentRow, attachmentRows, copyKind, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
-    pixelsText, selectionByKey, textNote, viewerOf }
+    pixelsText, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadEnded, textReadSlow, textReadStarted,
+    viewerOf }
     from "../../resources/attachment-list.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -144,10 +145,70 @@ test("what the right part shows of a file: its picture, its text, or a note", ()
         { kind: "note", text: "The start of this file is not in the log" });
 });
 
-test("the note under the text of a file: an error, an empty file; none for a text", () => {
-    assert.deepEqual(textNote({ error: "Can't read" }), { text: "Can't read", error: true });
-    assert.deepEqual(textNote({ text: "" }), { text: "Empty file", error: false });
-    assert.equal(textNote({ text: "a" }), null);
+test("text of a file: a read started waits for its number; the element is cleared for another file", () => {
+    const started = textReadStarted(noText, 3, "3:complete", { read: 7 });
+    assert.deepEqual(started, { asked: "3:complete", waiting: { read: 7, id: 3 }, shown: null, text: "", status: "reading", error: "",
+        slow: false });
+    assert.equal(textFrameShown(started), false, "no empty frame while there is no text");
+});
+
+test("text of a file: Reading... only while it has no text and its read is slow (textReadDelay)", () => {
+    const started = textReadStarted(noText, 3, "3:complete", { read: 7 });
+    assert.equal(textNote(started), null, "a quick read says nothing: no flicker");
+    const slow = textReadSlow(started, 7);
+    assert.deepEqual(textNote(slow), { text: "Reading...", error: false });
+    assert.equal(textReadSlow(started, 6), started, "the delay of a read given up changes nothing");
+    assert.equal(textNote(textReadEnded(slow, { read: 7, text: "abc" })), null, "its text came: gone");
+    const shown = textPut(textReadEnded(slow, { read: 7, text: "abc" }));
+    const again = textReadSlow(textReadStarted(shown, 3, "3:sending", { read: 8 }), 8);
+    assert.equal(textNote(again), null, "read anew: its text of before is there, nothing to say");
+    assert.equal(textFrameShown(again), true);
+});
+
+test("text of a file: the end of the read waited for is taken, put once, then dropped by the script", () => {
+    const ended = textReadEnded(textReadStarted(noText, 3, "3:complete", { read: 7 }), { read: 7, text: "abc" });
+    assert.deepEqual(ended, { asked: "3:complete", waiting: null, shown: 3, text: "abc", status: "text", error: "", slow: false });
+    assert.equal(textNote(ended), null);
+    assert.deepEqual(textPut(ended), { ...ended, text: null }, "in the element now: no copy of it kept");
+});
+
+test("text of a file: the end of a read given up is not taken", () => {
+    const waiting = textReadStarted(noText, 3, "3:complete", { read: 8 });
+    assert.equal(textReadEnded(waiting, { read: 7, text: "of the file before" }), waiting, "the same state: nothing to render");
+    assert.equal(textReadEnded(noText, { read: 7, text: "a" }), noText, "none waited for (the log opened anew)");
+});
+
+test("text of a file: read anew (its state changed), its text of before stays till the new one comes", () => {
+    const shown = textPut(textReadEnded(textReadStarted(noText, 3, "3:sending", { read: 7 }), { read: 7, text: "ab" }));
+    const again = textReadStarted(shown, 3, "3:complete", { read: 8 });
+    assert.equal(again.shown, 3);
+    assert.equal(again.text, null, "the element keeps it");
+    const other = textReadStarted(shown, 5, "5:complete", { read: 9 });
+    assert.equal(other.shown, null);
+    assert.equal(other.text, "", "never under another's name");
+});
+
+test("text of a file: an error, an empty file; the note in the language of the moment", () => {
+    const refused = textReadStarted(noText, 3, "3:complete", { error: "no such file in the log" });
+    assert.deepEqual(refused, { asked: "3:complete", waiting: null, shown: null, text: "", status: "error", error: "no such file in the log", slow: false });
+    assert.deepEqual(textNote(refused), { text: "no such file in the log", error: true });
+    const failed = textReadEnded(textReadStarted(noText, 3, "3:complete", { read: 7 }), { read: 7, error: "the log is gone" });
+    assert.deepEqual(textNote(failed), { text: "the log is gone", error: true });
+    assert.equal(failed.shown, null);
+    const empty = textReadEnded(textReadStarted(noText, 3, "3:complete", { read: 7 }), { read: 7, text: "" });
+    assert.deepEqual(textNote(empty), { text: "Empty file", error: false });
+    assert.equal(empty.shown, 3);
+    assert.equal(textFrameShown(empty), false, "the note alone, no empty frame above it");
+});
+
+test("copy of a text: only the text the page holds of the file; while it is read, or it couldn't be, the note says why", () => {
+    const shown = textReadEnded(textReadStarted(noText, 3, "3:complete", { read: 7 }), { read: 7, text: "abc" });
+    assert.equal(copyRefusal(3, shown), null);
+    assert.equal(copyRefusal(3, textReadStarted(shown, 3, "3:complete", { read: 8 })), "Reading...",
+        "read anew: not the text of before");
+    assert.equal(copyRefusal(5, shown), "Reading...", "the text of another file is never copied");
+    const refused = textReadStarted(noText, 3, "3:complete", { error: "no such file in the log" });
+    assert.equal(copyRefusal(3, refused), "no such file in the log");
 });
 
 test("the width of the list a page gives its frameset: the one known, once; none while none is known", () => {

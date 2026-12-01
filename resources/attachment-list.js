@@ -148,7 +148,7 @@ function formatClass(a) {
 }
 
 // What the right part shows of the file of `row`: {kind: "image", src} its picture (by the address
-// the backend gave), {kind: "text"} its text (backend.attachmentText), {kind: "note", text} a note
+// the backend gave), {kind: "text"} its text (backend.startAttachmentText), {kind: "note", text} a note
 export function viewerOf(row) {
     if (!row.canSave || (row.kind === "image" && !row.preview))
         return { kind: "note", text: tr("The start of this file is not in the log") }; // as Save... says
@@ -172,12 +172,69 @@ export function copyKind(row, failed) {
     return viewer.kind === "text" ? "text" : null;
 }
 
-// The note under the text of a file (backend.attachmentText: {text} or {error}): {text, error} — why it
-// can't be read, an empty file; null for a text
-export function textNote(told) {
-    if (told.error) return { text: told.error, error: true };
-    if (!told.text) return { text: tr("Empty file"), error: false };
+// The text of a file on the File Info page, as a state the page renders (attachment-panel.js) and these
+// functions change: { asked: "<id>:<state>" of the file whose text was asked last (read anew when it changes);
+// waiting: the read the page waits for, {read (its number), id (of the file)}, null if none; shown: the id of
+// the file whose text the page holds, null if none; text: what to put into the element of the text ("" clears
+// it), null if it is as it should be: put once, then dropped (textPut), so the script keeps no copy of a big
+// text; status: "reading", "text", "empty" or "error"; error: why it can't be read, for the user; slow: the read
+// waited for runs longer than textReadDelay }
+export const noText = { asked: null, waiting: null, shown: null, text: null, status: "text", error: "", slow: false };
+
+// How long a read runs before the page says it reads (ms): a quick one says nothing, no flicker
+export const textReadDelay = 500;
+
+// The state once the read of the text of the file `id` started (backend.startAttachmentText: {read} or {error}),
+// asked as `asked`. Read anew (its state changed), its text of before stays till the new one comes; the text of
+// another file goes at once: never under another's name
+export function textReadStarted(state, id, asked, started) {
+    if (started.error) return { asked, waiting: null, shown: null, text: "", status: "error", error: started.error, slow: false };
+    const keep = state.shown === id;
+    return { asked, waiting: { read: started.read, id }, shown: keep ? id : null, text: keep ? state.text : "", status: "reading",
+        error: "", slow: false };
+}
+
+// The state once the read `read` ran textReadDelay: the same state if it is not the one waited for any more
+export function textReadSlow(state, read) {
+    if (state.waiting === null || state.waiting.read !== read) return state;
+    return { ...state, slow: true };
+}
+
+// Whether the element of the text is shown: once the page holds a text of the file that is not empty, never
+// an empty frame (before the text comes, or above "Empty file")
+export function textFrameShown(state) {
+    return state.shown !== null && state.status !== "empty";
+}
+
+// The state once a read ended (onAttachmentText: {read, text} or {read, error}): the same state, if it is not
+// the read the page waits for (one given up for another, one of the log before it was opened anew)
+export function textReadEnded(state, told) {
+    if (state.waiting === null || told.read !== state.waiting.read) return state;
+    if (told.error) return { ...state, waiting: null, shown: null, text: "", status: "error", error: told.error };
+    return { ...state, waiting: null, shown: state.waiting.id, text: told.text, status: told.text ? "text" : "empty", error: "" };
+}
+
+// The state once its text is in the element: the script lets it go
+export function textPut(state) {
+    return { ...state, text: null };
+}
+
+// The note under the text, said anew at every render (in the language of the moment; an error as the backend
+// said it): {text, error} — why it can't be read, an empty file, a slow read of a file the page has no text of
+// yet (a text of before is there while it is read anew: nothing to say); null for a text
+export function textNote(state) {
+    if (state.status === "error") return { text: state.error, error: true };
+    if (state.status === "reading")
+        return state.slow && state.shown === null ? { text: tr("Reading..."), error: false } : null;
+    if (state.status === "empty") return { text: tr("Empty file"), error: false };
     return null;
+}
+
+// Why Copy can't put the text of the file `id` on the clipboard now, null if it can: only the text the page holds
+// of it, not while it is read anew (the text of before is not the file now)
+export function copyRefusal(id, state) {
+    if (state.waiting === null && state.shown === id) return null;
+    return textNote(state)?.text || tr("Reading...");
 }
 
 // The width of the list a page gives its frameset now: the one `known` (saved, or moved on any page)

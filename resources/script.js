@@ -729,6 +729,16 @@ globalThis.onAttachmentSaved = function (docId, json) {
     else if (status) console.log(`The save ended with no tab open: ${status.text}`);
 };
 
+// Native: the text of a file sent in the log of a document was read in the background
+// (backend.startAttachmentText): json {read} and its text apart (a string as big as the file: never in the
+// JSON, which would be parsed whole), or {read, error} and no text. Its File Info page takes it if it still
+// waits for that read
+globalThis.onAttachmentText = function (docId, json, text) {
+    const told = JSON.parse(json);
+    if (text !== undefined) told.text = text;
+    panes.get(docId)?.attachments.textRead(told);
+};
+
 // Native: what the File Info page shows of a document changed: its FIBEX is read,
 // failed, taken or dropped. A hidden page is filled when shown
 globalThis.onFileInfoChanged = function (docId) {

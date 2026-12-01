@@ -262,6 +262,7 @@
     "not a filter file of Log Tracy": "это не файл фильтра Log Tracy",
     "not a log of a format Log Tracy can read": "это не журнал в формате, который понимает Log Tracy",
     "not enough address space to follow a stream (a limit of the system)": "не хватает адресного пространства, чтобы следить за потоком (ограничение системы)",
+    "not enough memory for the text": "не хватает памяти для текста",
     "only baud=<speed> is known": "известно только baud=<скорость>",
     "receiving|file": "принимается",
     "regex|check": "regex",

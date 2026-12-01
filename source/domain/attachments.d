@@ -108,7 +108,7 @@ interface AttachmentBytes
     //! @returns the bytes written
     ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null);
 
-    //! Lets the log go: no more write() then
+    //! Lets the log go: no more write() then; closing it again does nothing
     void close();
 }
 
@@ -167,7 +167,8 @@ final class HeldAttachment : AttachmentBytes
 
 //! @brief The bytes of `file`, at most `max` of them (no packet is read past them); the file is
 //! closed. Throws UiTextException: the log was lost, a packet can't be read
-ubyte[] readAttachment(AttachmentBytes file, size_t max)
+//! @param cancelled - asked before each packet: true stops it there, with the bytes read so far (null: never)
+ubyte[] readAttachment(AttachmentBytes file, size_t max, scope bool delegate() cancelled = null)
 {
     import std.algorithm : min;
 
@@ -178,7 +179,7 @@ ubyte[] readAttachment(AttachmentBytes file, size_t max)
     file.write((const(ubyte)[] packet) {
         const room = max - bytes.length;
         bytes ~= packet.length > room ? packet[0 .. room] : packet;
-    }, () => bytes.length >= max);
+    }, () => bytes.length >= max || (cancelled !is null && cancelled()));
     return bytes;
 }
 
@@ -402,10 +403,10 @@ unittest
     assert(packets == 2 && !unreadable);
 }
 
-@("readAttachment: the bytes of a file, at most so many, and the file closed")
-unittest
+version (unittest)
 {
-    static final class Packets : AttachmentBytes
+    //! A file of three packets (7 bytes) for the tests of readAttachment
+    private final class Packets : AttachmentBytes
     {
         bool closed;
         size_t written;
@@ -438,10 +439,22 @@ unittest
             closed = true;
         }
     }
+}
 
+@("readAttachment: the bytes of a file, at most so many, and the file closed")
+unittest
+{
     auto whole = new Packets;
     assert(readAttachment(whole, 100) == [1, 2, 3, 4, 5, 6, 7] && whole.closed);
     auto head = new Packets;
     assert(readAttachment(head, 4) == [1, 2, 3, 4], "cut at the most asked for");
     assert(head.written == 2 && head.closed, "no packet read past it");
+}
+
+@("readAttachment: a cancel stops it at the next packet, with the bytes read so far; the file closed")
+unittest
+{
+    auto cancelled = new Packets;
+    assert(readAttachment(cancelled, size_t.max, () => cancelled.written >= 1) == [1, 2, 3]);
+    assert(cancelled.closed);
 }

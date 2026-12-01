@@ -342,9 +342,10 @@ class MainWindow : SciterWindow
             // getAttachments(docId) -> [{id, name, ...}], see AppSession.attachmentsJson
             answer(_session.attachmentsJson(docParam()));
             return true;
-        case "getAttachmentText":
-            // getAttachmentText(docId, id) -> {text} or {error}, see AppSession.attachmentTextJson
-            answer(_session.attachmentTextJson(docParam(), param!int(1)));
+        case "startAttachmentText":
+            // startAttachmentText(docId, id) -> {read} or {error}: onAttachmentText tells its text, see
+            // AppSession.startAttachmentText
+            answer(_session.startAttachmentText(docParam(), param!int(1)));
             return true;
         case "startSaveAttachment":
             // startSaveAttachment(docId, id, path) -> why it can't start, "" if it did: onAttachmentSaved tells its end
@@ -471,6 +472,8 @@ class MainWindow : SciterWindow
             {
                 if (call.json is null)
                     callScript(call.name, call.docId);
+                else if (call.hasText) // a big text, made in UTF-16 off this thread: handed on as it is
+                    callScript(call.name, call.docId, call.json.toUTF16(), call.text);
                 else
                     callScript(call.name, call.docId, call.json.toUTF16());
             }

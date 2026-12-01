@@ -267,11 +267,19 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   UI thread if it is of the last request (`_descriptionsRequest`), else dropped and the read
   asked after it started. A request gives the running read up (`withDescriptions`' `stop`),
   so closing a document doesn't wait for a long read.
-- The save of a file sent in a log runs on a `BackgroundSlot` of its own (`ui/attachment_save`),
-  one at a time in the application (`ui/attachment_saves`): it reads an `AttachmentBytes` opened on
-  the UI thread (a hold of the log), so it needs neither the document nor its lock; the session
-  polls its end in `takeScriptCalls` (a slot's `onFinished` runs on the worker, where the script
-  can't be called) and cancels and joins it only when the application ends.
+- A work over a file sent in a log runs as an `AttachmentJob` (`ui/attachment_job`: a
+  `BackgroundSlot` of its own, a field of its owner): it reads an `AttachmentBytes` opened on the UI
+  thread (a hold of the log), so it needs neither the document nor its lock; it ends done, cancelled
+  or failed (an Error too), the file closed. The session polls the ends in `takeScriptCalls` (a slot's
+  `onFinished` runs on the worker, where the script can't be called). Its works: the save
+  (`ui/attachment_save`), one at a time in the application (`ui/attachment_saves`), cancelled and
+  joined only when the application ends; the read of the text (`ui/attachment_text_read`), one read
+  wanted a document (`ui/attachment_text_reads`): a new read, the tab closing or its log opened anew
+  (`AppSession.reopen`) cancels the one before and never tells it; a read given up is joined once it
+  ended (never waited for on the UI thread), every read when the application ends. The worker makes
+  the text in UTF-16 (`ui/dom_text`, `safeForDomUtf16`); it goes to the script apart from the JSON
+  (`ScriptCall.text`, `onAttachmentText(docId, {read}, text)`): the UI thread neither converts nor
+  escapes it, the script parses only `{read}` and takes the read it waits for.
 - `LogIndex` runs one pass at a time in a `BackgroundSlot` (`runPass`). A pass brings the
   indexes up to date, each over the range it doesn't cover yet: the offset index over the new
   bytes of the source, the filter index over the new records, the search index over the new
@@ -540,9 +548,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     (`RecordHold`), read after its document is closed or replaced too, closed explicitly once read.
     A pass publishes `AttachmentsChanged` when the catalog or its loaded state changed; the session
     writes a file of the bytes in the background (`AppSession.startSaveAttachment`,
-    `ui/attachment_saves`: one save at a time, what the script is told; `ui/attachment_save`: a
-    `BackgroundSlot` of its own, beside the file, then in its place), cancelled and joined only when
-    the application ends. Its promises across threads: the records below the length of a `Records`
+    `ui/attachment_saves`: one save at a time, what the script is told; `ui/attachment_save`: an
+    `AttachmentJob`, beside the file, then in its place), cancelled and joined only when
+    the application ends; it reads the text of a file in the background too (`AppSession.startAttachmentText`,
+    `ui/attachment_text_reads`: one read a document, a new one, the tab closing or the log opened anew
+    gives the one before up; `ui/attachment_text_read`: an `AttachmentJob` reads and decodes it into
+    UTF-16 for the script). Its promises across threads: the records below the length of a `Records`
     a reader was given are read by any number of threads while one writer appends after them, and
     while a trim cuts no further than the bytes held. The holder gives a
     reader its `Records` (under the mutex, or by starting the thread or task that reads)
@@ -642,7 +653,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`,
   the save `ui/attachment_save` (`AppSession.startSaveAttachment`), the type of a file by its first
   packet `utils/file_type` (it knows nothing of logs), its text for the DOM `ui/attachment_text`
-  (decoded), every text of a log for the DOM `ui/dom_text` (cleaned as the table's text:
+  (decoded), read in the background by `ui/attachment_text_read` (`AppSession.startAttachmentText`), every text of a log for the DOM `ui/dom_text` (cleaned as the table's text:
   `ptable_text/safetext`); in the script
   `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)

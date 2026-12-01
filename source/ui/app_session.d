@@ -39,18 +39,21 @@ import ui.search_view_fsm : toJson;
 import std.json : JSONValue;
 import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
 import ui.attachment_saves : AttachmentSaves;
+import ui.attachment_text_reads : AttachmentTextReads;
 import ui.dom_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
 static import utils.file_manager;
 
 
-/// A call of a global function of the script: name(docId) or name(docId, json)
+/// A call of a global function of the script: name(docId), name(docId, json) or name(docId, json, text)
 struct ScriptCall
 {
     string name;
     int docId;
     string json; // the second argument; null: there is none
+    wstring text; // the third argument if hasText: a big text made in UTF-16 off the UI thread, handed on as it is
+    bool hasText;
 }
 
 /// A document to be opened anew (ReopenWanted), in the format `told` if its first bytes told one
@@ -120,6 +123,8 @@ final class AppSession
     private ScriptCall[] _scriptCalls; // queued for the idle loop
     private AttachmentSaves _saves; // of the files sent in the logs, one at a time (made by the constructor: an
                                     // initializer here would make one object for every session)
+    private AttachmentTextReads _textReads; // the text of a file sent in a log, one read a document (made by the
+                                            // constructor, as _saves)
     private void delegate(DocumentId)[] _documentClosed; // told when the tab of a document goes
     private ViewListeners _viewListeners; // the painted tables, each hearing the views of its document
     private Reopening[] _reopen; // to be opened anew after the dispatch (ReopenWanted)
@@ -144,6 +149,8 @@ final class AppSession
     {
         _detected = new DetectedFormats;
         _saves = new AttachmentSaves;
+        _textReads = new AttachmentTextReads;
+        subscribeDocumentClosed(&_textReads.giveUp); // the page that waited for it is gone
         assert(documents !is null && open !is null);
         _settings = settings;
         _documents = documents;
@@ -203,7 +210,8 @@ final class AppSession
     }
 
     /// The calls of the script queued since the last time, in order: the news
-    /// of the save of a file (onAttachmentSaved), then the documents opened and
+    /// of the save of a file (onAttachmentSaved), the ends of the reads of the
+    /// text of a file (onAttachmentText), then the documents opened and
     /// the anchors applied (onAnchorApplied), as they came, then the views that
     /// changed. An anchor comes before the views of
     /// its round: the table edits the row of the anchor in place before it
@@ -212,6 +220,8 @@ final class AppSession
     {
         foreach (news; _saves.take((UiText t) => _catalog.translate(t)))
             _scriptCalls ~= ScriptCall(news.name, idOf(news.docId), news.json);
+        foreach (news; _textReads.take((UiText t) => _catalog.translate(t)))
+            _scriptCalls ~= ScriptCall("onAttachmentText", idOf(news.docId), news.json, news.text, news.hasText);
 
         foreach (docId, ui; _documentUis)
         {
@@ -295,6 +305,7 @@ final class AppSession
         if (_settingsChanged)
             saveSettings("{}");
         _saves.stop(); // no ".part" is left behind
+        _textReads.stop();
         closeAll();
     }
 
@@ -561,6 +572,9 @@ final class AppSession
             auto oldUi = _documentUis.get(docId, null);
             const filters = oldUi is null ? null : oldUi.filters.saved();
             auto old = _documents.replace(docId, fresh);
+            // The files of the new log are numbered anew: a read of a text of the old one is no one's, and
+            // would hold the old log till its end
+            _textReads.giveUp(docId);
             // Whatever fails below, the old one lets its source go (it may share it with the new one)
             bool oldGone;
             scope (exit)
@@ -1033,22 +1047,33 @@ final class AppSession
             return null;
     }
 
-    /// The text of the attachment `id` of the document, as the File Info page shows it (ui/attachment_text:
-    /// the whole file, no limit, safe for the DOM): {text}, or {error} for the user
-    string attachmentTextJson(DocumentId docId, size_t id)
+    /// Starts reading the text of the attachment `id` of the document in the background, as the File
+    /// Info page shows it and copies it (ui/attachment_text: the whole file, no limit, safe for the
+    /// DOM). onAttachmentText tells its end: {read} and the text apart, or {read, error} for the user.
+    /// One read a document (ui/attachment_text_reads): this one gives the one before up, which is never
+    /// told; so do the tab of the document closing and its log opened anew.
+    /// Returns: {read}, the number its end carries, or {error}: why it can't start
+    string startAttachmentText(DocumentId docId, size_t id)
     {
-        import domain.attachments : readAttachment;
-        import ui.attachment_text : attachmentText;
+        string refused(UiText reason)
+        {
+            return JSONValue(["error": _catalog.translate(reason)]).toString();
+        }
 
         if (!sourcePathOf(docId).length)
-            return JSONValue(["error": _catalog.translate(uiText("the document is not open"))]).toString();
+            return refused(uiText("the document is not open"));
+        _textReads.giveUp(docId); // even if this one can't start: the script waits for this one now
         try
-        {
-            const bytes = readAttachment(_documents.doc(docId).openAttachment(id), size_t.max);
-            return JSONValue(["text": attachmentText(bytes)]).toString();
-        }
+            return JSONValue(["read": _textReads.start(docId, _documents.doc(docId).openAttachment(id))]).toString();
         catch (UiTextException e)
-            return JSONValue(["error": _catalog.translate(uiTextOf(e))]).toString();
+            return refused(uiTextOf(e));
+        catch (Exception e) // its thread didn't start, a bug: said, never thrown at the script
+        {
+            import std.stdio : writeln;
+
+            writeln("Reading the text of a file failed to start: ", e.msg);
+            return refused(uiText("an internal error"));
+        }
     }
 
     /// Starts saving the attachment `id` of the document to the file `path` in the background
@@ -1072,6 +1097,13 @@ final class AppSession
             _saves.start(docId, id, path, _documents.doc(docId).openAttachment(id));
         catch (UiTextException e)
             return _catalog.translate(refused(uiTextOf(e)));
+        catch (Exception e) // its thread didn't start, a bug: said, never thrown at the script
+        {
+            import std.stdio : writeln;
+
+            writeln("Saving a file failed to start: ", e.msg);
+            return _catalog.translate(refused(uiText("an internal error")));
+        }
         return "";
     }
 
@@ -1590,8 +1622,9 @@ version (unittest)
         // whose save fails after its first packet (the log lost), or waits at its gate
         Attachment[] files;
         bool refuse, failMidway, gateClosed;
+        bool broken; // opening a file throws what is no UiTextException (a bug, a thread that doesn't start)
         immutable(ubyte)[] fileContent; // set: the file opened is these bytes
-        import ui.attachment_save : FakeBytes;
+        import ui.attachment_job : FakeBytes;
         FakeBytes opened; // the file opened last
         Attachment[] attachments() { return files; }
         AttachmentBytes openAttachment(size_t id)
@@ -1601,6 +1634,8 @@ version (unittest)
 
             if (refuse)
                 throw new UiTextException(uiText("no such file in the log"));
+            if (broken)
+                throw new Exception("broken");
             opened = new FakeBytes;
             atomicStore(opened.failMidway, failMidway);
             atomicStore(opened.gate, !gateClosed);
@@ -2656,23 +2691,119 @@ unittest
     assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 2, 0, "complete")) == [1, 2, 3, 4, 5]);
 }
 
-@("AppSession: the text of a file, safe for the DOM, the whole of it")
+version (unittest)
+{
+    //! The calls of the script telling the end of a read of a text, till one comes (5 s at most)
+    private ScriptCall[] textCalls(AppSession session)
+    {
+        import core.thread : Thread;
+        import core.time : msecs, seconds, MonoTime;
+        import std.algorithm : filter;
+        import std.array : array;
+
+        ScriptCall[] calls;
+        const until = MonoTime.currTime + 5.seconds;
+        while (!calls.length && MonoTime.currTime < until)
+        {
+            calls ~= session.takeScriptCalls().filter!(c => c.name == "onAttachmentText").array;
+            Thread.sleep(1.msecs);
+        }
+        return calls;
+    }
+}
+
+@("AppSession: the text of a file is read in the background, the whole of it, safe for the DOM; its end is told with the number of the read")
 unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     auto doc = f.docOf(testPath("/logs/a.dlt"));
     doc.fileContent = cast(immutable(ubyte)[]) "a\x00b\n";
-    auto told = parseJSON(f.session.attachmentTextJson(id, 0));
-    assert(told["text"].str == "a\u2400b\n");
+    const read = parseJSON(f.session.startAttachmentText(id, 0))["read"].integer;
+    auto calls = textCalls(f.session);
+    assert(calls.length == 1 && calls[0].docId == cast(int) id.toInt());
+    assert(parseJSON(calls[0].json)["read"].integer == read);
+    assert(calls[0].hasText && calls[0].text == "a\u2400b\n"w, "the text apart from the JSON, in UTF-16");
+
     auto big = new ubyte[](3 * 1024 * 1024);
     big[] = 'x';
     doc.fileContent = big.idup;
-    told = parseJSON(f.session.attachmentTextJson(id, 0));
-    assert(told["text"].str.length == big.length, "no limit: a file of megabytes is shown whole");
+    const second = parseJSON(f.session.startAttachmentText(id, 0))["read"].integer;
+    assert(second != read, "each read its own number");
+    calls = textCalls(f.session);
+    assert(parseJSON(calls[0].json)["read"].integer == second && calls[0].text.length == big.length,
+        "no limit: a file of megabytes is shown whole");
+
     doc.refuse = true;
-    told = parseJSON(f.session.attachmentTextJson(id, 0));
-    assert(told["error"].str == "no such file in the log");
+    assert(parseJSON(f.session.startAttachmentText(id, 0))["error"].str == "no such file in the log");
+    assert(parseJSON(f.session.startAttachmentText(DocumentId.init, 0))["error"].str == "the document is not open");
+}
+
+@("AppSession: a read or a save that fails to start by what is no UiTextException is refused, an internal error, not thrown at the script")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    f.docOf(testPath("/logs/a.dlt")).broken = true;
+    assert(parseJSON(f.session.startAttachmentText(id, 0))["error"].str == "an internal error");
+    assert(f.session.startSaveAttachment(id, 0, "/nowhere/a.bin") == "Can't save the file: an internal error");
+}
+
+@("AppSession: the read of a text is given up when its tab closes, and when the application ends")
+unittest
+{
+    import core.atomic : atomicLoad;
+    import core.thread : Thread;
+    import core.time : msecs, seconds, MonoTime;
+    import std.algorithm : canFind;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    doc.gateClosed = true; // its second packet waits: only a cancel ends it
+    f.session.startAttachmentText(id, 0);
+    auto opened = doc.opened;
+    opened.waitAtGate();
+    f.session.closeTab(cast(int) id.toInt());
+    const until = MonoTime.currTime + 5.seconds;
+    while (!atomicLoad(opened.closed) && MonoTime.currTime < until)
+        Thread.sleep(1.msecs);
+    assert(atomicLoad(opened.closed), "cancelled: its log let go");
+    assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentText"), "not told");
+
+    const other = f.session.openFile(testPath("/logs/b.dlt")).docId;
+    auto second = f.docOf(testPath("/logs/b.dlt"));
+    second.gateClosed = true;
+    f.session.startAttachmentText(other, 0);
+    auto stuck = second.opened; // the document goes with finish
+    stuck.waitAtGate();
+    f.session.finish(); // the gate stays shut: its cancel ends it, waited for
+    assert(atomicLoad(stuck.closed));
+}
+
+@("AppSession: the read of a text is given up when its log is opened anew: its files are numbered anew")
+unittest
+{
+    import core.atomic : atomicLoad;
+    import core.thread : Thread;
+    import core.time : msecs, seconds, MonoTime;
+    import std.algorithm : canFind;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.session.finish(); // a read left waiting at its gate is stopped
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    doc.gateClosed = true; // its second packet waits: only a cancel ends it
+    f.session.startAttachmentText(id, 0);
+    auto opened = doc.opened;
+    opened.waitAtGate();
+    assert(f.session.retryDocument(cast(int) id.toInt()) == "");
+    const until = MonoTime.currTime + 5.seconds;
+    while (!atomicLoad(opened.closed) && MonoTime.currTime < until)
+        Thread.sleep(1.msecs);
+    assert(atomicLoad(opened.closed), "cancelled: the old log let go");
+    assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentText"), "not told");
 }
 
 @("AppSession: the script is told when the files sent in a log change, once a change")

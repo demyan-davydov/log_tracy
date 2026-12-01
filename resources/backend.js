@@ -7,7 +7,7 @@
 // when there is none. The backend tells the script
 // what changed by calling the global functions of script.js (onDocumentOpened,
 // onMainViewChanged, onSearchViewChanged, onAnchorApplied, onAttachmentsChanged,
-// onAttachmentSaveProgress, onAttachmentSaved,
+// onAttachmentSaveProgress, onAttachmentSaved, onAttachmentText,
 // onFileInfoChanged, onStreamStatusChanged, onDocumentReopened, getAppState),
 // never from inside one of these calls. Kept free of Sciter but for Window:
 // tests/js.
@@ -155,9 +155,12 @@ export const checkRegex = (pattern, matchCase) => message(xcall("checkRegex", pa
 // "document", "binary"), ext (of its name, a compound one whole), preview (the address of its
 // picture, "" for none) }]
 export const attachments = docId => parsed(xcall("getAttachments", docId), []);
-// The text of the file `id` as the File Info page shows it and as it is copied: { text (the whole file,
-// safe for the DOM) }, or { error } for the user
-export const attachmentText = (docId, id) => parsed(xcall("getAttachmentText", docId, id), { error: "" });
+// Starts reading the text of the file `id` in the background, as the File Info page shows it and as it is
+// copied: onAttachmentText(docId, {read}, text) tells it (the whole file, safe for the DOM), or
+// onAttachmentText(docId, {read, error}) for the user. One read a document: this one gives the one before
+// up, which is never told; so do the tab closing and the log opened anew.
+// Returns: { read }, the number its end carries, or { error }: why it can't start
+export const startAttachmentText = (docId, id) => parsed(xcall("startAttachmentText", docId, id), { error: "" });
 // Starts saving the file `id` to `path` in the background: its bytes from its first packet in
 // turn. onAttachmentSaveProgress(docId, {id, written, packets}) tells how far it got,
 // onAttachmentSaved(docId, {id, path, error, cancelled}) its end. One save at a time.

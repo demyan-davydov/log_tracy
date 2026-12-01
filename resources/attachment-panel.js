@@ -13,7 +13,8 @@ import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
-import { attachmentRows, copyKind, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, textNote, viewerOf } from "attachment-list.js";
+import { attachmentRows, copyKind, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadDelay, textReadEnded,
+    textReadSlow, textReadStarted, viewerOf } from "attachment-list.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,
@@ -62,8 +63,8 @@ export class AttachmentPanel {
         this.host = host;
         this.rows = []; // shown, attachmentRow of each file
         this.selected = null; // the id of the file selected
-        this.textShown = null; // "<id>:<state>" of the file whose text is shown: read anew when it changes
-        this.textNote = null; // the note under that text (textNote): shown at every render, not only when read
+        this.text = noText; // the text of a file the page asked, waits for and holds (attachment-list.js)
+        this.readingTimer = null; // till the read waited for is slow (sayReadingLater)
         this.imageFailed = null; // the address of a picture Sciter couldn't show
         this.viewShown = null; // the id of the file the right part shows: scrolled to its start when another
         this.pixelsOf = null; // the address of the picture whose size the facts show or wait for
@@ -108,15 +109,16 @@ export class AttachmentPanel {
         this.root.frameset.state = [width, "*"];
     }
 
-    // Puts the file selected on the clipboard: its whole text, or its picture; a file of no such kind has the
-    // button grey (copyKind), a click does nothing there
+    // Puts the file selected on the clipboard: its whole text as the page read it (while it is read, the click
+    // says so), or its picture; a file of no such kind has the button grey (copyKind), a click does nothing there
     copy(button) {
         const row = this.rows.find(r => r.id === this.selected);
         const kind = row ? copyKind(row, this.imageFailed) : null;
         if (kind === "text") {
-            const told = backend.attachmentText(this.docId, row.id);
-            if (told.error) showNotice(button, told.error);
-            else if (platform.copyText(told.text)) showNotice(button, tr("Copied"));
+            // The text is in its element (put at the render that took it): the script keeps no copy of it
+            const refusal = copyRefusal(row.id, this.text);
+            if (refusal) showNotice(button, refusal);
+            else if (platform.copyText(this.text.text ?? this.root.$(".preview-text").innerText)) showNotice(button, tr("Copied"));
             else showNotice(button, tr("Can't copy to the clipboard"));
         } else if (kind === "image") {
             const src = viewerOf(row).src;
@@ -167,9 +169,32 @@ export class AttachmentPanel {
         this.render(attachmentRows(list));
     }
 
-    // The language changed: the words of their states, and the note under a text, in it
+    // The backend read the text of a file (onAttachmentText: {read, text} or {read, error}): taken if it is the
+    // read the page waits for (the end of a read given up for another is not), shown if the page is seen
+    textRead(told) {
+        const text = textReadEnded(this.text, told);
+        if (text === this.text) return;
+        this.text = text;
+        if (this.host.shown()) this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
+    }
+
+    // Once the read waited for now runs textReadDelay, the page says it reads (if it has no text of the file yet)
+    sayReadingLater() {
+        if (this.readingTimer !== null) clearTimeout(this.readingTimer);
+        this.readingTimer = null;
+        const read = this.text.waiting?.read;
+        if (read === undefined) return;
+        this.readingTimer = setTimeout(() => {
+            this.readingTimer = null;
+            const text = textReadSlow(this.text, read);
+            if (text === this.text) return;
+            this.text = text;
+            if (this.host.shown()) this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
+        }, textReadDelay);
+    }
+
+    // The language changed: the words of their states, and the note under a text (said at every render), in it
     languageChanged() {
-        this.textShown = null; // read again: its note is said anew
         this.update();
     }
 
@@ -183,13 +208,14 @@ export class AttachmentPanel {
         this.throttle.cancel();
         this.selected = null;
         this.viewShown = null;
-        this.textShown = null;
-        this.textNote = null;
+        // The backend gave its read up (AppSession.reopen): this log's files are others. The element is cleared
+        this.text = { ...noText, text: "" };
         this.update();
     }
 
     destroy() {
         this.throttle.cancel();
+        if (this.readingTimer !== null) clearTimeout(this.readingTimer);
     }
 
     select(id) {
@@ -312,7 +338,9 @@ export class AttachmentPanel {
     }
 
     // What the file of `row` is: its picture (Sciter reads it by its address, anew when the address
-    // changes: with the state of the file), its text (read when another file or state is shown), or a note.
+    // changes: with the state of the file), its text (read in the background when another file or state is
+    // shown, put into its element once when it comes: textRead; the text of the same file stays meanwhile), or a
+    // note.
     // @returns whether it is a picture
     renderPreview(preview, row) {
         let viewer = viewerOf(row);
@@ -325,18 +353,21 @@ export class AttachmentPanel {
         } else if (viewer.kind === "note")
             note = { text: viewer.text, error: false };
         else {
-            const key = `${row.id}:${row.state}`;
-            if (this.textShown !== key) {
-                this.textShown = key;
-                const told = backend.attachmentText(this.docId, row.id);
-                setText(preview.$(".preview-text"), told.error ? "" : told.text);
-                this.textNote = textNote(told);
+            const asked = `${row.id}:${row.state}`;
+            if (this.text.asked !== asked) {
+                this.text = textReadStarted(this.text, row.id, asked, backend.startAttachmentText(this.docId, row.id));
+                this.sayReadingLater();
             }
-            note = this.textNote;
+            if (this.text.text !== null) {
+                // Assigned, not compared with what is there: reading it back would copy the whole text of before
+                preview.$(".preview-text").innerText = this.text.text;
+                this.text = textPut(this.text);
+            }
+            note = textNote(this.text);
         }
         const noteBox = preview.$(".preview-note");
         setShown(preview.$(".preview-frame"), viewer.kind === "image");
-        setShown(preview.$(".preview-text"), viewer.kind === "text");
+        setShown(preview.$(".preview-text"), viewer.kind === "text" && textFrameShown(this.text)); // no empty frame
         setShown(noteBox, note !== null);
         setClass(noteBox, "error", note?.error === true);
         // A note with nothing above it (Binary file, no start in the log) is a plate in the middle of the part
