@@ -1252,9 +1252,11 @@ input[type=text].filter-name-edit {
     margin-left: 4dip; /* closer to the button before it than to the size */
 }
 
+/* Of the file selected only. Hidden, not removed: a change of display of them came to the screen late,
+   only after the pointer moved; they keep their place, so the size and type are cut as short in every file */
 .attachment:not(.selected) .btn-save-attachment,
 .attachment:not(.selected) .btn-copy-attachment {
-    display: none;
+    visibility: hidden;
 }
 
 /* Copy: an icon button before Save..., its ground lit under the mouse; grey and dead where nothing can be copied */
