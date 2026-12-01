@@ -1179,6 +1179,7 @@ input[type=text].filter-name-edit {
    some, then they take the rest of the page */
 .file-info-page:not(.has-files) > .attachments {
     display: none;
+    height: *;
 }
 
 .file-info-page > .attachments {
@@ -1289,6 +1290,7 @@ input[type=text].filter-name-edit {
    ground of the window, as a section of the Settings */
 .attachment-view {
     flow: vertical; /* always: a flow changed at once with the file kind collapses the part in its frameset (Sciter) */
+    height: *;
     padding: 6pt 9pt;
     overflow: auto;
     background: var(--bg-main);
@@ -1296,6 +1298,8 @@ input[type=text].filter-name-edit {
 
 .attachment-none {
     margin: *; /* Sciter: flexible margins center it */
+    width: max-content; /* as wide as its text (the flexible margins squeezed it to two lines), */
+    max-width: 100%; /* wrapped only when the part is narrower than it */
     color: var(--text-label);
 }
 
@@ -1368,12 +1372,14 @@ input[type=text].filter-name-edit {
    class: Sciter 6.0.5.6 often kept one hidden so, the view empty till the next change */
 .attachment-head {
     flow: vertical;
+    height: *;
     display: none; /* till a file is chosen */
 }
 
 /* What the file is, under its facts: its picture (no larger than the part), its text, or a note */
 .attachment-preview {
     flow: vertical; /* a height of * of the picture is spread only in an explicit vertical flow (Sciter) */
+    height: *;
     padding-top: 6pt;
 }
 
@@ -1382,6 +1388,7 @@ input[type=text].filter-name-edit {
 }
 
 .preview-image {
+    display: block; /* inline, it sat on a text line of the frame: a gap under it */
     max-width: 100%;
 }
 
@@ -1394,7 +1401,7 @@ input[type=text].filter-name-edit {
 }
 
 .attachment-preview.fits {
-    height: *;
+    vertical-align: middle;
     overflow: hidden;
 }
 
@@ -1405,11 +1412,31 @@ input[type=text].filter-name-edit {
     max-height: max-content;
     foreground-size: contain;
     foreground-repeat: no-repeat;
-    foreground-position: 0% 0%;
+    foreground-position: 50% 0%;
+}
+
+/* The frame of the picture: room around it, a bit rounded (the picture itself isn't), centered across the
+   part by flexible side margins */
+.preview-frame {
+    flow: vertical;
+    width: max-content;
+    max-width: 100%;
+    margin: *;
+    padding: 4dip;
+    border: 1dip solid var(--border-color);
+    border-radius: 4dip;
+}
+
+.preview-frame.fits {
+    height: *;
+    max-height: max-content; /* no taller than the picture and its padding: else it is the whole rest, with a gap under a small picture */
 }
 
 .preview-text {
     margin: 0;
+    padding: 4dip; /* the frame of the picture's size (.preview-frame) */
+    border: 1dip solid var(--border-color);
+    border-radius: 4dip;
     font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; /* the levels' (log_look.d, levelFamily) */
     white-space: pre-wrap;
     overflow-wrap: break-word; /* a long line wraps instead of a scrollbar */
@@ -1422,6 +1449,22 @@ input[type=text].filter-name-edit {
     color: var(--text-label);
     behavior: selectable;
     cursor: text;
+}
+
+/* A note alone in the part: on a plate as the type of a file (.file-format), in the middle of what is left
+   under the head of the file */
+.attachment-preview.alone {
+}
+
+.preview-note.alone {
+    margin: *; /* Sciter: flexible margins center it */
+    width: max-content; /* as wide as its text (flexible margins squeezed it to two lines), */
+    max-width: 100%; /* wrapped only when the part is narrower than it */
+    padding: 2pt 6pt;
+    border-radius: 4dip;
+    background: var(--bg-tab-inactive);
+    outline: 1dip solid var(--border-color);
+    outline-offset: -1dip;
 }
 
 /* Why the text can't be read: as the failure of a save */

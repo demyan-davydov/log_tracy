@@ -148,7 +148,7 @@ function renderPane(splitters) {
                             </div>
                             {/* What it is (attachment-list.js viewerOf): its picture, its text, or a note; the class is its kind */}
                             <div class="attachment-preview">
-                                <img class="preview-image" />
+                                <div class="preview-frame"><img class="preview-image" /></div>
                                 <pre class="preview-text" />
                                 <div class="preview-note" />
                             </div>

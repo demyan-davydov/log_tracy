@@ -262,7 +262,7 @@ export class AttachmentPanel {
         const preview = view.$(".attachment-preview");
         const image = this.renderPreview(preview, row);
         // A picture fits the part in both directions: the part lays out to its height then (the CSS)
-        for (const part of [view.$(".attachment-head"), preview, preview.$(".preview-image")])
+        for (const part of [view.$(".attachment-head"), preview, preview.$(".preview-frame"), preview.$(".preview-image")])
             setClass(part, "fits", image);
     }
 
@@ -290,10 +290,13 @@ export class AttachmentPanel {
             note = this.textNote;
         }
         const noteBox = preview.$(".preview-note");
-        setShown(preview.$(".preview-image"), viewer.kind === "image");
+        setShown(preview.$(".preview-frame"), viewer.kind === "image");
         setShown(preview.$(".preview-text"), viewer.kind === "text");
         setShown(noteBox, note !== null);
         setClass(noteBox, "error", note?.error === true);
+        // A note with nothing above it (Binary file, no start in the log) is a plate in the middle of the part
+        setClass(noteBox, "alone", viewer.kind === "note");
+        setClass(preview, "alone", viewer.kind === "note");
         if (note) setText(noteBox, note.text);
         return viewer.kind === "image";
     }
