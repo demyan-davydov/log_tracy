@@ -342,7 +342,7 @@ Sciter is fixed.
   bar) one level above the key window (`popupLevel`): the same level is not enough, Sciter orders the dialog to the
   front again right after it shows a popup over it. Remove it once Sciter is fixed. Not a run loop observer: inside a
   modal dialog's loop it is not called. Not `addChildWindow:` either: a child takes its parent's level, which put
-  Sciter's floating popups back to 0. To see the levels of the windows on the screen from outside, any process:
+  Sciter's floating popups back to 0. Letter: `docs/experiments/2026-12-02-sciter-6057-popups.md`. To see the levels of the windows on the screen from outside, any process:
   `CGWindowListCopyWindowInfo` (`kCGWindowLayer`, the order of the list is front to back).
 - 6.0.5.6, macOS (2026-11-28): a dialog of `Window.this.modal` was no child window and AppKit ran no modal session for
   it: the main window clicked or dragged covered the dialog, the main window got the mouse under it, and `terminate:`
@@ -352,13 +352,15 @@ Sciter is fixed.
   of the class `Window`, those AppKit observes (the titled ones seen) of `NSKVONotifying_Window`: compare both.
   `run.mjs` shows a crash as a silent exit code 1 (`result.status ?? 1`): run the binary or `lldb` to tell. Report:
   `docs/experiments/2026-11-28-sciter-modal-dialog.md`, the letter `docs/experiments/2026-11-29-sciter-follow-up.md`.
-- **6.0.5.7 regression** (macOS, 2026-12-02): the tooltip of a cut text (`text-overflow: ellipsis`, the full name of a
-  long file on the start page) and our `popup.column-tip` crash after a few showings, a `title` tooltip never; in bare
-  `scapp` too. SIGSEGV at `0x1d0`: `-[ContentView updateLayer]` calls `-[ContentView isOpaque]`, which reads a field of
-  its window object, already NULL (named from the Objective-C method lists: `otool -ov` for the imps, `lldb` (x/s) for
-  the selectors; the library has no symbols). The popups the script shows with a CSS `box-shadow` (`popup.column-tip`)
-  cast an ugly shadow, Sciter's own tooltips a normal one (the popup windows are opaque, with a system shadow). Not taken
-  into `master` for the crash. Letter: `docs/experiments/2026-12-02-sciter-6057-follow-up.md`.
+- **6.0.5.7 regression** (macOS, 2026-12-02): a popup window of Sciter shown and closed often crashes: the tooltip of a
+  cut text (`text-overflow: ellipsis`, the full name of a long file on the start page) after a few showings, a popup of
+  `element.popup()` shown on hover (our `popup.column-tip`) sooner; a `title` tooltip never (likely a system tooltip
+  panel of AppKit, no window of Sciter); in bare `scapp` too. SIGSEGV at `0x1d0`: `-[ContentView updateLayer]` calls
+  `-[ContentView isOpaque]`, which reads a field of its window object, already NULL (named from the Objective-C method
+  lists: `otool -ov` for the imps, `lldb` (x/s) for the selectors; the library has no symbols). The popups the script
+  shows with a CSS `box-shadow` (`popup.column-tip`) cast an ugly shadow, Sciter's own tooltips a normal one (the popup
+  windows are opaque, with a system shadow). Not taken into `master` for the crash. Letter:
+  `docs/experiments/2026-12-02-sciter-6057-tooltips.md`.
 - `Window.this.modal({url, alignment})`: `alignment` is a number of the numpad, 1..9 on the
   screen, -1..-9 on the parent window (-5: its centre, `platform.showModal`). A string such
   as `"center"` is ignored: the dialog lands at the top left of the screen.
