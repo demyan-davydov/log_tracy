@@ -14,12 +14,16 @@
   One `MatchData` serves a whole thread and any expression (`threadScratch`, freed when the thread
   ends; a nested call from a `sink` gets a temporary one), so expressions tried by turns don't
   rebuild anything and nothing is allocated on the GC at a match.
-  A compiled expression is released when the last copy of it is destroyed, and the copies a filter
-  holds live in GC blocks: only a block the GC finalizes destroys them. A block of `std.array.array`
-  over a range of unknown length (an `Appender`'s, e.g. after `filter!`) is never finalized, so a list
-  of `TextRegex` built that way kept every search's expressions for good; build such lists by `~=`
-  (or `array` of a range with a length). `compiledLeftAfter` (unittests) tells whether a holder
-  leaves any behind.
+  A compiled expression is immutable and the GC owns it (pcre2-d 0.3.0: a `Regex` is a pointer to a
+  GC block whose finalizer frees the PCRE2 code), so `TextRegex`, `PlainText` and `RegexSet` are
+  plain values: mutable, const or immutable with no cast. The filters keep what they compile immutable
+  (the rules of `SearchFilter`, the conditions of `RuleFilter`, the joins of a `RegexSet`), and their
+  copies (`dup`, `idup`) share it as it is, nothing compiled again. A pattern no filter holds is freed
+  by a collection, not at once: under 1 MB while a search is retyped (measured in
+  `docs/experiments/2026-11-25-pcre2-d.md`). A block of `std.array.array` over a range of unknown
+  length (an appender's) is never finalized: before 0.3.0 a list of `TextRegex` built so kept every
+  search's expressions for good; now the GC frees them all the same, and `SearchFilter.join` keeps
+  building its lists by `~=`.
   A search has two `RegexSet`s, alternations with the case of each chip: its text chips
   as literals of the engine (`PlainText.literal`) and its regex chips; the two are not joined
   together, joined with expressions literals are often slower

@@ -32,59 +32,13 @@ private struct Compiled
 {
     Regex regex;
     Regex interpreted; // only if `regex` runs by the JIT
-
-    version (unittest)
-    {
-        // Counts the compiled values alive (`liveCompiled`): a test of a holder sees none left behind
-        this(this) pure nothrow @nogc
-        {
-            if (regex.valid)
-                countCompiled(1);
-        }
-
-        ~this() pure nothrow @nogc
-        {
-            if (regex.valid)
-                countCompiled(-1);
-        }
-    }
-}
-
-version (unittest)
-{
-    import core.atomic : atomicLoad, atomicOp;
-
-    private shared ptrdiff_t liveCompiledCount;
-
-    // `pure` for the copies of `pure` code (the filters' `dup`): a count only tests read
-    private void countCompiled(ptrdiff_t by) pure nothrow @nogc @trusted
-    {
-        static void add(ptrdiff_t by) nothrow @nogc
-        {
-            atomicOp!"+="(liveCompiledCount, by);
-        }
-
-        (cast(void function(ptrdiff_t) pure nothrow @nogc) &add)(by);
-    }
-
-    //! @returns how many compiled expressions `make` leaves behind once the GC has collected, of `times` calls:
-    //!   a few at most (the GC is conservative), `times` or more if a holder is never finalized
-    ptrdiff_t compiledLeftAfter(scope void delegate() make, size_t times = 200)
-    {
-        import core.memory : GC;
-
-        const before = atomicLoad(liveCompiledCount);
-        foreach (_; 0 .. times)
-            make();
-        foreach (_; 0 .. 3)
-            GC.collect();
-        return atomicLoad(liveCompiledCount) - before;
-    }
 }
 
 //! @brief One regular expression, compiled once for many texts.
 //! Matching only reads it: one may be used from many threads at once, its
-//! copies too (they share the compiled expression).
+//! copies too (they share the compiled expression). A plain value: the compiled expression
+//! is immutable and the GC frees it, so a `TextRegex` is mutable, const or immutable with no
+//! cast (`immutable re = TextRegex(...)`).
 struct TextRegex
 {
     private Compiled _compiled;
@@ -225,6 +179,7 @@ private struct ByUnits
 //! the text allows, with the same answers. A text longer than the engine compiles (some 30 thousand
 //! units) is looked for by code units (`utils/text_search`), which folds a few letters otherwise
 //! (`ſ` is no `s`, `İ` is an `i`). Matching only reads it, from many threads at once too.
+//! A plain value, as `TextRegex` is: mutable, const or immutable with no cast.
 struct PlainText
 {
     private TextRegex _literal; // unless _isLong
@@ -300,16 +255,18 @@ struct PlainText
 //! expressions of no known start are joined among themselves (docs/experiments/2026-11-29-regex-join-start.md).
 //! The groups change only the time: the answers are those of the expressions by turns.
 //! Matching only reads it: one may be used from many threads at once, its copies too.
+//! It keeps the compiled expressions immutable, so its copies, of a const or an immutable set too,
+//! share them with no cast: a copy is a copy of three slices.
 struct RegexSet
 {
-    private Compiled[] _joins; // the groups of joined expressions
-    private const(TextRegex)[] _alone; // the expressions of a group of their own
-    private const(TextRegex)[] _apart; // ones that can't be joined, tried one by one
+    private immutable(Compiled)[] _joins; // the groups of joined expressions
+    private immutable(TextRegex)[] _alone; // the expressions of a group of their own
+    private immutable(TextRegex)[] _apart; // ones that can't be joined, tried one by one
 
     //! @param all - the expressions; none: the set matches nothing
     this(const(TextRegex)[] all)
     {
-        const(TextRegex)[] joinable;
+        immutable(TextRegex)[] joinable;
         foreach (ref one; all)
         {
             if (canJoin(one._pattern))
@@ -326,11 +283,11 @@ struct RegexSet
         static struct Group
         {
             wchar[][] start;
-            const(TextRegex)[] members;
+            immutable(TextRegex)[] members;
         }
 
         Group[] groups;
-        const(TextRegex)[] unknown; // of no known start: alone or joined, a pass by the first unit
+        immutable(TextRegex)[] unknown; // of no known start: alone or joined, a pass by the first unit
         foreach (ref one; joinable)
         {
             auto start = startUnits(one._pattern, one._ignoreCase);
@@ -358,7 +315,7 @@ struct RegexSet
         {
             // many words of other letters: one pass that stops at each of their first letters costs
             // less than a pass of each group
-            const(TextRegex)[] words;
+            immutable(TextRegex)[] words;
             foreach (ref group; groups)
                 words ~= group.members;
             groups = [Group(null, words)];
@@ -436,9 +393,6 @@ private Compiled tryCompile(const(wchar)[] pattern, bool ignoreCase, out Compile
     // `$` is the very end of a text, not before a last `\n`; UCP: `\w` takes the letters of any script
     const flags = Flags.utf | Flags.ucp | Flags.dollarEndOnly | (ignoreCase ? Flags.caseless : Flags.none);
     Compiled compiled = {regex: Regex.compile(pattern, flags, error)};
-    version (unittest)
-        if (compiled.regex.valid)
-            countCompiled(1);
     if (compiled.regex.valid && compiled.regex.jitEnabled)
     {
         CompileError none; // it compiled once: it does again
@@ -947,15 +901,36 @@ unittest
     }
 }
 
-@("TextRegex, PlainText, RegexSet: what the GC collects leaves no compiled expression behind")
+@("TextRegex, PlainText, RegexSet: plain values, mutable, const and immutable with no cast")
 unittest
 {
-    assert(compiledLeftAfter({ auto one = re(`err\w+`); auto text = PlainText("timeout"w, true); }) < 10);
-    assert(compiledLeftAfter({
-            // joined words in groups, one of a group of its own, one apart
-            auto set = RegexSet([re(`error`, true), re(`timeout`, true), re(`failed`, true), re(`\d+x`),
-                re(`[a-z]+y`), re(`(a)\1`)]);
-        }) < 10);
+    import std.meta : AliasSeq;
+
+    static foreach (T; AliasSeq!(TextRegex, PlainText, RegexSet))
+        static assert(is(T : immutable(T)) && is(const(T) : T) && is(immutable(T) : T));
+
+    TextRegex error = TextRegex(`err\w+`, true);
+    immutable frozen = error;
+    const TextRegex viewed = frozen;
+    TextRegex again = viewed;
+    TextRegex literal = TextRegex.literal("a.b"w, false);
+    immutable text = PlainText("Timeout"w, true);
+    RegexSet set = RegexSet([again, literal, *text.literal]);
+    assert(frozen.foundIn("ERRORS"w) && literal.foundIn("xa.by"w) && !literal.foundIn("axb"w));
+    assert(text.foundIn("a TIMEOUT"w) && text.foundIn("timeout, then more"w));
+    foreach (value; ["ERRORS"w, "a.b"w, "TIMEOUT"w])
+        assert(set.foundIn(value));
+    assert(!set.foundIn("axb"w));
+}
+
+@("RegexSet: a copy, of a const or an immutable set too, shares the compiled expressions")
+unittest
+{
+    immutable set = RegexSet([re(`a\d`), re(`b\d`), re(`(?i)c`)]);
+    const(RegexSet) viewed = set;
+    RegexSet copy = viewed;
+    assert(copy._joins.ptr is set._joins.ptr && copy._apart.ptr is set._apart.ptr);
+    assert(copy.foundIn("b1"w) && copy.foundIn("C"w) && !copy.foundIn("b"w));
 }
 
 @("TextRegex: an invalid expression is an error that says why")
