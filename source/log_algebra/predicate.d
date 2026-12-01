@@ -123,10 +123,10 @@ private struct Node
         }
     }
 
-    // A copy apart from it: a regular expression is not const-copyable
+    // A copy apart from it: its children are copied too
     Node copy() const pure
     {
-        Node c = Node(kind, cast(ColumnCondition) condition, null, cost);
+        Node c = Node(kind, condition, null, cost);
         foreach (ref child; children)
             c.children ~= child.copy();
         return c;
