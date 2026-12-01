@@ -1265,15 +1265,15 @@ input[type=text].filter-name-edit {
 
 /* Copy: an icon button before Save..., its ground lit under the mouse; grey and dead where nothing can be copied */
 .btn-copy-attachment {
-    width: 20dip;
-    height: 20dip;
-    min-width: 20dip;
-    margin: * 0 * 8dip; /* Sciter: flexible top/bottom margins center it */
+    height: *; /* the height of the line, which the text sets: the button has none of its own */
+    width: 18dip; /* no way to tell a width to follow the height: a size that fits the line (about a square) */
+    min-width: 18dip;
+    margin: 0 0 0 8dip;
     border-radius: 4dip;
     foreground-image: url(icons/copy.svg);
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
-    foreground-size: 12dip 12dip;
+    foreground-size: auto 80%; /* the icon is 80% of the button's height, its proportions kept */
     stroke: var(--text-row-selected);
     transition: background-color linear 100ms;
 }
