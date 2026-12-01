@@ -62,7 +62,7 @@
 
     /* Log table: the rows, the header, every second row */
     --bg-table: #222222;
-    --bg-table-header: #3e372d;
+    --bg-table-header: #5a4a32; /* warm like bisque of the light theme, brighter to stand apart from the rows */
     /* a group of rows in the log table (a day): its margin, its lines, the plate of its head */
     --bg-group: var(--bg-row);
     --bg-group-plate: var(--bg-table-header);
