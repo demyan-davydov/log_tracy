@@ -12,9 +12,7 @@ import log_core.log_filter;
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.log_message;
 
-import std.algorithm.iteration : map;
 import std.algorithm.searching : countUntil;
-import std.array : array;
 import std.format : format;
 import utils.text_regex : PlainText, TextRegex;
 import std.typecons : Nullable;
@@ -88,7 +86,8 @@ UiText ruleError(const(ColumnInfo)[] columns, ref const(FilterRule) rule)
         return uiTextOf(e);
 }
 
-//! A condition resolved against the columns of the format
+//! A condition resolved against the columns of the format. Immutable once compiled: the copies of
+//! a filter share the conditions, their expressions with them
 private struct CompiledCondition
 {
     ColumnKind kind;
@@ -324,7 +323,7 @@ UiText[] conditionErrors(const(ColumnInfo)[] columns, ref const(FilterRule) rule
 //! A rule that can be applied, resolved against the columns of the format
 private struct CompiledRule
 {
-    CompiledCondition[] conditions; // the cheapest first, see CompiledCondition.cost
+    immutable(CompiledCondition)[] conditions; // the cheapest first, see CompiledCondition.cost
     RuleKind kind;
     RuleId id;
 }
@@ -346,17 +345,15 @@ private CompiledRule[] compileApplicable(alias take)(const(ColumnInfo)[] columns
         {
             if (!rule.enabled || !take(rule))
                 continue;
-            CompiledRule compiled;
-            compiled.kind = rule.kind;
-            compiled.id = rule.id;
+            CompiledCondition[] conditions;
             try
                 foreach (ref condition; rule.conditions)
-                    compiled.conditions ~= compileCondition(columns, condition);
+                    conditions ~= compileCondition(columns, condition);
             catch (Exception)
                 continue; // see ruleError
             // All of them must match: the cheap ones first spare the others
-            compiled.conditions.sort!((a, b) => a.cost < b.cost, SwapStrategy.stable);
-            rules ~= compiled;
+            conditions.sort!((a, b) => a.cost < b.cost, SwapStrategy.stable);
+            rules ~= CompiledRule(conditions.idup, rule.kind, rule.id);
         }
     }
     return rules;
@@ -372,15 +369,15 @@ private bool allMatch(const(CompiledCondition)[] conditions, scope ref const(Log
 }
 
 //! The filter of the main view compiled from the enabled rules of the enabled
-//! sets; rules with an error (see ruleError) are skipped
+//! sets; rules with an error (see ruleError) are skipped. Its rules are immutable: the copies share them
 final class RuleFilter : LogFilter!wchar
 {
-    private alias Rule = CompiledCondition[];
+    private alias Rule = immutable(CompiledCondition)[];
 
-    private Rule[] _includes;
-    private Rule[] _excludes;
+    private immutable(Rule)[] _includes;
+    private immutable(Rule)[] _excludes;
 
-    private this(Rule[] includes, Rule[] excludes) pure
+    private this(immutable(Rule)[] includes, immutable(Rule)[] excludes) pure
     {
         _includes = includes;
         _excludes = excludes;
@@ -397,7 +394,7 @@ final class RuleFilter : LogFilter!wchar
             else
                 excludes ~= rule.conditions;
         }
-        return includes.length || excludes.length ? new RuleFilter(includes, excludes) : null;
+        return includes.length || excludes.length ? new RuleFilter(includes.idup, excludes.idup) : null;
     }
 
     override bool matches(scope ref const(LogMessage!wchar) item) const
@@ -432,15 +429,10 @@ final class RuleFilter : LogFilter!wchar
         return cast(immutable) dup();
     }
 
+    //! A copy that shares the compiled rules
     override LogFilter!wchar dup() const pure
     {
-        // Regex is not const-copyable: the conditions are copied one by one
-        static Rule[] copy(const(Rule)[] rules) pure
-        {
-            return rules.map!(r => r.map!(c => cast(CompiledCondition) c).array).array;
-        }
-
-        return new RuleFilter(copy(_includes), copy(_excludes));
+        return new RuleFilter(_includes, _excludes);
     }
 }
 
@@ -856,16 +848,15 @@ unittest
     assert(filter.idup().matches(a) && !filter.idup().matches(b));
 }
 
-@("RuleFilter: a filter and its copies the GC collects leave no compiled expression behind")
+@("RuleFilter: a copy shares the compiled rules, their expressions with them")
 unittest
 {
-    import utils.text_regex : compiledLeftAfter;
-
-    FilterRule[] rules() => [rule(RuleKind.Include, text("tag", Check.Regex, "^A\\w+")),
-        rule(RuleKind.Exclude, text("payload", Check.Contains, "skip"))];
-    assert(compiledLeftAfter({ auto filter = compileRules(rules()); }) < 10);
-    auto kept = compileRules(rules());
-    assert(compiledLeftAfter({ auto copy = kept.dup(); auto frozen = kept.idup(); }) < 10);
+    auto filter = compileRules(rule(RuleKind.Include, text("tag", Check.Regex, "^A")),
+        rule(RuleKind.Exclude, text("payload", Check.Contains, "skip")));
+    auto copy = cast(RuleFilter) filter.dup();
+    auto frozen = cast(immutable RuleFilter) filter.idup();
+    foreach (const other; [cast(const RuleFilter) copy, frozen])
+        assert(other._includes.ptr is filter._includes.ptr && other._excludes.ptr is filter._excludes.ptr);
 }
 
 @("isRuleColor: only #rrggbb")

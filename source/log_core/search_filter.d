@@ -57,6 +57,7 @@ string checkRegex(const(char)[] pattern, bool ignoreCase)
 }
 
 //! Search over the message payload. A message matches if any rule matches.
+//! Its rules are immutable once compiled: the copies of a filter share them and their joins.
 final class SearchFilter : LogFilter!wchar
 {
     private static struct Rule
@@ -65,11 +66,25 @@ final class SearchFilter : LogFilter!wchar
         TextRegex regex; // a regex chip, compiled once when the rule is added
         bool isRegex;
         uint chip; // the place of its chip in the query
+
+        //! Compiles the chip
+        //! @throws RegexError if a regex chip is not a valid regular expression
+        this(const(char)[] textUtf8, bool isRegex, bool ignoreCase, uint chip)
+        {
+            import std.utf : toUTF16;
+
+            if (isRegex)
+                regex = TextRegex(textUtf8.toUTF16(), ignoreCase);
+            else
+                text = PlainText(textUtf8.toUTF16(), ignoreCase);
+            this.isRegex = isRegex;
+            this.chip = chip;
+        }
     }
 
     alias Message = LogMessage!wchar;
 
-    private Rule[] _rules;
+    private immutable(Rule)[] _rules;
     //! The text rules (their literals) and the regex rules, each kind tried by `matches` in a few
     //! joins (utils/text_regex). Apart: joined with expressions, literals are often slower
     private RegexSet _literals, _regexes;
@@ -78,15 +93,12 @@ final class SearchFilter : LogFilter!wchar
     {
     }
 
+    //! A copy that shares the compiled rules and joins of `other`
     this(const typeof(this) other) pure
     {
-        import std.algorithm : map;
-        import std.array : array;
-
-        // Regex is not const-copyable: copy rule by rule
-        _rules = other._rules.map!(r => cast(Rule) r).array;
-        _literals = cast(RegexSet) other._literals; // only read: may be shared
-        _regexes = cast(RegexSet) other._regexes;
+        _rules = other._rules;
+        _literals = other._literals;
+        _regexes = other._regexes;
     }
 
     //! @brief Builds the filter for the chips of a query: a message matches if any
@@ -100,57 +112,21 @@ final class SearchFilter : LogFilter!wchar
         {
             if (chip.text.length == 0)
                 continue;
-            if (chip.isRegex)
-                filter.addRegexRule(chip.text, chip.ignoreCase);
-            else
-                filter.addTextRule(chip.text, chip.ignoreCase);
-            filter._rules[$ - 1].chip = cast(uint) i;
+            filter._rules ~= Rule(chip.text, chip.isRegex, chip.ignoreCase, cast(uint) i);
         }
         filter.join(); // once for the query, not once for each chip
         return filter._rules.length ? filter : null;
     }
 
-    //! @brief Adds a rule matching payloads that contain `text`.
-    void addText(const(char)[] textUtf8, bool caseInsensitive)
+    //! Adds a rule matching payloads that contain `text`: for the tests, an empty one too, which
+    //! `fromChips` skips
+    private void addText(const(char)[] textUtf8, bool caseInsensitive)
     {
-        addTextRule(textUtf8, caseInsensitive);
+        _rules ~= Rule(textUtf8, false, caseInsensitive, 0);
         join();
     }
 
-    //! @brief Adds a rule matching payloads with a match of `patternUtf8`.
-    //! The pattern is compiled here, on the calling thread, so an invalid one
-    //! is reported right away instead of failing the background search.
-    //! @throws RegexError if the pattern is invalid
-    void addRegex(const(char)[] patternUtf8, bool caseInsensitive)
-    {
-        addRegexRule(patternUtf8, caseInsensitive);
-        join();
-    }
-
-    //! addText without join: the caller joins once for all of its rules
-    private void addTextRule(const(char)[] textUtf8, bool caseInsensitive)
-    {
-        import std.utf : toUTF16;
-
-        Rule rule;
-        rule.text = PlainText(textUtf8.toUTF16(), caseInsensitive);
-        _rules ~= rule;
-    }
-
-    //! addRegex without join
-    private void addRegexRule(const(char)[] patternUtf8, bool caseInsensitive)
-    {
-        import std.utf : toUTF16;
-
-        Rule rule;
-        rule.regex = TextRegex(patternUtf8.toUTF16(), caseInsensitive);
-        rule.isRegex = true;
-        _rules ~= rule;
-    }
-
-    //! Builds the sets `matches` tries the rules with. The lists are made by `~=`: a block of
-    //! `std.array.array` over a range of unknown length (an Appender's) is never finalized by the
-    //! GC, and the compiled expressions copied into it would never be released
+    //! Builds the sets `matches` tries the rules with
     private void join()
     {
         const(TextRegex)[] literals, regexes;
@@ -387,16 +363,19 @@ unittest
     }
 }
 
-@("SearchFilter: a filter and its copies the GC collects leave no compiled expression behind")
+@("SearchFilter: a copy shares the rules and their joins, compiled once")
 unittest
 {
-    import utils.text_regex : compiledLeftAfter;
-
-    const chips = [SearchChip("error", false, true), SearchChip("timeout"), SearchChip(`fail\w+`, true, true),
-        SearchChip(`id=\d+`, true)];
-    assert(compiledLeftAfter({ auto filter = SearchFilter.fromChips(chips); }) < 10);
-    auto kept = SearchFilter.fromChips(chips);
-    assert(compiledLeftAfter({ auto copy = kept.dup(); auto frozen = kept.idup(); }) < 10);
+    auto filter = SearchFilter.fromChips([SearchChip(`err\w+`, true), SearchChip("plain")]);
+    auto copy = cast(SearchFilter) filter.dup();
+    auto frozen = cast(immutable SearchFilter) filter.idup();
+    foreach (const other; [cast(const SearchFilter) copy, frozen])
+    {
+        assert(other._rules.ptr is filter._rules.ptr);
+        assert(other._literals == filter._literals && other._regexes == filter._regexes);
+    }
+    auto msg = messageWithPayload("an error");
+    assert(copy.matches(msg) && copy.matchIndex(msg).get == 0 && frozen.matches(msg));
 }
 
 @("SearchFilter: several text chips, each plain and in its case; matches agrees with matchIndex and the highlights")
