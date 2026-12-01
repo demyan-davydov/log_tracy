@@ -13,7 +13,7 @@ import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
-import { attachmentRows, copyKind, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadDelay, textReadEnded,
+import { attachmentRows, copyKind, fittedSize, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadDelay, textReadEnded,
     textReadSlow, textReadStarted, viewerOf } from "attachment-list.js";
 import { Throttle } from "throttle.js";
 
@@ -67,8 +67,6 @@ export class AttachmentPanel {
         this.readingTimer = null; // till the read waited for is slow (sayReadingLater)
         this.imageFailed = null; // the address of a picture Sciter couldn't show
         this.viewShown = null; // the id of the file the right part shows: scrolled to its start when another
-        this.pixelsOf = null; // the address of the picture whose size the facts show or wait for
-        this.pixels = new Map(); // address of a picture -> its size as text ("320×240"), read once
         this.throttle = new Throttle(() => this.update(), refreshPeriod);
         // A click selects a file and gives the list the keys: the arrows go through the files (selectionByKey)
         const list = this.root.$(".attachment-list");
@@ -93,6 +91,10 @@ export class AttachmentPanel {
             this.imageFailed = image.getAttribute("src");
             this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
         });
+        // The picture fitted anew when its part changes size (the window, the panel, its splitter) and when the
+        // picture came (its own box changes then); its own size set by fitImage changes no size of the part
+        this.root.$(".attachment-preview").on("sizechange", () => this.fitImage());
+        this.root.$(".preview-image").on("sizechange", () => this.fitImage());
         // Its splitter moved: the width of the list for every document, measured as a frameset sizes it
         this.root.on("statechange", () => {
             const width = this.root.$(".attachment-list").state.box("width", "inner");
@@ -312,29 +314,36 @@ export class AttachmentPanel {
         if (saveLink) setClass(saveLink, "refused", saveRefusal(row, save) !== null);
         const preview = view.$(".attachment-preview");
         const image = this.renderPreview(preview, row);
-        this.renderPixels(facts, image ? viewerOf(row).src : null);
         // A picture fits the part in both directions: the part lays out to its height then (the CSS)
         for (const part of [view.$(".attachment-head"), preview, preview.$(".preview-frame"), preview.$(".preview-image")])
             setClass(part, "fits", image);
+        this.fitImage();
     }
 
-    // The size in pixels of the picture at `src` (null: no picture) in the facts, `box`: the one Sciter reads
-    // from the file, not the one the style gives it. Read once per address, it comes later than the picture
-    renderPixels(box, src) {
-        this.pixelsOf = src;
-        const element = box.$(".attachment-pixels");
-        const known = src && this.pixels.get(src);
-        setText(element, known ?? "");
-        setClass(element, "empty", !known);
-        if (!src || this.pixels.has(src)) return;
-        this.pixels.set(src, ""); // asked: not again while it comes
-        Graphics.Image.load(src).then(image => {
-            const text = pixelsText(image.width, image.height);
-            this.pixels.set(src, text);
-            if (this.pixelsOf !== src) return;
-            setText(element, text);
-            setClass(element, "empty", !text);
-        }).catch(() => this.pixels.delete(src));
+    // The picture shown no larger than the rest of the part and by its proportions (fittedSize): its <img>
+    // capped at that size, so its frame is around the picture, not around the room (the CSS caps the width
+    // and the height apart: a tall picture was drawn narrower than its <img>). The room is the part less the
+    // padding and border of the frame. Its size in pixels in the facts as well. Both by the picture Sciter
+    // read (imageOf): none till it came, then the <img> changes size and this runs again (sizechange)
+    fitImage() {
+        const preview = this.root.$(".attachment-preview");
+        const frame = preview.$(".preview-frame");
+        const image = preview.$(".preview-image");
+        const picture = image.classList.contains("fits") ? image.style.imageOf("foreground-image") : null;
+        let size = null;
+        if (picture) {
+            const [roomWidth, roomHeight] = preview.state.box("dimension", "inner");
+            const [frameWidth, frameHeight] = frame.state.box("dimension", "border");
+            const [innerWidth, innerHeight] = frame.state.box("dimension", "inner");
+            size = fittedSize(picture.width, picture.height,
+                roomWidth - (frameWidth - innerWidth), roomHeight - (frameHeight - innerHeight));
+        }
+        setStyle(image, "maxWidth", size ? `${size.width}dip` : "");
+        setStyle(image, "maxHeight", size ? `${size.height}dip` : "");
+        const pixels = this.root.$(".attachment-pixels");
+        const text = picture ? pixelsText(picture.width, picture.height) : "";
+        setText(pixels, text);
+        setClass(pixels, "empty", !text);
     }
 
     // What the file of `row` is: its picture (Sciter reads it by its address, anew when the address
@@ -398,6 +407,12 @@ function setText(element, text) {
 // empty till the next change) when it was shown by a class, of its parent or its own
 function setShown(element, on) {
     element.style.display = on ? "block" : "none";
+}
+
+// Sets the property `name` of the style of `element` ("": the one of the CSS) only when it changed: a size
+// set anew would lay the part out again, and its sizechange fit the picture again
+function setStyle(element, name, value) {
+    if (element.style[name] !== value) element.style[name] = value;
 }
 
 // Sets the class `name` of `element` only when it changed: the styles of the panel aren't computed

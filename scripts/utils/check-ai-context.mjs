@@ -18,6 +18,8 @@ export const allowed = new Map([
     ["scrollLeft", "an API of Sciter"],
     ["gfx.fillStyle", "an API of Sciter"],
     ["requestPaint()", "an API of Sciter"],
+    ["state.contentWidths()", "an API of Sciter (gives no height of an <img>)"],
+    ["naturalWidth", "an API of browsers that an <img> of Sciter hasn't"],
     ["MouseEvent", "an API of the platform"],
     ["getComputedStyle", "an API of the platform"],
     ["CGEvent", "an API of the platform"],

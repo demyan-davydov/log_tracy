@@ -559,7 +559,14 @@ Sciter is fixed.
   `height: *` is 0 (the picture is gone); both sizes given stretch it out of its proportions. What
   works: the parent in an explicit `flow: vertical` (a `height: *` of a child isn't spread
   without it), the `<img>` `width: *; height: *; max-width: max-content; max-height: max-content;
-  foreground-size: contain` (no larger than its own size). `state.box("dimension", "content")`
+  foreground-size: contain` (no larger than its own size). It caps each side apart: a picture taller than
+  the rest is drawn narrower than its `<img>`, and a frame around the `<img>` is too wide. No CSS ties the
+  two sides (no `aspect-ratio`): the script caps the `<img>` at the fitted size by `max-width`/`max-height`
+  (`attachment-panel.js` `fitImage`, by `sizechange`). The picture's own size is
+  `img.style.imageOf("foreground-image")` (`.width`/`.height`, null till it came); an `<img>` has no
+  `naturalWidth`, its `state.contentWidths()` gives only the width and `state.contentHeight(w)` 0. A
+  `margin: *` of a child in a vertical flow shares the height too (top and bottom): centre across by
+  `margin: 0 *`. `state.box("dimension", "content")`
   of an `<img>` is 0x0 even when drawn: measure its `"rect", "border"`. A `flow` of a child of a
   `frameset` changed by a class at run time collapsed that child to 0x0: keep the flow fixed,
   switch only sizes.

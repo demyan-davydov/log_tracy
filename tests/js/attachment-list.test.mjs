@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { attachmentRow, attachmentRows, copyKind, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
-    pixelsText, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadEnded, textReadSlow, textReadStarted,
+    fittedSize, pixelsText, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadEnded, textReadSlow, textReadStarted,
     viewerOf }
     from "../../resources/attachment-list.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
@@ -271,6 +271,23 @@ test("pixels: the size of a picture as width x height, nothing for a size that i
     assert.equal(pixelsText(0, 0), "");
     assert.equal(pixelsText(NaN, 10), "");
     assert.equal(pixelsText(undefined, undefined), "");
+});
+
+test("fit: a picture larger than the room shrinks by its proportions to the side that limits it", () => {
+    assert.deepEqual(fittedSize(800, 1200, 900, 300), { width: 200, height: 300 }, "the height limits it");
+    assert.deepEqual(fittedSize(1200, 300, 600, 400), { width: 600, height: 150 }, "the width limits it");
+    assert.deepEqual(fittedSize(1000, 1000, 333, 500), { width: 333, height: 333 });
+    assert.deepEqual(fittedSize(1000, 3000, 500, 1000), { width: 333, height: 1000 }, "rounded down: never wider than the room");
+});
+
+test("fit: a picture smaller than the room keeps its own size", () => {
+    assert.deepEqual(fittedSize(320, 240, 900, 600), { width: 320, height: 240 });
+});
+
+test("fit: nothing while a size is not known", () => {
+    assert.equal(fittedSize(0, 0, 900, 600), null, "the picture not read yet");
+    assert.equal(fittedSize(320, 240, 0, 600), null, "the room not laid out");
+    assert.equal(fittedSize(NaN, 240, 900, 600), null);
 });
 
 test("copy: a text is copied as text, a picture as a picture, nothing else", () => {

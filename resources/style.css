@@ -1432,7 +1432,10 @@ input[type=text].filter-name-edit {
 /* A picture fits the part in height too: the head of the file, then the picture in the rest of the height,
    no larger than it (the part scrolls no picture). Sciter: a max-height in percent of a flexible height
    is 0 there (the picture is gone), and an <img> given both sizes stretches; so the <img> takes the
-   whole rest, no more than its own size, and draws its picture in it by its proportions (contain) */
+   whole rest, no more than its own size, and draws its picture in it by its proportions (contain). These
+   cap the width and the height apart: a tall picture would be drawn narrower than its <img>, a frame wider
+   than it. The script caps the <img> at the picture's fitted size (attachment-panel.js fitImage); the
+   flexible sizes stay, so the <img> never holds the part larger when it shrinks */
 .attachment-head.fits {
     height: *;
 }
@@ -1453,12 +1456,13 @@ input[type=text].filter-name-edit {
 }
 
 /* The frame of the picture: room around it, a bit rounded (the picture itself isn't), centered across the
-   part by flexible side margins */
+   part by flexible side margins. Only the sides: in the vertical flow of the part flexible top and bottom
+   margins share its height with the frame, the picture got a third of it */
 .preview-frame {
     flow: vertical;
     width: max-content;
     max-width: 100%;
-    margin: *;
+    margin: 0 *;
     padding: 4dip;
     border: 1dip solid var(--border-color);
     border-radius: 4dip;

@@ -163,6 +163,15 @@ export function pixelsText(width, height) {
     return `${Math.round(width)}\u00d7${Math.round(height)}`;
 }
 
+// The size of a picture of `width` x `height` shown in a room of `roomWidth` x `roomHeight`: by its
+// proportions, no larger than its own size, rounded down so it never runs out of the room
+// @returns {width, height}, null while a size is not known (0: the picture not read, the room not laid out)
+export function fittedSize(width, height, roomWidth, roomHeight) {
+    if (!(width > 0) || !(height > 0) || !(roomWidth > 0) || !(roomHeight > 0)) return null;
+    const scale = Math.min(1, roomWidth / width, roomHeight / height);
+    return { width: Math.floor(width * scale), height: Math.floor(height * scale) };
+}
+
 // What of the file of `row` goes to the clipboard: "text" (the whole text), "image" (the picture) or null,
 // nothing (a file of no such kind, its start not in the log, a picture Sciter couldn't show: `failed`, the
 // address of it)
