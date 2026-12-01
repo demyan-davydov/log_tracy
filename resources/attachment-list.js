@@ -157,6 +157,12 @@ export function viewerOf(row) {
     return { kind: "note", text: tr("Binary file") };
 }
 
+// The size of a picture in pixels as its facts say it: "320×240"; "" for a size that is none
+export function pixelsText(width, height) {
+    if (!(width > 0) || !(height > 0)) return "";
+    return `${Math.round(width)}\u00d7${Math.round(height)}`;
+}
+
 // The note under the text of a file shown in part: its first `shown` bytes (as the backend tells) of `size`
 export function textCutNote(shown, size) {
     return tr("Shown {shown} of {size}", { shown: sizeText(shown), size: sizeText(size) });

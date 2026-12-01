@@ -140,7 +140,7 @@ function renderPane(splitters) {
                                 date, where its messages are (Save... is in its row of the list); the rest of the
                                 height for what it holds */}
                             <div class="attachment-line details">
-                                <span class="attachment-facts"><span class="attachment-size" /><span class="file-format" /><span class="attachment-more" /></span>
+                                <span class="attachment-facts"><span class="attachment-size" /><span class="file-format" /><span class="attachment-pixels empty" /><span class="attachment-more" /></span>
                                 <span class="attachment-links">
                                     <span class="text-link btn-first-message" data-tr="Go to first message" />
                                     <span class="text-link btn-last-message" data-tr="Go to last message" />

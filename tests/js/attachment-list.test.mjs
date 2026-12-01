@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { attachmentRow, attachmentRows, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
-    selectionByKey, textCutNote, textNote, viewerOf }
+    pixelsText, selectionByKey, textCutNote, textNote, viewerOf }
     from "../../resources/attachment-list.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -209,4 +209,12 @@ test("in russian: how much came agrees with the number of packets", () => {
     } finally {
         setCatalog(null);
     }
+});
+
+test("pixels: the size of a picture as width x height, nothing for a size that is none", () => {
+    assert.equal(pixelsText(320, 240), "320\u00d7240");
+    assert.equal(pixelsText(1920, 1080.4), "1920\u00d71080");
+    assert.equal(pixelsText(0, 0), "");
+    assert.equal(pixelsText(NaN, 10), "");
+    assert.equal(pixelsText(undefined, undefined), "");
 });

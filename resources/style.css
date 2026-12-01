@@ -1355,6 +1355,16 @@ input[type=text].filter-name-edit {
     display: none; /* no size: the plate first */
 }
 
+/* The size of a picture in pixels, after the plate */
+.attachment-pixels {
+    margin: 0 4dip;
+    white-space: nowrap;
+}
+
+.attachment-pixels.empty {
+    display: none; /* not a picture, or its size is not known yet */
+}
+
 /* The state, how much came, the date after the plate, from a "·" */
 .attachment-more {
     margin-left: 4dip;

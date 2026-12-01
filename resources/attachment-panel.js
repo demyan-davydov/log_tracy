@@ -13,7 +13,7 @@ import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
-import { attachmentRows, listWidthToApply, saveRefusal, saveStatus, selectionAfter, selectionByKey, textNote, viewerOf } from "attachment-list.js";
+import { attachmentRows, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, textNote, viewerOf } from "attachment-list.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,
@@ -66,6 +66,8 @@ export class AttachmentPanel {
         this.textNote = null; // the note under that text (textNote): shown at every render, not only when read
         this.imageFailed = null; // the address of a picture Sciter couldn't show
         this.viewShown = null; // the id of the file the right part shows: scrolled to its start when another
+        this.pixelsOf = null; // the address of the picture whose size the facts show or wait for
+        this.pixels = new Map(); // address of a picture -> its size as text ("320×240"), read once
         this.throttle = new Throttle(() => this.update(), refreshPeriod);
         // A click selects a file and gives the list the keys: the arrows go through the files (selectionByKey)
         const list = this.root.$(".attachment-list");
@@ -261,9 +263,29 @@ export class AttachmentPanel {
         if (saveLink) setClass(saveLink, "refused", saveRefusal(row, save) !== null);
         const preview = view.$(".attachment-preview");
         const image = this.renderPreview(preview, row);
+        this.renderPixels(facts, image ? viewerOf(row).src : null);
         // A picture fits the part in both directions: the part lays out to its height then (the CSS)
         for (const part of [view.$(".attachment-head"), preview, preview.$(".preview-frame"), preview.$(".preview-image")])
             setClass(part, "fits", image);
+    }
+
+    // The size in pixels of the picture at `src` (null: no picture) in the facts, `box`: the one Sciter reads
+    // from the file, not the one the style gives it. Read once per address, it comes later than the picture
+    renderPixels(box, src) {
+        this.pixelsOf = src;
+        const element = box.$(".attachment-pixels");
+        const known = src && this.pixels.get(src);
+        setText(element, known ?? "");
+        setClass(element, "empty", !known);
+        if (!src || this.pixels.has(src)) return;
+        this.pixels.set(src, ""); // asked: not again while it comes
+        Graphics.Image.load(src).then(image => {
+            const text = pixelsText(image.width, image.height);
+            this.pixels.set(src, text);
+            if (this.pixelsOf !== src) return;
+            setText(element, text);
+            setClass(element, "empty", !text);
+        }).catch(() => this.pixels.delete(src));
     }
 
     // What the file of `row` is: its picture (Sciter reads it by its address, anew when the address
