@@ -1254,8 +1254,40 @@ input[type=text].filter-name-edit {
     white-space: nowrap;
 }
 
-.attachment:not(.selected) .btn-save-attachment {
+.btn-copy-attachment + .btn-save-attachment {
+    margin-left: 4dip; /* closer to the button before it than to the size */
+}
+
+.attachment:not(.selected) .btn-save-attachment,
+.attachment:not(.selected) .btn-copy-attachment {
     display: none;
+}
+
+/* Copy: an icon button before Save..., its ground lit under the mouse; grey and dead where nothing can be copied */
+.btn-copy-attachment {
+    width: 20dip;
+    height: 20dip;
+    min-width: 20dip;
+    margin: * 0 * 8dip; /* Sciter: flexible top/bottom margins center it */
+    border-radius: 4dip;
+    foreground-image: url(icons/copy.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 12dip 12dip;
+    stroke: var(--text-row-selected);
+    transition: background-color linear 100ms;
+}
+
+.btn-copy-attachment:hover {
+    background: var(--tab-close-hover);
+}
+
+.btn-copy-attachment.refused {
+    opacity: 0.4;
+}
+
+.btn-copy-attachment.refused:hover {
+    background: none;
 }
 
 /* The state of a file by a shape and a color, the words in its tooltip. The icons have no color of

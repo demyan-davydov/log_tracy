@@ -100,6 +100,8 @@ export const onWindowFrameChanged = handler => Window.this.on("replacementend", 
 // ── The clipboard ────────────────────────────────────────────────────────────
 
 export const copyText = text => Clipboard.writeText(text);
+// A picture (Graphics.Image) onto the clipboard; whether it was taken
+export const copyImage = image => Clipboard.write({ image });
 // The text on the clipboard, "" if none (Sciter ends it with NUL characters)
 export const clipboardText = () => (Clipboard.readText() ?? "").replace(/\0+$/, "");
 // Whether the clipboard holds text, without reading it

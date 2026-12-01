@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { attachmentRow, attachmentRows, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
-    pixelsText, selectionByKey, textCutNote, textNote, viewerOf }
+import { attachmentRow, attachmentRows, copyKind, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
+    pixelsText, selectionByKey, textNote, viewerOf }
     from "../../resources/attachment-list.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -144,12 +144,10 @@ test("what the right part shows of a file: its picture, its text, or a note", ()
         { kind: "note", text: "The start of this file is not in the log" });
 });
 
-test("the note under the text of a file: an error, how much of it is shown, an empty file; none for a whole text", () => {
-    assert.deepEqual(textNote({ error: "Can't read" }, 10), { text: "Can't read", error: true });
-    assert.deepEqual(textNote({ text: "a", cut: true, shown: 262_144 }, 400_000),
-        { text: "Shown 256.0 KB of 390.6 KB", error: false });
-    assert.deepEqual(textNote({ text: "", cut: false, shown: 0 }, 0), { text: "Empty file", error: false });
-    assert.equal(textNote({ text: "a", cut: false, shown: 1 }, 1), null);
+test("the note under the text of a file: an error, an empty file; none for a text", () => {
+    assert.deepEqual(textNote({ error: "Can't read" }), { text: "Can't read", error: true });
+    assert.deepEqual(textNote({ text: "" }), { text: "Empty file", error: false });
+    assert.equal(textNote({ text: "a" }), null);
 });
 
 test("the width of the list a page gives its frameset: the one known, once; none while none is known", () => {
@@ -157,11 +155,6 @@ test("the width of the list a page gives its frameset: the one known, once; none
     assert.equal(listWidthToApply("240dip", null), "240dip");
     assert.equal(listWidthToApply("240dip", "240dip"), null, "given already");
     assert.equal(listWidthToApply("260dip", "240dip"), "260dip", "another page moved it");
-});
-
-test("the note under a text shown in part: how much of how much, the bytes shown as the backend tells", () => {
-    assert.equal(textCutNote(262_144, 400_000), "Shown 256.0 KB of 390.6 KB");
-    assert.equal(textCutNote(131_072, 400_000), "Shown 128.0 KB of 390.6 KB");
 });
 
 test("a row: whether something of the file can be saved, and its name", () => {
@@ -217,4 +210,19 @@ test("pixels: the size of a picture as width x height, nothing for a size that i
     assert.equal(pixelsText(0, 0), "");
     assert.equal(pixelsText(NaN, 10), "");
     assert.equal(pixelsText(undefined, undefined), "");
+});
+
+test("copy: a text is copied as text, a picture as a picture, nothing else", () => {
+    const row = extra => attachmentRow({ ...file, ...extra });
+    assert.equal(copyKind(row({ kind: "text" }), null), "text");
+    assert.equal(copyKind(row({ kind: "image", preview: "this://attachment/1/1/3/complete" }), null), "image");
+    assert.equal(copyKind(row({ kind: "archive" }), null), null, "a binary file");
+    assert.equal(copyKind(row({ kind: "text", inTurn: 0 }), null), null, "its start is not in the log");
+    assert.equal(copyKind(row({ kind: "image", preview: "" }), null), null, "no picture came yet");
+});
+
+test("copy: a picture Sciter couldn't show is not copied", () => {
+    const row = attachmentRow({ ...file, kind: "image", preview: "this://attachment/1/1/3/complete" });
+    assert.equal(copyKind(row, "this://attachment/1/1/3/complete"), null);
+    assert.equal(copyKind(row, "this://attachment/1/1/9/complete"), "image");
 });

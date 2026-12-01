@@ -163,17 +163,19 @@ export function pixelsText(width, height) {
     return `${Math.round(width)}\u00d7${Math.round(height)}`;
 }
 
-// The note under the text of a file shown in part: its first `shown` bytes (as the backend tells) of `size`
-export function textCutNote(shown, size) {
-    return tr("Shown {shown} of {size}", { shown: sizeText(shown), size: sizeText(size) });
+// What of the file of `row` goes to the clipboard: "text" (the whole text), "image" (the picture) or null,
+// nothing (a file of no such kind, its start not in the log, a picture Sciter couldn't show: `failed`, the
+// address of it)
+export function copyKind(row, failed) {
+    const viewer = viewerOf(row);
+    if (viewer.kind === "image") return viewer.src === failed ? null : "image";
+    return viewer.kind === "text" ? "text" : null;
 }
 
-// The note under the text of a file of `size` bytes (backend.attachmentText: {text, cut, shown} or
-// {error}): {text, error} — why it can't be read, how much of it is shown, an empty file; null for
-// a whole text
-export function textNote(told, size) {
+// The note under the text of a file (backend.attachmentText: {text} or {error}): {text, error} — why it
+// can't be read, an empty file; null for a text
+export function textNote(told) {
     if (told.error) return { text: told.error, error: true };
-    if (told.cut) return { text: textCutNote(told.shown, size), error: false };
     if (!told.text) return { text: tr("Empty file"), error: false };
     return null;
 }

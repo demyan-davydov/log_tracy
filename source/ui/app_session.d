@@ -1033,26 +1033,19 @@ final class AppSession
             return null;
     }
 
-    /// The text of the attachment `id` of the document, as the File Info page shows it
-    /// (ui/attachment_text: its first textShown bytes, safe for the DOM): {text, cut (the file goes
-    /// on past it), shown (the bytes it is of)}, or {error} for the user
+    /// The text of the attachment `id` of the document, as the File Info page shows it (ui/attachment_text:
+    /// the whole file, no limit, safe for the DOM): {text}, or {error} for the user
     string attachmentTextJson(DocumentId docId, size_t id)
     {
         import domain.attachments : readAttachment;
-        import ui.attachment_text : attachmentText, textShown;
+        import ui.attachment_text : attachmentText;
 
         if (!sourcePathOf(docId).length)
             return JSONValue(["error": _catalog.translate(uiText("the document is not open"))]).toString();
         try
         {
-            const bytes = readAttachment(_documents.doc(docId).openAttachment(id), textShown + 1);
-            const cut = bytes.length > textShown;
-            const shown = cut ? bytes[0 .. textShown] : bytes;
-            return JSONValue([
-                "text": JSONValue(attachmentText(shown, cut)),
-                "cut": JSONValue(cut),
-                "shown": JSONValue(shown.length),
-            ]).toString();
+            const bytes = readAttachment(_documents.doc(docId).openAttachment(id), size_t.max);
+            return JSONValue(["text": attachmentText(bytes)]).toString();
         }
         catch (UiTextException e)
             return JSONValue(["error": _catalog.translate(uiTextOf(e))]).toString();
@@ -2663,21 +2656,20 @@ unittest
     assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 2, 0, "complete")) == [1, 2, 3, 4, 5]);
 }
 
-@("AppSession: the text of a file, safe for the DOM; whether it goes on past what is shown")
+@("AppSession: the text of a file, safe for the DOM, the whole of it")
 unittest
 {
-    import ui.attachment_text : textShown;
-
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     auto doc = f.docOf(testPath("/logs/a.dlt"));
     doc.fileContent = cast(immutable(ubyte)[]) "a\x00b\n";
     auto told = parseJSON(f.session.attachmentTextJson(id, 0));
-    assert(told["text"].str == "a\u2400b\n" && !told["cut"].boolean && told["shown"].integer == 4);
-    doc.fileContent = new immutable(ubyte)[](textShown + 10);
+    assert(told["text"].str == "a\u2400b\n");
+    auto big = new ubyte[](3 * 1024 * 1024);
+    big[] = 'x';
+    doc.fileContent = big.idup;
     told = parseJSON(f.session.attachmentTextJson(id, 0));
-    assert(told["cut"].boolean && told["text"].str.length > 0 && told["shown"].integer == textShown,
-        "the bytes shown: the script tells them, it doesn't know the limit");
+    assert(told["text"].str.length == big.length, "no limit: a file of megabytes is shown whole");
     doc.refuse = true;
     told = parseJSON(f.session.attachmentTextJson(id, 0));
     assert(told["error"].str == "no such file in the log");

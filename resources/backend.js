@@ -155,8 +155,8 @@ export const checkRegex = (pattern, matchCase) => message(xcall("checkRegex", pa
 // "document", "binary"), ext (of its name, a compound one whole), preview (the address of its
 // picture, "" for none) }]
 export const attachments = docId => parsed(xcall("getAttachments", docId), []);
-// The text of the file `id` as the File Info page shows it: { text (its first bytes, safe), cut (it
-// goes on past them), shown (the bytes the text is of) }, or { error } for the user
+// The text of the file `id` as the File Info page shows it and as it is copied: { text (the whole file,
+// safe for the DOM) }, or { error } for the user
 export const attachmentText = (docId, id) => parsed(xcall("getAttachmentText", docId, id), { error: "" });
 // Starts saving the file `id` to `path` in the background: its bytes from its first packet in
 // turn. onAttachmentSaveProgress(docId, {id, written, packets}) tells how far it got,

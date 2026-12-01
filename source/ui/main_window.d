@@ -343,7 +343,7 @@ class MainWindow : SciterWindow
             answer(_session.attachmentsJson(docParam()));
             return true;
         case "getAttachmentText":
-            // getAttachmentText(docId, id) -> {text, cut} or {error}, see AppSession.attachmentTextJson
+            // getAttachmentText(docId, id) -> {text} or {error}, see AppSession.attachmentTextJson
             answer(_session.attachmentTextJson(docParam(), param!int(1)));
             return true;
         case "startSaveAttachment":

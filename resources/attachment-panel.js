@@ -13,7 +13,7 @@ import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
-import { attachmentRows, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, textNote, viewerOf } from "attachment-list.js";
+import { attachmentRows, copyKind, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, textNote, viewerOf } from "attachment-list.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,
@@ -85,6 +85,7 @@ export class AttachmentPanel {
         this.root.on("click", ".btn-first-message", () => this.goTo(row => row.record));
         this.root.on("click", ".btn-last-message", () => this.goTo(row => row.lastRecord));
         this.root.on("click", ".btn-save-attachment", (evt, button) => this.save(button));
+        this.root.on("click", ".btn-copy-attachment", (evt, button) => this.copy(button));
         page.on("click", ".btn-cancel-save", () => backend.cancelAttachmentSave());
         // A picture Sciter couldn't read or decode (the backend gave nothing, its bytes are no picture): said so
         this.root.on("error", ".preview-image", (evt, image) => {
@@ -105,6 +106,24 @@ export class AttachmentPanel {
         if (!width) return;
         this.appliedWidth = width;
         this.root.frameset.state = [width, "*"];
+    }
+
+    // Puts the file selected on the clipboard: its whole text, or its picture; a file of no such kind has the
+    // button grey (copyKind), a click does nothing there
+    copy(button) {
+        const row = this.rows.find(r => r.id === this.selected);
+        const kind = row ? copyKind(row, this.imageFailed) : null;
+        if (kind === "text") {
+            const told = backend.attachmentText(this.docId, row.id);
+            if (told.error) showNotice(button, told.error);
+            else if (platform.copyText(told.text)) showNotice(button, tr("Copied"));
+            else showNotice(button, tr("Can't copy to the clipboard"));
+        } else if (kind === "image") {
+            const src = viewerOf(row).src;
+            Graphics.Image.load(src).then(image => {
+                showNotice(button, platform.copyImage(image) ? tr("Copied") : tr("Can't copy to the clipboard"));
+            }).catch(() => showNotice(button, tr("Can't copy to the clipboard")));
+        }
     }
 
     // Asks where the file selected goes and starts its save; one that can't be saved now says why
@@ -204,6 +223,7 @@ export class AttachmentPanel {
                     <div class="attachment-line2 details">
                         <span class="attachment-mark" />
                         <span class="attachment-detail"><span class="attachment-size" /><span class="file-format" /></span>
+                        <span class="btn-copy-attachment" title={tr("Copy")} />
                         <span class="text-link btn-save-attachment">{tr("Save...")}</span>
                     </div>
                 </li>);
@@ -216,6 +236,9 @@ export class AttachmentPanel {
             if (mark.getAttribute("mark") !== row.mark) mark.setAttribute("mark", row.mark);
             if (mark.getAttribute("title") !== row.stateTip) mark.setAttribute("title", row.stateTip);
             setText(item.$(".btn-save-attachment"), tr("Save...")); // the items stay over a change of the language
+            const copy = item.$(".btn-copy-attachment");
+            if (copy.getAttribute("title") !== tr("Copy")) copy.setAttribute("title", tr("Copy"));
+            setClass(copy, "refused", copyKind(row, this.imageFailed) === null);
             setClass(item, "unnamed", row.unnamed);
             setClass(item, "selected", row.id === this.selected);
         });
@@ -307,7 +330,7 @@ export class AttachmentPanel {
                 this.textShown = key;
                 const told = backend.attachmentText(this.docId, row.id);
                 setText(preview.$(".preview-text"), told.error ? "" : told.text);
-                this.textNote = textNote(told, row.bytes);
+                this.textNote = textNote(told);
             }
             note = this.textNote;
         }
