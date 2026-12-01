@@ -148,15 +148,21 @@ final class SearchFilter : LogFilter!wchar
         _rules ~= rule;
     }
 
-    //! Builds the sets `matches` tries the rules with
+    //! Builds the sets `matches` tries the rules with. The lists are made by `~=`: a block of
+    //! `std.array.array` over a range of unknown length (an Appender's) is never finalized by the
+    //! GC, and the compiled expressions copied into it would never be released
     private void join()
     {
-        import std.algorithm : filter, map;
-        import std.array : array;
-
-        _literals = RegexSet(_rules.filter!(r => !r.isRegex && r.text.literal !is null)
-            .map!(r => *r.text.literal).array);
-        _regexes = RegexSet(_rules.filter!(r => r.isRegex).map!(r => r.regex).array);
+        const(TextRegex)[] literals, regexes;
+        foreach (ref rule; _rules)
+        {
+            if (rule.isRegex)
+                regexes ~= rule.regex;
+            else if (rule.text.literal !is null)
+                literals ~= *rule.text.literal;
+        }
+        _literals = RegexSet(literals);
+        _regexes = RegexSet(regexes);
     }
 
     private static bool matches(scope ref const(Rule) rule, scope ref const(Message) msg)
@@ -379,6 +385,18 @@ unittest
             assert(one.matches(msg) == !one.matchIndex(msg).isNull, payload);
         }
     }
+}
+
+@("SearchFilter: a filter and its copies the GC collects leave no compiled expression behind")
+unittest
+{
+    import utils.text_regex : compiledLeftAfter;
+
+    const chips = [SearchChip("error", false, true), SearchChip("timeout"), SearchChip(`fail\w+`, true, true),
+        SearchChip(`id=\d+`, true)];
+    assert(compiledLeftAfter({ auto filter = SearchFilter.fromChips(chips); }) < 10);
+    auto kept = SearchFilter.fromChips(chips);
+    assert(compiledLeftAfter({ auto copy = kept.dup(); auto frozen = kept.idup(); }) < 10);
 }
 
 @("SearchFilter: several text chips, each plain and in its case; matches agrees with matchIndex and the highlights")

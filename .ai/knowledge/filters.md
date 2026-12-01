@@ -14,6 +14,12 @@
   One `MatchData` serves a whole thread and any expression (`threadScratch`, freed when the thread
   ends; a nested call from a `sink` gets a temporary one), so expressions tried by turns don't
   rebuild anything and nothing is allocated on the GC at a match.
+  A compiled expression is released when the last copy of it is destroyed, and the copies a filter
+  holds live in GC blocks: only a block the GC finalizes destroys them. A block of `std.array.array`
+  over a range of unknown length (an `Appender`'s, e.g. after `filter!`) is never finalized, so a list
+  of `TextRegex` built that way kept every search's expressions for good; build such lists by `~=`
+  (or `array` of a range with a length). `compiledLeftAfter` (unittests) tells whether a holder
+  leaves any behind.
   A search has two `RegexSet`s, alternations with the case of each chip: its text chips
   as literals of the engine (`PlainText.literal`) and its regex chips; the two are not joined
   together, joined with expressions literals are often slower

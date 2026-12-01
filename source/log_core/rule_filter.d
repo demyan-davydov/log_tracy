@@ -856,6 +856,18 @@ unittest
     assert(filter.idup().matches(a) && !filter.idup().matches(b));
 }
 
+@("RuleFilter: a filter and its copies the GC collects leave no compiled expression behind")
+unittest
+{
+    import utils.text_regex : compiledLeftAfter;
+
+    FilterRule[] rules() => [rule(RuleKind.Include, text("tag", Check.Regex, "^A\\w+")),
+        rule(RuleKind.Exclude, text("payload", Check.Contains, "skip"))];
+    assert(compiledLeftAfter({ auto filter = compileRules(rules()); }) < 10);
+    auto kept = compileRules(rules());
+    assert(compiledLeftAfter({ auto copy = kept.dup(); auto frozen = kept.idup(); }) < 10);
+}
+
 @("isRuleColor: only #rrggbb")
 unittest
 {

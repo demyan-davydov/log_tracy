@@ -32,6 +32,54 @@ private struct Compiled
 {
     Regex regex;
     Regex interpreted; // only if `regex` runs by the JIT
+
+    version (unittest)
+    {
+        // Counts the compiled values alive (`liveCompiled`): a test of a holder sees none left behind
+        this(this) pure nothrow @nogc
+        {
+            if (regex.valid)
+                countCompiled(1);
+        }
+
+        ~this() pure nothrow @nogc
+        {
+            if (regex.valid)
+                countCompiled(-1);
+        }
+    }
+}
+
+version (unittest)
+{
+    import core.atomic : atomicLoad, atomicOp;
+
+    private shared ptrdiff_t liveCompiledCount;
+
+    // `pure` for the copies of `pure` code (the filters' `dup`): a count only tests read
+    private void countCompiled(ptrdiff_t by) pure nothrow @nogc @trusted
+    {
+        static void add(ptrdiff_t by) nothrow @nogc
+        {
+            atomicOp!"+="(liveCompiledCount, by);
+        }
+
+        (cast(void function(ptrdiff_t) pure nothrow @nogc) &add)(by);
+    }
+
+    //! @returns how many compiled expressions `make` leaves behind once the GC has collected, of `times` calls:
+    //!   a few at most (the GC is conservative), `times` or more if a holder is never finalized
+    ptrdiff_t compiledLeftAfter(scope void delegate() make, size_t times = 200)
+    {
+        import core.memory : GC;
+
+        const before = atomicLoad(liveCompiledCount);
+        foreach (_; 0 .. times)
+            make();
+        foreach (_; 0 .. 3)
+            GC.collect();
+        return atomicLoad(liveCompiledCount) - before;
+    }
 }
 
 //! @brief One regular expression, compiled once for many texts.
@@ -388,6 +436,9 @@ private Compiled tryCompile(const(wchar)[] pattern, bool ignoreCase, out Compile
     // `$` is the very end of a text, not before a last `\n`; UCP: `\w` takes the letters of any script
     const flags = Flags.utf | Flags.ucp | Flags.dollarEndOnly | (ignoreCase ? Flags.caseless : Flags.none);
     Compiled compiled = {regex: Regex.compile(pattern, flags, error)};
+    version (unittest)
+        if (compiled.regex.valid)
+            countCompiled(1);
     if (compiled.regex.valid && compiled.regex.jitEnabled)
     {
         CompileError none; // it compiled once: it does again
@@ -894,6 +945,17 @@ unittest
             assert(text.foundIn(head ~ "ſK!"w) == ignoreCase, "ſ and the Kelvin sign in any case only");
         }
     }
+}
+
+@("TextRegex, PlainText, RegexSet: what the GC collects leaves no compiled expression behind")
+unittest
+{
+    assert(compiledLeftAfter({ auto one = re(`err\w+`); auto text = PlainText("timeout"w, true); }) < 10);
+    assert(compiledLeftAfter({
+            // joined words in groups, one of a group of its own, one apart
+            auto set = RegexSet([re(`error`, true), re(`timeout`, true), re(`failed`, true), re(`\d+x`),
+                re(`[a-z]+y`), re(`(a)\1`)]);
+        }) < 10);
 }
 
 @("TextRegex: an invalid expression is an error that says why")
