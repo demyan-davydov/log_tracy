@@ -1084,16 +1084,6 @@ string import.
 - AppImage для Linux не на Debian/Ubuntu.
 - Windows-инсталлятора не будет.
 
-## Universal binary для macOS
-
-`scripts/build.mjs dist` на маке собирает только под архитектуру машины (arm64). Universal: две
-релизные сборки (`--arch=x86_64`, `--arch=aarch64`, каждая в своей папке `build/`), склеенные
-`lipo -create` в программу бандла; `libsciter.dylib` уже universal. Для x86_64 линкеру нужны
-druntime и phobos под x86_64: в ldc из Homebrew их нет, они есть в официальном пакете LDC
-`osx-universal` (или собрать `ldc-build-runtime`). Сначала собирать архитектуру машины: тогда
-ошибка компиляции видна на ней, а падение второй почти наверняка значит нет runtime — так и
-сказать.
-
 ## Найденные строки: стоимость отрисовки (история `search-highlight`)
 
 Ждёт замера, сначала измерить:
