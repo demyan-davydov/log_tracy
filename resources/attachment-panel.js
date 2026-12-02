@@ -314,7 +314,7 @@ export class AttachmentPanel {
         const facts = view.$(".attachment-facts");
         renderSizeAndType(facts, row);
         const more = [row.state, row.progress, row.date].filter(Boolean).join(" · ");
-        setText(facts.$(".attachment-more"), more && `· ${more}`);
+        setText(facts.$(".attachment-more"), more && `\u00a0· ${more}`);
         setClass(facts.$(".attachment-more"), "empty", !more);
         // Save... of its row: not off while it can't save, it says why when pressed, and shows it can't on
         // hover (ux.md 9)
