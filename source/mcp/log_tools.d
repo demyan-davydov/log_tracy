@@ -6,7 +6,7 @@
 module mcp.log_tools;
 
 import mcp.jobs : Jobs;
-import mcp.logs : LogInfo, SessionLogs, TabInfo, loadProgress, secondsLeft, secondsText;
+import mcp.logs : goesOn, goneText, LogInfo, SessionLogs, TabInfo, loadProgress, secondsLeft, secondsText;
 import log_core.log_format : ColumnInfo;
 import mcp.session : Tool, ToolResult;
 import std.json : JSONValue;
@@ -67,11 +67,12 @@ Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log
             }
             auto text = texts.length ? texts.join("\n\n") : "No logs are open; open one with open_log";
             JSONValue data = ["logs": items];
-            if (logs.sharing)
+            TabInfo[] shared_;
+            if (logs.tabs(shared_)) // the user may stop sharing at any moment: asked once
             {
                 JSONValue[] tabs;
                 string[] tabTexts;
-                foreach (ref tab; logs.tabs)
+                foreach (ref tab; shared_)
                 {
                     tabTexts ~= tabText(tab);
                     tabs ~= tabData(tab);
@@ -146,6 +147,8 @@ string summaryText(in LogInfo info)
         text ~= "\nLost: the file can't be read any more";
     else if (!info.state.error.empty)
         text ~= "\nFailed: " ~ english(info.state.error);
+    else if (goesOn(info))
+        text ~= "\nStream: " ~ grouped(info.state.records) ~ " records so far, more may come";
     else if (info.state.loaded)
         text ~= "\nLoaded: " ~ grouped(info.state.records) ~ " records";
     else
@@ -156,6 +159,8 @@ string summaryText(in LogInfo info)
         if (left >= 0)
             text ~= ", about " ~ secondsText(left) ~ " left";
     }
+    if (info.state.firstRecord > 0)
+        text ~= "\n" ~ goneText(info.state.firstRecord);
     if (info.columns.length)
         text ~= format!"\nColumns: %-(%s, %) (get_columns describes them)"(info.columns.map!(c => c.id));
     if (info.state.attachments)
@@ -249,6 +254,7 @@ private JSONValue logSchema()
         "format": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}}},
         "status": {"type": "string", "enum": ["loading", "loaded", "lost", "failed"]},
         "progress": {"type": "number"}, "records": {"type": "integer"},
+        "live": {"type": "boolean"}, "goneBefore": {"type": "integer"},
         "elapsedSeconds": {"type": "number"}, "remainingSeconds": {"type": "number"},
         "error": {"type": "string"},
         "columns": {"type": "array", "items": {"type": "string"}},
@@ -275,6 +281,10 @@ private JSONValue logData(const ref LogInfo info)
         : info.state.loaded ? "loaded" : "loading";
     data["progress"] = loadProgress(info);
     data["records"] = cast(long) info.state.records;
+    if (goesOn(info))
+        data["live"] = true;
+    if (info.state.firstRecord > 0)
+        data["goneBefore"] = cast(long) info.state.firstRecord;
     data["elapsedSeconds"] = info.elapsed.total!"msecs" / 1000.0;
     const left = secondsLeft(info);
     if (!info.state.loaded && left >= 0)
@@ -652,6 +662,11 @@ unittest
         {
             return false;
         }
+
+        bool yields()
+        {
+            return false;
+        }
     }
 
     auto f = Fixture.make();
@@ -750,4 +765,59 @@ unittest
 
     const read = call(f.tools, "get_columns", `{"log": ` ~ id.to!string ~ `}`);
     assert(!read.isError, "its id is a log of the session: " ~ read.text);
+}
+
+@("summaryText: a stream goes on once its first pass is over, its records gone are said")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import domain.document : DocumentState;
+    import domain.document_id : DocumentId;
+
+    LogInfo info;
+    info.id = DocumentId(4);
+    info.path = "tcp://host:1";
+    info.state = DocumentState(loadedBytes: 2048, totalBytes: 2048, records: 5000, loaded: true);
+    info.state.expectsMore = true;
+    assert(summaryText(info).canFind("\nStream: 5,000 records so far, more may come"), summaryText(info));
+    assert(logData(info)["live"].boolean && "goneBefore" !in logData(info).object);
+    info.state.firstRecord = 1200;
+    assert(summaryText(info).canFind("\nRecords before #1200 are gone: the stream keeps only its latest ones"));
+    assert(logData(info)["goneBefore"].integer == 1200);
+    info.state.expectsMore = false; // it ended
+    assert(summaryText(info).canFind("\nLoaded: 5,000 records") && "live" !in logData(info).object);
+}
+
+@("list_logs: the user stops sharing the tabs while it runs: no error, at whatever moment")
+unittest
+{
+    import core.atomic : atomicFetchSub, atomicLoad, atomicStore;
+    import mcp.app_state : AppState, SharedTab;
+
+    // Shared for the first `times` looks
+    static final class Flipping : AppState
+    {
+        shared int times;
+
+        bool sharing() nothrow
+        {
+            return atomicFetchSub(times, 1) > 0;
+        }
+
+        SharedTab[] tabs(bool selection)
+        {
+            return null;
+        }
+    }
+
+    auto state = new Flipping;
+    auto f = Fixture.make(state);
+    scope (exit)
+        f.store.closeAll();
+    foreach (times; 0 .. 6)
+    {
+        atomicStore(state.times, times);
+        const listed = call(f.tools, "list_logs");
+        assert(!listed.isError, listed.text);
+    }
 }

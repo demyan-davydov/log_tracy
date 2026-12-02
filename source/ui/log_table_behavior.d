@@ -34,7 +34,7 @@ import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOur
 import ui.sciter_table.sciter_host : SciterHost;
 import ptable.table : OverKinds, PointerMessage, TargetKind;
 import ui.table_messages : copyCutJson, currentRowJson, hitJson, pointerJson, readsOf, rowChosenJson;
-import ui.table_script : dispatch, ScriptArgs, ScriptResult, TableControl;
+import ui.table_script : dispatch, PickedRecords, pickedRecordsOf, ScriptArgs, ScriptResult, TableControl;
 
 import core.time : MonoTime;
 import std.utf : toUTF16;
@@ -381,6 +381,11 @@ final class LogTableBehavior : SciterEventHandler
             auto table = _log.table;
             const has = table.currentRow(row) && table.rowId(cast(size_t) row, id);
             return currentRowJson(has, row, id).toUTF16;
+        }
+
+        PickedRecords pickedRecords(size_t max)
+        {
+            return pickedRecordsOf(_log.table.selectedRanges, max, &_log.messageOf);
         }
 
         long rowOf(size_t message, bool nearest)

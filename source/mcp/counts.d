@@ -32,7 +32,7 @@ enum size_t maxGroupsDefault = 1_000_000;
 //!   written in `zone`
 //! @param wait - the longest a call waits for its count: then it answers what was counted so far
 //! @param maxGroups - more groups than that: an error that asks to narrow the count
-//! @param states - what the counts cut by the load of a log leave for the next one, of the session
+//! @param states - what the counts of a log that may go on leave for the next one, of the session
 Tool countByTool(SessionLogs logs, Jobs jobs, CountStates states, immutable TimeZone zone, Duration wait,
     size_t maxGroups = maxGroupsDefault)
 {
@@ -115,9 +115,10 @@ private JSONValue countSchema()
 
     return parseJSON(`{"type": "object", "properties": {
         "log": {"type": "integer"}, "records": {"type": "integer"}, "groups": {"type": "integer"},
-        "complete": {"type": "boolean"}, "counting": {"type": "boolean"}, "scanned": {"type": "integer"},
+        "complete": {"type": "boolean"}, "counting": {"type": "boolean"}, "stopped": {"type": "boolean"}, "scanned": {"type": "integer"},
         "looked_at": {"type": "integer"},
-        "loading": {"type": "boolean"}, "partial": {"type": "boolean"}, "renumbered": {"type": "boolean"},
+        "loading": {"type": "boolean"}, "partial": {"type": "boolean"}, "goneBefore": {"type": "integer"},
+        "renumbered": {"type": "boolean"},
         "notes": {"type": "array", "items": {"type": "string"}},
         "from": {"type": "integer"}, "to": {"type": "integer"},
         "items": {"type": "array", "items": {"type": "object"}},
@@ -381,7 +382,7 @@ private enum Scan
     tooMany, // stopped at more groups than allowed
 }
 
-//! @brief What a count of a range cut by the load leaves for the next one (docs/stories/mcp.md,
+//! @brief What a count of a range that may go on (PreparedRange.openEnd) leaves for the next one (docs/stories/mcp.md,
 //! «Этап 7»): its groups, up to which record, of which log and generation, the offset of its
 //! time steps. Not changed once made; its table is its own until a count takes it.
 final class CountState
@@ -525,7 +526,7 @@ final class PreparedCount : ToolWork
 
     //! @brief Goes on from the state a count of `query` left in `states`, if there is one of
     //! the log as leased and its range: counts only the records after it. Leaves its own
-    //! state there when it goes (close), if its range was cut by the load. Before run()
+    //! state there when it goes (close), if its range may go on (PreparedRange.openEnd). Before run()
     void seed(CountStates states, in CountQuery query)
     {
         import std.algorithm.mutation : move;
@@ -546,13 +547,13 @@ final class PreparedCount : ToolWork
         _grouping.offset = state.offset; // the steps of the count go on as they were
     }
 
-    //! @returns true if it counted all of its range cut by the load and more than that is
-    //!   loaded now (`available` records): a call goes on from it with a count of its own.
+    //! @returns true if it counted all of its range that may go on (the log loads, a stream
+    //!   goes on) and more than that is loaded now (`available` records): a call goes on from it with a count of its own.
     //!   Under the lock of Jobs (a leaf below it): it reads only its own state
     bool behind(size_t available)
     {
         synchronized (_lock)
-            return _scan == Scan.ended && _range.cutByLoad && _range.last + 1 < available;
+            return _scan == Scan.ended && _range.behind(available);
     }
 
     //! @returns true if it has a range to count; false if it is answered without one
@@ -570,10 +571,12 @@ final class PreparedCount : ToolWork
 
         JSONValue data = ["log": cast(long) query.log];
         data["records"] = 0L;
-        data["complete"] = _range.nothing == Nothing.pastEnd;
+        data["complete"] = _range.nothing != Nothing.loading;
         if (_range.nothing == Nothing.loading)
             data["loading"] = true;
-        return notedResult(_range.nothingText(query.range, "count"), null, null, data);
+        auto result = notedResult(_range.nothingText(query.range, "count"), null, null, data);
+        _range.markGone(result, query.range);
+        return result;
     }
 
     //! @brief Counts its range on `pool`, on the calling thread, until its end, too many
@@ -633,6 +636,12 @@ final class PreparedCount : ToolWork
         return records.lost || records.closing;
     }
 
+    //! @returns true if the ring of the stream needs the room of its records (Records.yields)
+    bool yields()
+    {
+        return _range.lease.records.yields;
+    }
+
     //! @returns the log, when its records were leased
     ref const(LogInfo) info() const return pure nothrow @nogc
     {
@@ -644,6 +653,7 @@ final class PreparedCount : ToolWork
     //! @throws ToolError if it found too many groups
     ToolResult answer(in CountQuery query, immutable TimeZone zone)
     {
+        import mcp.logs : roomError;
         import mcp.session : ToolError;
         import std.format : format;
 
@@ -668,6 +678,10 @@ final class PreparedCount : ToolWork
         import std.algorithm.comparison : max;
 
         const looked = max(scanned, _start - first + _looked.positions); // read after: never behind it
+        // The ring needs the room of its records: the count goes no further
+        const stopped = !ended && yields;
+        if (stopped && scanned == 0)
+            throw roomError(query.log);
         auto shown = shownOf(chosen, query, zone);
         size_t shownItems;
         foreach (group; chosen)
@@ -685,6 +699,8 @@ final class PreparedCount : ToolWork
             text ~= format!" so far: records #%s-#%s are being counted"(first, last);
         else
             text ~= format!" so far, in records #%s-#%s of #%s-#%s"(first, first + scanned - 1, first, last);
+        if (stopped)
+            text ~= ", stopped: the stream needed the room of its records";
         if (query.counted == Counted.messages)
             text ~= query.least ? ", the least frequent first" : ", the most frequent first";
         string rows;
@@ -696,7 +712,10 @@ final class PreparedCount : ToolWork
         string tail = _range.cutByLoadText("counted");
         if (tellMore)
             tail ~= format!"\nCounted %,d records more since the last call"(last + 1 - _start);
-        if (!ended)
+        if (stopped)
+            tail ~= format!"\nPartial, %s%% scanned: call again to count the records left, or the rest with from=%s"(
+                percent, first + scanned);
+        else if (!ended)
             tail ~= format!"\nPartial, %s%% scanned%s: call again with the same arguments for the full count"(percent,
                 lookedText(looked, scanned, total));
 
@@ -704,14 +723,19 @@ final class PreparedCount : ToolWork
         data["records"] = cast(long) items;
         data["groups"] = cast(long) groups;
         data["complete"] = ended;
-        if (!ended)
+        if (stopped)
+        {
+            data["stopped"] = true;
+            data["scanned"] = cast(long) percent;
+        }
+        else if (!ended)
         {
             data["counting"] = true;
             data["scanned"] = cast(long) percent;
             data["looked_at"] = cast(long) looked;
         }
         data["from"] = cast(long) first;
-        data["to"] = cast(long) last;
+        data["to"] = cast(long)(stopped ? first + scanned - 1 : last);
         if (_range.cutByLoad)
             data["partial"] = true;
         data["items"] = shown.items;
@@ -721,18 +745,20 @@ final class PreparedCount : ToolWork
             other["groups"] = cast(long)(groups - chosen.length);
             data["other"] = other;
         }
-        return notedResult(text, rows, tail, data);
+        auto result = notedResult(text, rows, tail, data);
+        _range.markGone(result, query.range);
+        return result;
     }
 
     //! @brief Lets the records go: no scan or answer after it. A count of all of its range
-    //! cut by the load leaves its state for the next one (seed), unless its log was closed or lost
+    //! that may go on (openEnd) leaves its state for the next one (seed), unless its log was closed or lost
     void close()
     {
         import std.algorithm.mutation : move;
 
         bool leaves;
         synchronized (_lock)
-            leaves = _states !is null && _scan == Scan.ended && _range.cutByLoad;
+            leaves = _states !is null && _scan == Scan.ended && _range.openEnd;
         if (leaves)
         {
             auto records = _range.lease.records;
@@ -886,7 +912,7 @@ package ToolResult count(SessionLogs logs, Jobs jobs, CountStates states, immuta
     import mcp.logs : unreadableError;
     import std.algorithm.searching : startsWith;
 
-    // The key is the whole count; a count of all of a range cut by the load is gone on from
+    // The key is the whole count; a count of all of a range that may go on is gone on from
     // by another once more is loaded. The records loaded are taken here, outside any lock: a
     // fit is decided under the lock of Jobs
     const info = logs.info(query.log);
@@ -910,7 +936,7 @@ package ToolResult count(SessionLogs logs, Jobs jobs, CountStates states, immuta
                 return null;
             }
             // One count of a session at a time: its table may take tens of megabytes. Before the
-            // seed: a count cut by the load that goes leaves its state now (closed here: it ended)
+            // seed: a count that may go on leaves its state as it goes now (closed here: it ended)
             jobs.cancelUnheld((string key) => CountQuery.isKey(key), "another count started");
             prepared.seed(states, query);
             return cast(ToolWork) prepared;
@@ -1378,4 +1404,88 @@ unittest
         ~ ": 60 records in 2 groups by level, records #0-#59 (all of them)"]);
     assert(notesOf(f.countBy(`{"log": ` ~ id ~ `, "group_by": "tag", "from": 500}`)) == ["Log " ~ id
         ~ ": no records from #500: the log has 60 records"]);
+}
+
+@("count: of a stream whose head went, the records left are counted; once more came, a repeat counts them too")
+unittest
+{
+    import mcp.tool_testing : notesOf;
+    import std.algorithm.searching : canFind;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    assert(f.trimStream(id, 5) == 5);
+    auto r = f.top(`{"log": ` ~ id ~ `}`);
+    assert(r.structured["records"].integer == 15 && r.structured["from"].integer == 5, r.text);
+    assert(notesOf(r).canFind("Records before #5 are gone: the stream keeps only its latest ones"));
+    assert(r.structured["goneBefore"].integer == 5);
+
+    f.growStream(id, 20, 25);
+    r = f.top(`{"log": ` ~ id ~ `}`);
+    assert(r.structured["records"].integer == 20 && r.text.canFind("Counted 5 records more since the last call"), r.text);
+
+    r = f.top(`{"log": ` ~ id ~ `, "from": 1, "to": 3}`);
+    assert(r.structured["records"].integer == 0 && r.text.canFind("Records before #5 are gone"), r.text);
+}
+
+@("count: a count whose first records went since is counted anew")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    const ask = `{"log": ` ~ id ~ `}`;
+    assert(f.top(ask).structured["records"].integer == 20);
+    f.jobs.cancelUnheld((string key) => true, "the test lets it go"); // it leaves its state
+    assert(f.states.length == 1);
+    assert(f.trimStream(id, 5) == 5);
+    const r = f.top(ask);
+    assert(r.structured["records"].integer == 15 && !r.text.canFind("since the last call"), r.text);
+}
+
+@("count_by: a stream that needs the room of its records: the part counted is answered, with its range")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import std.json : parseJSON;
+
+    enum lines = 30_000;
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = f.openStream(lines);
+    const query = CountQuery.topMessages(parseJSON(`{"log": ` ~ id ~ `}`));
+    auto count = new PreparedCount(f.logs, query, UTC(), 1000);
+    scope (exit)
+        count.close();
+    auto pool = new TaskPool(1);
+    scope (exit)
+        pool.finish(true);
+    count.run(pool, () { synchronized (count._lock) return count._scanned > 0; });
+    const scanned = count._scanned;
+    assert(scanned > 0 && scanned < lines && !count.finished);
+    assert(count.answer(query, UTC()).structured["counting"].boolean, "not asked: it goes on");
+
+    f.askStreamRoom(id, 5);
+    const result = count.answer(query, UTC());
+    const data = result.structured;
+    assert("counting" !in data && !data["complete"].boolean && data["stopped"].boolean);
+    assert(data["records"].integer == scanned && data["from"].integer == 0 && data["to"].integer == scanned - 1);
+    assert(result.text.canFind("stopped: the stream needed the room") && !result.text.canFind("for the full count"),
+        result.text);
+
+    count.close(); // the room goes on to be asked of the next lease only once this one is let go
+    auto nothing = new PreparedCount(f.logs, query, UTC(), 1000); // past what was asked for
+    scope (exit)
+        nothing.close();
+    assert(!nothing.yields);
+    f.askStreamRoom(id, 100);
+    assert(nothing.yields);
+    assert(errorOf(() { nothing.answer(query, UTC()); }).canFind("Call again"));
 }

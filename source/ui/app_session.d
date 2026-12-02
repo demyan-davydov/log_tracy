@@ -29,9 +29,11 @@ import ui.app_settings;
 import ui.document_tabs : DocumentTabs;
 import ui.document_ui : DocumentUi;
 import ui.filter_commands : DocumentFilters;
+import ui.finding_jump : FindingJump;
 import ui.mcp_control : McpControl, McpFinding, McpTab, McpTabs;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
+import ui.table_script : PickedRecords;
 import ui.view_listeners : versionOf, ViewListener, ViewListeners, ViewVersion;
 import ui.translations : Catalog, CatalogFile, parseCatalog, Translation, findTranslations,
     catalogLanguagesJson = languagesJson, catalogTranslationJson = translationJson;
@@ -127,34 +129,29 @@ alias SettingsWriter = void delegate(in AppSettings settings);
 /// Shows a file in the file manager of the system. Throws if it can't.
 alias FileShower = void delegate(string path);
 
-/// The records of the rows selected in the tables of a tab: their numbers, as intervals, and
-/// how many rows are selected
+/// The records selected in the tables of a tab
 struct SelectedRecords
 {
-    const(Interval)[] records; /// ascending, of the first `max` rows
-    size_t count; /// of the rows selected: more than `records` has if cut
+    const(Interval)[] records; /// ascending, of the first rows selected
+    size_t count; /// of the records selected: more than `records` has if cut
 }
 
-/// The records of the rows `main` and `search` (of the main and the search view) selected:
-/// `recordOf` finds the record of a row (false: no such row now); the first `max` rows only
-SelectedRecords selectedRecords(const(Interval)[] main, const(Interval)[] search,
-    scope bool delegate(bool search, size_t row, out size_t record) recordOf, size_t max)
+/// The records picked in the tables of a tab (`picked`, of each table), as one list: a record picked in both (a
+/// row chosen in one is picked in the other too) counts once. The rows not read count each
+SelectedRecords selectedRecords(const(PickedRecords)[] picked)
 {
     import utils.interval_set : IntervalSet;
 
     IntervalSet records;
-    size_t count, read;
-    foreach (i, rows; [main, search])
-        foreach (interval; rows)
-        {
-            count += interval.length;
-            for (size_t row = interval.first; read < max && row <= interval.last; ++row, ++read)
-            {
-                size_t record;
-                if (recordOf(i == 1, row, record))
-                    records.add(record);
-            }
-        }
+    size_t count;
+    foreach (ref table; picked)
+    {
+        foreach (record; table.records)
+            records.add(record);
+        count += table.unread;
+    }
+    foreach (interval; records.intervals)
+        count += interval.length;
     return SelectedRecords(cast(const(Interval)[]) records.intervals.dup, count);
 }
 
@@ -172,21 +169,6 @@ private FilterSet[] copyOf(const(FilterSet)[] sets)
         copies ~= FilterSet(set.name, set.source, set.enabled, rules);
     }
     return copies;
-}
-
-// [[first, last], ...] of the script, as intervals; wrong items are left out
-private const(Interval)[] intervalsOf(const JSONValue json)
-{
-    import std.json : JSONType;
-
-    Interval[] all;
-    if (json.type != JSONType.array)
-        return all;
-    foreach (ref item; json.array)
-        if (item.type == JSONType.array && item.array.length == 2 && item[0].type == JSONType.integer
-                && item[1].type == JSONType.integer && item[0].integer >= 0 && item[1].integer >= item[0].integer)
-            all ~= Interval(cast(size_t) item[0].integer, cast(size_t) item[1].integer);
-    return all;
 }
 
 final class AppSession
@@ -226,7 +208,7 @@ final class AppSession
     private string[] _startFiles; // to open once the window is up (OPEN_AT_START)
     private McpControl _mcp; // the MCP server of the window; null: none (tests)
     private bool _mcpDebugBuild; // of the default of McpEnabled.byBuild
-    private string delegate(int docId) _rowsSelected; // of the tables of a tab, by the script; null: none
+    private PickedRecords[] delegate(int docId, size_t max) _rowsSelected; // of the tables of a tab; null: none
 
     /// @param documents - where the documents of the tabs are kept
     /// @param open - opens a document (a LogDocument in the app)
@@ -531,6 +513,13 @@ final class AppSession
         return open(path, choice.isSet ? FormatRequest.exact(choice) : FormatRequest.remembered);
     }
 
+    // Shows the tab of `docId`, the script told
+    private void showTab(DocumentId docId)
+    {
+        _tabs.activate(docId);
+        _scriptCalls ~= ScriptCall("onDocumentOpened", idOf(docId));
+    }
+
     private OpenResult open(string path, FormatRequest request)
     {
         import std.stdio : writeln;
@@ -553,9 +542,8 @@ final class AppSession
         const existing = _documents.findBySourcePath(path, (DocumentId id) => _tabs.has(id));
         if (existing.isValid)
         {
-            _tabs.activate(existing);
             rememberRecentFile(RecentFile(path, rememberedChoice(_documents.doc(existing)), nowMs()));
-            _scriptCalls ~= ScriptCall("onDocumentOpened", idOf(existing));
+            showTab(existing);
             return OpenResult(existing);
         }
 
@@ -569,9 +557,8 @@ final class AppSession
             const docId = hold.docId;
             _loadStarted[docId] = openStart; // the load goes on (BuildOffsetIndex)
             addTab(hold, path);
-            _tabs.activate(docId);
             rememberRecentFile(RecentFile(path, rememberedChoice(document), nowMs()));
-            _scriptCalls ~= ScriptCall("onDocumentOpened", idOf(docId));
+            showTab(docId);
             return OpenResult(docId);
         }
         catch (Exception e)
@@ -1480,10 +1467,9 @@ final class AppSession
             mcp.shareFrom(new SharedTabs(this));
     }
 
-    /// Where the rows selected in the tables of a tab come from: the script, asked as the AI
-    /// clients read the tabs shared. It gives {"main": [[first, last]], "search": [...]}, rows
-    /// of the views (their positions), inclusive
-    void setRowsSelected(string delegate(int docId) rowsSelected)
+    /// Where the records selected in a tab come from: its log tables, asked as the AI clients
+    /// read the tabs shared, for `max` rows of each at most
+    void setRowsSelected(PickedRecords[] delegate(int docId, size_t max) rowsSelected)
     {
         _rowsSelected = rowsSelected;
     }
@@ -1496,17 +1482,15 @@ final class AppSession
             _mcp.share(on);
     }
 
-    /// The most rows selected in the tables of a tab told the AI clients as records: each one
+    /// The most rows selected in each table of a tab told the AI clients as records: each one
     /// is a record read (a row of a view is found by its record)
     enum size_t maxSharedRows = 1000;
 
     /// The tabs as the user shares them with the AI clients: in their order, their filters,
-    /// search and, with `selection`, the records selected (the script asked for each tab)
+    /// search and, with `selection`, the records selected (the tables asked for each tab)
     McpTab[] sharedTabs(bool selection)
     {
         import log_core.search_filter : SearchFilter;
-        import std.json : JSONException, JSONType, parseJSON;
-        import utils.interval_set : Interval;
 
         McpTab[] all;
         foreach (docId; _tabs.ids)
@@ -1520,29 +1504,7 @@ final class AppSession
             all ~= tab;
             if (!selection)
                 continue;
-            const(Interval)[][2] rows;
-            if (_rowsSelected !is null)
-            {
-                try
-                {
-                    const json = parseJSON(_rowsSelected(idOf(docId)));
-                    foreach (i, name; ["main", "search"])
-                        if (json.type == JSONType.object && name in json.object)
-                            rows[i] = intervalsOf(json[name]);
-                }
-                catch (JSONException) // nothing selected said
-                {
-                }
-            }
-            const selected = selectedRecords(rows[0], rows[1], (bool search, size_t row, out size_t record) {
-                import domain.document_item : DocumentItem;
-
-                DocumentItem item;
-                if (!(search ? doc.searchView : doc.mainView).fetchItem(row, item))
-                    return false;
-                record = item.realIndex;
-                return true;
-            }, maxSharedRows);
+            const selected = selectedRecords(_rowsSelected is null ? null : _rowsSelected(idOf(docId), maxSharedRows));
             all[$ - 1].selected = selected.records;
             all[$ - 1].selectedCount = selected.count;
         }
@@ -1596,13 +1558,13 @@ final class AppSession
     }
 
     /// The findings and the journal of the MCP session `number`, for its page: {"findings":
-    /// [{"id", "path", "records": [[first, last]], "count", "comment", "jump" (where it leads:
-    /// FindingJump)}], "journal" (McpControl.journalJson)}
+    /// [{"id", "path", "name" (of its tab), "records": [[first, last]], "count", "comment", "jump" (where
+    /// it leads: FindingJump), "firstRecord" (the first left of a stream it leads to, else 0)}], "journal" (McpControl.journalJson)}
     string mcpSessionJson(int number)
     {
         import std.conv : to;
         import std.json : parseJSON;
-        import utils.file_stamp : FileStamp, fileStamp;
+        import utils.file_stamp : FileStamp;
 
         if (_mcp is null || number <= 0)
             return `{"findings": [], "journal": []}`;
@@ -1613,14 +1575,16 @@ final class AppSession
             auto now = f.path in stamps;
             if (now is null)
             {
-                stamps[f.path] = fileStamp(f.path);
+                stamps[f.path] = stampOf(f.path);
                 now = f.path in stamps;
             }
             JSONValue[] records;
             foreach (r; f.records)
                 records ~= JSONValue([JSONValue(r.first), JSONValue(r.last)]);
+            const jump = findingJumpOf(f, *now);
             JSONValue j = ["id": JSONValue(f.id), "path": JSONValue(f.path), "comment": JSONValue(f.comment),
-                "jump": JSONValue(findingJumpOf(f, *now).to!string)];
+                "name": JSONValue(sourceDisplayName(f.path)), "jump": JSONValue(jump.to!string)];
+            j.object["firstRecord"] = JSONValue(firstRecordOf(f, jump));
             j.object["records"] = JSONValue(records);
             j.object["count"] = JSONValue(f.count);
             findings ~= j;
@@ -1630,15 +1594,15 @@ final class AppSession
     }
 
     /// Goes to the finding `id` of the MCP session `number`: shows the tab of its log, or opens
-    /// its file in the finding's format. Returns: {"docId"} of the document that has it,
+    /// its file in the finding's format (a stream is never opened by it). Returns: {"docId", "record"}, the document that has it
+    /// and the first of its records left,
     /// {"refused": FindingJump, or "gone": no such finding} if it leads nowhere, {"failure":
     /// {"path", "error"}} if its file can't be opened
     string goToMcpFinding(int number, int id)
     {
         import std.conv : to;
         import std.json : parseJSON;
-        import ui.finding_jump : FindingJump;
-        import utils.file_stamp : fileStamp;
+        import ui.finding_jump : firstLeft;
 
         if (_mcp is null || number <= 0)
             return `{"refused": "gone"}`;
@@ -1646,22 +1610,50 @@ final class AppSession
         {
             if (f.id != id)
                 continue;
-            const jump = findingJumpOf(f, fileStamp(f.path));
+            const jump = findingJumpOf(f, stampOf(f.path));
             if (jump != FindingJump.tab && jump != FindingJump.open)
                 return JSONValue(["refused": jump.to!string]).toString;
+            if (isStreamAddress(f.path)) // the tab of its document, never another connection
+            {
+                const shown = DocumentId(f.log);
+                showTab(shown);
+                return JSONValue(["docId": JSONValue(idOf(shown)), "record": JSONValue(firstLeft(f.records,
+                    firstRecordOf(f, jump)))]).toString;
+            }
             const opened = openFile(f.path, f.choice); // the tab of the same reading, if there is one
             if (!opened.docId.isValid)
                 return JSONValue(["failure": parseJSON(opened.failureJson)]).toString;
-            return JSONValue(["docId": idOf(opened.docId)]).toString;
+            return JSONValue(["docId": JSONValue(idOf(opened.docId)), "record": JSONValue(f.records[0].first)]).toString;
         }
         return `{"refused": "gone"}`;
+    }
+
+    // The file at `path` now; nothing of a stream, which has none
+    private static auto stampOf(string path)
+    {
+        import utils.file_stamp : FileStamp, fileStamp;
+
+        return isStreamAddress(path) ? FileStamp.init : fileStamp(path);
+    }
+
+    // The first record left of the stream the finding `f` leads to (`jump`); 0 of a file: it has each
+    private size_t firstRecordOf(in McpFinding f, FindingJump jump)
+    {
+        return jump == FindingJump.tab && isStreamAddress(f.path) ? _documents.doc(DocumentId(f.log)).state.firstRecord : 0;
     }
 
     // Where the finding `f` leads, its file being `now`
     private auto findingJumpOf(in McpFinding f, in FileStamp now)
     {
-        import ui.finding_jump : findingJump;
+        import ui.finding_jump : findingJump, streamJump;
 
+        if (isStreamAddress(f.path))
+        {
+            const id = DocumentId(f.log);
+            const shown = _tabs.has(id);
+            return streamJump(f.generation, shown ? _documents.generation(id) : 0, f.records[$ - 1].last,
+                shown ? _documents.doc(id).state.firstRecord : 0);
+        }
         const tab = _documents.findBySourcePath(f.path, (DocumentId id) => _tabs.has(id));
         const choice = tab.isValid ? _documents.doc(tab).formatChoice : FormatChoice.init;
         return findingJump(f.stamp, now, f.choice, tab.isValid ? &choice : null);
@@ -4433,31 +4425,53 @@ unittest
     assert(parseJSON(f.session.goToMcpFinding(1, 9))["refused"].str == "gone");
 }
 
-@("selectedRecords: the rows of both tables as records, in order, joined; the first rows only past the most")
+@("AppSession: a finding of a stream leads to the tab of its document, not once its records went or the stream was closed")
+unittest
+{
+    import utils.file_stamp : FileStamp;
+    import utils.interval_set : Interval;
+
+    enum address = "tcp://127.0.0.1:3490";
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    f.session.setMcpControl(mcp, true);
+    const id = f.session.openFile(address).docId;
+    const other = f.session.openFile(testPath("/logs/a.log")).docId;
+    const read = FormatChoice("dlt", 0); // the format doesn't matter: the document is the one
+    mcp.findingsOf = [McpFinding(1, address, read, FileStamp.init, [Interval(2, 4)], 3, "here", id.toInt, 1),
+        McpFinding(2, address, read, FileStamp.init, [Interval(2, 4)], 3, "before", id.toInt, 7)];
+    string jumpOf(size_t i) => parseJSON(f.session.mcpSessionJson(1))["findings"].array[i]["jump"].str;
+
+    assert(jumpOf(0) == "tab", jumpOf(0));
+    assert(jumpOf(1) == "streamClosed", "of another reading of it");
+    f.session.takeScriptCalls();
+    assert(parseJSON(f.session.goToMcpFinding(1, 1))["docId"].integer == id.toInt);
+    assert(namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"), "the script shows it");
+    assert(f.session.workspaceInfoJson().parseJSON.array.length == 2, "no tab more");
+    JSONValue found() => parseJSON(f.session.mcpSessionJson(1))["findings"].array[0];
+    assert(found["name"].str == "TCP 127.0.0.1:3490" && found["firstRecord"].integer == 0, "named as its tab");
+    assert(parseJSON(f.session.goToMcpFinding(1, 1))["record"].integer == 2);
+
+    f.docOf(address).shownState.firstRecord = 3;
+    assert(jumpOf(0) == "tab" && found["firstRecord"].integer == 3);
+    assert(parseJSON(f.session.goToMcpFinding(1, 1))["record"].integer == 3, "the first record of it left");
+    f.docOf(address).shownState.firstRecord = 5;
+    assert(jumpOf(0) == "trimmed" && parseJSON(f.session.goToMcpFinding(1, 1))["refused"].str == "trimmed");
+    f.session.closeTab(id.toInt);
+    assert(jumpOf(0) == "streamClosed" && parseJSON(f.session.goToMcpFinding(1, 1))["refused"].str == "streamClosed");
+    assert(f.session.workspaceInfoJson().parseJSON.array.length == 1, "not connected to anew");
+}
+
+@("selectedRecords: the records of both tables in order, one picked in both counted once; the rows not read counted")
 unittest
 {
     import std.conv : to;
 
-    // The main view shows every record but 3; the search view the records 10, 20, 30
-    bool recordOf(bool search, size_t row, out size_t record)
-    {
-        if (search)
-        {
-            if (row > 2)
-                return false;
-            record = (row + 1) * 10;
-            return true;
-        }
-        record = row >= 3 ? row + 1 : row;
-        return true;
-    }
-
-    const both = selectedRecords([Interval(1, 4)], [Interval(0, 0), Interval(2, 5)], &recordOf, 100);
-    assert(both.records == [Interval(1, 2), Interval(4, 5), Interval(10, 10), Interval(30, 30)], both.records.to!string);
-    assert(both.count == 9, "the rows selected, those gone too");
-    const cut = selectedRecords([Interval(0, 9)], null, &recordOf, 4);
-    assert(cut.records == [Interval(0, 2), Interval(4, 4)] && cut.count == 10, cut.to!string);
-    assert(selectedRecords(null, null, &recordOf, 10) == SelectedRecords.init);
+    const both = selectedRecords([PickedRecords([1, 2, 10]), PickedRecords([10, 30])]);
+    assert(both.records == [Interval(1, 2), Interval(10, 10), Interval(30, 30)] && both.count == 4, both.to!string);
+    const cut = selectedRecords([PickedRecords([0, 1], 8), PickedRecords([1])]);
+    assert(cut.records == [Interval(0, 1)] && cut.count == 10, cut.to!string);
+    assert(selectedRecords(null) == SelectedRecords.init);
 }
 
 @("AppSession: the tabs shared with the AI clients: their order, the one shown, filters, search, the records selected")
@@ -4472,24 +4486,24 @@ unittest
     const b = f.session.openFile("/logs/b.log").docId;
     assert(f.session.startChipSearch(b, `[{"text": "err", "isRegex": false, "matchCase": false}]`) == "");
     int[] asked;
-    f.session.setRowsSelected((int docId) {
+    f.session.setRowsSelected((int docId, size_t max) {
         asked ~= docId;
-        return docId == cast(int) b.toInt ? `{"main": [[2, 3]], "search": []}` : `{}`;
+        return docId == cast(int) b.toInt ? [PickedRecords([2, 3]), PickedRecords([3])] : null;
     });
     f.session.setMcpSharing(true);
     assert(mcp.sharing);
 
     const listed = mcp.tabsShared.tabs(false);
     assert(asked.length == 0 && listed.length == 2 && listed[1].path == "/logs/b.log" && listed[1].active,
-        "without the records selected: the script isn't asked");
+        "without the records selected: the tables aren't asked");
     assert(listed[1].search == [SearchChip("err", false, true)] && listed[1].selectedCount == 0);
 
     const tabs = mcp.tabsShared.tabs(true);
     assert(tabs.length == 2 && tabs[0].id == a.toInt && tabs[0].path == "/logs/a.log" && !tabs[0].active);
     assert(tabs[1].active && tabs[1].search == [SearchChip("err", false, true)], "the search of the tab");
     assert(tabs[0].search.length == 0 && tabs[0].selected.length == 0 && tabs[0].selectedCount == 0);
-    assert(tabs[1].selectedCount == 2, "the rows selected of its main table");
-    assert(asked == [cast(int) a.toInt, cast(int) b.toInt], "the script asked for each tab");
+    assert(tabs[1].selectedCount == 2, "the records selected, one of them in both tables");
+    assert(asked == [cast(int) a.toInt, cast(int) b.toInt], "the tables asked for each tab");
     f.session.setMcpSharing(false);
     assert(!mcp.sharing);
 }

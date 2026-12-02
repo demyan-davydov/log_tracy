@@ -86,12 +86,15 @@ final class McpServer
                 _live[status.summary.number] = session;
             return Served(&session.receive, (SessionEnd why) {
                 session.end();
+                const number = status.summary.number;
                 synchronized (_registry)
                 {
-                    _ids.remove(status.summary.number);
-                    _live.remove(status.summary.number);
+                    _ids.remove(number);
+                    _live.remove(number);
                 }
                 status.ended(why);
+                if (why == SessionEnd.refused && forget(number) && changed !is null)
+                    changed();
             });
         }, settings.token, null, log);
         _http = http;
@@ -501,4 +504,18 @@ unittest
     while (store.holders(tab.docId) != 1 && MonoTime.currTime < deadline)
         Thread.sleep(2.msecs);
     assert(store.holders(tab.docId) == 1 && server.summaries[0].logs.length == 0, "let go without a call of the client");
+}
+
+@("McpServer: a session whose initialize was refused isn't kept to be seen")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto t = TestServer.make(McpServerSettings(0));
+    scope (exit)
+        t.finish();
+    t.server.start();
+    const refused = post(t.server.port, `{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [1]}`);
+    assert(refused.canFind(`"error"`), refused);
+    assert(t.server.summaries.length == 0 && t.server.sessions == 0);
 }

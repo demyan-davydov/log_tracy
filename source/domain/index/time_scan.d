@@ -16,7 +16,7 @@ import std.parallelism : TaskPool;
 //! `blockLength`, each block into an accumulator of its own (A.init), merged block by block in
 //! order: foldRecords (domain/index/record_fold) by time alone, the records not decoded
 //! (Records.timeOf). A record without a time is skipped. A block gives up at its next check
-//! when `cancelled()` is true or the records are lost or closing (Records.givesUp): the fold
+//! when `cancelled()` is true or the records are lost, closing or asked for (Records.givesUp): the fold
 //! stops then, and no block is merged from then on (nor one read in a lost file as zeros).
 //! @param recordAt - the record of a position; called from many threads at once
 //! @param fold - `fold(acc, record, ns)`: the record `record` has the time `ns`; from many

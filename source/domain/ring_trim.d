@@ -2,6 +2,15 @@
 //! to where, and when a pass is stopped for it. Pure, of no thread.
 module domain.ring_trim;
 
+//! What the ring of a stream is decided by (LogIndex.ringRoom)
+struct RingRoom
+{
+    size_t head; // the offset of the first live record
+    size_t bound; // where the head may go now: 0, nowhere
+    size_t boundUnleased; // where it might if no lease held the log
+    size_t tail; // where the bytes counted end
+}
+
 //! What ringCut tells
 struct RingCut
 {
@@ -31,6 +40,41 @@ RingCut ringCut(size_t limit, size_t head, size_t bound, size_t tail, size_t por
     if (upTo <= head || upTo - head < portion)
         return RingCut.init; // the index holds what would go: nothing to stop a pass for either
     return RingCut(upTo, tail - head > limit + stopPortions * portion);
+}
+
+//! @brief The room the leases of the log are asked to give (RecordStore.askRoom): the bytes outgrew
+//! the limit by much (as for RingCut.stopPass), past what can be cut now, and only the leases
+//! keep the head: a file being saved can't give its room, so for one that holds it they aren't
+//! asked
+//! @returns the offset the head should go to: a lease of records before it is asked; 0: none is
+size_t roomWanted(size_t limit, in RingRoom room, size_t portion) pure nothrow @nogc @safe
+{
+    const free = ringCut(limit, room.head, room.boundUnleased, room.tail, portion).upTo;
+    const now = ringCut(limit, room.head, room.bound, room.tail, portion).upTo;
+    if (free <= now || room.tail - (now ? now : room.head) <= limit + stopPortions * portion)
+        return 0;
+    return free;
+}
+
+@("roomWanted: the leases are asked once the bytes outgrew the limit by much and only they keep the head")
+unittest
+{
+    enum limit = 1000, portion = 100;
+    const much = limit + stopPortions * portion + 1;
+    assert(roomWanted(limit, RingRoom(0, 0, 5000, much), portion) == much - limit);
+    assert(roomWanted(limit, RingRoom(0, 0, 5000, much - 1), portion) == 0, "not by that much yet");
+    assert(roomWanted(0, RingRoom(0, 0, 9000, 9000), portion) == 0, "a file keeps every byte");
+    assert(roomWanted(limit, RingRoom(0, much, much, much), portion) == 0, "nobody holds it");
+    assert(roomWanted(limit, RingRoom(0, 50, 50, much), portion) == 0, "a file being saved holds it");
+    assert(roomWanted(limit, RingRoom(0, 50, 300, much), portion) == 300, "a file holds what is after the lease: up to it");
+}
+
+@("roomWanted: what can be cut now is counted as cut first")
+unittest
+{
+    enum limit = 1000, portion = 100;
+    assert(roomWanted(limit, RingRoom(0, 200, 5000, 1500), portion) == 0, "back under that much by the cut");
+    assert(roomWanted(limit, RingRoom(0, 200, 5000, 2000), portion) == 1000);
 }
 
 @("ringCut: back to the limit once the bytes are a portion over it, nothing for a source that keeps all")

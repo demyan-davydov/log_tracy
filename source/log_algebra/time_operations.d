@@ -5,12 +5,12 @@
 //! notFollowedBy, with "undecided" on a growing log), the offsets of the clocks of two logs
 //! (clockOffsets). Times are on the common axis of the evaluation (log_algebra/clock): a log's
 //! own time plus the offset of its clock. A result that related logs of clocks not aligned is
-//! marked (log_algebra/caveats); a record without a time is never in a result by time.
+//! marked (log_algebra/caveats), as is one of a set that lost records with the head of its log;
+//! a record without a time is never in a result by time.
 module log_algebra.time_operations;
 
-import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.caveats : Caveated, Caveats, caveatsBy;
 import log_algebra.computed_records : ComputedRecords;
-import log_algebra.log_ref : LogReading;
 import log_algebra.log_source : Direction, LogSources;
 import log_algebra.table : Table;
 import domain.time_search : TimeInterval;
@@ -37,7 +37,7 @@ Caveated!ComputedRecords range(LogSources logs, const Caveated!ComputedRecords b
     auto source = logs.of(base.value.reading.log.log, "range");
     const clock = source.reading.clock;
     return Caveated!ComputedRecords(source.inTimes(base.value, [TimeInterval(clock.ofAxis(from.ns),
-        clock.ofAxis(to.ns))], "range"), base.caveats);
+        clock.ofAxis(to.ns))], "range"), caveatsBy(base, source.reading));
 }
 
 //! @returns the window of time [from, to] of the common axis
@@ -71,7 +71,8 @@ Caveated!TimeWindows around(LogSources logs, const Caveated!ComputedRecords a, E
         const t = clock.onAxis(timed.ns);
         windows[i] = TimeInterval(plus(t, -before.ns), plus(t, after.ns));
     }
-    return Caveated!TimeWindows(TimeWindows.of(windows, [a.value.reading]), a.caveats);
+    return Caveated!TimeWindows(TimeWindows.of(windows, [a.value.reading]),
+        caveatsBy(a, source.reading));
 }
 
 //! @returns the records of `records` with a time within `windows`, by the clock of their log;
@@ -100,7 +101,7 @@ Caveated!ComputedRecords within(LogSources logs, const Caveated!ComputedRecords 
         else
             own ~= window;
     }
-    auto caveats = records.caveats.join(windows.caveats);
+    auto caveats = caveatsBy(records, reading).join(windows.caveats);
     foreach (ref made; windows.value.sources)
         caveats = caveats.join(Caveats.relating(made, reading));
     return Caveated!ComputedRecords(source.inTimes(records.value, own, "within"), caveats);
@@ -159,7 +160,7 @@ private Caveated!ComputedRecords neighbours(Neighbourhood kind, LogSources logs,
 {
     import log_algebra.clock : plus;
     import log_algebra.core_error : badArgument;
-    import log_algebra.log_ref : mayGrow;
+    import log_algebra.log_ref : mayGrow, sharedReading;
     import log_algebra.numbers : RecordNumbers;
     import log_algebra.time_join : byTime, nearestOf, TimePoint;
     import std.conv : to;
@@ -207,10 +208,8 @@ private Caveated!ComputedRecords neighbours(Neighbourhood kind, LogSources logs,
         else if (which == Verdict.yes && found != without)
             chosen ~= timed.record;
     }
-    LogReading reading = xSet.reading;
-    if (xRead.snapshot < reading.snapshot)
-        reading.snapshot = xRead.snapshot;
-    const caveats = x.caveats.join(y.caveats).join(Caveats.relating(xRead, yRead))
+    const reading = sharedReading(xSet.reading, xRead, op);
+    const caveats = caveatsBy(x, xRead).join(caveatsBy(y, yRead)).join(Caveats.relating(xRead, yRead))
         .join(Caveats(null, undecided));
     return Caveated!ComputedRecords(ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(chosen))), caveats);
 }
@@ -219,8 +218,8 @@ private Caveated!ComputedRecords neighbours(Neighbourhood kind, LogSources logs,
 //! record of `a`, the record of `b` nearest in time, in their own times (no offset of a
 //! clock applied); the differences (b less a). Of use when the event is rarer than the offset
 //! (else the nearest record is another event's); a median near whole hours is a difference of
-//! zones. The table has the caveats of `a` and `b`, and none of its own: it relates the logs by
-//! their own times, not by their clocks, and is what aligns them
+//! zones. The table has the caveats of `a` and `b` (records of theirs gone too), and none of its
+//! own: it relates the logs by their own times, not by their clocks, and is what aligns them
 //! @returns a table of one row: pairs (integer), median, q1, q3, min, max (durations; none
 //!   without pairs)
 //! @throws CoreException: badArgument for a log without a time column; logClosed; cancelled
@@ -260,7 +259,7 @@ Caveated!Table clockOffsets(LogSources logs, const Caveated!ComputedRecords a, c
         builder.addRow([Cell(cast(long) d.length), Cell(medianOf(d)), Cell(medianOf(d[0 .. d.length == 1 ? 1 : half])),
             Cell(medianOf(d[d.length == 1 ? 0 : d.length - half .. $])), Cell(d[0]), Cell(d[$ - 1])]);
     }
-    return Caveated!Table(builder.build(), a.caveats.join(b.caveats));
+    return Caveated!Table(builder.build(), caveatsBy(a, as.reading).join(caveatsBy(b, bs.reading)));
 }
 
 // The median of the sorted `d`, not empty: of an even count, the mean of the middle two
@@ -623,4 +622,36 @@ unittest
     auto b = all(t.evaluation, two);
     b.caveats = Caveats(null, true);
     assert(within(t.evaluation, b, windows).caveats == Caveats([DocumentId(3)], true));
+}
+
+@("range, within, around, the neighbours, clockOffsets: a set made before the head of its log went is marked")
+unittest
+{
+    import domain.index.test_store : ringStore;
+    import formats.can.candump : CandumpFormat;
+
+    auto store = ringStore(canLines([1, 2, 3, 4, 5]), new CandumpFormat());
+    Caveated!ComputedRecords old;
+    {
+        auto early = TestEvaluation([one: store]);
+        old = all(early.evaluation, one);
+    }
+    store.trim(store.records.offsetOf(2));
+    auto t = TestEvaluation([one: store, two: canStore([2, 4])]);
+    const other = all(t.evaluation, two);
+    static immutable log = [DocumentId(1)];
+
+    const inRange = range(t.evaluation, old, at(1), at(4));
+    assert(inRange.value.numbers.array == [2, 3] && inRange.caveats.trimmed == log);
+    assert(within(t.evaluation, old, window(at(1), at(4))).caveats.trimmed == log);
+    const windows = around(t.evaluation, old, lasting(0), lasting(0));
+    assert(windows.value.intervals.length == 3 && windows.caveats.trimmed == log);
+    // The record of second 2 has no neighbour any more: the one it had is gone, the answer marked
+    const preceded = precededBy(t.evaluation, other, old, lasting(0.5));
+    assert(preceded.value.numbers.array == [1] && preceded.caveats.trimmed == log);
+    const followed = followedBy(t.evaluation, old, other, lasting(1));
+    assert(followed.value.numbers.array == [2, 3] && followed.value.reading.first == 2);
+    assert(followed.caveats.trimmed == log);
+    assert(clockOffsets(t.evaluation, old, other).caveats.trimmed == log);
+    assert(clockOffsets(t.evaluation, other, old).caveats.trimmed == log);
 }

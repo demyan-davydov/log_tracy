@@ -14,7 +14,7 @@ import utils.file_stamp : FileStamp;
 import utils.interval_set : Interval;
 import utils.ui_text : UiText;
 
-//! A finding of an AI session: records of one reading of a file, with the model's comment
+//! A finding of an AI session: records of one reading of a file (or of a stream), with the model's comment
 struct McpFinding
 {
     uint id;
@@ -24,6 +24,8 @@ struct McpFinding
     const(Interval)[] records; /// ascending, disjoint
     size_t count; /// of the records
     string comment;
+    uint log; /// the id of its document when it was added
+    uint generation; /// of the document then (DocumentStore.generation)
 }
 
 //! A tab of the window, as the user shares it with the AI clients

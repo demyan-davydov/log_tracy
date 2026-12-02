@@ -82,8 +82,9 @@ export const endMcpSession = number => !!xcall("endMcpSession", number);
 // Forgets the MCP session `number` that ended
 export const forgetMcpSession = number => !!xcall("forgetMcpSession", number);
 // The findings and the journal of the MCP session `number`: { findings: [{ id,
-// path, records: [[first, last]], count, comment, jump ("tab", "open",
-// "formatDiffers", "fileChanged", "fileMissing": where it leads now) }],
+// path, name (as its tab's), records: [[first, last]], count, comment, jump ("tab",
+// "open", "formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed":
+// where it leads now), firstRecord (the first left of the stream it leads to, else 0) }],
 // journal: [{ id, tool, arguments, started (ms since 1970), took (ms), state
 // ("running", "done", "failed", "cancelled"), error }] (the oldest first) }
 export const mcpSession = number => parsed(xcall("getMcpSession", number), { findings: [], journal: [] });
@@ -91,9 +92,9 @@ export const mcpSession = number => parsed(xcall("getMcpSession", number), { fin
 // rows selected) with the AI clients while `on`: off at the start, never saved;
 // onMcpChanged() tells the state ("sharing") once changed
 export const setMcpSharing = on => xcall("setMcpSharing", !!on);
-// Goes to the finding `id` of the MCP session `number`: { docId } of the
-// document whose tab now shows its log (opened in the finding's format if no
-// tab had it), { refused } (a jump of mcpSession, or "gone") or { failure:
+// Goes to the finding `id` of the MCP session `number`: { docId, record }:
+// the document whose tab now shows its log (opened in the finding's format if no
+// tab had it) and the first of its records left, { refused } (a jump of mcpSession, or "gone") or { failure:
 // { path, error } } as openFile()
 export const goToMcpFinding = (number, id) => parsed(xcall("goToMcpFinding", number, id), { refused: "gone" });
 

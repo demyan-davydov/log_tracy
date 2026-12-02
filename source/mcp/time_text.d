@@ -331,7 +331,8 @@ long readSeconds(string text, long unitsPerSecond)
 {
     import mcp.session : ToolError;
     import std.conv : ConvException, to;
-    import std.math : isFinite, round;
+    import std.math : isFinite;
+    import utils.saturated : saturatedRound;
 
     double value;
     try
@@ -340,7 +341,7 @@ long readSeconds(string text, long unitsPerSecond)
         throw new ToolError(`"` ~ text ~ `" is no number of seconds`);
     if (!isFinite(value))
         throw new ToolError(`"` ~ text ~ `" is no number of seconds`);
-    return cast(long) round(value * (unitsPerSecond > 0 ? unitsPerSecond : 1));
+    return saturatedRound(value * (unitsPerSecond > 0 ? unitsPerSecond : 1));
 }
 
 version (unittest)
@@ -461,6 +462,7 @@ unittest
     assert(readSeconds("1.2345", 10_000) == 12_345);
     assert(readSeconds("-0.5", 1000) == -500);
     assert(readSeconds("7", 1) == 7);
+    assert(readSeconds("1e12", 1_000_000_000) == long.max && readSeconds("-1e12", 1_000_000_000) == long.min);
     assert(errorOf(() { readSeconds("soon", 1000); }).length);
     assert(errorOf(() { readSeconds("nan", 1000); }).length);
 }

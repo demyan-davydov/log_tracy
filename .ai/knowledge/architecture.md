@@ -84,7 +84,8 @@ ptable  ←  ptable_text  ←  ui
   a file by its magic bytes or name (`utils/file_kind`), a file written whole or not at all, or
   its owner's only besides (`utils/whole_file`), what tells a file changed (`utils/file_stamp`:
   there, size, time written), a request to a server of this machine and
-  its response, whole or event by event (`utils/http_client`), the program kept at full
+  its response, whole or event by event (`utils/http_client`), reads and writes of a
+  socket that a signal (EINTR) doesn't end (`utils/socket_io`), the program kept at full
   speed in the background while held (`utils/full_speed`: App Nap of macOS, power throttling
   of Windows), whether a process runs
   (`utils/process_alive`), a work posted to another thread's queue and waited for, given up
@@ -124,7 +125,7 @@ ptable  ←  ptable_text  ←  ui
 - `domain/`: documents, indexes, anchors, the files of an archive a log can be opened of
   (`archive_members`); `Records.columns` (of the format the records were
   given with); stores of records in memory for the tests of readers (`domain/index/test_store`,
-  unittests only: a source that grows and may be lost, `storeOf`); the time of a record in a time column
+  unittests only: a source that grows and may be lost, `RingMemory` of a stream's ring, `storeOf`); the time of a record in a time column
   (`domain/time_column`: `TimeColumn.find` by id or the first Time column, `log_core/column_lookup.firstTimeColumn`, why there is none
   as `NoTimeColumn`; `mcp/time_text.timeColumnOf` turns that into the model's error); the search
   of records by their time (`domain/time_search.TimeSearch`: in order or not, the first record at
@@ -144,7 +145,8 @@ ptable  ←  ptable_text  ←  ui
   `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`).
 - `log_algebra/`: the engine of the record sets (`docs/stories/record-sets.md`, being built
   by the stages of its plan): pure D, no JS, Sciter or MCP. Its values so far: `LogRef` (a
-  document and its generation, no lease) and `LogReading` (with the length of the log then, the
+  document and its generation, no lease) and `LogReading` (with the length of the log then, its first record left
+  (`first`: the head of a stream goes, `heldBy` cuts the numbers of a set by it), the
   clock it was computed by and whether the log was growing),
   `numbers` (`RecordNumbers`, sorted and each once, written out or as runs (`Run`, counted:
   `at` and `rank` by a binary search; every record of a log is one run); `NumberCursor.advance`
@@ -168,10 +170,11 @@ ptable  ←  ptable_text  ←  ui
   made by `badArgument`, `internalFault`, `logClosed`, `cancelled`; `coreErrorOf` turns the
   errors of the layers below into one: a text for the window by the kind its caller gives, it
   may mean a wrong argument or a log no longer there); `log_ref.sharedReading` (the reading
-  of a result of two values: one log, one generation, one clock, the shorter snapshot);
+  of a result of two values: one log, one generation, one clock, the later first record and the shorter snapshot);
   `clock` (`LogClock`: how the time of a log is read, a `TimeKind`, none: as its time column;
   the offset to the common axis; checked; `aligned`: one log, or both UTC or checked);
-  `caveats` (`Caveats`: logs related by clocks not aligned, a flag of records left undecided;
+  `caveats` (`Caveats`: logs related by clocks not aligned, a flag of records left undecided,
+  logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since);
   `Caveated!T`, a value with its caveats beside it: what every operation of `operations`,
   `time_operations` and `span_operations` takes and gives (`Caveated!ComputedRecords`,
   `Caveated!SpanSet`, `Caveated!TimeWindows`, `Caveated!Table`),
@@ -207,8 +210,8 @@ ptable  ←  ptable_text  ←  ui
   caller, scanned by `scanMatches` (by time: `TimeSearch.spanRuns` and `foldTimes`, records of
   runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own,
   progress, cancel; a scan holds its own copy of the lease; a scan cut short is no error at
-  its limit, `logClosed` for records lost or closing or the log let go by `close`, else
-  `cancelled`), `predicate` (`Predicate`, a description: and, or, not over conditions
+  its limit, `logClosed` for records lost or closing or the log let go by `close`, `roomNeeded` for a
+  lease asked for its room (`Records.yields`), else `cancelled`), `predicate` (`Predicate`, a description: and, or, not over conditions
   (`ModelCondition`) and regexes of the portable dialect, checked when made and again by
   `compile`, which resolves it against a log's columns into `CompiledPredicate`, a
   `LogFilter`: the cheap checks first in and and in or), `operations` (the engine is eager: run at once
@@ -302,11 +305,13 @@ ptable  ←  ptable_text  ←  ui
   (`serveHeadless`, `serveHttp` over `McpServer`) on one loop of the store's thread. A call of a tool runs apart (its
   own thread by default) and sends its answer from there: the session goes on reading, so
   a cancel of the client reaches it (`CallContext.cancelled`). The logs of a session
-  (`mcp/logs.SessionLogs`, thread-safe, with what a tool says of a log loading or read anew)
+  (`mcp/logs.SessionLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
+  stream going on (`goesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
   are held in the `DocumentStore` through a `StoreThread`: only holding and short reads of a
   document run on the store's thread; `run` (`mcp/store_thread`) either runs the work or
   throws `StoreUnavailable` and never runs it (`StoreStopping`: it stops and closes the
   documents itself; `QueueStoreThread` without a window, `DirectStoreThread` for tests only).
+  A hold the session lets go for good while the thread is busy or stopping goes by `later`: no wait.
   In the window (`ui/mcp_window`, the only module of `ui` that knows the core) the store's
   thread is the window's: `WindowStoreThread` posts a work to its event loop
   (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
@@ -329,26 +334,27 @@ ptable  ←  ptable_text  ←  ui
   `AgentScans.reconfigure`, the next scan runs as it says), tells its state, checks a port,
   builds the commands that connect a client (`connectCommands`), shares the tabs as the user
   allows (`share`: its `AppState` over `McpTabs` of the session, `AppSession.sharedTabs`; the
-  rows selected asked of the script, `getSelectedRows`, the first 1000 read as records, only
-  for `list_logs`: a tab found by its log or path takes `tabs(false)`, no script asked), writes the endpoint file of a
+  records selected asked of the log tables, `LogTables.pickedIn`, of the first 1000 rows of each,
+  only for `list_logs`: a tab found by its log or path takes `tabs(false)`, no table asked), writes the endpoint file of a
   server turned off (`Endpoint.off`: `--mcp` says so). Its `stop` is the session's exit hook
   (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
   endpoint file, then the tabs and the store close.
   The store's thread calls nothing of `SessionLogs` but `closeAll` after `refuse`: a call holds
   its lock while it waits for the store. A long scan is a job (`mcp/jobs`: opaque key, bounded
   `await` of a call, cancelled by `close_log`, a new generation, idleness, the end, a call
-  cancelled); its thread waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
+  cancelled; stopped and let go when the ring needs its room (`JobWork.yields`): its call answers
+  what was found, `stopped` in the data, or `logs.roomError` if nothing was); its thread waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
   the settings: half the cores, the lowest priority, full speed by default), one scan at a
   time of every session. A call asks its
   job the same way in every tool (`mcp/job_call.callJob`: pick up or prepare and start, wait,
   errors, answer); the work of a job is a `ToolWork` with a lock of its own over what it found:
   `PreparedSearch` (numbers found, keyed by `SearchQuery.scanKey`, answered from any start
-  within it: a continuation picks it up), `PreparedCount` (a count: records folded by
+  within it: a continuation picks it up, not once it is `behind` the records of a growing log), `PreparedCount` (a count: records folded by
   `domain/index/record_fold` into tables of groups, `utils/group_table`, a group by
   `log_core/column_key` or a step of time (`utils/time_steps.stepOf`), keyed by the count
   and its whole range; one count of a session at a time, `Jobs.cancelUnheld`; a count of all
-  of a range cut by the load leaves its table, when its job goes, in the session's
+  of a range that may go on (`PreparedRange.openEnd`: the log loads, a stream goes on) leaves its table, when its job goes, in the session's
   `CountStates` (two at most, by `CountQuery.stateKey`: the key but `partial`), and the next
   count of the key, once more is loaded, takes it and counts only the records after it; its
   `fits` compares with the records loaded taken by the call before any lock), `SpanScan`
@@ -672,7 +678,11 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   into records (`trimBound`; not past the last record while a message is open, nor past the lowest
   offset held: `RecordHold`, RAII, its offset kept by the store while it lives, a lease holding from
   its first record, a file opened to be read from its start; while a file of a stream is saved,
-  the spool may grow past `spoolLimit`, a decision: the file is not lost): the last record
+  the spool may grow past `spoolLimit`, a decision: the file is not lost). Leases give way: once the
+  bytes outgrew the limit by much and only leases keep the head (`ring_trim.roomWanted`),
+  `RecordStore.askRoom` sets an offset; a lease from before it is asked
+  (`Records.yields`, seen by `givesUp`), one taken later begins past it. It doesn't grow while a
+  lease asked is held, and is taken back by `lease()` with none left if another hold keeps the room. The last record
   stays unless more bytes without a record follow it than a record can be (`lastRecordRoom`),
   an open message closes after that many too (`RecordStore.append`),
   and a log that makes no record (a format that doesn't read the stream) lets its bytes go too,
@@ -815,8 +825,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
 - The filter and search indexes are built in parallel blocks on `std.parallelism`'s task pool
   (`utils/parallel_scan`), appended in order as the blocks before them are done; the offset
   index is built sequentially. A format and a filter are called from several threads. A block
-  checks a cancel, a lost file, records closing and the stop of the scan (`ScanStop`: a
-  failed delivery) every `stopCheckRecords` records, and the first three again before it is
+  checks a cancel, a lost file, records closing, a lease asked for its room (`Records.yields`) and the stop of the scan (`ScanStop`: a
+  failed delivery) every `stopCheckRecords` records, and all but the stop again before it is
   delivered (`Records.givesUp`): a block cut short is never delivered,
   the scan returns false. The index grows block by
   block while the scan runs: keep it so, the results are shown before the scan ends.
@@ -886,14 +896,15 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     memory. A reader on a
     thread of its own (another holder of the document) leases the records instead
     (`Document.leaseRecords`, `RecordsLease`, taken under the mutex: a `RecordHold` from their
-    first record, so the ring cuts before them and not after; a lease of no records holds no
+    first record, which may be past the store's (`askRoom`), so the ring cuts before them and not after; a lease of no records holds no
     bytes): the store is counted, `LogIndex` and each hold, and the last to let it go closes it, on
     any thread (a stream's source waits for its writer there). Records are read only under a hold at
     or before their first record. A hold kept by an object the GC finalizes never lets go (its
     destructor can't touch the store then): the ring cuts no further for good. Closing the document only
     marks the store closing (`Records.closing`) and doesn't wait for the leases: a reader of
     one may be waiting for the thread that closes it. A scan checks the mark with a cancel
-    and a lost file;
+    and a lost file, and whether the ring of a stream needs the room of the lease
+    (`Records.yields`: it stops halfway);
   - `ViewIndexes` (`views`): the filter and search indexes, the rows of the two views;
   - `MatchStage` (`match_stage`): how far the filter or the search of a pass has got;
   - `scanMatches` (`match_scan`): the parallel scan of a range for the anchored and

@@ -45,7 +45,7 @@ struct MarkedRecord
     long ns;
 }
 
-//! The records of a base marked, of the shorter reading of the base's and the log's
+//! The records of a base marked, of the reading the base shares with the log (log_ref.sharedReading)
 struct MarkedRecords
 {
     LogReading reading;
@@ -78,7 +78,7 @@ struct RecordGroup
     immutable(Cell)[] cells;
 }
 
-//! The groups of the records of a set, of the shorter reading of the set's and the log's; with
+//! The groups of the records of a set, of the reading the set shares with the log (log_ref.sharedReading); with
 //! the records asked for, each record with a key and its group (the numbers of each group:
 //! grouping.groupNumbers), and those without one
 struct RecordGroups
@@ -98,7 +98,7 @@ struct StepCount
     size_t count;
 }
 
-//! The records of a set a step of time, of the shorter reading of the set's and the log's
+//! The records of a set a step of time, of the reading the set shares with the log (log_ref.sharedReading)
 struct TimeCounts
 {
     LogReading reading;
@@ -131,11 +131,12 @@ interface LogSource
     const(ColumnInfo)[] columns() const;
 
     //! @returns the records of `base` that `filter` matches, up to `limit` of them from the start
-    //!   of the base (`forward`) or from its end (`backward`); their reading the shorter of the
-    //!   base's and the log's, every number below it
+    //!   of the base (`forward`) or from its end (`backward`); their reading the one the base
+    //!   shares with the log (log_ref.sharedReading), every number from its first to its snapshot
     //! @param where - the operation of the script that scans, named by its errors
     //! @throws CoreException: badArgument for a base of another log; logClosed for one of
-    //!   another generation, or the log closed or lost while scanning; cancelled
+    //!   another generation, or the log closed or lost while scanning; roomNeeded if the ring of a
+    //!   stream needed the room of the records meanwhile; cancelled
     ComputedRecords scan(const ComputedRecords base, const(LogFilter!wchar) filter, size_t limit, Direction direction,
         string where);
 
@@ -143,7 +144,7 @@ interface LogSource
     //!   (in order, apart); a record without a time is never one. Time is of
     //!   the first Time column of the log, the axis
     //! @throws CoreException: badArgument for a log without a time column or a base of another
-    //!   log; logClosed, cancelled as for scan
+    //!   log; logClosed, roomNeeded, cancelled as for scan
     ComputedRecords inTimes(const ComputedRecords base, const(TimeInterval)[] intervals, string where);
 
     //! @returns each record of `set` that has a time, with it, in the order of their numbers; ditto
@@ -156,15 +157,15 @@ interface LogSource
     //!   mark given it: a key has one number in all of them (marks of the same records by other
     //!   filters, one after another). Its first and last items are not kept in order across marks
     //! @throws CoreException: internal for more than 32 filters; badArgument, logClosed,
-    //!   cancelled as for scan
+    //!   roomNeeded, cancelled as for scan
     MarkedRecords mark(const ComputedRecords base, const(LogFilter!wchar)[] filters, const CompiledKey key,
         ref KeyTable!() keys, string where);
 
     //! @returns each record of `set` with a time and a key as an opening record by `key`, with
     //!   them (keys told apart by their bytes, numbered by their first records), in the order of
     //!   their numbers; each record decoded once
-    //! @throws CoreException: badArgument for a log without a time column; logClosed, cancelled
-    //!   as for scan
+    //! @throws CoreException: badArgument for a log without a time column; logClosed, roomNeeded,
+    //!   cancelled as for scan
     KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where);
 
     //! @returns the groups of the records of `set` by `grouping`, keys told apart by their bytes
@@ -172,24 +173,24 @@ interface LogSource
     //!   the cells of their keys, read from the bytes once a group after the fold; with
     //!   `withRecords`, the group of each record too (8 bytes a record), else memory a group
     //!   only. Each record decoded once
-    //! @throws CoreException: badArgument, logClosed, cancelled as for scan
+    //! @throws CoreException: badArgument, logClosed, roomNeeded, cancelled as for scan
     RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, bool withRecords, string where);
 
     //! @returns how many records of `set` are in each step of time `step` long from `origin`, in
     //!   the log's own time (its clock not applied), and how many have no time; no record
     //!   decoded, memory a step only
-    //! @throws CoreException: badArgument for a log without a time column; logClosed, cancelled
-    //!   as for scan
+    //! @throws CoreException: badArgument for a log without a time column; logClosed, roomNeeded,
+    //!   cancelled as for scan
     //! A step above 0 (its operation refuses others): in the implementations too, or theirs
     //! checks nothing
     TimeCounts timeCounts(const ComputedRecords set, long step, long origin, string where)
     in (step > 0);
 
-    //! @returns a row a record of `set` (below the snapshot it shares with the log), made by
+    //! @returns a row a record of `set` (of the reading it shares with the log), made by
     //!   `rowOf` from it decoded, in the order of their numbers; a record that can't be decoded
     //!   has none. The records are decoded in parallel blocks: `rowOf` is called from many
     //!   threads at once
-    //! @throws CoreException: badArgument, logClosed, cancelled as for scan
+    //! @throws CoreException: badArgument, logClosed, roomNeeded, cancelled as for scan
     RecordRow[] rowsOf(const ComputedRecords set,
         scope immutable(Cell)[] delegate(ref const(LogMessage!wchar) msg) rowOf, string where);
 
@@ -198,7 +199,7 @@ interface LogSource
     bool inOrder(string where);
 
     //! @returns true and the time of the first (`forward`) or the last (`backward`) record of `set`
-    //!   with one (not the least or the most) in `ns`, of its records below the snapshot it
+    //!   with one (not the least or the most) in `ns`, of its records in the reading it
     //!   shares with the log; false if none has one. Whole blocks of its runs by the time
     //!   summary, its other records read by their time alone; ditto
     bool edgeTime(const ComputedRecords set, Direction direction, out long ns, string where);

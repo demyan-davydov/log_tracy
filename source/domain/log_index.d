@@ -19,6 +19,7 @@ import domain.index.progress : PassProgress, ProgressReporter;
 import domain.index.record_store : Records, RecordsLease, RecordStore, StoreTrim;
 import domain.index.time_summary : TimeSummaryOptions;
 import domain.index.views : ViewIndexes;
+import domain.ring_trim : RingRoom;
 import domain.anchors;
 import domain.attachments : Attachment, AttachmentBytes, attachmentOf, HeldAttachment;
 import domain.index.transfers : Transfer, Transfers;
@@ -47,14 +48,6 @@ struct IndexGrown
 {
     bool records; // a source loaded to its end once got more records
     bool anchors; // the search view listed anchors, with no search filter
-}
-
-//! What the ring of a stream is decided by (LogIndex.ringRoom)
-struct RingRoom
-{
-    size_t head; // the offset of the first live record
-    size_t bound; // where the head may go now: 0, nowhere
-    size_t tail; // where the bytes counted end
 }
 
 //! A pass of LogIndex ended (see LogIndex.runPass). Published from the worker
@@ -339,12 +332,20 @@ struct LogIndex
 
     //! @brief What the policy of the ring decides by (domain/ring_trim), taken at once: where the live
     //! records begin (RecordStore.firstOffset), where trim() could cut now (RecordStore.trimBound:
-    //! 0, nowhere), where the bytes the source counts end (ByteSource.State.tail). Also while a
+    //! 0, nowhere; trimBoundUnleased), where the bytes the source counts end (ByteSource.State.tail). Also while a
     //! pass runs
     RingRoom ringRoom() nothrow @nogc
     {
         auto lock = LockGuard(mutex);
-        return RingRoom(_store.firstOffset, _store.trimBound, _store.state.tail);
+        return RingRoom(_store.firstOffset, _store.trimBound, _store.trimBoundUnleased, _store.state.tail);
+    }
+
+    //! The leases of records before `offset` are asked to give their room (RecordStore.askRoom). Also
+    //! while a pass runs
+    void askRoom(size_t offset) nothrow
+    {
+        auto lock = LockGuard(mutex);
+        _store.askRoom(offset);
     }
 
     //! The source takes no more bytes: its holder trims it no more (RingSource.stopTaking)

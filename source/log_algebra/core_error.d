@@ -1,6 +1,7 @@
-//! The errors of the record sets: what went wrong (a wrong argument, cancelled, the log closed
-//! or read anew, internal), in which operation of the script (`where`, `first`: a scan deep
-//! in an operation names the operation) and what to change. Inside the engine an
+//! The errors of the record sets: what went wrong (a wrong argument, cancelled, the room of the
+//! records needed by the ring of a stream, the log closed or read anew, internal), in which
+//! operation of the script (`where`, `first`: a scan deep in an operation names the operation)
+//! and what to change. Inside the engine an
 //! error is a CoreException; out of it, a CoreError. The errors of the layers below are
 //! turned into one here (coreErrorOf).
 module log_algebra.core_error;
@@ -10,6 +11,7 @@ enum CoreErrorKind
 {
     badArgument, //!< an argument the operation can't take: change it
     cancelled, //!< the evaluation was stopped from outside
+    roomNeeded, //!< the ring of a stream needs the room of the records the evaluation holds: evaluate again
     logClosed, //!< the log is closed, or read anew since the value was made (another generation)
     internal, //!< a fault of the engine
 }
@@ -51,6 +53,14 @@ CoreException internalFault(string where, string message) pure nothrow @safe
 CoreException logClosed(string where, string message, string hint = null) pure nothrow @safe
 {
     return new CoreException(CoreError(CoreErrorKind.logClosed, where, message, hint));
+}
+
+//! @returns the error of an evaluation stopped, in the operation `where`, for the room of the records
+//!   of a stream it holds (Records.yields)
+CoreException roomNeeded(string where) pure nothrow @safe
+{
+    return new CoreException(CoreError(CoreErrorKind.roomNeeded, where,
+        "the stream needed the room of the records being read", "evaluate again: its earlier records are going"));
 }
 
 //! @returns the error of an evaluation cancelled from outside, met by the operation `where`

@@ -132,6 +132,16 @@ struct IntervalSet
             add(i.first, i.last);
     }
 
+    //! @returns the numbers of the set not below `first`, a set of their own
+    IntervalSet from(size_t first) const
+    {
+        IntervalSet kept;
+        foreach (interval; byInterval)
+            if (interval.last >= first)
+                kept.add(interval.first < first ? first : interval.first, interval.last);
+        return kept;
+    }
+
     //! @returns the intervals in ascending order, as a range over the set: valid until it changes
     auto byInterval() const
     {
@@ -481,4 +491,13 @@ unittest
                 assert(set.contains(n) == model[n], "the set differs from the flags");
         }
     }
+}
+
+@("IntervalSet.from: the numbers not below a number, an interval over it cut")
+unittest
+{
+    auto set = IntervalSet.parse("0-2, 4-6, 9");
+    assert(set.from(0).toString == set.toString);
+    assert(set.from(5).toString == "5-6, 9" && set.from(5).count == 3);
+    assert(set.from(10).empty);
 }

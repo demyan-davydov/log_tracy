@@ -11,14 +11,14 @@ import * as backend from "backend.js";
 import { tr, trn } from "i18n/i18n.js";
 import { showNotice } from "notice.js";
 import { lastUsedText } from "recent-time.js";
-import { summaryOf, pageKind, sessionTitle, sessionStatus, selectedAfter, findingReason, recordLinks,
-    callText } from "mcp-page-model.js";
+import { summaryOf, pageKind, sessionTitle, sessionStatus, selectedAfter, findingReason, recordLinks, recordsLeft,
+    callText, focusSelector, PageRenders } from "mcp-page-model.js";
 
 export class McpPage {
     // @param host - what the page asks of the window:
     //   openSettings() - the Settings dialog on its MCP section
     //   goToFinding(number, id, record) - goes to the record `record` of the
-    //     finding `id` of the session `number`
+    //     finding `id` of the session `number` (null: to the first one left)
     constructor(host) {
         this.host = host;
         this.data = { state: null, settings: null, sessions: [] };
@@ -26,17 +26,22 @@ export class McpPage {
         this.detail = { findings: [], journal: [] }; // of the session selected (backend.mcpSession)
         this.listTop = 0; // the scroll of the list, kept over a move to another panel
         this.detailTop = 0; // and of the session selected
+        this.renders = new PageRenders();
         this.root = Element.create(<div class="mcp-content" />);
         this.bind();
     }
 
-    // Asks the backend again and renders what it says
+    // Asks the backend again and renders what it says, if it is anything new
     update() {
         const next = backend.mcpState() ?? { state: null, settings: null, sessions: [] };
         this.selected = selectedAfter(this.data.sessions, next.sessions, this.selected);
         this.data = next;
         this.detail = this.askDetail();
-        this.render();
+        this.renderNew();
+    }
+
+    renderNew() {
+        if (this.renders.needed(JSON.stringify([this.data, this.detail, this.selected]))) this.render();
     }
 
     askDetail() {
@@ -76,7 +81,7 @@ export class McpPage {
         const { state, settings, sessions } = this.data;
         const summary = summaryOf(state, settings);
         const kind = pageKind(state, sessions);
-        const switchFocused = this.root.$(".mcp-share-switch")?.state.focus; // kept: it is made anew
+        const focused = this.focusedPart(); // kept: it is made anew
         this.root.content(<div class="mcp-summary">
             <span class={summary.failed ? "mcp-summary-text failed" : "mcp-summary-text"}>{summary.text}</span>
             <button class="mcp-configure">{tr("Configure…")}</button>
@@ -89,7 +94,6 @@ export class McpPage {
             </div>);
             const input = this.root.$(".mcp-share-switch");
             input.value = !!state.sharing; // the markup can't set it
-            if (switchFocused) input.state.focus = true;
         }
         if (kind === "empty") this.root.append(<div class="mcp-empty">
             <div class="mcp-empty-title">{tr("No AI sessions")}</div>
@@ -97,7 +101,18 @@ export class McpPage {
             <button class="inline-button mcp-connect">{tr("Connect a client…")}</button>
         </div>);
         if (kind === "sessions") this.root.append(this.renderSessions(sessions));
-        this.restoreScroll();
+        const again = focused && (this.root.$(focused) ?? this.root.$(".mcp-sessions"));
+        if (again) again.state.focus = true;
+        this.restoreScroll(); // after the focus: it may scroll to what has it
+    }
+
+    // The selector of the part that has the focus, null if none
+    focusedPart() {
+        const element = this.root.$(":focus");
+        return element && focusSelector((element.getAttribute("class") ?? "").split(" "), {
+            finding: element.getAttribute("finding"),
+            number: element.closest(".mcp-session-row")?.getAttribute("number"),
+        });
     }
 
     renderSessions(sessions) {
@@ -146,7 +161,8 @@ export class McpPage {
         if (!findings.length) return [<div class="mcp-none">{tr("No findings yet")}</div>];
         return findings.map(f => {
             const reason = findingReason(f.jump);
-            const { parts, more } = recordLinks(f.records);
+            const left = recordsLeft(f.records, f.firstRecord);
+            const { parts, more } = recordLinks(left.records);
             const links = [];
             parts.forEach((part, i) => {
                 if (i) links.push(<span>{", "}</span>);
@@ -156,12 +172,10 @@ export class McpPage {
                 links.push(<span class="mcp-record" record={String(part.last)}>{String(part.last)}</span>);
             });
             if (more) links.push(<span>{" " + trn("and {n} more range", "and {n} more ranges", more)}</span>);
-            const name = f.path.split(/[\\/]/).pop();
-            return <div class={reason ? "mcp-finding unavailable" : "mcp-finding"} tabindex="0" finding={String(f.id)}
-                first={String(f.records[0]?.[0] ?? 0)}>
+            return <div class={reason ? "mcp-finding unavailable" : "mcp-finding"} tabindex="0" finding={String(f.id)}>
                 <div class="mcp-finding-head">
-                    <span class="mcp-records">{trn("Record", "Records", f.count)}{" "}{links}</span>
-                    <span class="mcp-finding-file" title={f.path}>{name}</span>
+                    <span class="mcp-records">{trn("Record", "Records", left.count)}{" "}{links}</span>
+                    <span class="mcp-finding-file" title={f.path}>{f.name}</span>
                 </div>
                 <div class="mcp-finding-comment">{f.comment}</div>
                 {reason ? <div class="mcp-finding-reason">{reason}</div> : []}
@@ -183,7 +197,8 @@ export class McpPage {
         });
     }
 
-    // Goes to the record `record` of the finding of `element`, or says why it can't
+    // Goes to the record `record` of the finding of `element` (null: the first
+    // one left), or says why it can't
     goTo(element, record) {
         const id = parseInt(element.getAttribute("finding"));
         const finding = this.detail.findings.find(f => f.id === id);
@@ -194,6 +209,12 @@ export class McpPage {
 
     bind() {
         const on = (event, selector, handler) => this.root.on(event, selector, handler);
+        this.root.on("mousedown", () => this.renders.press());
+        // Anywhere: the press may end off the page. After the click, which comes after it
+        const released = () => { if (this.renders.release()) this.renderNew(); };
+        document.on("mouseup", () => { if (this.renders.pressing) setTimeout(released, 0); });
+        // Released outside the window: no mouseup came here
+        this.root.on("mousemove", evt => { if (this.renders.pressing && !evt.buttons) released(); });
         on("click", ".mcp-configure", () => this.host.openSettings());
         on("change", ".mcp-share-switch", (evt, input) => backend.setMcpSharing(input.value)); // onMcpChanged renders it
         on("click", ".mcp-share-label", () => {
@@ -215,11 +236,11 @@ export class McpPage {
         });
         on("click", ".mcp-finding", (evt, finding) => {
             const link = evt.target.closest(".mcp-record");
-            this.goTo(finding, parseInt((link ?? finding).getAttribute(link ? "record" : "first")));
+            this.goTo(finding, link ? parseInt(link.getAttribute("record")) : null);
         });
         on("keydown", ".mcp-finding", (evt, finding) => {
             if (evt.code !== "Enter" && evt.code !== "NumpadEnter") return;
-            this.goTo(finding, parseInt(finding.getAttribute("first")));
+            this.goTo(finding, null);
             return true;
         });
         on("keydown", ".mcp-sessions", evt => {

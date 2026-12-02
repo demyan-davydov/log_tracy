@@ -57,7 +57,8 @@ Tool timeRangeTool(SessionLogs logs, Jobs jobs, immutable TimeZone zone, Duratio
             "first_time": {"type": "string"}, "last_time": {"type": "string"},
             "outside": {"type": "integer"}, "in_order": {"type": "boolean"}, "scanning": {"type": "boolean"},
             "looked_at": {"type": "integer"},
-            "loading": {"type": "boolean"}, "partial": {"type": "boolean"}, "renumbered": {"type": "boolean"},
+            "loading": {"type": "boolean"}, "partial": {"type": "boolean"}, "goneBefore": {"type": "integer"},
+            "renumbered": {"type": "boolean"},
             "notes": {"type": "array", "items": {"type": "string"}}},
             "required": ["log", "complete"]}`),
         annotations: ToolAnnotations(true, false, true),
@@ -77,6 +78,8 @@ struct TimeSpan
     bool partial;
 
     //! @returns the key of a job scanning the span
+    //! @param end - the records it reads: more of them are a scan of its own. 0 for a stream going
+    //!   on, whose every call would start one: a call picks up the scan of the records of before
     string key(size_t end) const
     {
         JSONValue key = ["column": JSONValue(column.info.id)];
@@ -254,6 +257,12 @@ final class SpanScan : ToolWork
         return records.lost || records.closing;
     }
 
+    //! @returns true if the ring of the stream needs the room of its records (Records.yields)
+    bool yields()
+    {
+        return _lease.records.yields;
+    }
+
     void close()
     {
         destroy(_lease);
@@ -277,8 +286,12 @@ final class SpanScan : ToolWork
             scanned = _scanned;
             ended = _ended;
         }
+        import mcp.logs : roomError;
         import std.algorithm.comparison : max;
 
+        // The ring needs the room of its records: a part of a span tells neither of its ends
+        if (!ended && yields)
+            throw roomError(_span.log);
         const looked = max(scanned, _looked.positions); // read after: never behind it
         // While the log loads, records yet to come may fall in the span: a log out of order
         return spanAnswer(_lease.records, _info, _span, zone, SpanResult(found, false, ended ? total : scanned, total,
@@ -294,7 +307,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
 {
     import mcp.arguments : Arguments;
     import mcp.job_call : Answered, JobCall, callJob;
-    import mcp.logs : unreadableError;
+    import mcp.logs : goesOn, markGone, unreadableError;
     import mcp.session : ToolError;
     import std.format : format;
 
@@ -310,6 +323,8 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     auto records = lease.records;
     span.column = timeColumnOf(info.columns, args.text("column", null), span.log);
     const n = records.length;
+    const left = records.first; // of a stream whose head went; 0 otherwise
+    const count = n - left;
     LogMessage!wchar msg;
     size_t sampledSoFar;
     void sampled() // before each record sampled
@@ -333,16 +348,16 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         dayKnown = search.edgeTime(0, n, Edge.first, day, &sampled);
     else
     {
-        foreach (record; 0 .. n < dateRecords ? n : dateRecords)
+        foreach (record; left .. count < dateRecords ? n : left + dateRecords)
         {
             sampled();
             if ((dayKnown = span.column.timeAt(records, record, msg, day)) == true)
                 break;
         }
-        for (size_t i = 0; !dayKnown && n > 1 && i < samples; ++i)
+        for (size_t i = 0; !dayKnown && count > 1 && i < samples; ++i)
         {
             sampled();
-            dayKnown = span.column.timeAt(records, i * (n - 1) / (samples - 1), msg, day);
+            dayKnown = span.column.timeAt(records, left + i * (count - 1) / (samples - 1), msg, day);
         }
     }
     if (args.has("from_time"))
@@ -354,12 +369,16 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
             span.column.columnTimeText(span.to, zone)));
 
     JSONValue data = ["log": cast(long) span.log];
-    if (n == 0)
+    if (count == 0)
     {
         data["records"] = 0L;
         data["complete"] = info.state.loaded;
-        return notedResult(info.state.loaded ? format!"Log %s has no records"(span.log) : loadingSpanText(info, 0), null,
+        auto none = notedResult(!info.state.loaded ? loadingSpanText(info, 0) : goesOn(info)
+            ? format!"Log %s has no records now, more may come"(span.log) : format!"Log %s has no records"(span.log), null,
             null, data);
+        if (left > 0)
+            markGone(none, left);
+        return none;
     }
 
     // While it loads: the span may go on past the records loaded
@@ -370,7 +389,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         if (bySummary)
             known = search.edgeTime(0, n, Edge.last, lastTime, &sampled);
         else
-            for (size_t record = n; record > 0 && n - record < 1000 && !known;)
+            for (size_t record = n; record > left && n - record < 1000 && !known;)
             {
                 sampled();
                 known = span.column.timeAt(records, --record, msg, lastTime);
@@ -380,7 +399,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
             data["records"] = 0L;
             data["complete"] = false;
             data["loading"] = true;
-            return notedResult(loadingSpanText(info, n), null, null, data);
+            return notedResult(loadingSpanText(info, count), null, null, data);
         }
     }
 
@@ -393,7 +412,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         if (first < end)
             found = SpanFound(end - first, first, end - 1);
         // In order, the span goes on past the records loaded only if no record loaded is after it
-        auto result = spanAnswer(records, info, span, zone, SpanResult(found, true, n, n, !info.state.loaded && end == n));
+        auto result = spanAnswer(records, info, span, zone, SpanResult(found, true, count, count, !info.state.loaded && end == n));
         logs.markSaid(result, info);
         return result;
     }
@@ -401,7 +420,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     // An exact scan, a job: the one of another span before goes (a model asking while the log
     // loads would leave a scan per call otherwise)
     bool fits(JobWork work) => cast(SpanScan) work !is null; // the key is the whole span
-    const call = JobCall(span.key(n), span.log, info.generation, "scan", "scanning", wait);
+    const call = JobCall(span.key(goesOn(info) ? 0 : n), span.log, info.generation, "scan", "scanning", wait);
     return callJob(jobs, call, context, &fits,
         (out ToolResult early) {
             jobs.cancelUnheld((string key) => TimeSpan.isKey(key), "another span was asked for");
@@ -440,6 +459,7 @@ private string loadingSpanText(in LogInfo info, size_t available)
 private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpan span, immutable TimeZone zone,
     in SpanResult result)
 {
+    import mcp.logs : goesOn, markGone;
     import std.format : format;
 
     LogMessage!wchar msg;
@@ -484,7 +504,8 @@ private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpa
         import mcp.logs : loadStatus;
 
         // The records loaded, not result.total: a scan of the runs of a summary looks at fewer
-        text ~= format!"\nOnly the %,d records loaded so far were looked at: %s"(records.length, loadStatus(info));
+        text ~= format!"\nOnly the %,d records loaded so far were looked at: %s"(records.length - records.first,
+            loadStatus(info));
         data["partial"] = true;
     }
     if (!ended)
@@ -496,7 +517,12 @@ private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpa
         text ~= format!"\nPartial, %s%% scanned%s: call again with the same arguments for the whole span"(
             result.looked * 100 / result.total, lookedText(result.ahead, result.looked, result.total));
     }
-    return notedResult(text, null, null, data); // no rows: all of the text is notes
+    if (goesOn(info) && ended)
+        text ~= format!"\nThe stream goes on: its records up to #%s were looked at"(records.length - 1);
+    auto answer = notedResult(text, null, null, data); // no rows: all of the text is notes
+    if (records.first > 0)
+        markGone(answer, records.first);
+    return answer;
 }
 
 // The first records of a log the date of a time of day is looked for in
@@ -874,4 +900,124 @@ unittest
     assert(notes.length == 2 && notes[0].startsWith("Log " ~ id ~ ": records #1-#2, from ")
         && notes[0].canFind("2 records from 2025-11-03T10:19:05.000+00:00 to 2025-11-03T10:19:30.000+00:00"), notes[0]);
     assert(notes[1] == "A time without its date or year is read on the date of the log's first record");
+}
+
+version (unittest)
+{
+    // A stream of candump lines at these seconds, its records before `first` gone
+    private string openTrimmedStream(ref Fixture f, const(double)[] seconds, size_t first)
+    {
+        import domain.index.test_store : canLines;
+        import formats.can.candump : CandumpFormat;
+
+        const id = f.openStream(cast(const(ubyte)[]) canLines(seconds), seconds.length, new CandumpFormat());
+        assert(f.trimStream(id, first) == first);
+        return id;
+    }
+}
+
+@("time_range: of a stream whose head went, in order or not, among the records left, said with the stream going on")
+unittest
+{
+    import mcp.tool_testing : notesOf;
+    import std.algorithm.searching : canFind;
+
+    foreach (inOrder; [true, false])
+    {
+        auto f = Fixture.make();
+        scope (exit)
+            f.close();
+        const id = openTrimmedStream(f, inOrder ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 5, 4, 6], 2);
+        const r = f.call(`{"log": ` ~ id ~ `, "from_time": "1970-01-01T00:00:01Z", "to_time": "1970-01-01T00:00:04Z"}`);
+        const data = r.structured;
+        assert(data["in_order"].boolean == inOrder && data["complete"].boolean, r.text);
+        assert(data["from"].integer == 2 && data["to"].integer == (inOrder ? 3 : 4) && data["records"].integer == 2, r.text);
+        assert(notesOf(r).canFind("Records before #2 are gone: the stream keeps only its latest ones"));
+        assert(data["goneBefore"].integer == 2);
+        assert(r.text.canFind("The stream goes on: its records up to #5 were looked at"), r.text);
+    }
+}
+
+@("time_range: of a stream whose head went, the date of a time of day is of the records left, sampled too")
+unittest
+{
+    import domain.index.test_store : noTime;
+    import std.algorithm.searching : canFind;
+
+    enum day = 86_400.0;
+    {
+        auto f = Fixture.make();
+        scope (exit)
+            f.close();
+        const id = openTrimmedStream(f, [1, day + 1, day + 2, day + 3], 1);
+        const r = f.call(`{"log": ` ~ id ~ `, "from_time": "00:00:02", "to_time": "00:00:03"}`);
+        assert(r.structured["from"].integer == 2 && r.structured["to"].integer == 3, r.text);
+    }
+    double[] late = [day + 5]; // no time in the first records left: a sample tells the date
+    foreach (_; 0 .. dateRecords + 10)
+        late ~= noTime;
+    late ~= day + 7;
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = openTrimmedStream(f, late, 1);
+    const r = f.call(`{"log": ` ~ id ~ `, "from_time": "00:00:06", "to_time": "00:00:08"}`);
+    assert(r.structured["from"].integer == late.length - 1, r.text);
+}
+
+@("time_range: of a stream with no record left, none, and said")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = f.openStreamOfNone();
+    const r = f.call(`{"log": ` ~ id ~ `, "from_time": "1970-01-01T00:00:01Z"}`);
+    assert(r.structured["records"].integer == 0 && r.text.canFind("Records before #1 are gone"), r.text);
+}
+
+@("time_range: of a stream going on, a repeat picks up the scan though more records came")
+unittest
+{
+    import core.time : msecs;
+    import domain.index.test_store : canLines;
+    import formats.can.candump : CandumpFormat;
+
+    auto f = Fixture.make(1.msecs);
+    scope (exit)
+        f.close();
+    auto turn = new TurnHeld(f.scans);
+    scope (exit)
+        turn.release();
+    const id = f.openStream(cast(const(ubyte)[]) canLines([1, 3, 2, 4]), 4, new CandumpFormat());
+    const ask = `{"log": ` ~ id ~ `, "from_time": "1970-01-01T00:00:01Z"}`;
+    assert(!f.call(ask).structured["complete"].boolean);
+    auto work = f.jobs.onlyWork;
+    f.growStream(id, cast(const(ubyte)[]) canLines([5]), 5);
+    f.call(ask);
+    assert(f.jobs.onlyWork is work, "not begun anew");
+}
+
+@("time_range: a stream that needs the room of its records while they are scanned: call again")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import domain.time_search : RecordRun;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    LogInfo info;
+    auto lease = f.logs.lease(id.to!uint, info);
+    TimeSpan span;
+    span.log = id.to!uint;
+    auto scan = new SpanScan(lease, info, span, [RecordRun(0, 20)]);
+    scope (exit)
+        scan.close();
+    f.askStreamRoom(id, 5);
+    assert(scan.yields && errorOf(() { scan.answer(UTC()); }).canFind("Call again"));
 }

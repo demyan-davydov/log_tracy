@@ -55,7 +55,8 @@ enum Answered
 //!   answer without a scan (the log loading, an empty range): then the work is closed and
 //!   `early` is the answer
 //! @param answer - the answer of the work now; `ended`: its job ended. It tells whether the
-//!   job goes or stays
+//!   job goes or stays. A work that stopped for the room of its records (JobWork.yields) answers
+//!   what it has, or throws mcp/logs.roomError
 //! @throws ToolError for the call cancelled, the job cancelled or its records lost; what the
 //!   work threw
 ToolResult callJob(Jobs jobs, in JobCall call, CallContext context, scope bool delegate(JobWork) fits,
@@ -100,7 +101,10 @@ ToolResult callJob(Jobs jobs, in JobCall call, CallContext context, scope bool d
         how = Release.cancelled;
         throw new ToolError("the call was cancelled");
     }
-    if (ended && !work.finished)
+    // Stopped for the room of its records: they are there while this call holds them, what it found
+    // is answered, and its job goes whatever the answer tells
+    const gaveRoom = ended && !work.finished && work.yields && !work.closing && job.failure is null;
+    if (ended && !work.finished && !gaveRoom)
     {
         how = Release.answered;
         if (auto failure = cast(Exception) job.failure)
@@ -118,7 +122,7 @@ ToolResult callJob(Jobs jobs, in JobCall call, CallContext context, scope bool d
         how = Release.answered;
     Answered answered;
     auto result = answer(work, ended, answered);
-    if (answered == Answered.keep)
+    if (answered == Answered.keep && !gaveRoom)
         how = Release.keep;
     return result;
 }
@@ -133,7 +137,7 @@ version (unittest)
     // A work the test sets: it ends at once, finished or not, or throws
     private final class TestWork : ToolWork
     {
-        shared bool isFinished = true, fails, closed;
+        shared bool isFinished = true, fails, closed, isAsked, isClosing;
         shared bool holds; // run() doesn't return while set: its thread hasn't ended
 
         void run(TaskPool pool, scope bool delegate() cancelled)
@@ -154,7 +158,12 @@ version (unittest)
 
         bool closing()
         {
-            return false;
+            return atomicLoad(isClosing);
+        }
+
+        bool yields()
+        {
+            return atomicLoad(isAsked);
         }
 
         bool finished()
@@ -225,6 +234,38 @@ unittest
     auto unfinished = new TestWork;
     atomicStore(unfinished.isFinished, false);
     assert(errorOf(() { ask(unfinished, "count d", Answered.whole); }) == "lost", "its records lost");
+}
+
+@("callJob: a work stopped for the room of its records answers what it has, and its job goes; closed, it can't")
+unittest
+{
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto jobs = new Jobs(scans);
+    scope (exit)
+        jobs.end();
+
+    string ask(TestWork work, string key)
+    {
+        return callJob(jobs, JobCall(key, 1, 1, "count", "counting", 20.seconds), CallContext.init, (JobWork w) => true,
+            (out ToolResult early) => cast(ToolWork) work,
+            (ToolWork w, bool ended, out Answered answered) {
+                answered = Answered.keep;
+                return ToolResult("the part counted");
+            }, () => new Exception("lost")).text;
+    }
+
+    auto work = new TestWork;
+    atomicStore(work.isFinished, false);
+    atomicStore(work.isAsked, true);
+    assert(ask(work, "count a") == "the part counted" && jobs.length == 0, "not kept, whatever the answer says");
+
+    auto closed = new TestWork;
+    atomicStore(closed.isFinished, false);
+    atomicStore(closed.isAsked, true);
+    atomicStore(closed.isClosing, true);
+    assert(errorOf(() { ask(closed, "count b"); }) !is null, "its records may be zeros");
 }
 
 @("callJob: a work prepared that no job can take any more (the session ending) is closed")

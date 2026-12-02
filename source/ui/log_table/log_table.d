@@ -157,6 +157,12 @@ final class LogTable
         return nearest ? _rows.nearestRowOf(message, row) : _rows.rowOf(message, row);
     }
 
+    /// The message of the row `row`; false if there is none
+    bool messageOf(size_t row, out size_t message)
+    {
+        return _rows.messageOf(row, message);
+    }
+
     /// What a copy from the context menu takes (`CopyTarget`): the text or the rows picked, or the cell of the message `message` in
     /// the column `column` of the model; empty for a cell of a message the table doesn't show (gone with the head of a stream's log
     /// while the menu was open)

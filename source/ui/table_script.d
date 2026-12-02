@@ -6,6 +6,7 @@
 module ui.table_script;
 
 import ptable.tablehit : CopyTarget;
+import ptable.rowranges : RowRange;
 import ptable.table : OverKinds;
 import utils.date_order : DateOrder;
 import std.math : isNaN;
@@ -59,6 +60,49 @@ struct ScriptResult
     }
 }
 
+/// The messages of the rows picked in a table (TableControl.pickedRecords)
+struct PickedRecords
+{
+    size_t[] records; /// of the first rows picked
+    size_t unread; /// the rows picked after them
+}
+
+/// The messages of the first `max` rows of `ranges` (rows picked, sorted): `recordOf` finds the message of a row (false: it has none)
+PickedRecords pickedRecordsOf(const(RowRange)[] ranges, size_t max, scope bool delegate(size_t row, out size_t record) recordOf)
+{
+    PickedRecords picked;
+    size_t read;
+    foreach (range; ranges)
+    {
+        const length = range.last - range.first + 1;
+        const taken = length < max - read ? length : max - read;
+        foreach (row; range.first .. range.first + taken)
+        {
+            size_t record;
+            if (recordOf(row, record))
+                picked.records ~= record;
+        }
+        read += taken;
+        picked.unread += length - taken;
+    }
+    return picked;
+}
+
+@("pickedRecordsOf: the messages of the first rows picked, the others counted, a row without one left out")
+unittest
+{
+    bool recordOf(size_t row, out size_t record)
+    {
+        record = row * 10;
+        return row != 3;
+    }
+
+    const ranges = [RowRange(1, 3), RowRange(7, 9)];
+    assert(pickedRecordsOf(ranges, 100, &recordOf) == PickedRecords([10, 20, 70, 80, 90], 0));
+    assert(pickedRecordsOf(ranges, 4, &recordOf) == PickedRecords([10, 20, 70], 2));
+    assert(pickedRecordsOf(null, 4, &recordOf) == PickedRecords.init);
+}
+
 /// What the script can ask of the table drawn by D
 interface TableControl
 {
@@ -80,6 +124,10 @@ interface TableControl
 
     /// The current row, the one the other table follows, as JSON `{"row": item, "id": message}`; `null` if no row is picked
     wstring currentRow();
+
+    /// The messages of the first `max` rows picked, of the window (not of the script): the rows move as the head of a stream's log goes,
+    /// the messages don't
+    PickedRecords pickedRecords(size_t max);
 
     /// The row of the message `message`, -1 if the table shows none; `nearest`: else of the first message after it the table shows,
     /// else its last row (Go to Message), -1 for no rows. The rows are the table's: the head of a stream's log gone, they are the
@@ -329,6 +377,7 @@ version (unittest)
         wstring rowHeight(size_t index) { calls ~= "rowHeight " ~ index.to!string; return "16"w; }
         void pickRow(size_t row) { calls ~= "pickRow " ~ row.to!string; }
         void reveal(size_t row, bool smooth) { calls ~= "reveal " ~ row.to!string ~ " " ~ smooth.to!string; }
+        PickedRecords pickedRecords(size_t max) { return PickedRecords.init; }
         wstring currentRow() { calls ~= "currentRow"; return `{"row":3,"id":30}`w; }
         long rowOf(size_t message, bool nearest) { calls ~= "rowOf " ~ message.to!string ~ " " ~ nearest.to!string; return 7; }
         void scrollTo(size_t row, size_t column, double dy, double dx, bool smooth)

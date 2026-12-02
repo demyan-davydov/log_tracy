@@ -6,13 +6,14 @@
 //! by the document of its values (LogSources) and keeps no state of its own.
 //!
 //! The snapshot invariant: every number of a result is below its snapshot, which is the
-//! shortest of its operands' (a record past it was not judged by all of them). An operation
-//! takes its operands with their caveats and joins them into its result (Caveated).
+//! shortest of its operands' (a record past it was not judged by all of them), and none is before
+//! its first record, the latest of theirs (those before it are gone: marked). An operation takes
+//! its operands with their caveats and joins them into its result (Caveated).
 module log_algebra.operations;
 
 import domain.document_id : DocumentId;
-import log_algebra.caveats : Caveated, Caveats;
-import log_algebra.computed_records : ComputedRecords;
+import log_algebra.caveats : Caveated, Caveats, caveatsBy;
+import log_algebra.computed_records : ComputedRecords, heldBy;
 import log_algebra.log_ref : LogReading, sharedReading;
 import log_algebra.log_source : Direction, LogSources, noLimit;
 import log_algebra.numbers : RecordNumbers, Run;
@@ -23,12 +24,12 @@ import log_algebra.value : Number, RecordRef;
 import std.typecons : Nullable;
 
 //! @returns every record of the log `log` as the evaluation `logs` reads it: one run, the
-//!   numbers not written out
+//!   numbers not written out; marked if the head of the log is gone
 //! @throws CoreException: logClosed; cancelled (LogSources.of)
 Caveated!ComputedRecords all(LogSources logs, DocumentId log)
 {
     const reading = logs.of(log, "all").reading;
-    return Caveated!ComputedRecords(ComputedRecords.allBelow(reading, reading.snapshot));
+    return Caveated!ComputedRecords(ComputedRecords.allBelow(reading, reading.snapshot), Caveats.headless(reading));
 }
 
 //! @returns the records of `base` that `p` matches, up to `limit` from its start (`forward`)
@@ -62,30 +63,33 @@ private Caveated!ComputedRecords found(string op, LogSources logs, const Caveate
 
     auto source = logs.of(base.value.reading.log.log, op);
     return Caveated!ComputedRecords(source.scan(base.value, compile(p, source.columns, op), limit, direction, op),
-        base.caveats);
+        caveatsBy(base, source.reading));
 }
 
-//! @returns the records of `a` or `b`
+//! @returns the records of `a` or `b`; marked if one of theirs is gone by the reading of the other
 //! @throws CoreException: badArgument for sets of different logs, logClosed for different generations
 Caveated!ComputedRecords unite(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
 {
     const reading = sharedReading(a.value.reading, b.value.reading, "unite");
-    return made(reading, N.unite(belowOf(a.value.numbers, reading), belowOf(b.value.numbers, reading)),
-        a.caveats.join(b.caveats));
+    return made(reading, N.unite(heldBy(a.value.numbers, reading), heldBy(b.value.numbers, reading)),
+        caveatsBy(a, reading).join(caveatsBy(b, reading)));
 }
 
 //! @returns the records of both `a` and `b`; ditto
 Caveated!ComputedRecords intersect(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
 {
     const reading = sharedReading(a.value.reading, b.value.reading, "intersect");
-    return made(reading, N.intersect(belowOf(a.value.numbers, reading), b.value.numbers), a.caveats.join(b.caveats));
+    return made(reading, N.intersect(heldBy(a.value.numbers, reading), b.value.numbers),
+        caveatsBy(a, reading).join(caveatsBy(b, reading)));
 }
 
-//! @returns the records of `a` not in `b`; ditto
+//! @returns the records of `a` not in `b`; marked if a record of `a` is gone (one of `b` alone
+//!   takes nothing from them)
 Caveated!ComputedRecords subtract(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
 {
     const reading = sharedReading(a.value.reading, b.value.reading, "subtract");
-    return made(reading, N.subtract(belowOf(a.value.numbers, reading), b.value.numbers), a.caveats.join(b.caveats));
+    return made(reading, N.subtract(heldBy(a.value.numbers, reading), b.value.numbers),
+        caveatsBy(a, reading).join(b.caveats));
 }
 
 //! @returns the records of `base` not in `a`; ditto
@@ -108,7 +112,8 @@ Caveated!ComputedRecords within(const Caveated!ComputedRecords a, const Caveated
     foreach (interval; spans.value.mergedIntervals(log))
         if (interval.first <= uint.max)
             runs ~= Run(cast(uint) interval.first, cast(uint)(interval.last < uint.max ? interval.last : uint.max));
-    return made(reading, N.intersect(belowOf(a.value.numbers, reading), RecordNumbers.ofRuns(runs)), caveats);
+    return made(reading, N.intersect(heldBy(a.value.numbers, reading), RecordNumbers.ofRuns(runs)),
+        caveats.join(Caveats.losing(a.value, reading)));
 }
 
 //! @returns the records of `a` below `snapshot`, of a reading of that length if it had more
@@ -117,7 +122,7 @@ Caveated!ComputedRecords below(const Caveated!ComputedRecords a, size_t snapshot
     LogReading reading = a.value.reading;
     if (snapshot < reading.snapshot)
         reading.snapshot = snapshot;
-    return made(reading, belowOf(a.value.numbers, reading), a.caveats);
+    return made(reading, heldBy(a.value.numbers, reading), a.caveats);
 }
 
 //! @returns the records of `a` after `record`
@@ -173,12 +178,6 @@ Caveated!(Nullable!Number) rank(const Caveated!ComputedRecords a, uint record)
 private Caveated!ComputedRecords made(in LogReading reading, RecordNumbers numbers, const Caveats caveats)
 {
     return Caveated!ComputedRecords(ComputedRecords(reading, numbers), caveats);
-}
-
-// The numbers of `numbers` below the snapshot of `reading`
-private RecordNumbers belowOf(const RecordNumbers numbers, in LogReading reading)
-{
-    return numbers.cut(0, reading.snapshot);
 }
 
 version (unittest)
@@ -440,4 +439,63 @@ unittest
     assert(where(t.evaluation, base, sevens).caveats == base.caveats);
     assert(first(t.evaluation, base, sevens, 1).caveats == base.caveats);
     assert(last(t.evaluation, base, sevens, 1).caveats == base.caveats);
+}
+
+version (unittest)
+{
+    // The set `numbers` of a reading of 100 records, those before `first` gone
+    private Caveated!ComputedRecords setFrom(size_t first, immutable(uint)[] numbers...)
+    {
+        auto made = set(100, numbers);
+        made.value.reading.first = first;
+        return made;
+    }
+}
+
+@("unite, intersect, subtract, within, below: no record before the later first one; marked if one was lost")
+unittest
+{
+    const old = setFrom(0, 3, 12, 20), now = setFrom(10, 12, 30);
+    static immutable log = [DocumentId(1)];
+    const both = unite(old, now);
+    assert(both.value.numbers.array == [12, 20, 30] && both.value.reading.first == 10);
+    assert(both.caveats.trimmed == log && unite(now, old).caveats.trimmed == log);
+    assert(intersect(old, now).value.numbers.array == [12] && intersect(old, now).caveats.trimmed == log);
+    assert(subtract(old, now).value.numbers.array == [20] && subtract(old, now).caveats.trimmed == log);
+    assert(subtract(now, old).value.numbers.array == [30]);
+    assert(subtract(now, old).caveats.empty, "what the other set lost takes nothing of this one");
+    assert(unite(setFrom(0, 15), now).caveats.empty, "each record is there");
+
+    LogReading reading = LogReading(LogRef(DocumentId(1), 1), 100);
+    reading.first = 10;
+    const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(0, 15))], [reading], Key.none));
+    assert(within(old, spans).value.numbers.array == [12] && within(old, spans).caveats.trimmed == log);
+    assert(below(now, 20).value.numbers.array == [12] && below(now, 20).value.reading.first == 10);
+}
+
+@("all, where: a log whose head went is read from its first record left, marked; so is a set made before")
+unittest
+{
+    import domain.index.test_store : numberedLines, ringStore;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+
+    const one = DocumentId(1);
+    auto store = ringStore(numberedLines(0, 30));
+    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
+    Caveated!ComputedRecords old, kept;
+    {
+        auto early = TestEvaluation([one: store]);
+        old = all(early.evaluation, one);
+        kept = numbers(old, 10, 20);
+        assert(old.caveats.empty);
+    }
+    store.trim(store.records.offsetOf(10));
+    auto later = TestEvaluation([one: store]);
+    const now = all(later.evaluation, one);
+    assert(now.value.numbers.length == 20 && now.value.numbers.at(0) == 10 && now.caveats.trimmed == [one]);
+    const found = where(later.evaluation, old, sevens);
+    assert(found.value.numbers.array == [14, 21, 28] && found.caveats.trimmed == [one]);
+    assert(where(later.evaluation, kept, sevens).caveats.empty, "each record of the base is there");
 }

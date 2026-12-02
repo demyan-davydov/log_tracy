@@ -13,7 +13,7 @@ module mcp.http_transport;
 import core.time : Duration, MonoTime;
 import mcp.session : MessageSink;
 import mcp.session_status : SessionEnd;
-import std.json : JSONValue;
+import std.json : JSONType, JSONValue, parseJSON;
 import utils.http_message : HttpReply, HttpRequest;
 
 //! One session as a transport feeds it: every message received, in order; its end, and why
@@ -208,7 +208,8 @@ final class StreamableHttp
             say(format!"<- %s, %s bytes, session %s"(summary, request.content.length, session.shortId));
             session.touch();
             session.receive(request.content);
-            if (message.method == "notifications/cancelled" && !message.params.isNull && "requestId" in message.params)
+            if (message.method == "notifications/cancelled" && message.params.type == JSONType.object
+                && "requestId" in message.params)
                 session.abandon(message.params["requestId"].toString, Gone.cancelled);
             return reply.respond(202, null, null);
         }
@@ -239,6 +240,14 @@ final class StreamableHttp
             bool answered;
             Gone gone;
             const messages = session.wait(key, answered, gone);
+            if (starts && answered && "error" in parseJSON(messages[$ - 1]))
+            {
+                // Refused: the client has no session, whatever it sends next starts anew
+                synchronized (_lock)
+                    _sessions.remove(session.id);
+                session.finish(SessionEnd.refused);
+                named = null;
+            }
             if (!events && answered && messages.length == 1)
             {
                 say(format!"-> answer #%s, %s bytes"(key, messages[0].length));
@@ -915,4 +924,23 @@ unittest
     synchronized
         seen = cast(string[]) endsSeen.dup;
     assert(seen == [first ~ " user", second ~ " client", third ~ " server"], seen.to!string);
+}
+
+@("StreamableHttp: an initialize refused leaves no session")
+unittest
+{
+    auto f = Fixture.make();
+    auto reply = f.post(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [1]}`);
+    assert("error" in parseJSON(reply.content), reply.content);
+    assert("Mcp-Session-Id" !in reply.headers && f.http.sessions == 0);
+    assert(atomicLoad(*f.ended) == 1, "its MCP session ended too");
+}
+
+@("StreamableHttp: a cancellation whose params are no object cancels nothing")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.start();
+    assert(f.post(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": [1]}`, id).status == 202);
+    assert(f.post(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}`, id).status == 202);
 }

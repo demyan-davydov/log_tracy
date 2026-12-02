@@ -77,7 +77,7 @@ Tool searchTool(SessionLogs logs, Jobs jobs, immutable TimeZone zone, Duration w
             "log": {"type": "integer"}, "matches": {"type": "integer"}, "complete": {"type": "boolean"},
             "loading": {"type": "boolean"}, "partial": {"type": "boolean"}, "reverse": {"type": "boolean"},
             "from": {"type": "integer"}, "to": {"type": "integer"}, "next": {"type": "integer"},
-            "searching": {"type": "boolean"}, "renumbered": {"type": "boolean"}, "looked_at": {"type": "integer"},
+            "searching": {"type": "boolean"}, "stopped": {"type": "boolean"}, "goneBefore": {"type": "integer"}, "renumbered": {"type": "boolean"}, "looked_at": {"type": "integer"},
             "notes": {"type": "array", "items": {"type": "string"}},
             "records": {"type": "array", "items": {"type": "object"}},
             "ids": {"type": "string"},
@@ -241,6 +241,12 @@ struct SearchScan
         return _ended || _stopped;
     }
 
+    //! @returns true if the scan went through its range, not stopped at its limit
+    bool wentThrough() const pure nothrow @nogc
+    {
+        return _ended;
+    }
+
     //! @returns the positions scanned so far
     size_t scanned() const pure nothrow @nogc
     {
@@ -348,10 +354,12 @@ final class PreparedSearch : ToolWork
         {
             JSONValue data = ["log": cast(long) query.log];
             data["matches"] = 0L;
-            data["complete"] = _range.nothing == Nothing.pastEnd;
+            data["complete"] = _range.nothing != Nothing.loading;
             if (_range.nothing == Nothing.loading)
                 data["loading"] = true;
-            return answerNow(notedResult(_range.nothingText(query.range, "search"), null, null, data));
+            auto early = notedResult(_range.nothingText(query.range, "search"), null, null, data);
+            _range.markGone(early, query.range);
+            return answerNow(early);
         }
         _reverse = query.reverse;
         _snippets = query.mode == SearchMode.records && query.regex.length
@@ -407,6 +415,12 @@ final class PreparedSearch : ToolWork
         return records.lost || records.closing;
     }
 
+    //! @returns true if the ring of the stream needs the room of its records (Records.yields)
+    bool yields()
+    {
+        return _range.lease.records.yields;
+    }
+
     //! @returns how far the scan has got: positions scanned, of how many
     size_t[2] progress()
     {
@@ -414,6 +428,22 @@ final class PreparedSearch : ToolWork
 
         synchronized (_lock)
             return [max(_scan.scanned, _looked.positions), _answered ? 0 : _range.last - _range.first + 1];
+    }
+
+    //! @brief The search, of the same scan as `query`, ended before records that would change the
+    //! answer: `query` is answered by one of its own. Backward, the log has some past its end that
+    //! are asked for too; forward, it went through all of a range that may go on
+    //! (PreparedRange.behind). One still going on is picked up, or a repeat would never end on a
+    //! stream that goes on; not a backward one that began at a record named (`to`) before the end of
+    //! the log: it never gets to the ones after it. Under the lock of Jobs (a leaf below it), as adopt()
+    //! @param available - the records the log has now
+    bool behind(in SearchQuery query, size_t available)
+    {
+        if (_answered)
+            return false;
+        synchronized (_lock)
+            return _reverse ? (_scan.finished || !_range.openEnd) && query.to > _range.last && _range.last + 1 < available
+                : _scan.wentThrough && _range.behind(available);
     }
 
     //! @brief The search goes on and `query`, of the same scan, starts within what it scanned
@@ -446,6 +476,7 @@ final class PreparedSearch : ToolWork
         import std.algorithm.searching : countUntil;
         import std.array : array;
         import std.format : format;
+        import mcp.logs : roomError;
         import std.utf : toUTF16;
 
         if (_answered)
@@ -534,11 +565,15 @@ final class PreparedSearch : ToolWork
         if (found.stopped && !byBudget)
             byLimit = true; // more matches are left past what is shown
         cut = byLimit || byBudget;
-        const searching = !cut && !found.ended;
+        // The ring needs the room of its records: no scan goes on, a later call starts where it got to
+        const stopped = !cut && !found.ended && yields;
+        const searching = !cut && !found.ended && !stopped;
         const complete = !cut && found.ended;
 
         // What was searched: up to the last match shown, all of the range, or as far as the scan has got
         const nothingYet = searching && found.scanned <= p;
+        if (stopped && found.scanned <= p)
+            throw roomError(query.log);
         const endAt = cut ? lastShown : found.ended ? n - 1 : nothingYet ? p : found.scanned - 1;
         const answerFirst = reverse ? first : recordAt(p), answerLast = reverse ? recordAt(p) : last;
         const searchedFirst = reverse ? recordAt(endAt) : recordAt(p);
@@ -551,6 +586,8 @@ final class PreparedSearch : ToolWork
             data["searching"] = true;
             data["looked_at"] = cast(long) looked;
         }
+        if (stopped)
+            data["stopped"] = true;
         data["from"] = cast(long)(nothingYet ? answerFirst : searchedFirst);
         data["to"] = cast(long)(nothingYet ? answerLast : searchedLast);
         if (reverse)
@@ -572,6 +609,8 @@ final class PreparedSearch : ToolWork
             text ~= ", searched backward";
         if (searching && !nothingYet)
             text ~= format!" so far, of #%s-#%s; still searching"(answerFirst, answerLast);
+        if (stopped)
+            text ~= format!", of #%s-#%s; stopped: the stream needed the room of its records"(answerFirst, answerLast);
         // Later blocks scanned while an earlier one is not (a thread slowed down): the search
         // isn't idle, though it goes on from where it searched in order
         if (searching && looked > found.scanned)
@@ -608,7 +647,7 @@ final class PreparedSearch : ToolWork
         case SearchMode.count:
             break;
         }
-        if (cut || (searching && mode != SearchMode.count))
+        if (cut || stopped || (searching && mode != SearchMode.count))
         {
             // On from what was shown; or, still searching, from where the scan has got: the
             // same search going on in the background answers it
@@ -622,7 +661,9 @@ final class PreparedSearch : ToolWork
         }
         else if (searching)
             tail ~= "\nStill counting: call again with the same arguments for the full count";
-        return notedResult(text, rows, tail, data);
+        auto result = notedResult(text, rows, tail, data);
+        _range.markGone(result, query.range);
+        return result;
     }
 
     //! @brief Lets the records go: no scan or answer after it
@@ -631,7 +672,8 @@ final class PreparedSearch : ToolWork
         _range.close();
     }
 
-    // The position of the start of `query` in the range of this scan; false if outside
+    // The position of the start of `query` in the range of this scan; false if outside. A start
+    // among the records gone is the first one left, as the range was made
     private bool positionOf(in SearchQuery query, out size_t p) const pure nothrow @nogc
     {
         if (_reverse)
@@ -642,9 +684,11 @@ final class PreparedSearch : ToolWork
         }
         else
         {
-            if (query.from < _range.first || query.from > _range.last)
+            const left = _range.lease.records.first;
+            const from = query.from < left ? left : query.from;
+            if (from < _range.first || from > _range.last)
                 return false;
-            p = query.from - _range.first;
+            p = from - _range.first;
         }
         return true;
     }
@@ -664,13 +708,15 @@ package ToolResult search(SessionLogs logs, Jobs jobs, immutable TimeZone zone, 
     import mcp.logs : unreadableError;
 
     const query = SearchQuery.parse(arguments);
+    const info = logs.info(query.log); // outside any lock: a fit is decided under the lock of Jobs
+    const available = info.state.records;
     bool fits(JobWork work)
     {
         auto search = cast(PreparedSearch) work;
-        return search !is null && search.adopt(query);
+        return search !is null && !search.behind(query, available) && search.adopt(query);
     }
 
-    const call = JobCall(query.scanKey, query.log, logs.info(query.log).generation, "search", "searching", wait);
+    const call = JobCall(query.scanKey, query.log, info.generation, "search", "searching", wait);
     return callJob(jobs, call, context, &fits,
         (out ToolResult early) {
             auto prepared = new PreparedSearch(logs, query);
@@ -1237,4 +1283,238 @@ unittest
         ~ ": 4 matches in 2 ranges (ends included) in records #0-#12 (all of them)"]);
     assert(notesOf(f.call(`{"log": ` ~ id ~ `, "regex": "line", "from": 500}`)) == ["Log " ~ id
         ~ ": no records from #500: the log has 100 records"]);
+}
+
+@("search: of a stream whose head went, the records left are searched and the others said gone")
+unittest
+{
+    import mcp.tool_testing : ToolFixture, notesOf;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("search_trimmed");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    assert(f.trimStream(id, 5) == 5);
+    ToolResult ask(string more) => search(f.logs, f.jobs, UTC(), 20.seconds, 10_000,
+        parseJSON(`{"log": ` ~ id ~ `, "regex": "line", "mode": "ids"` ~ more ~ `}`), CallContext.init);
+    enum gone = "Records before #5 are gone: the stream keeps only its latest ones";
+
+    auto r = ask("");
+    assert(r.structured["ids"].str == "5-19" && r.structured["from"].integer == 5, r.text);
+    assert(notesOf(r).canFind(gone) && r.structured["goneBefore"].integer == 5);
+    assert(ask(`, "reverse": true`).structured["ids"].str == "5-19");
+    assert(!notesOf(ask(`, "from": 5`)).canFind(gone));
+    r = ask(`, "from": 1, "to": 3`);
+    assert(r.structured["matches"].integer == 0 && r.structured["complete"].boolean && notesOf(r).canFind(gone), r.text);
+    assert(ask(`, "from": 3, "to": 6`).structured["ids"].str == "5-6");
+    r = ask(`, "from": 30`);
+    assert(r.text.canFind("no records from #30 yet: the stream has 20 records so far"), r.text);
+}
+
+@("search: a call from a record gone picks up the search from the first one left")
+unittest
+{
+    import core.time : msecs;
+    import mcp.tool_testing : ToolFixture, TurnHeld;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("search_trimmed_again");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    assert(f.trimStream(id, 5) == 5);
+    auto turn = new TurnHeld(f.scans);
+    scope (exit)
+        turn.release();
+    ToolResult ask(string more) => search(f.logs, f.jobs, UTC(), 1.msecs, 10_000,
+        parseJSON(`{"log": ` ~ id ~ `, "regex": "line"` ~ more ~ `}`), CallContext.init);
+
+    assert(ask("").structured["searching"].boolean);
+    auto work = f.jobs.onlyWork;
+    ask(`, "from": 0`);
+    ask(`, "from": 3`);
+    assert(f.jobs.onlyWork is work, "not begun anew");
+}
+
+@("search: a repeat of one cut by its limit, on a stream that got more records: backward from the latest of them")
+unittest
+{
+    import mcp.tool_testing : ToolFixture;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("search_latest");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    ToolResult ask(string more) => search(f.logs, f.jobs, UTC(), 20.seconds, 10_000,
+        parseJSON(`{"log": ` ~ id ~ `, "regex": "line", "limit": 1, "reverse": true` ~ more ~ `}`), CallContext.init);
+    long found(string more) => ask(more).structured["records"].array[0]["record"].integer;
+
+    assert(found("") == 19);
+    auto work = f.jobs.onlyWork;
+    assert(found("") == 19 && f.jobs.onlyWork is work, "nothing came: the same search");
+    f.growStream(id, 20, 25);
+    assert(found(`, "to": 19`) == 19 && f.jobs.onlyWork is work, "asked up to where it looked: the same search");
+    assert(found("") == 24);
+    assert(found(`, "to": 10`) == 10);
+}
+
+@("search: backward from a record, still searching, then from the end: not picked up from the search of the first")
+unittest
+{
+    import core.time : msecs;
+    import mcp.tool_testing : ToolFixture, TurnHeld;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("search_to_end_going");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    auto turn = new TurnHeld(f.scans);
+    scope (exit)
+        turn.release();
+    ToolResult ask(string more) => search(f.logs, f.jobs, UTC(), 1.msecs, 10_000,
+        parseJSON(`{"log": ` ~ id ~ `, "regex": "line", "reverse": true` ~ more ~ `}`), CallContext.init);
+
+    assert(ask(`, "to": 10`).structured["searching"].boolean);
+    auto first = f.jobs.onlyWork;
+    ask("");
+    auto second = f.jobs.onlyWork;
+    assert(second !is first, "records #11 to #19 are asked too");
+    f.growStream(id, 20, 25);
+    ask("");
+    assert(f.jobs.onlyWork is second, "from the end of a stream that goes on: picked up");
+}
+
+@("search: backward from a record, then from the end: not answered from the search of the first")
+unittest
+{
+    import mcp.tool_testing : ToolFixture;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("search_to_end");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    long found(string more) => search(f.logs, f.jobs, UTC(), 20.seconds, 10_000,
+        parseJSON(`{"log": ` ~ id ~ `, "regex": "line", "limit": 1, "reverse": true` ~ more ~ `}`), CallContext.init)
+        .structured["records"].array[0]["record"].integer;
+
+    assert(found(`, "to": 10`) == 10);
+    assert(found("") == 19);
+}
+
+@("search: the last page of a search of a stream has the records that came since")
+unittest
+{
+    import mcp.tool_testing : ToolFixture;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("search_last_page");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    ToolResult ask(string more, size_t budget) => search(f.logs, f.jobs, UTC(), 20.seconds, budget,
+        parseJSON(`{"log": ` ~ id ~ `, "regex": "line"` ~ more ~ `}`), CallContext.init);
+
+    const next = ask("", 100).structured["next"].integer; // every match found, the answer cut by its size
+    assert(next < 20);
+    f.growStream(id, 20, 25);
+    import std.conv : to;
+
+    const last = ask(`, "from": ` ~ next.to!string, 10_000).structured;
+    assert(last["complete"].boolean && last["to"].integer == 24 && last["records"].array[$ - 1]["record"].integer == 24);
+}
+
+@("search: of a stream with no record left, nothing to search, and said")
+unittest
+{
+    import mcp.tool_testing : ToolFixture;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("search_none");
+    scope (exit)
+        f.close();
+    const id = f.openStreamOfNone();
+    const r = search(f.logs, f.jobs, UTC(), 20.seconds, 10_000, parseJSON(`{"log": ` ~ id ~ `, "regex": "x"}`),
+        CallContext.init);
+    assert(r.structured["matches"].integer == 0 && r.text.canFind("Records before #1 are gone"), r.text);
+}
+
+version (unittest)
+{
+    // Runs `work` until it has merged some of its scan, not all: as when the ring asks for the room
+    private void runPart(ToolWork work, scope size_t delegate() merged)
+    {
+        auto pool = new TaskPool(1);
+        scope (exit)
+            pool.finish(true);
+        work.run(pool, () => merged() > 0);
+    }
+}
+
+@("search: a stream that needs the room of its records: what was found is answered, with where to go on")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import std.json : parseJSON;
+
+    enum lines = 30_000;
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = f.openStream(lines);
+    const query = SearchQuery.parse(parseJSON(`{"log": ` ~ id ~ `, "regex": "line", "mode": "ids"}`));
+    auto search = new PreparedSearch(f.logs, query);
+    scope (exit)
+        search.close();
+    runPart(search, () { synchronized (search._lock) return search._scan.scanned; });
+    const scanned = search._scan.scanned;
+    assert(scanned > 0 && scanned < lines && !search.finished);
+    bool cut;
+    assert(search.answer(query, 10_000, UTC(), cut).structured["searching"].boolean, "not asked: it goes on");
+
+    f.askStreamRoom(id, 5);
+    assert(search.yields);
+    const result = search.answer(query, 10_000, UTC(), cut);
+    const data = result.structured;
+    assert("searching" !in data && !data["complete"].boolean && data["stopped"].boolean);
+    assert(data["next"].integer == scanned && data["to"].integer == scanned - 1 && data["matches"].integer == scanned);
+    assert(result.text.canFind("\nMore: from=" ~ scanned.to!string) && !result.text.canFind("goes on")
+        && !result.text.canFind("still searching"), result.text);
+    assert(result.text.canFind("stopped: the stream needed the room"), result.text);
+}
+
+@("search: a stream that needs the room of its records before any was searched: call again")
+unittest
+{
+    import std.json : parseJSON;
+    import mcp.tool_testing : TurnHeld;
+    import std.algorithm.searching : canFind;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    const arguments = `{"log": ` ~ id ~ `, "regex": "line", "mode": "count"}`;
+    {
+        auto turn = new TurnHeld(f.scans);
+        scope (exit)
+            turn.release();
+        search(f.logs, f.jobs, UTC(), 0.seconds, 10_000, parseJSON(arguments), CallContext.init); // waits for its turn
+        auto held = new PreparedSearch(f.logs, SearchQuery.parse(parseJSON(arguments)));
+        scope (exit)
+            held.close();
+        f.askStreamRoom(id, 5);
+        bool cut;
+        assert(errorOf(() { held.answer(SearchQuery.parse(parseJSON(arguments)), 10_000, UTC(), cut); })
+            .canFind("Call again"));
+    }
+    assert(f.trimStream(id, 5) == 5, "the job waiting for its turn let the log go");
+    const again = f.call(arguments);
+    assert(again.structured["matches"].integer == 15 && again.structured["goneBefore"].integer == 5, again.text);
 }

@@ -201,6 +201,7 @@
       "many": "Записи"
     },
     "Record {n} is hidden by the filters": "Запись {n} скрыта фильтрами",
+    "Record {n} was removed with the earlier ones": "Запись {n} удалена вместе с ранними",
     "Regular expression": "Регулярное выражение",
     "Regular expressions by PCRE2": "Регулярные выражения — PCRE2",
     "Remove from Recent": "Убрать из недавних",
@@ -208,6 +209,7 @@
     "Remove this condition": "Удалить условие",
     "Remove this filter": "Удалить фильтр",
     "Remove this rule": "Удалить правило",
+    "Removed with the earlier records": "Удалено вместе с ранними записями",
     "Reopen as": "Переоткрыть как",
     "Retry": "Повторить",
     "Run the search again to see results": "Запустите поиск снова, чтобы увидеть результаты",
@@ -271,6 +273,7 @@
     "The stream can't be kept": "Поток не удаётся сохранять",
     "The stream has ended, what came is kept": "Поток закончен, принятое сохранено",
     "The stream is no longer available": "Поток больше недоступен",
+    "The stream was closed or reopened": "Поток закрыт или переоткрыт",
     "Theme": "Тема",
     "Third-party components": "Сторонние компоненты",
     "This Application uses Sciter Engine": "Приложение использует Sciter Engine",

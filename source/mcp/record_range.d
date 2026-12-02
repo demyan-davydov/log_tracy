@@ -2,13 +2,14 @@
 //! counts): the arguments of the selection as the model gives them (RecordQuery: a regex, a
 //! filter, a range of record numbers, partial), and the selection made over the log
 //! (PreparedRange: the lease of its records, the filter compiled by mcp/query, the range
-//! within the records loaded, or why there is nothing to scan: the log loading, a range past
-//! its end).
+//! within the records loaded, of a stream whose head went those left, or why there is nothing
+//! to scan: the log loading, a range past its end, its records gone).
 module mcp.record_range;
 
 import domain.index.record_store : RecordsLease;
 import log_core.rule_filter : RuleFilter;
-import mcp.logs : LogInfo, SessionLogs;
+import mcp.logs : goesOn, LogInfo, SessionLogs;
+import mcp.session : ToolResult;
 import std.json : JSONValue;
 
 //! The selection of records of a call, its arguments read and checked
@@ -86,6 +87,7 @@ enum Nothing
     no, /// it has a range to scan
     loading, /// the range goes past the records loaded, without partial
     pastEnd, /// the range starts past the records (loaded)
+    gone, /// the records of the range went with the head of the stream, or none is left
 }
 
 //! @brief A selection made over a log: the lease of its records (close() lets it go), the
@@ -97,7 +99,7 @@ struct PreparedRange
     RuleFilter filter; // null: every record
     string regexColumn; // the id of the column of the regex; empty: no regex
     size_t first, last; // the range read, within the records leased; when nothing is no
-    bool cutByLoad; // the range asked went past the records loaded (partial)
+    bool openEnd; // the range asked went past the records of a log that may get more (it loads, a stream goes on)
     Nothing nothing;
 
     //! @brief Leases the records of the log of `query` and compiles its filter
@@ -140,9 +142,35 @@ struct PreparedRange
             if (query.from >= available)
                 return cast(void)(nothing = Nothing.pastEnd);
         }
-        first = query.from;
+        const left = lease.records.first;
+        if (left == available || query.to < left)
+            return cast(void)(nothing = Nothing.gone);
+        first = query.from < left ? left : query.from;
         last = query.to < available ? query.to : available - 1;
-        cutByLoad = !loaded && query.to >= available;
+        openEnd = (!loaded || goesOn(info)) && query.to >= available;
+    }
+
+    //! @returns true if the range asked went past the records loaded (partial)
+    bool cutByLoad() const pure nothrow @nogc
+    {
+        return openEnd && !info.state.loaded;
+    }
+
+    //! @returns true if it may go on (openEnd) and the log has records after it now, `available`
+    //!   in all: what read all of it is asked anew for them
+    bool behind(size_t available) const pure nothrow @nogc
+    {
+        return openEnd && last + 1 < available;
+    }
+
+    //! @brief Says in `result`, the answer to `query`, that records it asked for are gone
+    //! (mcp.logs.markGone), if some are
+    void markGone(ref ToolResult result, in RecordQuery query) const
+    {
+        import mcp.logs : markGone;
+
+        if (query.from < lease.records.first && nothing != Nothing.pastEnd)
+            markGone(result, lease.records.first);
     }
 
     //! @returns why there is nothing to scan, as the answer says it: "Log 3 is loading 40%, ...";
@@ -159,7 +187,12 @@ struct PreparedRange
             return null;
         case Nothing.loading:
             return loadingText(info, available, what);
+        case Nothing.gone:
+            return format!"Log %s: none of the records asked is left"(query.log);
         case Nothing.pastEnd:
+            if (goesOn(info))
+                return format!"Log %s: no records from #%s yet: the stream has %,d records so far"(query.log, query.from,
+                    available);
             return info.state.loaded ? format!"Log %s: no records from #%s: the log has %,d records"(query.log, query.from,
                 available) : format!"Log %s: no records loaded from #%s yet: %s"(query.log, query.from, loadStatus(info));
         }
@@ -172,7 +205,8 @@ struct PreparedRange
         import mcp.logs : loadStatus;
         import std.format : format;
 
-        return cutByLoad ? format!"\nOnly the %,d records loaded so far were %s: %s"(last + 1, done, loadStatus(info))
+        return cutByLoad ? format!"\nOnly the %,d records loaded so far were %s: %s"(last + 1 - lease.records.first, done,
+            loadStatus(info))
             : null;
     }
 

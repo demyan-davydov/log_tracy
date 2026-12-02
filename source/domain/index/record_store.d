@@ -33,7 +33,10 @@
 //! records leased): the store is counted, its holder and each hold, and the last of them to let it
 //! go closes it (release(), on any thread: a source that waits for its writer then waits there).
 //! A holder that is done with the store marks it closing first (markClosing()): a reader of a
-//! lease stops at its next check (Records.closing) instead of being waited for.
+//! lease stops at its next check (Records.closing) instead of being waited for. So does the reader
+//! of a lease whose records the ring of a stream needs the room of (askRoom(), Records.yields); a
+//! lease taken meanwhile may begin past the first live record (Records.first). A hold() of another
+//! reader is never asked.
 module domain.index.record_store;
 
 import domain.index.message_parts : JoinsSeen, MessageParts, Placement;
@@ -120,7 +123,10 @@ final class RecordStore
     private OffsetIndex _offsets;
     private size_t _scannedBytes; // the bytes of the source split into records
     private size_t _liveFrom; // the bytes before it were let go: the head at first, then by trim()
-    private RecordHolds _holds; // the offsets held (RecordHold), from which the bytes never go
+    // The offsets held (RecordHold), from which the bytes never go: by the leases, asked to give
+    // their room (askRoom), and by the others
+    private RecordHolds _leases, _holds;
+    private shared size_t _roomWanted; // askRoom; 0: none. Goes down only with no lease before it (lease())
     private size_t _lastFound; // the offset of the last record found, a fragment of a message too
     private MessageParts _parts; // the messages cut into parts (PartedFormat)
     private bool _broken; // an append failed half done: the joins may not match the records
@@ -145,6 +151,7 @@ final class RecordStore
         _liveFrom = source.state.head; // a capture opened anew over a ring: from its head
         _scannedBytes = _liveFrom;
         _holds = new RecordHolds;
+        _leases = new RecordHolds;
         if (_format.timed.get !is null && !source.isStream)
             _times = TimeSummary(firstTimeColumn(format.columns), times);
     }
@@ -254,7 +261,47 @@ final class RecordStore
     {
         import std.algorithm.comparison : min;
 
-        const held = _holds.lowest;
+        return boundBelow(min(_holds.lowest, _leases.lowest));
+    }
+
+    //! trimBound() if no lease held the log: ditto
+    size_t trimBoundUnleased() const nothrow @nogc
+    {
+        return boundBelow(_holds.lowest);
+    }
+
+    //! @brief The leases of records before `offset` are asked to give their room: their readers
+    //! stop at their next check (Records.yields) and let them go. A lease taken later begins
+    //! past it, if the log has a record there. While a lease asked is still held, an offset
+    //! further on changes nothing: the head waits for that one, and a lease taken since would be
+    //! called back for nothing. Nor does a lower one. By the holder, under its lock
+    void askRoom(size_t offset) nothrow @nogc
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        const asked = atomicLoad(_roomWanted); // written by the holder only
+        if (offset > asked && _leases.lowest >= asked)
+            atomicStore(_roomWanted, offset);
+    }
+
+    //! @returns the offset a new lease begins past (askRoom), 0: none. With no lease asked left, room
+    //! that can't go now (another hold keeps it, a message is open) is asked for no more, or its
+    //! records, there for long, would be read by nobody
+    private size_t roomToLeave() nothrow @nogc
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        const asked = atomicLoad(_roomWanted);
+        if (asked == 0 || trimBoundUnleased >= asked || _leases.lowest < asked)
+            return asked;
+        atomicStore(_roomWanted, 0); // no lease held is before it: none sees it taken back
+        return 0;
+    }
+
+    private size_t boundBelow(size_t held) const nothrow @nogc
+    {
+        import std.algorithm.comparison : min;
+
         if (!holding)
             return min(_scannedBytes, held);
         const readable = length;
@@ -396,9 +443,20 @@ final class RecordStore
         // On the holder's thread, which polls the source
         const state = _source.state;
         given._growing = state.expectsMore || _scannedBytes < state.tail;
-        // From its first record on; a lease of no records holds no bytes, only the store
-        auto hold = given.first < given.length ? hold(_offsets[given.first].offset) : RecordHold(this, 0, false);
-        return RecordsLease(hold, given);
+        // A lease of no records holds no bytes, only the store
+        if (given.first >= given.length)
+            return RecordsLease(RecordHold(this, 0, null), given);
+        // From its first record on: not from those whose room is asked for (askRoom), or it would be
+        // asked at once; but for the last one, if none is past them
+        if (const wanted = roomToLeave())
+        {
+            const past = lowerBoundBy!((OffsetIndexItem item) => item.offset)(_offsets, given.first, given.length, wanted);
+            given._first = past < given.length ? past : given.length - 1;
+            given._joins = _parts.seenFrom(given._first);
+        }
+        given._heldFrom = _offsets[given.first].offset;
+        _leases.add(given._heldFrom);
+        return RecordsLease(RecordHold(this, given._heldFrom, _leases), given);
     }
 
     //! @brief A hold of the bytes from `offset` (the start of a record) on (RecordHold): the head
@@ -407,19 +465,10 @@ final class RecordStore
     //! @returns an empty hold if those bytes went already
     RecordHold hold(size_t offset) nothrow
     {
-        if (!keep(offset))
-            return RecordHold.init;
-        return RecordHold(this, offset, true);
-    }
-
-    //! The bytes from `offset` on are held once more: false if they went already. By the holder,
-    //! under its lock
-    private bool keep(size_t offset) nothrow
-    {
         if (offset < _liveFrom)
-            return false;
+            return RecordHold.init;
         _holds.add(offset);
-        return true;
+        return RecordHold(this, offset, _holds);
     }
 
     //! The holder is done with the store: the readers of its leases stop at their next
@@ -655,12 +704,13 @@ struct Records
     private Rebindable!(const RecordStore) _store; // a copy may be assigned another one
     // The format of the store when they were given: the store may decode by another one later
     private FormatFacets _format;
-    private size_t _first; // the records before it are gone (RecordStore.trim)
+    private size_t _first; // the records before it are gone (RecordStore.trim), or going (of a lease: askRoom)
     private size_t _length;
     private JoinsSeen _joins; // of the joined records below _length (MessageParts.seen)
     private size_t _scanned; // the bytes split into records when they were given: the end of the last one
     private TimeBlocks _timeBlocks; // of the summary, below _length: taken with them
     private bool _growing; // of a lease: more records could come, when it was taken
+    private size_t _heldFrom = size_t.max; // of a lease: the offset it holds the log from
 
     //! By the store (records()), under the lock of its holder: the blocks of its time summary
     //! built so far are read then
@@ -682,7 +732,8 @@ struct Records
         return _length;
     }
 
-    //! The first record it reads: those before it are gone (RecordStore.trim)
+    //! The first record it reads: those before it are gone (RecordStore.trim); of a lease, or about
+    //! to go (RecordStore.askRoom): its reader takes them for gone, though the store may have them yet
     size_t first() const pure nothrow @nogc
     {
         return _first;
@@ -720,13 +771,23 @@ struct Records
         return _store !is null && atomicLoad(_store._closing);
     }
 
+    //! @brief Of a lease: the ring of the stream needs the room of its records
+    //! (RecordStore.askRoom). Its reader stops, gives what it has read (the records stay
+    //! while it holds the lease) and lets the lease go. Once true it stays true
+    bool yields() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return _store !is null && _heldFrom < atomicLoad(_store._roomWanted);
+    }
+
     //! @brief Whether a reader of the records gives up: `cancelled()`, or the records are
-    //! lost or closing. A scan checks it every few records and again before what it read is
+    //! lost, closing or asked for (yields). A scan checks it every few records and again before what it read is
     //! delivered: once true it stays true (`cancelled` too), so nothing read by a block cut
     //! short is delivered, nor a record of a lost file read as zeros
     bool givesUp(scope bool delegate() cancelled) const
     {
-        return cancelled() || lost || closing;
+        return cancelled() || lost || closing || yields;
     }
 
     //! The offset of the record `record` < length in the data of the source
@@ -816,13 +877,13 @@ struct RecordHold
 {
     private RecordStore _store; // null: empty
     private size_t _offset;
-    private bool _keeps; // the bytes from _offset on: else only the store (a lease of no records)
+    private RecordHolds _among; // where _offset is kept; null: it holds only the store (a lease of no records)
 
-    private this(RecordStore store, size_t offset, bool keeps) nothrow @nogc
+    private this(RecordStore store, size_t offset, RecordHolds among) nothrow @nogc
     {
         _store = store;
         _offset = offset;
-        _keeps = keeps;
+        _among = among;
         store.retain();
     }
 
@@ -830,8 +891,8 @@ struct RecordHold
     {
         if (_store is null)
             return;
-        if (_keeps)
-            _store._holds.addAgain(_offset);
+        if (_among !is null)
+            _among.addAgain(_offset);
         _store.retain();
     }
 
@@ -843,8 +904,8 @@ struct RecordHold
         // (their vtables gone): letting go of them would crash
         if (_store is null || GC.inFinalizer)
             return;
-        if (_keeps)
-            _store._holds.remove(_offset);
+        if (_among !is null)
+            _among.remove(_offset);
         _store.release();
     }
 
@@ -871,8 +932,8 @@ struct RecordHold
 //! a copy of it lives, wherever the store's holder is. Read records() on any thread, from
 //! Records.first on (a lease taken after a trim has its head gone: a record below it is freed
 //! memory, and the assert that guards it is not in a release build), and stop once they are
-//! closing() (the holder is done with them). Empty when not given by a store
-//! (RecordsLease.init): no records.
+//! closing() (the holder is done with them) or Records.yields (the ring needs their room). Empty
+//! when not given by a store (RecordsLease.init): no records.
 //! Let it go deterministically (a scope, destroy()): one the GC collects in an object it
 //! finalizes never lets the store go, so the store and its file stay open for good (on
 //! Windows the file can't be deleted or renamed then until the program exits).
@@ -1572,6 +1633,75 @@ unittest
     assert(store.trim(100) == StoreTrim(1, false, true) && store.firstOffset == 8);
     destroy(later);
     assert(store.trimBound == 19);
+}
+
+@("RecordStore.askRoom: a lease of records before the offset is asked, a later one begins past it; a file's hold isn't")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    // one@0, two@4, three@8, four@14
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    auto early = store.lease();
+    auto records = early.records;
+    assert(!records.yields && !records.givesUp(() => false));
+    assert(store.trimBound == 0 && store.trimBoundUnleased == 19);
+    store.askRoom(5);
+    assert(records.yields && records.givesUp(() => false) && !records.closing);
+    assert(!store.records.yields, "records of no lease hold nothing");
+    LogMessage!wchar msg;
+    assert(records.decode(0, msg), "still held: what it found can be shown");
+
+    auto late = store.lease();
+    assert(late.records.first == 2 && late.records.length == 4 && !late.records.yields, "from the record at 8");
+    assert(store.trimBound == 0);
+    destroy(early);
+    assert(store.trimBound == 8, "from its own first record");
+    store.askRoom(3);
+    assert(!late.records.yields, "a lower offset changes nothing");
+    store.askRoom(9);
+    assert(late.records.yields);
+    destroy(late);
+
+    store.askRoom(16);
+    auto last = store.lease();
+    assert(last.records.first == 3, "no record past it: the last one");
+}
+
+@("RecordStore.askRoom: while a lease asked is still held, more room asked for calls back no lease taken since")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    auto early = store.lease();
+    store.askRoom(5);
+    auto late = store.lease(); // from 8
+    store.askRoom(9); // the stream grew
+    assert(early.records.yields && !late.records.yields, "only the early one keeps the head");
+    destroy(early);
+    store.askRoom(9);
+    assert(late.records.yields, "now it does");
+}
+
+@("RecordStore.lease: room asked for that a file being saved keeps: from the first record, once no lease asked is left")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    auto early = store.lease();
+    store.askRoom(5);
+    auto file = store.hold(4);
+    assert(store.trimBoundUnleased == 4);
+    assert(store.lease().records.first == 2, "the early one is asked still");
+    assert(early.records.yields);
+    destroy(early);
+    auto late = store.lease();
+    assert(late.records.first == 0 && !late.records.yields, "nothing goes: each record is there");
 }
 
 @("RecordStore.hold: bytes already gone can't be held")

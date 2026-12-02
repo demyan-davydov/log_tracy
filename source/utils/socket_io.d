@@ -1,0 +1,118 @@
+//! Reads and writes of a blocking socket that a signal doesn't end: one broken by it (EINTR) is
+//! done again. The GC of D stops the threads by signals, and on macOS a read may end with EINTR
+//! then, SA_RESTART or not (as in mcp/line_connection).
+module utils.socket_io;
+
+import std.socket : Socket;
+
+//! @returns what Socket.receive gives: bytes read, 0 at the end, Socket.ERROR for an error
+//!   (a timeout too) but a signal's
+ptrdiff_t receiveThroughSignals(Socket socket, scope void[] buffer)
+{
+    for (;;)
+    {
+        const got = socket.receive(buffer);
+        if (got != Socket.ERROR || !brokenBySignal())
+            return got;
+    }
+}
+
+//! @brief Sends all of `bytes`
+//! @returns false if the other side is gone
+bool sendAllThroughSignals(Socket socket, scope const(void)[] bytes)
+{
+    while (bytes.length)
+    {
+        const sent = socket.send(bytes);
+        if (sent == Socket.ERROR && brokenBySignal())
+            continue;
+        if (sent <= 0)
+            return false;
+        bytes = bytes[sent .. $];
+    }
+    return true;
+}
+
+// Whether the error of the last call of a socket is a signal's
+private bool brokenBySignal() nothrow @nogc
+{
+    version (Windows)
+        return false;
+    else
+    {
+        import core.stdc.errno : EINTR, errno;
+
+        return errno == EINTR;
+    }
+}
+
+@("receiveThroughSignals, sendAllThroughSignals: a signal while they wait loses nothing")
+unittest
+{
+    version (Posix)
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import core.sys.posix.pthread : pthread_kill, pthread_self, pthread_t;
+        import core.sys.posix.signal : sigaction, sigaction_t, SIGUSR2;
+        import core.thread : Thread;
+        import core.time : msecs;
+        import std.socket : socketPair;
+
+        // A handler without SA_RESTART: the call it interrupts ends with EINTR
+        static extern (C) void nothing(int) nothrow @nogc
+        {
+        }
+
+        sigaction_t action, before;
+        action.sa_handler = &nothing;
+        sigaction(SIGUSR2, &action, &before);
+        scope (exit)
+            sigaction(SIGUSR2, &before, null);
+
+        // `work` on a thread signalled while it waits, then `unblock` here; its end is waited for
+        void signalled(void delegate() work, void delegate() unblock)
+        {
+            shared pthread_t id;
+            shared bool started;
+            auto thread = new Thread({
+                atomicStore(id, cast(shared) pthread_self());
+                atomicStore(started, true);
+                work();
+            });
+            thread.start();
+            while (!atomicLoad(started))
+                Thread.sleep(1.msecs);
+            foreach (i; 0 .. 5)
+            {
+                Thread.sleep(10.msecs); // it waits now
+                pthread_kill(cast(pthread_t) atomicLoad(id), SIGUSR2);
+            }
+            unblock();
+            thread.join();
+        }
+
+        auto pair = socketPair();
+        scope (exit)
+            foreach (socket; pair)
+                socket.close();
+        char[8] buffer;
+        ptrdiff_t got;
+        signalled({ got = receiveThroughSignals(pair[0], buffer[]); }, { pair[1].send("ab"); });
+        assert(got == 2 && buffer[0 .. 2] == "ab");
+
+        auto much = new ubyte[](8 << 20); // more than the buffers of the pair take
+        bool sent;
+        size_t taken;
+        signalled({ sent = sendAllThroughSignals(pair[0], much); }, {
+            auto chunk = new ubyte[](1 << 16);
+            while (taken < much.length)
+            {
+                const n = pair[1].receive(chunk);
+                if (n <= 0)
+                    break;
+                taken += n;
+            }
+        });
+        assert(sent && taken == much.length);
+    }
+}

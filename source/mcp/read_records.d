@@ -1,7 +1,8 @@
 //! The tool read_records: records of a log by their numbers, one line each (mcp/record_text).
 //! A piece of the log (start, limit), the records around one (around, before, after) or
 //! those named (records: `1200-1210, 1300`, as search gives them). It reads what is loaded;
-//! of the rest it says how far the load has got, or that the log ends there.
+//! of the rest it says how far the load has got, or that the log ends there. Of a stream whose
+//! head went it reads the records left, a piece from the first of them.
 module mcp.read_records;
 
 import mcp.logs : LogInfo, SessionLogs;
@@ -47,7 +48,8 @@ Tool readRecordsTool(SessionLogs logs, immutable TimeZone zone)
                 "record": {"type": "integer"}, "parts": {"type": "integer"},
                 "values": {"type": "object", "additionalProperties": {"type": "string"}}},
                 "required": ["record", "values"]}},
-            "next": {"type": "integer"}, "rest": {"type": "integer"}, "renumbered": {"type": "boolean"},
+            "next": {"type": "integer"}, "rest": {"type": "integer"}, "goneBefore": {"type": "integer"},
+            "renumbered": {"type": "boolean"},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["log", "total", "loaded", "columns", "records"]}`),
         annotations: ToolAnnotations(true, false, true),
         run: (const JSONValue arguments, CallContext context) => readRecords(logs, zone, arguments, answerBudget),
@@ -56,14 +58,17 @@ Tool readRecordsTool(SessionLogs logs, immutable TimeZone zone)
 }
 
 //! @returns what to say of the records from `first` on that weren't read, the log having
-//!   `available` records now: they aren't loaded yet, or the log ends before them
+//!   `available` records now: they aren't loaded yet, they didn't come yet (a stream going
+//!   on), or the log ends before them
 string missingText(size_t first, size_t available, in LogInfo info)
 {
-    import mcp.logs : loadStatus;
+    import mcp.logs : goesOn, loadStatus;
     import std.format : format;
 
     if (!info.state.loaded)
         return format!"Records from #%s are not loaded yet: %s; call again later"(first, loadStatus(info));
+    if (goesOn(info))
+        return format!"The stream has %,d records so far, more may come: call again later"(available);
     return format!"End of the log: it has %,d records"(available);
 }
 
@@ -72,7 +77,7 @@ package ToolResult readRecords(SessionLogs logs, immutable TimeZone zone, const 
 {
     import log_core.log_message : LogMessage;
     import mcp.arguments : Arguments;
-    import mcp.logs : loadStatus, unreadableError;
+    import mcp.logs : loadStatus, markGone, unreadableError;
     import mcp.record_text : RecordLine, chosenColumns, recordText;
     import mcp.session : ToolError;
     import std.algorithm.comparison : min;
@@ -127,6 +132,18 @@ package ToolResult readRecords(SessionLogs logs, immutable TimeZone zone, const 
     const records = lease.records;
     const available = records.length;
 
+    // The records of a stream that are gone: those left are read, a piece from start from the first of them
+    const left = records.first;
+    const fromStart = !args.has("records") && !args.has("around");
+    const goneAsked = !asked.empty && asked.byInterval.front.first < left;
+    if (goneAsked)
+    {
+        asked = asked.from(left);
+        if (fromStart)
+            asked.add(left, left + limit - 1);
+        askedCount = asked.count;
+    }
+
     auto line = RecordLine(columns, maxChars, zone);
     LogMessage!wchar msg;
     string[] lines;
@@ -150,7 +167,8 @@ package ToolResult readRecords(SessionLogs logs, immutable TimeZone zone, const 
                 full = used >= budget;
                 break outer;
             }
-            if (records.givesUp(() => false))
+            // Not for its room (Records.yields): an answer of some records is over at once
+            if (records.lost || records.closing)
                 throw unreadableError(id);
             JSONValue item;
             const text = recordText(line, records, record, msg, item);
@@ -164,7 +182,8 @@ package ToolResult readRecords(SessionLogs logs, immutable TimeZone zone, const 
 
     string head, rows, text; // text: the lines after the rows
     if (read.empty)
-        head = format!"Log %s, no records from #%s"(id, asked.empty ? 0 : asked.byInterval.front.first);
+        head = goneAsked && asked.empty ? format!"Log %s, none of the records asked is left"(id)
+            : format!"Log %s, no records from #%s"(id, asked.empty ? 0 : asked.byInterval.front.first);
     else
     {
         head = format!"Log %s, records %s of %,d"(id, read.toString, available);
@@ -175,7 +194,6 @@ package ToolResult readRecords(SessionLogs logs, immutable TimeZone zone, const 
             rows ~= "\n" ~ l;
     }
     // A piece of the log from start goes on after it; records asked beyond the limit are said
-    const fromStart = !args.has("records") && !args.has("around");
     if (firstMissing != size_t.max)
         text ~= "\n" ~ missingText(firstMissing, available, info);
     else if (fromStart && next != size_t.max)
@@ -203,6 +221,8 @@ package ToolResult readRecords(SessionLogs logs, immutable TimeZone zone, const 
     if (!fromStart && next != size_t.max)
         data["rest"] = cast(long) next;
     auto result = notedResult(head, rows, text, data);
+    if (goneAsked)
+        markGone(result, left);
     logs.markSaid(result, info);
     return result;
 }
@@ -547,4 +567,73 @@ unittest
         "More: start=13"]);
     assert(notesOf(f.call(`{"log": ` ~ id ~ `, "start": 98}`)) == ["Log " ~ id ~ ", records 98-99 of 100",
         "End of the log: it has 100 records"]);
+}
+
+@("read_records: of a stream whose head went, the records left are read and the others said gone")
+unittest
+{
+    import mcp.tool_testing : ToolFixture, notesOf;
+    import std.algorithm.iteration : map;
+    import std.algorithm.searching : canFind;
+    import std.array : array;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("read_trimmed");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    assert(f.trimStream(id, 5) == 5);
+    ToolResult read(string more) => readRecords(f.logs, UTC(), parseJSON(`{"log": ` ~ id ~ more ~ `}`), answerBudget);
+    long[] numbers(in ToolResult r) => r.structured["records"].array.map!(x => x["record"].integer).array;
+    enum gone = "Records before #5 are gone: the stream keeps only its latest ones";
+
+    auto r = read(`, "limit": 3`);
+    assert(numbers(r) == [5, 6, 7] && r.text.canFind("line 5 of the test log"), "a piece from the first left");
+    assert(notesOf(r).canFind(gone) && notesOf(r).canFind("More: start=8") && r.structured["goneBefore"].integer == 5);
+    r = read(`, "start": 8, "limit": 3`);
+    assert(numbers(r) == [8, 9, 10] && !notesOf(r).canFind(gone), "nothing asked is gone");
+    r = read(`, "around": 4, "before": 2, "after": 2`);
+    assert(numbers(r) == [5, 6] && notesOf(r).canFind(gone));
+    r = read(`, "records": "0-2, 4-6, 9"`);
+    assert(numbers(r) == [5, 6, 9] && notesOf(r).canFind(gone));
+    r = read(`, "records": "0-6, 9", "limit": 2`);
+    assert(notesOf(r).canFind("Shown 2 of 3 records asked; the rest from #9"), "of those left");
+    r = read(`, "records": "1-3"`);
+    assert(numbers(r) == [] && notesOf(r).canFind(gone));
+    r = read(`, "start": 18`);
+    assert(numbers(r) == [18, 19] && r.text.canFind("The stream has 20 records so far"), r.text);
+    assert(!r.text.canFind("End of the log"));
+}
+
+@("read_records: the room of what it reads asked for by the ring: it reads on")
+unittest
+{
+    import mcp.tool_testing : ToolFixture;
+    import std.conv : to;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("read_asked");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    auto held = f.logs.lease(id.to!uint);
+    f.askStreamRoom(id, 20); // of every record: a lease taken now has the last one, asked at once
+    assert(f.logs.lease(id.to!uint).records.yields);
+    const r = readRecords(f.logs, UTC(), parseJSON(`{"log": ` ~ id ~ `}`), answerBudget);
+    assert(r.structured["records"].array.length == 1 && r.structured["records"][0]["record"].integer == 19, r.text);
+}
+
+@("read_records: of a stream with no record left, none, and said")
+unittest
+{
+    import mcp.tool_testing : ToolFixture;
+    import std.algorithm.searching : canFind;
+    import std.json : parseJSON;
+
+    auto f = ToolFixture.make("read_none");
+    scope (exit)
+        f.close();
+    const id = f.openStreamOfNone();
+    const r = readRecords(f.logs, UTC(), parseJSON(`{"log": ` ~ id ~ `}`), answerBudget);
+    assert(r.structured["records"].array.length == 0 && r.text.canFind("Records before #1 are gone"), r.text);
 }

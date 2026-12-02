@@ -4,6 +4,8 @@
 //! event as it comes. Without TLS, keep-alive or chunked bodies.
 module utils.http_client;
 
+import std.socket : Socket;
+
 //! A response
 struct HttpResponse
 {
@@ -153,22 +155,21 @@ private const(char)[] eventData(const(char)[] text)
     return any ? data : null;
 }
 
-private void sendAll(Socket)(Socket socket, const(char)[] bytes)
+private void sendAll(Socket socket, const(char)[] bytes)
 {
-    while (bytes.length)
-    {
-        const sent = socket.send(bytes);
-        if (sent <= 0)
-            throw new HttpClientException("the request couldn't be sent");
-        bytes = bytes[sent .. $];
-    }
+    import utils.socket_io : sendAllThroughSignals;
+
+    if (!sendAllThroughSignals(socket, bytes))
+        throw new HttpClientException("the request couldn't be sent");
 }
 
 // Appends what the socket gives to `buffer`; false once the server closed the connection
-private bool receiveMore(Socket)(Socket socket, ref char[] buffer)
+private bool receiveMore(Socket socket, ref char[] buffer)
 {
+    import utils.socket_io : receiveThroughSignals;
+
     char[4096] chunk;
-    const got = socket.receive(chunk[]);
+    const got = receiveThroughSignals(socket, chunk[]);
     if (got < 0)
         throw new HttpClientException("the response couldn't be read");
     if (got == 0)
