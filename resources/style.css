@@ -1425,6 +1425,7 @@ input[type=text].filter-name-edit {
    class: Sciter 6.0.5.6 often kept one hidden so, the view empty till the next change */
 .attachment-head {
     flow: vertical;
+    width: *; /* the view's width, not the widest piece's: on a narrow part the line of facts wraps and the picture fits */
     height: *;
     display: none; /* till a file is chosen */
 }
@@ -1432,6 +1433,7 @@ input[type=text].filter-name-edit {
 /* What the file is, under its facts: its picture (no larger than the part), its text, or a note */
 .attachment-preview {
     flow: vertical; /* a height of * of the picture is spread only in an explicit vertical flow (Sciter) */
+    width: *; /* the head's width, not the picture's (its frame was as wide as the picture: no fit by width) */
     height: *;
     padding-top: 6pt;
 }
