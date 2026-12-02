@@ -119,14 +119,12 @@ function renderPane(splitters) {
                     middle, whole in the tooltip); the size, the format (a button with the list of the formats)
                     and the FIBEX (a button with its list, then what decodes the log), the pieces wrapped
                     whole on a narrow page; a note of the FIBEX under them. The "·" of a piece has the same margin on both
-                    sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece */}
+                    sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece.
+                    The pieces stand on one line of the markup with no gap between them: a line break between inline
+                    elements is a space on the line of facts, and it made the gaps at the "·" unequal */}
                 <div class="file-info">
                     <div class="file-path" />
-                    <div class="file-facts details">
-                        <span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span>
-                        <span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span>
-                        <span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span>
-                    </div>
+                    <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span></div>
                     <div class="fibex-note" />
                 </div>
                 {/* The files sent in the log (attachment-panel.js), while there are some: the class has-files of the page */}
@@ -594,10 +592,8 @@ export class DocumentPane {
         let list = cell.$(".btn-fibex menu");
         if (!list) {
             cell.innerHTML = "";
-            cell.append(<span class="descriptions-line">
-                <button type="menu" class="btn-fibex info-menu-button"><span class="fibex-button-label"></span><menu class="popup"></menu></button>
-                <span class="descriptions-value"></span>
-            </span>);
+            // The button and the text on one line of the markup: a line break between them is a space
+            cell.append(<span class="descriptions-line"><button type="menu" class="btn-fibex info-menu-button"><span class="fibex-button-label"></span><menu class="popup"></menu></button><span class="descriptions-value"></span></span>);
             list = cell.$(".btn-fibex menu");
             cell.$(".fibex-button-label").innerText = menuButtonText("FIBEX");
         }

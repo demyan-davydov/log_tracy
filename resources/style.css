@@ -1079,7 +1079,7 @@ input[type=text].filter-name-edit {
    an inline span is dropped) */
 .file-info .fact-sep {
     display: inline-block;
-    margin: 0 6dip;
+    margin: 0 4dip;
 }
 
 /* The two buttons of the head of File Info with a list, the format and the FIBEX (document-pane.js
