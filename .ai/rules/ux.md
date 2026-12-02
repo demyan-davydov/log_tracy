@@ -25,8 +25,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
    too (there is no top toolbar). Exceptions: "+" in the tab strip, and the button that collapses
    the bottom panel (View → Hide/Show Bottom Panel). Actions that belong to a
    panel's content live in that panel (Load Filter next to the filters on their page; the
-   links "file...", "folder..." and the cross that unloads the FIBEX on the File Info page of a
-   DLT log, after the path of the FIBEX on its line).
+   button "FIBEX" with its list (Load file..., Load folder..., Unload) on the File Info page of a
+   DLT log, before the path of the FIBEX on its line).
 4. **Settings, not quick toggles.** Rarely changed preferences (the theme) live in Settings; no
    separate toggle button or menu item.
 5. **Hide what can't be used.** Panels that only work with a document (filters, document view,
