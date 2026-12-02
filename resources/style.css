@@ -1164,6 +1164,13 @@ input[type=text].filter-name-edit {
     margin-left: 8dip;
 }
 
+/* "Reopen as" and the chip "Load file | folder" are inline-blocks, and Sciter put them below the baseline
+   of the line (the plate of the format next to them is lined up the same way, by `middle`) */
+.file-info span.text-link[type=menu],
+.file-info .text-chip {
+    vertical-align: middle;
+}
+
 /* "None" is in italics: no FIBEX */
 .file-info .descriptions-path.none {
     font-style: italic;
