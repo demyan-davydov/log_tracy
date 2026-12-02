@@ -1608,7 +1608,7 @@ select[editable] > caption[hint]:empty::marker {
    the selector matches */
 select > popup > option,
 select > popup > .empty-list {
-    padding: 9dip 12dip 5dip 12dip !important; /* as menu li (main-menu.css): more above */
+    padding: 4dip 12dip !important; /* as menu li (main-menu.css) */
     border-radius: 8dip !important;
 }
 

@@ -99,11 +99,10 @@ menu li {
        menus have none */
     padding-left: 12dip;
     padding-right: 12dip;
-    /* More above the text than below: the line box has the room of a descender under
-       the baseline, so equal paddings leave the text low in the item. In dip: in em they
-       were rounded apart, an item of a context menu a pixel or two higher than of the main one */
-    padding-top: 9dip;
-    padding-bottom: 5dip;
+    /* The same above and below the text. In dip: in em they were rounded apart, an item of a
+       context menu a pixel or two higher than of the main one */
+    padding-top: 4dip;
+    padding-bottom: 4dip;
     color: var(--text-main);
     /* from the left in every menu: the one of the menu button took the centering of its button */
     text-align: left;
