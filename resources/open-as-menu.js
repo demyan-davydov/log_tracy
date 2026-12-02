@@ -14,5 +14,6 @@ export function openAsListItems(formats, currentId, detectedId, docId = "") {
         </li>);
 }
 
-// The text of the button that opens the list: a small triangle after the label, as text
-export const openAsButtonText = label => `${label} \u25BE`;
+// The text of a button of the head of File Info that opens a list (the format, the FIBEX): a small
+// triangle after the label, as text
+export const menuButtonText = label => `${label} \u25BE`;

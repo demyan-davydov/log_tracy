@@ -700,22 +700,10 @@ frameset > splitter:active {
 .icon-bottom-panel-shown { foreground-image: url(icons/bottom-panel-shown.svg); }
 .icon-bottom-panel-hidden { foreground-image: url(icons/bottom-panel-hidden.svg); }
 
-/* The unload of a FIBEX: the cross in a box of a glyph, in the line of the text, in the
-   color of the links */
-.text-link.btn-fibex-unload {
-    display: inline-block;
-    width: 1em;
-    height: 1em;
-    vertical-align: middle;
-    stroke: var(--text-link);
-}
-
-/* A link within a line of text (File Info: "Reopen as", "file...", "folder..."; the Filters toolbar): the
-   text around it in the font, the size, the line and the baseline, only in the accent color and underlined
-   on hover. A span that acts as a button (`behavior: button`: the click, the focus, Enter and Space), not a
-   `<button>` with its look taken off. With `type="menu"` it has the behavior Sciter gives a `<button
-   type="menu">` (`button popup-menu`): its `<menu>` child opens on a press and shuts on the next one, as
-   the "⋮" of a recent file does. No outline of the focus */
+/* A link within a line of text (the Filters toolbar): the text around it in the font, the size, the line
+   and the baseline, only in the accent color and underlined on hover. A span that acts as a button
+   (`behavior: button`: the click, the focus, Enter and Space), not a `<button>` with its look taken off.
+   No outline of the focus */
 .text-link {
     display: inline;
     margin: 0;
@@ -733,64 +721,8 @@ span.text-link {
     behavior: button;
 }
 
-/* A box of its own (inline-block, on the baseline of the text): Sciter puts the list of an inline
-   owner under the nearest element with a box, not under the link ("Reopen as" opened its list under
-   the DLT plate before it) */
-span.text-link[type=menu] {
-    behavior: button popup-menu;
-    display: inline-block;
-}
-
 .text-link:hover {
     text-decoration: underline;
-}
-
-/* A chip with a gray label and links (`.text-link`) after it ("Load | file... | folder..."), to
-   put into a line of text: it takes the font and the line of the text around it and sizes
-   itself in em, so it scales with the text and adds nothing to the height of the line.
-   A rounded outline; the label on a gray ground of its own, then the buttons on the
-   ground of an input. `.text-chip-sep` is the bar between links */
-.text-chip {
-    display: inline-block;
-    border: 1dip solid var(--chip-border);
-    border-radius: 0.8em;
-    background: var(--bg-input);
-    white-space: nowrap;
-}
-
-/* The parts take the line of the chip's text: no height of their own (a button has one
-   by default), no room above and below it, on its baseline. So the chip adds only its border
-   to the line, and its label stands level with the text around */
-.text-chip .text-chip-label,
-.text-chip .text-chip-body,
-.text-chip .text-chip-sep,
-.text-chip .text-link {
-    display: inline;
-    height: auto;
-    min-height: 0;
-    margin: 0;
-    font: inherit;
-    line-height: inherit;
-    vertical-align: baseline;
-}
-
-.text-chip .text-chip-label {
-    display: inline-block; /* a gray ground of the line of the text */
-    padding: 0 0.5em 0 0.65em;
-    border-right: 1dip solid var(--chip-border);
-    border-radius: 0.8em 0 0 0.8em;
-    background: var(--bg-tab-inactive);
-    color: var(--text-label);
-}
-
-.text-chip .text-chip-body {
-    display: inline-block;
-    padding: 0 0.65em 0 0.5em;
-}
-
-.text-chip .text-chip-sep {
-    margin: 0 0.2em;
-    color: var(--chip-border);
 }
 
 /* ---- The Filters page: FilterPanel (filter-panel.js) ---- */
@@ -1110,11 +1042,7 @@ input[type=text].filter-name-edit {
     display: none;
 }
 
-.file-info .fibex-label {
-    color: var(--text-label);
-}
-
-/* The values are selected and copied; not the buttons of the format and the FIBEX */
+/* The values are selected and copied */
 .file-path,
 .file-info .size-part,
 .file-info .descriptions-path,
@@ -1124,7 +1052,7 @@ input[type=text].filter-name-edit {
 }
 
 /* The FIBEX: what decodes the log (muted: remembered, not decoded by), whether it
-   is a file or a folder, a note under the line (a read going on, why one failed), its buttons */
+   is a file or a folder, a note under the line (a read going on, why one failed) */
 .file-info .descriptions-path.muted,
 .file-info .descriptions-kind,
 .file-info .descriptions-note {
@@ -1147,28 +1075,37 @@ input[type=text].filter-name-edit {
     color: var(--log-error);
 }
 
-/* The format: its name (selected and copied, not the button) and "Reopen as" after it; the
-   format the log is open in is bold in the list, as the menus have no check */
-.file-info .format-line > * + * {
-    margin-left: 8dip;
+/* The "·" before the format and the FIBEX: the same margin on both sides (an inline-block: the margin of
+   an inline span is dropped) */
+.file-info .fact-sep {
+    display: inline-block;
+    margin: 0 6dip;
 }
 
-/* The format as a plate: the look of the type of a file sent in the log (.file-format below), selectable */
-.file-info .format-name {
-    behavior: selectable;
-    cursor: text;
-}
-
-/* Inline children (a baseline for all), not a flow row: the gaps are margins */
-.file-info .descriptions-line > * + * {
-    margin-left: 8dip;
-}
-
-/* "Reopen as" and the chip "Load file | folder" are inline-blocks, and Sciter put them below the baseline
-   of the line (the plate of the format next to them is lined up the same way, by `middle`) */
-.file-info span.text-link[type=menu],
-.file-info .text-chip {
+/* The two buttons of the head of File Info with a list, the format and the FIBEX (document-pane.js
+   renderFormat, renderDescriptions): the look of every button, only the paddings of their own, and lined up
+   by `middle` with the text of the line: Sciter puts an inline-block below the baseline */
+.info-menu-button {
     vertical-align: middle;
+    padding: 1dip 3dip 0dip 3dip;
+    margin: 0dip;
+}
+
+/* The FIBEX: its button (the look of every button, as that of the format) and what decodes the log on one
+   grey ground, a plate that goes on to the right of the button. The text is an inline-block: a padding of an
+   inline span is dropped at its end, "None" had none at its right */
+.file-info .descriptions-line {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: middle;
+    border-radius: 4dip;
+    background: var(--bg-tab-inactive);
+}
+
+.file-info .descriptions-value {
+    display: inline-block;
+    vertical-align: middle;
+    padding: 0 8dip 0 6dip;
 }
 
 /* "None" is in italics: no FIBEX */
@@ -1353,10 +1290,8 @@ input[type=text].filter-name-edit {
 
 /* The type of a file on a plate, with a light edge
    drawn inside (inset: it adds no height and moves no baseline); after the size with a gap, not a
-   "·". The look of a type of its own: file-formats.css. The format of the log in the head of File Info
-   is on the same plate */
-.file-format,
-.file-info .format-name {
+   "·". The look of a type of its own: file-formats.css */
+.file-format {
     display: inline-block;
     padding: 0 2pt;
     margin: 0 2pt;

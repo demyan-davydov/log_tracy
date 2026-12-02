@@ -241,8 +241,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
 - Recent files: `recent-time.js`, `recent-file-menu.js`
 - File Info page: `file-info.js` (`fileInfoHeader`, its head of two lines: the path; the size,
-  the format and, of a DLT log, the FIBEX: what decodes it, a read going on or why one failed,
-  Load File / Load Folder / Unload), rendered in place by `DocumentPane.updateFileInfo`, refreshed
+  the format and, of a DLT log, the FIBEX: what decodes it, a read going on or why one failed;
+  the format and the FIBEX are `<button type="menu">`s with a list each: "Reopen as" the formats,
+  Load file... / Load folder... / Unload, kept in place by `renderFormat` / `renderDescriptions` and
+  their lists made anew only when they change), rendered in place by `DocumentPane.updateFileInfo`, refreshed
   by `onFileInfoChanged`. Under its head, the files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
   kept by id; the state of a file by a mark, `mark` and `stateTip` of its row; its type on a plate

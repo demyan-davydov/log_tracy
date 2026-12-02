@@ -14,10 +14,10 @@ import * as platform from "platform.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { anchorRefusalText } from "pane-commands.js";
 import { SelectionFollower } from "row-selection.js";
-import { tr, trc } from "i18n/i18n.js";
+import { tr } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { fileInfoHeader } from "file-info.js";
-import { openAsButtonText, openAsListItems } from "open-as-menu.js";
+import { menuButtonText, openAsListItems } from "open-as-menu.js";
 import { jumpRemembered, rememberJump } from "go-to-message.js";
 import { showNotice } from "notice.js";
 import { FilterPanel } from "filter-panel.js";
@@ -116,15 +116,16 @@ function renderPane(splitters) {
             </div>
             <div class="bottom-page file-info-page" data-page="file-info" style="display:none;">
                 {/* The head (file-info.js fileInfoHeader), two lines with no labels: the path (cut in its
-                    middle, whole in the tooltip); the size, the format and the FIBEX, the pieces wrapped
-                    whole on a narrow page; a note of the FIBEX under them. The space after a "·" is a no-break one:
-                    Sciter drops a plain one at the end of its span, and the "·" goes to the next line with its piece */}
+                    middle, whole in the tooltip); the size, the format (a button with the list of the formats)
+                    and the FIBEX (a button with its list, then what decodes the log), the pieces wrapped
+                    whole on a narrow page; a note of the FIBEX under them. The "·" of a piece has the same margin on both
+                    sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece */}
                 <div class="file-info">
                     <div class="file-path" />
                     <div class="file-facts details">
                         <span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span>
-                        <span class="format-part"><span class="fact-sep">{" ·\u00a0"}</span><span class="format-cell" /></span>
-                        <span class="fibex-part"><span class="fact-sep">{" ·\u00a0"}</span><span class="fibex-label">FIBEX</span>{"\u00a0"}<span class="fibex-cell" /></span>
+                        <span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span>
+                        <span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span>
                     </div>
                     <div class="fibex-note" />
                 </div>
@@ -543,12 +544,12 @@ export class DocumentPane {
         toggleEmpty(droppedPart, !head?.dropped);
     }
 
-    // The format the log is open in and "Reopen as" (fileInfoHeader `format`), the list of the
-    // formats to open it anew in (the one it is open in current). A `<span type="menu">` with the behavior
-    // of a menu button (`popup-menu`, see style.css), as the "⋮" of a recent file: Sciter opens its list on
-    // a press and shuts it on the next one. Changed only when it changed, and in place: the link that owns
-    // the list stays (a list open under it is shut first), as an owner taken away under its open list
-    // leaves the popup and the next click is lost
+    // The format the log is open in (fileInfoHeader `format`) as a button with the list of the formats to
+    // open it anew in (the one it is open in current), under a title "Reopen as" that says what a pick
+    // does. A `<button type="menu">` (`popup-menu`), as the "⋮" of a recent file: Sciter opens its list on
+    // a press and shuts it on the next one. Changed only when it changed, and in place: the button that
+    // owns the list stays (a list open under it is shut first), as an owner taken away under its open
+    // list leaves the popup and the next click is lost
     renderFormat(cell, format) {
         const key = JSON.stringify([format, tr("Reopen as")]);
         if (this.shownFormat === key) return;
@@ -556,16 +557,16 @@ export class DocumentPane {
         let list = cell.$(".btn-open-as menu");
         if (!list) {
             cell.innerHTML = "";
-            cell.append(<span class="format-line">
-                <span class="format-name"></span>
-                <span type="menu" class="text-link btn-open-as"><span class="open-as-label"></span><menu class="popup"></menu></span>
-            </span>);
+            cell.append(<button type="menu" class="btn-open-as info-menu-button"><span class="open-as-label"></span><menu class="popup"></menu></button>);
             list = cell.$(".btn-open-as menu");
         }
-        cell.$(".format-name").innerText = format.name;
-        cell.$(".open-as-label").innerText = openAsButtonText(tr("Reopen as"));
+        const button = cell.$(".btn-open-as");
+        button.attributes["title"] = tr("Reopen as");
+        cell.$(".open-as-label").innerText = menuButtonText(format.name);
         if (list.state.popup) list.state.popup = false;
         list.innerHTML = "";
+        list.append(<li disabled>{tr("Reopen as")}</li>);
+        list.append(<hr />);
         for (const item of openAsListItems(backend.formats(), format.current, format.detected)) list.append(item);
     }
 
@@ -577,49 +578,52 @@ export class DocumentPane {
         else this.reopened();
     }
 
-    // The FIBEX of the head (fileInfoHeader `fibex`, null for a log that takes none): what decodes the
-    // log and its buttons in `cell`, on the line of the size; a note (a read going on, why one failed)
-    // in `noteBox`, under that line. Rendered anew only when it changed: not by the progress of a
-    // load, a path being selected stays selected
+    // The FIBEX of the head (fileInfoHeader `fibex`, null for a log that takes none) in `cell`, on the line
+    // of the size: the button "FIBEX" with its list (Load file..., Load folder..., Unload), then what
+    // decodes the log (or "None", in italics) and whether it is a file or a folder; a note (a read going
+    // on, why one failed) in `noteBox`, under that line. Rendered anew only when it changed: not by the
+    // progress of a load, a path being selected stays selected. The button stays in place, as that of the
+    // format (renderFormat): only its list is made anew, and only when Unload turns on or off
     renderDescriptions(cell, noteBox, row) {
         const key = JSON.stringify(row);
         if (this.shownDescriptions === key) return;
         this.shownDescriptions = key;
-        // The link that had the keys keeps them: the links are made anew
-        const focused = document.$(":focus");
-        const inside = focused && ((cell && isInside(focused, cell)) || isInside(focused, noteBox));
-        // The link that had the keys, by its own class (btn-...): all of them are `text-link`
-        const focusedLink = inside ? focused.className.split(" ").find(c => c.startsWith("btn-")) : null;
-        if (cell) cell.innerHTML = "";
         noteBox.innerHTML = "";
         if (!row) return;
         const d = row.descriptions;
-        // JSX gives a description of the elements, not elements: built whole, then appended
-        // One piece of the line: the FIBEX (or "None", in italics), its × (unload: only with a FIBEX),
-        // the chip "Load file | folder" that loads one. A note goes under the line; a failed load with
-        // no FIBEX keeps its × on the note, the only way to drop the note
-        const unload = <span class="text-link btn-fibex-unload icon-close" title={tr("Unload")}></span>;
-        cell.append(<span class="descriptions-line">
-            <span class={(d.muted ? "descriptions-path muted" : "descriptions-path") + (d.none ? " none" : "")}>{row.value}</span>
-            {d.kind ? <span class="descriptions-kind">{d.kind}</span> : []}
-            {d.hasPath ? unload : []}
-            <span class="text-chip">
-                <span class="text-chip-label">{tr("Load")}</span>
-                <span class="text-chip-body">
-                    <span class="text-link btn-fibex-file">{trc("object", "file...")}</span>
-                    <span class="text-chip-sep">|</span>
-                    <span class="text-link btn-fibex-folder">{trc("object", "folder...")}</span>
-                </span>
-            </span>
-        </span>);
+        let list = cell.$(".btn-fibex menu");
+        if (!list) {
+            cell.innerHTML = "";
+            cell.append(<span class="descriptions-line">
+                <button type="menu" class="btn-fibex info-menu-button"><span class="fibex-button-label"></span><menu class="popup"></menu></button>
+                <span class="descriptions-value"></span>
+            </span>);
+            list = cell.$(".btn-fibex menu");
+            cell.$(".fibex-button-label").innerText = menuButtonText("FIBEX");
+        }
+        // What decodes the log: the FIBEX (or "None") and its kind
+        const value = cell.$(".descriptions-value");
+        value.innerHTML = "";
+        value.append(<span class={(d.muted ? "descriptions-path muted" : "descriptions-path") + (d.none ? " none" : "")}>{row.value}</span>);
+        if (d.kind) value.append(<span class="descriptions-kind">{d.kind}</span>);
+        // The list, made anew when Unload turns on or off or the language changes (the texts are in the
+        // key): the one open is shut first
+        const listKey = JSON.stringify([d.canUnload, tr("Load file..."), tr("Load folder..."), tr("Unload")]);
+        if (list.getAttribute("keys") !== listKey) {
+            list.attributes["keys"] = listKey;
+            if (list.state.popup) list.state.popup = false;
+            list.innerHTML = "";
+            list.append(<li command="fibex-load-file">{tr("Load file...")}</li>);
+            list.append(<li command="fibex-load-folder">{tr("Load folder...")}</li>);
+            list.append(<hr />);
+            list.append(d.canUnload ? <li command="fibex-unload">{tr("Unload")}</li>
+                : <li command="fibex-unload" disabled>{tr("Unload")}</li>);
+        }
         if (d.note) {
             noteBox.append(<div class={d.error ? "descriptions-note error" : "descriptions-note"}>
                 <span>{d.note}</span>
-                {d.canUnload && !d.hasPath ? <span class="text-link btn-fibex-unload icon-close" title={tr("Unload")}></span> : []}
             </div>);
         }
-        const refocus = focusedLink && (cell.$("." + focusedLink) || noteBox.$("." + focusedLink));
-        if (refocus && !refocus.state.disabled) refocus.state.focus = true;
     }
 
     // Asks the backend to read the FIBEX at `path` for the log: onFileInfoChanged
@@ -715,20 +719,27 @@ export class DocumentPane {
             setTimeout(() => this.reopenAs(format, this.root.$(".btn-open-as")), 0);
         });
 
-        // The FIBEX of the log (File Info): a file, or a folder of them. The system
-        // dialogs choose either files or folders, not both: a button each
-        on("click", ".btn-fibex-file", (evt, button) => {
+        // The FIBEX of the log (File Info): a file, or a folder of them, or none. The system dialogs choose
+        // either files or folders, not both: an item each. As a pick of the format, the list is shut first
+        // and the dialog opens on the next turn, not under the click still handled inside the list
+        const fibexItem = run => (evt, item) => {
+            if (item.hasAttribute("disabled")) return;
+            const list = item.closest("menu");
+            if (list?.state.popup) list.state.popup = false;
+            setTimeout(() => run(this.root.$(".btn-fibex")), 0);
+        };
+        on("click", ".file-info li[command=fibex-load-file]", fibexItem(button => {
             const path = platform.chooseFileToOpen(fileFilter([[tr("FIBEX Files"), "*.xml"], allFiles()]));
             if (path) this.loadDescriptions(button, path);
-        });
-        on("click", ".btn-fibex-folder", (evt, button) => {
+        }));
+        on("click", ".file-info li[command=fibex-load-folder]", fibexItem(button => {
             const path = platform.chooseFolder();
             if (path) this.loadDescriptions(button, path);
-        });
-        on("click", ".btn-fibex-unload", (evt, button) => {
+        }));
+        on("click", ".file-info li[command=fibex-unload]", fibexItem(button => {
             const error = backend.unloadDescriptions(this.docId);
             if (error) showNotice(button, error);
-        });
+        }));
 
         on("click", ".btn-lost-retry", () => {
             // Reopens the file in the same tab; fails while the disk is still missing
