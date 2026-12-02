@@ -361,11 +361,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     (the tab shows it). Every value that carries information is selectable. The list of the files and
     the file selected look as the sections and a section of Settings: the list on their ground with
     a line on its right edge, the file on the ground of the window. A file of the list: its
-    name, under it a smaller line (`.details`, rule 62) of its state by a mark of a shape and a color (receiving,
+    full name as the log gave it (cut in its middle: the end tells files apart), under it a smaller line (`.details`, rule 62) of its state by a mark of a shape and a color (receiving,
     complete, incomplete, failed; the state and how much came in its tooltip), its size and its type
     on a plate (the plate of the format of the log; no "·" between them), and
-    Save... (an icon button, `export.svg`, its name in the tooltip) on the right while it is selected. The file selected on the right: its name or
-    path on a line, then one smaller line of what the list does not say: the size of a picture in pixels,
+    Save... (an icon button, `export.svg`, its name in the tooltip) on the right while it is selected. The file selected on the right: no title (its name is in the list), one smaller line of what the list does not say: the size of a picture in pixels,
     how much of the file came (an incomplete one) and the date (no type, size or state in words: they are in its row),
     the links to its first and last message; what it holds takes the rest of the height.
     A click on a file gives the list the keys (no frame of the focus: it overlapped the scroll bar and the frames of the neighbours): Down and Up select

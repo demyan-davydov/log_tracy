@@ -135,7 +135,6 @@ function renderPane(splitters) {
                     <div class="attachment-view">
                         <div class="attachment-none" data-tr="Select a file" />
                         <div class="attachment-head">
-                            <div class="attachment-title" />
                             {/* One line, its pieces wrapped whole on a narrow page: what the file is and its
                                 date, where its messages are (Save... is in its row of the list); the rest of the
                                 height for what it holds */}

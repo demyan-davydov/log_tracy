@@ -265,7 +265,7 @@ export class AttachmentPanel {
         }
         rows.forEach((row, i) => {
             const item = list.children[i];
-            setText(item.$(".attachment-name"), row.name);
+            setText(item.$(".attachment-name"), row.unnamed ? row.name : row.path); // the full name, cut in its middle (the CSS)
             renderSizeAndType(item.$(".attachment-detail"), row);
             const mark = item.$(".attachment-mark");
             if (mark.getAttribute("mark") !== row.mark) mark.setAttribute("mark", row.mark);
@@ -309,8 +309,6 @@ export class AttachmentPanel {
             view.scrollTo(0, 0);
         }
         if (!row) return;
-        setText(view.$(".attachment-title"), row.unnamed ? row.name : row.path);
-        setClass(view.$(".attachment-title"), "unnamed", row.unnamed);
         const facts = view.$(".attachment-facts");
         // The type and the size are in its row of the list, its state is the mark there: here only what the
         // row doesn't say, how much came and the date (and the size in pixels, fitImage)
