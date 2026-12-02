@@ -48,6 +48,10 @@ Log Tracy gets you from a huge capture to the messages that explain the failure.
 - **Non-verbose messages decoded.** Load the FIBEX of the firmware (a file or a folder of
   them) on the File Info page: non-verbose messages get their AppId, CtxId, level and text,
   and filters and search work on them. The log is shown while the FIBEX is being read.
+- **Files sent in the log, shown in full.** Files that the DLT File Transfer service carried
+  are collected on the File Info page: a list with the name, type, size and date of each file,
+  a picture or the whole text of a file in view, Copy and Save (in the background, so the
+  window stays responsive), and the arrow keys to go through the files.
 - **Damaged records contained.** A damaged record doesn't swallow the ones after it.
 - **Split messages joined.** A message that an application cut into pieces becomes one again:
   numbered parts (`1/3: `, `2/3: `, ...) and pieces cut at the 1024-byte limit of a logging
