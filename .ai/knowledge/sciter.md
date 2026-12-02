@@ -18,8 +18,8 @@ Merged into `master` on 2026-11-26 (merge `75c196e3`; the branch `sciter-6.0.5.6
 `fee363c7` the libraries and the canvas graphics call, `073c8bf3` the popups kept above their
 windows. Open after it: Windows and Linux not checked; the reports to the author of Sciter not
 sent (the popups: `docs/experiments/2026-11-26-sciter-popups-behind.md`; `GET_CANVAS_GRAPHICS`
-not handled: no report written in the repository); `sciter/popup_order` to be removed once
-Sciter is fixed.
+not handled: no report written in the repository). The popup workaround (a module `popup_order`)
+was removed with the move to 6.0.5.7.
 
 ## Native Side
 
@@ -331,33 +331,21 @@ Sciter is fixed.
 
 ## Popups, Tooltips, Menus
 
-- **6.0.5.6 regression** (macOS, 2026-11-26): the popup window of a `<select>` list or of a context menu Sciter opens
-  itself is ordered **behind** its window, so nothing is seen, though `popuprequest`, `popupready` and
-  `popupdismissed` come as usual (seen with `CGWindowListCopyWindowInfo`); the popups of `element.popup()` were in
-  front in `scapp`, in the app some opened behind at first. 6.0.5.5 shows them. **Temporary workaround**:
-  `sciter/popup_order` makes every popup window a child of the window under it; remove it once Sciter is fixed. A very
-  quick second press on a `<select>` is sometimes lost (accepted by the user). Report:
-  `docs/experiments/2026-11-26-sciter-popups-behind.md`.
-- 6.0.5.6, macOS (2026-11-28): a dialog of `Window.this.modal` is no child window any more (the library no longer
-  names `addChildWindow:ordered:`) and AppKit runs no modal session for it: the main window clicked or dragged covered
-  the dialog. `sciter/popup_order` keeps the dialogs at the modal panel level while the app is active, so they don't
-  move with the main window. Sciter's windows are of the class `Window`, those AppKit observes (the titled ones seen)
-  of `NSKVONotifying_Window`: compare both. A dialog lowered with the app left goes right over the main window
-  (`orderWindow:relativeTo:`), or it may land under it. The main window got the mouse under a dialog too, its tooltips
-  showing over it: `sciter/popup_order` replaces `sendEvent:` of the class `Window` and withholds the mouse of the main
-  window while a dialog is open (not `mouseExited`), so it can't be clicked, dragged or closed by its button. Seen by
-  the user: no tooltip over a dialog, though the main window still shows tooltips beside it. A click on the main window
-  coming back from another app blinks the dialog. Quitting with a dialog open crashes Sciter in two ways (2026-11-29,
-  both in bare `scapp` too): the main window's close button with a dialog opened from a popup menu item
-  (`html::view::on_mouse` of the gone popup, the loop of the dialog runs inside `xwing::popup::on_mouse`), shut by the
-  mouse withheld; and `terminate:` of the application once a modal dialog has been opened, open still or closed
-  (`notifyWindowClose` of a null window; bare `scapp`: 6 of 6 after a closed dialog, 0 of 3 with no dialog ever).
-  For the second `sciter/popup_order` replaces `terminate:` of the application's class and never terminates: while a
-  dialog is open Quit closes the dialog (`performClose:`, as its own close button) and the app stays, the next Quit
-  quits, as Sublime Text does with its file dialog (the user's choice, 2026-11-29); else Quit closes the main window as
-  its close button does, and the app ends as then (`closerequest` saves, the event loop of `main()` is over). Quitting
-  from the Dock or logging out goes the same way. The system's file dialog is no dialog of Sciter's: Quit quits with it
-  open. `applicationShouldTerminate` of `ui/main_menu_loader` is reached only if there is no main window to close.
+- 6.0.5.6 (macOS, 2026-11-26): the popup window of a `<select>` list or of a context menu Sciter opens itself was
+  ordered **behind** its window (level 0, no parent). 6.0.5.5 showed them; worked around by making each popup a child
+  window of its parent. Report: `docs/experiments/2026-11-26-sciter-popups-behind.md`.
+- **6.0.5.7** (macOS, 2026-12-02): the first 6.0.5.7 put every popup (a list, a menu, a tooltip, `element.popup()`) at
+  the floating level (CGWindow layer 3), **below a modal dialog** (layer 8), so the list of a `<select>` in a dialog opened
+  behind it, and a popup shown and closed often crashed (`-[ContentView updateLayer]` on a NULL window). A rebuilt macOS
+  library of the same version (from the author, 2026-12-03, kept in `libs/macosx`; the other systems are the stock
+  6.0.5.7) fixed both: lists open over dialogs, the tooltips don't crash (the user's check). The workaround
+  `popup_order` is removed. Letters: `docs/experiments/2026-12-02-sciter-6057-popups.md`, `...-tooltips.md`.
+- 6.0.5.6, macOS (2026-11-28): a dialog of `Window.this.modal` was no child window and AppKit ran no modal session for
+  it: the main window clicked or dragged covered the dialog, the main window got the mouse under it, and `terminate:`
+  crashed once a modal dialog had been opened. a workaround (since removed) kept the dialogs at the modal panel level, withheld
+  the mouse of the main window and replaced `terminate:`. **6.0.5.7 fixed all three** (the user's check, 2026-12-02:
+  dialogs behave as macOS modals, no mouse under them, Quit exits with 0): those parts are removed. Sciter's windows are
+  of the class `Window`, those AppKit observes (the titled ones seen) of `NSKVONotifying_Window`: compare both.
   `run.mjs` shows a crash as a silent exit code 1 (`result.status ?? 1`): run the binary or `lldb` to tell. Report:
   `docs/experiments/2026-11-28-sciter-modal-dialog.md`, the letter `docs/experiments/2026-11-29-sciter-follow-up.md`.
 - `Window.this.modal({url, alignment})`: `alignment` is a number of the numpad, 1..9 on the
