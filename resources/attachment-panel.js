@@ -346,6 +346,9 @@ export class AttachmentPanel {
             size = fittedSize(picture.width, picture.height,
                 roomWidth - (frameWidth - innerWidth), roomHeight - (frameHeight - innerHeight));
         }
+        // The frame is as wide as the picture: its max-content kept the width of the larger picture while the
+        // part got lower (its width is the content's, the padding and the border come over it)
+        setStyle(frame, "width", size ? `${size.width}dip` : "");
         setStyle(image, "maxWidth", size ? `${size.width}dip` : "");
         setStyle(image, "maxHeight", size ? `${size.height}dip` : "");
         const pixels = this.root.$(".attachment-pixels");
