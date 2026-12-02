@@ -312,9 +312,10 @@ export class AttachmentPanel {
         setText(view.$(".attachment-title"), row.unnamed ? row.name : row.path);
         setClass(view.$(".attachment-title"), "unnamed", row.unnamed);
         const facts = view.$(".attachment-facts");
-        renderSizeAndType(facts, row);
-        const more = [row.state, row.progress, row.date].filter(Boolean).join(" · ");
-        setText(facts.$(".attachment-more"), more && `\u00a0· ${more}`);
+        // The type and the size are in its row of the list, its state is the mark there: here only what the
+        // row doesn't say, how much came and the date (and the size in pixels, fitImage)
+        const more = [row.progress, row.date].filter(Boolean).join(" · ");
+        setText(facts.$(".attachment-more"), more);
         setClass(facts.$(".attachment-more"), "empty", !more);
         // Save... of its row: not off while it can't save, it says why when pressed, and shows it can't on
         // hover (ux.md 9)

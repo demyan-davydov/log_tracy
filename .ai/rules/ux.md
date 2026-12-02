@@ -365,7 +365,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     complete, incomplete, failed; the state and how much came in its tooltip), its size and its type
     on a plate (the plate of the format of the log; no "·" between them), and
     Save... (an icon button, `export.svg`, its name in the tooltip) on the right while it is selected. The file selected on the right: its name or
-    path on a line, then one smaller line of its size, type on its plate, state in words and date,
+    path on a line, then one smaller line of what the list does not say: the size of a picture in pixels,
+    how much of the file came (an incomplete one) and the date (no type, size or state in words: they are in its row),
     the links to its first and last message; what it holds takes the rest of the height.
     A click on a file gives the list the keys (no frame of the focus: it overlapped the scroll bar and the frames of the neighbours): Down and Up select
     the next file and the one before at once (no rest, unlike the log table), the file kept in view;

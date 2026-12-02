@@ -1386,18 +1386,11 @@ input[type=text].filter-name-edit {
     margin-left: 4dip;
 }
 
-/* In the file selected the size comes after the type and the size in pixels */
-.attachment-facts .attachment-size {
-    display: inline-block; /* a margin of an inline span is dropped; the size does not stick to the pixels */
-    margin-left: 4dip;
-}
-
-.attachment-size.empty,
-.attachment-facts .attachment-size.empty {
+.attachment-size.empty {
     display: none; /* no size: the plate first */
 }
 
-/* The size of a picture in pixels, after the plate and before the size in bytes */
+/* The size of a picture in pixels, first in the facts of the file */
 .attachment-pixels {
     display: inline-block; /* a margin of an inline span is dropped */
     margin: 0 4dip;
@@ -1408,9 +1401,10 @@ input[type=text].filter-name-edit {
     display: none; /* not a picture, or its size is not known yet */
 }
 
-/* The state, how much came, the date after the size, from a "·" */
+/* How much came and the date, after the size in pixels */
 .attachment-more {
-    margin-left: 4dip; /* its text starts with a no-break space too: a margin of an inline span is dropped */
+    display: inline-block; /* a margin of an inline span is dropped */
+    margin-left: 8dip;
 }
 
 .attachment-more.empty {
