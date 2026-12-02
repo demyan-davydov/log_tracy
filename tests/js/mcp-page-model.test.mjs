@@ -2,8 +2,8 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { summaryOf, sessionTitle, sessionStatus, selectedAfter, pageKind, findingReason, recordLinks, callText,
-    findingJumpStep, jumpNotice } from "../../resources/mcp-page-model.js";
+import { summaryOf, sessionTitle, sessionStatus, selectedAfter, pageKind, findingReason, recordLinks, recordsLeft, callText,
+    findingJumpStep, jumpNotice, focusSelector, PageRenders } from "../../resources/mcp-page-model.js";
 
 const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
 
@@ -62,6 +62,8 @@ test("a finding leads to its records, or says why not", () => {
     assert.equal(findingReason("formatDiffers"), "Its tab reads the file in another format");
     assert.equal(findingReason("fileChanged"), "The log changed since the AI read it");
     assert.equal(findingReason("fileMissing"), "File not found");
+    assert.equal(findingReason("streamClosed"), "The stream was closed or reopened");
+    assert.equal(findingReason("trimmed"), "Removed with the earlier records");
 });
 
 test("the records of a finding: each end a link, the intervals past the most counted", () => {
@@ -71,6 +73,12 @@ test("the records of a finding: each end a link, the intervals past the most cou
     assert.equal(cut.parts.length, 8);
     assert.equal(cut.more, 3);
     assert.deepEqual(recordLinks([]), { parts: [], more: 0 });
+});
+
+test("the records of a finding left of a stream whose head went: from the first one, all of them of a log that has each", () => {
+    assert.deepEqual(recordsLeft([[2, 3], [4, 8], [10, 10]], 5), { records: [[5, 8], [10, 10]], count: 5 });
+    assert.deepEqual(recordsLeft([[4, 8]], 0), { records: [[4, 8]], count: 5 });
+    assert.deepEqual(recordsLeft([[4, 8]], 8), { records: [[8, 8]], count: 1 });
 });
 
 test("a call of the journal: when it started, how it ended", () => {
@@ -97,9 +105,46 @@ test("a jump to a record: goes to its row, waits for the load and the filter, th
         assert.equal(findingJumpStep(view(status, { records: 100 }), 7), "drop", status);
 });
 
+test("a jump to a record of a stream: the records counted are those left, one removed is told so", () => {
+    const stream = { status: "ready", tableShown: true, exact: null, records: 100, firstRecord: 1000 };
+    assert.equal(findingJumpStep(stream, 1050), "hidden", "past the count of those left, not past the last one");
+    assert.equal(findingJumpStep(stream, 1100), "missing");
+    assert.equal(findingJumpStep(stream, 999), "trimmed");
+    assert.equal(findingJumpStep({ ...stream, status: "filtering" }, 999), "trimmed", "it won't come");
+    assert.equal(findingJumpStep({ ...stream, exact: 0 }, 1000), "go");
+});
+
 test("the notice of a jump that didn't land on its record", () => {
     assert.equal(jumpNotice("hidden", 1234), "Record 1234 is hidden by the filters");
     assert.equal(jumpNotice("missing", 1234), "The log has no record 1234");
+    assert.equal(jumpNotice("trimmed", 1234), "Record 1234 was removed with the earlier ones");
+    assert.equal(jumpNotice("trimmed", null), "Removed with the earlier records", "the whole finding");
     assert.equal(jumpNotice("gone", 1), "The finding is gone");
     assert.equal(jumpNotice("fileMissing", 1), "File not found");
+});
+
+test("the focus goes back to what had it: by its class, a finding and a session's × by their number too", () => {
+    assert.equal(focusSelector(["mcp-sessions"], {}), ".mcp-sessions");
+    assert.equal(focusSelector(["mcp-share-switch"], {}), ".mcp-share-switch");
+    assert.equal(focusSelector(["mcp-end"], {}), ".mcp-end");
+    assert.equal(focusSelector(["mcp-finding", "unavailable"], { finding: "3" }), '.mcp-finding[finding="3"]');
+    assert.equal(focusSelector(["mcp-forget"], { number: "2" }), '.mcp-session-row[number="2"] .mcp-forget');
+    assert.equal(focusSelector(["mcp-content"], {}), null, "nothing of the page that is made anew");
+});
+
+test("the page is made anew only for other content, and not during a press: once it ends", () => {
+    const renders = new PageRenders();
+    assert.equal(renders.needed("a"), true, "the first time");
+    assert.equal(renders.needed("a"), false, "the same content");
+    assert.equal(renders.needed("b"), true);
+    renders.press();
+    assert.equal(renders.needed("c"), false, "a button made anew under the mouse gets no click");
+    assert.equal(renders.release(), true, "put off till now");
+    assert.equal(renders.needed("c"), true);
+    renders.press();
+    assert.equal(renders.release(), false, "nothing came meanwhile");
+    renders.press();
+    renders.needed("d");
+    assert.equal(renders.needed("c"), false, "back to what is shown");
+    assert.equal(renders.release(), false);
 });

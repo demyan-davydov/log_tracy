@@ -34,6 +34,31 @@ long saturatedMul(long a, long b) pure nothrow @nogc @safe
     return overflow ? ((a < 0) != (b < 0) ? long.min : long.max) : product;
 }
 
+//! @returns `value` rounded to an integer, saturated at the ends of long; 0 for a NaN
+long saturatedRound(double value) pure nothrow @nogc @safe
+{
+    import std.math : isNaN, round;
+
+    if (value.isNaN)
+        return 0;
+    // 2⁶³ is a double, long.max isn't: it would be compared as 2⁶³
+    enum double limit = 9_223_372_036_854_775_808.0;
+    if (value >= limit)
+        return long.max;
+    if (value < -limit)
+        return long.min;
+    return cast(long) round(value);
+}
+
+@("saturatedRound: rounded; past the ends of long, at them")
+unittest
+{
+    assert(saturatedRound(1.5) == 2 && saturatedRound(-0.4) == 0 && saturatedRound(double.nan) == 0);
+    assert(saturatedRound(1e300) == long.max && saturatedRound(-1e300) == long.min);
+    assert(saturatedRound(9_223_372_036_854_775_808.0) == long.max);
+    assert(saturatedRound(-9_223_372_036_854_775_808.0) == long.min);
+}
+
 @("saturated: within long as is; past its ends, at them")
 unittest
 {

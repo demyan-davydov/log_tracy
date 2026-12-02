@@ -56,6 +56,7 @@ private final class Relay
     private Mutex _lock; // over what follows
     private Condition _changed;
     private string _session; // named by the answer to initialize
+    private bool[string] _cancelled; // the ids of the requests the client cancelled: they get no answer
     private size_t _going; // requests posted, not answered yet
     private bool _ended; // the relay is over: nothing more is posted
     private int _code = -1; // once ended
@@ -85,6 +86,7 @@ private final class Relay
     {
         import core.thread : Thread;
         import mcp.json_rpc : MessageException, MessageKind, errorText, parseMessage;
+        import std.json : JSONType;
 
         Message message;
         try
@@ -95,6 +97,9 @@ private final class Relay
         {
             if (_ended)
                 return;
+            if (message.method == "notifications/cancelled" && message.params.type == JSONType.object)
+                if (const id = "requestId" in message.params)
+                    _cancelled[id.toString] = true;
             if (message.kind != MessageKind.request || _session is null)
             {
                 // initialize alone, the notifications and answers in order: here, on this thread
@@ -173,7 +178,7 @@ private final class Relay
     // Posts one message and writes what the window answers
     private void post(const(char)[] text, const Message message)
     {
-        import mcp.json_rpc : MessageKind;
+        import mcp.json_rpc : ErrorCode, errorText, MessageKind;
         import std.format : format;
         import utils.http_client : HttpClientException, httpCall;
 
@@ -182,8 +187,10 @@ private final class Relay
         synchronized (_lock)
             session = _session;
         HttpResponse response;
+        bool answered; // by an event
         try
             response = httpCall(_endpoint.port, "POST", "/mcp", headers(session), text, (const(char)[] data) {
+                answered = answered || isAnswer(data);
                 write(data);
             });
         catch (HttpClientException e)
@@ -196,6 +203,9 @@ private final class Relay
                     _session = response.header("mcp-session-id");
             if (response.content.length)
                 write(response.content);
+            else if (isRequest && !answered && !wasCancelled(message.id.toString))
+                write(errorText(message.id, ErrorCode.internalError,
+                        "Log Tracy ended the session before the call was answered"));
             return;
         case 202:
             return;
@@ -213,6 +223,23 @@ private final class Relay
                 say(format!"Log Tracy refused a message (%s): %s"(response.status, response.content));
             return;
         }
+    }
+
+    private bool wasCancelled(string id)
+    {
+        synchronized (_lock)
+            return _cancelled.remove(id);
+    }
+
+    // Whether the message `text` of the window answers a request
+    private static bool isAnswer(const(char)[] text)
+    {
+        import mcp.json_rpc : MessageException, MessageKind, parseMessage;
+
+        try
+            return parseMessage(text).kind == MessageKind.response;
+        catch (MessageException)
+            return false;
     }
 
     // The error of `content` (an answer of JSON-RPC) with the id `id`
@@ -550,4 +577,33 @@ unittest
     const error = parseJSON(f.receive());
     assert(error["id"].integer == 7 && error["error"]["message"].str.canFind("still running"), error.toString);
     assert(f.finish() == 0);
+}
+
+@("relay: a call whose events end without its answer (the session ended) is answered by an error; one cancelled isn't")
+unittest
+{
+    auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
+        if (!request.content.canFind(`"tools/call"`))
+            return plainWindow(request, reply, seen);
+        reply.startEvents(null);
+        reply.event(`{"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}}`);
+        if (request.content.canFind(`"cancelled"`))
+        {
+            const deadline = MonoTime.currTime + 3.seconds;
+            while (!seen.all.any!(l => l.canFind("notifications/cancelled")) && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+        }
+    });
+    f.send(initialize);
+    f.receive();
+    f.send(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "cancelled"}}`);
+    assert(parseJSON(f.receive())["method"].str == "notifications/progress");
+    f.send(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}`);
+    f.send(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "x"}}`);
+    assert(parseJSON(f.receive())["method"].str == "notifications/progress");
+    const error = f.receive();
+    assert(error.length && parseJSON(error)["id"].integer == 2 && "error" in parseJSON(error), error);
+    assert(f.finish() == 0);
+    synchronized (f.seen)
+        assert(f.received.length == 0, "nothing to the one cancelled");
 }

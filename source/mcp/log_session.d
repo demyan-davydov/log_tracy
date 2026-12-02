@@ -73,7 +73,7 @@ final class LogSession
     private McpSession _session;
     private SessionLogs _logs;
     private Jobs _jobs;
-    private CountStates _counts; // what the counts cut by the load leave for the next ones
+    private CountStates _counts; // what the counts that may go on leave for the next ones
     private Findings _findings;
     private SessionStatus _status; // null: none kept
     private bool _clientTold; // to _status

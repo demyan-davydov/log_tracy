@@ -44,7 +44,7 @@ enum size_t stopCheckRecords = 256;
 //! @brief Scans the positions [from, to) in parallel blocks for the records that are in
 //! `anchors` or that `filter` matches, and delivers them block by block in order, as soon
 //! as a block and the ones before it are scanned. A block gives up at its next check when
-//! `cancelled()` is true, the records are lost or closing (Records.closing): the scan stops
+//! `cancelled()` is true, the records are lost, closing or asked for (Records.givesUp): the scan stops
 //! then, and no block is delivered from then on.
 //! @param records - the records the positions are of: read from many threads at once
 //! @param messageAt - the record of a position; called from many threads at once, so it

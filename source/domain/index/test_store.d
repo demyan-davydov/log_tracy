@@ -1,13 +1,13 @@
 //! Stores of records over bytes in memory, for the tests of what reads records: a source that
-//! grows and may be lost, a store of lines of any format scanned to its end. Compiled for the
-//! unittests only.
+//! grows and may be lost, one that keeps only its last bytes (a stream's ring), a store of lines
+//! of any format scanned to its end. Compiled for the unittests only.
 module domain.index.test_store;
 
 version (unittest):
 
 import domain.index.record_store : RecordStore;
 import domain.index.time_summary : TimeSummaryOptions;
-import log_core.byte_source : ByteSource;
+import log_core.byte_source : ByteSource, RingSource;
 import log_core.log_format : LogFormat;
 
 //! @brief Bytes in memory that may grow and may be lost. A slice given stays readable: what
@@ -62,6 +62,82 @@ final class TestSource : ByteSource
     override void close() nothrow @nogc {}
 }
 
+//! @brief Bytes in memory written in parts, which keep only some of them (RingSource): its limit is
+//! set by the test (0 at first: every one), its head is what it was told to release
+final class RingMemory : ByteSource, RingSource
+{
+    override bool isStream() const pure nothrow @nogc => true;
+
+    private ubyte[] _room;
+    private shared size_t _length;
+    shared size_t head; // released
+    shared size_t ringLimit; // limit()
+    shared bool stopped; // told to take no more
+    shared bool isLost;
+
+    //! @param head - released before: the bytes before it are zeros, a capture whose head went
+    this(size_t room, size_t head = 0)
+    {
+        _room = new ubyte[room];
+        _length = head;
+        this.head = head;
+    }
+
+    void write(const(ubyte)[] bytes)
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        const length = atomicLoad(_length);
+        _room[length .. length + bytes.length] = bytes;
+        atomicStore(_length, length + bytes.length);
+    }
+
+    override const(ubyte)[] data() const pure nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return _room[0 .. atomicLoad(_length)];
+    }
+
+    override State state() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        const lost = atomicLoad(isLost);
+        const ended = atomicLoad(stopped);
+        auto state = State(data.length, ended ? Flow.ended : Flow.expectsMore,
+            lost || ended ? Link.disconnected : Link.online, lost);
+        state.head = atomicLoad(head);
+        return state;
+    }
+
+    override void close() nothrow @nogc
+    {
+    }
+
+    override size_t limit() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return atomicLoad(ringLimit);
+    }
+
+    override void release(size_t head) nothrow @nogc
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        if (head > atomicLoad(this.head))
+            atomicStore(this.head, head);
+    }
+
+    override void stopTaking() nothrow
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(stopped, true);
+    }
+}
+
 //! @brief Finds the records of the bytes `store` has not scanned yet and appends them
 void scanRest(RecordStore store)
 {
@@ -75,7 +151,7 @@ void scanRest(RecordStore store)
 }
 
 //! @returns a store of the text of `source` read by `format` (plain text if null), scanned to its end
-RecordStore storeOf(TestSource source, LogFormat format = null, TimeSummaryOptions times = TimeSummaryOptions.init)
+RecordStore storeOf(ByteSource source, LogFormat format = null, TimeSummaryOptions times = TimeSummaryOptions.init)
 {
     import formats.plain_text : PlainTextFormat;
 
@@ -145,6 +221,28 @@ RecordStore canStore(TestSource source, size_t blockLength = 2)
 RecordStore canStore(const(double)[] seconds, size_t blockLength = 2)
 {
     return canStore(new TestSource(canLines(seconds)), blockLength);
+}
+
+//! @returns a store of `text` read by `format` over the ring of a stream: its head may be cut
+//!   (RecordStore.trim)
+RecordStore ringStore(string text, LogFormat format = null)
+{
+    auto ring = new RingMemory(text.length);
+    ring.write(cast(const(ubyte)[]) text);
+    return storeOf(ring, format);
+}
+
+//! @returns a store of candump lines at the times `seconds` (canLines) over the ring of a stream,
+//!   its head cut (RecordStore.trim): the records before `first` are gone. Of no time summary, as
+//!   any stream. The last record stays: `first` is below seconds.length
+RecordStore trimmedCanStore(const(double)[] seconds, size_t first)
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto store = ringStore(canLines(seconds), new CandumpFormat());
+    store.trim(store.records.offsetOf(first));
+    assert(store.first == first && store.length == seconds.length);
+    return store;
 }
 
 // A flag is no length: canStoreUnsummarized has no summary

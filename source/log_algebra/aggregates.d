@@ -8,7 +8,7 @@
 //! record-sets.md, section 15).
 module log_algebra.aggregates;
 
-import log_algebra.caveats : Caveated;
+import log_algebra.caveats : Caveated, caveatsBy;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.grouping : Grouping;
 import log_algebra.log_source : LogSources;
@@ -77,7 +77,7 @@ private Caveated!Table grouped(string op, LogSources logs, const Caveated!Comput
             row ~= Cell(ComputedRecords(groups.reading, RecordNumbers.ofSorted(groups.keylessRecords)));
         builder.addRow(row);
     }
-    return Caveated!Table(builder.build(), a.caveats);
+    return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
 }
 
 // The numbers of `count` groups, in order
@@ -125,7 +125,7 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
     foreach (i, id; chosen)
         builder.addRow(all[id].cells ~ [immutable Cell(cast(long) all[id].count),
             immutable Cell(ComputedRecords(groups.reading, numbers[i]))]);
-    return Caveated!Table(builder.build(), a.caveats);
+    return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
 }
 
 //! @returns a row a record of `a` the group number `group` of `re` is found in (in the column
@@ -159,7 +159,7 @@ private Caveated!Table extracted(LogSources logs, const Caveated!ComputedRecords
     auto builder = TableBuilder(fields);
     foreach (i, record; groups.keyedRecords) // in the order of their numbers; a row not copied by the builder
         builder.addRow([immutable Cell(long(record)), groups.groups[groups.groupOf[i]].cells[0]]);
-    return Caveated!Table(builder.build(), a.caveats);
+    return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
 }
 
 //! @returns a row a step of time `step` long from `origin` of the common axis with records of
@@ -186,7 +186,7 @@ Caveated!Table histogram(LogSources logs, const Caveated!ComputedRecords a, Elap
         builder.addRow([Cell(clock.onAxis(stepStart(s.step, own, step.ns))), Cell(cast(long) s.count)]);
     if (counts.untimed > 0)
         builder.addRow([Cell(NoValue()), Cell(cast(long) counts.untimed)]);
-    return Caveated!Table(builder.build(), a.caveats);
+    return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
 }
 
 //! @returns the time of the first record of `a` (by number) with one, on the common axis by the
@@ -212,12 +212,12 @@ private Caveated!(Nullable!Moment) edge(string op, LogSources logs, const Caveat
     long ns;
     if (source.edgeTime(a.value, first ? Direction.forward : Direction.backward, ns, op))
         time = Moment(source.reading.clock.onAxis(ns));
-    return Caveated!(Nullable!Moment)(time, a.caveats);
+    return Caveated!(Nullable!Moment)(time, caveatsBy(a, source.reading));
 }
 
 //! @returns a row a record of `a` from its position `offset`, `limit` of them at most:
 //!   `record`, then the values of the columns `columns` (none: all of them), `col.<id>` each
-//!   (log_algebra/cells); a record that can't be decoded has no row
+//!   (log_algebra/cells); a record that can't be decoded, or is gone, has no row
 //! @throws CoreException: badArgument for a column not there or named twice; logClosed; cancelled
 Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, immutable(string)[] columns,
     size_t offset, size_t limit)
@@ -252,7 +252,7 @@ Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, im
     foreach (ref row; source.rowsOf(page.value, (ref const(LogMessage!wchar) msg) => columnCells(msg, chosen, clock),
             op))
         builder.addRow([immutable Cell(long(row.record))] ~ row.cells);
-    return Caveated!Table(builder.build(), a.caveats);
+    return Caveated!Table(builder.build(), caveatsBy(page, source.reading));
 }
 
 //! @returns the rows of `table` by the field `field`, ascending or `descending`, stable; a cell
@@ -579,4 +579,34 @@ unittest
     assert(errorOf(firstTime(t.evaluation, all(t.evaluation, one))) == CoreErrorKind.badArgument);
     const steps = histogram(t.evaluation, all(t.evaluation, two), Elapsed(10 * second));
     assert(column(sortBy(steps, "time", true).value, "time") == ["20000000000", "10000000000", "0"]);
+}
+
+@("topMessages, distinct, histogram, firstTime, materialize: of a set made before the head of its log went: of the records left, marked")
+unittest
+{
+    import domain.index.test_store : canLines, ringStore;
+    import formats.can.candump : CandumpFormat;
+
+    auto store = ringStore(canLines([1, 2, 3, 4, 5]), new CandumpFormat());
+    Caveated!ComputedRecords old;
+    {
+        auto early = TestEvaluation([one: store]);
+        old = all(early.evaluation, one);
+    }
+    store.trim(store.records.offsetOf(2));
+    auto t = TestEvaluation([one: store]);
+    static immutable log = [DocumentId(1)];
+
+    const top = topMessages(t.evaluation, old, 5);
+    assert(top.caveats.trimmed == log);
+    assert(top.value.cell(0, top.value.fieldIndex("count")).match!((long v) => v, _ => -1) == 3);
+    assert(distinct(t.evaluation, old, Grouping.byTemplate(null)).caveats.trimmed == log);
+    assert(histogram(t.evaluation, old, Elapsed(second)).value.rowCount == 3);
+    assert(histogram(t.evaluation, old, Elapsed(second)).caveats.trimmed == log);
+    assert(firstTime(t.evaluation, old).value.get.ns == 3 * second);
+    assert(firstTime(t.evaluation, old).caveats.trimmed == log);
+    // The positions of a page are the set's, so that pages go on from one another: its records gone have no row
+    const page = materialize(t.evaluation, old, null, 0, 3);
+    assert(page.value.rowCount == 1 && page.caveats.trimmed == log);
+    assert(materialize(t.evaluation, old, null, 3, 2).caveats.empty, "each record of the page is there");
 }

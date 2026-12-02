@@ -180,6 +180,14 @@ struct MessageParts
         return join.fragments;
     }
 
+    //! The joins a reader of the records from `record` on may read: ditto. A trim up to that
+    //! record lets none of them go
+    JoinsSeen seenFrom(size_t record) const pure nothrow @nogc
+    {
+        const now = seen;
+        return JoinsSeen(lowerBoundBy!((const Join j) => j.record)(_joins, now.first, now.end, record), now.end);
+    }
+
     //! @brief The joins of the records before `record` go, and the fragments before the offset
     //! `head`: the bytes before it are read by nobody. By the holder; the readers of the records
     //! at `record` and after it (a hold of their bytes) read on meanwhile
@@ -307,6 +315,22 @@ unittest
     size_t[MessageParts.maxParts - 1] offsets;
     assert(parts.fragmentsOf(parts.seen, 0, offsets[]) == 1 && offsets[0] == 2);
     assert(parts.fragmentsOf(parts.seen, 1, offsets[]) == 1 && offsets[0] == 3);
+}
+
+@("MessageParts.seenFrom: the joins of the records from one on: a trim up to it takes none of them")
+unittest
+{
+    auto format = new PartsByOffset([part('A', 1, 2, 1), RecordPart.init, part('A', 2, 2, 2),
+        part('B', 1, 2, 5), part('B', 2, 2, 6)]);
+    MessageParts parts;
+    addAll(parts, format, 5); // records: 0 A, 1 x, 2 B
+    assert(parts.seenFrom(0) == parts.seen);
+    const later = parts.seenFrom(1);
+    assert(later == JoinsSeen(1, 2));
+    parts.trim(1, 1);
+    size_t[MessageParts.maxParts - 1] offsets;
+    assert(parts.fragmentsOf(later, 2, offsets[]) == 1 && offsets[0] == 4);
+    assert(parts.seenFrom(3) == JoinsSeen(2, 2), "none");
 }
 
 @("MessageParts.trim: the joins before the record and the fragments before the head go")

@@ -154,6 +154,7 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
         outputSchema: parseJSON(`{"type": "object", "properties": {"id": {"type": "integer"},
             "log": {"type": "integer"}, "records": {"type": "array", "items": {"type": "array",
                 "items": {"type": "integer"}}}, "count": {"type": "integer"}, "renumbered": {"type": "boolean"},
+                "goneBefore": {"type": "integer"},
                 "notes": {"type": "array", "items": {"type": "string"}}},
             "required": ["id", "log", "records", "count"]}`),
         annotations: ToolAnnotations(false, false, false),
@@ -170,6 +171,7 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
             "type": "object", "properties": {"id": {"type": "integer"}, "log": {"type": "integer"},
                 "records": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
                 "count": {"type": "integer"}, "comment": {"type": "string"}, "logClosed": {"type": "boolean"},
+                "goneBefore": {"type": "integer"},
                 "renumbered": {"type": "boolean"}}, "required": ["id", "log", "records", "count", "comment"]}},
             "next": {"type": "integer"}, "notes": {"type": "array", "items": {"type": "string"}}},
             "required": ["findings"]}`),
@@ -200,7 +202,7 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
 private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONValue arguments)
 {
     import mcp.arguments : Arguments;
-    import mcp.logs : loadStatus;
+    import mcp.logs : goneText, loadStatus, markGone;
     import std.format : format;
     import std.json : JSONType;
     import utils.interval_set : IntervalSet, IntervalTextException;
@@ -223,14 +225,22 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
 
     const info = logs.info(log);
     const available = info.state.records;
+    const left = info.state.firstRecord; // of a stream whose head went; 0 otherwise
     const last = records.intervals[$ - 1].last;
     if (last >= available)
     {
         if (!info.state.loaded)
             throw new ToolError(format!"log %s has %,d records loaded so far (%s): #%s is not loaded yet"(log,
                 available, loadStatus(info), last));
-        throw new ToolError(available ? format!"log %s has %,d records: #0-#%s"(log, available, available - 1)
-            : format!"log %s has no records"(log));
+        throw new ToolError(available > left ? format!"log %s has %,d records: #%s-#%s"(log, available - left, left,
+            available - 1) : format!"log %s has no records"(log));
+    }
+    const goneAsked = records.intervals[0].first < left;
+    if (goneAsked)
+    {
+        if (last < left)
+            throw new ToolError(goneText(left));
+        records = records.from(left);
     }
     const intervals = cast(immutable(Interval)[]) records.intervals;
     const finding = findings.add(FindingLog(log, info.generation, info.path, info.choice, info.stamp), intervals,
@@ -238,6 +248,8 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
     auto text = format!"Finding %s: log %s, %s"(finding.id, log, recordsText(finding));
     auto result = ToolResult(text, JSONValue(["id": JSONValue(cast(long) finding.id), "log": JSONValue(cast(long) log),
         "records": rangesData(finding.records), "count": JSONValue(cast(long) finding.count)]));
+    if (goneAsked)
+        markGone(result, left);
     logs.markSaid(result, info); // the numbers may be of an earlier reading of the log
     return result;
 }
@@ -253,8 +265,12 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
     const ofLog = args.has("log") ? cast(uint) args.integer("log", 1, uint.max) : 0;
     const after = cast(uint) args.integer("after", 0, 0, uint.max);
     uint[uint] generations; // of the logs open
+    size_t[uint] firstLeft; // the first record left of them: not 0 for a stream whose head went
     foreach (ref info; logs.list)
+    {
         generations[info.id.toInt] = info.generation;
+        firstLeft[info.id.toInt] = info.state.firstRecord;
+    }
 
     Finding[] chosen;
     foreach (ref f; findings.list)
@@ -280,6 +296,11 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
             line ~= format!" (log %s is closed)"(f.log.id);
         else if (renumbered)
             line ~= format!" (numbered before log %s was read anew)"(f.log.id);
+        const left = closed || renumbered ? 0 : firstLeft[f.log.id];
+        const gone = f.records[0].first < left;
+        if (gone)
+            line ~= f.records[$ - 1].last < left ? " (gone: the stream keeps only its latest records)"
+                : format!" (those before #%s are gone)"(left);
         line ~= ": " ~ f.comment;
         if (items.length && used + line.length > answerBudget)
         {
@@ -294,6 +315,8 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
             item["logClosed"] = true;
         if (renumbered)
             item["renumbered"] = true;
+        if (gone)
+            item["goneBefore"] = cast(long) left;
         items ~= item;
     }
     auto text = format!"%s finding%s"(chosen.length, chosen.length == 1 ? "" : "s");
@@ -568,4 +591,33 @@ unittest
     const log = x.f.openText(10);
     x.call("add_finding", `{"log": ` ~ log ~ `, "records": 3, "comment": "here"}`);
     assert(notesOf(x.call("list_findings", `{}`)) == ["1 finding"]);
+}
+
+@("add_finding, list_findings: of a stream, the records gone are left out, refused alone, and said")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("findings_trimmed");
+    scope (exit)
+        x.f.close();
+    const id = x.f.openStream(20);
+    string add(string records) => `{"log": ` ~ id ~ `, "records": "` ~ records ~ `", "comment": "c"}`;
+    x.call("add_finding", add("2-3"));
+    x.call("add_finding", add("4-8"));
+    x.call("add_finding", add("10"));
+    assert(x.f.trimStream(id, 5) == 5);
+
+    auto listed = x.call("list_findings", "{}");
+    assert(listed.text.canFind("record") && listed.text.canFind("2-3 (2 records) (gone: the stream keeps only its latest records)"),
+        listed.text);
+    assert(listed.text.canFind("4-8 (5 records) (those before #5 are gone)"), listed.text);
+    const items = listed.structured["findings"].array;
+    assert(items[0]["goneBefore"].integer == 5 && items[1]["goneBefore"].integer == 5 && "goneBefore" !in items[2].object);
+
+    const added = x.call("add_finding", add("3-6"));
+    assert(added.structured["count"].integer == 2 && added.text.canFind("records 5-6"), added.text);
+    assert(added.text.canFind("Records before #5 are gone"));
+    assert(errorOf({ x.call("add_finding", add("1-3")); }).canFind("Records before #5 are gone"));
+    assert(errorOf({ x.call("add_finding", add("30")); }).canFind("#5-#19"));
 }

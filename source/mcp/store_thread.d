@@ -19,6 +19,11 @@ interface StoreThread
     //! @throws StoreUnavailable if the store's thread didn't take the work in time (its
     //!   budget), was refused, or stops
     void run(scope void delegate() work, scope bool delegate() refused = null);
+
+    //! @brief Runs `work` on the store's thread some time, without waiting for it: when it has
+    //! the time, however long that takes; never, once it is gone (it closes every document
+    //! itself then). On the store's thread, at once
+    void later(void delegate() nothrow work) nothrow;
 }
 
 //! The store's thread didn't run a work, and never will (StoreThread.run): it was busy past
@@ -46,6 +51,11 @@ class StoreStopping : StoreUnavailable
 final class DirectStoreThread : StoreThread
 {
     void run(scope void delegate() work, scope bool delegate() refused = null)
+    {
+        work();
+    }
+
+    void later(void delegate() nothrow work) nothrow
     {
         work();
     }
@@ -115,6 +125,23 @@ final class QueueStoreThread : StoreThread
         }
         if (item.failure !is null)
             throw item.failure;
+    }
+
+    void later(void delegate() nothrow work) nothrow
+    {
+        if (Thread.getThis is _owner)
+            return work();
+        _lock.lock_nothrow();
+        scope (exit)
+            _lock.unlock_nothrow();
+        if (_stopped)
+            return;
+        _queue ~= new Item(work);
+        try
+            _posted.notify();
+        catch (Exception) // only a broken condition of the system throws: the next pump takes it
+        {
+        }
     }
 
     //! @brief Waits for a work of another thread or a wake(), `wait` at most, then runs the
@@ -223,6 +250,24 @@ unittest
     }
     other.join();
     assert(ranOn is Thread.getThis, "on the store thread, not the caller's");
+}
+
+@("QueueStoreThread.later: runs at the next pump, the caller doesn't wait; on the store thread, at once")
+unittest
+{
+    import core.time : seconds;
+
+    auto queue = new QueueStoreThread(5.seconds);
+    Thread ranOn;
+    auto other = new Thread({ queue.later(() nothrow { ranOn = Thread.getThis; }); });
+    other.start();
+    other.join();
+    assert(ranOn is null);
+    queue.pump();
+    assert(ranOn is Thread.getThis);
+    ranOn = null;
+    queue.later(() nothrow { ranOn = Thread.getThis; });
+    assert(ranOn !is null);
 }
 
 @("QueueStoreThread: work refused, past its budget or after stop never runs")

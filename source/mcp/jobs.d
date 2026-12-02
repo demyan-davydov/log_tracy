@@ -4,8 +4,9 @@
 //! операции»). A call waits for a job a bounded time (await); the job's thread waits for the
 //! turn of the agent scans (mcp/agent_scans), not the call. A job is cancelled when its log
 //! is closed or read anew, when the session ends, when nobody asked for it for a while, or
-//! when the only call waiting for it was cancelled. What it holds (the lease of the records)
-//! is let go once: when it is gone, its thread ended and no call holds it.
+//! when the only call waiting for it was cancelled. It stops, and goes once its call has answered,
+//! when the ring of its stream needs the room of the records it holds (JobWork.yields). What it
+//! holds (the lease of the records) is let go once: when it is gone, its thread ended and no call holds it.
 //! Jobs knows nothing of what a job does (JobWork): the key and whether a job fits a call
 //! are its caller's.
 module mcp.jobs;
@@ -26,6 +27,10 @@ interface JobWork
 
     //! @returns true if what it reads is being closed (its log closed): the job goes
     bool closing();
+
+    //! @returns true if the ring of a stream needs the room of the records it holds
+    //!   (Records.yields): it stops, and the job goes once its call has answered what it has
+    bool yields();
 }
 
 //! What a call does with a job it is done with (Jobs.release)
@@ -88,7 +93,7 @@ final class Job
 }
 
 //! @brief The jobs of one session. Thread-safe. Its lock is never held while a work is
-//! closed or a progress told; the caller's `fits` and a work's closing() are called under it
+//! closed or a progress told; the caller's `fits`, a work's closing() and yields() are called under it
 //! (they take no lock but a leaf of their own).
 final class Jobs
 {
@@ -305,7 +310,7 @@ final class Jobs
 
         bool cancelled()
         {
-            if (job.cancelled || _scans.finishing)
+            if (job.cancelled || _scans.finishing || job._work.yields)
                 return true;
             if (idle(job, _now()))
                 atomicStore(job._cancelled, true);
@@ -332,10 +337,8 @@ final class Jobs
             // Ended: what it found waits for a call (a continuation of an answer cut short)
             while (!job._gone)
             {
-                if (idle(job, _now()))
-                    drop(job, "nobody asked for it", null);
-                else if (job._work.closing)
-                    drop(job, format!"log %s can't be read any more"(job._log), null);
+                if (const why = whyStale(job, _now()))
+                    drop(job, why, null);
                 else
                     _changed.wait(waitSlice);
             }
@@ -404,8 +407,20 @@ final class Jobs
         }
     }
 
-    // Under the lock: drops the jobs gone stale: of `log` at another generation, reading
-    // what is closing, asked for by nobody for a while
+    // Under the lock: why `job` goes by itself now, null if it stays
+    private string whyStale(Job job, MonoTime now)
+    {
+        import std.format : format;
+
+        if (job._work.closing)
+            return format!"log %s can't be read any more"(job._log);
+        if (job._work.yields)
+            return "the stream needed the room of its records";
+        return idle(job, now) ? "nobody asked for it" : null;
+    }
+
+    // Under the lock: drops the jobs gone stale: of `log` at another generation, or by
+    // themselves (whyStale)
     private void sweep(uint log, uint generation, ref JobWork[] toClose)
     {
         import core.atomic : atomicLoad;
@@ -416,10 +431,8 @@ final class Jobs
         {
             if (job._log == log && job._generation != generation)
                 drop(job, format!"log %s was read anew"(log), &toClose);
-            else if (job._work.closing)
-                drop(job, format!"log %s can't be read any more"(job._log), &toClose);
-            else if (idle(job, now))
-                drop(job, "nobody asked for it", &toClose);
+            else if (const why = whyStale(job, now))
+                drop(job, why, &toClose);
         }
     }
 
@@ -514,7 +527,7 @@ version (unittest)
     // A work the test runs: it ends once let go or cancelled
     private final class TestWork : JobWork
     {
-        shared bool go, sawCancel, ran, isClosing, fails;
+        shared bool go, sawCancel, ran, isClosing, isAsked, fails;
         shared int closes;
 
         void run(TaskPool pool, scope bool delegate() cancelled)
@@ -540,6 +553,11 @@ version (unittest)
         bool closing()
         {
             return atomicLoad(isClosing);
+        }
+
+        bool yields()
+        {
+            return atomicLoad(isAsked);
         }
     }
 
@@ -611,6 +629,58 @@ unittest
     assert(jobs.length == 0);
     assert(eventually(() => atomicLoad(work.closes) == 1));
     assert(!work.sawCancel);
+}
+
+@("Jobs: a work asked for its room stops, also while it waits for its turn, and is closed once no call holds it")
+unittest
+{
+    import mcp.tool_testing : TurnHeld;
+    import std.functional : toDelegate;
+
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto jobs = new Jobs(scans);
+    scope (exit)
+        jobs.end();
+    auto running = new TestWork;
+    auto job = jobs.start("k", 3, 1, running, toDelegate(&any));
+    assert(eventually(() => atomicLoad(running.ran)));
+    atomicStore(running.isAsked, true);
+    assert(jobs.await(job, 3.seconds, toDelegate(&never)) && atomicLoad(running.sawCancel));
+    assert(atomicLoad(running.closes) == 0, "held by the call: it answers what was found");
+    jobs.release(job, Release.keep);
+    assert(eventually(() => atomicLoad(running.closes) == 1 && jobs.length == 0), "kept by its call, it goes all the same");
+
+    auto turn = new TurnHeld(scans);
+    auto waiting = new TestWork;
+    job = jobs.start("k", 3, 1, waiting, toDelegate(&any));
+    jobs.release(job, Release.keep);
+    atomicStore(waiting.isAsked, true);
+    const closed = eventually(() => atomicLoad(waiting.closes) == 1);
+    turn.release();
+    assert(closed && !atomicLoad(waiting.ran));
+}
+
+@("Jobs: a job ended, waiting to be asked for again, lets its records go once their room is needed")
+unittest
+{
+    import std.functional : toDelegate;
+
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto jobs = new Jobs(scans);
+    scope (exit)
+        jobs.end();
+    auto work = new TestWork;
+    atomicStore(work.go, true);
+    auto job = jobs.start("k", 3, 1, work, toDelegate(&any));
+    assert(jobs.await(job, 3.seconds, toDelegate(&never)));
+    jobs.release(job, Release.keep);
+    assert(jobs.length == 1 && atomicLoad(work.closes) == 0);
+    atomicStore(work.isAsked, true);
+    assert(eventually(() => atomicLoad(work.closes) == 1 && jobs.length == 0));
 }
 
 @("Jobs: a call cancelled while it waits returns at once")

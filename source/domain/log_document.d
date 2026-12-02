@@ -28,7 +28,7 @@ static import formats.registry;
 import domain.first_bytes : FirstBytes;
 import domain.held_wait : HeldWait;
 import domain.detected_stream_format : DetectedStreamFormat;
-import domain.ring_trim : RingCut, ringCut;
+import domain.ring_trim : RingCut, ringCut, roomWanted;
 import domain.stream_report : StreamReport;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
@@ -146,7 +146,7 @@ class LogDocument : Document
     // ── The ring of a stream (RingSource) ──
     //! The bytes over the limit a trim waits for (ringCut). A trial value, not a decision
     enum size_t trimPortion = 64 << 20;
-    private size_t _trimPortion = trimPortion; // tests make it smaller
+    private const size_t _trimPortion; // of this document: tests give a smaller one
     private bool _stoppedTaking; // told the source to take no more: it trims no more
     private bool _givenUp; // its holder follows it no more (giveUp): lost from then on
     private bool _trimCancelAsked; // the running pass was asked to stop for a trim
@@ -410,8 +410,10 @@ class LogDocument : Document
     }
 
     //! @param source - owned by the document from now on
-    this(ByteSource source, LogFormat format)
+    //! @param portion - the bytes over the limit of a stream's ring a trim waits for
+    this(ByteSource source, LogFormat format, size_t portion = trimPortion)
     {
+        _trimPortion = portion;
         _events = new EventBusAsync();
         // Subscribed before anyone else: the document is up to date before
         // external subscribers see the events that follow
@@ -503,6 +505,9 @@ class LogDocument : Document
         // From the first live record, not the head of the source: a source another holds too keeps
         // its bytes, and a cut by its head would stop every pass for nothing
         const room = _index.ringRoom;
+        // The leases keeping what would go are asked for it: it goes at a later poll, once they let go
+        if (const wanted = roomWanted(limit, room, _trimPortion))
+            _index.askRoom(wanted);
         const cut = ringCut(limit, room.head, room.bound, room.tail, _trimPortion);
         if (cut.upTo == 0)
             return;
@@ -4640,81 +4645,7 @@ unittest
 
 version (unittest)
 {
-    //! Bytes in memory written in parts, which keep only some of them (RingSource): its limit is
-    //! set by the test (0 at first: every one), its head is what it was told to release
-    private final class RingMemory : ByteSource, RingSource
-    {
-        override bool isStream() const pure nothrow @nogc => true;
-
-        private ubyte[] _room;
-        private shared size_t _length;
-        shared size_t head; // released
-        shared size_t ringLimit; // limit()
-        shared bool stopped; // told to take no more
-        shared bool isLost;
-
-        //! @param head - released before: the bytes before it are zeros, a capture whose head went
-        this(size_t room, size_t head = 0)
-        {
-            _room = new ubyte[room];
-            _length = head;
-            this.head = head;
-        }
-
-        void write(const(ubyte)[] bytes)
-        {
-            import core.atomic : atomicLoad, atomicStore;
-
-            const length = atomicLoad(_length);
-            _room[length .. length + bytes.length] = bytes;
-            atomicStore(_length, length + bytes.length);
-        }
-
-        override const(ubyte)[] data() const pure nothrow @nogc
-        {
-            import core.atomic : atomicLoad;
-
-            return _room[0 .. atomicLoad(_length)];
-        }
-
-        override State state() const nothrow @nogc
-        {
-            import core.atomic : atomicLoad;
-
-            const lost = atomicLoad(isLost);
-            const ended = atomicLoad(stopped);
-            auto state = State(data.length, ended ? Flow.ended : Flow.expectsMore,
-                lost || ended ? Link.disconnected : Link.online, lost);
-            state.head = atomicLoad(head);
-            return state;
-        }
-
-        override void close() nothrow @nogc
-        {
-        }
-
-        override size_t limit() const nothrow @nogc
-        {
-            import core.atomic : atomicLoad;
-
-            return atomicLoad(ringLimit);
-        }
-
-        override void release(size_t head) nothrow @nogc
-        {
-            import core.atomic : atomicLoad, atomicStore;
-
-            if (head > atomicLoad(this.head))
-                atomicStore(this.head, head);
-        }
-
-        override void stopTaking() nothrow
-        {
-            import core.atomic : atomicStore;
-
-            atomicStore(stopped, true);
-        }
-    }
+    import domain.index.test_store : RingMemory;
 
     //! Lines of 9 bytes, the n-th one at 9 * n: "%08d\n" of `from` on
     private const(ubyte)[] numberedLines(size_t from, size_t count)
@@ -4775,9 +4706,7 @@ version (unittest)
     {
         import formats.plain_text : PlainTextFormat;
 
-        auto doc = new LogDocument(ring, new PlainTextFormat());
-        doc._trimPortion = 1;
-        return doc;
+        return new LogDocument(ring, new PlainTextFormat(), 1);
     }
 }
 
@@ -4815,6 +4744,40 @@ unittest
     doc.dispatchEvents();
     doc.dispatchEvents();
     assert(doc._index.firstMessage == 4 && ring.head == 36, "the lease is gone");
+}
+
+@("LogDocument: a lease keeping the head of a stream that outgrew its limit by much is asked for its room")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12)); // 108 bytes
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    {
+        auto lease = doc.leaseRecords();
+        atomicStore(ring.ringLimit, 105); // over it by 3 bytes: not by much for a portion of 1
+        doc.dispatchEvents();
+        doc.dispatchEvents();
+        assert(!lease.records.yields && doc._index.firstMessage == 0);
+        atomicStore(ring.ringLimit, 90);
+        doc.dispatchEvents();
+        doc.dispatchEvents();
+        assert(lease.records.yields && doc._index.firstMessage == 0, "asked; nothing goes while it is held");
+        auto later = doc.leaseRecords();
+        assert(later.records.first == 2 && !later.records.yields, "past what is to go");
+        ring.write(numberedLines(12, 2));
+        waitIdle(doc);
+        doc.dispatchEvents();
+        doc.dispatchEvents();
+        assert(!later.records.yields, "the stream grew on: the first lease still keeps the head");
+    }
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 4, "let go: the head goes");
 }
 
 @("LogDocument: a trim is told in the round it is made: the tables don't draw the rows gone meanwhile")
@@ -4907,8 +4870,7 @@ unittest
 
     auto ring = new RingMemory(1024);
     ring.write(numberedLines(0, 30)); // 270 bytes of no storage header
-    auto doc = new LogDocument(ring, new DltFormat());
-    doc._trimPortion = 1;
+    auto doc = new LogDocument(ring, new DltFormat(), 1);
     scope (exit)
         doc.destroy();
     size_t trimmed;
@@ -5034,8 +4996,7 @@ unittest
     data ~= buildDltMessage();
     auto ring = new RingMemory(data.length);
     ring.write(data);
-    auto doc = new LogDocument(ring, detectFormat("x.dlt", data));
-    doc._trimPortion = 1;
+    auto doc = new LogDocument(ring, detectFormat("x.dlt", data), 1);
     scope (exit)
         doc.destroy();
     size_t changed;

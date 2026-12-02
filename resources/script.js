@@ -608,7 +608,7 @@ const mcpPage = new McpPage({
 // drops it (docs/stories/mcp.md, «Этап 10»)
 let pendingJump = null;
 
-// Goes to the record `record` of the finding `id` of the MCP session `number`:
+// Goes to the record `record` (null: the first one left) of the finding `id` of the MCP session `number`:
 // the tab of its log is shown (its file opened in the finding's format if no
 // tab has it), the bottom panel stays on the MCP Server page
 function goToFinding(number, id, record) {
@@ -619,7 +619,7 @@ function goToFinding(number, id, record) {
         return showNotice(owner(), jumpNotice(result.refused, record));
     }
     if (result.failure) return showNotice(owner(), result.failure.error);
-    pendingJump = { docId: result.docId, record, finding: id };
+    pendingJump = { docId: result.docId, record: record ?? result.record, finding: id };
     tryPendingJump(); // its tab shown already; else when onDocumentOpened shows it
 }
 
@@ -630,15 +630,17 @@ function tryPendingJump() {
     const { docId, record, finding } = pendingJump;
     const pane = panes.get(docId);
     if (!pane || pane !== shownPane) return; // its panel comes with onDocumentOpened
+    const info = backend.documentInfo(docId);
     const step = findingJumpStep({
         status: pane.main.view?.status, tableShown: pane.main.shown.loaded,
-        exact: backend.mainViewPosition(docId, record),
-        records: backend.documentInfo(docId)?.records ?? 0,
+        exact: pane.main.positionOf(record),
+        records: info?.records ?? 0, firstRecord: info?.firstRecord ?? 0,
     }, record);
     if (step === "wait") return;
     pendingJump = null;
     if (step === "go" || step === "hidden") pane.goToMessage(record); // the keys go to its table
-    if (step === "hidden" || step === "missing")
+    if (step === "trimmed") mcpPage.update(); // its links to the records removed go
+    if (step === "hidden" || step === "missing" || step === "trimmed")
         showNotice(mcpPage.findingElement(finding) ?? mcpPage.root, jumpNotice(step, record));
 }
 
@@ -889,15 +891,6 @@ globalThis.onAnchorApplied = function (docId, json) {
 // the same log read another way)
 globalThis.onDocumentReopened = function (docId, json) {
     panes.get(docId)?.reopened(json === "true");
-};
-
-// Native: the rows selected in the tables of the document `docId`, for the AI
-// clients the user shares the state of the app with: JSON of { main: [[first,
-// last]], search: [...] }, rows of the views, inclusive; "{}" without its panel
-globalThis.getSelectedRows = function (docId) {
-    const pane = panes.get(docId);
-    if (!pane) return "{}";
-    return JSON.stringify({ main: pane.main.list.selection.ranges, search: pane.search.list.selection.ranges });
 };
 
 // Native: the MCP server, or its sessions, changed: the page asks again, the

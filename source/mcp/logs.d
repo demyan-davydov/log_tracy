@@ -19,7 +19,7 @@ import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
 import mcp.app_state : AppState, SharedTab;
 import mcp.session : ToolError, ToolResult;
 import mcp.session_status : SessionLog;
-import mcp.store_thread : StoreStopping, StoreThread, StoreUnavailable;
+import mcp.store_thread : StoreThread, StoreUnavailable;
 import utils.file_stamp : FileStamp, fileStamp;
 
 //! Opens the document of a log file (throws for a file it can't open): what the window opens
@@ -65,6 +65,44 @@ ToolError unreadableError(uint id)
     import std.format : format;
 
     return new ToolError(format!"log %s can't be read any more: it was closed or its file was lost"(id));
+}
+
+//! @returns the error of a call that had nothing to answer when the ring of its stream needed the
+//!   room of the records it read (Records.yields)
+ToolError roomError(uint id)
+{
+    import std.format : format;
+
+    return new ToolError(format!("log %s: the stream needed the room of the records being read before there was "
+        ~ "anything to answer. Call again: its earlier records are going")(id));
+}
+
+//! @returns what is said of a stream whose ring let the records before `first` go; they keep
+//!   their numbers, the first one left is `first`
+string goneText(size_t first)
+{
+    import std.format : format;
+
+    return format!"Records before #%s are gone: the stream keeps only its latest ones"(first);
+}
+
+//! @brief Says in `result` that records asked for are gone (goneText, `goneBefore` in its data):
+//! the answer is of those left
+void markGone(ref ToolResult result, size_t first)
+{
+    import mcp.session : addNote;
+    import std.json : JSONType;
+
+    addNote(result, goneText(first));
+    if (result.structured.type == JSONType.object)
+        result.structured["goneBefore"] = cast(long) first;
+}
+
+//! @returns true for a stream that goes on: what came is loaded (DocumentState.loaded, its first
+//!   pass is over), more may come
+bool goesOn(in LogInfo info) pure nothrow @nogc
+{
+    return info.state.loaded && info.state.expectsMore;
 }
 
 //! @returns how far a log that is loading has got, for a tool that can't answer all of it:
@@ -351,19 +389,17 @@ final class SessionLogs
         tellChanged();
     }
 
-    //! @returns the tabs of the user with their logs, in their order
-    //! @throws ToolError if the user doesn't share the state of the app (notSharedText)
-    TabInfo[] tabs()
+    //! @param all - the tabs of the user with their logs, in their order
+    //! @returns false if the user doesn't share the state of the app
+    bool tabs(out TabInfo[] all)
     {
-        import mcp.app_state : notSharedText;
-
         _lock.lock();
         scope (exit)
             _lock.unlock();
         letTabsGoUnlessShared();
         if (_state is null || !_state.sharing)
-            throw new ToolError(notSharedText);
-        TabInfo[] all;
+            return false;
+        TabInfo[] found;
         onStore({
             foreach (tab; _state.tabs(true))
             {
@@ -373,16 +409,11 @@ final class SessionLogs
                 info.generation = _store.generation(id);
                 info.choice = doc.formatChoice;
                 info.tab = true;
-                all ~= TabInfo(tab, info);
+                found ~= TabInfo(tab, info);
             }
         });
-        return all;
-    }
-
-    //! @returns true while the user shares the state of the app with the session
-    bool sharing() nothrow
-    {
-        return _state !is null && _state.sharing;
+        all = found;
+        return true;
     }
 
     //! @returns true if there is a state of the app to share (a window)
@@ -413,13 +444,8 @@ final class SessionLogs
         foreach (ref entry; _logs)
             if (entry.tab)
             {
-                const hold = entry.hold;
-                try
-                    onStore({ _store.release(hold); });
-                catch (ToolError) // the store refused: it closes the documents itself at the end
-                {
-                }
-                _unshared ~= hold.docId.toInt;
+                letGo(entry.hold);
+                _unshared ~= entry.hold.docId.toInt;
             }
         _logs = _logs.filter!(e => !e.tab).array;
         tellChanged();
@@ -470,26 +496,27 @@ final class SessionLogs
             _lock.unlock();
         foreach (ref entry; _logs)
         {
-            const hold = entry.hold;
-            // Not refused: the session ends with it. Busy (a modal loop of the window): asked
-            // again; stopping: it closes every document itself
-            for (bool released; !released;)
-            {
-                try
-                {
-                    _thread.run({ _store.release(hold); });
-                    released = true;
-                }
-                catch (StoreStopping)
-                    released = true;
-                catch (StoreUnavailable)
-                {
-                }
-            }
-            _closed ~= hold.docId.toInt;
+            letGo(entry.hold);
+            _closed ~= entry.hold.docId.toInt;
         }
         _logs = null;
         tellChanged();
+    }
+
+    // Lets `hold` go for good: the session has it no more. Now, if the store's thread takes it
+    // in time; else (a modal loop of the window, a server that restarts) once it has the time
+    private void letGo(DocumentHold hold)
+    {
+        try
+            _thread.run({ _store.release(hold); });
+        catch (StoreUnavailable)
+            _thread.later(() nothrow {
+                try
+                    _store.release(hold);
+                catch (Exception) // of a document as it closes: nobody is left to tell
+                {
+                }
+            });
     }
 
     // The logs now to onChanged; under the lock
@@ -633,8 +660,6 @@ version (unittest)
     private string errorOf(scope void delegate() call)
     {
         import mcp.session : ToolError, ToolResult;
-import mcp.store_thread : StoreStopping, StoreThread, StoreUnavailable;
-import utils.file_stamp : FileStamp, fileStamp;
         import std.exception : collectException;
 
         auto e = collectException!ToolError(call());
@@ -844,6 +869,8 @@ version (unittest)
     // A store thread the test makes refuse: run on the spot otherwise
     private final class RefusingStoreThread : StoreThread
     {
+        import mcp.store_thread : StoreStopping;
+
         bool refusing, stopping;
         int busyTimes; // the next runs refused as busy
 
@@ -859,6 +886,21 @@ version (unittest)
                 throw new StoreUnavailable;
             }
             work();
+        }
+
+        private void delegate() nothrow[] _later;
+
+        void later(void delegate() nothrow work) nothrow
+        {
+            _later ~= work;
+        }
+
+        // The store's thread has the time now
+        void runLater()
+        {
+            foreach (work; _later)
+                work();
+            _later = null;
         }
     }
 }
@@ -933,7 +975,7 @@ unittest
     assert(logs.list.length == 0 && store.length == 0);
 }
 
-@("SessionLogs.closeAll: a busy store is asked again, a stopping one lets the logs go itself")
+@("SessionLogs.closeAll: a busy store, a stopping one too, lets the logs go once it has the time")
 unittest
 {
     import std.file : rmdirRecurse;
@@ -949,15 +991,48 @@ unittest
     scope (exit)
         rmdirRecurse(path.dirName);
     const id = logs.open(path).id;
-    thread.busyTimes = 2;
+    thread.busyTimes = 1;
     logs.closeAll();
+    thread.runLater();
     assert(!store.isOpen(id) && logs.list.length == 0, "let go once the store took it");
 
     const again = logs.open(path).id;
     thread.stopping = true;
-    logs.closeAll(); // no throw: the store closes it itself
+    logs.closeAll(); // no throw
     thread.stopping = false;
-    assert(logs.list.length == 0 && store.isOpen(again));
+    assert(logs.list.length == 0);
+    thread.runLater(); // the store goes on though its thread refused (the server restarted)
+    assert(!store.isOpen(again));
+}
+
+@("SessionLogs: a tab no longer shared is let go though the app is busy then: once it has the time")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab3.log", 3);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path)];
+    state.share(true);
+    auto thread = new RefusingStoreThread;
+    auto logs = new SessionLogs(store, thread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    logs.info(tab.docId.toInt);
+    assert(store.holders(tab.docId) == 2);
+
+    state.share(false);
+    thread.busyTimes = 1;
+    logs.sharingChanged();
+    thread.runLater();
+    assert(store.holders(tab.docId) == 1 && logs.list.length == 0);
 }
 
 @("SessionLogs: a tab of the user is a log of the session by its id while shared: the same document")
@@ -983,7 +1058,8 @@ unittest
     const id = tab.docId.toInt;
 
     assert(errorOf({ logs.info(id); }).canFind("no log with id"), "not shared: no such log");
-    assert(errorOf({ logs.tabs(); }).canFind("turn on sharing on the MCP Server page"));
+    TabInfo[] listed;
+    assert(!logs.tabs(listed));
     assert(store.holders(tab.docId) == 1);
 
     state.share(true);
@@ -992,8 +1068,7 @@ unittest
     assert(store.holders(tab.docId) == 2 && logs.list.length == 1 && logs.list[0].tab);
     assert(logs.open(path).id == tab.docId && store.holders(tab.docId) == 2, "its path too: no other reading");
     assert(state.asked.length && !state.asked.canFind(true), "a tab found without the records selected");
-    const listed = logs.tabs();
-    assert(state.asked[$ - 1], "listed with the records selected");
+    assert(logs.tabs(listed) && state.asked[$ - 1], "listed with the records selected");
     assert(listed.length == 1 && listed[0].tab.active && listed[0].info.id == tab.docId && listed[0].info.columns.length);
 
     state.share(false);
@@ -1034,4 +1109,29 @@ unittest
     state.share(false);
     logs.sharingChanged();
     assert(store.holders(tab.docId) == 1 && told.length == 0, "let go now, told");
+}
+
+@("SessionLogs.lease: a lease holds the ring of a stream from its first record, let go it cuts on")
+unittest
+{
+    import mcp.tool_testing : ToolFixture;
+    import std.conv : to;
+
+    auto f = ToolFixture.make("whole_lease");
+    scope (exit)
+        f.close();
+    const id = f.openStream(20);
+    LogInfo info;
+    {
+        auto lease = f.logs.lease(id.to!uint, info);
+        auto byTime = f.logs.leaseForTime(id.to!uint, info);
+        assert(lease.records.first == 0 && lease.records.length == 20 && byTime.records.length == 20);
+        assert(!byTime.records.timeBlocks.exists, "a stream has no time summary");
+        f.askStreamRoom(id, 3); // held from the first record of the leases: nothing goes
+        assert(f.logs.info(id.to!uint).state.firstRecord == 0);
+    }
+    assert(f.trimStream(id, 3) == 3);
+    auto later = f.logs.lease(id.to!uint);
+    f.askStreamRoom(id, 7);
+    assert(later.records.first == 3 && f.logs.info(id.to!uint).state.firstRecord == 3, "from its own first record");
 }

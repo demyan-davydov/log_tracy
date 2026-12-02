@@ -13,7 +13,7 @@ struct ComputedRecords
     LogReading reading;
     RecordNumbers numbers;
 
-    //! @returns every record of the log of `reading` below `end`, as one run, of a reading no
+    //! @returns every record the log has by `reading` below `end`, as one run, of a reading no
     //!   longer than that (not a set cut: that is operations.below)
     static ComputedRecords allBelow(in LogReading reading, size_t end) pure nothrow
     {
@@ -22,9 +22,47 @@ struct ComputedRecords
         LogReading cut = reading;
         if (end < cut.snapshot)
             cut.snapshot = end;
-        const runs = cut.snapshot == 0 ? null : [Run(0, cast(uint)(cut.snapshot - 1))];
+        const runs = cut.snapshot <= cut.first ? null
+            : [Run(cast(uint) cut.first, cast(uint)(cut.snapshot - 1))];
         return ComputedRecords(cut, RecordNumbers.ofRuns(runs));
     }
+}
+
+//! @returns the numbers of `numbers` the log has by `reading`: from its first record left to its
+//!   snapshot
+RecordNumbers heldBy(const RecordNumbers numbers, in LogReading reading) pure nothrow
+{
+    return numbers.cut(reading.first, reading.snapshot);
+}
+
+@("ComputedRecords.allBelow: from the first record left; none if the end or the snapshot is before it")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.log_ref : LogRef;
+
+    LogReading reading = LogReading(LogRef(DocumentId(1), 1), 10);
+    reading.first = 6;
+    assert(ComputedRecords.allBelow(reading, 99).numbers.array == [6, 7, 8, 9]);
+    assert(ComputedRecords.allBelow(reading, 8).numbers.array == [6, 7]);
+    assert(ComputedRecords.allBelow(reading, 6).numbers.empty && ComputedRecords.allBelow(reading, 3).numbers.empty);
+    reading.first = 10;
+    assert(ComputedRecords.allBelow(reading, 99).numbers.empty, "no record left");
+}
+
+@("heldBy: the numbers from the first record left to the snapshot, of either form")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.log_ref : LogRef;
+    import log_algebra.numbers : Run;
+
+    LogReading reading = LogReading(LogRef(DocumentId(1), 1), 10);
+    reading.first = 4;
+    assert(heldBy(RecordNumbers.of([1, 4, 9, 10]), reading).array == [4, 9]);
+    assert(heldBy(RecordNumbers.ofRuns([Run(0, 5), Run(8, 20)]), reading).array == [4, 5, 8, 9]);
+    reading.first = 12;
+    assert(heldBy(RecordNumbers.of([1, 4, 9, 13]), reading).empty);
 }
 
 @("ComputedRecords.allBelow: every record below an end, of a reading cut to it; none of an empty log")

@@ -2,7 +2,9 @@
 //! in order, the first record at or past a time, the records that may lie in a span. Over the
 //! time summary of the records (domain/index/time_summary) when it is of the column, the
 //! records read by their time alone (Records.timeOf); over a sample and the decoded records
-//! otherwise. What reads records by time (the MCP tool time_range, the record sets) calls it.
+//! otherwise. Of a stream whose head went (Records.first) only the records left are read and
+//! found; it has no summary. What reads records by time (the MCP tool time_range, the record
+//! sets) calls it.
 module domain.time_search;
 
 import domain.index.match_scan : scanBlockLength;
@@ -24,6 +26,7 @@ struct TimeSearch
         _records = records;
         _column = column;
         const blocks = records.timeBlocks;
+        assert(records.first == 0 || !blocks.exists, "the blocks count from the first record of the log");
         // A summary far behind the records (built later, by a pass of its own) leaves them to a sample
         if (blocks.exists && records.columns[blocks.column].id == column.info.id
             && records.length - blocks.length * blocks.blockLength <= summaryTail)
@@ -74,12 +77,12 @@ struct TimeSearch
     {
         import log_core.log_message : LogMessage;
 
-        const n = _records.length;
+        const n = _records.length - _records.first;
         LogMessage!wchar msg;
         long previous = long.min;
         foreach (i; 0 .. samples < n ? samples : n)
         {
-            const record = samples < n ? i * (n - 1) / (samples - 1) : i;
+            const record = _records.first + (samples < n ? i * (n - 1) / (samples - 1) : i);
             sampled();
             long time;
             if (!_column.timeAt(_records, record, msg, time))
@@ -104,7 +107,7 @@ struct TimeSearch
             import log_core.log_message : LogMessage;
 
             LogMessage!wchar msg;
-            return firstIn(0, _records.length, time, after, probeRecords, found, sampled,
+            return firstIn(_records.first, _records.length, time, after, probeRecords, found, sampled,
                 (size_t record, out long t) => _column.timeAt(_records, record, msg, t));
         }
         // The block of the first time reaching it, or the records after the blocks
@@ -157,7 +160,7 @@ struct TimeSearch
     }
 
     //! @brief The runs of records, in order, that may hold a time in [from, to]: by the summary,
-    //! its blocks that do (TimeBlock.crosses) and the records after them; else all of them.
+    //! its blocks that do (TimeBlock.crosses) and the records after them; else all of those left.
     //! The records with a time the summary skips after the last run are an empty run at the
     //! end (RecordRun.outsideBefore)
     //! @param mergeGap - runs this many records apart or closer are one: the records between
@@ -166,7 +169,7 @@ struct TimeSearch
     {
         const n = _records.length;
         if (!summarized)
-            return n == 0 ? null : [RecordRun(0, n)];
+            return _records.first == n ? null : [RecordRun(_records.first, n)];
         RecordRun[] runs;
         void add(RecordRun run)
         {
@@ -210,10 +213,10 @@ struct TimeSearch
                 runs ~= TimeRun(begin, end, sure);
         }
 
-        if (windows.length == 0 || n == 0)
+        if (windows.length == 0 || _records.first == n)
             return null;
         if (!summarized)
-            return [TimeRun(0, n, false)];
+            return [TimeRun(_records.first, n, false)];
         const blockLength = _blocks.blockLength, tail = tailStart;
         if (!inOrder(0, sampled))
         {
@@ -274,7 +277,7 @@ struct TimeSearch
     }
 
     //! @brief The time of the first (Edge.first) or the last (Edge.last) record with one of the
-    //! records [from, to) (not the least or the most): the whole blocks of the summary among them
+    //! records [from, to) left (not the least or the most): the whole blocks of the summary among them
     //! from the summary, the other records one by one (Records.timeOf), not decoded. Of the axis
     //! only (axis())
     //! @param sampled - called before each record read: it may throw to stop
@@ -284,6 +287,8 @@ struct TimeSearch
         assert(axis);
         if (to > _records.length)
             to = _records.length;
+        if (from < _records.first)
+            from = _records.first;
         if (from >= to)
             return false;
         // The whole blocks [firstBlock, endBlock) of the summary within them, the records around them one by one
@@ -640,4 +645,101 @@ unittest
     TimeColumn column;
     TimeColumn.find(other, "", column);
     assert(!TimeSearch(records, column).summarized);
+}
+
+version (unittest)
+{
+    //! A search of the records of a stream, those before `first` gone (trimmedCanStore): what reads
+    //! one of them fails by the assert of Records
+    private TimeSearch trimmedSearchOf(const(double)[] seconds, size_t first)
+    {
+        import domain.index.test_store : trimmedCanStore;
+
+        auto records = trimmedCanStore(seconds, first).records;
+        TimeColumn column;
+        TimeColumn.find(records.columns, "", column);
+        return TimeSearch(records, column);
+    }
+}
+
+@("TimeSearch.inOrder: of a stream whose head went, a sample of the records left")
+unittest
+{
+    const search = trimmedSearchOf([9, 1, 2, 4, 3, 5], 1);
+    assert(!search.summarized, "a stream has no summary");
+    size_t reads;
+    assert(search.inOrder(2, () { ++reads; }) && reads == 2, "the first left and the last");
+    assert(!search.inOrder(5, () {}), "all of those left: 4, then 3");
+    assert(trimmedSearchOf([9, 1, 2, 3], 1).inOrder(10, () {}), "the record gone is not counted");
+}
+
+@("TimeSearch.firstReaching: of a stream whose head went, from the first record left")
+unittest
+{
+    import domain.index.test_store : noTime;
+
+    const search = trimmedSearchOf([1, 2, noTime, 4, 4, 6, 7], 2);
+    size_t found;
+    size_t first(long t, bool after)
+    {
+        assert(search.firstReaching(t * second, after, found, () {}));
+        return found;
+    }
+
+    assert(first(0, false) == 3, "the first left with a time, though earlier ones reached it");
+    assert(first(4, false) == 3 && first(4, true) == 5);
+    assert(first(7, true) == 7, "none: the length");
+}
+
+@("TimeSearch.crossing, spanRuns: of a stream whose head went, all of the records left")
+unittest
+{
+    const search = trimmedSearchOf([1, 2, 3, 4, 5], 2);
+    assert(search.crossing(1 * second, 3 * second) == [RecordRun(2, 5)]);
+    assert(search.spanRuns([TimeInterval(1 * second, 3 * second)], () {}) == [TimeRun(2, 5, false)]);
+}
+
+@("TimeSearch.edgeTime: of a stream whose head went, among the records left of the run")
+unittest
+{
+    import domain.index.test_store : noTime;
+
+    const search = trimmedSearchOf([1, 2, noTime, 4, 5, 6], 2);
+    long time;
+    assert(search.edgeTime(0, 6, Edge.first, time, () {}) && time == 4 * second);
+    assert(search.edgeTime(0, 6, Edge.last, time, () {}) && time == 6 * second);
+    assert(!search.edgeTime(0, 3, Edge.last, time, () {}), "the one left has no time");
+    assert(!search.edgeTime(0, 2, Edge.first, time, () {}), "all of the run gone");
+}
+
+@("TimeSearch: of a stream with no record left, nothing is found nor read")
+unittest
+{
+    import domain.index.test_store : RingMemory;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import log_core.log_message : maxRecordLength;
+
+    // The last record goes once more bytes of no record follow it than a record can be
+    const record = buildDltMessage();
+    auto bytes = record.dup;
+    bytes.length += 2 * maxRecordLength + 100; // zeros: no record
+    auto ring = new RingMemory(bytes.length);
+    ring.write(bytes);
+    auto store = storeOf(ring, new DltFormat());
+    store.trim(bytes.length);
+    const records = store.records;
+    assert(records.first == 1 && records.length == 1);
+
+    TimeColumn column;
+    TimeColumn.find(records.columns, "", column);
+    const search = TimeSearch(records, column);
+    size_t reads, found;
+    long time;
+    assert(search.inOrder(10, () { ++reads; }));
+    assert(search.firstReaching(0, false, found, () { ++reads; }) && found == 1);
+    assert(search.crossing(0, long.max) is null);
+    assert(search.spanRuns([TimeInterval(0, long.max)], () { ++reads; }) is null);
+    assert(!search.edgeTime(0, 1, Edge.first, time, () { ++reads; }));
+    assert(reads == 0);
 }

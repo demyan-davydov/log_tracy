@@ -77,6 +77,7 @@ final class HttpServer
         import std.socket : SocketException, SocketSet;
 
         auto ready = new SocketSet;
+        bool failing; // said already
         while (!atomicLoad(_stopping))
         {
             // Waits a little at a time: closing a listener doesn't wake an accept everywhere
@@ -89,9 +90,14 @@ final class HttpServer
                 connection = _listener.accept();
             catch (SocketException e)
             {
-                say("a connection can't be taken: " ~ e.msg);
+                // Out of file descriptors, it stays ready: tried again a little later
+                if (!failing)
+                    say("a connection can't be taken: " ~ e.msg);
+                failing = true;
+                Thread.sleep(50.msecs);
                 continue;
             }
+            failing = false;
             serveApart(connection);
         }
     }
@@ -112,6 +118,7 @@ final class HttpServer
         import core.time : seconds;
         import std.socket : SocketOption, SocketOptionLevel, SocketShutdown;
         import utils.http_message : continueHead, HttpException, readRequest;
+        import utils.socket_io : receiveThroughSignals;
 
         SocketReply reply;
         try
@@ -126,7 +133,7 @@ final class HttpServer
             {
                 HttpRequest request;
                 const got = readRequest((ubyte[] buffer) {
-                    const n = connection.receive(buffer);
+                    const n = receiveThroughSignals(connection, buffer);
                     return n <= 0 ? 0 : cast(size_t) n; // an error or a timeout: the request ended
                 }, request, () { reply.sendAll(continueHead); });
                 if (!got)
@@ -216,14 +223,10 @@ private final class SocketReply : HttpReply
     // Sends all of `text`; throws if the client is gone
     void sendAll(const(char)[] text)
     {
-        auto rest = cast(const(ubyte)[]) text;
-        while (rest.length)
-        {
-            const sent = _connection.send(rest);
-            if (sent == Socket.ERROR || sent == 0)
-                throw new Exception("the client closed the connection");
-            rest = rest[sent .. $];
-        }
+        import utils.socket_io : sendAllThroughSignals;
+
+        if (!sendAllThroughSignals(_connection, text))
+            throw new Exception("the client closed the connection");
     }
 }
 
@@ -370,5 +373,47 @@ unittest
             answer ~= cast(string) buffer[0 .. n].idup;
         }
         assert(answer.canFind("/c" ~ i.to!string), "connection " ~ i.to!string ~ " answered: " ~ answer);
+    }
+}
+
+@("HttpServer: out of file descriptors, it waits and says so once; with some again, it serves")
+unittest
+{
+    version (Posix)
+    {
+        import core.atomic : atomicLoad, atomicOp;
+        import core.sys.posix.sys.resource : getrlimit, rlimit, RLIMIT_NOFILE, setrlimit;
+        import core.thread : Thread;
+        import core.time : msecs;
+        import std.algorithm.searching : endsWith;
+        import std.socket : InternetAddress, TcpSocket;
+
+        shared int said;
+        auto server = new HttpServer(0, (ref const HttpRequest request, HttpReply reply) {
+            reply.respond(200, null, "served");
+        }, (string line) nothrow { atomicOp!"+="(said, 1); });
+        scope (exit)
+            server.stop();
+        // Several: macOS drops the connection it had no descriptor for, Linux keeps it waiting
+        TcpSocket[] clients;
+        foreach (i; 0 .. 3)
+            clients ~= new TcpSocket(new InternetAddress("127.0.0.1", server.port));
+        scope (exit)
+            foreach (client; clients)
+                client.close();
+
+        rlimit before;
+        getrlimit(RLIMIT_NOFILE, &before);
+        auto none = before;
+        none.rlim_cur = 1; // no new descriptor; the ones open go on
+        setrlimit(RLIMIT_NOFILE, &none);
+        {
+            scope (exit)
+                setrlimit(RLIMIT_NOFILE, &before);
+            server.start();
+            Thread.sleep(300.msecs);
+        }
+        assert(atomicLoad(said) == 1, "said once, not each time it tried");
+        assert(exchange(server.port, "GET / HTTP/1.1\r\n\r\n").endsWith("served"));
     }
 }

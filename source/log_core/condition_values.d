@@ -45,7 +45,8 @@ long readBound(ref const(ColumnInfo) column, string text)
 long secondsToUnits(ref const(ColumnInfo) column, string seconds)
 {
     import std.conv : ConvException, to;
-    import std.math : isFinite, round;
+    import std.math : isFinite;
+    import utils.saturated : saturatedRound;
 
     double value;
     try
@@ -55,7 +56,7 @@ long secondsToUnits(ref const(ColumnInfo) column, string seconds)
     if (!isFinite(value))
         throw new ConditionValueError(`"` ~ seconds ~ `" is not a number of seconds for ` ~ column.id);
     const units = column.unitsPerSecond > 0 ? column.unitsPerSecond : 1;
-    return cast(long) round(value * units);
+    return saturatedRound(value * units);
 }
 
 //! @returns the digits of `value` in hex, upper case, without 0x: a value of a hex column
@@ -167,6 +168,7 @@ unittest
     const ts = ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 0, TimeKind.None, 10_000);
     assert(secondsToUnits(ts, "1.5") == 15_000);
     assert(secondsToUnits(ts, "0.00004") == 0, "rounded to a unit");
+    assert(secondsToUnits(ts, "1e30") == long.max && secondsToUnits(ts, "-1e30") == long.min, "past a long: its end");
     auto e = collectException!ConditionValueError(secondsToUnits(ts, "x"));
     assert(e !is null && e.msg == `"x" is not a number of seconds for ts`, e is null ? "accepted" : e.msg);
     assert(collectException!ConditionValueError(secondsToUnits(ts, "inf")) !is null);

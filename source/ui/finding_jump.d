@@ -1,10 +1,12 @@
 //! Where a finding of an AI session leads (docs/stories/mcp.md, «Этап 10»): to the tab of its
 //! log, to its file opened anew in the finding's format, or nowhere, and why. The numbers of
 //! a finding are of one reading of a file: the same file, unchanged, read in the same format.
+//! Those of a stream are of its document alone: its bytes can't be read again.
 module ui.finding_jump;
 
 import log_core.log_format : FormatChoice;
 import utils.file_stamp : FileStamp;
+import utils.interval_set : Interval;
 
 //! Where a finding leads
 enum FindingJump : ubyte
@@ -14,6 +16,8 @@ enum FindingJump : ubyte
     formatDiffers, /// the tab of its file reads it in another format: other numbers
     fileChanged, /// the file is not as it was read: other numbers
     fileMissing, /// the file is gone
+    streamClosed, /// the tab of the stream was closed, or opened anew: other numbers
+    trimmed, /// its records went with the head of the stream
 }
 
 //! @param then - the file when the finding's numbers were taken
@@ -30,6 +34,46 @@ FindingJump findingJump(in FileStamp then, in FileStamp now, in FormatChoice cho
     if (tab is null)
         return FindingJump.open;
     return *tab == choice ? FindingJump.tab : FindingJump.formatDiffers;
+}
+
+//! Where a finding of a stream leads, by the tab of the document its numbers are of
+//! @param then - the generation of the document when they were taken (DocumentStore.generation)
+//! @param now - the generation now, 0 if no tab has the document
+//! @param last - the last record of the finding
+//! @param firstLeft - the first record left of the stream (DocumentState.firstRecord)
+FindingJump streamJump(uint then, uint now, size_t last, size_t firstLeft) pure nothrow @nogc @safe
+{
+    if (now != then)
+        return FindingJump.streamClosed;
+    return last < firstLeft ? FindingJump.trimmed : FindingJump.tab;
+}
+
+//! @returns the first of `records` (ascending) not before `firstLeft`: what is left of a finding
+//!   that leads to the tab of its stream
+size_t firstLeft(in Interval[] records, size_t firstLeft) pure nothrow @nogc @safe
+{
+    foreach (r; records)
+        if (r.last >= firstLeft)
+            return r.first < firstLeft ? firstLeft : r.first;
+    assert(false, "none of its records is left: it leads nowhere");
+}
+
+@("firstLeft: the first record of a finding not before the first left of its stream")
+unittest
+{
+    static immutable records = [Interval(2, 3), Interval(6, 8)];
+    assert(firstLeft(records, 0) == 2 && firstLeft(records, 3) == 3);
+    assert(firstLeft(records, 4) == 6 && firstLeft(records, 8) == 8);
+}
+
+@("streamJump: the tab of the same document, not once it was closed or opened anew, nor once its records went")
+unittest
+{
+    assert(streamJump(1, 1, 7, 0) == FindingJump.tab);
+    assert(streamJump(1, 1, 7, 7) == FindingJump.tab, "one of its records is left");
+    assert(streamJump(1, 1, 7, 8) == FindingJump.trimmed);
+    assert(streamJump(1, 2, 7, 8) == FindingJump.streamClosed, "opened anew: numbered anew");
+    assert(streamJump(1, 0, 7, 0) == FindingJump.streamClosed, "no tab has it");
 }
 
 @("findingJump: the tab of the same reading, else the file opened; another format, a changed or a gone file lead nowhere")

@@ -13,8 +13,10 @@ version (unittest)
     import mcp.logs : SessionLogs;
     import mcp.session : ToolResult;
     import domain.document : DocumentState;
+    import domain.index.test_store : RingMemory;
     import domain.log_document : LogDocument;
     import log_core.byte_source : ByteSource;
+    import log_core.log_format : LogFormat;
     import std.parallelism : TaskPool;
 
     //! The parts of a session the tools run over, and a folder for its logs
@@ -25,7 +27,7 @@ version (unittest)
         AgentScans scans;
         Jobs jobs;
         string folder;
-        GrowingSources growing; // the logs a test writes more of: opened over these, not the file
+        GrowingSources growing; // the logs over a source in memory: opened over these, not the file
 
         //! @param name - names the folder of the logs, apart from other tests
         static ToolFixture make(string name)
@@ -48,6 +50,9 @@ version (unittest)
 
                 if (auto source = path in growing.byPath)
                     return cast(Document) new GrowingDocument(*source);
+                if (auto ring = path in growing.rings)
+                    return cast(Document) new LogDocument(*ring, growing.streamFormat !is null
+                        ? growing.streamFormat : new PlainTextFormat(), 1); // a trim cuts by a byte
                 return cast(Document) new LogDocument(path, choice);
             });
             f.scans = new AgentScans(2);
@@ -161,6 +166,136 @@ version (unittest)
             return id.to!string;
         }
 
+        //! @returns the id, as text, of a stream of `lines` lines (testLines), loaded: it keeps
+        //!   every record until trimStream(); as any stream, it has no time summary
+        string openStream(size_t lines)
+        {
+            return openStream(cast(const(ubyte)[]) testLines(lines), lines);
+        }
+
+        //! ditto, of `bytes` that are `records` records of `format` (plain text if null)
+        string openStream(const(ubyte)[] bytes, size_t records, LogFormat format = null)
+        {
+            import std.conv : to;
+            import std.file : write;
+            import std.path : buildPath;
+
+            const path = buildPath(folder, "stream.log");
+            write(path, ""); // there for open(): the document reads the ring
+            auto ring = new RingMemory(1 << 20);
+            ring.write(bytes);
+            growing.rings[path] = ring;
+            growing.streamFormat = format;
+            const id = logs.open(path).id.toInt;
+            waitStream(id, records);
+            return id.to!string;
+        }
+
+        //! @brief Writes the lines [first, end) of testLines to the stream `id` and waits for them
+        //! to be records
+        void growStream(string id, size_t first, size_t end)
+        {
+            growStream(id, cast(const(ubyte)[]) testLines(first, end), end);
+        }
+
+        //! ditto, `bytes`: the stream has `records` records then
+        void growStream(string id, const(ubyte)[] bytes, size_t records)
+        {
+            import std.conv : to;
+
+            growing.rings[logs.info(id.to!uint).path].write(bytes);
+            waitStream(id.to!uint, records);
+        }
+
+        private void waitStream(uint id, size_t records)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (!(logs.info(id).state.loaded && logs.info(id).state.records == records)
+                && MonoTime.currTime < deadline)
+            {
+                store.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+            assert(logs.info(id).state.loaded && logs.info(id).state.records == records);
+        }
+
+        //! @brief Has the ring of the stream `id` (openStream) let the records before `first` go
+        //! (every one for their number, if enough bytes of no record follow them): its document
+        //! trims the head itself. No lease may hold them (askStreamRoom). It trims no more after
+        //! @returns the first record left
+        size_t trimStream(string id, size_t first)
+        {
+            import std.conv : to;
+
+            const log = id.to!uint;
+            limitStream(id, first, () => logs.info(log).state.firstRecord >= first);
+            return logs.info(log).state.firstRecord;
+        }
+
+        //! @brief Has the ring of the stream `id` need the room of the records before `first`
+        //! while a lease holds some: the leases are asked for it, and what they hold stays
+        void askStreamRoom(string id, size_t first)
+        {
+            import std.conv : to;
+
+            const info = logs.info(id.to!uint);
+            // A lease taken once it is asked begins past it, or at the last record, asked too
+            bool asked()
+            {
+                auto lease = store.doc(info.id).leaseRecords();
+                return lease.records.first >= first || lease.records.yields;
+            }
+
+            limitStream(id, first, &asked);
+            assert(asked() && logs.info(id.to!uint).state.firstRecord < first, "asked, held by a lease");
+        }
+
+        // The stream `id` keeps the bytes from its record `first` on (its number of records: a byte)
+        // until `done()`, then every byte again
+        private void limitStream(string id, size_t first, scope bool delegate() done)
+        {
+            import core.atomic : atomicStore;
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.conv : to;
+
+            const info = logs.info(id.to!uint);
+            auto ring = growing.rings[info.path];
+            size_t limit = 1;
+            if (first < info.state.records)
+            {
+                auto lease = store.doc(info.id).leaseRecords();
+                limit = ring.data.length - lease.records.offsetOf(first);
+            }
+            atomicStore(ring.ringLimit, limit);
+            scope (exit)
+                atomicStore(ring.ringLimit, 0);
+            // Between passes: a pass that runs ends first
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (!done() && MonoTime.currTime < deadline)
+            {
+                store.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+        }
+
+        //! @returns the id, as text, of a stream of one record, gone: none is left
+        string openStreamOfNone()
+        {
+            import formats.dlt.format : DltFormat;
+            import formats.dlt.testing_utils : buildDltMessage;
+            import log_core.log_message : maxRecordLength;
+
+            auto bytes = buildDltMessage().dup;
+            bytes.length += 2 * maxRecordLength + 100; // zeros, no record: the last record goes too
+            const id = openStream(bytes, 1, new DltFormat());
+            assert(trimStream(id, 1) == 1);
+            return id;
+        }
+
         //! @brief Writes the lines [first, end) of testLines to the growing log `id` and waits
         //! for them to be records, its load still not over
         void grow(string id, size_t first, size_t end)
@@ -224,10 +359,13 @@ version (unittest)
         }
     }
 
-    //! The sources of the growing logs of a fixture, by their path
+    //! The sources in memory of the logs of a fixture, by their path: of the growing ones and of
+    //! the streams
     final class GrowingSources
     {
         GrowingSource[string] byPath;
+        RingMemory[string] rings;
+        LogFormat streamFormat; // of the next stream opened; null: plain text
     }
 
     //! A log of a GrowingSource: its load is over once its source has ended, not once the

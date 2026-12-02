@@ -4,7 +4,8 @@
 //! generation of its log are taken together by the caller, on the thread of the store, with
 //! the time summary asked for (as mcp/logs.SessionLogs.leaseForTime does): the lease can't
 //! tell its generation, and without the summary a read by time reads every record. Its
-//! length is the snapshot of the evaluation.
+//! length is the snapshot of the evaluation, its first record the first of every read: a set made
+//! before the head of a stream went is cut by it.
 module log_algebra.leased_log;
 
 import domain.index.match_scan : ScanProgress;
@@ -12,7 +13,7 @@ import domain.index.match_scan : scanBlockLength;
 import domain.index.record_store : Records, RecordsLease;
 import domain.time_search : TimeInterval, TimeSearch;
 import log_algebra.clock : LogClock;
-import log_algebra.computed_records : ComputedRecords;
+import log_algebra.computed_records : ComputedRecords, heldBy;
 import log_algebra.log_ref : LogReading, LogRef;
 import log_algebra.key : CompiledKey, KeyKind;
 import log_algebra.grouping : CompiledGrouping;
@@ -74,7 +75,9 @@ final class LeasedLog : LogSource
 {
     private RecordsLease _lease;
     private ScanResources _resources;
-    private LogReading _reading; // its log, clock (read as its time column) and growing when leased; the snapshot is the lease's length
+    // Its log, clock (read as its time column) and growing when leased; the snapshot and the first
+    // record are the lease's (readingOf)
+    private LogReading _reading;
     private bool _closed;
 
     //! @param clock - of the log: one of no reading reads as its first Time column (LogClock.of)
@@ -114,6 +117,7 @@ final class LeasedLog : LogSource
     {
         LogReading reading = _reading;
         reading.snapshot = records.length;
+        reading.first = records.first;
         return reading;
     }
 
@@ -146,7 +150,7 @@ final class LeasedLog : LogSource
         auto lease = _lease; // its own count of the store, while the blocks read
         const records = lease.records;
         const reading = sharedReading(base.reading, readingOf(records), where);
-        const numbers = base.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(base.numbers, reading);
         const n = numbers.length;
         const backward = direction == Direction.backward;
         uint[] found;
@@ -180,7 +184,7 @@ final class LeasedLog : LogSource
         auto lease = _lease;
         auto records = lease.records;
         const reading = sharedReading(base.reading, readingOf(records), where);
-        const numbers = base.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(base.numbers, reading);
         Run[] sureRuns, checkRuns; // each in order: the runs of spanRuns are
         foreach (run; searchOf(records, where).spanRuns(intervals, sampledBy(records, where)))
         {
@@ -231,7 +235,7 @@ final class LeasedLog : LogSource
         auto records = lease.records;
         const reading = sharedReading(set.reading, readingOf(records), where);
         searchOf(records, where); // a log without a time column
-        const numbers = set.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(set.numbers, reading);
         TimedRecord[] times;
         times.reserve(numbers.length);
         if (!foldTimes!(TimedRecord[])(records, 0, numbers.length, scanBlockLength,
@@ -260,7 +264,7 @@ final class LeasedLog : LogSource
         auto lease = _lease;
         auto records = lease.records;
         const reading = sharedReading(base.reading, readingOf(records), where);
-        const numbers = base.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(base.numbers, reading);
         const time = AxisTime.of(records.columns);
         MarkedRecord[] rows;
         uint[] map;
@@ -321,7 +325,7 @@ final class LeasedLog : LogSource
         auto lease = _lease;
         auto records = lease.records;
         const reading = sharedReading(set.reading, readingOf(records), where);
-        const numbers = set.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(set.numbers, reading);
         KeyTable!() all; // numbered by first records: blocks merge in order, keys numbered as they come
         uint[] map; // the numbers in `all` of the keys of a block; reused
         uint[] keyed, keyless, groupOf;
@@ -387,7 +391,7 @@ final class LeasedLog : LogSource
         auto records = lease.records;
         const reading = sharedReading(set.reading, readingOf(records), where);
         searchOf(records, where); // a log without a time column
-        const numbers = set.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(set.numbers, reading);
         GroupTable all;
         if (!foldTimes!GroupTable(records, 0, numbers.length, scanBlockLength, (size_t p) => cast(size_t) numbers.at(p),
                 (ref GroupTable acc, size_t record, long ns) { acc.add(cast(ulong) stepOf(ns, origin, step), record); },
@@ -411,7 +415,7 @@ final class LeasedLog : LogSource
         auto lease = _lease;
         auto records = lease.records;
         const reading = sharedReading(set.reading, readingOf(records), where);
-        const numbers = set.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(set.numbers, reading);
         RecordRow[] rows;
         rows.reserve(numbers.length);
         if (!foldRecords!(RecordRow[])(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
@@ -436,7 +440,7 @@ final class LeasedLog : LogSource
         auto records = lease.records;
         const reading = sharedReading(set.reading, readingOf(records), where);
         searchOf(records, where); // a log without a time column
-        const numbers = set.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(set.numbers, reading);
         const time = AxisTime.of(records.columns);
         KeyTable!() keys; // numbered by first records: blocks merge in order
         uint[] map;
@@ -487,7 +491,7 @@ final class LeasedLog : LogSource
         auto records = lease.records;
         const reading = sharedReading(set.reading, readingOf(records), where);
         const search = searchOf(records, where);
-        const numbers = set.numbers.cut(0, reading.snapshot);
+        const numbers = heldBy(set.numbers, reading);
         const edge = direction == Direction.forward ? Edge.first : Edge.last;
         auto sampled = sampledBy(records, where);
         bool inRun(Run run)
@@ -549,13 +553,16 @@ final class LeasedLog : LogSource
         return cancelled is null ? () => false : cancelled;
     }
 
-    // The error of a read of `records` stopped short: the log closed or lost, else cancelled
+    // The error of a read of `records` stopped short: the log closed or lost, the room of its
+    // records needed, else cancelled
     private static Exception stopped(const Records records, string where)
     {
-        import log_algebra.core_error : cancelled, logClosed;
+        import log_algebra.core_error : cancelled, logClosed, roomNeeded;
 
         if (records.lost || records.closing)
             return logClosed(where, "the log was closed or can't be read any more", "open it again");
+        if (records.yields)
+            return roomNeeded(where);
         return cancelled(where);
     }
 }
@@ -1276,4 +1283,95 @@ unittest
         .numbers.empty);
     auto empty = TestLog(storeOf(0));
     assert(empty.log.scan(allOf(empty.log), sevens, noLimit, Direction.backward, "scan").numbers.empty);
+}
+
+version (unittest)
+{
+    // Candump records 0 to 7, the second n of each, over a ring; a set of its records made while it
+    // had them all is `old`; then its first three went
+    private struct TrimmedLog
+    {
+        RecordStore store;
+        ComputedRecords old;
+
+        static TrimmedLog of()
+        {
+            import domain.index.test_store : canLines, ringStore;
+            import formats.can.candump : CandumpFormat;
+
+            TrimmedLog t;
+            t.store = ringStore(canLines([0, 1, 2, 3, 4, 5, 6, 7]), new CandumpFormat());
+            t.old = runsOf(LogReading(testLog, 8, LogClock.init.of(TimeKind.Absolute)), 0, 4, 6, 7);
+            t.store.trim(t.store.records.offsetOf(3));
+            assert(t.store.first == 3);
+            return t;
+        }
+    }
+}
+
+@("LeasedLog.reading: the first record left of a log whose head went")
+unittest
+{
+    auto t = TestLog(TrimmedLog.of().store);
+    assert(t.log.reading.first == 3 && t.log.reading.snapshot == 8);
+    assert(TestLog(storeOf(5)).log.reading.first == 0);
+}
+
+@("LeasedLog: a set made before the head of the log went is read from the first record left, by every read")
+unittest
+{
+    import log_algebra.grouping : compileGrouping = compile, Grouping;
+    import log_algebra.key : compileKey = compile, Key;
+    import std.algorithm.iteration : map;
+    import std.algorithm.comparison : equal;
+
+    auto trimmed = TrimmedLog.of();
+    auto t = TestLog(trimmed.store);
+    auto log = t.log;
+    const old = trimmed.old;
+    static immutable left = [3, 4, 6, 7];
+
+    const every = SearchFilter.fromChips([SearchChip("00")]);
+    const found = log.scan(old, every, noLimit, Direction.forward, "x");
+    assert(found.numbers.array == left && found.reading.first == 3);
+    assert(log.scan(old, every, 2, Direction.forward, "x").numbers.array == [3, 4]);
+    assert(log.scan(old, every, 3, Direction.backward, "x").numbers.array == [4, 6, 7]);
+    assert(log.inTimes(old, seconds(0, 6), "x").numbers.array == [3, 4, 6]);
+    assert(log.timesOf(old, "x").map!(r => r.record).equal(left));
+    const key = compileKey(Key.none, log.columns, log.reading.clock, "x");
+    KeyTable!() keys;
+    assert(log.mark(old, [every], key, keys, "x").rows.map!(r => r.record).equal(left));
+    assert(log.keyedTimesOf(old, key, "x").map!(r => r.record).equal(left));
+    const groups = log.group(old, compileGrouping(Grouping.byTemplate(null), log.columns, log.reading.clock, "x"),
+        true, "x");
+    assert(groups.groups.length == 1 && groups.groups[0].count == 4 && groups.groups[0].first == 3);
+    size_t counted;
+    foreach (step; log.timeCounts(old, second, 0, "x").steps)
+        counted += step.count;
+    assert(counted == 4);
+    immutable(Cell)[] noCells(ref const(LogMessage!wchar) msg)
+    {
+        return null;
+    }
+
+    assert(log.rowsOf(old, &noCells, "x").map!(r => r.record).equal(left));
+    long ns;
+    assert(log.edgeTime(old, Direction.forward, ns, "x") && ns == 3 * second);
+    const gone = runsOf(old.reading, 0, 2);
+    assert(!log.edgeTime(gone, Direction.forward, ns, "x"), "each of its records went");
+    assert(log.scan(gone, every, noLimit, Direction.forward, "x").numbers.empty);
+}
+
+@("LeasedLog: a read stopped for the room of its records says so, not that the log is closed")
+unittest
+{
+    import domain.index.test_store : ringStore;
+
+    auto store = ringStore(numberedLines(0, 20));
+    auto t = TestLog(store);
+    const every = allOf(t.log);
+    store.askRoom(store.records.offsetOf(5));
+    assert(errorOf(t.log.scan(every, sevens, noLimit, Direction.forward, "x")) == CoreErrorKind.roomNeeded);
+    auto later = TestLog(store);
+    assert(later.log.reading.first == 5, "evaluated again: past it");
 }

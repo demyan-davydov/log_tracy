@@ -11,7 +11,7 @@ import ptable.table : OverKinds;
 import utils.date_order : DateOrder;
 import ui.log_table.log_columns : anchorColumnId, indexColumnId;
 import ui.log_table.log_look : defaultLogLook, LogLook;
-import ui.table_script : TableControl, TableRegistry;
+import ui.table_script : PickedRecords, TableControl, TableRegistry;
 
 /// What an element with `behavior: log-table` shows, as the script wrote it on the element (resources/log-table-view.js): the attributes
 /// `doc` (the id of the document), `search` ("1": its search view, "0": its main view) and `table` (the number the script talks to the
@@ -102,6 +102,7 @@ final class LogTables
     private ColumnHost[int] _hosts;
     private LogLook _look;
     private TableRegistry _tables; // the tables attached, by their numbers
+    private int[size_t] _docs; // the document of each table, by its number
 
     /// Whether the Payload of the log tables wraps (else every row is one line high; the setting of the application): a table starts so
     bool wrapPayload() const { return _wrapPayload; }
@@ -124,10 +125,11 @@ final class LogTables
     }
 
     /// The table `control` attached as `id`: the script talks to it from now on; it hears the enters and leaves of `hears`, what the
-    /// script asked on its element before (`hearsOf`)
-    void attached(size_t id, TableControl control, OverKinds hears = OverKinds.init)
+    /// script asked on its element before (`hearsOf`); `doc` is the document it shows
+    void attached(size_t id, TableControl control, OverKinds hears = OverKinds.init, int doc = -1)
     {
         _tables.attach(id, control);
+        _docs[id] = doc;
         control.hearOver(hears);
     }
 
@@ -141,6 +143,17 @@ final class LogTables
     TableControl table(size_t id)
     {
         return _tables.get(id);
+    }
+
+    /// The messages picked in each table of the document `doc`, of `max` rows of each at most
+    PickedRecords[] pickedIn(int doc, size_t max)
+    {
+        PickedRecords[] all;
+        foreach (id, shown; _docs)
+            if (shown == doc)
+                if (auto table = _tables.get(id)) // null: gone
+                    all ~= table.pickedRecords(max);
+        return all;
     }
 
     /// The look of the application from the script (JSON of resources/log-table-look.js): every table has it, one not attached yet too
@@ -185,6 +198,12 @@ final class LogTables
     void documentClosed(int doc)
     {
         _hosts.remove(doc);
+        size_t[] gone;
+        foreach (id, shown; _docs)
+            if (shown == doc)
+                gone ~= id;
+        foreach (id; gone)
+            _docs.remove(id);
     }
 }
 
@@ -270,6 +289,29 @@ unittest
     auto a = new Told;
     tables.attached(1, a, OverKinds(true, false));
     assert(a.heard == [OverKinds(true, false)]);
+}
+
+@("LogTables.pickedIn: the messages picked in the tables of a document, not of another, not of a table gone")
+unittest
+{
+    import std.typecons : BlackHole;
+
+    static class Picked : BlackHole!TableControl
+    {
+        size_t record;
+        this(size_t record) { this.record = record; }
+        override PickedRecords pickedRecords(size_t max) { return PickedRecords([record], max); }
+    }
+
+    auto tables = new LogTables;
+    auto main = new Picked(5), gone = new Picked(6);
+    tables.attached(1, main, OverKinds.init, 3);
+    tables.attached(2, gone, OverKinds.init, 3);
+    tables.attached(3, new Picked(7), OverKinds.init, 4);
+    tables.detached(gone);
+    assert(tables.pickedIn(3, 9) == [PickedRecords([5], 9)]);
+    tables.documentClosed(3);
+    assert(tables.pickedIn(3, 9).length == 0 && tables.pickedIn(4, 1).length == 1);
 }
 
 @("LogTables: the look the script sends is the look every table has; the names of the least widths are a JSON array")

@@ -14,8 +14,8 @@ import std.parallelism : TaskPool;
 
 //! @brief Folds the records of the positions [from, to) in parallel blocks: each block
 //! into an accumulator of its own (A.init), merged block by block in order. A block gives
-//! up at its next check when `cancelled()` is true or the records are lost or closing
-//! (Records.closing): the fold stops then, and no block is merged from then on (nor one
+//! up at its next check when `cancelled()` is true or the records are lost, closing or
+//! asked for (Records.givesUp): the fold stops then, and no block is merged from then on (nor one
 //! that read records of a lost file as zeros).
 //! @param records - the records the positions are of: read from many threads at once
 //! @param messageAt - the record of a position; called from many threads at once, so it

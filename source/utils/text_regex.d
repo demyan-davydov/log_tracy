@@ -296,7 +296,14 @@ struct PlainText
 //! share them with no cast: a copy is a copy of three slices.
 struct RegexSet
 {
-    private immutable(Compiled)[] _joins; // the groups of joined expressions
+    // Expressions joined into one, and they themselves: for a text the join gives up on
+    private static struct Join
+    {
+        Compiled compiled;
+        immutable(TextRegex)[] members;
+    }
+
+    private immutable(Join)[] _joins; // the groups of joined expressions
     private immutable(TextRegex)[] _alone; // the expressions of a group of their own
     private immutable(TextRegex)[] _apart; // ones that can't be joined, tried one by one
 
@@ -367,7 +374,7 @@ struct RegexSet
                 continue;
             }
             try
-                _joins ~= compile(joined(group.members), false);
+                _joins ~= immutable(Join)(compile(joined(group.members), false), group.members);
             catch (RegexError) // e.g. a group name used twice
                 _apart ~= group.members;
         }
@@ -394,8 +401,17 @@ struct RegexSet
     bool foundIn(const(wchar)[] text) const
     {
         foreach (ref join; _joins)
-            if (found(join, text))
+        {
+            const status = search(join.compiled, text);
+            if (status == MatchStatus.match)
                 return true;
+            if (status == MatchStatus.noMatch)
+                continue;
+            // An expression ran out of the limits: the others may still be there
+            foreach (ref one; join.members)
+                if (one.foundIn(text))
+                    return true;
+        }
         foreach (ref one; _alone)
             if (one.foundIn(text))
                 return true;
@@ -664,8 +680,14 @@ private bool found(ref const Compiled compiled, const(wchar)[] text)
 {
     if (!compiled.regex.valid) // a TextRegex that was never compiled finds nothing
         return false;
+    return search(compiled, text) == MatchStatus.match;
+}
+
+//! @return how the search of `compiled` (a valid one) in `text` ended
+private MatchStatus search(ref const Compiled compiled, const(wchar)[] text)
+{
     auto scratch = Scratch.take();
-    return matched(scratch, compiled, text) == MatchStatus.match;
+    return matched(scratch, compiled, text);
 }
 
 //! @return how the first match in `text` ended, its groups in `scratch`: by the interpreter
@@ -1715,4 +1737,17 @@ unittest
 {
     assert(portable(`k`, `i`).foundIn("K"w), "a known difference from JS without u, kept from the engine before");
     assert(!portable(`k`).foundIn("K"w));
+}
+
+@("RegexSet: a runaway expression of a join doesn't hide the others")
+unittest
+{
+    import std.array : replicate;
+    import std.conv : to;
+
+    const text = ("a".replicate(5000) ~ "! timeout").to!wstring;
+    assert(re(`timeout`).foundIn(text) && !re(`(a+)+b`).foundIn(text));
+    assert(RegexSet([re(`(a+)+b`), re(`timeout`)]).foundIn(text));
+    assert(RegexSet([re(`(a+)+b`), re(`(x|timeou)t`), re(`\d+`)]).foundIn(text));
+    assert(!RegexSet([re(`(a+)+b`), re(`\d+`)]).foundIn(text));
 }

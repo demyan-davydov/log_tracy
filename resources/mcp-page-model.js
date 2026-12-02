@@ -70,8 +70,18 @@ export function findingReason(jump) {
         case "formatDiffers": return tr("Its tab reads the file in another format");
         case "fileChanged": return tr("The log changed since the AI read it");
         case "fileMissing": return tr("File not found");
+        case "streamClosed": return tr("The stream was closed or reopened");
+        case "trimmed": return tr("Removed with the earlier records");
     }
     return null;
+}
+
+// The intervals of the records of a finding left of a stream whose records
+// before `firstRecord` were removed (0: each is there): { records, count }
+export function recordsLeft(records, firstRecord) {
+    const left = records.filter(([, last]) => last >= firstRecord)
+        .map(([first, last]) => [Math.max(first, firstRecord), last]);
+    return { records: left, count: left.reduce((sum, [first, last]) => sum + last - first + 1, 0) };
 }
 
 // The records of a finding as links: the intervals shown, each { first, last }
@@ -99,25 +109,71 @@ export function callText(call) {
 // What a jump to the record `record` does with the main view of its log now:
 // "go" (its row), "hidden" (filtered out: the row Go to Message lands on),
 // "wait" (not loaded, or not filtered yet), "missing" (the log has no such
-// record), "drop" (the view shows no rows: failed, cancelled, lost). A record
+// record), "trimmed" (it was removed with the head of the stream), "drop" (the view shows no rows: failed, cancelled, lost). A record
 // not in the view is told hidden or missing only once the view is ready.
 // status - of the main view; tableShown - its table shows rows; exact - the
-// row of the record, null if none; records - loaded so far
-export function findingJumpStep({ status, tableShown, exact, records }, record) {
+// row of the record, null if none; records - loaded so far and not removed,
+// from firstRecord on (not 0 for a stream whose head went)
+export function findingJumpStep({ status, tableShown, exact, records, firstRecord = 0 }, record) {
     if (!["ready", "loadingFile", "filtering"].includes(status)) return "drop";
     if (!tableShown) return "wait";
+    if (record < firstRecord) return "trimmed";
     if (exact !== null && exact !== undefined) return "go";
     if (status !== "ready") return "wait";
-    return record < records ? "hidden" : "missing";
+    return record < firstRecord + records ? "hidden" : "missing";
 }
 
-// The notice of a jump that didn't land on its record: "hidden", "missing",
+// The notice of a jump that didn't land on its record: "hidden", "missing", "trimmed",
 // a refusal of backend.goToMcpFinding ("gone", a jump of findingReason)
 export function jumpNotice(step, record) {
     switch (step) {
         case "hidden": return tr("Record {n} is hidden by the filters", { n: record });
         case "missing": return tr("The log has no record {n}", { n: record });
+        case "trimmed":
+            if (record === null) break; // the whole finding
+            return tr("Record {n} was removed with the earlier ones", { n: record });
         case "gone": return tr("The finding is gone");
     }
     return findingReason(step) ?? "";
+}
+
+// ── The page made anew ─────────────────────────────────────────────────────
+
+// The selector that finds what had the focus once the page is made anew, null
+// if it is none of its parts: `classes` of the element focused, the number of
+// its `finding`, the `number` of the session of its row
+export function focusSelector(classes, { finding, number }) {
+    if (classes.includes("mcp-finding")) return `.mcp-finding[finding="${finding}"]`;
+    if (classes.includes("mcp-forget")) return `.mcp-session-row[number="${number}"] .mcp-forget`;
+    const known = ["mcp-sessions", "mcp-share-switch", "mcp-configure", "mcp-connect", "mcp-end"]
+        .find(name => classes.includes(name));
+    return known ? "." + known : null;
+}
+
+// When the page is made anew: for other content than it shows (a text that
+// tells one from another), and never while a mouse button is down on it: the
+// element pressed would be gone and its click lost
+export class PageRenders {
+    shown = null; // the content on the page
+    pressing = false;
+    waiting = false; // other content came during the press
+
+    // `content` is what the page is to show; true: make it anew now
+    needed(content) {
+        this.waiting = this.pressing && content !== this.shown;
+        if (content === this.shown || this.pressing) return false;
+        this.shown = content;
+        return true;
+    }
+
+    press() {
+        this.pressing = true;
+    }
+
+    // The press ended; true if other content waits for it
+    release() {
+        const waited = this.waiting;
+        this.pressing = this.waiting = false;
+        return waited;
+    }
 }

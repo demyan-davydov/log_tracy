@@ -18,6 +18,7 @@ enum SessionEnd : ubyte
     idle, /// no request for too long
     user, /// the user ended it
     server, /// the server stopped (or restarted)
+    refused, /// its `initialize` was refused: it never began, nobody sees it
 }
 
 //! A log a session holds

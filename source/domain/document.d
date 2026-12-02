@@ -273,7 +273,10 @@ interface Document
     //! (another holder of the document): they stay readable while the lease is held, the
     //! document closed too; the ring of a stream cuts no further than its first record meanwhile.
     //! Closing the document doesn't wait for the leases: their
-    //! reader stops once they are closing (RecordsLease.closing), as for a cancel. Taken
+    //! reader stops once they are closing (RecordsLease.closing), as for a cancel. It stops too
+    //! once the ring of a stream needs the room of the records (Records.yields): a scan over a lease
+    //! may end halfway, so what must be read to its end holds the log another way (openAttachment).
+    //! The lease may begin past the first live record (Records.first). Taken
     //! on the thread of the document's store; empty for a document without records
     RecordsLease leaseRecords();
 

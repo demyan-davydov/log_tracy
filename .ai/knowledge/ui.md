@@ -68,13 +68,16 @@ behaviour: `.ai/knowledge/sciter.md`.
   when another panel is shown). A finding leads where `ui/finding_jump.findingJump` says
   (`AppSession.mcpSessionJson`, `goToMcpFinding`): the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or
-  gone: grey, a notice on a click). A jump waits in `script.js` (`pendingJump`) until its
+  gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document
+  in the same generation (`streamJump`), never to a new connection; grey too once the ring cut
+  all its records; with some left only those are shown (`recordsLeft`), and a click goes to the first
+  (`firstLeft`). A jump waits in `script.js` (`pendingJump`) until its
   record is in the main view (`findingJumpStep` of `mcp-page-model.js`), dropped when another
   panel is shown; then `DocumentPane.goToMessage` (the keys to the table), a notice if the
   record is filtered out (the nearest row) or not in the log. Under the summary, while the server runs, the switch that
   shares the state of the app with the AI clients (`backend.setMcpSharing`, off at each start,
-  never saved; the focus stays on it); the backend asks the script `getSelectedRows(docId)` for
-  the rows selected when an AI client reads the tabs.
+  never saved; the focus stays on it); the records selected are asked of the
+  log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs.
   Its parts: the filters, `FilterPanel` (`filter-panel.js`, chips on the Filters page,
   `.filter-page`; the tab's mark: `active` of `DocumentFilters.toJson`, decided by the
   backend with the predicates the view and the rows use),

@@ -1,6 +1,8 @@
 //! What a value of the record sets carries besides itself (Caveats): the logs it related by
-//! clocks not aligned (log_algebra/clock), and whether an operation over a growing log left
-//! records undecided in it. They are about how an answer was found, so an empty value and no
+//! clocks not aligned (log_algebra/clock), whether an operation over a growing log left
+//! records undecided in it, and the logs whose earlier records (the head of a stream, cut by its
+//! ring) were gone when it was made of them: a closing alone may have had its opening there, a run
+//! or a count may be cut. They are about how an answer was found, so an empty value and no
 //! value have them too. A value and its caveats go together (Caveated): an operation takes its
 //! operands so and joins their caveats into its result; a flag, not a count, so that a value
 //! joined with itself or cut keeps a true caveat (which records and how many: the operation
@@ -9,6 +11,7 @@
 module log_algebra.caveats;
 
 import domain.document_id : DocumentId;
+import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading;
 
 //! @brief The caveats of a value: none (Caveats.init) mostly
@@ -16,35 +19,57 @@ struct Caveats
 {
     immutable(DocumentId)[] unaligned; //!< logs related by their time while their clocks are not aligned, in order
     bool undecided; //!< an operation the value was made of left records undecided (a growing log)
+    immutable(DocumentId)[] trimmed; //!< logs whose earlier records were gone when the value was made of them, in order
 
     //! @returns true if there are none
     bool empty() const pure nothrow @nogc
     {
-        return unaligned.length == 0 && !undecided;
+        return unaligned.length == 0 && !undecided && trimmed.length == 0;
     }
 
     //! @returns the caveats of both
     Caveats join(const Caveats other) const pure nothrow
     {
-        if (other.unaligned.length == 0)
-            return Caveats(unaligned, undecided || other.undecided);
-        if (unaligned.length == 0)
-            return Caveats(other.unaligned, undecided || other.undecided);
+        return Caveats(joined(unaligned, other.unaligned), undecided || other.undecided,
+            joined(trimmed, other.trimmed));
+    }
+
+    // The logs of both, each in order, once each and in order
+    private static immutable(DocumentId)[] joined(immutable(DocumentId)[] a, immutable(DocumentId)[] b) pure nothrow
+    {
+        if (b.length == 0)
+            return a;
+        if (a.length == 0)
+            return b;
         immutable(DocumentId)[] logs;
         size_t i, j;
-        while (i < unaligned.length || j < other.unaligned.length)
+        while (i < a.length || j < b.length)
         {
-            const fromThis = j == other.unaligned.length
-                || (i < unaligned.length && unaligned[i].toInt <= other.unaligned[j].toInt);
-            const log = fromThis ? unaligned[i] : other.unaligned[j];
-            if (fromThis)
+            const fromA = j == b.length || (i < a.length && a[i].toInt <= b[j].toInt);
+            const log = fromA ? a[i] : b[j];
+            if (fromA)
                 ++i;
             else
                 ++j;
             if (logs.length == 0 || logs[$ - 1] != log)
                 logs ~= log;
         }
-        return Caveats(logs, undecided || other.undecided);
+        return logs;
+    }
+
+    //! @returns the caveat of a value made of `set` by `reading` of its log: the log if records of
+    //!   `set` are before its first record left, gone (one that lost none is as whole as it was)
+    static Caveats losing(const ComputedRecords set, in LogReading reading) pure nothrow
+    {
+        if (set.numbers.empty || set.numbers.at(0) >= reading.first)
+            return Caveats.init;
+        return headless(reading);
+    }
+
+    //! @returns the caveat of every record of the log by `reading`: the log if its head is gone
+    static Caveats headless(in LogReading reading) pure nothrow
+    {
+        return reading.first == 0 ? Caveats.init : Caveats(null, false, [reading.log.log]);
     }
 
     //! @returns the caveat of relating the logs of `a` and `b` by time: theirs if their clocks
@@ -68,6 +93,13 @@ struct Caveated(T)
     Caveats caveats; //!< none mostly
 }
 
+//! @returns the caveats of what is made of `set` by `reading` of its log: its own, and its records
+//!   gone by then (Caveats.losing). Every operation that reads a set takes them so
+Caveats caveatsBy(const Caveated!ComputedRecords set, in LogReading reading) pure nothrow
+{
+    return set.caveats.join(Caveats.losing(set.value, reading));
+}
+
 @("Caveats.join: the logs of both, once each and in order; undecided if either is")
 unittest
 {
@@ -78,6 +110,35 @@ unittest
     assert(!b.join(b).undecided);
     assert(Caveats.init.empty && !a.empty && !Caveats(null, true).empty);
     assert(a.join(Caveats.init) == a);
+}
+
+@("Caveats.join: the logs trimmed of both, apart from those not aligned")
+unittest
+{
+    Caveats a, b;
+    a.trimmed = [DocumentId(2)];
+    b.trimmed = [DocumentId(1), DocumentId(2)];
+    b.unaligned = [DocumentId(3)];
+    assert(a.join(b).trimmed == [DocumentId(1), DocumentId(2)] && a.join(b).unaligned == [DocumentId(3)]);
+    assert(b.join(a) == a.join(b) && a.join(Caveats.init) == a && Caveats.init.join(a) == a);
+    assert(!a.empty);
+}
+
+@("Caveats.losing, headless: the log if records of the set, or of the log, are gone")
+unittest
+{
+    import log_algebra.log_ref : LogRef;
+    import log_algebra.numbers : RecordNumbers;
+
+    LogReading reading = LogReading(LogRef(DocumentId(4), 1), 10);
+    const set = ComputedRecords(reading, RecordNumbers.of([5, 7]));
+    assert(Caveats.losing(set, reading).empty && Caveats.headless(reading).empty);
+    reading.first = 5;
+    assert(Caveats.losing(set, reading).empty, "each of its records is there");
+    assert(Caveats.headless(reading).trimmed == [DocumentId(4)]);
+    reading.first = 6;
+    assert(Caveats.losing(set, reading).trimmed == [DocumentId(4)]);
+    assert(Caveats.losing(ComputedRecords(reading), reading).empty, "an empty set lost none");
 }
 
 @("Caveats.relating: the logs of two readings if their clocks are not aligned")

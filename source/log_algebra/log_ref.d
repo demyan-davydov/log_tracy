@@ -18,7 +18,8 @@ struct LogRef
     }
 }
 
-//! A reading of a log a value was computed of: the log, and how many records it had then
+//! A reading of a log a value was computed of: the log, and which records it had then: from `first`
+//! to `snapshot`, none if that is not above (of two readings shared: none was in both)
 struct LogReading
 {
     import log_algebra.clock : LogClock;
@@ -27,10 +28,12 @@ struct LogReading
     size_t snapshot; //!< how many records the log had when the value was computed
     LogClock clock; //!< the clock of the log the value was computed by (given by the evaluation)
     bool growing; //!< more records could come after the snapshot (domain Records.growing)
+    size_t first; //!< the first record read then (domain Records.first): those before it are gone, or going
 }
 
 //! @returns the reading of what an operation over values of the readings `x` and `y` gives:
-//!   the shorter one (a record past it was not judged by both)
+//!   from the later first record (those before it are gone) to the shorter snapshot (a record
+//!   past it was not judged by both), growing as the shorter one is
 //! @throws CoreException: badArgument for different logs, logClosed for different generations
 //!   of one (numbers of a log read anew no longer hold) or different clocks (times on the
 //!   common axis no longer hold)
@@ -47,7 +50,9 @@ LogReading sharedReading(in LogReading x, in LogReading y, string where) pure
     if (x.clock != y.clock)
         throw logClosed(where, "the clock of the log was set anew since one of the values was found: their times no longer hold",
             "find them again");
-    return x.snapshot <= y.snapshot ? x : y;
+    LogReading shared_ = x.snapshot <= y.snapshot ? x : y;
+    shared_.first = x.first > y.first ? x.first : y.first;
+    return shared_;
 }
 
 //! @returns true if a value of the reading `value` may change when the log grows: the log
@@ -81,6 +86,19 @@ unittest
     assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "unite");
     e = collectException!CoreException(sharedReading(long_, LogReading(LogRef(DocumentId(1), 3), 10), "unite"));
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed);
+}
+
+@("sharedReading: the later first record and the shorter snapshot, whichever of the two has them")
+unittest
+{
+    const log = LogRef(DocumentId(1), 2);
+    LogReading early = LogReading(log, 40), late = LogReading(log, 100);
+    late.first = 30;
+    const shared_ = sharedReading(early, late, "x");
+    assert(shared_.first == 30 && shared_.snapshot == 40);
+    assert(sharedReading(late, early, "x") == shared_);
+    early.snapshot = 20;
+    assert(sharedReading(early, late, "x").first == 30, "no record of both: an empty reading, no error");
 }
 
 @("sharedReading: values of one log by different clocks are of a log closed; the shorter one is growing or not")

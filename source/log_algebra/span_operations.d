@@ -9,8 +9,8 @@
 module log_algebra.span_operations;
 
 import domain.document_id : DocumentId;
-import log_algebra.caveats : Caveated, Caveats;
-import log_algebra.computed_records : ComputedRecords;
+import log_algebra.caveats : Caveated, Caveats, caveatsBy;
+import log_algebra.computed_records : ComputedRecords, heldBy;
 import log_algebra.key : Key, KeyKind;
 import log_algebra.log_source : Direction, LogSources;
 import log_algebra.predicate : Predicate;
@@ -57,15 +57,16 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
     KeyTable!() keys;
     const marked = source.mark(set, [P.compile(open, columns, op), P.compile(close, columns, op)], compiledKey, keys, op);
     const reading = marked.reading;
-    const numbers = set.numbers.cut(0, reading.snapshot);
+    const numbers = heldBy(set.numbers, reading);
     if (numbers.empty)
-        return Caveated!SpanSet(SpanSet.of(null, [reading], key), base.caveats);
+        return Caveated!SpanSet(SpanSet.of(null, [reading], key),
+            caveatsBy(base, reading));
     const lastRecord = numbers.at(numbers.length - 1);
     auto spans = pairBlocks(reading.log.log, marked.rows, BlockRules(1, 2, maxSpan.ns), lastRecord);
     bool unclosed;
     foreach (ref span; spans)
         unclosed |= span.block.status == SpanStatus.unclosed;
-    Caveats caveats = base.caveats;
+    Caveats caveats = caveatsBy(base, reading);
     if (unclosed)
     {
         // Their end is the last record of the base: the last time up to it, read once
@@ -122,7 +123,8 @@ Caveated!SpanSet gapRuns(LogSources logs, const Caveated!ComputedRecords a, Elap
         runs = gapRunsOf(reading.log.log, keyed, gap.ns, true);
     }
     // Its last runs may go on with the next records of a growing log
-    const caveats = a.caveats.join(Caveats(null, points && mayGrow(reading, source.reading)));
+    const caveats = caveatsBy(a, reading)
+        .join(Caveats(null, points && mayGrow(reading, source.reading)));
     return Caveated!SpanSet(SpanSet.of(runs, [reading], key), caveats);
 }
 
@@ -160,7 +162,8 @@ private Caveated!SpanSet picked(const Caveated!SpanSet s, scope bool delegate(re
     return Caveated!SpanSet(s.value.withSpans(kept), s.caveats);
 }
 
-//! @returns the first record of each span of `s` of the log `log`, as the evaluation reads it
+//! @returns the first record of each span of `s` of the log `log`, as the evaluation reads it;
+//!   marked if one is gone
 //! @throws CoreException: logClosed, cancelled (LogSources.of)
 Caveated!ComputedRecords starts(LogSources logs, const Caveated!SpanSet s, DocumentId log)
 {
@@ -183,6 +186,8 @@ private Caveated!ComputedRecords bounds(string op, LogSources logs, const Caveat
     LogReading reading;
     if (!s.value.readingOf(log, now.clock, reading))
         return Caveated!ComputedRecords(ComputedRecords(now, RecordNumbers.init), s.caveats);
+    if (now.first > reading.first)
+        reading.first = now.first;
     uint[] numbers;
     foreach (ref span; s.value.ofLog(log).spans)
     {
@@ -190,14 +195,17 @@ private Caveated!ComputedRecords bounds(string op, LogSources logs, const Caveat
         if (record < reading.snapshot)
             numbers ~= cast(uint) record;
     }
-    return Caveated!ComputedRecords(ComputedRecords(reading, RecordNumbers.of(numbers)), s.caveats);
+    const all = ComputedRecords(reading, RecordNumbers.of(numbers));
+    return Caveated!ComputedRecords(ComputedRecords(reading, heldBy(all.numbers, reading)),
+        s.caveats.join(Caveats.losing(all, reading)));
 }
 
 //! @returns a row a span of `s`, in its order: log, first and last records, start (on the
 //!   common axis, by the clock of the evaluation), duration, status, depth; no start and
 //!   duration for a span without time; then the cells of the key its spans were made by
 //!   (SpanSet.key; none: no fields), as groupBy has them: read from the first record of the span
-//!   (of a closing alone, by the closing expression). The caveats of `s`
+//!   (of a closing alone, by the closing expression); no value, marked, where that record is gone.
+//!   The caveats of `s`
 //! @throws CoreException: badArgument for a key the log can't take, or of columns of other
 //!   kinds in the logs of `s`; logClosed, cancelled
 Caveated!Table durations(LogSources logs, const Caveated!SpanSet s)
@@ -227,7 +235,7 @@ Caveated!Table durations(LogSources logs, const Caveated!SpanSet s)
             row ~= keys.cellsOf(span);
         builder.addRow(row);
     }
-    return Caveated!Table(builder.build(), s.caveats);
+    return Caveated!Table(builder.build(), s.caveats.join(keys.caveats));
 }
 
 // The cells of the keys of spans, read from their first records: for each first record, its
@@ -238,6 +246,7 @@ private struct SpanKeys
 
     immutable(Field)[] fields;
     immutable(Cell)[][uint][DocumentId] byRecord; // the cells of both roles, one after the other
+    Caveats caveats; // the logs whose first records of spans are gone
 
     // The cells of the key of `span`, read from its first record in its role
     Cell[] cellsOf(ref const Span span) const
@@ -306,8 +315,10 @@ private SpanKeys spanKeys(LogSources logs, const SpanSet s, const Key key)
         }
 
         immutable(Cell)[][uint] ofLog;
-        foreach (ref row; source.rowsOf(ComputedRecords(reading, RecordNumbers.of(firsts)), &rowOf, op))
+        const firstRecords = ComputedRecords(reading, RecordNumbers.of(firsts));
+        foreach (ref row; source.rowsOf(firstRecords, &rowOf, op))
             ofLog[row.record] = row.cells;
+        keys.caveats = keys.caveats.join(Caveats.losing(firstRecords, source.reading));
         keys.byRecord[log] = ofLog;
     }
     return keys;
@@ -872,4 +883,77 @@ unittest
     const both = Caveated!SpanSet(SpanSet.of(s1.value.spans ~ s2.value.spans, s1.value.readings ~ s2.value.readings,
         Key.byColumns(["channel"])));
     assert(errorOf(durations(t.evaluation, both)).error.kind == CoreErrorKind.badArgument);
+}
+
+version (unittest)
+{
+    // Frames 0 to 5 over a ring: a block of 0 to 2, then one of 3 to 4; and what an evaluation made
+    // of all of them before the first one went
+    private struct TrimmedFrames
+    {
+        RecordStore store;
+        Caveated!ComputedRecords every;
+        Caveated!SpanSet spans;
+
+        static TrimmedFrames of()
+        {
+            import domain.index.test_store : ringStore;
+            import formats.can.candump : CandumpFormat;
+
+            TrimmedFrames f;
+            f.store = ringStore("(1.000000) can0 123#AA\n(2.000000) can0 123#CC\n(3.000000) can0 123#BB\n"
+                ~ "(14.000000) can0 123#AA\n(15.000000) can0 123#BB\n(16.000000) can0 123#CC\n", new CandumpFormat());
+            {
+                auto early = TestEvaluation([one: f.store]);
+                f.every = all(early.evaluation, one);
+                f.spans = blocks(early.evaluation, f.every, data("AA"), data("BB"), Key.byColumns(["channel"]));
+            }
+            assert(recordsOf(f.spans) == [Interval(0, 2), Interval(3, 4)] && f.spans.caveats.empty);
+            f.store.trim(f.store.records.offsetOf(1));
+            assert(f.store.first == 1);
+            return f;
+        }
+    }
+}
+
+@("blocks, gapRuns: of a log whose head went, marked: a closing may be alone, a run cut; so of a set made before")
+unittest
+{
+    auto f = TrimmedFrames.of();
+    auto t = TestEvaluation([one: f.store]);
+    foreach (base; [all(t.evaluation, one), f.every])
+    {
+        const s = blocks(t.evaluation, base, data("AA"), data("BB"));
+        assert(recordsOf(s) == [Interval(2, 2), Interval(3, 4)]);
+        assert(s.value.spans[0].block.status == SpanStatus.orphanClose && s.caveats.trimmed == [one]);
+        const runs = gapRuns(t.evaluation, base, Elapsed(5 * second));
+        assert(recordsOf(runs) == [Interval(1, 2), Interval(3, 5)] && runs.caveats.trimmed == [one]);
+    }
+}
+
+@("starts, ends: the records left of spans made before the head of their log went, marked if one is gone")
+unittest
+{
+    auto f = TrimmedFrames.of();
+    auto t = TestEvaluation([one: f.store]);
+    const first = starts(t.evaluation, f.spans, one), last = ends(t.evaluation, f.spans, one);
+    assert(first.value.numbers.array == [3] && first.value.reading.first == 1 && first.caveats.trimmed == [one]);
+    assert(last.value.numbers.array == [2, 4] && last.caveats.empty);
+}
+
+@("durations: a span whose first record is gone has its time, no key: marked")
+unittest
+{
+    import log_algebra.table : Cell, NoValue;
+    import std.sumtype : match;
+
+    auto f = TrimmedFrames.of();
+    auto t = TestEvaluation([one: f.store]);
+    const made = durations(t.evaluation, f.spans);
+    const table = made.value;
+    const key = table.fields.length - 1;
+    assert(table.rowCount == 2 && made.caveats.trimmed == [one]);
+    assert(table.cell(0, table.fieldIndex("duration")).match!((long v) => v, _ => -1) == 2 * second);
+    assert(table.cell(0, key).match!((NoValue _) => true, _ => false));
+    assert(table.cell(1, key).match!((string v) => v, _ => "") == "can0");
 }

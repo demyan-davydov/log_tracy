@@ -219,7 +219,8 @@ final class WindowMcpHost : McpControl
     {
         McpFinding[] found;
         foreach (f; summaryOf(number).findings)
-            found ~= McpFinding(f.id, f.log.path, f.log.choice, f.log.stamp, f.records, f.count, f.comment);
+            found ~= McpFinding(f.id, f.log.path, f.log.choice, f.log.stamp, f.records, f.count, f.comment,
+                f.log.id, f.log.generation);
         return found;
     }
 
@@ -579,6 +580,18 @@ final class WindowStoreThread : StoreThread
         }
     }
 
+    // Stopped too: the event loop may go on (the server restarts)
+    void later(void delegate() nothrow work) nothrow
+    {
+        if (Thread.getThis is _owner)
+            return work();
+        try
+            _post(work);
+        catch (Exception) // no window any more: its documents are closed by the exit
+        {
+        }
+    }
+
     //! @brief From now on a work of another thread is refused at once (StoreStopping), one
     //! waiting too: after the event loop nobody takes them. A work of the window's thread
     //! still runs. On the window's thread
@@ -736,6 +749,25 @@ unittest
     bool own;
     store.run({ own = true; });
     assert(own, "the window's own work still runs: the sessions end on it");
+}
+
+@("WindowStoreThread.later: a work of another thread runs on the window's, of a store stopped too: the window may go on")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+
+    auto loop = new TestLoop;
+    scope (exit)
+        loop.end();
+    auto store = new WindowStoreThread(&loop.post, 5.seconds);
+    store.stop();
+    shared bool ran;
+    auto other = new Thread({ store.later(() nothrow { atomicStore(ran, true); }); });
+    other.start();
+    other.join();
+    waitFor(() => atomicLoad(ran));
+    assert(atomicLoad(ran));
 }
 
 @("WindowMcp: serves on its port and names it in the endpoint file; stopped, it ends the sessions and removes the file")
@@ -1177,6 +1209,16 @@ unittest
         && journal[0]["arguments"].str.canFind("a.log") && journal[$ - 1]["tool"].str == "add_finding", journal.to!string);
     assert(journal[0]["started"].integer > 0 && journal[0]["took"].integer >= 0);
     assert(t.host.journalJson(7) == "[]");
+
+    // Of another log: its id and generation differ, each in its place
+    const other = buildPath(t.folder, "b.log");
+    write(other, "one\n");
+    post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "open_log",`
+        ~ ` "arguments": {"path": "` ~ other ~ `"}}}`);
+    waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add_finding",`
+        ~ ` "arguments": {"log": 2, "records": "0", "comment": "there"}}}`).canFind("isError"));
+    const second = t.host.findings(1)[1];
+    assert(second.path == other && second.log == 2 && second.generation == 1, second.to!string);
 }
 
 @("WindowMcpHost: the sessions of a server restarted stay, ended so; the new ones are numbered on")

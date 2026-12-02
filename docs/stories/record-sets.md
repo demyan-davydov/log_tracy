@@ -313,7 +313,9 @@ MCP. Ничего о выводе для модели, сессиях, имен�
   `localNoZone`, `localNoYear`, `sinceBoot`, по умолчанию из `TimeKind`), сдвиг; время
   записи на общей оси. Только движку; ниже спустить, когда появится второй потребитель.
 - `log_algebra/core_error` — `CoreError {kind, where, message, hint}`; `kind`:
-  `badArgument`, `cancelled`, `logClosed` (закрыт или другое поколение), `internal`.
+  `badArgument`, `cancelled`, `logClosed` (закрыт или другое поколение), `roomNeeded` (кольцу потока
+  понадобилось место), `internal`. Про потоки с обрезанным началом (`roomNeeded`,
+  `LogReading.first`, `Caveats.trimmed`) — `docs/stories/mcp.md`, этапы 3 и 4 плана о них.
   Внутри — исключение, наружу — структура; `where` — операция скрипта.
 - `log_algebra/predicate` — дерево `and/or/not` над условиями колонок (раздел 3);
   реализует `LogFilter!wchar` (его ждут `scanMatches`, `foldRecords`); `or` из регулярок —

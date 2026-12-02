@@ -77,7 +77,7 @@ class MainWindow : SciterWindow
         auto source = TableSource(_session, _session.findDocument(shown.doc), shown.search, _tables.hostOf(shown.doc), _tables.wrapPayload,
             _tables.dateOrder);
         return new LogTableBehavior(source, _tables.look,
-            TableHooks(id, (TableControl control) { _tables.attached(id, control, hears); }, &_tables.detached, &_tableCalls.put));
+            TableHooks(id, (TableControl control) { _tables.attached(id, control, hears, shown.doc); }, &_tables.detached, &_tableCalls.put));
     }
 
     /// The menu of the window on `platform`, in the language of the interface
@@ -97,7 +97,7 @@ class MainWindow : SciterWindow
         _tables = new LogTables;
         _session.subscribeDocumentClosed((DocumentId docId) { _tables.documentClosed(cast(int) docId.toInt()); });
         _session.useTranslations(builtInCatalogs());
-        _session.setRowsSelected(&rowsSelectedOfScript);
+        _session.setRowsSelected(&_tables.pickedIn);
 
         import sciter.capi.def;
 
@@ -549,21 +549,6 @@ class MainWindow : SciterWindow
         }
         if (_session.settingsDue)
             _session.saveSettings(appStateOfScript());
-    }
-
-    /// The rows selected in the tables of the tab `docId`: getSelectedRows() of the script,
-    /// "{}" if it can't be had (the window closes)
-    private string rowsSelectedOfScript(int docId)
-    {
-        if (_session.closing)
-            return "{}";
-        try
-            return callScript("getSelectedRows", docId).to!(const(wchar)[])().toUTF8();
-        catch (Exception e)
-        {
-            writeln("Failed to call getSelectedRows() ", e.msg);
-            return "{}";
-        }
     }
 
     /// The state of the script: its getAppState(), "{}" if it can't be had
