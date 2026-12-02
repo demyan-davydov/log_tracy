@@ -247,7 +247,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
   kept by id; the state of a file by a mark, `mark` and `stateTip` of its row; its type on a plate
   of the class `formatClass`, a look of a type of its own in `file-formats.css`): read on show, on a language change, on reopen, and by `onAttachmentsChanged`
-  at most every 250 ms (`throttle.js`), never by `updateFileInfo`. Save... of the file selected, in its row:
+  at most every 250 ms (`throttle.js`), never by `updateFileInfo`. Save... (an icon button) of the file selected, in its row:
   its name with `.incomplete` (`saveName`), refused with its reason (`saveRefusal`), the save in the
   background of the backend, one in the application (the module's `save`): its line under the files
   (`saveStatus`) is the same on the File Info page of every document, followed by the pane shown

@@ -259,7 +259,7 @@ export class AttachmentPanel {
                         <span class="attachment-mark" />
                         <span class="attachment-detail"><span class="attachment-size" /><span class="file-format" /></span>
                         <span class="btn-copy-attachment" title={tr("Copy")} />
-                        <span class="text-link btn-save-attachment">{tr("Save...")}</span>
+                        <span class="btn-save-attachment" title={tr("Save...")} />
                     </div>
                 </li>);
         }
@@ -270,7 +270,8 @@ export class AttachmentPanel {
             const mark = item.$(".attachment-mark");
             if (mark.getAttribute("mark") !== row.mark) mark.setAttribute("mark", row.mark);
             if (mark.getAttribute("title") !== row.stateTip) mark.setAttribute("title", row.stateTip);
-            setText(item.$(".btn-save-attachment"), tr("Save...")); // the items stay over a change of the language
+            const saveButton = item.$(".btn-save-attachment"); // the items stay over a change of the language
+            if (saveButton.getAttribute("title") !== tr("Save...")) saveButton.setAttribute("title", tr("Save..."));
             const copy = item.$(".btn-copy-attachment");
             if (copy.getAttribute("title") !== tr("Copy")) copy.setAttribute("title", tr("Copy"));
             setClass(copy, "refused", copyKind(row, this.imageFailed) === null);

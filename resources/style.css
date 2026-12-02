@@ -1250,11 +1250,6 @@ input[type=text].filter-name-edit {
     text-overflow: ellipsis; /* pieces, not a path */
 }
 
-.attachment-line2 > .btn-save-attachment {
-    margin-left: 8dip;
-    white-space: nowrap;
-}
-
 .btn-copy-attachment + .btn-save-attachment {
     margin-left: 4dip; /* closer to the button before it than to the size */
 }
@@ -1266,29 +1261,35 @@ input[type=text].filter-name-edit {
     visibility: hidden;
 }
 
-/* Copy: an icon button before Save..., its ground lit under the mouse; grey and dead where nothing can be copied */
-.btn-copy-attachment {
+/* Copy and Save...: icon buttons, their ground lit under the mouse; grey and dead where nothing can be done */
+.btn-copy-attachment,
+.btn-save-attachment {
     height: *; /* the height of the line, which the text sets: the button has none of its own */
     width: 18dip; /* no way to tell a width to follow the height: a size that fits the line (about a square) */
     min-width: 18dip;
     margin: 0 0 0 8dip;
     border-radius: 4dip;
-    foreground-image: url(icons/copy.svg);
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
     foreground-size: auto 80%; /* the icon is 80% of the button's height, its proportions kept */
     stroke: var(--text-row-selected);
 }
 
-.btn-copy-attachment:hover {
+.btn-copy-attachment { foreground-image: url(icons/copy.svg); }
+.btn-save-attachment { foreground-image: url(icons/export.svg); }
+
+.btn-copy-attachment:hover,
+.btn-save-attachment:hover {
     background: var(--tab-close-hover);
 }
 
-.btn-copy-attachment.refused {
+.btn-copy-attachment.refused,
+.btn-save-attachment.refused {
     opacity: 0.4;
 }
 
-.btn-copy-attachment.refused:hover {
+.btn-copy-attachment.refused:hover,
+.btn-save-attachment.refused:hover {
     background: none;
 }
 
@@ -1521,7 +1522,6 @@ input[type=text].filter-name-edit {
 /* Save... that can't save the file now: a "not possible" mark on hover, why when pressed */
 .btn-save-attachment.refused {
     cursor: not-allowed;
-    color: var(--text-label);
 }
 
 /* The save of the application, under the files: how far it got and Cancel while it runs, then where
