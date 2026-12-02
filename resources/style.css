@@ -1495,8 +1495,6 @@ input[type=text].filter-name-edit {
 .preview-note {
     padding-top: 4pt;
     color: var(--text-label);
-    behavior: selectable;
-    cursor: text;
 }
 
 /* A note alone in the part: on a plate as the type of a file (.file-format), in the middle of what is left
