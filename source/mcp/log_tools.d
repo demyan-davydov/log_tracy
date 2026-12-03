@@ -383,6 +383,21 @@ private string grouped(ulong n)
     return format!"%,d"(n);
 }
 
+//! @returns the shortest text of `x` that reads back as it
+string realText(double x)
+{
+    import std.conv : to;
+    import std.format : format;
+
+    foreach (precision; 1 .. 18)
+    {
+        const text = format!"%.*g"(precision, x);
+        if (text.to!double == x)
+            return text;
+    }
+    return format!"%.17g"(x);
+}
+
 // A size in bytes as people read it: "95.4 MB"
 package string bytesText(ulong bytes)
 {
@@ -822,4 +837,11 @@ unittest
         const listed = call(f.tools, "list_logs");
         assert(!listed.isError, listed.text);
     }
+}
+
+@("realText: the shortest text of a fraction that reads back as it")
+unittest
+{
+    assert(realText(2.5) == "2.5" && realText(0.1) == "0.1" && realText(-3) == "-3");
+    assert(realText(174_884.86010742188) == "174884.86010742188");
 }

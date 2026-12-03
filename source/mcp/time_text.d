@@ -47,6 +47,14 @@ string timeText(long nanoseconds, TimeKind kind, immutable TimeZone zone)
     return text ~ format!"%s%02d:%02d"(sign, magnitude / 60, magnitude % 60);
 }
 
+//! @returns a time on the axis as UTC: 2025-11-03T09:19:51.123+00:00
+string utcText(long ns)
+{
+    import std.datetime.timezone : UTC;
+
+    return timeText(ns, TimeKind.Absolute, UTC());
+}
+
 //! @returns a duration of `units` 1/unitsPerSecond of a second, in seconds with the digits
 //!   of its units: 12345 of 1/10000 s is `1.2345`
 string durationText(long units, long unitsPerSecond)

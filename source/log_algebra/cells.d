@@ -12,10 +12,12 @@ import log_algebra.table : Cell, CellType, Field;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
 
-//! @returns the fields of the values of `columns`: `col.<id>` each, of the type of its kind
+//! @returns the fields of the values of `columns`: `col.<id>` each, of the type of its kind (a
+//!   time since boot a duration)
 immutable(Field)[] columnFields(const(ColumnInfo)[] columns) pure nothrow
 {
     import log_core.log_format : ColumnKind;
+    import log_core.log_message : TimeKind;
     import std.exception : assumeUnique;
 
     auto fields = new Field[columns.length];
@@ -25,7 +27,8 @@ immutable(Field)[] columnFields(const(ColumnInfo)[] columns) pure nothrow
         final switch (column.kind)
         {
         case ColumnKind.Time:
-            type = CellType.time;
+            // A time since boot is the length since the boot: no time of the axis of UTC
+            type = column.timeKind == TimeKind.SinceBoot ? CellType.duration : CellType.time;
             break;
         case ColumnKind.Duration:
             type = CellType.duration;
@@ -154,6 +157,17 @@ version (unittest)
     {
         return cell.match!((long n) => n, _ => long.min);
     }
+}
+
+@("columnFields: a time since boot is a duration: no time of the axis of UTC")
+unittest
+{
+    import log_core.log_format : ColumnKind;
+
+    const boot = ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.SinceBoot);
+    assert(columnFields([boot]) == [Field("col.time", CellType.duration)]);
+    const local = ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.LocalNoYear);
+    assert(columnFields([local]) == [Field("col.time", CellType.time)], "a local time is a time, as UTC as it can be");
 }
 
 @("columnFields: col.<id> a column, of a type by its kind")

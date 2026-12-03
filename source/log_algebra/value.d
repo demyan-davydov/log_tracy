@@ -21,10 +21,23 @@ struct Number
     long value;
 }
 
+//! A number with a fraction: what a program computed (a length in milliseconds, a ratio)
+struct Real
+{
+    double value;
+}
+
 //! A time on the common axis, nanoseconds
 struct Moment
 {
     long ns;
+}
+
+//! @returns `ns` nanoseconds in milliseconds with the fraction, as exact as a double holds it:
+//!   a time or a length as a script and an answer count it
+double milliseconds(long ns) pure nothrow @nogc @safe
+{
+    return cast(double)(ns / 1_000_000) + cast(double)(ns % 1_000_000) / 1e6;
 }
 
 //! A duration, nanoseconds
@@ -42,7 +55,7 @@ struct RecordRef
 
 //! A scalar value: NoValue where a question has no answer for the data (the first time of a
 //! set without one), as NULL of SQL is a value of any scalar type
-alias Scalar = SumType!(NoValue, Number, Moment, Elapsed, RecordRef);
+alias Scalar = SumType!(NoValue, Number, Real, Moment, Elapsed, RecordRef);
 
 //! A computed value, without its caveats
 alias Datum = SumType!(ComputedRecords, SpanSet, TimeWindows, Table, Scalar);
@@ -57,37 +70,55 @@ Value toValue(T)(const Caveated!T given)
 }
 
 //! @returns the bytes of memory `value` holds: what a place that keeps values counts them by
-//! @throws CoreException (internalFault) for a kind that can't be kept yet: only record sets
-//!   and numbers can, the others come with the operations that give them
+//! @throws CoreException (internalFault) for a kind that can't be kept yet: spans, windows and a
+//!   table with a field of sets or spans come with the operations that give them
 size_t bytesOf(const Value value)
 {
     import std.sumtype : match;
 
-    return value.value.match!((const ComputedRecords set) => set.bytes, (const Scalar s) => s.match!(
-        (const Number _) => Value.sizeof, (_) => cannotKeep!size_t), (_) => cannotKeep!size_t);
+    return value.value.match!((const ComputedRecords set) => set.bytes, (const Scalar _) => Value.sizeof,
+        (const Table table) => Value.sizeof + keptTable(table).bytes, (_) => cannotKeep!size_t);
 }
 
-//! @returns the logs `value` is of, in order: its numbers hold for those readings only
+//! @returns the logs `value` is of, each with the reading of it (generation) its numbers hold
+//!   for: none for a value of its own (a scalar but a record, a table of values)
 //! @throws CoreException (internalFault) as bytesOf
-immutable(DocumentId)[] logsOf(const Value value)
+immutable(LogRef)[] logsOf(const Value value)
 {
     import std.sumtype : match;
 
-    return value.value.match!((const ComputedRecords set) => [set.reading.log.log].idup,
-        (const Scalar s) => s.match!((const Number _) => (immutable(DocumentId)[]).init,
-            (_) => cannotKeep!(immutable(DocumentId)[])), (_) => cannotKeep!(immutable(DocumentId)[]));
+    return value.value.match!((const ComputedRecords set) => [set.reading.log].idup,
+        (const Scalar s) => s.match!((const RecordRef r) => [r.log].idup, (_) => (immutable(LogRef)[]).init),
+        (const Table table) {
+            keptTable(table);
+            return (immutable(LogRef)[]).init;
+        }, (_) => cannotKeep!(immutable(LogRef)[]));
 }
 
-//! @returns `value` in memory of its own, to be kept: a cut of a bigger set is no slice of its array
+//! @returns `value` in memory of its own, to be kept: a cut of a bigger set is no slice of its
+//!   array; a scalar and a table are (a table shares only its immutable rows)
+//! @throws CoreException (internalFault) as bytesOf
 Value compacted(const Value value)
 {
     import std.sumtype : match;
 
+    Value copy = value;
     return value.value.match!((const ComputedRecords set) => Value(Datum(set.compacted), value.caveats),
-        (const Scalar s) => s.match!((const Number _) {
-            Value copy = value;
+        (const Scalar _) => copy, (const Table table) {
+            keptTable(table);
             return copy;
-        }, (_) => cannotKeep!Value), (_) => cannotKeep!Value);
+        }, (_) => cannotKeep!Value);
+}
+
+// `table`, if it can be kept: a table of values, no field of sets or spans
+private const(Table) keptTable(const Table table)
+{
+    import log_algebra.table : CellType;
+
+    foreach (ref field; table.fields)
+        if (field.type == CellType.records || field.type == CellType.spans)
+            return cannotKeep!(const Table);
+    return table;
 }
 
 private T cannotKeep(T)()
@@ -155,7 +186,7 @@ unittest
     static assert(!__traits(compiles, toValue(Caveated!int(1))), "no value of the record sets");
 }
 
-@("bytesOf: the cut of a set, not the whole; a number a value; the other kinds not")
+@("bytesOf: the cut of a set, not the whole; a scalar a value; a table its cells; a table of sets not")
 unittest
 {
     import log_algebra.caveats : Caveats;
@@ -168,16 +199,16 @@ unittest
     const big = ComputedRecords(reading, RecordNumbers.of([1, 2, 3, 4, 5, 6, 7, 8]));
     const set = Value(Datum(ComputedRecords(reading, big.numbers.cut(2, 5))), Caveats(null, true));
     assert(bytesOf(set) == ComputedRecords.sizeof + 3 * uint.sizeof, "the cut, not the whole");
-    assert(bytesOf(Value(Datum(Scalar(Number(7))))) == Value.sizeof);
-    foreach (refused; [Value(Datum(Table.init)), Value(Datum(Scalar(Moment(5)))),
-        Value(Datum(Scalar(RecordRef(LogRef(DocumentId(1), 2), 4))))])
-    {
-        auto e = collectException!CoreException(bytesOf(refused));
-        assert(e !is null && e.error.kind == CoreErrorKind.internal && e.error.where == "keep");
-    }
+    foreach (scalar; [Scalar(Number(7)), Scalar(Real(2.5)), Scalar(Moment(5)), Scalar(Elapsed(5)),
+            Scalar(RecordRef(LogRef(DocumentId(1), 2), 4))])
+        assert(bytesOf(Value(Datum(scalar))) == Value.sizeof);
+    const table = testTable();
+    assert(bytesOf(Value(Datum(table))) == Value.sizeof + table.bytes);
+    auto e = collectException!CoreException(bytesOf(Value(Datum(tableOfSets()))));
+    assert(e !is null && e.error.kind == CoreErrorKind.internal && e.error.where == "keep");
 }
 
-@("logsOf: the log of a set, none for a number, a fault for the other kinds")
+@("logsOf: the reading of a log of a set or a record; none for a value of its own; a fault for a table of sets")
 unittest
 {
     import log_algebra.core_error : CoreException;
@@ -185,15 +216,18 @@ unittest
     import log_algebra.numbers : RecordNumbers;
     import std.exception : collectException;
 
-    const reading = LogReading(LogRef(DocumentId(3), 2), 100);
-    const set = Value(Datum(ComputedRecords(reading, RecordNumbers.of([1, 2]))));
-    assert(logsOf(set) == [DocumentId(3)]);
-    assert(logsOf(Value(Datum(Scalar(Number(7))))).length == 0);
-    assert(collectException!CoreException(logsOf(Value(Datum(Table.init)))) !is null);
-    assert(collectException!CoreException(logsOf(Value(Datum(Scalar(Moment(5)))))) !is null);
+    const log = LogRef(DocumentId(3), 2);
+    const set = Value(Datum(ComputedRecords(LogReading(log, 100), RecordNumbers.of([1, 2]))));
+    assert(logsOf(set) == [log]);
+    assert(logsOf(Value(Datum(Scalar(RecordRef(log, 4))))) == [log]);
+    foreach (own; [Scalar(Number(7)), Scalar(Real(2.5)), Scalar(Moment(5)), Scalar(Elapsed(5))])
+        assert(logsOf(Value(Datum(own))).length == 0);
+    assert(logsOf(Value(Datum(testTable()))).length == 0, "a table of values is of no log");
+    assert(collectException!CoreException(logsOf(Value(Datum(tableOfSets())))) !is null);
+    assert(collectException!CoreException(logsOf(Value(Datum(SpanSet.init)))) !is null);
 }
 
-@("compacted: a set with numbers of its own, its caveats kept; a number as it is")
+@("compacted: a set with numbers of its own, its caveats kept; a scalar and a table as they are")
 unittest
 {
     import log_algebra.caveats : Caveats;
@@ -209,6 +243,32 @@ unittest
     assert(own.caveats == caveats);
     assert(own.value.match!((const ComputedRecords r) => r.numbers.array == [2, 3, 4]
         && r.numbers.array.ptr !is big.numbers.cut(2, 5).array.ptr, _ => false));
-    const number = Value(Datum(Scalar(Number(7))), caveats);
-    assert(compacted(number) == number);
+    foreach (scalar; [Scalar(Number(7)), Scalar(Real(2.5)), Scalar(Moment(5)), Scalar(Elapsed(5)),
+            Scalar(RecordRef(reading.log, 4))])
+        assert(compacted(Value(Datum(scalar), caveats)) == Value(Datum(scalar), caveats));
+    const table = Value(Datum(testTable()), caveats);
+    assert(compacted(table) == table);
+}
+
+version (unittest)
+{
+    import log_algebra.table : Cell, CellType, Field, TableBuilder;
+
+    // A table of values: a record, a time, a text
+    private Table testTable()
+    {
+        auto builder = TableBuilder([Field("record", CellType.integer), Field("col.time", CellType.time),
+            Field("col.payload", CellType.text)]);
+        builder.addRow([Cell(1L), Cell(5L), Cell("connected")]);
+        builder.addRow([Cell(2L), Cell(NoValue()), Cell("retry")]);
+        return builder.build();
+    }
+
+    // A table with a field of sets
+    private Table tableOfSets()
+    {
+        auto builder = TableBuilder([Field("key", CellType.text), Field("records", CellType.records)]);
+        builder.addRow([Cell("a"), Cell(ComputedRecords.init)]);
+        return builder.build();
+    }
 }

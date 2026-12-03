@@ -1,7 +1,8 @@
 //! What a program of the record sets calls: logs, col, re, text and the methods of their
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
 //! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
-//! none but by these calls.
+//! none but by these calls. The times, records and tables and the calls that give them are in
+//! script_kinds.
 module log_script.script_api;
 
 import domain.document_id : DocumentId;
@@ -10,10 +11,14 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument, CoreError;
 import log_algebra.log_source : LogSources;
 import log_algebra.predicate : Predicate;
+import log_algebra.table : Table;
+import log_algebra.value : Moment, RecordRef;
 import log_algebra.value : EngineValue = Value;
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
+import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, JsMoment, JsRecord, JsTable,
+    lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, tableSliceMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_stop : ScriptStop;
 import quickjs_ng;
@@ -36,6 +41,9 @@ package struct ScriptClasses
     JSClass!JsColumn column;
     JSClass!JsRegex regex;
     JSClass!JsPredicate predicate;
+    JSClass!JsMoment moment;
+    JSClass!JsRecord record;
+    JSClass!JsTable table;
 }
 
 //! One run of a program, on the stack of its thread: what its calls share
@@ -81,7 +89,13 @@ package void install(ref Context context, ref ScriptRun run) @system
 {
     JS_SetContextOpaque(context.handle, &run);
     run.classes.records = context.defineClass!JsRecords("RecordSet")
-        .method!whereMethod("where").method!countMethod("count").method!sliceMethod("slice").build();
+        .method!whereMethod("where").method!countMethod("count").method!sliceMethod("slice")
+        .method!firstTimeUtcMethod("firstTimeUtc").method!lastTimeUtcMethod("lastTimeUtc")
+        .method!firstBootTimeMethod("firstBootTimeMs").method!lastBootTimeMethod("lastBootTimeMs")
+        .method!atMethod("at").method!materializeMethod("materialize").build();
+    run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf").build();
+    run.classes.record = context.defineClass!JsRecord("Record").build();
+    run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice").build();
     run.classes.column = context.defineClass!JsColumn("Column")
         .method!eqMethod("eq").method!containsMethod("contains").method!rangeMethod("range")
         .method!matchesMethod("matches").build();
@@ -93,12 +107,13 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
     context.setGlobalFunction!savedFunction("saved");
+    context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");
 }
 
 // Every call of a program goes through here. A wrong argument is an error the program may
 // catch. Anything else (the stop of the run, a log closed, a fault) is kept as the end of the
 // run, thrown past every catch, and every later call refuses
-private Value guarded(ref Context context, string op, scope Value delegate(ref ScriptRun run) call)
+package Value guarded(ref Context context, string op, scope Value delegate(ref ScriptRun run) call)
 {
     import log_algebra.core_error : CoreErrorKind, coreErrorOf;
 
@@ -156,17 +171,46 @@ private Value logsFunction(Context context, Value, scope Value[] args)
     import log_algebra.operations : all;
 
     return guarded(context, "logs", (ref ScriptRun run) {
-        enum usage = "give the number of one log: logs(1)";
-        long id = 0;
-        if (args.length == 1 && args[0].isNumber)
+        if (args.length != 1)
+            throw badArgument("logs", "it takes the number of one log", "logs(1)");
+        return records(context, run, all(run.logs, logOf(args[0], "logs", "logs(1)")));
+    });
+}
+
+// The log a program names by its number, from 1
+private DocumentId logOf(ref Value v, string op, string usage)
+{
+    if (v.isNumber)
+    {
+        const number = v.to!double;
+        if (number >= 1 && number <= uint.max && number == cast(long) number)
+            return DocumentId(cast(uint) number);
+    }
+    throw badArgument(op, "a log is named by its number, from 1", usage);
+}
+
+// Whether times of two logs, each named by its number or by a set of it, can be compared:
+// those of one log always; of two, if both are UTC (log_algebra/clock aligned)
+private Value isTimeComparableFunction(Context context, Value, scope Value[] args)
+{
+    import log_algebra.clock : aligned, LogClock;
+    import log_algebra.log_ref : LogRef;
+
+    return guarded(context, "isTimeComparable", (ref ScriptRun run) {
+        enum op = "isTimeComparable", usage = "isTimeComparable(1, 2), or of sets: isTimeComparable(a, b)";
+        if (args.length != 2)
+            throw badArgument(op, "it takes two logs", usage);
+        LogRef[2] logs;
+        LogClock[2] clocks;
+        foreach (i; 0 .. 2)
         {
-            const number = args[0].to!double;
-            if (number >= 1 && number <= uint.max && number == cast(long) number)
-                id = cast(long) number;
+            auto set = run.classes.records.tryUnwrap(args[i]);
+            const reading = set.isNull ? run.logs.of(logOf(args[i], op, usage), op).reading
+                : set.get.set.value.reading;
+            logs[i] = reading.log;
+            clocks[i] = reading.clock;
         }
-        if (id == 0)
-            throw badArgument("logs", "a log is named by its number, from 1", usage);
-        return records(context, run, all(run.logs, DocumentId(cast(uint) id)));
+        return context.make(aligned(logs[0], clocks[0], logs[1], clocks[1]));
     });
 }
 
@@ -198,14 +242,14 @@ private Value textFunction(Context context, Value, scope Value[] args)
     });
 }
 
-// The value kept under a name, as this run reads it: a set from the log it is of now (rebound),
-// a number as it was
+// The value kept under a name, as this run reads it: a set or a record from the log it is of now
+// (rebound), a number, a time, a table as it was
 private Value savedFunction(Context context, Value, scope Value[] args)
 {
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.core_error : internalFault;
-    import log_algebra.operations : rebound;
-    import log_algebra.value : Number, Scalar;
+    import log_algebra.operations : rebound, reboundRecord;
+    import log_algebra.value : Number, Real, Scalar;
     import std.sumtype : match;
 
     return guarded(context, "saved", (ref ScriptRun run) {
@@ -222,10 +266,13 @@ private Value savedFunction(Context context, Value, scope Value[] args)
         return kept.value.match!(
             (const ComputedRecords set) => records(context, run, rebound(run.logs,
                 Caveated!ComputedRecords(set, kept.caveats), "saved")),
-            (const Scalar scalar) => scalar.match!((const Number n) {
-                run.tally.caveats = run.tally.caveats.join(kept.caveats);
-                return context.make(cast(double) n.value);
-            }, _ => unkept()),
+            (const Scalar scalar) => scalar.match!((const Number n) => plain(context, run, cast(double) n.value,
+                kept.caveats), (const Real r) => plain(context, run, r.value, kept.caveats),
+                (const Moment m) => run.classes.moment.wrap(context, JsMoment(Caveated!Moment(m, kept.caveats))),
+                (const RecordRef r) => record(context, run, reboundRecord(run.logs,
+                    Caveated!RecordRef(r, kept.caveats), "saved")),
+                _ => unkept()),
+            (const Table t) => table(context, run, Caveated!Table(t, kept.caveats)),
             _ => unkept());
     });
 }
@@ -238,13 +285,13 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
         enum usage = "set.slice(20, 20): the records from position 20, 20 of them";
         if (args.length != 2)
             throw badArgument("slice", "it takes an offset and a limit", usage);
-        return records(context, run, slice(self.set, position(args[0], "an offset", usage),
-            position(args[1], "a limit", usage)));
+        return records(context, run, slice(self.set, position(args[0], "slice", "an offset", usage),
+            position(args[1], "slice", "a limit", usage)));
     });
 }
 
 // A position or a count of an argument: a whole number from 0
-private size_t position(ref Value v, string what, string usage)
+package size_t position(ref Value v, string op, string what, string usage)
 {
     import std.math : floor;
 
@@ -254,7 +301,21 @@ private size_t position(ref Value v, string what, string usage)
         if (number >= 0 && number <= 2.0 ^^ 53 && number == floor(number))
             return cast(size_t) number;
     }
-    throw badArgument("slice", what ~ " is a whole number from 0", usage);
+    throw badArgument(op, what ~ " is a whole number from 0", usage);
+}
+
+// A plain number of JS for the program, its caveats kept by the run
+package Value plain(ref Context context, ref ScriptRun run, double number, const Caveats caveats)
+{
+    run.tally.caveats = run.tally.caveats.join(caveats);
+    return context.make(number);
+}
+
+// null for the program, the caveats of what has no value kept by the run
+package Value plainNull(ref Context context, ref ScriptRun run, const Caveats caveats)
+{
+    run.tally.caveats = run.tally.caveats.join(caveats);
+    return context.make(null);
 }
 
 private Value whereMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -324,7 +385,7 @@ private Value notMethod(Context context, ref JsPredicate self, scope Value[] arg
 }
 
 // Counts `bytes` made for the program outside the memory of JS; past the limit the run ends
-private void hold(ref ScriptRun run, size_t bytes)
+package void hold(ref ScriptRun run, size_t bytes)
 {
     run.tally.bytes += bytes;
     if (run.tally.bytes > run.limits.valueBytes)
@@ -395,7 +456,7 @@ private string stringOf(ref ScriptRun run, scope Value[] args, size_t at, size_t
 }
 
 // A copy of the string `v` of an argument, its length checked before it is copied, its memory counted
-private string textOf(ref ScriptRun run, ref Value v, string op)
+package string textOf(ref ScriptRun run, ref Value v, string op)
 {
     import std.format : format;
 
@@ -746,4 +807,74 @@ unittest
     limits.valueBytes = 64;
     const error = errorOf(runSaved(`for (;;) saved("errors");`, ["errors": keptNet()], limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
+}
+
+version (unittest)
+{
+    import log_algebra.value : Moment, RecordRef;
+
+    // The time of logcat `11-03 14:22:01.<ms>` of the test log 1: a time without a year, read in 2000, as UTC
+    package long logcatTime(long ms)
+    {
+        import std.datetime.date : DateTime;
+        import std.datetime.systime : SysTime;
+        import std.datetime.timezone : UTC;
+
+        return (SysTime(DateTime(2000, 11, 3, 14, 22, 1), UTC()).toUnixTime!long * 1000 + ms) * 1_000_000;
+    }
+}
+
+@("isTimeComparable: of two logs, by number or by a set of each: one log always; two if both are of UTC")
+unittest
+{
+    assert(numberOf(run(`return isTimeComparable(1, 1) ? 1 : 0;`)) == 1, "one log");
+    assert(numberOf(run(`return isTimeComparable(logs(1), logs(1).slice(1, 1)) ? 1 : 0;`)) == 1, "one log, by sets");
+    assert(numberOf(run(`return isTimeComparable(3, logs(3)) ? 1 : 0;`)) == 1, "since boot, of one log");
+    assert(numberOf(run(`return isTimeComparable(1, 2) ? 1 : 0;`)) == 0, "a local time and UTC");
+    assert(numberOf(run(`return isTimeComparable(logs(2), 3) ? 1 : 0;`)) == 0, "UTC and since boot");
+    foreach (code; [`return isTimeComparable(1);`, `return isTimeComparable(1, "a");`, `return isTimeComparable(0, 1);`,
+            `return isTimeComparable(1, 2, 3);`])
+        assert(errorOf(run(code)).where == "isTimeComparable", code);
+    assert(errorOf(run(`return isTimeComparable(1, 7);`)).kind == ScriptErrorKind.logClosed, "a log not there");
+}
+
+@("answer: a number with a fraction is a number")
+unittest
+{
+    assert(fractionOf(run(`return 2.5;`)) == 2.5);
+    assert(numberOf(run(`return 3;`)) == 3, "a whole one as it was");
+    assert(errorOf(run(`return NaN;`)).kind == ScriptErrorKind.script);
+    assert(errorOf(run(`return Infinity;`)).kind == ScriptErrorKind.script);
+}
+
+@("saved: a time, a fraction, a table as they were kept, with their caveats")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    auto kept = ["t": EngineValue(Datum(Scalar(Moment(logcatTime(120)))), trimmed),
+        "f": run(`return 2.5;`).value, "rows": run(`return logs(1).materialize(["tag"]);`).value];
+    const elapsed = runSaved(`return logs(1).lastTimeUtc() - saved("t");`, kept);
+    assert(numberOf(elapsed) == 3 && elapsed.value.caveats.trimmed == [DocumentId(2)]);
+    assert(scalarOf!Moment(runSaved(`return saved("t");`, kept)).ns == logcatTime(120));
+    assert(fractionOf(runSaved(`return saved("f") * 2;`, kept)) == 5);
+    assert(tableOf(runSaved(`return saved("rows").slice(1, 1);`, kept)).rowCount == 1);
+}
+
+@("saved: a record as the log is now: read anew is a log closed; gone from the head of a stream, null and marked")
+unittest
+{
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto kept = ["r": run(`return logs(1).at(2);`).value];
+    assert(scalarOf!RecordRef(runSaved(`return saved("r");`, kept)).record == 2);
+    auto t = TestEvaluation(testStores());
+    t.logs.readAnew(DocumentId(1));
+    const stale = errorOf(runScript(`try { saved("r"); } catch (e) {} return 1;`,
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept["r"])));
+    assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved", stale.message);
+
+    const stream = scalarOf!RecordRef(run(`return logs(2).at(0);`));
+    auto gone = ["g": EngineValue(Datum(Scalar(RecordRef(stream.log, stream.record - 1))))];
+    const none = runSaved(`return saved("g");`, gone);
+    assert(isNone(none) && none.value.caveats.trimmed == [DocumentId(2)]);
 }

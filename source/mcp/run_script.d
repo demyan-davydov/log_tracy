@@ -33,7 +33,8 @@ enum size_t maxScriptBytes = 64 << 10;
 enum size_t maxRows = 200;
 
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
-//!   of `scans`, times written in `zone`, the values it keeps and reads in `values`
+//!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
+//!   the values it keeps and reads in `values`
 Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
     ScriptValues values)
 {
@@ -43,7 +44,7 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
     auto runner = new ScriptRunner(logs, scans, zone, settings, values);
     Tool tool = {
         name: "run_script", title: "Run a program over logs",
-        description: description(settings.time),
+        description: description(settings.time, settings.limits.tableRows),
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "script": {"type": "string", "description": "The body of a function of JavaScript, ending with return"},
             "partial": {"type": "boolean", "default": false,
@@ -58,7 +59,10 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "log": {"type": "integer"}, "count": {"type": "integer"}, "first": {"type": "integer"},
             "last": {"type": "integer"}, "firstTime": {"type": "string"}, "lastTime": {"type": "string"},
             "records": {"type": "array", "items": {"type": "object"}}, "shown": {"type": "integer"},
-            "more": {"type": "integer"}, "value": {"type": "integer"}, "loading": {"type": "boolean"},
+            "more": {"type": "integer"}, "value": {"type": "number"}, "loading": {"type": "boolean"},
+            "record": {"type": "integer"}, "row": {"type": "object"}, "utc": {"type": "string"},
+            "ms": {"type": "number"}, "fields": {"type": "array", "items": {"type": "object"}},
+            "rows": {"type": "array", "items": {"type": "object"}},
             "partial": {"type": "boolean"}, "goneBefore": {"type": "integer"}, "renumbered": {"type": "boolean"},
             "trimmed": {"type": "array", "items": {"type": "integer"}},
             "unaligned": {"type": "array", "items": {"type": "integer"}}, "undecided": {"type": "boolean"},
@@ -74,12 +78,13 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
 }
 
 // What the model is told of the tool: its calls, with the time a program has
-private string description(Duration time)
+private string description(Duration time, size_t tableRows)
 {
     import std.format : format;
 
     return "Run a short JavaScript program over the logs open in this session and get one answer. The program "
-        ~ "is the body of a function: it ends with `return` of one record set, a whole number or null. Calls are "
+        ~ "is the body of a function: it ends with `return` of one record set, a record, a time, a table, a number "
+        ~ "or null. Calls are "
         ~ "synchronous, no await; no files, network or console. "
         ~ format!"It runs for %s at most, one at a time with the searches of all agents.\n"(timeText(time))
         ~ "  logs(n)                    every record of log n (the id open_log and list_logs give)\n"
@@ -92,14 +97,29 @@ private string description(Duration time)
         ~ "  p.and(q), p.or(q), p.not() predicates joined\n"
         ~ "  set.slice(offset, limit)   `limit` records of a set from the position `offset`: to page through it\n"
         ~ "  saved(\"name\")             the value an earlier program kept under that name (see `name`)\n"
+        ~ "  set.at(k)                  the record at the position k of a set, or null\n"
+        ~ "  set.materialize([\"id\", …]) a table of the record and the values of these columns of each record "
+        ~ format!"(none named: all), a set of %s records at most: slice() a bigger one\n"(tableRows)
+        ~ "  table.slice(offset, limit) `limit` rows of a table from the position `offset`\n"
+        ~ "  set.firstTimeUtc(), set.lastTimeUtc()   the time of the first / last record of a set with one, as "
+        ~ "UTC as its log can tell it, or null (a log whose time is since boot alone has none): an object shown as a "
+        ~ "time; in arithmetic it is milliseconds since 1970 with a fraction: t2 - t1 is the milliseconds between, "
+        ~ "+t the number (t1 === t2 compares the objects: compare +t1 === +t2)\n"
+        ~ "  set.firstBootTimeMs(), set.lastBootTimeMs() the time since boot of the device, in milliseconds, of a "
+        ~ "log whose time is since boot (dmesg); else null\n"
+        ~ "  isTimeComparable(a, b)     whether times of two logs (numbers or sets of them) can be compared: of one "
+        ~ "log always; of two, only if both are UTC (else their clocks may differ by hours: ask the user)\n"
+        ~ "The times of records are written as other tools write them: in the zone of the user with its offset (a "
+        ~ "local time of a log, of no zone, without one); a time of a program and the times of a table in UTC. "
         ~ "A record set has no length or index: count() it, narrow it with where(), page it with slice(). The "
         ~ "answer of a set is its count, its first and last records and the first `limit` of them. Examples:\n"
         ~ "  return logs(1).where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
         ~ "  const net = logs(1).where(col(\"tag\").eq(\"Net\")); return net.where(text(re(\"retry\"))).count();\n"
-        ~ "Pass `name` to keep what the program returns (a record set or a number; null is not kept) under that "
+        ~ "Pass `name` to keep what the program returns (null is not kept) under that "
         ~ "name in this session, then read it in any later program: `return saved(\"errors\").slice(20, 20);`, "
-        ~ "`saved(\"errors\").where(...)`. A set is kept by its numbers: it goes stale when its log is closed or read "
-        ~ "anew (saved() then fails: find the records again). A number is kept by its value. Only a limited number "
+        ~ "`saved(\"errors\").where(...)`. A set and a record are kept by their numbers: they go stale when their log is "
+        ~ "closed or read anew (saved() then fails: find the records again). A number, a time and a table are kept by "
+        ~ "their value and outlive the log. Only a limited number "
         ~ "of values fit and none is dropped to make room: list_values tells them, forget_value lets one go. A "
         ~ "program that fails keeps nothing.\n"
         ~ "A log still loading stops the program unless partial is passed. A program over a stream may stop "
@@ -241,7 +261,8 @@ version (unittest)
     import mcp.tool_testing : errorOf, notesOf, ToolFixture, TurnHeld;
     import std.algorithm.searching : canFind, startsWith;
     import std.conv : to;
-    import std.datetime.timezone : UTC;
+    import std.datetime.timezone : TimeZone, UTC;
+    import std.typecons : Rebindable;
 
     private struct Fixture
     {
@@ -249,6 +270,7 @@ version (unittest)
         alias base this;
         ScriptSettings settings;
         ScriptValues values;
+        Rebindable!(immutable TimeZone) zone; // of the user: UTC unless set
 
         static Fixture make(string name)
         {
@@ -262,7 +284,7 @@ version (unittest)
         {
             import std.json : parseJSON;
 
-            return new ScriptRunner(logs, scans, UTC(), settings, values).call(parseJSON(arguments),
+            return new ScriptRunner(logs, scans, zone is null ? UTC() : zone.get, settings, values).call(parseJSON(arguments),
                 cancelled !is null ? cancelled : delegate() => false);
         }
 
@@ -567,4 +589,90 @@ unittest
         && second.text.canFind(`Not kept as "two"`) && second.text.canFind("forget_value")
         && "saved" !in second.structured.object && f.values.names == ["one"], second.text);
     assert(f.call(Fixture.program("return 3;", `"name": "one"`)).text.canFind("replacing"), "the name there");
+}
+
+@("run_script: its description tells the times, records, tables and fractions of stage 4")
+unittest
+{
+    auto f = Fixture.make("description_stage4");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.values);
+    foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "firstBootTimeMs()", "isTimeComparable(", ".at(",
+            ".materialize(", "milliseconds"])
+        assert(tool.description.canFind(word), word);
+}
+
+@("runScriptTool: its description says the rows a table may have, as the limits are")
+unittest
+{
+    auto f = Fixture.make("description_rows");
+    scope (exit)
+        f.close();
+    ScriptSettings settings;
+    settings.limits.tableRows = 50;
+    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.values);
+    assert(tool.description.canFind("a set of 50 records at most") && !tool.description.canFind("1000"), tool.description);
+}
+
+@("run_script: a record, a table and a fraction are answered, kept and read by a later program")
+unittest
+{
+    auto f = Fixture.make("saved_stage4");
+    scope (exit)
+        f.close();
+    const id = f.openText(100);
+    const record = f.call(Fixture.program(`return logs(` ~ id ~ `).at(7);`, `"name": "seventh"`));
+    assert(!record.isError && record.text.startsWith("Record #7 of log " ~ id) && record.text.canFind("line 7 of the test log")
+        && record.text.canFind(`Kept as "seventh"`), record.text);
+    assert(f.call(Fixture.program(`return saved("seventh");`)).structured["record"].integer == 7);
+
+    const table = f.call(Fixture.program(`return logs(` ~ id ~ `).slice(10, 5).materialize();`,
+        `"name": "rows", "limit": 2`));
+    assert(!table.isError && table.text.startsWith("Table of 5 rows: record") && table.structured["shown"].integer == 2
+        && table.text.canFind(`saved("rows").slice(2, 2)`), table.text);
+    const page = f.call(Fixture.program(`return saved("rows").slice(2, 2);`));
+    assert(page.structured["count"].integer == 2 && page.structured["rows"][0]["record"].integer == 12, page.text);
+
+    const ratio = f.call(Fixture.program(`return logs(` ~ id ~ `).count() / 8;`, `"name": "ratio"`));
+    assert(ratio.text.startsWith("12.5") && f.call(Fixture.program(`return saved("ratio") * 2;`)).text == "25", ratio.text);
+
+    f.logs.close(id.to!uint);
+    const gone = f.call(Fixture.program(`return saved("seventh");`));
+    assert(gone.isError && gone.structured["error"]["kind"].str == "logClosed", gone.text);
+    assert(f.call(Fixture.program(`return saved("rows").slice(0, 1);`)).structured["count"].integer == 1,
+        "a table is of no log: it outlives it");
+}
+
+@("run_script: a set past the rows of a table is refused with the hint to slice it")
+unittest
+{
+    auto f = Fixture.make("materialize_limit");
+    scope (exit)
+        f.close();
+    const id = f.openText(1500);
+    const refused = f.call(Fixture.program(`return logs(` ~ id ~ `).materialize();`));
+    assert(refused.isError && refused.structured["error"]["kind"].str == "badArgument"
+        && refused.text.canFind("slice("), refused.text);
+}
+
+@("run_script: the rows of an answer in the zone of the user, as other tools; a time and a table in UTC")
+unittest
+{
+    import core.time : hours;
+    import std.datetime.timezone : SimpleTimeZone;
+
+    auto f = Fixture.make("zone_answer");
+    scope (exit)
+        f.close();
+    f.zone = new immutable SimpleTimeZone(2.hours);
+    const id = f.open("a.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n(1700000001.500000) can0 124#01\n");
+    const set = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `);`));
+    assert(!set.isError && set.text.canFind("2023-11-15T00:13:20.000+02:00"), set.text);
+    const record = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).at(1);`));
+    assert(record.text.canFind("00:13:21.500+02:00"), record.text);
+    const time = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).firstTimeUtc();`));
+    assert(time.text.startsWith("2023-11-14T22:13:20.000+00:00"), time.text);
+    const table = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).materialize(["time"]);`));
+    assert(table.text.canFind("2023-11-14T22:13:20.000+00:00"), table.text);
 }

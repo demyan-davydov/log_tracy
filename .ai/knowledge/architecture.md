@@ -163,7 +163,10 @@ ptable  ←  ptable_text  ←  ui
   (`Value` = `Caveated!Datum`: one wrapper of caveats outside records, spans, windows of
   time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
   for the data; `toValue` makes one of what an operation gives: a `Nullable` without a value
-  is `NoValue`; `bytesOf`, `logsOf`, `compacted` of a value kept by a caller: only sets and scalars yet), `key` (`Key`: none, columns, or a group extracted from the opening and
+  is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
+  `LogRef` of a set or a record; none for a value of its own), `compacted` of a value kept by a
+  caller: sets, scalars and tables of values (`Table.bytes`), not spans, windows or a table of sets
+  yet), `key` (`Key`: none, columns, or a group extracted from the opening and
   the closing record, checked when made; `compile` against a log's columns and clock → `CompiledKey`,
   the bytes of the key of a record as an opening and as a closing one, `log_core/column_key`: the
   values as cells show them, a time on the axis; two keys are one when their bytes are, a hash
@@ -223,7 +226,7 @@ ptable  ←  ptable_text  ←  ui
   for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
   are pure; every number of a result below the shortest snapshot of its operands),
   `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
-  `col.<id>` a field, typed by the kind of the column, times on the axis by the clock, read back
+  `col.<id>` a field, typed by the kind of the column (a time since boot a duration), times on the axis by the clock, read back
   from the bytes of a key, `keyCells`: `column_key` is the one writer of values as shown), `grouping`
   (`Grouping`: by columns, a group of an expression (a `Key` in one role) or the template of the
   text with the columns of a sender `per`, checked when made; `compile` → `CompiledGrouping`:
@@ -270,7 +273,8 @@ ptable  ←  ptable_text  ←  ui
   function on a thread and a runtime of its own, answering a value of the engine with the
   caveats of all it asked, or a `ScriptError`), `script_api` (what a program calls; every call
   goes through `guarded`: a wrong argument may be caught by the program, any other error ends the
-  run past every catch), `script_stop` (`ScriptStop`: the time and the cancel of a run, for the
+  run past every catch), `script_kinds` (the time, the record and the table of a program and the
+  calls that give them, through the same `guarded`), `script_stop` (`ScriptStop`: the time and the cancel of a run, for the
   scans of the evaluation too; `endDeadline` when the program has ended: what renders its answer
   is stopped by a cancel only), `script_limits`, `script_error`. A stop is kept: the handler of
   the interrupt and `halted` ask for the next check (`JS_RequestInterruptPoll`), because a
@@ -280,8 +284,15 @@ ptable  ←  ptable_text  ←  ui
   `saved(name)` reads a value the host keeps (`ScriptHost.saved`, a delegate: `log_script` knows
   no store, MCP or session): a set is judged by the log of this run when read
   (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation),
-  a number is as it was; the sets it gives count in `valueBytes`. `set.slice(offset, limit)`
-  pages a set.
+  a record by `operations.reboundRecord` (its generation; gone from the head: null, trimmed), a
+  number, a time and a table as they were; the sets and tables it gives count in `valueBytes`.
+  `set.slice(offset, limit)` pages a set. Stage 4: `set.at(k)`, `set.materialize(columns)` (a
+  table, `tableRows` rows at most, the log's columns at most; a time since boot a duration:
+  `cells.columnFields`), `table.slice`, `set.firstTimeUtc()` / `lastTimeUtc()` (a time
+  of the axis, an object whose `valueOf` is milliseconds (`log_algebra/value.milliseconds`): `t2 - t1`; null for a log whose time is
+  since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
+  since boot), `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). A plain
+  number or null made of a value hands its caveats to the run (`ScriptTally`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
@@ -304,11 +315,13 @@ ptable  ←  ptable_text  ←  ui
   says so), in `mcp/script_values` (`ScriptValues`: the values of a session by name, its lock a
   leaf, a number and a weight of them limited and none dropped to make room; a set kept compacted
   (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
-  logs it is of), with `list_values` and `forget_value`; it knows no log: a set is judged when read); the records a scanning
+  logs it is of), with `list_values` (stale by `logsOf`: a set or a record of a log closed or read
+  anew) and `forget_value`; it knows no log: a set or a record is judged when read); the records a scanning
   tool selects, `mcp/record_range`, with its query compiled into the rules of the filters by
   `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
-  written and read back by `mcp/time_text` (the rules and the search of a tab of the user
+  written and read back by `mcp/time_text` (a time of the axis as UTC, `utcText`, for the
+  answers of `run_script`; the rules and the search of a tab of the user
   written as such a query: `rulesQuery`, `markersQuery`, `chipsQuery`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
   records selected, given by the window, read on the store's thread only while shared: a tab's

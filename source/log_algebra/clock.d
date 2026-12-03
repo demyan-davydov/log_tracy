@@ -36,8 +36,9 @@ struct LogClock
         return offset == long.min ? (t >= 0 ? long.max : plus(t + 1, long.max)) : plus(t, -offset);
     }
 
-    // UTC needs no check; an offset checked is trusted
-    private bool trusted() const pure nothrow @nogc
+    //! @returns true if its times are UTC: the log is written in UTC (needs no check), or its
+    //!   offset was given (checked: the model was told the zone or the boot of the device)
+    bool utc() const pure nothrow @nogc
     {
         return checked || reading == TimeKind.Absolute;
     }
@@ -65,7 +66,7 @@ long minus(long a, long b) pure nothrow @nogc
 //!   (log_algebra/caveats)
 bool aligned(in LogRef a, in LogClock clockA, in LogRef b, in LogClock clockB) pure nothrow @nogc
 {
-    return a.sameLog(b) || (clockA.trusted && clockB.trusted);
+    return a.sameLog(b) || (clockA.utc && clockB.utc);
 }
 
 @("LogClock: a time of the log on the common axis and back, by its offset")
@@ -96,6 +97,15 @@ unittest
 {
     assert(minus(5, 3) == 2 && minus(long.max, -1) == long.max && minus(long.min, 1) == long.min);
     assert(minus(0, long.min) == long.max);
+}
+
+@("LogClock.utc: a log written in UTC, or one whose offset was given; not a local time or one since boot alone")
+unittest
+{
+    assert(LogClock(TimeKind.Absolute).utc && LogClock(TimeKind.Absolute, 5).utc);
+    assert(!LogClock(TimeKind.Local).utc && !LogClock(TimeKind.LocalNoYear).utc && !LogClock(TimeKind.SinceBoot).utc);
+    assert(!LogClock(TimeKind.None).utc, "a log without a time");
+    assert(LogClock(TimeKind.Local, -3600, true).utc && LogClock(TimeKind.SinceBoot, 5, true).utc, "an offset given");
 }
 
 @("LogClock.of: a clock of no reading reads as the time column of its log")

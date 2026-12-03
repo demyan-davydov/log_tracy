@@ -12,4 +12,5 @@ struct ScriptLimits
     size_t stringBytes = 4096; //!< of a string it gives: a pattern, its flags, a column, a value
     size_t predicateNodes = 1000; //!< nodes of one predicate
     size_t predicateDepth = 64; //!< its depth
+    size_t tableRows = 1000; //!< of a table a program makes of a set (materialize)
 }
