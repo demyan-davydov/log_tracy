@@ -256,8 +256,11 @@ final class SessionLogs
         letTabsGoUnlessShared();
         foreach (ref entry; _logs)
             if (entry.path == resolved)
+            {
+                entry.tab = false; // asked for by its path: the session holds it for good
                 return infoOf(entry);
-        if (takeTab((ref const SharedTab t) => samePath(t.path, resolved))) // a tab of the user, shared
+            }
+        if (takeStored(resolved)) // the file is open already (a tab of the user, say): read once
             return infoOf(_logs[$ - 1]);
         if (!exists(diskFileOf(resolved))) // of a file in an archive, the archive; a stream is no file
             throw new ToolError("no file " ~ resolved);
@@ -494,6 +497,37 @@ final class SessionLogs
         tellChanged();
     }
 
+    // Under the lock: holds the document the store has of the file `path` (a tab of the window
+    // opened it, say) and adds it to the logs of the session, held for good; false if none does.
+    // The file is no state of the app: this doesn't ask the user to share it. A document done for
+    // (DocumentState.doneFor) is left: nothing brings it back, the file is read anew. A stream is no
+    // file to open
+    private bool takeStored(string path)
+    {
+        import log_core.stream_address : isStreamAddress;
+
+        if (isStreamAddress(path))
+            return false;
+        bool taken;
+        DocumentHold hold;
+        uint generation;
+        onStore({
+            const id = _store.findBySourcePath(path, (DocumentId found) => !_store.doc(found).state.doneFor);
+            if (!id.isValid)
+                return;
+            hold = _store.hold(id);
+            if (!hold.isValid)
+                return;
+            taken = true;
+            generation = _store.generation(id);
+        });
+        if (!taken)
+            return false;
+        _logs ~= Entry(hold, path, _now(), generation, sourceStamp(path));
+        tellChanged();
+        return true;
+    }
+
     // Under the lock, while shared: holds the document of the first tab `which` takes, added to
     // the logs of the session; false if none does
     private bool takeTab(scope bool delegate(ref const SharedTab) which)
@@ -522,13 +556,6 @@ final class SessionLogs
         _logs ~= Entry(hold, found.path, _now(), generation, sourceStamp(found.path), true);
         tellChanged();
         return true;
-    }
-
-    private static bool samePath(string a, string b)
-    {
-        import std.path : absolutePath, buildNormalizedPath, filenameCmp;
-
-        return filenameCmp(buildNormalizedPath(absolutePath(a)), buildNormalizedPath(absolutePath(b))) == 0;
     }
 
     //! @brief Lets every log of the session go: the session ends
@@ -1298,7 +1325,6 @@ unittest
     const info = logs.info(id);
     assert(info.id == tab.docId && info.path == path && info.tab, "the tab's own document");
     assert(store.holders(tab.docId) == 2 && logs.list.length == 1 && logs.list[0].tab);
-    assert(logs.open(path).id == tab.docId && store.holders(tab.docId) == 2, "its path too: no other reading");
     assert(state.asked.length && !state.asked.canFind(true), "a tab found without the records selected");
     assert(logs.tabs(listed) && state.asked[$ - 1], "listed with the records selected");
     assert(listed.length == 1 && listed[0].tab.active && listed[0].info.id == tab.docId && listed[0].info.columns.length);
@@ -1306,6 +1332,112 @@ unittest
     state.share(false);
     assert(errorOf({ logs.info(id); }).canFind("no longer shares it"), "let go once not shared");
     assert(store.holders(tab.docId) == 1 && logs.list.length == 0, "the tab keeps its own hold");
+}
+
+@("SessionLogs.open: a file open in a tab is read once: the session takes its document by the path, shared or not")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import domain.log_document : LogDocument;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_by_path.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path); // the window's tab holds it
+    auto state = new TestAppState; // the user shares nothing
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+
+    const opened = logs.open(path);
+    assert(opened.id == tab.docId, "the tab's document, not another reading of the file");
+    assert(!opened.tab && store.holders(tab.docId) == 2);
+    assert(logs.list.length == 1 && !logs.list[0].tab, "a log of the session, no tab of the user");
+    assert(state.asked.length == 0, "the state of the app is not looked at");
+
+    state.share(true);
+    assert(logs.open(path).id == tab.docId && store.holders(tab.docId) == 2, "shared: the same");
+    state.share(false);
+    logs.sharingChanged();
+    assert(logs.list.length == 1 && store.holders(tab.docId) == 2, "it is no tab: not let go with the sharing");
+
+    logs.close(opened.id.toInt);
+    assert(store.isOpen(tab.docId) && store.holders(tab.docId) == 1, "the tab keeps its own hold");
+}
+
+@("SessionLogs.open: a tab taken by its id is the log's of the session for good once opened by its path")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import domain.log_document : LogDocument;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_then_path.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+
+    assert(logs.info(tab.docId.toInt).tab, "taken as a tab");
+    assert(logs.open(path).id == tab.docId && !logs.info(tab.docId.toInt).tab, "asked for by its path: held for good");
+    state.share(false);
+    logs.sharingChanged();
+    assert(logs.list.length == 1 && store.holders(tab.docId) == 2, "not let go with the sharing");
+}
+
+@("SessionLogs.open: a document done for is not taken: the file is read anew; a stream is no file")
+unittest
+{
+    import domain.document : DocumentState;
+    import domain.log_document : LogDocument;
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    static class DoneFor : LogDocument
+    {
+        this(string path)
+        {
+            super(path, FormatChoice.init);
+        }
+
+        override DocumentState state()
+        {
+            auto s = super.state();
+            s.spoolFailed = true; // the bytes can't be kept: done for
+            return s;
+        }
+    }
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("done_for.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const dead = store.add(new DoneFor(path), path);
+
+    const opened = logs.open(path);
+    assert(opened.id != dead.docId, "read anew: the dead one would only fail again");
+    assert(store.holders(dead.docId) == 1 && store.holders(opened.id) == 1);
+
+    const stream = store.add(new LogDocument(path, FormatChoice.init), "tcp://127.0.0.1:3490");
+    assert(errorOf({ logs.open("tcp://127.0.0.1:3490"); }).canFind("no file"), "a stream is not taken by open_log");
+    assert(store.holders(stream.docId) == 1);
 }
 
 @("SessionLogs: a tab of a file in an archive is stamped by the archive")
