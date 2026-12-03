@@ -18,7 +18,7 @@ import domain.document;
 import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.document_store;
-import log_core.stream_address : isStreamAddress, sourceDisplayName;
+import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceStamp;
 import formats.registry : formatInfo;
 import ui.detected_formats : DetectedFormats;
 import log_core.log_format : ColumnInfo, FormatChange, FormatChoice, formatChangeOf, FormatException, LogFormat;
@@ -1575,7 +1575,7 @@ final class AppSession
             auto now = f.path in stamps;
             if (now is null)
             {
-                stamps[f.path] = stampOf(f.path);
+                stamps[f.path] = sourceStamp(f.path);
                 now = f.path in stamps;
             }
             JSONValue[] records;
@@ -1610,7 +1610,7 @@ final class AppSession
         {
             if (f.id != id)
                 continue;
-            const jump = findingJumpOf(f, stampOf(f.path));
+            const jump = findingJumpOf(f, sourceStamp(f.path));
             if (jump != FindingJump.tab && jump != FindingJump.open)
                 return JSONValue(["refused": jump.to!string]).toString;
             if (isStreamAddress(f.path)) // the tab of its document, never another connection
@@ -1626,14 +1626,6 @@ final class AppSession
             return JSONValue(["docId": JSONValue(idOf(opened.docId)), "record": JSONValue(f.records[0].first)]).toString;
         }
         return `{"refused": "gone"}`;
-    }
-
-    // The file at `path` now; nothing of a stream, which has none
-    private static auto stampOf(string path)
-    {
-        import utils.file_stamp : FileStamp, fileStamp;
-
-        return isStreamAddress(path) ? FileStamp.init : fileStamp(path);
     }
 
     // The first record left of the stream the finding `f` leads to (`jump`); 0 of a file: it has each
@@ -4423,6 +4415,37 @@ unittest
     assert(parseJSON(f.session.goToMcpFinding(1, 3))["refused"].str == "fileMissing");
     assert(parseJSON(f.session.goToMcpFinding(1, 4))["refused"].str == "fileChanged");
     assert(parseJSON(f.session.goToMcpFinding(1, 9))["refused"].str == "gone");
+}
+
+@("AppSession: a finding of a file in an archive leads by the archive: there to open, changed once it is written again")
+unittest
+{
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : textOf, zipOf;
+    import utils.file_stamp : fileStamp;
+    import utils.interval_set : Interval;
+
+    const folder = buildPath(tempDir, "app_session_zip_finding_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    write(zip, zipOf("b.log", textOf(10)));
+
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    f.session.setMcpControl(mcp, true);
+    mcp.findingsOf = [McpFinding(1, archiveMemberPath(zip, "b.log"), FormatChoice("plain-text", 0), fileStamp(zip),
+        [Interval(0, 0)], 1, "here")];
+    string jump() => parseJSON(f.session.mcpSessionJson(1))["findings"].array[0]["jump"].str;
+
+    assert(jump() == "open", jump());
+    write(zip, zipOf("b.log", textOf(20)));
+    assert(jump() == "fileChanged", jump());
 }
 
 @("AppSession: a finding of a stream leads to the tab of its document, not once its records went or the stream was closed")

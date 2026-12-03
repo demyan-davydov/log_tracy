@@ -20,6 +20,7 @@ import mcp.app_state : AppState, SharedTab;
 import mcp.session : ToolError, ToolResult;
 import mcp.session_status : SessionLog;
 import mcp.store_thread : StoreThread, StoreUnavailable;
+import log_core.stream_address : sourceStamp;
 import utils.file_stamp : FileStamp, fileStamp;
 
 //! Opens the document of a log file (throws for a file it can't open): what the window opens
@@ -205,11 +206,14 @@ final class SessionLogs
 
     //! @brief Opens the log at `path`, or gives the one the session already has open there
     //! @param path - absolute and normalized: as a model's path is resolved
-    //!   (mcp/arguments.resolvePath)
+    //!   (mcp/arguments.resolvePath); a file, or a file of an archive by its path in it
+    //!   (utils/archive/archive_path), never a stream
     //! @throws ToolError if the file can't be opened, with why
     LogInfo open(string path)
     {
         import std.file : exists, isDir;
+        import utils.archive.archive : archiveKindAt, holdsFiles;
+        import utils.archive.archive_path : archiveMemberPath, diskFileOf;
         import utils.ui_text : english, uiTextOf;
 
         const resolved = path;
@@ -222,11 +226,14 @@ final class SessionLogs
                 return infoOf(entry);
         if (takeTab((ref const SharedTab t) => samePath(t.path, resolved))) // a tab of the user, shared
             return infoOf(_logs[$ - 1]);
-        if (!resolved.exists)
+        if (!exists(diskFileOf(resolved))) // of a file in an archive, the archive; a stream is no file
             throw new ToolError("no file " ~ resolved);
-        if (resolved.isDir)
+        if (resolved.exists && resolved.isDir) // a path in an archive is no file on the disk
             throw new ToolError(resolved ~ " is a folder: give the path of a log file in it");
-        const stamp = fileStamp(resolved); // before it is read: a later change makes it differ
+        if (holdsFiles(archiveKindAt(resolved)))
+            throw new ToolError(resolved ~ " is an archive: open a log in it by the path of the archive and the path in it, "
+                    ~ archiveMemberPath(resolved, "dir/trace.dlt"));
+        const stamp = sourceStamp(resolved); // before it is read: a later change makes it differ
 
         DocumentHold hold;
         uint generation;
@@ -476,7 +483,7 @@ final class SessionLogs
         });
         if (!taken)
             return false;
-        _logs ~= Entry(hold, found.path, _now(), generation, fileStamp(found.path), true);
+        _logs ~= Entry(hold, found.path, _now(), generation, sourceStamp(found.path), true);
         tellChanged();
         return true;
     }
@@ -743,7 +750,7 @@ unittest
     assert(!store.isOpen(opened.id));
 }
 
-@("SessionLogs: unknown and closed ids, missing files and folders are refused with a reason")
+@("SessionLogs: unknown and closed ids, missing files, folders and streams are refused with a reason")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -768,6 +775,48 @@ unittest
 
     assert(errorOf(() { logs.open(buildPath(path.dirName, "none.log")); }).canFind("no file"));
     assert(errorOf(() { logs.open(path.dirName); }).canFind("folder"));
+    assert(errorOf(() { logs.open("tcp://127.0.0.1:3490"); }).canFind("no file"), "a stream is no file to open");
+}
+
+@("SessionLogs: a log in an archive is opened by its path in it, stamped by the archive; the archive itself is refused, a file not in it fails to load")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath, dirName;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : textOf, zipOf;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const folder = writeTextLog("h.log", 1).dirName;
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    write(zip, zipOf("dir/b.log", textOf(100)));
+
+    const member = archiveMemberPath(zip, "dir/b.log");
+    const opened = logs.open(member);
+    assert(opened.path == member && store.sourcePath(opened.id) == member);
+    assert(opened.stamp == fileStamp(zip) && opened.stamp.exists, "the archive as it was opened");
+
+    { // found only as it is unpacked: the load fails with why, as in the window
+        import core.thread : Thread;
+        import core.time : msecs;
+
+        const missing = logs.open(archiveMemberPath(zip, "none.log"));
+        const deadline = MonoTime.currTime + 3000.msecs;
+        while (logs.info(missing.id.toInt).state.error.empty && MonoTime.currTime < deadline)
+        {
+            store.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+        assert(!logs.info(missing.id.toInt).state.error.empty, "the load failed");
+    }
+    const ofArchive = errorOf(() { logs.open(zip); });
+    assert(ofArchive.canFind("is an archive") && ofArchive.canFind(archiveMemberPath(zip, "dir/trace.dlt")), ofArchive);
 }
 
 @("SessionLogs: closeAll lets every log go; elapsed counts from the opening")
@@ -1074,6 +1123,36 @@ unittest
     state.share(false);
     assert(errorOf({ logs.info(id); }).canFind("no longer shares it"), "let go once not shared");
     assert(store.holders(tab.docId) == 1 && logs.list.length == 0, "the tab keeps its own hold");
+}
+
+@("SessionLogs: a tab of a file in an archive is stamped by the archive")
+unittest
+{
+    import domain.log_document : LogDocument;
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath, dirName;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : textOf, zipOf;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const folder = writeTextLog("tab_zip.log", 1).dirName;
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    write(zip, zipOf("b.log", textOf(100)));
+    const member = archiveMemberPath(zip, "b.log");
+    const tab = store.add(new LogDocument(member, FormatChoice.init), member);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, member)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+
+    const info = logs.info(tab.docId.toInt);
+    assert(info.tab && info.stamp == fileStamp(zip) && info.stamp.exists);
 }
 
 @("SessionLogs: sharingChanged lets the tabs go at once; a tab closed by the session is taken again while shared")

@@ -27,9 +27,11 @@ Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log
         description: "Open a log file (DLT, logcat, syslog, plain text and other formats) to read and search it. "
             ~ "Returns the id of the log, which the other tools take, and its summary: size, format, how far it "
             ~ "has loaded, its columns. Opening the same path again gives the same log. A large log loads in the "
-            ~ "background: the other tools answer what is loaded or how long is left.",
+            ~ "background: the other tools answer what is loaded or how long is left. A log in an archive (zip, tar, "
+            ~ "tar.gz) is opened by the path of the archive and its path in it: /logs/bundle.zip/dir/trace.dlt; "
+            ~ "a .gz is opened as the log it holds.",
         inputSchema: parseJSON(`{"type": "object", "properties": {"path": {"type": "string",
-            "description": "Absolute path of the log file; ~/ for the home folder"}}, "required": ["path"]}`),
+            "description": "Absolute path of the log file, or of the archive and the log in it; ~/ for the home folder"}}, "required": ["path"]}`),
         outputSchema: logSchema,
         annotations: ToolAnnotations(true, false, true),
         run: (const JSONValue arguments, CallContext context) {

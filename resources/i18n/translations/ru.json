@@ -439,9 +439,9 @@
     "{format} (current file)": "{format} (текущий файл)",
     "{lines}\n{line}": "{lines}\n{line}",
     "{monospace} font for the payload": "{monospace} шрифт для текста сообщений",
+    "{ms} ms": "{ms} мс",
     "{name} is compressed in a way this version can't read": "{name} сжат способом, который эта версия не читает",
     "{name} is encrypted": "{name} зашифрован",
-    "{ms} ms": "{ms} мс",
     "{name} saved: {path}": "{name} сохранён: {path}",
     "{n} anchor at most": {
       "many": "Максимум {n} якорей",

@@ -83,7 +83,8 @@ ptable  ←  ptable_text  ←  ui
   of the process taken for one writer (`utils/stdio_divert`), the kind of
   a file by its magic bytes or name (`utils/file_kind`), a file written whole or not at all, or
   its owner's only besides (`utils/whole_file`), what tells a file changed (`utils/file_stamp`:
-  there, size, time written), a request to a server of this machine and
+  there, size, time written; of any source, a file of an archive or a stream,
+  `log_core/stream_address.sourceStamp`), a request to a server of this machine and
   its response, whole or event by event (`utils/http_client`), reads and writes of a
   socket that a signal (EINTR) doesn't end (`utils/socket_io`), the program kept at full
   speed in the background while held (`utils/full_speed`: App Nap of macOS, power throttling
@@ -1003,6 +1004,12 @@ the one place. The tests make their archives with `utils/archive/samples`.
   and time `ui/detected_formats` keeps its detection by. That detection reads the head of the file
   unpacked only where it is cheap (`cheapMemberHead`: zip, tar, gz; not a file of a tar.gz, which
   would be unpacked up to it on the window's thread): nothing is marked then.
+
+- MCP: `open_log` takes a file of an archive by its path in it, checks it is there by its archive
+  (`SessionLogs.open`), and refuses an archive that holds files with the way to write a path in it;
+  a file not in the archive opens and fails to load, as in the window. A finding is stamped by the
+  archive (`log_core/stream_address.sourceStamp`, the window's jump too): a change of any file of
+  the archive counts as a change of each.
 
 - Opening a file of an archive is loading it: `log_core/archive_source.ArchiveSource` unpacks it on
   a thread of its own into an `AnonFile` (in `sourceTempFolder()`), the reader maps it (see the Windows item below).
