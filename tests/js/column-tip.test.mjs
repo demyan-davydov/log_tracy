@@ -46,6 +46,16 @@ test("the mouse leaving the title before the delay shows nothing, after it hides
     assert.deepEqual(seen, ["show Session ID 10,0,40,21", "hide"]);
 });
 
+test("a title shows the hint its event carries, rather than its column's", () => {
+    const { tip, seen, fire } = make({ hints: { time: "Time of the record" } });
+    tip.pointer({ ...title("enter", "time"), hint: "YYYY/MM/DD" });
+    fire();
+    tip.pointer(title("leave", "time"));
+    tip.pointer({ ...title("enter", "other"), hint: "MM/DD" });
+    fire();
+    assert.deepEqual(seen, ["show YYYY/MM/DD 10,0,40,21", "hide", "show MM/DD 10,0,40,21"]);
+});
+
 test("the cells have no tip", () => {
     const { tip, waiting } = make();
     tip.pointer({ type: "enter", kind: "cell", column: "sid", row: 1, rect });

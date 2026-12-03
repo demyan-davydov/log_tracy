@@ -173,15 +173,7 @@ final class FramePainter
             if (column.w <= 0)
                 continue;
             canvas.pushClip(column);
-            auto first = _store.entry(slots[0].index);
-            const firstTop = round(rows.y + slots[0].top) + pad; // of its plate
-            // while the first margin is not up yet, the head of its column that changed there is the one above it
-            const(wchar)[] head = first.heads.length > k ? first.heads[k] : null;
-            if (first.margin > 0 && firstTop > header.y && (first.changed >> k & 1))
-            {
-                const above = slots[0].index > 0 ? _store.cache.headsOf(slots[0].index - 1) : null;
-                head = above.length > k ? above[k] : null;
-            }
+            const head = stuckHead(slots, k);
             if (head.length)
                 paintHead(k, head, column, header.y, height, true);
             foreach (i, ref slot; slots)
@@ -193,6 +185,24 @@ final class FramePainter
             }
             canvas.popClip();
         }
+    }
+
+    /// The head stuck over the title of the column that groups `k`th, for the rows `slots` on the screen (not empty); empty if none
+    const(wchar)[] stuckHead(const(RowSlot)[] slots, size_t k)
+    {
+        import std.math : round;
+
+        const header = _space.regions.header;
+        auto first = _store.entry(slots[0].index);
+        const firstTop = round(_space.regions.rows.y + slots[0].top) + _space.fonts.geometry.groupPadTop; // of its plate
+        // while the first margin is not up yet, the head of its column that changed there is the one above it
+        const(wchar)[] head = first.heads.length > k ? first.heads[k] : null;
+        if (first.margin > 0 && firstTop > header.y && (first.changed >> k & 1))
+        {
+            const above = slots[0].index > 0 ? _store.cache.headsOf(slots[0].index - 1) : null;
+            head = above.length > k ? above[k] : null;
+        }
+        return head;
     }
 
     private void paintHeader(Canvas canvas, ref const Placements p, ref const Panes panes, bool tableHasFocus)

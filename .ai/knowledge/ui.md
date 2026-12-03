@@ -269,7 +269,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   Copy takes the text from the element, `copyRefusal`), or a note ("Binary file"). The width of the list is the
   same on every page (the module's `listWidth`, `attachmentListWidth` of the settings)
 - Notices: `notice.js`; a popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
-- The tip of a short column title (the full name, `hint` of `getColumns`): `column-tip.js` (when it shows and hides, pure), shown by
+- The tip of a column title: the full name of a short one (`hint` of `getColumns`), or the order of the date stuck over it
+  (`hint` of the event: `Table.stuckHead`, `ui.row_cells.datePattern` beside `putTime`; no tip on the dates between rows):
+  `column-tip.js` (when it shows and hides, pure), shown by
   `LogTableView.makeTip` through `onPointer` (`hintsOf`); it hides on a wheel, a pan, a key, a context menu, the window losing the focus
 - The menu button (Windows, Linux), the look of every menu: `main-menu.js`, `main-menu.css`, `menu-shortcuts.js`
 - Theme and window frame: `theme.js`, `theme-light.css`, `theme-dark.css`, `window-frame.js`,

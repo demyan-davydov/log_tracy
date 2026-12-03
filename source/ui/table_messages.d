@@ -43,8 +43,8 @@ PointerReads readsOf(in PointerMessage event) pure nothrow @nogc @safe
 /// What the mouse did to a thing of a table (`ptable` `PointerMessage`): which table, `type` enter / leave / down / up / click / cancel, `kind` header / cell, the
 /// column (`column` its id, `index` its index in the model's columns), of a cell its `row`, and its message `id` with whether it is
 /// `anchored` when the behavior read them (`id` null: not read, it reads them for a click on a cell, and tells no click on a row that is gone), and where the thing is in the table
-/// (`rect`; `area` null: not known or not told)
-string pointerJson(size_t table, in PointerMessage event, string column, const(ulong)* id, bool anchored, const(Rect)* area)
+/// (`rect`; `area` null: not known or not told); `hint` of a title with a date stuck over it: the order of the date
+string pointerJson(size_t table, in PointerMessage event, string column, const(ulong)* id, bool anchored, const(Rect)* area, string hint = null)
 {
     import std.conv : to;
 
@@ -60,6 +60,8 @@ string pointerJson(size_t table, in PointerMessage event, string column, const(u
             v["anchored"] = anchored;
         }
     }
+    if (hint !is null)
+        v["hint"] = hint;
     if (area !is null)
         v["rect"] = [area.x, area.y, area.w, area.h];
     return v.toString;
@@ -133,6 +135,16 @@ unittest
         && "row" !in json && "id" !in json && json["rect"][0].floating == 40);
     json = parseOf(pointerJson(3, PointerMessage(PointerAction.leave, PointerTarget.header(4)), "ecu", null, false, &area));
     assert(json["type"].str == "leave");
+}
+
+@("pointerJson: a title with a date stuck over it carries the hint of what is written there")
+unittest
+{
+    const area = Rect(40, 0, 90, 21);
+    const enter = PointerMessage(PointerAction.enter, PointerTarget.header(2));
+    auto json = parseOf(pointerJson(3, enter, "time", null, false, &area, "YYYY/MM/DD"));
+    assert(json["kind"].str == "header" && json["hint"].str == "YYYY/MM/DD");
+    assert("hint" !in parseOf(pointerJson(3, enter, "time", null, false, &area)));
 }
 
 @("copyCutJson: how many rows went to the clipboard of how many")

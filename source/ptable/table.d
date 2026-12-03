@@ -311,6 +311,19 @@ final class Table
         return false;
     }
 
+    /// The head stuck over the title of the column `column` of the model (the date of the rows on top); false if there is none
+    bool stuckHead(size_t column, out const(wchar)[] head)
+    {
+        layoutIfNeeded();
+        _store.ensure(); // the model may have changed since the paint
+        if (_store.space.fonts.geometry.groupHeight <= 0 || _viewport.slots.length == 0)
+            return false;
+        foreach (k, grouping; _store.cache.groups.columns)
+            if (grouping == column)
+                head = _frame.stuckHead(_viewport.slots, k);
+        return head.length > 0;
+    }
+
     // Where the row `item` is in the table's coordinates; false if it is not on the screen
     private bool rowArea(size_t item, out Rect area)
     {
@@ -2860,6 +2873,34 @@ unittest
     assert(table.selectAt(50, 30, false), "the first row");
     assert(!table.selectAt(50, 75, false), "the margin of the next day");
     assert(table.selectAt(5, 95, false), "the next day's first row");
+}
+
+@("Table.stuckHead: the head over the title of a column that groups, of the rows on top; none elsewhere and with no rows")
+unittest
+{
+    import ptable.testing : DatedModel;
+
+    static final class Grouping : Painter
+    {
+        override TableGeometry geometry() { TableGeometry g; g.groupHeight = 20; return g; }
+    }
+
+    auto table = new Table(new DatedModel(100, 3), new ColumnHost, portsOf(new Grouping));
+    table.resize(400, 200);
+    table.paint(new RecordingCanvas);
+    const(wchar)[] head;
+    assert(table.stuckHead(0, head) && head == "d0"w);
+    assert(!table.stuckHead(1, head), "a column that does not group");
+    table.scrollBy(58); // the margin above row 3 is going up: the head under it is still of the day above
+    table.paint(new RecordingCanvas);
+    assert(table.stuckHead(0, head) && head == "d0"w);
+    table.scrollBy(40); // it is gone
+    table.paint(new RecordingCanvas);
+    assert(table.stuckHead(0, head) && head == "d1"w);
+
+    auto empty = new Table(new DatedModel(0, 3), new ColumnHost, portsOf(new Grouping));
+    empty.resize(400, 200);
+    assert(!empty.stuckHead(0, head), "no rows");
 }
 
 @("Table: an empty table with grouped rows shows its header as it is, no head over it")

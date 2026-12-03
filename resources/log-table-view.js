@@ -96,7 +96,7 @@ export class LogTableView {
     // ---- what the table gives to the rest of the panel ----
 
     // Hears what the mouse does to the things of the table: `handler(event, view)`, `event` as D tells it (ui/table_messages.d,
-    // `pointerJson`): `type` enter / leave / down / up / click / cancel, `kind` header / cell, `column` (id) and `index`, of a cell
+    // `pointerJson`): `type` enter / leave / down / up / click / cancel, `kind` header / cell, `column` (id) and `index`, of a title with a date over it its `hint`, of a cell
     // `row`; a click on a cell has `id` (its message) and `anchored` (D tells no click on a row that is gone since the press); an enter,
     // a down, an up and a click have `rect` [x, y, w, h] in the element's own coordinates when known. Enters and leaves come only to a
     // view one of whose handlers asked for them, of the kinds asked (`{ over: ["header"] }`, "cell" too): they come at every frame of a

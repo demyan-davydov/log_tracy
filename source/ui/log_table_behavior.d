@@ -13,6 +13,7 @@ import ptable.model : Extra;
 import ptable.navigation : Key;
 import ptable.ports : Rect;
 import ptable.scrollplace : CellPosition;
+import ui.row_cells : datePattern;
 import ui.view_json : viewJson;
 import ptable.tablehit : CopyTarget, HitKind, PointerKind;
 import sciter.api : sciterApi;
@@ -30,7 +31,7 @@ import ui.sciter_table.frame_request : FrameRequest;
 import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOurEvent, isSelectAll, keyPickMode, pickMode, startsPickPress, tableKey, wheelPixels;
 
 import ui.sciter_table.sciter_host : SciterHost;
-import ptable.table : OverKinds, PointerMessage;
+import ptable.table : OverKinds, PointerMessage, TargetKind;
 import ui.table_messages : copyCutJson, currentRowJson, hitJson, pointerJson, readsOf, rowChosenJson;
 import ui.table_script : dispatch, ScriptArgs, ScriptResult, TableControl;
 
@@ -150,8 +151,10 @@ final class LogTableBehavior : SciterEventHandler
         }
         Rect area;
         const placed = reads.place && table.targetRect(target, area); // for what the script shows by it (a notice, a tooltip)
+        const(wchar)[] head; // the date stuck over a title, whose order its tip says
+        const hint = reads.place && target.kind == TargetKind.header && table.stuckHead(target.column, head) ? datePattern(head) : null;
         _hooks.tell("logTableEvent", pointerJson(_hooks.id, event, table.columnId(target.column), reads.row ? &id : null, anchored,
-            placed ? &area : null).toUTF16);
+            placed ? &area : null, hint).toUTF16);
     }
 
     // A row was selected by the user (the script follows it in the other table): which table, the item, the message, and whether it may move on

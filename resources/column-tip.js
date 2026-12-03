@@ -1,5 +1,5 @@
-//! The tip of a column title: when it shows the full name of a short title (`hint` of the column) and when it hides, from the mouse
-//! events of the log table (`LogTableView.onPointer`). Free of Sciter: the view shows and hides the popup (log-table-view.js).
+//! The tip of a column title: when it shows the order of the date stuck over the title (`hint` of the event) or the full name of
+//! a short title (`hint` of the column) and when it hides, from the mouse events of the log table (`LogTableView.onPointer`). Free of Sciter: the view shows and hides the popup (log-table-view.js).
 
 // How long the mouse rests on a title before its tip shows; a trial value
 export const tipDelayMs = 500;
@@ -53,9 +53,9 @@ export class ColumnTip {
         this.shown = false;
     }
 
-    // A tip of the title of `event` after the delay, if the column has a hint
+    // A tip of the title of `event` after the delay, if it has a hint: of the date over it, else of its column
     schedule(event) {
-        const text = this.hintOf(event.column);
+        const text = event.hint ?? this.hintOf(event.column);
         if (!text || !event.rect) return;
         this.dismiss();
         this.wait = this.timers.set(() => {

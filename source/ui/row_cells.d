@@ -114,6 +114,13 @@ void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone
     }
 }
 
+/// The pattern of the date `date` as `putTime` writes it (the head the rows of a day go by); null for what is no date of it
+string datePattern(const(wchar)[] date) pure nothrow @nogc @safe
+{
+    // by the length: the two dates putTime writes, "2026/11/18" and "11/18"
+    return date.length == 10 ? "YYYY/MM/DD" : date.length == 5 ? "MM/DD" : null;
+}
+
 /// The text of a time cell as a string (see `putTime`)
 wstring formatTime(long ns, TimeKind kind, immutable TimeZone zone)
 {
@@ -271,6 +278,17 @@ wstring[] rowTexts(ref const(LogMessage!wchar) msg, size_t messageIndex, const(C
 version (unittest)
 {
     import log_core.log_message : LogMessage;
+}
+
+@("datePattern: the order of the date putTime writes, with the year or without it")
+unittest
+{
+    import std.datetime : UTC;
+
+    enum long ns = 1_795_017_016_873_000_000L;
+    assert(datePattern(formatTime(ns, TimeKind.Local, UTC())[0 .. 10]) == "YYYY/MM/DD");
+    assert(datePattern(formatTime(ns, TimeKind.LocalNoYear, UTC())[0 .. 5]) == "MM/DD");
+    assert(datePattern("-"w) is null && datePattern(""w) is null);
 }
 
 @("formatTime: an absolute time in the zone given, to the microsecond")
