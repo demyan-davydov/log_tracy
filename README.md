@@ -28,6 +28,9 @@ text logs of many gigabytes on macOS, Linux and Windows.
 - **Keep the key events in sight.** Anchors are bookmarks that stay in the search results
   whatever you search for. Select one there, and the log scrolls to it with the messages
   around it.
+- **Open logs straight from archives.** Zip, tar, tar.gz and gz open like a folder, with no
+  unpacking by hand. Pick the logs you need from the archive's tree; the rows appear while the
+  file is still being unpacked.
 - **Pick up where you left off.** Each recent file remembers its format, filters, anchors,
   search history and FIBEX, and the application keeps your settings.
 
