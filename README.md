@@ -31,6 +31,9 @@ text logs of many gigabytes on macOS, Linux and Windows.
 - **Open logs straight from archives.** Zip, tar, tar.gz and gz open like a folder, with no
   unpacking by hand. Pick the logs you need from the archive's tree; the rows appear while the
   file is still being unpacked.
+- **See the files sent in a DLT log.** Files carried by the DLT File Transfer service are
+  collected in a list: view a picture or the whole text of a file, then Copy or Save it, with
+  the window staying responsive.
 - **Pick up where you left off.** Each recent file remembers its format, filters, anchors,
   search history and FIBEX, and the application keeps your settings.
 
