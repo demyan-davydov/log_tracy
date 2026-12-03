@@ -81,7 +81,7 @@ Log Tracy gets you from a huge capture to the messages that explain the failure.
 
 ## Download
 
-The latest release, for macOS (Apple silicon), Linux (x64, arm64) and Windows (x64):
+The latest release, for macOS (Apple silicon and Intel, one universal build), Linux (x64, arm64) and Windows (x64):
 [github.com/demyan-davydov/log_tracy/releases/latest](https://github.com/demyan-davydov/log_tracy/releases/latest).
 
 - **macOS**: open the `.dmg` and drag Log Tracy into Applications, then open `sign.command`
