@@ -1,0 +1,520 @@
+//! The named values of a session (docs/stories/scripts.md, stage 3): what run_script kept of
+//! the answers of programs, under the names the model gave, for later programs (`saved("name")`).
+//! ScriptValues keeps them while the session goes on, thread-safe (its lock a leaf: nothing is
+//! called under it), within a number and a weight, never dropping one to make room; it knows no
+//! log of the session (a program judges a set against its log when it reads it). The tools
+//! list_values and forget_value are over it. A set is kept by its numbers and the reading of its
+//! log, a number by its value.
+module mcp.script_values;
+
+import log_algebra.value : EngineValue = Value;
+import mcp.logs : SessionLogs;
+import mcp.session : CallContext, Tool, ToolError, ToolResult;
+import std.json : JSONValue;
+
+//! A value kept
+struct KeptValue
+{
+    string name;
+    EngineValue value;
+    size_t bytes; //!< its weight: what the limit counts
+}
+
+//! What keeping a value came to
+struct Keeping
+{
+    bool kept;
+    bool replaced; //!< there was a value under the name
+    string why; //!< if not kept: in the words for the model
+}
+
+//! The values of one session, by name. Thread-safe
+final class ScriptValues
+{
+    import core.sync.mutex : Mutex;
+
+    //! The most values of a session and bytes of them, unless told otherwise (first guesses, to be tuned)
+    enum size_t defaultValues = 100, defaultBytes = 64 << 20;
+
+    private Mutex _lock;
+    private KeptValue[] _values; // in the order they were first kept
+    private size_t _bytes;
+    private size_t _maxValues, _maxBytes;
+
+    this(size_t maxValues = defaultValues, size_t maxBytes = defaultBytes)
+    {
+        _lock = new Mutex;
+        _maxValues = maxValues;
+        _maxBytes = maxBytes;
+    }
+
+    //! @throws ToolError if `name` is not a name of a value
+    static void checkName(string name)
+    {
+        import std.ascii : isAlpha, isAlphaNum;
+        import std.format : format;
+
+        bool good = name.length >= 1 && name.length <= maxName && (name[0].isAlpha || name[0] == '_');
+        foreach (c; name)
+            good = good && (c.isAlphaNum || c == '_');
+        if (!good)
+            throw new ToolError(format!("the name %s is not allowed: a letter or _, then letters, digits or _, "
+                ~ "at most %s characters")(JSONValue(name).toString, maxName));
+    }
+
+    //! @brief Keeps `value` under `name`, replacing the one there; not kept if it would pass a limit
+    Keeping keep(string name, const EngineValue value)
+    {
+        import log_algebra.core_error : CoreException;
+        import log_algebra.value : bytesOf, compacted;
+        import std.format : format;
+        import mcp.log_tools : bytesText;
+
+        EngineValue own;
+        size_t weight;
+        try
+        {
+            own = compacted(value);
+            weight = bytesOf(own) + name.length;
+        }
+        catch (CoreException e)
+            return Keeping(false, false, e.error.message);
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        size_t at = _values.length;
+        foreach (i, ref kept; _values)
+            if (kept.name == name)
+                at = i;
+        const replaced = at < _values.length;
+        const earlier = replaced ? _values[at].bytes : 0;
+        const keeps = replaced ? format!" The name %s keeps its earlier value."(JSONValue(name).toString) : "";
+        if (!replaced && _values.length >= _maxValues)
+            return Keeping(false, false, format!("the session keeps %s values already, the most there is room for: "
+                ~ "forget those you don't need with forget_value (list_values tells them)")(_values.length));
+        if (_bytes - earlier + weight > _maxBytes)
+            return Keeping(false, replaced, format!("the value takes %s and the values kept take %s of the %s there is "
+                ~ "room for: forget those you don't need with forget_value (list_values tells them).%s")(
+                    bytesText(weight), bytesText(_bytes - earlier), bytesText(_maxBytes), keeps));
+        if (replaced)
+            _values[at] = KeptValue(name, own, weight);
+        else
+            _values ~= KeptValue(name, own, weight);
+        _bytes = _bytes - earlier + weight;
+        return Keeping(true, replaced);
+    }
+
+    //! @returns true and the value in `found` if there is one under `name`
+    bool find(string name, out KeptValue found)
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        foreach (ref kept; _values)
+            if (kept.name == name)
+            {
+                found = kept;
+                return true;
+            }
+        return false;
+    }
+
+    //! @returns the names, in the order the values were first kept
+    string[] names()
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        string[] found;
+        foreach (ref kept; _values)
+            found ~= kept.name;
+        return found;
+    }
+
+    //! @brief Lets the value `name` go; @returns false if there was none, else its weight in `bytes`
+    bool forget(string name, out size_t bytes)
+    {
+        import std.algorithm.mutation : remove;
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        foreach (i, ref kept; _values)
+            if (kept.name == name)
+            {
+                bytes = kept.bytes;
+                _bytes -= kept.bytes;
+                _values = _values.remove(i);
+                return true;
+            }
+        return false;
+    }
+
+    //! @returns the values, in the order they were first kept
+    KeptValue[] list()
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return _values.dup;
+    }
+
+    //! @returns the bytes of all of them
+    size_t bytes()
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return _bytes;
+    }
+
+    //! @returns the most bytes of values it keeps
+    size_t maxBytes() const
+    {
+        return _maxBytes;
+    }
+}
+
+//! The most characters of the name of a value
+enum size_t maxName = 32;
+
+//! @returns the tools list_values and forget_value over `values`, the logs of the session `logs`
+//!   telling which of the sets are no longer of a log there
+Tool[] scriptValueTools(SessionLogs logs, ScriptValues values)
+{
+    import mcp.session : ToolAnnotations;
+    import std.json : parseJSON;
+
+    Tool list = {
+        name: "list_values", title: "List the values kept",
+        description: "List the values run_script kept under names (its `name` argument): the name, what it is "
+            ~ "(a record set of a log, or a number), its size, and whether a set is stale: its log was closed or "
+            ~ "read anew, so `saved(\"name\")` no longer reads it. The values themselves are read by a program: "
+            ~ "`return saved(\"name\")`.",
+        inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
+        outputSchema: parseJSON(`{"type": "object", "properties": {"values": {"type": "array", "items": {
+            "type": "object", "properties": {"name": {"type": "string"}, "kind": {"type": "string"},
+                "log": {"type": "integer"}, "count": {"type": "integer"}, "value": {"type": "integer"},
+                "bytes": {"type": "integer"}, "stale": {"type": "boolean"}, "why": {"type": "string"}},
+            "required": ["name", "kind", "bytes"]}},
+            "bytes": {"type": "integer"}, "limit": {"type": "integer"},
+            "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["values"]}`),
+        annotations: ToolAnnotations(true, false, true),
+        run: (const JSONValue arguments, CallContext context) => listValues(logs, values),
+    };
+    Tool forget = {
+        name: "forget_value", title: "Forget a value",
+        description: "Forget a value run_script kept under a name, to free its room: there is room for a limited "
+            ~ "number of values, and none is dropped to make room for another. A name nothing is kept under is "
+            ~ "already forgotten, not an error.",
+        inputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string",
+            "description": "The name the value was kept under"}}, "required": ["name"]}`),
+        outputSchema: parseJSON(`{"type": "object", "properties": {"forgotten": {"type": "boolean"},
+            "bytes": {"type": "integer"}, "notes": {"type": "array", "items": {"type": "string"}}},
+            "required": ["forgotten"]}`),
+        annotations: ToolAnnotations(false, false, true),
+        run: (const JSONValue arguments, CallContext context) => forgetValue(values, arguments),
+    };
+    return [list, forget];
+}
+
+// The answer of forget_value
+private ToolResult forgetValue(ScriptValues values, const JSONValue arguments)
+{
+    import mcp.arguments : Arguments;
+    import mcp.log_tools : bytesText;
+    import mcp.session : notedResult;
+    import std.format : format;
+
+    auto args = Arguments(arguments, ["name"]);
+    const name = args.text("name");
+    ScriptValues.checkName(name);
+    size_t freed;
+    if (!values.forget(name, freed))
+        return notedResult(format!"Value %s is not kept: nothing to forget"(JSONValue(name).toString), "", "",
+            JSONValue(["forgotten": JSONValue(false)]));
+    JSONValue data = ["forgotten": JSONValue(true), "bytes": JSONValue(cast(long) freed)];
+    return notedResult(format!"Value %s forgotten, %s freed"(JSONValue(name).toString, bytesText(freed)), "", "", data);
+}
+
+// The answer of list_values
+private ToolResult listValues(SessionLogs logs, ScriptValues values)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.value : Number, Scalar;
+    import mcp.log_tools : bytesText;
+    import mcp.session : notedResult;
+    import std.format : format;
+    import std.sumtype : match;
+
+    uint[uint] generations; // of the logs open
+    foreach (ref info; logs.list)
+        generations[info.id.toInt] = info.generation;
+    const kept = values.list;
+    if (kept.length == 0)
+        return notedResult("No values kept: name the answer of a program with the `name` argument of run_script to keep it",
+            "", "", JSONValue(["values": JSONValue(JSONValue[].init), "bytes": JSONValue(0L),
+            "limit": JSONValue(cast(long) values.maxBytes)]));
+    string rows;
+    JSONValue[] items;
+    foreach (ref one; kept)
+    {
+        JSONValue item = ["name": JSONValue(one.name), "bytes": JSONValue(cast(long) one.bytes)];
+        string what;
+        one.value.value.match!((const ComputedRecords set) {
+            const log = set.reading.log.log.toInt, count = set.numbers.length;
+            item["kind"] = "records";
+            item["log"] = cast(long) log;
+            item["count"] = cast(long) count;
+            what = format!"%,d record%s of log %s"(count, count == 1 ? "" : "s", log);
+            const now = log in generations;
+            if (now is null || *now != set.reading.log.generation)
+            {
+                item["stale"] = true;
+                item["why"] = now is null ? "the log is closed" : "the log was read anew";
+                what ~= now is null ? format!" (log %s is closed: its numbers are of nothing)"(log)
+                    : format!" (log %s was read anew: its numbers no longer hold)"(log);
+            }
+        }, (const Scalar s) {
+            s.match!((const Number n) {
+                item["kind"] = "number";
+                item["value"] = n.value;
+                what = format!"number %s"(n.value);
+            }, (_) {
+                item["kind"] = "value";
+                what = "a value";
+            });
+        }, (_) {
+            item["kind"] = "value";
+            what = "a value";
+        });
+        rows ~= format!"\n%s: %s, %s"(one.name, what, bytesText(one.bytes));
+        items ~= item;
+    }
+    return notedResult(format!"%s value%s, %s of %s"(kept.length, kept.length == 1 ? "" : "s", bytesText(values.bytes),
+        bytesText(values.maxBytes)), rows, "", JSONValue(["values": JSONValue(items),
+        "bytes": JSONValue(cast(long) values.bytes), "limit": JSONValue(cast(long) values.maxBytes)]));
+}
+
+version (unittest)
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.caveats : Caveats;
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.log_ref : LogReading, LogRef;
+    import log_algebra.numbers : RecordNumbers;
+    import log_algebra.value : Datum, Number, Scalar;
+    import mcp.tool_testing : errorOf, ToolFixture;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import std.json : parseJSON;
+    import std.sumtype : match;
+
+    // A set of the log `log` of the generation `generation`, of the records `numbers`
+    private EngineValue setOf(uint log, uint generation, immutable(uint)[] numbers, Caveats caveats = Caveats.init)
+    {
+        return EngineValue(Datum(ComputedRecords(LogReading(LogRef(DocumentId(log), generation), 100),
+            RecordNumbers.of(numbers))), caveats);
+    }
+
+    private EngineValue numberOf(long n)
+    {
+        return EngineValue(Datum(Scalar(Number(n))));
+    }
+
+    private struct Fixture
+    {
+        ToolFixture f;
+        ScriptValues values;
+        Tool[] tools;
+
+        static Fixture make(string name)
+        {
+            Fixture x;
+            x.f = ToolFixture.make(name);
+            x.values = new ScriptValues;
+            x.tools = scriptValueTools(x.f.logs, x.values);
+            return x;
+        }
+
+        ToolResult call(string name, string arguments)
+        {
+            foreach (tool; tools)
+                if (tool.name == name)
+                    return tool.run(parseJSON(arguments), CallContext.init);
+            assert(false, name);
+        }
+    }
+}
+
+@("ScriptValues.keep: kept under its name, found again with its caveats, replaced under the same name")
+unittest
+{
+    auto values = new ScriptValues;
+    const caveats = Caveats(null, true);
+    const first = values.keep("errors", setOf(3, 1, [4, 5, 9], caveats));
+    assert(first.kept && !first.replaced && first.why.length == 0);
+    KeptValue found;
+    assert(values.find("errors", found) && found.name == "errors" && found.value.caveats == caveats);
+    assert(found.bytes > 0 && values.bytes == found.bytes);
+    assert(!values.find("other", found));
+
+    const again = values.keep("errors", setOf(3, 1, [4]));
+    assert(again.kept && again.replaced);
+    assert(values.find("errors", found) && found.value.caveats == Caveats.init);
+    assert(values.list.length == 1 && values.bytes == found.bytes, "the weight of the earlier one is let go");
+    values.keep("count", numberOf(7));
+    assert(values.names == ["errors", "count"] && values.list[1].name == "count");
+}
+
+@("ScriptValues.keep: a cut of a bigger set weighs its own numbers, in an array of its own")
+unittest
+{
+    auto values = new ScriptValues;
+    const whole = ComputedRecords(LogReading(LogRef(DocumentId(3), 1), 100), RecordNumbers.of([1, 2, 3, 4, 5, 6, 7, 8]));
+    const slice = ComputedRecords(whole.reading, whole.numbers.cut(2, 5));
+    values.keep("cut", EngineValue(Datum(slice)));
+    KeptValue found;
+    assert(values.find("cut", found));
+    assert(found.bytes < 2 * (slice.bytes + EngineValue.sizeof + "cut".length), "not the array of the whole");
+    found.value.value.match!((const ComputedRecords r) {
+        assert(r.numbers.array == [2, 3, 4] && r.numbers.array.ptr !is slice.numbers.array.ptr, "a copy of its own");
+    }, (_) { assert(false); });
+}
+
+@("ScriptValues.checkName: a letter or _, then letters, digits and _, at most 32")
+unittest
+{
+    import std.array : replicate;
+
+    foreach (good; ["a", "errors", "_x", "r1", "A_b_9", "a".replicate(32)])
+        ScriptValues.checkName(good);
+    foreach (bad; ["", "1a", "a b", "a-b", "é", "a".replicate(33), "a.b", "a\n"])
+        assert(errorOf({ ScriptValues.checkName(bad); }).canFind("name"), bad);
+}
+
+@("ScriptValues.keep: past the number, nothing is kept and none is dropped; it says why")
+unittest
+{
+    auto values = new ScriptValues(3);
+    foreach (name; ["a", "b", "c"])
+        assert(values.keep(name, numberOf(1)).kept);
+    const full = values.keep("d", numberOf(1));
+    assert(!full.kept && !full.replaced && full.why.canFind("3 values") && full.why.canFind("forget_value"), full.why);
+    assert(values.names == ["a", "b", "c"]);
+    assert(values.keep("b", numberOf(2)).kept, "a replacement takes no room for another name");
+}
+
+@("ScriptValues.keep: past the weight, nothing is kept; a replacement that doesn't fit leaves the earlier value")
+unittest
+{
+    uint[] many;
+    foreach (i; 0 .. 1000)
+        many ~= i * 2; // written out: 4000 bytes
+    const big = setOf(1, 1, cast(immutable) many);
+    auto values = new ScriptValues(100, 10_000);
+    assert(values.keep("a", big).kept && values.keep("b", big).kept);
+    const refused = values.keep("c", big);
+    assert(!refused.kept && refused.why.canFind("forget_value") && refused.why.canFind("KB"), refused.why);
+    assert(values.names == ["a", "b"] && values.bytes <= values.maxBytes);
+
+    auto small = new ScriptValues(100, 10_000);
+    small.keep("a", numberOf(1));
+    small.keep("b", big);
+    const before = small.bytes;
+    uint[] huge;
+    foreach (i; 0 .. 3000)
+        huge ~= i * 2;
+    const bigger = small.keep("a", setOf(1, 1, cast(immutable) huge));
+    assert(!bigger.kept && bigger.replaced && bigger.why.canFind("keeps its earlier value"), bigger.why);
+    KeptValue found;
+    assert(small.find("a", found) && found.value.value.match!((const Scalar _) => true, _ => false) && small.bytes == before);
+}
+
+@("ScriptValues.forget: the weight is given back; a name that is not there is no error")
+unittest
+{
+    auto values = new ScriptValues;
+    values.keep("a", numberOf(1));
+    values.keep("b", numberOf(2));
+    const both = values.bytes;
+    size_t freed;
+    assert(values.forget("a", freed) && freed > 0 && values.bytes == both - freed);
+    assert(values.names == ["b"]);
+    assert(!values.forget("a", freed) && values.names == ["b"]);
+}
+
+@("forget_value: forgets and says the weight; an unknown name is already gone, not an error")
+unittest
+{
+    auto x = Fixture.make("forget_value");
+    scope (exit)
+        x.f.close();
+    x.values.keep("errors", numberOf(5));
+    const done = x.call("forget_value", `{"name": "errors"}`);
+    assert(!done.isError && done.text.canFind("errors") && done.text.canFind("forgotten"), done.text);
+    assert(done.structured["forgotten"].boolean && x.values.names.length == 0 && x.values.bytes == 0);
+    const again = x.call("forget_value", `{"name": "errors"}`);
+    assert(!again.isError && !again.structured["forgotten"].boolean && again.text.canFind("not kept"), again.text);
+    assert(errorOf({ x.call("forget_value", `{"name": "no good"}`); }).canFind("name"));
+}
+
+@("list_values: each value with its kind, size and weight; none says how to keep one")
+unittest
+{
+    auto x = Fixture.make("list_values");
+    scope (exit)
+        x.f.close();
+    const none = x.call("list_values", `{}`);
+    assert(none.text.canFind("No values kept") && none.text.canFind("name") && none.structured["values"].array.length == 0,
+        none.text);
+    const log = x.f.openText(20).to!uint;
+    const info = x.f.logs.info(log);
+    x.values.keep("errors", setOf(log, info.generation, [1, 2, 3]));
+    x.values.keep("total", numberOf(42));
+    const listed = x.call("list_values", `{}`);
+    assert(!listed.isError && listed.text.canFind("errors") && listed.text.canFind("3 records of log " ~ log.to!string)
+        && listed.text.canFind("total") && listed.text.canFind("42"), listed.text);
+    const items = listed.structured["values"].array;
+    assert(items.length == 2 && items[0]["name"].str == "errors" && items[0]["kind"].str == "records"
+        && items[0]["log"].integer == log && items[0]["count"].integer == 3 && items[0]["bytes"].integer > 0
+        && ("stale" !in items[0].object));
+    assert(items[1]["kind"].str == "number" && items[1]["value"].integer == 42);
+    assert(listed.structured["bytes"].integer == x.values.bytes);
+}
+
+@("list_values: a set of a log closed or read anew is said to be stale")
+unittest
+{
+    import domain.log_document : LogDocument;
+    import log_core.log_format : FormatChoice;
+    import std.path : buildPath;
+
+    auto x = Fixture.make("list_values_stale");
+    scope (exit)
+        x.f.close();
+    const closing = x.f.openText(5).to!uint;
+    x.values.keep("closed", setOf(closing, x.f.logs.info(closing).generation, [1]));
+    x.f.logs.close(closing);
+    const reread = x.f.openText(5).to!uint;
+    x.values.keep("anew", setOf(reread, x.f.logs.info(reread).generation, [1]));
+    auto old = x.f.store.replace(DocumentId(reread), new LogDocument(buildPath(x.f.folder, "text.log"), FormatChoice.init));
+    destroy(old);
+    {
+        import core.thread : Thread;
+        import core.time : MonoTime, msecs;
+
+        const deadline = MonoTime.currTime + 3000.msecs;
+        while (!x.f.logs.info(reread).state.loaded && MonoTime.currTime < deadline)
+        {
+            x.f.store.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+    }
+    const listed = x.call("list_values", `{}`);
+    assert(listed.text.canFind("log " ~ closing.to!string ~ " is closed"), listed.text);
+    assert(listed.text.canFind("log " ~ reread.to!string ~ " was read anew"), listed.text);
+    foreach (item; listed.structured["values"].array)
+        assert(item["stale"].boolean, item["name"].str);
+}

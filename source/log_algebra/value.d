@@ -6,6 +6,7 @@
 //! binding: a Nullable without a value is the scalar NoValue (null of a script).
 module log_algebra.value;
 
+import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogRef;
@@ -53,6 +54,47 @@ alias Value = Caveated!Datum;
 Value toValue(T)(const Caveated!T given)
 {
     return Value(datumOf(given.value), given.caveats);
+}
+
+//! @returns the bytes of memory `value` holds: what a place that keeps values counts them by
+//! @throws CoreException (internalFault) for a kind that can't be kept yet: only record sets
+//!   and numbers can, the others come with the operations that give them
+size_t bytesOf(const Value value)
+{
+    import std.sumtype : match;
+
+    return value.value.match!((const ComputedRecords set) => set.bytes, (const Scalar s) => s.match!(
+        (const Number _) => Value.sizeof, (_) => cannotKeep!size_t), (_) => cannotKeep!size_t);
+}
+
+//! @returns the logs `value` is of, in order: its numbers hold for those readings only
+//! @throws CoreException (internalFault) as bytesOf
+immutable(DocumentId)[] logsOf(const Value value)
+{
+    import std.sumtype : match;
+
+    return value.value.match!((const ComputedRecords set) => [set.reading.log.log].idup,
+        (const Scalar s) => s.match!((const Number _) => (immutable(DocumentId)[]).init,
+            (_) => cannotKeep!(immutable(DocumentId)[])), (_) => cannotKeep!(immutable(DocumentId)[]));
+}
+
+//! @returns `value` in memory of its own, to be kept: a cut of a bigger set is no slice of its array
+Value compacted(const Value value)
+{
+    import std.sumtype : match;
+
+    return value.value.match!((const ComputedRecords set) => Value(Datum(set.compacted), value.caveats),
+        (const Scalar s) => s.match!((const Number _) {
+            Value copy = value;
+            return copy;
+        }, (_) => cannotKeep!Value), (_) => cannotKeep!Value);
+}
+
+private T cannotKeep(T)()
+{
+    import log_algebra.core_error : internalFault;
+
+    throw internalFault("keep", "a value of this kind can't be kept yet");
 }
 
 // The datum of `value`: a scalar kind as a Scalar, a Nullable without a value as NoValue
@@ -111,4 +153,62 @@ unittest
     assert(scalarIs!((NoValue _) => true)(none), "no value");
     assert(none.caveats == undecided, "no value has caveats too: none yet, on a growing log");
     static assert(!__traits(compiles, toValue(Caveated!int(1))), "no value of the record sets");
+}
+
+@("bytesOf: the cut of a set, not the whole; a number a value; the other kinds not")
+unittest
+{
+    import log_algebra.caveats : Caveats;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.numbers : RecordNumbers;
+    import std.exception : collectException;
+
+    const reading = LogReading(LogRef(DocumentId(3), 2), 100);
+    const big = ComputedRecords(reading, RecordNumbers.of([1, 2, 3, 4, 5, 6, 7, 8]));
+    const set = Value(Datum(ComputedRecords(reading, big.numbers.cut(2, 5))), Caveats(null, true));
+    assert(bytesOf(set) == ComputedRecords.sizeof + 3 * uint.sizeof, "the cut, not the whole");
+    assert(bytesOf(Value(Datum(Scalar(Number(7))))) == Value.sizeof);
+    foreach (refused; [Value(Datum(Table.init)), Value(Datum(Scalar(Moment(5)))),
+        Value(Datum(Scalar(RecordRef(LogRef(DocumentId(1), 2), 4))))])
+    {
+        auto e = collectException!CoreException(bytesOf(refused));
+        assert(e !is null && e.error.kind == CoreErrorKind.internal && e.error.where == "keep");
+    }
+}
+
+@("logsOf: the log of a set, none for a number, a fault for the other kinds")
+unittest
+{
+    import log_algebra.core_error : CoreException;
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.numbers : RecordNumbers;
+    import std.exception : collectException;
+
+    const reading = LogReading(LogRef(DocumentId(3), 2), 100);
+    const set = Value(Datum(ComputedRecords(reading, RecordNumbers.of([1, 2]))));
+    assert(logsOf(set) == [DocumentId(3)]);
+    assert(logsOf(Value(Datum(Scalar(Number(7))))).length == 0);
+    assert(collectException!CoreException(logsOf(Value(Datum(Table.init)))) !is null);
+    assert(collectException!CoreException(logsOf(Value(Datum(Scalar(Moment(5)))))) !is null);
+}
+
+@("compacted: a set with numbers of its own, its caveats kept; a number as it is")
+unittest
+{
+    import log_algebra.caveats : Caveats;
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.numbers : RecordNumbers;
+    import std.sumtype : match;
+
+    const reading = LogReading(LogRef(DocumentId(3), 2), 100);
+    const caveats = Caveats(null, true);
+    const big = ComputedRecords(reading, RecordNumbers.of([1, 2, 3, 4, 5, 6, 7, 8]));
+    const set = Value(Datum(ComputedRecords(reading, big.numbers.cut(2, 5))), caveats);
+    const own = compacted(set);
+    assert(own.caveats == caveats);
+    assert(own.value.match!((const ComputedRecords r) => r.numbers.array == [2, 3, 4]
+        && r.numbers.array.ptr !is big.numbers.cut(2, 5).array.ptr, _ => false));
+    const number = Value(Datum(Scalar(Number(7))), caveats);
+    assert(compacted(number) == number);
 }

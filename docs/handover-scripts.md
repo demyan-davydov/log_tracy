@@ -3,6 +3,9 @@
 Документ для того, кто продолжает работу (другая сессия, другой аккаунт). Сначала прочитать
 `AGENTS.md`, затем `docs/stories/scripts.md`: там решения, план этапа 2, ход работы и ревью.
 
+> **Устарело с этапа 3 (2026-12-03):** именованные значения (`name`, `saved`, `list_values`,
+> `forget_value`) сделаны; актуальное состояние — «Ход работы» в `docs/stories/scripts.md`.
+
 ## Где работа
 
 - Ветка `mcp-squash`, вершина `f385f2b9` (`mcp-squash: run programs of record sets over logs

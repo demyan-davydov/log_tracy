@@ -384,7 +384,7 @@ private string grouped(ulong n)
 }
 
 // A size in bytes as people read it: "95.4 MB"
-private string bytesText(ulong bytes)
+package string bytesText(ulong bytes)
 {
     import std.format : format;
 

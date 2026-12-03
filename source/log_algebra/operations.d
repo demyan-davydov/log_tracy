@@ -174,6 +174,31 @@ Caveated!(Nullable!Number) rank(const Caveated!ComputedRecords a, uint record)
     return Caveated!(Nullable!Number)(position, a.caveats);
 }
 
+//! @returns `stored`, a set kept from an earlier evaluation, as the evaluation `logs` reads its log
+//!   now: cut to the records the log still has (marked if its head went), undecided if the log may
+//!   have grown past it (a stream, a log still loading when it was found)
+//! @throws CoreException: logClosed for a log no longer there, read anew or by another clock since
+//!   (its numbers and times no longer hold), named by `where`; cancelled (LogSources.of)
+Caveated!ComputedRecords rebound(LogSources logs, const Caveated!ComputedRecords stored, string where)
+{
+    import log_algebra.core_error : logClosed;
+    import log_algebra.log_ref : mayGrow;
+
+    const kept = stored.value.reading;
+    const now = logs.of(kept.log.log, where).reading;
+    if (kept.log.generation != now.log.generation)
+        throw logClosed(where, "the log was read anew since the value was kept: its numbers no longer hold",
+            "find the records again");
+    if (kept.clock != now.clock)
+        throw logClosed(where, "the clock of the log was set anew since the value was kept: its times no longer hold",
+            "find the records again");
+    const reading = sharedReading(kept, now, where);
+    auto caveats = caveatsBy(stored, reading);
+    if (mayGrow(kept, now))
+        caveats.undecided = true;
+    return made(reading, heldBy(stored.value.numbers, reading), caveats);
+}
+
 // A set of `numbers` of the reading `reading` with the caveats `caveats`
 private Caveated!ComputedRecords made(in LogReading reading, RecordNumbers numbers, const Caveats caveats)
 {
@@ -498,4 +523,86 @@ unittest
     const found = where(later.evaluation, old, sevens);
     assert(found.value.numbers.array == [14, 21, 28] && found.caveats.trimmed == [one]);
     assert(where(later.evaluation, kept, sevens).caveats.empty, "each record of the base is there");
+}
+
+@("rebound: a set kept from an earlier evaluation is read from the log of this one, as whole as it was")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.aggregates : count;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+
+    auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
+    const kept = where(early.evaluation, all(early.evaluation, DocumentId(1)), sevens);
+    auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const again = rebound(later.evaluation, kept, "saved");
+    assert(again.value.numbers.array == [0, 7, 14] && again.value.reading.snapshot == 20 && again.caveats.empty);
+    assert(later.logs.opened.get(DocumentId(1), 0) == 1, "the log is asked of this evaluation: its lease, its generation");
+    assert(count(again).value.value == 3);
+}
+
+@("rebound: the log read anew or by another clock since, or gone, is a log closed named by the operation")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.clock : LogClock;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_core.log_message : TimeKind;
+
+    auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const kept = all(early.evaluation, DocumentId(1));
+    {
+        auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+        later.logs.readAnew(DocumentId(1));
+        assert(errorOf(rebound(later.evaluation, kept, "saved")) == CoreErrorKind.logClosed);
+    }
+    {
+        auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+        later.logs.clocks[DocumentId(1)] = LogClock(TimeKind.Absolute, 5, true);
+        assert(errorOf(rebound(later.evaluation, kept, "saved")) == CoreErrorKind.logClosed);
+    }
+    auto none = TestEvaluation([DocumentId(2): storeOf(20)]);
+    assert(errorOf(rebound(none.evaluation, kept, "saved")) == CoreErrorKind.logClosed);
+    import std.exception : collectException;
+
+    auto e = collectException!CoreException(rebound(none.evaluation, kept, "saved"));
+    assert(e !is null && e.error.where == "saved");
+    auto anew = TestEvaluation([DocumentId(1): storeOf(20)]);
+    anew.logs.readAnew(DocumentId(1));
+    e = collectException!CoreException(rebound(anew.evaluation, kept, "saved"));
+    assert(e !is null && e.error.where == "saved" && e.error.hint.length, "it says what to do");
+}
+
+@("rebound: a log that lost its head since: the records before it are gone, and marked")
+unittest
+{
+    import domain.index.test_store : trimmedCanStore;
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto early = TestEvaluation([DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2)]);
+    auto reading = early.evaluation.of(DocumentId(2), "x").reading; // as it was before its head went
+    reading.first = 0;
+    const kept = bare(ComputedRecords(reading, RecordNumbers.of([0, 1, 2, 3])));
+    auto later = TestEvaluation([DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2)]);
+    const again = rebound(later.evaluation, kept, "saved");
+    assert(again.value.numbers.array == [2, 3] && again.value.reading.first == 2, "no record gone is kept");
+    assert(again.caveats.trimmed == [DocumentId(2)]);
+}
+
+@("rebound: a set found of a log shorter than it is now is undecided: records past it were not judged")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.evaluation : TestEvaluation;
+
+    const kept = bare(ComputedRecords(LogReading(LogRef(DocumentId(1), 1), 10), RecordNumbers.of([3, 7])));
+    auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const again = rebound(later.evaluation, kept, "saved");
+    assert(again.value.numbers.array == [3, 7] && again.value.reading.snapshot == 10, "as it was found");
+    assert(again.caveats.undecided);
+    const decided = bare(ComputedRecords(LogReading(LogRef(DocumentId(1), 1), 20), RecordNumbers.of([3, 7])));
+    assert(!rebound(later.evaluation, decided, "saved").caveats.undecided, "the whole log was judged");
 }

@@ -169,6 +169,17 @@ struct RecordNumbers
         return _byRuns ? _runs.length * Run.sizeof + _before.length * size_t.sizeof : _numbers.length * uint.sizeof;
     }
 
+    //! @returns the same numbers in arrays of their own: a cut of numbers written out shares the
+    //!   array of the whole, which a copy of the cut would keep alive
+    RecordNumbers compacted() const pure nothrow
+    {
+        RecordNumbers own = this;
+        own._numbers = _numbers.idup;
+        own._runs = _runs.idup;
+        own._before = _before.idup;
+        return own;
+    }
+
     // true if it is held as runs (a test of the form; a reader of the runs)
     package bool byRuns() const pure nothrow @nogc
     {
@@ -215,6 +226,23 @@ unittest
     assert(RecordNumbers.of([5, 1, 9]).bytes == 3 * uint.sizeof);
     assert(RecordNumbers.ofRuns([Run(0, 1_000_000)]).bytes == Run.sizeof + size_t.sizeof);
     assert(RecordNumbers.init.bytes == 0);
+}
+
+@("RecordNumbers.compacted: the same numbers in arrays of their own, not a slice of a bigger one")
+unittest
+{
+    const big = RecordNumbers.of([1, 2, 3, 4, 5, 6, 7, 8]);
+    const slice = big.cut(2, 5);
+    assert(slice.array.ptr is big.array.ptr + 1, "a cut shares the array of the whole");
+    const own = slice.compacted;
+    assert(own.array == [2, 3, 4] && own.array.ptr !is slice.array.ptr, "written out: a copy");
+
+    const runs = RecordNumbers.ofRuns([Run(0, 9), Run(20, 29)]);
+    const copy = runs.compacted;
+    assert(copy.byRuns && copy.array == runs.array && copy.length == 20 && copy.bytes == runs.bytes);
+    assert(copy.runs.ptr !is runs.runs.ptr, "as runs: a copy");
+    assert(copy.at(10) == 20 && copy.contains(25) && !copy.contains(15), "it reads as before");
+    assert(RecordNumbers.init.compacted.empty);
 }
 
 //! @brief Goes over record numbers in order; `advance` leaps to the first number at or after

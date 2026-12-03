@@ -26,6 +26,19 @@ struct ComputedRecords
             : [Run(cast(uint) cut.first, cast(uint)(cut.snapshot - 1))];
         return ComputedRecords(cut, RecordNumbers.ofRuns(runs));
     }
+
+    //! @returns the bytes of memory the set holds: its numbers, and itself
+    size_t bytes() const pure nothrow @nogc
+    {
+        return ComputedRecords.sizeof + numbers.bytes;
+    }
+
+    //! @returns the set in memory of its own: the numbers of a cut of a bigger set are not a slice
+    //!   of its array (RecordNumbers.compacted)
+    ComputedRecords compacted() const pure nothrow
+    {
+        return ComputedRecords(reading, numbers.compacted);
+    }
 }
 
 //! @returns the numbers of `numbers` the log has by `reading`: from its first record left to its
@@ -81,4 +94,33 @@ unittest
     LogReading empty = reading;
     empty.snapshot = 0;
     assert(ComputedRecords.allBelow(empty, 5).numbers.empty, "an empty log");
+}
+
+@("ComputedRecords.bytes: its numbers and itself, whichever form the numbers are in")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.log_ref : LogRef;
+    import log_algebra.numbers : Run;
+
+    const reading = LogReading(LogRef(DocumentId(1), 1), 100);
+    const written = ComputedRecords(reading, RecordNumbers.of([3, 5, 9]));
+    assert(written.bytes == ComputedRecords.sizeof + 3 * uint.sizeof);
+    const runs = ComputedRecords(reading, RecordNumbers.ofRuns([Run(0, 99)]));
+    assert(runs.bytes == ComputedRecords.sizeof + runs.numbers.bytes && runs.numbers.bytes < 100);
+    assert(ComputedRecords.init.bytes == ComputedRecords.sizeof);
+}
+
+@("ComputedRecords.compacted: the same set, its numbers not a slice of the array of a bigger one")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.log_ref : LogRef;
+
+    const reading = LogReading(LogRef(DocumentId(1), 1), 100);
+    const big = ComputedRecords(reading, RecordNumbers.of([1, 2, 3, 4, 5, 6, 7, 8]));
+    const slice = ComputedRecords(reading, big.numbers.cut(2, 5));
+    const own = slice.compacted;
+    assert(own.reading == reading && own.numbers.array == [2, 3, 4]);
+    assert(own.numbers.array.ptr !is slice.numbers.array.ptr);
 }

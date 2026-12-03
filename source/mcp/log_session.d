@@ -13,6 +13,7 @@ import mcp.findings : Finding, Findings;
 import mcp.jobs : Jobs;
 import mcp.logs : OpenDocument, SessionLogs;
 import mcp.run_script : ScriptSettings;
+import mcp.script_values : ScriptValues;
 import mcp.counts : CountStates, maxGroupsDefault;
 import mcp.store_thread : StoreThread;
 import mcp.session : CallObserver, McpSession, MessageSink, ServerInfo, StartCall;
@@ -78,6 +79,7 @@ final class LogSession
     private Jobs _jobs;
     private CountStates _counts; // what the counts that may go on leave for the next ones
     private Findings _findings;
+    private ScriptValues _values; // what run_script kept, by name
     private SessionStatus _status; // null: none kept
     private bool _clientTold; // to _status
 
@@ -91,6 +93,7 @@ final class LogSession
         import mcp.log_tools : logTools;
         import mcp.read_records : readRecordsTool;
         import mcp.run_script : runScriptTool;
+        import mcp.script_values : scriptValueTools;
         import mcp.search : searchTool;
         import mcp.time_range : timeRangeTool;
 
@@ -98,6 +101,7 @@ final class LogSession
         _jobs = new Jobs(server.scans, server.idle);
         _counts = new CountStates;
         _findings = new Findings;
+        _values = new ScriptValues;
         _status = status;
         if (status !is null)
         {
@@ -125,7 +129,7 @@ final class LogSession
             ~ countByTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ topMessagesTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ attachmentTools(_logs, server.home) ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script);
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, _values) ~ scriptValueTools(_logs, _values);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
     }
@@ -351,7 +355,7 @@ unittest
     assert(server.zone is LocalTime() && server.scans is scans && server.open !is null);
 }
 
-@("LogSession: its tools are those over the logs, the counts, time_range, the attachments, the findings and run_script")
+@("LogSession: its tools are those over the logs, the counts, time_range, the attachments, the findings, run_script and its values")
 unittest
 {
     import domain.document : Document;
@@ -391,9 +395,9 @@ unittest
     synchronized (sink)
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
-    assert(names == ["add_finding", "close_log", "count_by", "get_columns", "list_attachments", "list_findings",
-        "list_logs", "open_log", "read_records", "remove_finding", "run_script", "save_attachment", "search",
-        "time_range", "top_messages"], names.to!string);
+    assert(names == ["add_finding", "close_log", "count_by", "forget_value", "get_columns", "list_attachments",
+        "list_findings", "list_logs", "list_values", "open_log", "read_records", "remove_finding", "run_script",
+        "save_attachment", "search", "time_range", "top_messages"], names.to!string);
 }
 
 @("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")

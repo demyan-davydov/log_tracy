@@ -1,6 +1,6 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
 // stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
-// programs of run_script over it (a number, a record set), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// programs of run_script over it (a number, a record set, values kept by name and read again), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
 // `node scripts/utils/mcp-smoke.mjs --help` for the options.
@@ -178,6 +178,25 @@ async function main(options) {
         const set = await client.call("run_script", { script: `return logs(${id}).where(col("level").eq("error"));`, limit: 2 });
         if (set.data.kind !== "records") throw new Error(`run_script answered no record set: ${set.text}`);
         console.log(`run_script, a set: ${set.text.split("\n")[0]}`);
+        const named = await client.call("run_script", { script: `return logs(${id}).where(col("level").eq("error"));`, name: "errors", limit: 2 });
+        if (named.data.saved !== "errors") throw new Error(`run_script kept no value as errors: ${named.text}`);
+        const again = await client.call("run_script", { script: `return saved("errors").count();` });
+        if (again.data.kind !== "number" || again.data.value !== set.data.count) throw new Error(`saved("errors").count() is ${again.text}, expected ${set.data.count}`);
+        const page = await client.call("run_script", { script: `return saved("errors").slice(1, 1);`, limit: 1 });
+        if (page.data.kind !== "records" || page.data.count !== Math.min(1, set.data.count - 1)) throw new Error(`the page of saved("errors") is wrong: ${page.text}`);
+        console.log(`run_script, saved: ${again.text.split("\n")[0]} records, a page of ${page.data.count}`);
+        const listed = await client.call("list_values", {});
+        if (!listed.data.values.some((v) => v.name === "errors" && v.count === set.data.count)) throw new Error(`list_values doesn't show errors: ${listed.text}`);
+        const forgotten = await client.call("forget_value", { name: "errors" });
+        if (forgotten.data.forgotten !== true) throw new Error(`forget_value kept errors: ${forgotten.text}`);
+        let refused = null;
+        try {
+            await client.call("run_script", { script: `return saved("errors");` });
+        } catch (e) {
+            refused = e.message; // call() throws the answer of a failed call
+        }
+        if (!refused || !refused.includes("no value is kept as")) throw new Error(`a forgotten value was read, or the refusal is wrong: ${refused}`);
+        console.log(`list_values, forget_value: ${forgotten.text.split("\n")[0]}`);
     } finally {
         child.stdin.end(); // the client is done: the session ends
     }
