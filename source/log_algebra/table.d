@@ -71,6 +71,26 @@ struct Table
     {
         return _rows[row][field];
     }
+
+    //! @returns the bytes of memory it holds: its fields and their names, its rows and their
+    //!   cells, the text of a text cell and the numbers of a set (what a place that keeps values
+    //!   counts; the spans of a cell of spans are not counted)
+    size_t bytes() const pure nothrow @nogc
+    {
+        import std.sumtype : match;
+
+        size_t total = _fields.length * Field.sizeof + _rows.length * (immutable(Cell)[]).sizeof;
+        foreach (ref field; _fields)
+            total += field.name.length;
+        foreach (row; _rows)
+        {
+            total += row.length * Cell.sizeof;
+            foreach (ref cell; row)
+                total += cell.match!((string s) => s.length, (ref const ComputedRecords set) => set.numbers.bytes,
+                    _ => size_t(0));
+        }
+        return total;
+    }
 }
 
 //! @brief Builds a table row by row
@@ -184,6 +204,23 @@ unittest
     assert(errorOf(builder.addRow([Cell(1L), Cell(3L), Cell(NoValue())])) == CoreErrorKind.internal);
     assert(errorOf(builder.addRow([Cell("x"), Cell(3L)])) == CoreErrorKind.internal);
     assert(errorOf(TableBuilder([Field("a", CellType.text), Field("a", CellType.integer)])) == CoreErrorKind.internal);
+}
+
+@("Table.bytes: its fields, its rows and their cells, the text of a cell and the numbers of a set")
+unittest
+{
+    import log_algebra.log_ref : LogReading, LogRef;
+    import log_algebra.numbers : RecordNumbers;
+    import domain.document_id : DocumentId;
+
+    const empty = TableBuilder(testFields).build();
+    const none = empty.bytes;
+    assert(none >= testFields.length * Field.sizeof + "ecu".length + "count".length + "records".length);
+    auto builder = TableBuilder(testFields);
+    const set = ComputedRecords(LogReading(LogRef(DocumentId(1), 1), 10), RecordNumbers.of([1, 2, 3]));
+    builder.addRow([Cell("ECU12"), Cell(3L), Cell(set)]);
+    const one = builder.build();
+    assert(one.bytes == none + (immutable(Cell)[]).sizeof + 3 * Cell.sizeof + "ECU12".length + set.numbers.bytes);
 }
 
 @("Table.row: a row as it is; TableBuilder.addRow of a row of another table, its cells not copied")

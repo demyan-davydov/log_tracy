@@ -199,6 +199,29 @@ Caveated!ComputedRecords rebound(LogSources logs, const Caveated!ComputedRecords
     return made(reading, heldBy(stored.value.numbers, reading), caveats);
 }
 
+//! @returns `stored`, a record kept from an earlier evaluation, as the evaluation `logs` reads its
+//!   log now: the same record, or none if it is gone from the head of the log (marked). A record
+//!   is no time and no count: the clock and the length of the log don't change it
+//! @throws CoreException: logClosed for a log no longer there or read anew since, named by
+//!   `where`; cancelled (LogSources.of)
+Caveated!(Nullable!RecordRef) reboundRecord(LogSources logs, const Caveated!RecordRef stored, string where)
+{
+    import log_algebra.core_error : logClosed;
+
+    const kept = stored.value;
+    const now = logs.of(kept.log.log, where).reading;
+    if (kept.log.generation != now.log.generation)
+        throw logClosed(where, "the log was read anew since the record was kept: its number no longer holds",
+            "find the record again");
+    Nullable!RecordRef record;
+    Caveats caveats = stored.caveats;
+    if (kept.record < now.first)
+        caveats = caveats.join(Caveats(null, false, [kept.log.log]));
+    else
+        record = kept;
+    return Caveated!(Nullable!RecordRef)(record, caveats);
+}
+
 // A set of `numbers` of the reading `reading` with the caveats `caveats`
 private Caveated!ComputedRecords made(in LogReading reading, RecordNumbers numbers, const Caveats caveats)
 {
@@ -605,4 +628,46 @@ unittest
     assert(again.caveats.undecided);
     const decided = bare(ComputedRecords(LogReading(LogRef(DocumentId(1), 1), 20), RecordNumbers.of([3, 7])));
     assert(!rebound(later.evaluation, decided, "saved").caveats.undecided, "the whole log was judged");
+}
+
+@("reboundRecord: a record kept is the same record of the log now, its caveats kept; its clock not asked")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.clock : LogClock;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.log_ref : LogRef;
+    import log_core.log_message : TimeKind;
+
+    auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const kept = at(all(early.evaluation, DocumentId(1)), 7);
+    auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+    later.logs.clocks[DocumentId(1)] = LogClock(TimeKind.Absolute, 5, true);
+    const again = reboundRecord(later.evaluation, Caveated!RecordRef(kept.value.get, Caveats(null, true)), "saved");
+    assert(again.value.get.record == 7 && again.value.get.log == kept.value.get.log);
+    assert(again.caveats.undecided, "the caveats it was kept with");
+    assert(later.logs.opened.get(DocumentId(1), 0) == 1, "the log is asked of this evaluation");
+}
+
+@("reboundRecord: the log read anew or gone is a log closed; a record gone from the head is none, marked")
+unittest
+{
+    import domain.index.test_store : storeOf, trimmedCanStore;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.log_ref : LogRef;
+
+    auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const kept = Caveated!RecordRef(at(all(early.evaluation, DocumentId(1)), 3).value.get);
+    auto anew = TestEvaluation([DocumentId(1): storeOf(20)]);
+    anew.logs.readAnew(DocumentId(1));
+    assert(errorOf(reboundRecord(anew.evaluation, kept, "saved")) == CoreErrorKind.logClosed);
+    auto none = TestEvaluation([DocumentId(2): storeOf(20)]);
+    assert(errorOf(reboundRecord(none.evaluation, kept, "saved")) == CoreErrorKind.logClosed);
+
+    auto ring = TestEvaluation([DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2)]);
+    const log = ring.evaluation.of(DocumentId(2), "x").reading.log;
+    const gone = reboundRecord(ring.evaluation, Caveated!RecordRef(RecordRef(log, 1)), "saved");
+    assert(gone.value.isNull && gone.caveats.trimmed == [DocumentId(2)]);
+    const left = reboundRecord(ring.evaluation, Caveated!RecordRef(RecordRef(log, 2)), "saved");
+    assert(!left.value.isNull && left.value.get.record == 2 && left.caveats.empty);
 }

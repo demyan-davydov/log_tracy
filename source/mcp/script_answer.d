@@ -1,6 +1,7 @@
 //! The answer of a run of a program for the model (mcp/run_script), as text and as data: its
 //! value of the record sets (a record set: how many, its first and last records and their
-//! times, its first rows; a whole number; null), its caveats as notes, within one budget of
+//! times, its first rows; a record and its row; a time in UTC; a number; a table, its first rows;
+//! null), its caveats as notes, within one budget of
 //! characters; or its error (the kind, the operation, the line of the program marked under the
 //! column, the hint); or the log still loading that stopped it. A set is read from the leases of
 //! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, stage 2).
@@ -9,11 +10,13 @@ module mcp.script_answer;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_error : ScriptError;
 import log_script.script_stop : ScriptStop;
+import mcp.log_tools : realText;
 import mcp.logs : LogInfo;
 import mcp.record_text : answerBudget;
 import mcp.script_logs : ScriptLogs;
 import mcp.script_values : Keeping;
 import mcp.session : ToolResult;
+import mcp.time_text : durationText, utcText;
 import std.datetime.timezone : TimeZone;
 
 //! How a value is shown
@@ -31,7 +34,8 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, in Answer
 {
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.table : NoValue;
-    import log_algebra.value : Number, Scalar;
+    import log_algebra.table : Table;
+    import log_algebra.value : milliseconds, Moment, Number, Real, RecordRef, Scalar;
     import std.json : JSONValue;
     import std.sumtype : match;
 
@@ -46,8 +50,20 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, in Answer
             auto answer = scalar(n.value.to!string, "number");
             answer.structured["value"] = n.value;
             return answer;
-        }, (const NoValue _) => scalar("null (no value)", "null"),
+        }, (const Real r) {
+            auto answer = scalar(realText(r.value), "number");
+            answer.structured["value"] = r.value;
+            return answer;
+        }, (const Moment m) {
+            const utc = utcText(m.ns);
+            auto answer = scalar(utc ~ " (UTC; " ~ decimalText(m.ns, 1_000_000) ~ " ms since 1970)", "time");
+            answer.structured["utc"] = utc;
+            answer.structured["ms"] = milliseconds(m.ns);
+            return answer;
+        }, (const RecordRef r) => recordAnswer(r, logs, shape, stop),
+            (const NoValue _) => scalar("null (no value)", "null"),
             _ => cannotShow()),
+        (const Table t) => tableAnswer(t, shape),
         _ => cannotShow());
     if (!result.isError)
         noteCaveats(result, value.caveats, logs);
@@ -254,6 +270,138 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
     data["more"] = cast(long)(count - shown);
     const tail = count > shown ? format!"\n%,d more: narrow the set with where()"(count - shown) : null;
     return notedResult(head, rows, tail, data);
+}
+
+// The answer of a record: its log, its number, its row
+ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, const ScriptLogs logs,
+    in AnswerShape shape, ScriptStop stop)
+{
+    import log_algebra.leased_log : stoppedReading;
+    import log_core.log_message : LogMessage;
+    import log_script.script_error : ScriptErrorKind, scriptErrorOf;
+    import mcp.record_text : RecordLine, recordText;
+    import mcp.session : notedResult;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    const id = record.log.log;
+    const log = logs.find(id);
+    if (log is null)
+        return errorAnswer(ScriptError(ScriptErrorKind.internal, "the record is of a log the program didn't read"), null);
+    const records = log.lease.records;
+    JSONValue data = ["kind": JSONValue("record"), "log": JSONValue(cast(long) id.toInt),
+        "record": JSONValue(cast(long) record.record)];
+    const head = format!"Record #%s of log %s"(record.record, id.toInt);
+    if (record.record < records.first)
+        return notedResult(head ~ ": gone with the head of the stream", "", "", data);
+    if (records.givesUp(() => stop.requested))
+        return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop.reason), null);
+    LogMessage!wchar msg;
+    auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
+    JSONValue item;
+    const text = recordText(line, records, record.record, msg, item);
+    data["row"] = item;
+    return notedResult(head, "\n" ~ text, "", data);
+}
+
+// The answer of a table: its fields, its first rows within the budget, how many more
+ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in AnswerShape shape)
+{
+    import log_algebra.table : CellType, NoValue;
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.spans : SpanSet;
+    import mcp.session : notedResult;
+    import std.algorithm.iteration : map;
+    import std.array : join;
+    import std.format : format;
+    import std.json : JSONValue;
+    import std.sumtype : match;
+
+    const count = table.rowCount;
+    JSONValue[] fields;
+    foreach (ref field; table.fields)
+        fields ~= JSONValue(["name": JSONValue(field.name), "type": JSONValue(field.type.to!string)]);
+    JSONValue data = ["kind": JSONValue("table"), "count": JSONValue(cast(long) count), "fields": JSONValue(fields)];
+    const head = format!"Table of %,d row%s: %-(%s | %)"(count, count == 1 ? "" : "s", table.fields.map!(f => f.name));
+
+    // The text of a cell of the type `type`, and its value in the data
+    string cellText(ref const imported!"log_algebra.table".Cell cell, CellType type, out JSONValue value)
+    {
+        value = JSONValue(null);
+        return cell.match!((NoValue _) => "", (long n) {
+            final switch (type)
+            {
+            case CellType.time:
+                const text = utcText(n);
+                value = text;
+                return text;
+            case CellType.duration:
+                const text = durationText(n, 1_000_000_000);
+                value = text;
+                return text;
+            case CellType.integer:
+            case CellType.text:
+            case CellType.records:
+            case CellType.spans:
+                value = n;
+                return n.to!string;
+            }
+        }, (string text) {
+            value = text;
+            return cutText(text, shape.maxChars);
+        }, (ref const ComputedRecords _) => "(records)", (ref const SpanSet _) => "(spans)");
+    }
+
+    string rows;
+    JSONValue[] items;
+    size_t used, shown;
+    foreach (i; 0 .. count)
+    {
+        if (shown == shape.rows)
+            break;
+        string[] texts;
+        JSONValue item = JSONValue(string[string].init);
+        foreach (k, ref field; table.fields)
+        {
+            JSONValue value;
+            texts ~= cellText(table.cell(i, k), field.type, value);
+            item[field.name] = value;
+        }
+        const text = texts.join(" | ");
+        if (shown > 0 && used + text.length + 1 > shape.budget)
+            break;
+        rows ~= "\n" ~ text;
+        items ~= item;
+        used += text.length + 1;
+        ++shown;
+    }
+    data["rows"] = items;
+    data["shown"] = cast(long) shown;
+    data["more"] = cast(long)(count - shown);
+    const tail = count > shown ? format!"\n%,d more: read the rest with slice()"(count - shown) : null;
+    return notedResult(head, rows, tail, data);
+}
+
+// `units` of 1/`perUnit` as a decimal without trailing zeros: 1500000 of 1/1e6 is 1.5 (milliseconds)
+string decimalText(long units, long perUnit)
+{
+    import std.format : format;
+    import std.string : stripRight;
+
+    const magnitude = units < 0 ? -units : units;
+    size_t digits;
+    for (long p = perUnit; p > 1; p /= 10)
+        ++digits;
+    auto fraction = format!"%0*d"(digits, magnitude % perUnit).stripRight("0");
+    return format!"%s%s"(units < 0 ? "-" : "", magnitude / perUnit) ~ (fraction.length ? "." ~ fraction : "");
+}
+
+// `text` cut to `chars` characters at most, an ellipsis at the cut
+string cutText(string text, size_t chars)
+{
+    import std.utf : count, toUTFindex;
+
+    return text.count <= chars ? text : text[0 .. text.toUTFindex(chars)] ~ "…";
 }
 
 // Says each caveat of a value in the notes of `result` and in its data
@@ -576,4 +724,121 @@ unittest
     auto answer = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
     noteSaved(answer, "n", Keeping(false, false, "the store is full"));
     assert(answer.text.canFind(`Not kept as "n": the store is full`) && "saved" !in answer.structured.object, answer.text);
+}
+
+@("valueAnswer: a number with a fraction")
+unittest
+{
+    import log_algebra.value : Real;
+
+    auto f = ToolFixture.make("script_answer_real");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, false);
+    const answer = valueAnswer(EngineValue(Datum(Scalar(Real(750.25)))), logs, shape, stopNever);
+    assert(answer.text == "750.25" && answer.structured["kind"].str == "number"
+        && answer.structured["value"].floating == 750.25, answer.text);
+}
+
+@("valueAnswer: a time, in UTC and in milliseconds since the epoch")
+unittest
+{
+    import log_algebra.value : Moment;
+
+    auto f = ToolFixture.make("script_answer_time");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, false);
+    // 2025-11-03T09:19:51.123456Z
+    const answer = valueAnswer(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_456_000)))), logs, shape, stopNever);
+    assert(answer.text == "2025-11-03T09:19:51.123456+00:00 (UTC; 1762161591123.456 ms since 1970)", answer.text);
+    assert(answer.structured["kind"].str == "time" && answer.structured["utc"].str == "2025-11-03T09:19:51.123456+00:00"
+        && answer.structured["ms"].floating > 1762161591123.455 && answer.structured["ms"].floating < 1762161591123.457);
+}
+
+@("valueAnswer: a record: its log, its number, its row")
+unittest
+{
+    import log_algebra.value : RecordRef;
+
+    auto f = ToolFixture.make("script_answer_record");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const log = LogRef(DocumentId(id), logs.find(DocumentId(id)).info.generation);
+    const answer = valueAnswer(EngineValue(Datum(Scalar(RecordRef(log, 2)))), logs, shape, stopNever);
+    assert(!answer.isError && answer.text.startsWith("Record #2 of log " ~ id.to!string) && answer.text.canFind("\n#2 | ")
+        && answer.text.canFind("Disk"), answer.text);
+    const data = answer.structured;
+    assert(data["kind"].str == "record" && data["log"].integer == id && data["record"].integer == 2
+        && data["row"]["values"]["tag"].str == "Disk");
+    f.logs.close(id);
+    const closed = valueAnswer(EngineValue(Datum(Scalar(RecordRef(log, 2)))), logs, shape, stopNever);
+    assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed", closed.text);
+}
+
+version (unittest)
+{
+    import log_algebra.table : Cell, CellType, Field, Table, TableBuilder;
+
+    // A table of `rows` rows of a record, a time, a duration, a text
+    private EngineValue tableOf(size_t rows)
+    {
+        auto builder = TableBuilder([Field("record", CellType.integer), Field("col.time", CellType.time),
+            Field("col.ts", CellType.duration), Field("col.payload", CellType.text)]);
+        foreach (i; 0 .. rows)
+            builder.addRow([Cell(long(i)), Cell(1_762_161_591_123_000_000L + long(i) * 1_000_000),
+                Cell(1_500_000L), i == 1 ? Cell(NoValue()) : Cell("line " ~ i.to!string)]);
+        return EngineValue(Datum(builder.build()));
+    }
+}
+
+@("valueAnswer: a table: its fields, its first rows (times in UTC, durations in seconds, no value empty), more")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_table");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, false);
+    const answer = valueAnswer(tableOf(3), logs, shape(2), stopNever);
+    assert(!answer.isError);
+    assert(answer.text.startsWith("Table of 3 rows: record | col.time | col.ts | col.payload"), answer.text);
+    assert(answer.text.canFind("\n0 | 2025-11-03T09:19:51.123+00:00 | 0.001500000 | line 0")
+        && answer.text.canFind("\n1 | 2025-11-03T09:19:51.124+00:00 | 0.001500000 | ")
+        && !answer.text.canFind("line 2"), answer.text);
+    assert(answer.text.canFind("1 more: read the rest with slice()"), answer.text);
+    const data = answer.structured;
+    assert(data["kind"].str == "table" && data["count"].integer == 3 && data["shown"].integer == 2
+        && data["more"].integer == 1 && data["fields"].array.length == 4 && data["fields"][1]["type"].str == "time");
+    assert(data["rows"][0]["col.time"].str == "2025-11-03T09:19:51.123+00:00" && data["rows"][0]["record"].integer == 0
+        && data["rows"][0]["col.ts"].str == "0.001500000" && data["rows"][1]["col.payload"].isNull);
+    const empty = valueAnswer(tableOf(0), logs, shape, stopNever);
+    assert(empty.text.startsWith("Table of 0 rows") && empty.structured["shown"].integer == 0, empty.text);
+}
+
+@("valueAnswer: rows of a table past the budget go to more")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_table_budget");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, false);
+    const cut = valueAnswer(tableOf(10), logs, shape(20, 120), stopNever);
+    assert(cut.structured["shown"].integer >= 1 && cut.structured["shown"].integer < 10, cut.text);
+    assert(cut.structured["more"].integer == 10 - cut.structured["shown"].integer, cut.text);
+}
+
+@("noteSaved: a table cut tells the rest by saved(name).slice, as a set")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_table_note");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, false);
+    auto cut = valueAnswer(tableOf(10), logs, shape(20, 120), stopNever);
+    noteSaved(cut, "rows", Keeping(true));
+    assert(cut.text.canFind(`saved("rows").slice(`), cut.text);
 }

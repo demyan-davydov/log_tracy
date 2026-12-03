@@ -1,6 +1,6 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
 // stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
-// programs of run_script over it (a number, a record set, values kept by name and read again), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
 // `node scripts/utils/mcp-smoke.mjs --help` for the options.
@@ -185,6 +185,15 @@ async function main(options) {
         const page = await client.call("run_script", { script: `return saved("errors").slice(1, 1);`, limit: 1 });
         if (page.data.kind !== "records" || page.data.count !== Math.min(1, set.data.count - 1)) throw new Error(`the page of saved("errors") is wrong: ${page.text}`);
         console.log(`run_script, saved: ${again.text.split("\n")[0]} records, a page of ${page.data.count}`);
+        const start = await client.call("run_script", { script: `return logs(${id}).firstTimeUtc();`, name: "start" });
+        if (start.data.kind !== "time" || start.data.saved !== "start") throw new Error(`firstTimeUtc() kept no time: ${start.text}`);
+        const span = await client.call("run_script", { script: `return logs(${id}).lastTimeUtc() - saved("start");` });
+        if (span.data.kind !== "number" || !(span.data.value >= 0)) throw new Error(`lastTimeUtc() - saved("start") is ${span.text}`);
+        const rows = await client.call("run_script", { script: `return logs(${id}).slice(0, 5).materialize(["level"]);`, name: "rows", limit: 2 });
+        if (rows.data.kind !== "table" || rows.data.count !== 5 || rows.data.saved !== "rows") throw new Error(`materialize kept no table: ${rows.text}`);
+        const rest = await client.call("run_script", { script: `return saved("rows").slice(2, 3);` });
+        if (rest.data.kind !== "table" || rest.data.count !== 3) throw new Error(`the rest of saved("rows") is wrong: ${rest.text}`);
+        console.log(`run_script, a time and a table: ${start.text.split("\n")[0]}, ${span.data.value} ms to the last, ${rows.data.count} rows`);
         const listed = await client.call("list_values", {});
         if (!listed.data.values.some((v) => v.name === "errors" && v.count === set.data.count)) throw new Error(`list_values doesn't show errors: ${listed.text}`);
         const forgotten = await client.call("forget_value", { name: "errors" });

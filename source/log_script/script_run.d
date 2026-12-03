@@ -191,8 +191,8 @@ private void locate(ref ScriptError error, string stack)
 private ScriptOutcome answer(ref Value result, ref ScriptRun run)
 {
     import log_algebra.table : NoValue;
-    import log_algebra.value : Datum, Number, Scalar;
-    import std.math : abs, floor;
+    import log_algebra.value : Datum, Number, Real, Scalar;
+    import std.math : abs, floor, isFinite;
 
     static ScriptOutcome of(Datum datum, Caveats caveats)
     {
@@ -206,13 +206,24 @@ private ScriptOutcome answer(ref Value result, ref ScriptRun run)
         const number = result.to!double;
         if (number == floor(number) && abs(number) <= 2.0 ^^ 53)
             return of(Datum(Scalar(Number(cast(long) number))), run.tally.caveats);
+        if (isFinite(number))
+            return of(Datum(Scalar(Real(number))), run.tally.caveats);
     }
     auto records = run.classes.records.tryUnwrap(result);
     if (!records.isNull)
         return of(Datum(records.get.set.value), records.get.set.caveats.join(run.tally.caveats));
+    auto time = run.classes.moment.tryUnwrap(result);
+    if (!time.isNull)
+        return of(Datum(Scalar(time.get.time.value)), time.get.time.caveats.join(run.tally.caveats));
+    auto record = run.classes.record.tryUnwrap(result);
+    if (!record.isNull)
+        return of(Datum(Scalar(record.get.record.value)), record.get.record.caveats.join(run.tally.caveats));
+    auto table = run.classes.table.tryUnwrap(result);
+    if (!table.isNull)
+        return of(Datum(table.get.table.value), table.get.table.caveats.join(run.tally.caveats));
     return failed(ScriptError(ScriptErrorKind.script,
         result.isUndefined ? "the program returned nothing" : "what the program returned is no value of the record sets",
-        null, "end it with `return` of one record set, a whole number or null"));
+        null, "end it with `return` of one record set, a record, a time, a table, a number or null"));
 }
 
 version (unittest)
@@ -221,12 +232,13 @@ version (unittest)
     import domain.document_id : DocumentId;
     import domain.index.record_store : RecordStore;
     import domain.index.test_store : storeOf, TestSource, trimmedCanStore;
+    import formats.dmesg : DmesgFormat;
     import formats.logcat : LogcatFormat;
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.evaluation : TestEvaluation;
     import log_algebra.log_source : LogSource;
-    import log_algebra.table : NoValue;
-    import log_algebra.value : Number, Scalar;
+    import log_algebra.table : NoValue, Table;
+    import log_algebra.value : Number, Real, Scalar;
     import std.algorithm.searching : canFind;
     import std.format : format;
     import std.sumtype : match;
@@ -240,10 +252,12 @@ version (unittest)
     RecordStore[DocumentId] testStores()
     {
         auto logcat = storeOf(new TestSource(testLog), new LogcatFormat(LogcatFormat.Variant.Threadtime));
-        return [DocumentId(1): logcat, DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2)];
+        auto dmesg = storeOf(new TestSource("[    1.500000] usb 1-1: new device\n[    2.250000] eth0: link up\n"),
+            new DmesgFormat(DmesgFormat.Variant.Monotonic));
+        return [DocumentId(1): logcat, DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2), DocumentId(3): dmesg];
     }
 
-    // A run over the test logs: 1 of logcat, 2 a candump stream with its head gone
+    // A run over the test logs: 1 of logcat, 2 a candump stream with its head gone, 3 of dmesg (since boot)
     ScriptOutcome run(string code, ScriptLimits limits = ScriptLimits.init, Duration time = 10.seconds,
         bool delegate() cancelled = null, EngineValue delegate(string) saved = null)
     {
@@ -267,6 +281,36 @@ version (unittest)
                 found ~= n;
         }, (_) {});
         return found;
+    }
+
+    // The scalar of the kind T the program returned, or a fault of the test
+    T scalarOf(T)(ScriptOutcome o)
+    {
+        assert(o.ok, o.error.message);
+        return o.value.value.match!((const Scalar s) => s.match!((const T x) => cast(T) x,
+            (_) => assert(false, "another scalar")), (_) => assert(false, "no scalar"));
+    }
+
+    // The number the program returned, a fraction or a whole one
+    double fractionOf(ScriptOutcome o)
+    {
+        assert(o.ok, o.error.message);
+        return o.value.value.match!((const Scalar s) => s.match!((const Real r) => r.value,
+            (const Number n) => cast(double) n.value, (_) => double.nan), (_) => double.nan);
+    }
+
+    // True if the program returned null
+    bool isNone(ScriptOutcome o)
+    {
+        assert(o.ok, o.error.message);
+        return o.value.value.match!((const Scalar s) => s.match!((NoValue _) => true, _ => false), _ => false);
+    }
+
+    // The table the program returned
+    Table tableOf(ScriptOutcome o)
+    {
+        assert(o.ok, o.error.message);
+        return o.value.value.match!((const Table t) => cast(Table) t, (_) => assert(false, "no table"));
     }
 
     ScriptError errorOf(ScriptOutcome o)
@@ -306,7 +350,7 @@ unittest
 @("runScript: only a value of the record sets is an answer")
 unittest
 {
-    foreach (code; ["const x = 1;", "return 'text';", "return [1];", "return {a: 1};", "return 1.5;",
+    foreach (code; ["const x = 1;", "return 'text';", "return [1];", "return {a: 1};", "return NaN;",
             "return true;", "return Promise.resolve(1);", "return () => 1;"])
     {
         const error = errorOf(run(code));

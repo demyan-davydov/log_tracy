@@ -3,8 +3,8 @@
 //! ScriptValues keeps them while the session goes on, thread-safe (its lock a leaf: nothing is
 //! called under it), within a number and a weight, never dropping one to make room; it knows no
 //! log of the session (a program judges a set against its log when it reads it). The tools
-//! list_values and forget_value are over it. A set is kept by its numbers and the reading of its
-//! log, a number by its value.
+//! list_values and forget_value are over it. A set and a record are kept by their numbers and
+//! the reading of their log; a number, a time and a table by their value.
 module mcp.script_values;
 
 import log_algebra.value : EngineValue = Value;
@@ -189,13 +189,14 @@ Tool[] scriptValueTools(SessionLogs logs, ScriptValues values)
     Tool list = {
         name: "list_values", title: "List the values kept",
         description: "List the values run_script kept under names (its `name` argument): the name, what it is "
-            ~ "(a record set of a log, or a number), its size, and whether a set is stale: its log was closed or "
-            ~ "read anew, so `saved(\"name\")` no longer reads it. The values themselves are read by a program: "
+            ~ "(a record set or a record of a log, a number, a time, a table), its size, and whether a set or a "
+            ~ "record is stale: its log was closed or read anew, so `saved(\"name\")` no longer reads it. The values themselves are read by a program: "
             ~ "`return saved(\"name\")`.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"values": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "kind": {"type": "string"},
-                "log": {"type": "integer"}, "count": {"type": "integer"}, "value": {"type": "integer"},
+                "log": {"type": "integer"}, "count": {"type": "integer"}, "value": {"type": "number"},
+                "record": {"type": "integer"}, "utc": {"type": "string"},
                 "bytes": {"type": "integer"}, "stale": {"type": "boolean"}, "why": {"type": "string"}},
             "required": ["name", "kind", "bytes"]}},
             "bytes": {"type": "integer"}, "limit": {"type": "integer"},
@@ -242,8 +243,11 @@ private ToolResult forgetValue(ScriptValues values, const JSONValue arguments)
 private ToolResult listValues(SessionLogs logs, ScriptValues values)
 {
     import log_algebra.computed_records : ComputedRecords;
-    import log_algebra.value : Number, Scalar;
+    import log_algebra.table : Table;
+    import log_algebra.value : logsOf, Moment, Number, Real, RecordRef, Scalar;
     import mcp.log_tools : bytesText;
+    import mcp.log_tools : realText;
+    import mcp.time_text : utcText;
     import mcp.session : notedResult;
     import std.format : format;
     import std.sumtype : match;
@@ -268,27 +272,49 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
             item["log"] = cast(long) log;
             item["count"] = cast(long) count;
             what = format!"%,d record%s of log %s"(count, count == 1 ? "" : "s", log);
-            const now = log in generations;
-            if (now is null || *now != set.reading.log.generation)
-            {
-                item["stale"] = true;
-                item["why"] = now is null ? "the log is closed" : "the log was read anew";
-                what ~= now is null ? format!" (log %s is closed: its numbers are of nothing)"(log)
-                    : format!" (log %s was read anew: its numbers no longer hold)"(log);
-            }
         }, (const Scalar s) {
             s.match!((const Number n) {
                 item["kind"] = "number";
                 item["value"] = n.value;
                 what = format!"number %s"(n.value);
+            }, (const Real r) {
+                item["kind"] = "number";
+                item["value"] = r.value;
+                what = "number " ~ realText(r.value);
+            }, (const Moment m) {
+                item["kind"] = "time";
+                item["utc"] = utcText(m.ns);
+                what = "time " ~ utcText(m.ns);
+            }, (const RecordRef r) {
+                item["kind"] = "record";
+                item["log"] = cast(long) r.log.log.toInt;
+                item["record"] = cast(long) r.record;
+                what = format!"record #%s of log %s"(r.record, r.log.log.toInt);
             }, (_) {
                 item["kind"] = "value";
                 what = "a value";
             });
+        }, (const Table t) {
+            item["kind"] = "table";
+            item["count"] = cast(long) t.rowCount;
+            what = format!"table of %,d row%s, %s field%s"(t.rowCount, t.rowCount == 1 ? "" : "s", t.fields.length,
+                t.fields.length == 1 ? "" : "s");
         }, (_) {
             item["kind"] = "value";
             what = "a value";
         });
+        // Stale: its numbers are of a log closed, or read anew since
+        foreach (log; logsOf(one.value))
+        {
+            const now = log.log.toInt in generations;
+            if (now !is null && *now == log.generation)
+                continue;
+            item["stale"] = true;
+            item["why"] = now is null ? "the log is closed" : "the log was read anew";
+            what ~= now is null ? format!" (log %s is closed: its numbers are of nothing)"(log.log.toInt)
+                : format!" (log %s was read anew: its numbers no longer hold)"(log.log.toInt);
+            break;
+        }
         rows ~= format!"\n%s: %s, %s"(one.name, what, bytesText(one.bytes));
         items ~= item;
     }
@@ -517,4 +543,38 @@ unittest
     assert(listed.text.canFind("log " ~ reread.to!string ~ " was read anew"), listed.text);
     foreach (item; listed.structured["values"].array)
         assert(item["stale"].boolean, item["name"].str);
+}
+
+@("list_values: a time, a fraction, a record and a table, each with what it is; a record of a log closed is stale")
+unittest
+{
+    import log_algebra.table : Cell, CellType, Field, TableBuilder;
+    import log_algebra.value : Moment, Real, RecordRef;
+
+    auto x = Fixture.make("list_values_kinds");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(20).to!uint;
+    const ref_ = LogRef(DocumentId(log), x.f.logs.info(log).generation);
+    auto builder = TableBuilder([Field("record", CellType.integer), Field("col.payload", CellType.text)]);
+    builder.addRow([Cell(1L), Cell("connected")]);
+    builder.addRow([Cell(2L), Cell("retry")]);
+    assert(x.values.keep("start", EngineValue(Datum(Scalar(Moment(1_762_161_591_123_000_000))))).kept);
+    assert(x.values.keep("ratio", EngineValue(Datum(Scalar(Real(0.25))))).kept);
+    assert(x.values.keep("first", EngineValue(Datum(Scalar(RecordRef(ref_, 4))))).kept);
+    assert(x.values.keep("rows", EngineValue(Datum(builder.build()))).kept);
+    const listed = x.call("list_values", `{}`);
+    assert(listed.text.canFind("start: time 2025-11-03T09:19:51.123+00:00")
+        && listed.text.canFind("ratio: number 0.25") && listed.text.canFind("first: record #4 of log " ~ log.to!string)
+        && listed.text.canFind("rows: table of 2 rows, 2 fields"), listed.text);
+    const items = listed.structured["values"].array;
+    assert(items[0]["kind"].str == "time" && items[0]["utc"].str == "2025-11-03T09:19:51.123+00:00");
+    assert(items[1]["kind"].str == "number" && items[1]["value"].floating == 0.25);
+    assert(items[2]["kind"].str == "record" && items[2]["log"].integer == log && items[2]["record"].integer == 4
+        && "stale" !in items[2].object);
+    assert(items[3]["kind"].str == "table" && items[3]["count"].integer == 2);
+    x.f.logs.close(log);
+    const later = x.call("list_values", `{}`);
+    assert(later.structured["values"][2]["stale"].boolean && later.text.canFind("is closed"), later.text);
+    assert("stale" !in later.structured["values"][3].object, "a table is of no log");
 }
