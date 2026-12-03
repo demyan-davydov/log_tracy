@@ -12,6 +12,7 @@ import mcp.app_state : AppState;
 import mcp.findings : Finding, Findings;
 import mcp.jobs : Jobs;
 import mcp.logs : OpenDocument, SessionLogs;
+import mcp.run_script : ScriptSettings;
 import mcp.counts : CountStates, maxGroupsDefault;
 import mcp.store_thread : StoreThread;
 import mcp.session : CallObserver, McpSession, MessageSink, ServerInfo, StartCall;
@@ -34,6 +35,7 @@ struct LogServer
     size_t maxGroups = maxGroupsDefault; // of a count: more is an error that asks to narrow it
     Duration idle = 60.seconds; // a job of a session nobody asked for this long goes
     AppState state; // of the app, with the tabs of the window, while the user shares it; null: none
+    ScriptSettings script; // what the programs of run_script run under
 }
 
 //! @brief The server over the logs of `store` as it runs on this machine: the home folder of
@@ -63,7 +65,8 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
     ~ "handle the files sent inside a DLT log. Record numbers are positions in the log, the same in every "
     ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the "
     ~ "findings in the app, and list_findings recalls them later. A long search or count answers what it "
-    ~ "has so far: call it again with the same arguments to go on. Once the user shares the state of the app, "
+    ~ "has so far: call it again with the same arguments to go on. A question a few calls would answer may be one "
+    ~ "program of run_script over the record sets of the logs. Once the user shares the state of the app, "
     ~ "list_logs shows the user's tabs too: their logs, filters, search and the records selected.";
 
 //! @brief One session over the logs: give it the messages received (receive), end it once
@@ -87,6 +90,7 @@ final class LogSession
         import mcp.findings : findingTools;
         import mcp.log_tools : logTools;
         import mcp.read_records : readRecordsTool;
+        import mcp.run_script : runScriptTool;
         import mcp.search : searchTool;
         import mcp.time_range : timeRangeTool;
 
@@ -120,7 +124,8 @@ final class LogSession
             ~ timeRangeTool(_logs, _jobs, server.zone, server.wait)
             ~ countByTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ topMessagesTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
-            ~ attachmentTools(_logs, server.home) ~ findingTools(_logs, _findings);
+            ~ attachmentTools(_logs, server.home) ~ findingTools(_logs, _findings)
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
     }
@@ -338,7 +343,7 @@ unittest
         (string path, FormatChoice choice) => cast(Document) null, scans, "1.2.3");
     assert(server.info.name == "log-tracy" && server.info.version_ == "1.2.3");
     assert(server.info.instructions.canFind("open_log") && server.info.instructions.canFind("add_finding")
-        && server.info.instructions.canFind("the user's tabs"));
+        && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script"));
     version (Windows)
         assert(server.home == environment.get("USERPROFILE", ""));
     else
@@ -346,7 +351,7 @@ unittest
     assert(server.zone is LocalTime() && server.scans is scans && server.open !is null);
 }
 
-@("LogSession: its tools are those over the logs, the counts, time_range, the attachments and the findings too")
+@("LogSession: its tools are those over the logs, the counts, time_range, the attachments, the findings and run_script")
 unittest
 {
     import domain.document : Document;
@@ -387,8 +392,8 @@ unittest
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
     assert(names == ["add_finding", "close_log", "count_by", "get_columns", "list_attachments", "list_findings",
-        "list_logs", "open_log", "read_records", "remove_finding", "save_attachment", "search", "time_range",
-        "top_messages"], names.to!string);
+        "list_logs", "open_log", "read_records", "remove_finding", "run_script", "save_attachment", "search",
+        "time_range", "top_messages"], names.to!string);
 }
 
 @("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")

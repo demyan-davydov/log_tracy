@@ -14,6 +14,7 @@ import domain.index.record_store : Records, RecordsLease;
 import domain.time_search : TimeInterval, TimeSearch;
 import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords, heldBy;
+import log_algebra.core_error : CoreException;
 import log_algebra.log_ref : LogReading, LogRef;
 import log_algebra.key : CompiledKey, KeyKind;
 import log_algebra.grouping : CompiledGrouping;
@@ -165,7 +166,7 @@ final class LeasedLog : LogSource
                 return !full;
             }, _resources.pool, _resources.progress);
         if (!ended && !full) // at the limit it is no error
-            throw stopped(records, where);
+            throw stoppedReading(records, where);
         if (backward)
             found.reverse();
         return ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(found)));
@@ -210,7 +211,7 @@ final class LeasedLog : LogSource
                         acc ~= cast(uint) record;
                 }, stopOf, (size_t, ref uint[] acc) { found ~= acc; return true; }, _resources.pool,
                 _resources.progress))
-            throw stopped(records, where);
+            throw stoppedReading(records, where);
         return ComputedRecords(reading, N.unite(inSure, RecordNumbers.ofSorted(assumeUnique(found))));
     }
 
@@ -246,7 +247,7 @@ final class LeasedLog : LogSource
                     acc ~= TimedRecord(cast(uint) record, ns);
                 }, stopOf, (size_t, ref TimedRecord[] acc) { times ~= acc; return true; }, _resources.pool,
                 _resources.progress))
-            throw stopped(records, where);
+            throw stoppedReading(records, where);
         return times;
     }
 
@@ -308,7 +309,7 @@ final class LeasedLog : LogSource
                     rows ~= acc.rows;
                     return true;
                 }, _resources.pool, _resources.progress))
-            throw stopped(records, where);
+            throw stoppedReading(records, where);
         return MarkedRecords(reading, rows);
     }
 
@@ -366,7 +367,7 @@ final class LeasedLog : LogSource
                     keylessCount += acc.keylessCount;
                     return true;
                 }, _resources.pool, _resources.progress))
-            throw stopped(records, where);
+            throw stoppedReading(records, where);
         // The cells of a key read back from its bytes, once a group: its record not decoded again
         auto groups = new RecordGroup[all.length];
         foreach (i, ref g; groups)
@@ -397,7 +398,7 @@ final class LeasedLog : LogSource
                 (ref GroupTable acc, size_t record, long ns) { acc.add(cast(ulong) stepOf(ns, origin, step), record); },
                 stopOf, (size_t, ref GroupTable acc) { all.merge(acc); return true; }, _resources.pool,
                 _resources.progress))
-            throw stopped(records, where);
+            throw stoppedReading(records, where);
         auto steps = new StepCount[all.length];
         foreach (i, ref g; all.select(all.length,
                 (ref const Group a, ref const Group b) => cast(long) a.key < cast(long) b.key))
@@ -425,7 +426,7 @@ final class LeasedLog : LogSource
                     acc ~= RecordRow(cast(uint) record, rowOf(msg));
                 }, stopOf, (size_t, ref RecordRow[] acc) { rows ~= acc; return true; }, _resources.pool,
                 _resources.progress))
-            throw stopped(records, where);
+            throw stoppedReading(records, where);
         return rows;
     }
 
@@ -468,7 +469,7 @@ final class LeasedLog : LogSource
                     keyed ~= acc.rows;
                     return true;
                 }, _resources.pool, _resources.progress))
-            throw stopped(records, where);
+            throw stoppedReading(records, where);
         return keyed;
     }
 
@@ -542,7 +543,7 @@ final class LeasedLog : LogSource
     {
         return () {
             if (records.givesUp(stopOf))
-                throw stopped(records, where);
+                throw stoppedReading(records, where);
         };
     }
 
@@ -552,19 +553,20 @@ final class LeasedLog : LogSource
         auto cancelled = _resources.cancelled;
         return cancelled is null ? () => false : cancelled;
     }
+}
 
-    // The error of a read of `records` stopped short: the log closed or lost, the room of its
-    // records needed, else cancelled
-    private static Exception stopped(const Records records, string where)
-    {
-        import log_algebra.core_error : cancelled, logClosed, roomNeeded;
+//! @returns the error of a read of `records` by the operation `where` stopped short
+//!   (Records.givesUp): the log closed or lost, the room of its records needed, else cancelled.
+//!   Of the evaluation, and of what reads its records after it (the answer of a program)
+CoreException stoppedReading(const Records records, string where) nothrow
+{
+    import log_algebra.core_error : cancelled, logClosed, roomNeeded;
 
-        if (records.lost || records.closing)
-            return logClosed(where, "the log was closed or can't be read any more", "open it again");
-        if (records.yields)
-            return roomNeeded(where);
-        return cancelled(where);
-    }
+    if (records.lost || records.closing)
+        return logClosed(where, "the log was closed or can't be read any more", "open it again");
+    if (records.yields)
+        return roomNeeded(where);
+    return cancelled(where);
 }
 
 // The time of a decoded record on the axis of a log, its first Time column: read from the

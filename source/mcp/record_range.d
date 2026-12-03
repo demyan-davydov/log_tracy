@@ -107,10 +107,9 @@ struct PreparedRange
     //! @throws ToolError for a query wrong for this log; nothing is held then
     void prepare(SessionLogs logs, in RecordQuery query, bool needsCondition)
     {
-        import log_core.log_format : ColumnKind;
+        import log_core.column_lookup : firstPayloadColumn;
         import mcp.query : compileQuery;
         import mcp.session : ToolError;
-        import std.algorithm.searching : countUntil;
         import std.format : format;
 
         lease = logs.lease(query.log, info);
@@ -125,7 +124,7 @@ struct PreparedRange
         regexColumn = query.column;
         if (regexColumn.length == 0 && query.regex.length)
         {
-            const at = info.columns.countUntil!(c => c.kind == ColumnKind.Payload);
+            const at = firstPayloadColumn(info.columns);
             if (at < 0)
                 throw new ToolError(format!"log %s has no column of the text of its records: name the column of the regex"(
                     query.log));

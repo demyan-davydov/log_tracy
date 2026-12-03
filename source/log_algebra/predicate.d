@@ -56,7 +56,7 @@ struct Predicate
         return p;
     }
 
-    //! @returns the check that `re` is found in the text column `column`
+    //! @returns the check that `re` is found in the text column `column`; none (null): in the text of the record
     static Predicate matching(string column, PortableRegex re)
     {
         Predicate p;
@@ -178,24 +178,29 @@ private Node anyNode(const(Predicate)[] children, const(ColumnInfo)[] columns, s
     import utils.text_regex : RegexSet, TextRegex;
 
     Node node = Node(PredicateKind.or);
-    bool[string] joined;
+    // The column each regular expression is tried on, resolved: one of no column and one that
+    // names the column of the text are of one. null: no regular expression
+    auto on = new string[children.length];
     foreach (i, ref child; children)
+        if (child.kind == PredicateKind.regex)
+            on[i] = regexColumn(child.leaf.column, columns, where);
+    bool[string] joined;
+    foreach (i, column; on)
     {
-        if (child.kind != PredicateKind.regex || child.leaf.column in joined)
+        if (column is null || column in joined)
             continue;
         TextRegex[] regexes;
-        foreach (ref other; children[i .. $])
-            if (other.kind == PredicateKind.regex && other.leaf.column == child.leaf.column)
-                regexes ~= TextRegex.of(other.regex);
+        foreach (j; i .. children.length)
+            if (on[j] == column)
+                regexes ~= TextRegex.of(children[j].regex);
         if (regexes.length < 2)
             continue;
-        joined[child.leaf.column] = true;
-        knownColumn(child.leaf.column, columns, where);
+        joined[column] = true;
         node.children ~= leaf(PredicateKind.regex, translated(where,
-            () => regexSetCondition(columns, child.leaf.column, RegexSet(regexes))));
+            () => regexSetCondition(columns, column, RegexSet(regexes))));
     }
-    foreach (ref child; children)
-        if (child.kind != PredicateKind.regex || child.leaf.column !in joined)
+    foreach (i, ref child; children)
+        if (on[i] is null || on[i] !in joined)
             node.children ~= compileNode(child, columns, where);
     // Any of them may match: the cheap ones first may spare the others
     node.children.sort!((a, b) => a.cost < b.cost, SwapStrategy.stable);
@@ -224,13 +229,34 @@ private ColumnCondition resolved(const Predicate p, const(ColumnInfo)[] columns,
     import log_core.rule_filter : compileCondition, regexCondition;
     import utils.text_regex : TextRegex;
 
-    knownColumn(p.leaf.column, columns, where);
     if (p.kind == PredicateKind.regex)
-        return translated(where, () => regexCondition(columns, p.leaf.column, TextRegex.of(p.regex)));
+    {
+        const column = regexColumn(p.leaf.column, columns, where);
+        return translated(where, () => regexCondition(columns, column, TextRegex.of(p.regex)));
+    }
+    knownColumn(p.leaf.column, columns, where);
     return translated(where, () {
         const condition = modelCondition(columns, p.leaf);
         return compileCondition(columns, condition);
     });
+}
+
+// The column a regular expression of the column `id` is tried on: of none, the text of the record
+private string regexColumn(string id, const(ColumnInfo)[] columns, string where)
+{
+    import log_algebra.core_error : badArgument;
+    import log_core.column_lookup : columnIdsText, firstPayloadColumn;
+
+    if (id.length)
+    {
+        knownColumn(id, columns, where);
+        return id;
+    }
+    const at = firstPayloadColumn(columns);
+    if (at >= 0)
+        return columns[at].id;
+    throw badArgument(where, "the log has no column of the text of a record",
+        "name a column: " ~ columnIdsText(columns));
 }
 
 //! @throws CoreException (badArgument) if the log has no column `id`, naming those it has
@@ -381,6 +407,25 @@ unittest
     const joined = compile(Predicate.anyOf(Predicate.matching("payload", re(`retry`)), Predicate.matching("payload",
         re(`flushed`)), net), t.columns);
     assert(joined._root.children.length == 2, "one node of the regexes, one of the tag");
+}
+
+@("compile: a regular expression of no column is of the text of the record, joined in an or too")
+unittest
+{
+    import std.algorithm.iteration : filter;
+    import std.array : array;
+    import log_core.log_format : ColumnKind;
+
+    auto t = TestRecords.make();
+    assert(t.matched(Predicate.matching(null, re(`retry`))) == [1]);
+    const either = Predicate.anyOf(Predicate.matching(null, re(`retry`)), Predicate.matching("payload",
+        re(`flushed`)));
+    assert(t.matched(either) == [1, 3]);
+    assert(compile(either, t.columns)._root.children.length == 1, "one node of the two: they are of one column");
+    string hint;
+    const textless = t.columns.filter!(c => c.kind != ColumnKind.Payload).array;
+    assert(errorOf(compile(Predicate.matching(null, re(`x`)), textless), hint) == CoreErrorKind.badArgument,
+        "a log without a column of the text");
 }
 
 @("Predicate.condition: a regular expression in a condition is refused: it goes by the dialect")

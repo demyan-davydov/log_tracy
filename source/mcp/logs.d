@@ -50,6 +50,39 @@ struct TabInfo
     LogInfo info; // its log as the session would have it: `elapsed` is 0
 }
 
+//! A log the session doesn't have (none of that id, one it closed, a tab no longer shared),
+//! told apart by its type, not its text
+final class NoSuchLog : ToolError
+{
+    uint log;
+
+    this(uint log, string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
+    {
+        super(msg, file, line);
+        this.log = log;
+    }
+}
+
+//! Why the store's thread didn't serve a call of the session (StoreRefused)
+enum StoreRefusal
+{
+    busy, /// the app was busy past the budget of the work: another try may work
+    stopping, /// the session ends
+    cancelled, /// the call itself was cancelled while it waited
+}
+
+//! The store's thread didn't serve a call of the session: the work was never done
+final class StoreRefused : ToolError
+{
+    StoreRefusal why;
+
+    this(StoreRefusal why, string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
+    {
+        super(msg, file, line);
+        this.why = why;
+    }
+}
+
 //! @returns what a tool adds to its answer of a log read anew (LogInfo.renumbered): a line
 //!   that warns of the numbers of earlier answers; empty otherwise
 string renumberedNote(in LogInfo info)
@@ -297,17 +330,19 @@ final class SessionLogs
     //! @brief lease(id, info) for a reader by time: the time summary of the log is asked for
     //! too (Document.wantTimeSummary), in the same work on the store's thread. The lease has
     //! what of it is built; a later one, more
-    RecordsLease leaseForTime(uint id, out LogInfo info)
+    //! @param cancelled - checked while it waits for the store's thread: once true, it stops
+    //!   waiting (StoreRefused, cancelled); null: never
+    RecordsLease leaseForTime(uint id, out LogInfo info, scope bool delegate() cancelled = null)
     {
         RecordsLease lease;
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
+        letTabsGoUnlessShared(cancelled);
         info = infoOf(_logs[indexOf(id)], (Document doc) {
             doc.wantTimeSummary();
             lease = doc.leaseRecords();
-        });
+        }, cancelled);
         return lease;
     }
 
@@ -439,8 +474,9 @@ final class SessionLogs
         letTabsGoUnlessShared();
     }
 
-    // Under the lock: the logs of the tabs let go if the user doesn't share them any more
-    private void letTabsGoUnlessShared()
+    // Under the lock: the logs of the tabs let go if the user doesn't share them any more;
+    // `cancelled`: of the call, stops a wait for the store's thread (letGo)
+    private void letTabsGoUnlessShared(scope bool delegate() cancelled = null)
     {
         import std.algorithm.iteration : filter;
         import std.algorithm.searching : any;
@@ -451,7 +487,7 @@ final class SessionLogs
         foreach (ref entry; _logs)
             if (entry.tab)
             {
-                letGo(entry.hold);
+                letGo(entry.hold, cancelled);
                 _unshared ~= entry.hold.docId.toInt;
             }
         _logs = _logs.filter!(e => !e.tab).array;
@@ -511,11 +547,15 @@ final class SessionLogs
     }
 
     // Lets `hold` go for good: the session has it no more. Now, if the store's thread takes it
-    // in time; else (a modal loop of the window, a server that restarts) once it has the time
-    private void letGo(DocumentHold hold)
+    // in time; else (a modal loop of the window, a server that restarts, the session ending, the
+    // call `cancelled`) once it has the time
+    private void letGo(DocumentHold hold, scope bool delegate() cancelled = null)
     {
+        import core.atomic : atomicLoad;
+
         try
-            _thread.run({ _store.release(hold); });
+            _thread.run({ _store.release(hold); },
+                () => atomicLoad(_refused) || (cancelled !is null && cancelled()));
         catch (StoreUnavailable)
             _thread.later(() nothrow {
                 try
@@ -552,13 +592,13 @@ final class SessionLogs
         {
             import mcp.app_state : notSharedText;
 
-            throw new ToolError(format!"log %s is a tab of the user who no longer shares it; "(id) ~ notSharedText);
+            throw new NoSuchLog(id, format!"log %s is a tab of the user who no longer shares it; "(id) ~ notSharedText);
         }
         if (_closed.canFind(id))
-            throw new ToolError(format!"log %s was closed; open it again with open_log"(id));
+            throw new NoSuchLog(id, format!"log %s was closed; open it again with open_log"(id));
         if (_logs.length == 0)
-            throw new ToolError(format!"no log with id %s; no logs are open: open one with open_log"(id));
-        throw new ToolError(format!"no log with id %s; open logs: %-(%s, %)"(id, _logs.map!(e => e.hold.docId.toInt)));
+            throw new NoSuchLog(id, format!"no log with id %s; no logs are open: open one with open_log"(id));
+        throw new NoSuchLog(id, format!"no log with id %s; open logs: %-(%s, %)"(id, _logs.map!(e => e.hold.docId.toInt)));
     }
 
     //! @brief Adds to `result`, the answer of a tool of the log of `info`, what it says of a
@@ -583,20 +623,27 @@ final class SessionLogs
                 entry.generation = info.generation;
     }
 
-    // Runs `work` on the store's thread; a refusal is a tool error, the work not done
-    private void onStore(scope void delegate() work)
+    // Runs `work` on the store's thread; a refusal is a tool error (StoreRefused), the work not
+    // done. `cancelled`: of the call, checked while it waits; null: never
+    private void onStore(scope void delegate() work, scope bool delegate() cancelled = null)
     {
         import core.atomic : atomicLoad;
 
         try
-            _thread.run(work, () => atomicLoad(_refused));
+            _thread.run(work, () => atomicLoad(_refused) || (cancelled !is null && cancelled()));
         catch (StoreUnavailable)
-            throw new ToolError(atomicLoad(_refused) ? "the session is stopping: the call was cancelled"
-                : "the app is busy and didn't answer in time: try again in a moment");
+        {
+            if (atomicLoad(_refused))
+                throw new StoreRefused(StoreRefusal.stopping, "the session is stopping: the call was cancelled");
+            if (cancelled !is null && cancelled())
+                throw new StoreRefused(StoreRefusal.cancelled, "the call was cancelled");
+            throw new StoreRefused(StoreRefusal.busy, "the app is busy and didn't answer in time: try again in a moment");
+        }
     }
 
     // A snapshot of the log: its document read on the store's thread
-    private LogInfo infoOf(ref Entry entry, scope void delegate(Document) alsoThere = null)
+    private LogInfo infoOf(ref Entry entry, scope void delegate(Document) alsoThere = null,
+        scope bool delegate() cancelled = null)
     {
         auto info = LogInfo(entry.hold.docId, entry.path);
         onStore({
@@ -608,7 +655,7 @@ final class SessionLogs
             info.columns = doc.columns;
             info.state = doc.state;
             info.generation = _store.generation(entry.hold.docId);
-        });
+        }, cancelled);
         info.stamp = entry.stamp;
         info.tab = entry.tab;
         info.elapsed = _now() - entry.openedAt;
@@ -1022,6 +1069,142 @@ unittest
     queue.pump();
     logs.closeAll(); // on the store thread: runs
     assert(logs.list.length == 0 && store.length == 0);
+}
+
+@("SessionLogs: a log it hasn't is NoSuchLog; a store that didn't serve is StoreRefused, saying why")
+unittest
+{
+    import std.conv : to;
+    import std.exception : collectException;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto thread = new RefusingStoreThread;
+    auto logs = new SessionLogs(store, thread,
+        (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice));
+    const path = writeTextLog("typed.log", 3);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    auto none = collectException!NoSuchLog(logs.info(7));
+    assert(none !is null && none.log == 7, "no log at all");
+    const id = logs.open(path).id.toInt;
+    logs.close(id);
+    none = collectException!NoSuchLog(logs.info(id));
+    assert(none !is null && none.log == id && none.msg == "log " ~ id.to!string ~ " was closed; open it again with "
+        ~ "open_log", "closed: the text as before");
+
+    const again = logs.open(path).id.toInt;
+    LogInfo info;
+    thread.busyTimes = 1;
+    auto refused = collectException!StoreRefused(logs.leaseForTime(again, info));
+    assert(refused !is null && refused.why == StoreRefusal.busy, "busy");
+    logs.refuse();
+    thread.refusing = true;
+    refused = collectException!StoreRefused(logs.leaseForTime(again, info, () => true));
+    assert(refused !is null && refused.why == StoreRefusal.stopping, "the session ends: that first");
+    logs.closeAll();
+}
+
+@("SessionLogs.leaseForTime: a call cancelled while it waits for the store's thread is refused at once")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
+    auto logs = new SessionLogs(store, queue,
+        (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice));
+    const path = writeTextLog("cancelled.log", 3);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const id = logs.open(path).id.toInt;
+
+    shared bool cancel, done;
+    StoreRefusal why = StoreRefusal.busy;
+    bool leased;
+    auto call = new Thread({
+        LogInfo info;
+        try
+        {
+            logs.leaseForTime(id, info, () => atomicLoad(cancel));
+            leased = true;
+        }
+        catch (StoreRefused e)
+            why = e.why;
+        atomicStore(done, true);
+    });
+    call.start();
+    Thread.sleep(20.msecs); // waits for the store thread, which doesn't pump
+    atomicStore(cancel, true);
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (!atomicLoad(done) && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    assert(atomicLoad(done), "refused at once, though nobody pumps");
+    call.join();
+    assert(!leased && why == StoreRefusal.cancelled);
+    logs.closeAll();
+}
+
+@("SessionLogs.leaseForTime: a tab no longer shared is let go later, not waited for, by a call cancelled")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab-cancelled.log", 3);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path)];
+    state.share(true);
+    auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
+    auto logs = new SessionLogs(store, queue,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    logs.info(tab.docId.toInt);
+    const other = writeTextLog("other.log", 3); // in the folder of the first
+    const id = logs.open(other).id.toInt;
+    assert(store.holders(tab.docId) == 2);
+
+    state.share(false);
+    shared bool cancel, done;
+    StoreRefusal why = StoreRefusal.busy;
+    auto call = new Thread({
+        LogInfo info;
+        try
+            logs.leaseForTime(id, info, () => atomicLoad(cancel));
+        catch (StoreRefused e)
+            why = e.why;
+        atomicStore(done, true);
+    });
+    call.start();
+    Thread.sleep(20.msecs); // waits for the store thread, which doesn't pump
+    atomicStore(cancel, true);
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (!atomicLoad(done) && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    assert(atomicLoad(done), "the tab not waited for");
+    call.join();
+    assert(why == StoreRefusal.cancelled);
+    queue.pump();
+    assert(store.holders(tab.docId) == 1, "let go once the store has the time");
+    logs.closeAll();
 }
 
 @("SessionLogs.closeAll: a busy store, a stopping one too, lets the logs go once it has the time")

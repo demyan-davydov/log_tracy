@@ -105,10 +105,11 @@ unpacks it again when the archive changes (a checkout, an update of Sciter). A p
 `dub build` doesn't fetch nor unpack it: run a build of the script once first.
 
 The first `dub build` (or a build of the script) also builds the C library of the `pcre2` package
-into `~/.dub/packages/pcre2/<version>/pcre2/build/lib`. On macOS the script builds it for both
+into `~/.dub/packages/pcre2/<version>/pcre2/build/lib`, and the one of the `quickjs_ng` package
+(QuickJS-NG) into `~/.dub/packages/quickjs_ng/<version>/quickjs_ng/build/lib`. On macOS the script builds both for both
 architectures (`CFLAGS="-arch arm64 -arch x86_64"`, on every call of dub: `dub describe` builds
 it too), one library for the builds of either; a plain `dub build` builds it anew for the machine. The commands of the script that compile
-by hand (`test --module`, `gen-log`, `bench`) link that library but don't build it: on a fresh
+by hand (`test --module`, `gen-log`, `bench`) link those libraries but don't build them: on a fresh
 clone run `node scripts/build.mjs` once before them.
 
 ## Commands
@@ -209,7 +210,7 @@ user's folder, created on the first start:
 Every other build (debug, `--release`) keeps them next to itself, as above.
 
 Every distribution carries `THIRD-PARTY-NOTICES.txt`, the licenses of the libraries built into
-the program (PCRE2 and its JIT, the binding `pcre2-d`, dxml), as their binary distributions must:
+the program (PCRE2 and its JIT, the binding `pcre2-d`, QuickJS-NG and its binding `quickjs_ng`, dxml), as their binary distributions must:
 next to the program, in the `Resources` of the macOS bundle. When a dependency of `dub.sdl` is
 added or updated, update the file too.
 
