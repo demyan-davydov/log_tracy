@@ -71,7 +71,7 @@ Caveated!TimeWindows around(LogSources logs, const Caveated!ComputedRecords a, E
         const t = clock.onAxis(timed.ns);
         windows[i] = TimeInterval(plus(t, -before.ns), plus(t, after.ns));
     }
-    return Caveated!TimeWindows(TimeWindows.of(windows, [a.value.reading]),
+    return Caveated!TimeWindows(TimeWindows.of(windows, [source.reading]), // the clock they were made by
         caveatsBy(a, source.reading));
 }
 
@@ -406,6 +406,17 @@ unittest
     auto e = errorOf(within(later.evaluation, all(later.evaluation, two), windows));
     assert(e.error.kind == CoreErrorKind.logClosed && e.error.where == "within");
     assert(within(made.evaluation, all(made.evaluation, two), windows).value.numbers.array == [0, 1]);
+}
+
+@("around: windows of a set found before its log was read by another clock are by the clock they were made by")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([10, 20]), two: canStore([9, 11])]);
+    const before = all(t.evaluation, one);
+    t.evaluation.of(one, "x").reclock(LogClock(TimeKind.None, 3600 * second, true));
+    const windows = around(t.evaluation, before, lasting(1), lasting(1));
+    assert(windows.value.sources[0].clock == t.evaluation.of(one, "x").reading.clock);
+    assert(within(t.evaluation, all(t.evaluation, two), windows).value.numbers.empty, "an hour later: no record of two");
 }
 
 @("precededBy: the records with a record of another log at most dt before them")

@@ -93,10 +93,7 @@ final class LeasedLog : LogSource
             throw internalFault("log", "the log has more records than the record sets can number");
         _lease = lease;
         _resources = resources;
-        const columns = lease.records.columns;
-        const axis = firstTimeColumn(columns);
-        _reading = LogReading(log, lease.records.length, clock.of(axis < 0 ? TimeKind.None : columns[axis].timeKind),
-            lease.records.growing);
+        _reading = LogReading(log, lease.records.length, clockOf(clock, lease.records.columns), lease.records.growing);
     }
 
     //! @brief Lets the lease go: the log is closed from then on (logClosed). By the owner of the
@@ -120,6 +117,21 @@ final class LeasedLog : LogSource
         reading.snapshot = records.length;
         reading.first = records.first;
         return reading;
+    }
+
+    override void reclock(LogClock clock)
+    {
+        checkOpen("log");
+        _reading.clock = clockOf(clock, _lease.records.columns);
+    }
+
+    // The clock `clock` read as the first Time column of `columns`, the axis (LogClock.of)
+    private static LogClock clockOf(LogClock clock, const(ColumnInfo)[] columns) pure nothrow @nogc
+    {
+        import log_core.column_lookup : firstTimeColumn;
+
+        const axis = firstTimeColumn(columns);
+        return clock.of(axis < 0 ? TimeKind.None : columns[axis].timeKind);
     }
 
     override const(ColumnInfo)[] columns() const
@@ -609,6 +621,13 @@ version (unittest)
 
     private immutable LogRef testLog = LogRef(DocumentId(1), 3);
 
+    // The reading `reading` as values share it: of no clock (log_ref.sharedReading)
+    private LogReading withoutClock(LogReading reading)
+    {
+        reading.clock = LogClock.init;
+        return reading;
+    }
+
     private SearchFilter sevens()
     {
         return SearchFilter.fromChips([SearchChip("seven")]);
@@ -709,6 +728,24 @@ unittest
     assert(!log.reading.growing, "as when leased");
     assert(new LeasedLog(testLog, store.lease, ScanResources(pool)).reading.growing);
     assert(TestLog(storeOf(3)).log.reading.clock == LogClock.init, "no time column: none");
+}
+
+@("LeasedLog.reclock: the reading by the clock given from then on, read as the log's time column")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_algebra.clock : LogClock;
+    import log_core.log_message : TimeKind;
+
+    auto store = storeOf(new TestSource("(1.000000) can0 123#00\n"), new CandumpFormat());
+    auto pool = new TaskPool(1);
+    scope (exit)
+        pool.finish(true);
+    auto log = new LeasedLog(testLog, store.lease, ScanResources(pool));
+    const before = log.reading;
+    log.reclock(LogClock.zoned(60));
+    assert(log.reading.clock == LogClock.zoned(60).of(TimeKind.Absolute));
+    assert(log.reading.snapshot == before.snapshot && log.reading.log == before.log, "the same reading otherwise");
 }
 
 version (unittest)
@@ -939,7 +976,7 @@ unittest
 {
     auto t = TestLog(canStore([20, 1, 12, noTime, 25, 2, 15]));
     const counts = t.log.timeCounts(allOf(t.log), 10 * second, 0, "histogram");
-    assert(counts.reading == t.log.reading && counts.untimed == 1);
+    assert(counts.reading == withoutClock(t.log.reading) && counts.untimed == 1);
     assert(counts.steps == [StepCount(0, 2), StepCount(1, 2), StepCount(2, 2)],
         "in order, whatever the order of the log");
     const fromFive = t.log.timeCounts(allOf(t.log), 10 * second, 5 * second, "histogram");
@@ -1033,7 +1070,7 @@ unittest
         t.log.columns, t.log.reading.clock, "blocks");
     KeyTable!() keys;
     const marked = t.log.mark(allOf(t.log), [none_, all], key, keys, "blocks");
-    assert(marked.reading == t.log.reading);
+    assert(marked.reading == withoutClock(t.log.reading));
     assert(marked.rows.length == 3, "the record of no time is no candump line: its text has no 00");
     with (marked.rows[0])
         assert(record == 0 && matched == 0b10 && openKeyed && closeKeyed && openKey == closeKey && timed

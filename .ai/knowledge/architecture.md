@@ -148,7 +148,8 @@ ptable  ←  ptable_text  ←  ui
   by the stages of its plan): pure D, no JS, Sciter or MCP. Its values so far: `LogRef` (a
   document and its generation, no lease) and `LogReading` (with the length of the log then, its first record left
   (`first`: the head of a stream goes, `heldBy` cuts the numbers of a set by it), the
-  clock it was computed by and whether the log was growing),
+  clock of the log (a set keeps none: its numbers hold by any clock, and whatever reads a time
+  asks the log for its clock now) and whether the log was growing),
   `numbers` (`RecordNumbers`, sorted and each once, written out or as runs (`Run`, counted:
   `at` and `rank` by a binary search; every record of a log is one run); `NumberCursor.advance`
   leaps by an exponential search; `unite`, `intersect`, `subtract`, `complement` take either
@@ -159,7 +160,7 @@ ptable  ←  ptable_text  ←  ui
   spans apart and the reading of each of its logs (`withSpans`: some of its spans, its readings
   and key kept), `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
   may be a set; `TableBuilder`; immutable, as every value: it may go to another thread),
-  `computed_records` (`ComputedRecords`: numbers with the reading of their log, `bytes` its weight, `compacted` in memory of its own: a cut of a written-out set shares the array of the whole), `value`
+  `computed_records` (`ComputedRecords`: numbers with the reading of their log, of no clock, `bytes` its weight, `compacted` in memory of its own: a cut of a written-out set shares the array of the whole), `value`
   (`Value` = `Caveated!Datum`: one wrapper of caveats outside records, spans, windows of
   time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
   for the data; `toValue` makes one of what an operation gives: a `Nullable` without a value
@@ -174,9 +175,12 @@ ptable  ←  ptable_text  ←  ui
   made by `badArgument`, `internalFault`, `logClosed`, `cancelled`; `coreErrorOf` turns the
   errors of the layers below into one: a text for the window by the kind its caller gives, it
   may mean a wrong argument or a log no longer there); `log_ref.sharedReading` (the reading
-  of a result of two values: one log, one generation, one clock, the later first record and the shorter snapshot);
+  of a result of two values: one log, one generation, whatever their clocks and of none, the later
+  first record and the shorter snapshot);
   `clock` (`LogClock`: how the time of a log is read, a `TimeKind`, none: as its time column;
-  the offset to the common axis; checked; `aligned`: one log, or both UTC or checked);
+  the offset to the common axis; checked; `aligned`: one log, or both UTC or checked; `zoned`, the
+  clock of a zone given, `zoneMinutes` read back, `takesZone`: a log of UTC or a local time with a
+  year);
   `caveats` (`Caveats`: logs related by clocks not aligned, a flag of records left undecided,
   logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since);
   `Caveated!T`, a value with its caveats beside it: what every operation of `operations`,
@@ -188,10 +192,12 @@ ptable  ←  ptable_text  ←  ui
   past the end, `rank` of a record not in the set)); `plus` of
   `clock`: times and durations added saturated; `time_windows`
   (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined, with the
-  readings of the logs that made them: `within` refuses them, `logClosed`, once the clock of
-  such a log changed); `time_join` (`nearestOf`: the nearest records of a set at or before and at
+  readings of the logs that made them, by the clock they were made by: `within` refuses them,
+  `logClosed`, once the clock of such a log changed: times found before a zone is given stay as
+  they were); `time_join` (`nearestOf`: the nearest records of a set at or before and at
   or after a time, a record not its own: neighbours, clock offsets, later ASOF); `log_source`
-  (`LogSource`: reading, columns, `scan` of a computed set as its base, with a limit and a
+  (`LogSource`: reading, columns, `reclock` (its time read by another clock from then on: a zone
+  given in the middle of a program), `scan` of a computed set as its base, with a limit and a
   `Direction`, named by the operation of the script that scans; by time on the axis, the
   log's own time: `inTimes` (windows in order and apart, else `internalFault`), `timesOf`
   (`TimedRecord`), `group` (`RecordGroups`: one fold, keys told apart by their bytes in a
@@ -220,8 +226,8 @@ ptable  ←  ptable_text  ←  ui
   `compile`, which resolves it against a log's columns into `CompiledPredicate`, a
   `LogFilter`: the cheap checks first in and and in or), `operations` (the engine is eager: run at once
   over computed values, a script narrows the base, then filters; no state of their own:
-  `rebound` (a set kept from an earlier evaluation as this one reads its log: another generation or
-  clock is `logClosed`, the records before the first left are cut and marked, undecided if the log may have
+  `rebound` (a set kept from an earlier evaluation as this one reads its log: another generation
+  is `logClosed`, another clock is none (a set keeps no clock), the records before the first left are cut and marked, undecided if the log may have
   grown past it), `all` (one run) asks the `LogSources` for the log it is given, `where` / `first` / `last`
   for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
   are pure; every number of a result below the shortest snapshot of its operands),
@@ -292,7 +298,13 @@ ptable  ←  ptable_text  ←  ui
   of the axis, an object whose `valueOf` is milliseconds (`log_algebra/value.milliseconds`): `t2 - t1`; null for a log whose time is
   since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
   since boot), `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). A plain
-  number or null made of a value hands its caveats to the run (`ScriptTally`).
+  number or null made of a value hands its caveats to the run (`ScriptTally`). `script_zones`:
+  `set.setTimeZone(minutes)` gives the log of a set the zone its times are written in
+  (`LogClock.zoned`; only a log whose clock `takesZone`), told to the host
+  (`ScriptHost.zoneGiven`, a delegate) before the log reads its times by it (`LogSource.reclock`:
+  from then on); `set.timeZone()` reads it (`LogClock.zoneMinutes`). Whatever a program reads a
+  time or a clock of (`isTimeComparable`, `firstTimeUtc`, `firstBootTimeMs`) asks the log for its
+  clock now: a set keeps none.
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
@@ -308,9 +320,13 @@ ptable  ←  ptable_text  ←  ui
   its time counted from that turn; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
   the `LogOpener` of its evaluation over `SessionLogs.leaseForTime`, the errors of the session told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
-  for the answer; a log still loading stops the program unless `partial`) and `mcp/script_answer`
+  for the answer; a log still loading stops the program unless `partial`; each log read by the
+  zone given to its file in the session, `mcp/log_zones` (`LogZones`, one per session, by path;
+  nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
+  app); `open_log` and `list_logs` tell it) and `mcp/script_answer`
   (the value or the error as text and data, the caveats as notes; written before the evaluation
-  is closed: a set is read from the leases); `run_script` keeps what a program returns under the
+  is closed: a set is read from the leases); what the programs of a session keep between calls
+  is `ScriptSession` (its values and zones); `run_script` keeps what a program returns under the
   `name` it is given, after its answer is built without an error (`mcp/script_answer.noteSaved`
   says so), in `mcp/script_values` (`ScriptValues`: the values of a session by name, its lock a
   leaf, a number and a weight of them limited and none dropped to make room; a set kept compacted

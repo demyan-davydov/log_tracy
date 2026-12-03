@@ -73,7 +73,7 @@ private Value utcTime(ref Context context, ref JsRecords self, scope Value[] arg
 
     return guarded(context, op, (ref ScriptRun run) {
         noArguments(args, op);
-        const clock = self.set.value.reading.clock;
+        const clock = clockNow(run, self.set);
         if (clock.reading == TimeKind.SinceBoot && !clock.utc)
             return plainNull(context, run, self.set.caveats);
         auto time = edgeTime(run, self.set, first);
@@ -101,7 +101,7 @@ private Value bootTime(ref Context context, ref JsRecords self, scope Value[] ar
 
     return guarded(context, op, (ref ScriptRun run) {
         noArguments(args, op);
-        const clock = self.set.value.reading.clock;
+        const clock = clockNow(run, self.set);
         if (clock.reading != TimeKind.SinceBoot)
             return plainNull(context, run, self.set.caveats);
         auto time = edgeTime(run, self.set, first);
@@ -109,6 +109,12 @@ private Value bootTime(ref Context context, ref JsRecords self, scope Value[] ar
             return plainNull(context, run, time.caveats);
         return plain(context, run, milliseconds(clock.ofAxis(time.value.get.ns)), time.caveats);
     });
+}
+
+// The clock the log of `set` is read by now: a set keeps none
+private auto clockNow(ref ScriptRun run, const Caveated!ComputedRecords set)
+{
+    return run.logs.of(set.value.reading.log.log, "clock").reading.clock;
 }
 
 // The time on the axis of the first or the last record of `set` with one

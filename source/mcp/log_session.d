@@ -17,6 +17,7 @@ import mcp.script_values : ScriptValues;
 import mcp.counts : CountStates, maxGroupsDefault;
 import mcp.store_thread : StoreThread;
 import mcp.session : CallObserver, McpSession, MessageSink, ServerInfo, StartCall;
+import mcp.log_zones : LogZones;
 import mcp.session_status : SessionStatus;
 import core.time : Duration, seconds;
 import std.datetime.timezone : TimeZone;
@@ -92,7 +93,7 @@ final class LogSession
         import mcp.findings : findingTools;
         import mcp.log_tools : logTools;
         import mcp.read_records : readRecordsTool;
-        import mcp.run_script : runScriptTool;
+        import mcp.run_script : runScriptTool, ScriptSession;
         import mcp.script_values : scriptValueTools;
         import mcp.search : searchTool;
         import mcp.time_range : timeRangeTool;
@@ -102,6 +103,7 @@ final class LogSession
         _counts = new CountStates;
         _findings = new Findings;
         _values = new ScriptValues;
+        auto zones = new LogZones; // of this session alone
         _status = status;
         if (status !is null)
         {
@@ -122,14 +124,14 @@ final class LogSession
             sink = new StatusSink(sink, this);
         }
         auto counts = _counts;
-        auto tools = logTools(_logs, _jobs, server.home, (uint log) { counts.forget(log); })
+        auto tools = logTools(_logs, _jobs, server.home, (uint log) { counts.forget(log); }, zones)
             ~ readRecordsTool(_logs, server.zone)
             ~ searchTool(_logs, _jobs, server.zone, server.wait)
             ~ timeRangeTool(_logs, _jobs, server.zone, server.wait)
             ~ countByTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ topMessagesTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ attachmentTools(_logs, server.home) ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, _values) ~ scriptValueTools(_logs, _values);
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_values, zones)) ~ scriptValueTools(_logs, _values);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
     }

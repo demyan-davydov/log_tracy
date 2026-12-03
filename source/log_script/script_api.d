@@ -2,7 +2,7 @@
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
 //! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in
-//! script_kinds.
+//! script_kinds; the zone of a log in script_zones.
 module log_script.script_api;
 
 import domain.document_id : DocumentId;
@@ -21,7 +21,9 @@ import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMeth
     lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, tableSliceMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_stop : ScriptStop;
+import log_script.script_zones : setTimeZoneMethod, timeZoneMethod;
 import quickjs_ng;
+import std.typecons : Nullable;
 import utils.portable_regex : PortableRegex, RegexNode = Node;
 
 //! The name of the error a wrong argument is thrown to the program with
@@ -56,6 +58,7 @@ package struct ScriptRun
     ScriptTally tally;
     ScriptClasses classes;
     EngineValue delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
+    void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
 }
 
 //! A record set of a program
@@ -92,7 +95,8 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!whereMethod("where").method!countMethod("count").method!sliceMethod("slice")
         .method!firstTimeUtcMethod("firstTimeUtc").method!lastTimeUtcMethod("lastTimeUtc")
         .method!firstBootTimeMethod("firstBootTimeMs").method!lastBootTimeMethod("lastBootTimeMs")
-        .method!atMethod("at").method!materializeMethod("materialize").build();
+        .method!atMethod("at").method!materializeMethod("materialize")
+        .method!setTimeZoneMethod("setTimeZone").method!timeZoneMethod("timeZone").build();
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf").build();
     run.classes.record = context.defineClass!JsRecord("Record").build();
     run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice").build();
@@ -205,8 +209,8 @@ private Value isTimeComparableFunction(Context context, Value, scope Value[] arg
         foreach (i; 0 .. 2)
         {
             auto set = run.classes.records.tryUnwrap(args[i]);
-            const reading = set.isNull ? run.logs.of(logOf(args[i], op, usage), op).reading
-                : set.get.set.value.reading;
+            const id = set.isNull ? logOf(args[i], op, usage) : set.get.set.value.reading.log.log;
+            const reading = run.logs.of(id, op).reading; // the clock now: a set keeps none
             logs[i] = reading.log;
             clocks[i] = reading.clock;
         }

@@ -34,11 +34,13 @@ struct LogReading
 //! @returns the reading of what an operation over values of the readings `x` and `y` gives:
 //!   from the later first record (those before it are gone) to the shorter snapshot (a record
 //!   past it was not judged by both), growing as the shorter one is
+//!   whatever their clocks, and of no clock: numbers hold by any clock of their log (a set keeps
+//!   none, computed_records.ComputedRecords); whatever reads a time asks the log for its clock now
 //! @throws CoreException: badArgument for different logs, logClosed for different generations
-//!   of one (numbers of a log read anew no longer hold) or different clocks (times on the
-//!   common axis no longer hold)
+//!   of one (numbers of a log read anew no longer hold)
 LogReading sharedReading(in LogReading x, in LogReading y, string where) pure
 {
+    import log_algebra.clock : LogClock;
     import log_algebra.core_error : badArgument, logClosed;
 
     if (!x.log.sameLog(y.log))
@@ -47,11 +49,9 @@ LogReading sharedReading(in LogReading x, in LogReading y, string where) pure
     if (x.log.generation != y.log.generation)
         throw logClosed(where, "the log was read anew since one of the values was found: their numbers no longer hold",
             "find them again");
-    if (x.clock != y.clock)
-        throw logClosed(where, "the clock of the log was set anew since one of the values was found: their times no longer hold",
-            "find them again");
     LogReading shared_ = x.snapshot <= y.snapshot ? x : y;
     shared_.first = x.first > y.first ? x.first : y.first;
+    shared_.clock = LogClock.init;
     return shared_;
 }
 
@@ -101,18 +101,18 @@ unittest
     assert(sharedReading(early, late, "x").first == 30, "no record of both: an empty reading, no error");
 }
 
-@("sharedReading: values of one log by different clocks are of a log closed; the shorter one is growing or not")
+@("sharedReading: values of one log by different clocks share a reading: a set holds by any clock; the shorter one is growing or not")
 unittest
 {
     import log_algebra.clock : LogClock;
-    import log_algebra.core_error : CoreErrorKind, CoreException;
     import log_core.log_message : TimeKind;
-    import std.exception : collectException;
 
     const log = LogRef(DocumentId(1), 2);
     const utc = LogClock(TimeKind.Absolute), shifted = LogClock(TimeKind.Absolute, 5, true);
-    auto e = collectException!CoreException(sharedReading(LogReading(log, 10, utc), LogReading(log, 10, shifted), "unite"));
-    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "unite");
+    assert(sharedReading(LogReading(log, 10, utc), LogReading(log, 20, shifted), "unite").snapshot == 10);
+    assert(sharedReading(LogReading(log, 20, shifted), LogReading(log, 10, utc), "unite").snapshot == 10);
+    assert(sharedReading(LogReading(log, 20, shifted), LogReading(log, 10, shifted), "x").clock == LogClock.init,
+        "of no clock: a time is read by the log's clock now");
     const growing = LogReading(log, 10, utc, true), loaded = LogReading(log, 20, utc, false);
     assert(sharedReading(growing, loaded, "x").growing, "the shorter reading as it was");
 }

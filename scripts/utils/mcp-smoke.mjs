@@ -1,6 +1,6 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
 // stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
-// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again, a zone given to a log), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
 // `node scripts/utils/mcp-smoke.mjs --help` for the options.
@@ -194,6 +194,13 @@ async function main(options) {
         const rest = await client.call("run_script", { script: `return saved("rows").slice(2, 3);` });
         if (rest.data.kind !== "table" || rest.data.count !== 3) throw new Error(`the rest of saved("rows") is wrong: ${rest.text}`);
         console.log(`run_script, a time and a table: ${start.text.split("\n")[0]}, ${span.data.value} ms to the last, ${rows.data.count} rows`);
+        const zoned = await client.call("run_script", { script: `logs(${id}).setTimeZone(-60); return logs(${id}).firstTimeUtc() - saved("start");` });
+        if (zoned.data.kind !== "number" || Math.round(zoned.data.value) !== 3600000) throw new Error(`a zone of UTC-1 moved the first time by ${zoned.text} ms, not an hour`);
+        const zone = await client.call("run_script", { script: `return logs(${id}).timeZone();` });
+        if (zone.data.value !== -60) throw new Error(`timeZone() after setTimeZone(-60) is ${zone.text}`);
+        const reset = await client.call("run_script", { script: `logs(${id}).setTimeZone(null); return logs(${id}).timeZone();` });
+        if (reset.data.value !== 0) throw new Error(`timeZone() of a log of UTC after setTimeZone(null) is ${reset.text}`);
+        console.log(`run_script, a zone: UTC-1 moves the first time by ${Math.round(zoned.data.value)} ms, null gives back ${reset.text}`);
         const listed = await client.call("list_values", {});
         if (!listed.data.values.some((v) => v.name === "errors" && v.count === set.data.count)) throw new Error(`list_values doesn't show errors: ${listed.text}`);
         const forgotten = await client.call("forget_value", { name: "errors" });

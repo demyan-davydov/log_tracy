@@ -10,8 +10,19 @@ import log_algebra.numbers : RecordNumbers;
 //! Records of one log, computed
 struct ComputedRecords
 {
-    LogReading reading;
+    LogReading reading; //!< of its log, without a clock: the times of its records are read by the log's now
     RecordNumbers numbers;
+
+    //! @param reading - of its log: its clock is not kept (LogClock.init): the numbers hold by any
+    //!   clock its log is read by, and whatever reads a time reads it by the log's clock now
+    this(in LogReading reading, RecordNumbers numbers = RecordNumbers.init) pure nothrow @nogc
+    {
+        import log_algebra.clock : LogClock;
+
+        this.reading = reading;
+        this.reading.clock = LogClock.init;
+        this.numbers = numbers;
+    }
 
     //! @returns every record the log has by `reading` below `end`, as one run, of a reading no
     //!   longer than that (not a set cut: that is operations.below)
@@ -46,6 +57,19 @@ struct ComputedRecords
 RecordNumbers heldBy(const RecordNumbers numbers, in LogReading reading) pure nothrow
 {
     return numbers.cut(reading.first, reading.snapshot);
+}
+
+@("ComputedRecords: a set keeps no clock: its numbers hold by any clock its log is read by")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.clock : LogClock;
+    import log_algebra.log_ref : LogRef;
+
+    const reading = LogReading(LogRef(DocumentId(1), 1), 10, LogClock.zoned(60));
+    assert(ComputedRecords(reading, RecordNumbers.init).reading.clock == LogClock.init);
+    assert(ComputedRecords.allBelow(reading, 5).reading.clock == LogClock.init);
+    assert(ComputedRecords(reading, RecordNumbers.init).reading.snapshot == 10, "the rest of the reading kept");
 }
 
 @("ComputedRecords.allBelow: from the first record left; none if the end or the snapshot is before it")
