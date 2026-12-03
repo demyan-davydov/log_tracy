@@ -30,6 +30,17 @@
         #files > label.row { cursor: pointer; }
         #files > label.row:hover { background: var(--bg-header); }
         #files > .folder { color: var(--text-label); }
+        /* The icon of a folder: the size of the check box of a file */
+        #files > .folder > .icon {
+            width: 15dip;
+            height: 15dip;
+            foreground-image: url(icons/folder.svg);
+            foreground-repeat: no-repeat;
+            foreground-position: 50% 50%;
+            foreground-size: 15dip;
+            fill: var(--text-label);
+            stroke: none;
+        }
         #btn-ok:disabled { opacity: 0.4; cursor: default; }
         footer > button#btn-cancel { margin-left: *; }
     </style>
@@ -46,7 +57,7 @@
         // Opened on its own to look at it: a sample archive
         const rows = params.rows || archiveRows("/x.zip", ["/x.zip/a.log", "/x.zip/dir/b.dlt", "/x.zip/dir/sub/c.log"]);
         // The depth of a row is its indent
-        const indentOf = depth => `padding-left: ${6 + depth * 13.5}pt`;
+        const indentOf = depth => `padding-left: ${6 + depth * 7}pt`;
 
         // The paths checked, in the order of the tree
         function chosen() {
@@ -70,7 +81,7 @@
             for (const row of rows) {
                 const indent = indentOf(row.depth);
                 if (row.kind === "folder")
-                    files.append(<div class="row folder" style={indent}><span class="name">{row.name + "/"}</span></div>);
+                    files.append(<div class="row folder" style={indent}><span class="icon" /><span class="name">{row.name}</span></div>);
                 else
                     files.append(<label class="row" style={indent}><input type="checkbox" path={row.path} /><span class="name">{row.name}</span></label>);
             }
