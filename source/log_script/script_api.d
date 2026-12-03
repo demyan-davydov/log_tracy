@@ -2,11 +2,12 @@
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
 //! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in
-//! script_kinds; the zone of a log in script_zones.
+//! script_kinds; the zone of a log in script_zones; the sets of a set in script_sets.
 module log_script.script_api;
 
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument, CoreError;
 import log_algebra.log_source : LogSources;
@@ -20,6 +21,8 @@ import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, sto
 import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, JsMoment, JsRecord, JsTable,
     lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, tableSliceMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
+import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
+    lastMethod, rankMethod, recordsMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_stop : ScriptStop;
 import log_script.script_zones : setTimeZoneMethod, timeZoneMethod;
 import quickjs_ng;
@@ -96,7 +99,12 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!firstTimeUtcMethod("firstTimeUtc").method!lastTimeUtcMethod("lastTimeUtc")
         .method!firstBootTimeMethod("firstBootTimeMs").method!lastBootTimeMethod("lastBootTimeMs")
         .method!atMethod("at").method!materializeMethod("materialize")
-        .method!setTimeZoneMethod("setTimeZone").method!timeZoneMethod("timeZone").build();
+        .method!setTimeZoneMethod("setTimeZone").method!timeZoneMethod("timeZone")
+        .method!firstMethod("first").method!lastMethod("last").method!unionMethod("union")
+        .method!intersectionMethod("intersection").method!differenceMethod("difference")
+        .method!afterMethod("after").method!beforeMethod("before").method!recordsMethod("records")
+        .method!rankMethod("rank").method!timeRangeMethod("timeRange")
+        .method!timeRangeBootMsMethod("timeRangeBootMs").build();
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf").build();
     run.classes.record = context.defineClass!JsRecord("Record").build();
     run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice").build();
@@ -114,8 +122,8 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");
 }
 
-// Every call of a program goes through here. A wrong argument is an error the program may
-// catch. Anything else (the stop of the run, a log closed, a fault) is kept as the end of the
+// Every call of a program goes through here, its errors named by it. A wrong argument is an
+// error the program may catch. Anything else (the stop of the run, a log closed, a fault) is kept as the end of the
 // run, thrown past every catch, and every later call refuses
 package Value guarded(ref Context context, string op, scope Value delegate(ref ScriptRun run) call)
 {
@@ -137,7 +145,8 @@ package Value guarded(ref Context context, string op, scope Value delegate(ref S
         throw e;
     catch (Exception e)
     {
-        const error = coreErrorOf(e, op);
+        auto error = coreErrorOf(e, op);
+        error.where = op; // the call of the program, not the operation of the engine it made
         if (error.kind == CoreErrorKind.badArgument)
             return refused(context, error);
         run.faults.latch(error, run.stop.reason);
@@ -197,7 +206,7 @@ private DocumentId logOf(ref Value v, string op, string usage)
 // those of one log always; of two, if both are UTC (log_algebra/clock aligned)
 private Value isTimeComparableFunction(Context context, Value, scope Value[] args)
 {
-    import log_algebra.clock : aligned, LogClock;
+    import log_algebra.clock : aligned;
     import log_algebra.log_ref : LogRef;
 
     return guarded(context, "isTimeComparable", (ref ScriptRun run) {
@@ -397,8 +406,22 @@ package void hold(ref ScriptRun run, size_t bytes)
             "narrow the sets: filter before, keep fewer of them"));
 }
 
+// The clock the log of `set` is read by now: a set keeps none
+package LogClock clockNow(ref ScriptRun run, const Caveated!ComputedRecords set)
+{
+    return run.logs.of(set.value.reading.log.log, "clock").reading.clock;
+}
+
+// True if `clock` tells a time since boot alone: none UTC (firstTimeUtc is null, timeRange refuses)
+package bool isBootTimeOnly(in LogClock clock)
+{
+    import log_core.log_message : TimeKind;
+
+    return clock.reading == TimeKind.SinceBoot && !clock.utc;
+}
+
 // The set `set` as a value of the program, its memory counted
-private Value records(ref Context context, ref ScriptRun run, Caveated!ComputedRecords set)
+package Value records(ref Context context, ref ScriptRun run, Caveated!ComputedRecords set)
 {
     hold(run, set.value.numbers.bytes);
     return run.classes.records.wrap(context, JsRecords(set));
@@ -597,7 +620,15 @@ unittest
 
     assert(of(roomNeeded("all")).kind == ScriptErrorKind.roomNeeded);
     const fault = of(internalFault("all", "broken"));
-    assert(fault.kind == ScriptErrorKind.internal && fault.message == "broken" && fault.where == "all");
+    assert(fault.kind == ScriptErrorKind.internal && fault.message == "broken" && fault.where == "logs",
+        "named by the call of the program, not by the engine");
+}
+
+@("guarded: a wrong argument the engine finds is named by the call of the program")
+unittest
+{
+    const error = errorOf(run(`return logs(1).union(logs(3));`)); // the engine's unite refuses
+    assert(error.kind == ScriptErrorKind.badArgument && error.where == "union", error.where);
 }
 
 @("guarded: a scan the evaluation cancels stops the program")
@@ -743,6 +774,16 @@ unittest
     assert(recordsOf(runSaved(`return saved("errors").where(col("level").eq("warn"));`, kept)) == [1]);
     assert(recordsOf(runSaved(`return saved("errors").slice(1, 5);`, kept)) == [1]);
     assert(recordsOf(runSaved(`return saved("errors").where(text(re("retry")));`, kept)) == [1]);
+}
+
+@("saved: a set kept joined with a set of this program")
+unittest
+{
+    auto kept = ["net": keptNet()];
+    enum disk = `logs(1).where(col("tag").eq("Disk"))`;
+    assert(recordsOf(runSaved(`return saved("net").union(` ~ disk ~ `);`, kept)) == [0, 1, 2, 3]);
+    assert(recordsOf(runSaved(`return logs(1).difference(saved("net"));`, kept)) == [2, 3]);
+    assert(recordsOf(runSaved(`return saved("net").intersection(logs(1).after(0));`, kept)) == [1]);
 }
 
 @("saved: a number, its caveats kept with the answer")

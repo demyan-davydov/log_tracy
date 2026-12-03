@@ -9,7 +9,8 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument;
 import log_algebra.table : Table;
 import log_algebra.value : milliseconds, Moment, RecordRef;
-import log_script.script_api : guarded, hold, JsRecords, plain, plainNull, position, ScriptRun, textOf;
+import log_script.script_api : clockNow, guarded, hold, isBootTimeOnly, JsRecords, plain, plainNull, position,
+    ScriptRun, textOf;
 import quickjs_ng;
 
 //! A time of a program: UTC, as far as its log can tell it (firstTimeUtc); milliseconds in arithmetic
@@ -69,12 +70,9 @@ package Value lastTimeUtcMethod(Context context, ref JsRecords self, scope Value
 // null for a log whose time is since boot alone (bootTime)
 private Value utcTime(ref Context context, ref JsRecords self, scope Value[] args, string op, bool first)
 {
-    import log_core.log_message : TimeKind;
-
     return guarded(context, op, (ref ScriptRun run) {
         noArguments(args, op);
-        const clock = clockNow(run, self.set);
-        if (clock.reading == TimeKind.SinceBoot && !clock.utc)
+        if (isBootTimeOnly(clockNow(run, self.set)))
             return plainNull(context, run, self.set.caveats);
         auto time = edgeTime(run, self.set, first);
         if (time.value.isNull)
@@ -109,12 +107,6 @@ private Value bootTime(ref Context context, ref JsRecords self, scope Value[] ar
             return plainNull(context, run, time.caveats);
         return plain(context, run, milliseconds(clock.ofAxis(time.value.get.ns)), time.caveats);
     });
-}
-
-// The clock the log of `set` is read by now: a set keeps none
-private auto clockNow(ref ScriptRun run, const Caveated!ComputedRecords set)
-{
-    return run.logs.of(set.value.reading.log.log, "clock").reading.clock;
 }
 
 // The time on the axis of the first or the last record of `set` with one

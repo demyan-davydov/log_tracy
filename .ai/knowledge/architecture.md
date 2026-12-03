@@ -303,8 +303,14 @@ ptable  ←  ptable_text  ←  ui
   (`LogClock.zoned`; only a log whose clock `takesZone`), told to the host
   (`ScriptHost.zoneGiven`, a delegate) before the log reads its times by it (`LogSource.reclock`:
   from then on); `set.timeZone()` reads it (`LogClock.zoneMinutes`). Whatever a program reads a
-  time or a clock of (`isTimeComparable`, `firstTimeUtc`, `firstBootTimeMs`) asks the log for its
-  clock now: a set keeps none.
+  time or a clock of (`isTimeComparable`, `firstTimeUtc`, `firstBootTimeMs`, `timeRange`) asks the
+  log for its clock now (`script_api.clockNow`): a set keeps none.
+  `script_sets`: the methods that give a set of the same log, each one call of
+  `log_algebra/operations` or `time_operations.range` (`first` / `last`, `union` / `intersection` /
+  `difference`, `after` / `before`, `records`, `rank`, `timeRange` / `timeRangeBootMs`); a record
+  of an argument is a record of the set's log or its number, a time a `Time`, milliseconds UTC or
+  a `Date`. What the engine checks (sets of two logs, bounds out of order) is checked there only:
+  `guarded` names every error by the call of the program (`union`, not the engine's `unite`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
