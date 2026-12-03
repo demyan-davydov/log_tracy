@@ -1,0 +1,95 @@
+/* The stylesheet of the project's web page (site/). Plain CSS, light and dark by the system. */
+
+:root {
+  --bg: #ffffff;
+  --fg: #1d2330;
+  --muted: #5b6475;
+  --card: #f4f6fa;
+  --line: #dde2ea;
+  --accent: #2f6fed;
+  --accent-fg: #ffffff;
+  --code: #eceff5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171d;
+    --fg: #e4e8ef;
+    --muted: #9aa4b5;
+    --card: #1d222b;
+    --line: #2c3340;
+    --accent: #5b92ff;
+    --accent-fg: #0d1117;
+    --code: #262c37;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; scroll-padding-top: 4rem; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a { color: var(--accent); }
+
+.wrap { max-width: 62rem; margin: 0 auto; padding: 0 1.25rem; }
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; height: 3.25rem; }
+.brand { font-weight: 700; font-size: 1.1rem; color: var(--fg); text-decoration: none; }
+nav { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+nav a { color: var(--muted); text-decoration: none; font-size: 0.95rem; }
+nav a:hover { color: var(--fg); }
+
+.hero { padding-top: 3rem; padding-bottom: 1rem; text-align: center; }
+.hero h1 { font-size: clamp(1.9rem, 4.5vw, 2.8rem); line-height: 1.2; margin: 0 0 1rem; }
+.lead { max-width: 42rem; margin: 0 auto 1.5rem; color: var(--muted); font-size: 1.15rem; }
+
+.button {
+  display: inline-block;
+  padding: 0.6rem 1.3rem;
+  margin: 0 0.25rem;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+  text-decoration: none;
+}
+.button.ghost { background: transparent; color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+.shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 2.5rem 0 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
+}
+
+section.wrap { padding-top: 3rem; }
+h2 { font-size: 1.7rem; margin: 0 0 1.25rem; }
+h3 { font-size: 1.05rem; margin: 0 0 0.4rem; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
+.grid article { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1.1rem 1.2rem; }
+.grid p { margin: 0; color: var(--muted); font-size: 0.97rem; }
+
+.steps, .list { padding-left: 1.4rem; }
+.steps li, .list li { margin-bottom: 0.6rem; }
+
+code { background: var(--code); border-radius: 4px; padding: 0.1em 0.35em; font-size: 0.9em; }
+
+footer { margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92rem; }
+footer p { margin: 0; }
