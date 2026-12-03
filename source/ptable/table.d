@@ -2903,6 +2903,39 @@ unittest
     assert(!empty.stuckHead(0, head), "no rows");
 }
 
+@("Table: a row of a margin that reads as none, the table not told yet, has no head: the paint goes on")
+unittest
+{
+    import ptable.model : ModelListener, RowData;
+    import ptable.testing : DatedModel;
+
+    static final class Grouping : Painter
+    {
+        override TableGeometry geometry() { TableGeometry g; g.groupHeight = 20; return g; }
+    }
+
+    // a `DatedModel` whose first `gone` rows read as none, as the head of a stream's ring does until its trim is told
+    static final class Going : TableModel
+    {
+        DatedModel dated;
+        size_t gone;
+        this() { dated = new DatedModel(100, 3); }
+        size_t itemCount() { return dated.itemCount; }
+        TableColumn[] columns() { return dated.columns; }
+        bool item(size_t index, ref RowData row, const(bool)[] wanted) { return index >= gone && dated.item(index, row, wanted); }
+        bool indexOf(ulong rowId, out size_t index) { return dated.indexOf(rowId, index); }
+        size_t subscribe(ModelListener listener) { return dated.subscribe(listener); }
+        void unsubscribe(size_t handle) { dated.unsubscribe(handle); }
+    }
+
+    auto model = new Going;
+    auto table = new Table(model, new ColumnHost, portsOf(new Grouping));
+    table.resize(400, 200);
+    table.paint(new RecordingCanvas);
+    model.gone = 50;
+    table.paint(new RecordingCanvas);
+}
+
 @("Table: an empty table with grouped rows shows its header as it is, no head over it")
 unittest
 {

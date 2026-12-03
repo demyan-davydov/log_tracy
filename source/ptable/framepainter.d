@@ -157,7 +157,8 @@ final class FramePainter
             foreach (k; 0 .. groups.length)
             {
                 const column = placeOf(k);
-                if (column.w > 0 && (e.changed >> k & 1) && e.heads[k].length)
+                // a row that reads as none (gone, the table not told yet) has no heads, while its margin says they changed
+                if (column.w > 0 && (e.changed >> k & 1) && k < e.heads.length && e.heads[k].length)
                 {
                     canvas.pushClip(Rect(column.x, rows.y, column.w, rows.h)); // the head in its column's area only
                     paintHead(k, e.heads[k], column, top + pad, height, false);
@@ -180,7 +181,7 @@ final class FramePainter
             {
                 auto e = _store.entry(slot.index);
                 const top = round(rows.y + slot.top) + pad; // of its plate
-                if (e.margin > 0 && top < rows.y && (i > 0 || top > header.y) && (e.changed >> k & 1))
+                if (e.margin > 0 && top < rows.y && (i > 0 || top > header.y) && (e.changed >> k & 1) && k < e.heads.length)
                     paintHead(k, e.heads[k], column, top, height, false); // a plate going up over the title
             }
             canvas.popClip();
