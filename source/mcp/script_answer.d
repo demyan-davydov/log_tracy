@@ -1,0 +1,517 @@
+//! The answer of a run of a program for the model (mcp/run_script), as text and as data: its
+//! value of the record sets (a record set: how many, its first and last records and their
+//! times, its first rows; a whole number; null), its caveats as notes, within one budget of
+//! characters; or its error (the kind, the operation, the line of the program marked under the
+//! column, the hint); or the log still loading that stopped it. A set is read from the leases of
+//! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, stage 2).
+module mcp.script_answer;
+
+import log_algebra.value : EngineValue = Value;
+import log_script.script_error : ScriptError;
+import log_script.script_stop : ScriptStop;
+import mcp.logs : LogInfo;
+import mcp.record_text : answerBudget;
+import mcp.script_logs : ScriptLogs;
+import mcp.session : ToolResult;
+import std.datetime.timezone : TimeZone;
+
+//! How a value is shown
+struct AnswerShape
+{
+    size_t rows = 20; //!< of a record set, at most
+    size_t maxChars = 300; //!< of a text value of a row
+    size_t budget = answerBudget; //!< characters of the rows of an answer
+    immutable(TimeZone) zone; //!< of its times
+}
+
+//! @returns the answer of `value`, read from `logs`; a set's rows stop once the run's `stop` is
+//!   requested, its log closed or the ring of a stream needs their room: then the answer is that error
+ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, in AnswerShape shape, ScriptStop stop)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.table : NoValue;
+    import log_algebra.value : Number, Scalar;
+    import std.json : JSONValue;
+    import std.sumtype : match;
+
+    static ToolResult scalar(string text, string kind)
+    {
+        return ToolResult(text, JSONValue(["kind": kind]));
+    }
+
+    auto result = value.value.match!(
+        (const ComputedRecords set) => setAnswer(set, logs, shape, stop),
+        (const Scalar s) => s.match!((const Number n) {
+            auto answer = scalar(n.value.to!string, "number");
+            answer.structured["value"] = n.value;
+            return answer;
+        }, (const NoValue _) => scalar("null (no value)", "null"),
+            _ => cannotShow()),
+        _ => cannotShow());
+    if (!result.isError)
+        noteCaveats(result, value.caveats, logs);
+    return result;
+}
+
+//! @returns the answer of `error` of the program `script`: an error of the call
+ToolResult errorAnswer(in ScriptError error, string script)
+{
+    import std.array : join;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    string[] at;
+    if (error.where.length)
+        at ~= format!"in `%s`"(error.where);
+    if (error.line > 0)
+        at ~= (at.length ? "" : "at ") ~ format!"line %s"(error.line)
+            ~ (error.column > 0 ? format!", column %s"(error.column) : "");
+    auto text = "Error " ~ (at.length ? at.join(", ") : format!"(%s)"(error.kind)) ~ ": " ~ error.message;
+    JSONValue data = ["kind": error.kind.to!string, "message": error.message];
+    if (error.where.length)
+        data["where"] = error.where;
+    if (error.hint.length)
+        data["hint"] = error.hint;
+    if (error.line > 0)
+        data["line"] = error.line;
+    if (error.column > 0)
+        data["column"] = error.column;
+    size_t caret;
+    const code = codeAt(script, error.line, error.column, caret);
+    if (code.length)
+    {
+        data["code"] = code;
+        text ~= "\n  " ~ code;
+        if (error.column > 0)
+        {
+            import std.array : replicate;
+
+            text ~= "\n  " ~ " ".replicate(caret) ~ "^";
+        }
+    }
+    if (error.hint.length)
+        text ~= "\nHint: " ~ error.hint;
+    JSONValue answer = ["kind": JSONValue("error"), "error": data];
+    return ToolResult(text, answer, true);
+}
+
+//! @returns the answer of a program stopped by the log `info` still loading, without partial
+ToolResult loadingAnswer(in LogInfo info)
+{
+    import mcp.logs : loadStatus;
+    import mcp.session : notedResult;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    JSONValue data = ["kind": JSONValue("loading"), "log": JSONValue(cast(long) info.id.toInt), "loading": JSONValue(true)];
+    return notedResult(format!("Log %s is %s. Run the program again once it is loaded, or pass partial: true to "
+        ~ "read the %,d records loaded so far")(info.id.toInt, loadStatus(info), info.state.records), "", "", data);
+}
+
+private:
+
+import std.conv : to;
+
+// The characters of a line of the program shown around its column at most
+enum size_t codeChars = 120;
+
+// The line `line` (from 1) of `script`, cut to codeChars around `column` (from 1; 0: none), and
+// where the column is in what is returned; empty if the program has no such line
+string codeAt(string script, int line, int column, out size_t caret)
+{
+    import std.algorithm.comparison : max, min;
+    import std.string : lineSplitter;
+
+    if (line <= 0)
+        return null;
+    int at = 1;
+    foreach (text; script.lineSplitter)
+        if (at++ == line)
+        {
+            const chars = text.to!dstring;
+            const target = column > 0 ? min(cast(size_t)(column - 1), chars.length) : 0;
+            if (chars.length <= codeChars)
+            {
+                caret = target;
+                return text.idup;
+            }
+            const start = min(target > codeChars / 2 ? target - codeChars / 2 : 0, chars.length - codeChars);
+            const end = start + codeChars;
+            caret = target - start + (start > 0 ? 1 : 0);
+            return (start > 0 ? "…" : "") ~ chars[start .. end].to!string ~ (end < chars.length ? "…" : "");
+        }
+    return null;
+}
+
+// The answer of a value the output can't show yet: no operation gives one now
+ToolResult cannotShow()
+{
+    import log_script.script_error : ScriptErrorKind;
+
+    return errorAnswer(ScriptError(ScriptErrorKind.internal, "the program returned a value that can't be shown yet"),
+        null);
+}
+
+// The answer of a record set: how many, the first and last ones and their times, its first rows
+ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecords set, const ScriptLogs logs,
+    in AnswerShape shape, ScriptStop stop)
+{
+    import domain.time_column : NoTimeColumn, TimeColumn;
+    import log_algebra.leased_log : stoppedReading;
+    import log_core.log_message : LogMessage;
+    import log_script.script_error : ScriptErrorKind, scriptErrorOf;
+    import mcp.record_text : RecordLine, recordText;
+    import mcp.session : notedResult;
+    import mcp.time_text : columnTimeText;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    const id = set.reading.log.log;
+    const log = logs.find(id);
+    if (log is null)
+        return errorAnswer(ScriptError(ScriptErrorKind.internal, "the set is of a log the program didn't read"), null);
+    const records = log.lease.records;
+    const count = set.numbers.length;
+    JSONValue data = ["kind": JSONValue("records"), "log": JSONValue(cast(long) id.toInt), "count": JSONValue(cast(long) count)];
+    if (count == 0)
+        return ToolResult(format!"No records of log %s"(id.toInt), data);
+    const first = set.numbers.at(0), last = set.numbers.at(count - 1);
+    data["first"] = cast(long) first;
+    data["last"] = cast(long) last;
+    LogMessage!wchar msg;
+    TimeColumn axis;
+
+    // The time of the record `n` on the axis of the log as the answers write it; empty without one
+    string timeOf(uint n)
+    {
+        long time;
+        return n >= records.first && axis.timeAt(records, n, msg, time) ? axis.columnTimeText(time, shape.zone) : null;
+    }
+
+    auto head = format!"%,d record%s of log %s: #%s"(count, count == 1 ? "" : "s", id.toInt, first)
+        ~ (count > 1 ? format!" … #%s"(last) : "");
+    if (TimeColumn.find(records.columns, "", axis) == NoTimeColumn.none)
+    {
+        const firstTime = timeOf(first), lastTime = timeOf(last);
+        if (firstTime.length)
+            data["firstTime"] = firstTime;
+        if (lastTime.length)
+            data["lastTime"] = lastTime;
+        if (firstTime.length && lastTime.length)
+            head ~= ", " ~ firstTime ~ (count > 1 ? " … " ~ lastTime : "");
+    }
+
+    auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
+    string rows;
+    JSONValue[] items;
+    size_t used, shown;
+    foreach (k; 0 .. count)
+    {
+        if (shown == shape.rows)
+            break;
+        const n = set.numbers.at(k);
+        if (n < records.first)
+            continue; // gone with the head of a stream: its caveat says so
+        if (records.givesUp(() => stop.requested))
+            return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop.reason), null);
+        JSONValue item;
+        const text = recordText(line, records, n, msg, item);
+        if (shown > 0 && used + text.length + 1 > shape.budget)
+            break;
+        rows ~= "\n" ~ text;
+        items ~= item;
+        used += text.length + 1;
+        ++shown;
+    }
+    data["records"] = items;
+    data["shown"] = cast(long) shown;
+    data["more"] = cast(long)(count - shown);
+    const tail = count > shown ? format!"\n%,d more: narrow the set with where()"(count - shown) : null;
+    return notedResult(head, rows, tail, data);
+}
+
+// Says each caveat of a value in the notes of `result` and in its data
+void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Caveats caveats, const ScriptLogs logs)
+{
+    import mcp.logs : goneText, markGone;
+    import mcp.session : addNote;
+    import std.algorithm.iteration : map;
+    import std.array : array;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    // The first record left of a log trimmed: as the run's lease of it holds
+    static size_t firstOf(const ScriptLogs logs, imported!"domain.document_id".DocumentId log)
+    {
+        const read = logs.find(log);
+        return read is null ? 0 : read.lease.records.first;
+    }
+
+    if (caveats.trimmed.length == 1)
+        markGone(result, firstOf(logs, caveats.trimmed[0]));
+    else if (caveats.trimmed.length > 1)
+    {
+        foreach (log; caveats.trimmed)
+            addNote(result, format!"Log %s: "(log.toInt) ~ goneText(firstOf(logs, log)));
+        result.structured["trimmed"] = caveats.trimmed.map!(log => JSONValue(cast(long) log.toInt)).array;
+    }
+    if (caveats.unaligned.length)
+    {
+        addNote(result, format!"Logs %-(%s, %) were related by time while their clocks are not aligned"(
+            caveats.unaligned.map!(log => log.toInt)));
+        result.structured["unaligned"] = caveats.unaligned.map!(log => JSONValue(cast(long) log.toInt)).array;
+    }
+    if (caveats.undecided)
+    {
+        addNote(result, "Records of a growing log were left undecided: run the program again for them");
+        result.structured["undecided"] = true;
+    }
+}
+
+public:
+
+version (unittest)
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.caveats : Caveats;
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.log_ref : LogReading, LogRef;
+    import log_algebra.numbers : RecordNumbers;
+    import log_algebra.table : NoValue;
+    import log_algebra.value : Datum, Number, Scalar;
+    import log_script.script_error : ScriptErrorKind;
+    import log_script.script_stop : ScriptStop, StopReason;
+    import mcp.tool_testing : notesOf, ToolFixture;
+    import std.algorithm.searching : canFind, startsWith;
+    import std.conv : to;
+    import std.datetime.timezone : UTC;
+
+    // Records of logcat, each with its time: 0 and 1 of Net, 2 and 3 of Disk
+    private immutable string logcat = "11-03 14:22:01.120  1234  1250 I Net: connected id=42\n"
+        ~ "11-03 14:22:01.121  1234  1250 W Net: retry 3 of 5\n"
+        ~ "11-03 14:22:01.122  1234  1251 E Disk: failed id=7\n"
+        ~ "11-03 14:22:01.123  1234  1251 D Disk: flushed\n";
+
+    // A run of a fixture's log `id`, opened
+    private ScriptLogs runOf(ref ToolFixture f, uint id)
+    {
+        auto logs = new ScriptLogs(f.logs, false);
+        logs.open(DocumentId(id));
+        return logs;
+    }
+
+    // The records `numbers` of the log `id` read by `logs`
+    private EngineValue setOf(ScriptLogs logs, uint id, immutable(uint)[] numbers, Caveats caveats = Caveats.init)
+    {
+        const log = logs.find(DocumentId(id));
+        const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
+        return EngineValue(Datum(ComputedRecords(reading, RecordNumbers.of(numbers))), caveats);
+    }
+
+    private AnswerShape shape(size_t rows = 20, size_t budget = answerBudget)
+    {
+        return AnswerShape(rows, 300, budget, UTC());
+    }
+
+    // A stop of a run that never comes
+    private ScriptStop stopNever()
+    {
+        import core.time : hours;
+
+        return new ScriptStop(1.hours);
+    }
+
+    // A stop of a run come for `reason`
+    private ScriptStop stopNow(StopReason reason)
+    {
+        import core.time : Duration, hours;
+
+        auto stop = reason == StopReason.timeout ? new ScriptStop(Duration.zero) : new ScriptStop(1.hours, () => true);
+        assert(stop.requested && stop.reason == reason);
+        return stop;
+    }
+}
+
+@("valueAnswer: a record set: how many, the first and last records and their times, its rows")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_set");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const answer = valueAnswer(setOf(logs, id, [1, 2, 3]), logs, shape(2), stopNever);
+    assert(!answer.isError);
+    assert(answer.text.startsWith("3 records of log " ~ id.to!string ~ ": #1 … #3, "), answer.text);
+    assert(answer.text.canFind("14:22:01.121") && answer.text.canFind("14:22:01.123"), "their times: " ~ answer.text);
+    assert(answer.text.canFind("\n#1 | ") && answer.text.canFind("\n#2 | ") && !answer.text.canFind("\n#3 | "),
+        "the first rows: " ~ answer.text);
+    assert(answer.text.canFind("1 more: narrow the set"), answer.text);
+    const data = answer.structured;
+    assert(data["kind"].str == "records" && data["log"].integer == id && data["count"].integer == 3
+        && data["first"].integer == 1 && data["last"].integer == 3 && data["shown"].integer == 2
+        && data["more"].integer == 1 && data["records"].array.length == 2);
+    assert(data["records"][0]["record"].integer == 1 && data["records"][0]["values"]["tag"].str == "Net");
+    assert(data["firstTime"].str.canFind("14:22:01.121"));
+}
+
+@("valueAnswer: an empty set; rows past the budget go to more")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_empty");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const none = valueAnswer(setOf(logs, id, []), logs, shape, stopNever);
+    assert(none.text == "No records of log " ~ id.to!string, none.text);
+    assert(none.structured["count"].integer == 0 && "records" !in none.structured.object);
+    const cut = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, shape(20, 80), stopNever);
+    assert(cut.structured["shown"].integer == 1 && cut.structured["more"].integer == 3, cut.text);
+}
+
+@("valueAnswer: a whole number; null")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_scalar");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, false);
+    const number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
+    assert(number.text == "42" && number.structured["kind"].str == "number" && number.structured["value"].integer == 42);
+    const none = valueAnswer(EngineValue(Datum(Scalar(NoValue()))), logs, shape, stopNever);
+    assert(none.text == "null (no value)" && none.structured["kind"].str == "null", none.text);
+}
+
+@("valueAnswer: each caveat a note, in the text and the data")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_caveats");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    Caveats caveats;
+    caveats.undecided = true;
+    caveats.trimmed = [DocumentId(id)];
+    caveats.unaligned = [DocumentId(1), DocumentId(2)];
+    const answer = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, shape, stopNever);
+    const notes = notesOf(answer);
+    assert(notes.length == 3, answer.text);
+    assert(answer.text.canFind("left undecided") && answer.text.canFind("Records before #0 are gone")
+        && answer.text.canFind("clocks are not aligned"), answer.text);
+    assert(answer.structured["undecided"].boolean && answer.structured["goneBefore"].integer == 0
+        && "trimmed" !in answer.structured.object && answer.structured["unaligned"].array.length == 2);
+
+    caveats = Caveats.init;
+    caveats.trimmed = [DocumentId(id), DocumentId(id + 1)];
+    const two = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, shape, stopNever);
+    assert(notesOf(two).length == 2 && two.text.canFind("Log " ~ id.to!string ~ ": Records before #0"), two.text);
+    assert(two.structured["trimmed"].array.length == 2 && "goneBefore" !in two.structured.object);
+}
+
+@("valueAnswer: rows stopped (the ring of a stream, a cancel) are the error, not a cut answer")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_stop");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const answer = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNow(StopReason.cancelled));
+    assert(answer.isError && answer.structured["error"]["kind"].str == "cancelled", answer.text);
+    const late = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNow(StopReason.timeout));
+    assert(late.isError && late.structured["error"]["kind"].str == "timeout", late.text);
+}
+
+@("valueAnswer: rows of a stream whose ring needs their room are roomNeeded; of a log closed, logClosed")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_stopped");
+    scope (exit)
+        f.close();
+    const stream = f.openStream(10);
+    auto read = runOf(f, stream.to!uint);
+    scope (exit)
+        read.close();
+    f.askStreamRoom(stream, 5);
+    const room = valueAnswer(setOf(read, stream.to!uint, [0, 1]), read, shape, stopNever);
+    assert(room.isError && room.structured["error"]["kind"].str == "roomNeeded", room.text);
+
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    f.logs.close(id);
+    const closed = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNever);
+    assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed", closed.text);
+}
+
+@("errorAnswer: the operation, the line of the program marked under its column, the hint")
+unittest
+{
+    const script = "const all = logs(1);\nreturn all.where(col(\"nope\").eq(\"x\"));";
+    const answer = errorAnswer(ScriptError(ScriptErrorKind.badArgument, `no column "nope" in log 1`, "where",
+        "its columns: tag, payload", 2, 18), script);
+    assert(answer.isError);
+    assert(answer.text == "Error in `where`, line 2, column 18: no column \"nope\" in log 1\n"
+        ~ "  return all.where(col(\"nope\").eq(\"x\"));\n"
+        ~ "                   ^\n"
+        ~ "Hint: its columns: tag, payload", answer.text);
+    const error = answer.structured["error"];
+    assert(answer.structured["kind"].str == "error" && error["kind"].str == "badArgument"
+        && error["where"].str == "where" && error["line"].integer == 2 && error["column"].integer == 18
+        && error["code"].str == `return all.where(col("nope").eq("x"));`);
+}
+
+@("errorAnswer: without a line, its kind; a long line cut around the column")
+unittest
+{
+    const timeout = errorAnswer(ScriptError(ScriptErrorKind.timeout, "the program ran out of its time", null,
+        "ask less"), "for (;;);");
+    assert(timeout.text == "Error (timeout): the program ran out of its time\nHint: ask less", timeout.text);
+    assert("code" !in timeout.structured["error"].object);
+
+    import std.array : replicate;
+
+    const script = "x".replicate(500) ~ "BAD" ~ "y".replicate(500);
+    const long_ = errorAnswer(ScriptError(ScriptErrorKind.script, "SyntaxError: unexpected", null, null, 1, 501),
+        script);
+    const code = long_.structured["error"]["code"].str;
+    assert(code.length < 200 && code.canFind("BAD"), code);
+    import std.string : lineSplitter;
+    import std.array : array;
+
+    // The caret under the column, past the "…" the line is cut with
+    const lines = long_.text.lineSplitter.array;
+    assert(lines.length == 3, long_.text);
+    const shown = lines[1].to!dstring, caret = lines[2].to!dstring;
+    assert(shown[0 .. 3] == "  …", long_.text);
+    assert(shown[caret.length - 1 .. caret.length + 2] == "BAD" && caret[$ - 1] == '^', long_.text);
+}
+
+@("loadingAnswer: how far the log is, how to go on; no error")
+unittest
+{
+    import core.time : seconds;
+    import domain.document : DocumentState;
+
+    LogInfo info;
+    info.id = DocumentId(3);
+    info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 97_412);
+    info.elapsed = 43.seconds;
+    const answer = loadingAnswer(info);
+    assert(!answer.isError);
+    assert(answer.text == "Log 3 is loading 43%, about 57 s left. Run the program again once it is loaded, or pass "
+        ~ "partial: true to read the 97,412 records loaded so far", answer.text);
+    assert(answer.structured["kind"].str == "loading" && answer.structured["log"].integer == 3
+        && answer.structured["loading"].boolean);
+}

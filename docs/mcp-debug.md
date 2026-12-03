@@ -29,7 +29,7 @@ folder.
 ## Check it without a client
 
 ```sh
-node scripts/utils/mcp-smoke.mjs    # builds, then initialize, tools/list, open_log, search, count_by
+node scripts/utils/mcp-smoke.mjs    # builds, then initialize, tools/list, open_log, search, count_by, run_script
 ```
 
 It opens `build/mcp-smoke.dlt` (made once by `gen-log`, or `--log <file>`), checks that stdout

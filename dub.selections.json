@@ -3,6 +3,7 @@
 	"versions": {
 		"dxml": "0.4.5",
 		"pcre2": "0.3.0+pcre2-10.49",
+		"quickjs_ng": "0.2.1",
 		"unit-threaded": "2.2.6"
 	}
 }

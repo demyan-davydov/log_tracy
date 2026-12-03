@@ -36,7 +36,7 @@ A package imports only the packages to its left (unittests may import more, e.g.
 build test data):
 
 ```
-utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  mcp  ←  ui  ←  app.d
+utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  log_script  ←  mcp  ←  ui  ←  app.d
 utils  ←  sciter  ←  ui
 ptable  ←  ptable_text  ←  ui
 ```
@@ -262,6 +262,19 @@ ptable  ←  ptable_text  ←  ui
   by a method per kind of fold (`scan`, `inTimes`, `timesOf`, `mark`, `keyedTimesOf`, `group`,
   `timeCounts`, `rowsOf`; `edgeTime` and `inOrder` by time), not one `fold`: a template fold
   doesn't go into an interface.
+- `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
+  built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
+  package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
+  function on a thread and a runtime of its own, answering a value of the engine with the
+  caveats of all it asked, or a `ScriptError`), `script_api` (what a program calls; every call
+  goes through `guarded`: a wrong argument may be caught by the program, any other error ends the
+  run past every catch), `script_stop` (`ScriptStop`: the time and the cancel of a run, for the
+  scans of the evaluation too; `endDeadline` when the program has ended: what renders its answer
+  is stopped by a cancel only), `script_limits`, `script_error`. A stop is kept: the handler of
+  the interrupt and `halted` ask for the next check (`JS_RequestInterruptPoll`), because a
+  promise turns an interrupt into a rejection; the stop is looked at after the program too. A
+  string of a program is measured before it is copied to D (`stringBytes`) and counted in
+  `valueBytes`.
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
@@ -271,7 +284,15 @@ ptable  ←  ptable_text  ←  ui
   `formats/registry.detectStructuredFormat`; saved by `utils/whole_file`), `mcp/findings`
   (the notes of the model: `Findings` per session, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
-  session opened it, so it leads to that reading after the log is let go); the records a scanning
+  session opened it, so it leads to that reading after the log is let go), `mcp/run_script`
+  (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
+  `LogServer`; it holds the turn of the agent scans from the start of the program to its answer,
+  its time counted from that turn; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
+  the `LogOpener` of its evaluation over `SessionLogs.leaseForTime`, the errors of the session told
+  from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
+  for the answer; a log still loading stops the program unless `partial`) and `mcp/script_answer`
+  (the value or the error as text and data, the caveats as notes; written before the evaluation
+  is closed: a set is read from the leases); the records a scanning
   tool selects, `mcp/record_range`, with its query compiled into the rules of the filters by
   `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
@@ -347,7 +368,8 @@ ptable  ←  ptable_text  ←  ui
   what was found, `stopped` in the data, or `logs.roomError` if nothing was); its thread waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
   the settings: half the cores, the lowest priority, full speed by default), one scan at a
-  time of every session. A call asks its
+  time of every session. `mcp/run_script` is no job: it holds that turn for the whole
+  program and its answer, its call waiting. A call asks its
   job the same way in every tool (`mcp/job_call.callJob`: pick up or prepare and start, wait,
   errors, answer); the work of a job is a `ToolWork` with a lock of its own over what it found:
   `PreparedSearch` (numbers found, keyed by `SearchQuery.scanKey`, answered from any start
@@ -950,7 +972,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     block of the summary folded from the times of its records, `Records.timeOf`, in parallel,
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
-    the MCP tool time_range asks it with its lease, `SessionLogs.leaseForTime`), and only in a
+    the MCP tools time_range and run_script ask it with their lease, `SessionLogs.leaseForTime`), and only in a
     pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
     `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
     document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the

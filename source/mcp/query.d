@@ -140,12 +140,11 @@ private JSONValue groupJson(const(ColumnInfo)[] columns, const(Condition)[] cond
 //!   for each chip (any of them matches), on the payload; null if there is none
 JSONValue chipsQuery(const(ColumnInfo)[] columns, const(SearchChip)[] chips)
 {
-    import log_core.log_format : ColumnKind;
+    import log_core.column_lookup : firstPayloadColumn;
     import log_core.rule_filter : Check;
-    import std.algorithm.searching : find;
 
-    const payload = columns.find!(c => c.kind == ColumnKind.Payload);
-    const column = payload.length ? payload[0].id : "payload";
+    const payload = firstPayloadColumn(columns);
+    const column = payload >= 0 ? columns[payload].id : "payload";
     JSONValue[] groups;
     foreach (ref chip; chips)
         if (chip.text.length)

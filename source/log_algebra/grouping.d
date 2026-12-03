@@ -79,9 +79,7 @@ CompiledGrouping compile(const Grouping grouping, const(ColumnInfo)[] columns, i
     import log_algebra.core_error : badArgument;
     import log_algebra.table : CellType;
     import K = log_algebra.key;
-    import log_core.column_lookup : columnIdsText, columnIndex;
-    import log_core.log_format : ColumnKind;
-    import std.algorithm.searching : canFind;
+    import log_core.column_lookup : columnIdsText, columnIndex, firstPayloadColumn;
 
     auto compiled = new CompiledGrouping;
     compiled._kind = grouping.kind;
@@ -95,7 +93,7 @@ CompiledGrouping compile(const Grouping grouping, const(ColumnInfo)[] columns, i
         compiled._fields = compiled._key.fields;
         break;
     case GroupingKind.templates:
-        if (!columns.canFind!(c => c.kind == ColumnKind.Payload))
+        if (firstPayloadColumn(columns) < 0)
             throw badArgument(where, "the log has no column of the text of its records to group by template",
                 "group by columns or by a value extracted");
         foreach (id; grouping.per)

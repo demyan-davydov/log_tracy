@@ -1,6 +1,7 @@
 //! A column of a log found by its id, and the ids of the columns a log has: for the error
 //! of a column it hasn't (whoever reads a column a model or a rule names: the conditions,
-//! the time columns, the columns of an answer, the record sets).
+//! the time columns, the columns of an answer, the record sets). The columns a log is read by
+//! when none is named: of its time, of its text.
 module log_core.column_lookup;
 
 import log_core.log_format : ColumnInfo;
@@ -22,6 +23,17 @@ ptrdiff_t firstTimeColumn(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
 
     foreach (i, ref column; columns)
         if (column.kind == ColumnKind.Time)
+            return i;
+    return -1;
+}
+
+//! @returns the index of the first Payload column of `columns`, or -1: the text of a record
+ptrdiff_t firstPayloadColumn(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
+{
+    import log_core.log_format : ColumnKind;
+
+    foreach (i, ref column; columns)
+        if (column.kind == ColumnKind.Payload)
             return i;
     return -1;
 }
@@ -63,6 +75,14 @@ unittest
     assert(firstTimeColumn(two) == 2, "a duration is no Time column");
     assert(firstTimeColumn(testColumns[1 .. $]) == -1);
     assert(firstTimeColumn(null) == -1);
+}
+
+@("firstPayloadColumn: the first column of the text of a record; -1 without one")
+unittest
+{
+    assert(firstPayloadColumn(testColumns) == 2);
+    assert(firstPayloadColumn(testColumns[0 .. 2]) == -1);
+    assert(firstPayloadColumn(null) == -1);
 }
 
 @("columnIdsText: the ids in order")

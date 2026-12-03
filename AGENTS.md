@@ -76,8 +76,9 @@ node scripts/utils/backtrace.mjs [pid]          # stacks of every thread of a ru
   every `unittest` block is a test of its own, named by its `@("...")` string, and the ones
   after a failed one still run. `test --module` compiles one module and what it imports with
   the flags of `dub.sdl` and druntime's runner: no filter, a module stops at its first failing
-  `unittest`. It, `gen-log` and `bench` link the C library of the `pcre2` package, which only a
-  dub build makes (its `preGenerateCommands`): on a fresh clone run `node scripts/build.mjs` first.
+  `unittest`. It, `gen-log` and `bench` link the C libraries of the `pcre2` and `quickjs_ng`
+  packages, which only a dub build makes (their `preGenerateCommands`): on a fresh clone run
+  `node scripts/build.mjs` first.
 - Keep the `-preview=in/dip1000/dtorfields` flags of `dub.sdl` when compiling by hand.
 - The files of `resources/` are built into the executable: a JS/CSS/HTML change needs a
   rebuild, a new file is added to `ui/app_resources`.
@@ -92,7 +93,7 @@ node scripts/utils/backtrace.mjs [pid]          # stacks of every thread of a ru
 A package imports only the packages to its left (unittests may import more):
 
 ```
-utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  mcp  ←  ui  ←  app.d
+utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  log_script  ←  mcp  ←  ui  ←  app.d
 utils  ←  sciter  ←  ui
 ptable  ←  ptable_text  ←  ui     (ptable imports only std: a package of its own; ptable_text, the text columns, only ptable and std)
 ```

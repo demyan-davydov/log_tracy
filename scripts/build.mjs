@@ -204,9 +204,9 @@ export function lipoArgs(programs, output) {
     return ["-create", ...programs, "-output", output];
 }
 
-/// The environment dub runs in, over this one (`env`): on macOS the C library of `pcre2`
-/// (its preGenerateCommands, which take CFLAGS) is built for both architectures, one library
-/// that every build links, either architecture; undefined elsewhere. Every call of dub needs
+/// The environment dub runs in, over this one (`env`): on macOS the C libraries of `pcre2` and
+/// `quickjs_ng` (their preGenerateCommands, which take CFLAGS) are built for both architectures,
+/// one library each that every build links, either architecture; undefined elsewhere. Every call of dub needs
 /// it, `dub describe` too, which runs those commands as well and would build the library anew.
 export function dubEnv(platform, env) {
     if (platform !== "darwin") return undefined;
@@ -486,7 +486,7 @@ function run(program, args, { capture = false, echo = !capture, cwd, env } = {})
     // dub on Windows may be a dub.cmd (a shim of scoop or chocolatey), which only a shell
     // starts; its arguments here are options without spaces, joined by the shell as they are
     const shell = process.platform === "win32" && program === "dub";
-    // every call of dub, describe too, runs the preGenerateCommands of pcre2: all in one environment
+    // every call of dub, describe too, runs the preGenerateCommands of pcre2 and quickjs_ng: all in one environment
     if (program === "dub") env = { ...dubEnv(process.platform, process.env), ...env };
     const options = { encoding: "utf8", shell, cwd, env: env && { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 };
     if (!brief) {
@@ -811,12 +811,12 @@ function dubCompilerFlags(cwd, configuration) {
     return [...describeData("dflags,import-paths"), ...linkerArgs(describeData("lflags,libs"))];
 }
 
-/// The arguments of ldc2 that link what the dependencies of dub.sdl bring (the C library of
-/// `pcre2`), out of what `dub describe --compiler=ldc2 --data=lflags,libs` gives, already in the
+/// The arguments of ldc2 that link what the dependencies of dub.sdl bring (the C libraries of
+/// `pcre2` and `quickjs_ng`), out of what `dub describe --compiler=ldc2 --data=lflags,libs` gives, already in the
 /// form of ldc2 (`-L-L/folder`, `-L-lpcre2d`): the folders of the libraries and the libraries. The rest
 /// of the lflags (the frameworks of macOS, the subsystem of Windows) belongs to the program of the
 /// application, not to a tool of the scripts. The libraries themselves are built by the dub build
-/// (the preGenerateCommands of the package).
+/// (the preGenerateCommands of the packages).
 export function linkerArgs(described) {
     return described.filter((arg) => arg.startsWith("-L-L") || arg.startsWith("-L-l") || arg.startsWith("-L/LIBPATH:")
         || (arg.startsWith("-L") && arg.endsWith(".lib")));

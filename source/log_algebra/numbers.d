@@ -163,6 +163,12 @@ struct RecordNumbers
         return builder.runsForm();
     }
 
+    //! @returns how many bytes of memory the numbers take
+    size_t bytes() const pure nothrow @nogc
+    {
+        return _byRuns ? _runs.length * Run.sizeof + _before.length * size_t.sizeof : _numbers.length * uint.sizeof;
+    }
+
     // true if it is held as runs (a test of the form; a reader of the runs)
     package bool byRuns() const pure nothrow @nogc
     {
@@ -201,6 +207,14 @@ struct RecordNumbers
     {
         return ofSorted(capacity > 2 * numbers.length ? numbers.idup : assumeUnique(numbers));
     }
+}
+
+@("RecordNumbers.bytes: what the numbers take, written out or as runs")
+unittest
+{
+    assert(RecordNumbers.of([5, 1, 9]).bytes == 3 * uint.sizeof);
+    assert(RecordNumbers.ofRuns([Run(0, 1_000_000)]).bytes == Run.sizeof + size_t.sizeof);
+    assert(RecordNumbers.init.bytes == 0);
 }
 
 //! @brief Goes over record numbers in order; `advance` leaps to the first number at or after

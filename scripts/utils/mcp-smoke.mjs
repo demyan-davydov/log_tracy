@@ -1,6 +1,6 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
 // stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
-// the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// programs of run_script over it (a number, a record set), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
 // `node scripts/utils/mcp-smoke.mjs --help` for the options.
@@ -172,6 +172,12 @@ async function main(options) {
         console.log(`search: ${found.text.split("\n")[0]}`);
         const counted = await client.call("count_by", { log: id, group_by: "level" });
         console.log(`count_by: ${counted.text.split("\n").slice(0, 3).join(" | ")}`);
+        const number = await client.call("run_script", { script: `return logs(${id}).where(text(re("error", "i"))).count();` });
+        if (number.data.kind !== "number") throw new Error(`run_script answered no number: ${number.text}`);
+        console.log(`run_script, a count: ${number.text.split("\n")[0]}`);
+        const set = await client.call("run_script", { script: `return logs(${id}).where(col("level").eq("error"));`, limit: 2 });
+        if (set.data.kind !== "records") throw new Error(`run_script answered no record set: ${set.text}`);
+        console.log(`run_script, a set: ${set.text.split("\n")[0]}`);
     } finally {
         child.stdin.end(); // the client is done: the session ends
     }

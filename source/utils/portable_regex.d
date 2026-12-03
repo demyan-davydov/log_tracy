@@ -2,7 +2,8 @@
 //! refusing, with its position, what the common dialects (JS, Python `re`,
 //! PCRE, Java, .NET) read differently. The meaning of the tree is fixed here:
 //! `.` is any character but `\n`, `^ $` are the ends of the text (of a line
-//! under `m`), `i` compares letters by simple case folding of Unicode.
+//! under `m`), `i` compares letters by simple case folding of Unicode. Groups nest
+//! at most `maxNesting` deep: the parser and the translation recurse into them.
 //! `\d \w \s \b` are of Unicode (`Shorthand`), in the expressions of the window
 //! too: the one place the dialects differ and the dialect takes a side (some of
 //! them read these as ASCII by default). `utils/text_regex` translates the tree
@@ -33,6 +34,9 @@ class PortableRegexError : Exception
         this.position = position;
     }
 }
+
+//! How deep groups may nest: the default of PCRE2, so that nothing it takes is lost
+enum size_t maxNesting = 250;
 
 //! The flags of an expression
 struct RegexFlags
@@ -175,6 +179,7 @@ private struct Parser
     dstring text;
     size_t pos;
     string[] names; // of each capturing group by its number - 1; null: none
+    size_t nesting; // of the groups `pos` is in
 
     immutable(Node) parseAll()
     {
@@ -349,7 +354,14 @@ private:
 
     immutable(Node) parseGroup()
     {
+        import std.conv : text;
+
         const at = pos;
+        if (nesting == maxNesting)
+            refuse(Refusal.unsupported, at, text("groups nested deeper than ", maxNesting));
+        ++nesting;
+        scope (success)
+            --nesting;
         ++pos; // (
         Node group = Node(NodeKind.group);
         if (peek != '?')
@@ -738,6 +750,17 @@ unittest
         assertRefused(`(?Px)`, invalid, 3);
         assertRefused(`ж(`, invalid, 2, ""); // in code points, not UTF-8 bytes
     }
+}
+
+@("PortableRegex.parse: groups past the nesting limit are refused, not recursed into")
+unittest
+{
+    import std.array : replicate;
+
+    assert(refusalOf("(".replicate(250) ~ ")".replicate(250)) is null);
+    assert(refusalOf("(a)".replicate(300)) is null, "groups one after another don't nest");
+    assertRefused("(".replicate(251) ~ ")".replicate(251), Refusal.unsupported, 250);
+    assertRefused("(?:".replicate(20_000), Refusal.unsupported, 250 * 3);
 }
 
 @("PortableRegex: flags i, s, m, each once")
