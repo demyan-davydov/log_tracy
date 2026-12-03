@@ -29,6 +29,8 @@
         #files > .row > .name { width: *; overflow-x: hidden; text-overflow: ellipsis; }
         #files > label.row { cursor: pointer; }
         #files > label.row:hover { background: var(--bg-header); }
+        /* The check box of a file and the icon of a folder have one fixed size, so the names align */
+        #files > label.row > input { width: 15dip; height: 15dip; margin: 0; padding: 0; }
         #files > .folder { color: var(--text-label); }
         /* The icon of a folder: the size of the check box of a file */
         #files > .folder > .icon {
