@@ -713,7 +713,14 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   failed, its source is lost) tells its stream to take no more bytes (`RingSource.stopTaking`),
   and so does a holder that follows a document no more: `AppSession` tells one whose reopen
   failed (`Document.giveUp`), or its spool would grow with no limit; such a document says its
-  source lost itself, so that its views and the mark of its tab agree and Retry opens it anew. The head is
+  source lost itself, so that its views and the mark of its tab agree and Retry opens it anew. Such a
+  holder that lives on would keep the head while another holder takes on, and it can't be left out
+  of the minimum (it reads down to its own head), so it follows the others: between passes its
+  document trims to the least head they let go (`SharedSource.followPoint`, 0 for a holder that
+  didn't ask to stop or with nobody to follow) instead of by its own policy, past what it split
+  too (`RecordStore.trim` with `pastScanned`: every record before the cut goes, the last one and
+  an open message too; the holds and leases still bound it, the leases asked for their room as
+  usual). A full store's document follows the same way, though it hasn't failed. The head is
   released at the start of a record (or among bytes of none),
   `State.head` tells it at once, the thread of the writer punches the hole between its writes
   and as it ends (`AnonFile.release` through `SpoolHoles`; a file system without holes keeps

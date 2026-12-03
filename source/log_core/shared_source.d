@@ -10,7 +10,9 @@ import log_core.byte_source : ByteSource, PolledSource, RingSource;
 //! follow it, on one thread: a poll only takes in what came). The head of a ring (RingSource) goes
 //! as far as every holder open let it go, each from the head the source had when it began (at a
 //! release or a poll, on the thread that polls: not when a holder closes); the source stops taking
-//! once every holder open asked it to. A source that keeps every byte has a limit of 0
+//! once every holder open asked it to. One that asked while others didn't follows them
+//! (followPoint): what it keeps would grow the source with no limit. A source that keeps every
+//! byte has a limit of 0
 final class SharedSource : ByteSource, PolledSource, RingSource
 {
     override bool isStream() const pure nothrow @nogc => _core.source.isStream;
@@ -114,6 +116,27 @@ final class SharedSource : ByteSource, PolledSource, RingSource
         if (head > _released)
             _released = head;
         releaseShared();
+    }
+
+    //! @brief Where a holder that asked to stop (stopTaking) may let its head go to, so as not to
+    //! keep the source from giving its bytes back: it holds the head back as any other holder
+    //! (release), and reads nothing below what it let go itself. It lets go on its own thread
+    //! @returns the least head let go by the holders that didn't ask to stop; 0: this one didn't
+    //! ask, or there is nobody to follow
+    size_t followPoint() nothrow @nogc
+    {
+        if (_closed)
+            return 0;
+        _core.lock.lock_nothrow();
+        scope (exit)
+            _core.lock.unlock_nothrow();
+        if (!_stopAsked)
+            return 0;
+        size_t point = size_t.max;
+        foreach (holder; _core.holders)
+            if (!holder._stopAsked && holder._released < point)
+                point = holder._released;
+        return point == size_t.max ? 0 : point;
     }
 
     //! This holder will follow the source no more: it takes no more bytes once every holder open
@@ -394,6 +417,43 @@ unittest
     a.stopTaking();
     b.close();
     assert(other.stopped, "the one left asked already");
+}
+
+@("SharedSource.followPoint: a holder that asked to stop follows the least released by those that didn't")
+unittest
+{
+    auto ring = new TestRing;
+    auto first = new SharedSource(ring);
+    auto second = first.another();
+    auto third = first.another();
+    second.release(9);
+    third.release(5);
+    assert(first.followPoint == 0, "it didn't ask: it trims by its own policy");
+
+    first.stopTaking();
+    assert(first.followPoint == 5, "the least of those that follow the source still");
+    assert(second.followPoint == 0, "it didn't ask");
+
+    third.stopTaking();
+    assert(first.followPoint == 9 && third.followPoint == 9, "one that asked is followed no more");
+
+    second.stopTaking();
+    assert(first.followPoint == 0, "nobody to follow: the source takes no more");
+}
+
+@("SharedSource.followPoint: a holder that closed is not followed, a closed one follows none")
+unittest
+{
+    auto ring = new TestRing;
+    auto first = new SharedSource(ring);
+    auto second = first.another();
+    second.release(9);
+    first.stopTaking();
+    assert(first.followPoint == 9);
+    second.close();
+    assert(first.followPoint == 0);
+    first.close();
+    assert(first.followPoint == 0);
 }
 
 @("SharedSource: the source is closed by the last holder, each closes once, all see its bytes")
