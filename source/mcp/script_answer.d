@@ -12,6 +12,7 @@ import log_script.script_stop : ScriptStop;
 import mcp.logs : LogInfo;
 import mcp.record_text : answerBudget;
 import mcp.script_logs : ScriptLogs;
+import mcp.script_values : Keeping;
 import mcp.session : ToolResult;
 import std.datetime.timezone : TimeZone;
 
@@ -51,6 +52,31 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, in Answer
     if (!result.isError)
         noteCaveats(result, value.caveats, logs);
     return result;
+}
+
+//! @brief Says in `result`, the answer of a program run to keep its value as `name`, what came of
+//! keeping it: where it is kept and, if the answer shows a part of a set, how to read the rest;
+//! or why it was not kept. The answer is not changed otherwise
+void noteSaved(ref ToolResult result, string name, in Keeping keeping)
+{
+    import mcp.session : addNote;
+    import std.format : format;
+    import std.json : JSONType, JSONValue;
+
+    const quoted = JSONValue(name).toString;
+    if (!keeping.kept)
+    {
+        addNote(result, format!"Not kept as %s: %s"(quoted, keeping.why));
+        return;
+    }
+    addNote(result, format!"Kept as %s%s"(quoted, keeping.replaced ? ", replacing the earlier value" : ""));
+    result.structured["saved"] = name;
+    if (result.structured.type == JSONType.object && "more" in result.structured.object
+        && result.structured["more"].integer > 0 && "shown" in result.structured.object)
+    {
+        const shown = result.structured["shown"].integer;
+        addNote(result, format!"The rest of the set: saved(%s).slice(%s, %s)"(quoted, shown, shown));
+    }
 }
 
 //! @returns the answer of `error` of the program `script`: an error of the call
@@ -514,4 +540,40 @@ unittest
         ~ "partial: true to read the 97,412 records loaded so far", answer.text);
     assert(answer.structured["kind"].str == "loading" && answer.structured["log"].integer == 3
         && answer.structured["loading"].boolean);
+}
+
+@("noteSaved: where the value is kept, in a note and the data; the rest of a set read by saved(name).slice")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_saved");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    auto answer = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, shape(2), stopNever);
+    noteSaved(answer, "errors", Keeping(true));
+    assert(answer.structured["saved"].str == "errors" && answer.text.canFind(`Kept as "errors"`), answer.text);
+    assert(answer.text.canFind(`saved("errors").slice(2, `) && notesOf(answer).length == 4, answer.text); // the head, "more", kept, the page
+
+    auto whole = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNever);
+    noteSaved(whole, "pair", Keeping(true, true));
+    assert(whole.text.canFind(`Kept as "pair", replacing the earlier value`) && !whole.text.canFind("slice("), whole.text);
+
+    auto number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
+    noteSaved(number, "n", Keeping(true));
+    assert(number.text == "42\nKept as \"n\"" && number.structured["value"].integer == 42, number.text);
+}
+
+@("noteSaved: a value not kept says why, and no name is claimed")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_notsaved");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, false);
+    auto answer = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
+    noteSaved(answer, "n", Keeping(false, false, "the store is full"));
+    assert(answer.text.canFind(`Not kept as "n": the store is full`) && "saved" !in answer.structured.object, answer.text);
 }

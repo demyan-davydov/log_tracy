@@ -159,11 +159,11 @@ ptable  ←  ptable_text  ←  ui
   spans apart and the reading of each of its logs (`withSpans`: some of its spans, its readings
   and key kept), `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
   may be a set; `TableBuilder`; immutable, as every value: it may go to another thread),
-  `computed_records` (`ComputedRecords`: numbers with the reading of their log), `value`
+  `computed_records` (`ComputedRecords`: numbers with the reading of their log, `bytes` its weight, `compacted` in memory of its own: a cut of a written-out set shares the array of the whole), `value`
   (`Value` = `Caveated!Datum`: one wrapper of caveats outside records, spans, windows of
   time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
   for the data; `toValue` makes one of what an operation gives: a `Nullable` without a value
-  is `NoValue`), `key` (`Key`: none, columns, or a group extracted from the opening and
+  is `NoValue`; `bytesOf`, `logsOf`, `compacted` of a value kept by a caller: only sets and scalars yet), `key` (`Key`: none, columns, or a group extracted from the opening and
   the closing record, checked when made; `compile` against a log's columns and clock → `CompiledKey`,
   the bytes of the key of a record as an opening and as a closing one, `log_core/column_key`: the
   values as cells show them, a time on the axis; two keys are one when their bytes are, a hash
@@ -217,7 +217,9 @@ ptable  ←  ptable_text  ←  ui
   `compile`, which resolves it against a log's columns into `CompiledPredicate`, a
   `LogFilter`: the cheap checks first in and and in or), `operations` (the engine is eager: run at once
   over computed values, a script narrows the base, then filters; no state of their own:
-  `all` (one run) asks the `LogSources` for the log it is given, `where` / `first` / `last`
+  `rebound` (a set kept from an earlier evaluation as this one reads its log: another generation or
+  clock is `logClosed`, the records before the first left are cut and marked, undecided if the log may have
+  grown past it), `all` (one run) asks the `LogSources` for the log it is given, `where` / `first` / `last`
   for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
   are pure; every number of a result below the shortest snapshot of its operands),
   `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
@@ -275,6 +277,11 @@ ptable  ←  ptable_text  ←  ui
   promise turns an interrupt into a rejection; the stop is looked at after the program too. A
   string of a program is measured before it is copied to D (`stringBytes`) and counted in
   `valueBytes`.
+  `saved(name)` reads a value the host keeps (`ScriptHost.saved`, a delegate: `log_script` knows
+  no store, MCP or session): a set is judged by the log of this run when read
+  (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation),
+  a number is as it was; the sets it gives count in `valueBytes`. `set.slice(offset, limit)`
+  pages a set.
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
@@ -292,7 +299,12 @@ ptable  ←  ptable_text  ←  ui
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
   for the answer; a log still loading stops the program unless `partial`) and `mcp/script_answer`
   (the value or the error as text and data, the caveats as notes; written before the evaluation
-  is closed: a set is read from the leases); the records a scanning
+  is closed: a set is read from the leases); `run_script` keeps what a program returns under the
+  `name` it is given, after its answer is built without an error (`mcp/script_answer.noteSaved`
+  says so), in `mcp/script_values` (`ScriptValues`: the values of a session by name, its lock a
+  leaf, a number and a weight of them limited and none dropped to make room; a set kept compacted
+  (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
+  logs it is of), with `list_values` and `forget_value`; it knows no log: a set is judged when read); the records a scanning
   tool selects, `mcp/record_range`, with its query compiled into the rules of the filters by
   `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times

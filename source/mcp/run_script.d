@@ -6,10 +6,12 @@
 module mcp.run_script;
 
 import core.time : Duration, minutes, seconds;
+import log_algebra.value : EngineValue = Value;
 import log_script.script_limits : ScriptLimits;
 import mcp.agent_scans : AgentScans;
 import mcp.logs : SessionLogs;
 import mcp.record_text : answerBudget;
+import mcp.script_values : Keeping, ScriptValues;
 import mcp.session : Tool, ToolResult;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
@@ -31,13 +33,14 @@ enum size_t maxScriptBytes = 64 << 10;
 enum size_t maxRows = 200;
 
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
-//!   of `scans`, times written in `zone`
-Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings)
+//!   of `scans`, times written in `zone`, the values it keeps and reads in `values`
+Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
+    ScriptValues values)
 {
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
-    auto runner = new ScriptRunner(logs, scans, zone, settings);
+    auto runner = new ScriptRunner(logs, scans, zone, settings, values);
     Tool tool = {
         name: "run_script", title: "Run a program over logs",
         description: description(settings.time),
@@ -46,7 +49,9 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "partial": {"type": "boolean", "default": false,
                 "description": "Read a log still loading as far as it is loaded"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 20,
-                "description": "The most records of a set to show"}},
+                "description": "The most records of a set to show"},
+            "name": {"type": "string", "maxLength": 32,
+                "description": "Keep the value the program returns under this name: later programs read it as saved(name)"}},
             "required": ["script"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["records", "number", "null", "loading", "error"]},
@@ -60,8 +65,9 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "error": {"type": "object", "properties": {"kind": {"type": "string"}, "message": {"type": "string"},
                 "where": {"type": "string"}, "hint": {"type": "string"}, "line": {"type": "integer"},
                 "column": {"type": "integer"}, "code": {"type": "string"}}},
+            "saved": {"type": "string"},
             "notes": {"type": "array", "items": {"type": "string"}}}}`),
-        annotations: ToolAnnotations(true),
+        annotations: ToolAnnotations(false, false, false),
         run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled),
     };
     return tool;
@@ -84,10 +90,18 @@ private string description(Duration time)
         ~ "  text(re(...))              a regular expression in the text of the record\n"
         ~ "  re(\"pattern\", \"flags\")     a regular expression of the portable dialect; flags i, s, m\n"
         ~ "  p.and(q), p.or(q), p.not() predicates joined\n"
-        ~ "A record set has no length or index: count() it, narrow it with where(). The answer of a set is its "
-        ~ "count, its first and last records and the first `limit` of them. Examples:\n"
+        ~ "  set.slice(offset, limit)   `limit` records of a set from the position `offset`: to page through it\n"
+        ~ "  saved(\"name\")             the value an earlier program kept under that name (see `name`)\n"
+        ~ "A record set has no length or index: count() it, narrow it with where(), page it with slice(). The "
+        ~ "answer of a set is its count, its first and last records and the first `limit` of them. Examples:\n"
         ~ "  return logs(1).where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
         ~ "  const net = logs(1).where(col(\"tag\").eq(\"Net\")); return net.where(text(re(\"retry\"))).count();\n"
+        ~ "Pass `name` to keep what the program returns (a record set or a number; null is not kept) under that "
+        ~ "name in this session, then read it in any later program: `return saved(\"errors\").slice(20, 20);`, "
+        ~ "`saved(\"errors\").where(...)`. A set is kept by its numbers: it goes stale when its log is closed or read "
+        ~ "anew (saved() then fails: find the records again). A number is kept by its value. Only a limited number "
+        ~ "of values fit and none is dropped to make room: list_values tells them, forget_value lets one go. A "
+        ~ "program that fails keeps nothing.\n"
         ~ "A log still loading stops the program unless partial is passed. A program over a stream may stop "
         ~ "because the stream needs the room of the records it reads: run it again, narrower. A wrong argument "
         ~ "throws an error the program may catch (e.name === \"BadArgument\", e.where, e.hint); other errors end it.";
@@ -112,13 +126,15 @@ package final class ScriptRunner
     private AgentScans _scans;
     private immutable TimeZone _zone;
     private ScriptSettings _settings;
+    private ScriptValues _values;
 
-    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings)
+    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, ScriptValues values)
     {
         _logs = logs;
         _scans = scans;
         _zone = zone;
         _settings = settings;
+        _values = values;
     }
 
     // The answer of run_script; `cancelled`: of the call
@@ -129,8 +145,11 @@ package final class ScriptRunner
         import mcp.session : ToolError;
         import std.format : format;
 
-        auto args = Arguments(arguments, ["script", "partial", "limit"]);
+        auto args = Arguments(arguments, ["script", "partial", "limit", "name"]);
         const script = args.text("script");
+        const name = args.has("name") ? args.text("name") : null;
+        if (name !is null)
+            ScriptValues.checkName(name);
         if (script.length > maxScriptBytes)
             throw new ToolError(format!"the program is too long: %,d bytes, at most %,d"(script.length,
                 maxScriptBytes));
@@ -139,7 +158,7 @@ package final class ScriptRunner
 
         const queueEnd = MonoTime.currTime + _settings.queue;
         ToolResult result;
-        const ran = _scans.run((TaskPool pool) { result = runOnTurn(pool, script, partial, rows, cancelled); },
+        const ran = _scans.run((TaskPool pool) { result = runOnTurn(pool, script, name, partial, rows, cancelled); },
             () => cancelled() || MonoTime.currTime >= queueEnd);
         if (ran)
             return result;
@@ -151,14 +170,15 @@ package final class ScriptRunner
 
     // The program `script` run on the turn of the agent scans, its logs and its evaluation let go
     // once its answer is written
-    private ToolResult runOnTurn(TaskPool pool, string script, bool partial, size_t rows, bool delegate() cancelled)
+    private ToolResult runOnTurn(TaskPool pool, string script, string name, bool partial, size_t rows,
+        bool delegate() cancelled)
     {
         import log_algebra.evaluation : Evaluation;
         import log_algebra.leased_log : ScanResources;
         import log_script.script_error : ScriptErrorKind;
         import log_script.script_run : runScript, ScriptHost;
         import log_script.script_stop : ScriptStop;
-        import mcp.script_answer : AnswerShape, errorAnswer, loadingAnswer, valueAnswer;
+        import mcp.script_answer : AnswerShape, errorAnswer, loadingAnswer, noteSaved, valueAnswer;
         import mcp.script_logs : ScriptLogs;
         import mcp.session : ToolError;
 
@@ -171,7 +191,7 @@ package final class ScriptRunner
         auto evaluation = new Evaluation(&scriptLogs.open, ScanResources(pool, null, () => stop.requested));
         scope (exit)
             evaluation.close(); // first: the leases of the evaluation, then those of the answer
-        const outcome = runScript(script, ScriptHost(evaluation, stop, pool.priority), _settings.limits);
+        const outcome = runScript(script, ScriptHost(evaluation, stop, pool.priority, &valueNamed), _settings.limits);
         if (!scriptLogs.stoppedByLoad.isNull)
             return loadingAnswer(scriptLogs.stoppedByLoad.get);
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
@@ -179,8 +199,39 @@ package final class ScriptRunner
         const shape = AnswerShape(rows, AnswerShape.init.maxChars, _settings.budget, _zone);
         auto result = outcome.ok ? valueAnswer(outcome.value, scriptLogs, shape, stop)
             : errorAnswer(outcome.error, script);
+        if (name !is null && outcome.ok && !result.isError)
+            noteSaved(result, name, keep(name, outcome.value));
         scriptLogs.mark(result, !result.isError);
         return result;
+    }
+
+    // What saved(name) of a program reads: the value kept, as it was; for a set the program's own
+    // evaluation judges it by its log (log_algebra.operations.rebound)
+    private EngineValue valueNamed(string name)
+    {
+        import log_algebra.core_error : badArgument;
+        import mcp.script_values : KeptValue;
+        import std.format : format;
+        import std.json : JSONValue;
+
+        KeptValue kept;
+        if (_values.find(name, kept))
+            return kept.value;
+        const names = _values.names;
+        throw badArgument("saved", format!"no value is kept as %s"(JSONValue(name).toString),
+            names.length ? format!"the values kept: %-(%s, %) (list_values tells them)"(names)
+                : "nothing is kept yet: a program keeps its value with the name argument");
+    }
+
+    // Keeps the value of a program as `name`; null has no value to keep
+    private Keeping keep(string name, const EngineValue value)
+    {
+        import log_algebra.table : NoValue;
+        import log_algebra.value : Scalar;
+        import std.sumtype : match;
+
+        const none = value.value.match!((const Scalar s) => s.match!((const NoValue _) => true, _ => false), _ => false);
+        return none ? Keeping(false, false, "it is null: there is nothing in it to keep") : _values.keep(name, value);
     }
 }
 
@@ -197,11 +248,13 @@ version (unittest)
         ToolFixture base;
         alias base this;
         ScriptSettings settings;
+        ScriptValues values;
 
         static Fixture make(string name)
         {
             Fixture f;
             f.base = ToolFixture.make("run_script_" ~ name);
+            f.values = new ScriptValues;
             return f;
         }
 
@@ -209,7 +262,7 @@ version (unittest)
         {
             import std.json : parseJSON;
 
-            return new ScriptRunner(logs, scans, UTC(), settings).call(parseJSON(arguments),
+            return new ScriptRunner(logs, scans, UTC(), settings, values).call(parseJSON(arguments),
                 cancelled !is null ? cancelled : delegate() => false);
         }
 
@@ -373,7 +426,7 @@ unittest
         f.close();
     assert(errorOf({ f.call(Fixture.program("//" ~ "x".replicate(maxScriptBytes))); }).canFind("too long"));
     assert(errorOf({ f.call(Fixture.program("return 1;", `"limit": 0`)); }) !is null);
-    assert(errorOf({ f.call(`{"script": "return 1;", "name": "a"}`); }).canFind("unknown argument"));
+    assert(errorOf({ f.call(`{"script": "return 1;", "nme": "a"}`); }).canFind("unknown argument"));
     assert(errorOf({ f.call(`{}`); }) !is null, "no script");
 }
 
@@ -383,5 +436,135 @@ unittest
     auto f = Fixture.make("description");
     scope (exit)
         f.close();
-    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init).description.canFind("10 minutes at most"));
+    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.values).description.canFind("10 minutes at most"));
+}
+
+@("run_script: its description tells name, saved and slice")
+unittest
+{
+    auto f = Fixture.make("description_values");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.values);
+    foreach (word; ["`name`", "saved(", ".slice(", "forget_value", "list_values"])
+        assert(tool.description.canFind(word), word);
+    assert("name" in tool.inputSchema["properties"].object && "saved" in tool.outputSchema["properties"].object);
+}
+
+@("run_script: the value of a program kept under its name, a set by its numbers, read by a later program")
+unittest
+{
+    auto f = Fixture.make("saved_set");
+    scope (exit)
+        f.close();
+    const id = f.openText(100);
+    const first = f.call(Fixture.program(`return logs(` ~ id ~ `).where(text(re("line [1-4]. ")));`, `"name": "tens", "limit": 2`));
+    assert(!first.isError && first.structured["saved"].str == "tens" && first.text.canFind(`Kept as "tens"`), first.text);
+    assert(first.text.canFind(`saved("tens").slice(2, 2)`), "how to read the rest: " ~ first.text);
+    assert(f.values.names == ["tens"]);
+
+    const count = f.call(Fixture.program(`return saved("tens").count();`));
+    assert(count.text == "40" && count.structured["kind"].str == "number" && "saved" !in count.structured.object, count.text);
+    const page = f.call(Fixture.program(`return saved("tens").slice(2, 2);`));
+    assert(page.text.canFind("\n#12 | line 12 of the test log") && page.structured["count"].integer == 2
+        && page.structured["first"].integer == 12, page.text);
+    const narrower = f.call(Fixture.program(`return saved("tens").where(text(re("line 2.")));`, `"name": "twenties"`));
+    assert(narrower.structured["count"].integer == 10 && f.values.names == ["tens", "twenties"], narrower.text);
+    const again = f.call(Fixture.program(`return logs(` ~ id ~ `).where(text(re("line 5. ")));`, `"name": "tens"`));
+    assert(again.text.canFind("replacing the earlier value") && f.values.names == ["tens", "twenties"], again.text);
+    assert(f.call(Fixture.program(`return saved("tens").count();`)).text == "10", "the new one is read");
+}
+
+@("run_script: a number is kept by its value, null is not kept, an error or no name keeps nothing")
+unittest
+{
+    auto f = Fixture.make("saved_scalar");
+    scope (exit)
+        f.close();
+    const id = f.openText(100);
+    const number = f.call(Fixture.program(`return logs(` ~ id ~ `).count();`, `"name": "total"`));
+    assert(number.text.canFind(`Kept as "total"`) && number.structured["saved"].str == "total", number.text);
+    assert(f.call(Fixture.program(`return saved("total") + 1;`)).text == "101");
+
+    const none = f.call(Fixture.program(`return null;`, `"name": "nothing"`));
+    assert(!none.isError && none.text.canFind(`Not kept as "nothing"`) && none.text.canFind("null")
+        && "saved" !in none.structured.object && f.values.names == ["total"], none.text);
+    const wrong = f.call(Fixture.program(`return logs(` ~ id ~ `).where(col("nope").eq("x"));`, `"name": "bad"`));
+    assert(wrong.isError && f.values.names == ["total"], "an error leaves nothing");
+    f.settings.time = 100.msecs;
+    const late = f.call(Fixture.program(`for (;;);`, `"name": "endless"`));
+    assert(late.isError && f.values.names == ["total"], "a program past its time leaves nothing");
+    f.settings.time = ScriptSettings.init.time;
+    f.call(Fixture.program(`return logs(` ~ id ~ `);`));
+    assert(f.values.names == ["total"], "no name: nothing kept");
+}
+
+@("run_script: a name nothing is kept under says what is; a name not allowed is refused before the program")
+unittest
+{
+    auto f = Fixture.make("saved_unknown");
+    scope (exit)
+        f.close();
+    f.values.keep("alpha", imported!"log_algebra.value".Value(imported!"log_algebra.value".Datum(
+        imported!"log_algebra.value".Scalar(imported!"log_algebra.value".Number(1)))));
+    const missing = f.call(Fixture.program(`return saved("beta");`));
+    assert(missing.isError && missing.structured["error"]["kind"].str == "badArgument"
+        && missing.structured["error"]["where"].str == "saved" && missing.structured["error"]["hint"].str.canFind("alpha"),
+        missing.text);
+    assert(errorOf({ f.call(Fixture.program("return 1;", `"name": "no good"`)); }).canFind("name"));
+    assert(errorOf({ f.call(Fixture.program("return 1;", `"name": 5`)); }) !is null);
+}
+
+@("run_script: a set of a log closed or read anew since is a log closed with a hint, whatever the program does")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : FormatChoice;
+    import std.path : buildPath;
+
+    auto f = Fixture.make("saved_stale");
+    scope (exit)
+        f.close();
+    const closing = f.openText(10);
+    f.call(Fixture.program(`return logs(` ~ closing ~ `);`, `"name": "gone"`));
+    f.logs.close(closing.to!uint);
+    const closed = f.call(Fixture.program(`try { return saved("gone"); } catch (e) { return 1; }`));
+    assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed"
+        && closed.structured["error"]["hint"].str.length, closed.text);
+
+    const reread = f.openText(10);
+    f.call(Fixture.program(`return logs(` ~ reread ~ `).where(text(re("line 1")));`, `"name": "old"`));
+    auto old = f.store.replace(DocumentId(reread.to!uint), new LogDocument(buildPath(f.folder, "text.log"), FormatChoice.init));
+    destroy(old);
+    {
+        import core.thread : Thread;
+        import core.time : MonoTime;
+
+        const deadline = MonoTime.currTime + 3000.msecs;
+        while (!f.logs.info(reread.to!uint).state.loaded && MonoTime.currTime < deadline)
+        {
+            f.store.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+    }
+    const anew = f.call(Fixture.program(`return saved("old").count();`));
+    assert(anew.isError && anew.structured["error"]["kind"].str == "logClosed" && anew.text.canFind("read anew"), anew.text);
+    assert(f.values.names == ["gone", "old"], "the store drops none by itself");
+}
+
+@("run_script: a full store keeps nothing more: the answer is whole, a note says why; a replacement works")
+unittest
+{
+    auto f = Fixture.make("saved_full");
+    scope (exit)
+        f.close();
+    f.values = new ScriptValues(1);
+    const first = f.call(Fixture.program("return 1;", `"name": "one"`));
+    assert(first.text.canFind("Kept as"), first.text);
+    const second = f.call(Fixture.program("return 2;", `"name": "two"`));
+    assert(!second.isError && second.text.startsWith("2\n") && second.structured["value"].integer == 2
+        && second.text.canFind(`Not kept as "two"`) && second.text.canFind("forget_value")
+        && "saved" !in second.structured.object && f.values.names == ["one"], second.text);
+    assert(f.call(Fixture.program("return 3;", `"name": "one"`)).text.canFind("replacing"), "the name there");
 }

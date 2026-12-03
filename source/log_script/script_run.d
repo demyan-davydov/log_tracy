@@ -23,6 +23,9 @@ struct ScriptHost
     LogSources logs;
     ScriptStop stop;
     int priority; //!< of the thread of the script (core.thread.Thread); 0: as it is made
+    //! The value kept under a name, for saved(name); null: none is kept. It throws a CoreException:
+    //! badArgument for a name nothing is kept under. It is called on the thread of the script
+    EngineValue delegate(string name) saved;
 }
 
 //! What a run gives: a value with the caveats of everything it asked, or an error
@@ -66,6 +69,7 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     runtime.setMaxStackSize(limits.jsStack);
     auto context = runtime.createContext();
     auto run = ScriptRun(host.logs, host.stop, limits);
+    run.saved = host.saved;
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);
     install(context, run);
     auto result = context.tryEval(prefix ~ code ~ "\n})()", "script");
@@ -241,10 +245,10 @@ version (unittest)
 
     // A run over the test logs: 1 of logcat, 2 a candump stream with its head gone
     ScriptOutcome run(string code, ScriptLimits limits = ScriptLimits.init, Duration time = 10.seconds,
-        bool delegate() cancelled = null)
+        bool delegate() cancelled = null, EngineValue delegate(string) saved = null)
     {
         auto t = TestEvaluation(testStores());
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(time, cancelled)), limits);
+        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(time, cancelled), 0, saved), limits);
     }
 
     long numberOf(ScriptOutcome o)

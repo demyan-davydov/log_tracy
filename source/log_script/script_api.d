@@ -10,6 +10,7 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument, CoreError;
 import log_algebra.log_source : LogSources;
 import log_algebra.predicate : Predicate;
+import log_algebra.value : EngineValue = Value;
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
@@ -46,6 +47,7 @@ package struct ScriptRun
     ScriptFaults faults;
     ScriptTally tally;
     ScriptClasses classes;
+    EngineValue delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
 }
 
 //! A record set of a program
@@ -79,7 +81,7 @@ package void install(ref Context context, ref ScriptRun run) @system
 {
     JS_SetContextOpaque(context.handle, &run);
     run.classes.records = context.defineClass!JsRecords("RecordSet")
-        .method!whereMethod("where").method!countMethod("count").build();
+        .method!whereMethod("where").method!countMethod("count").method!sliceMethod("slice").build();
     run.classes.column = context.defineClass!JsColumn("Column")
         .method!eqMethod("eq").method!containsMethod("contains").method!rangeMethod("range")
         .method!matchesMethod("matches").build();
@@ -90,6 +92,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!colFunction("col");
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
+    context.setGlobalFunction!savedFunction("saved");
 }
 
 // Every call of a program goes through here. A wrong argument is an error the program may
@@ -193,6 +196,65 @@ private Value textFunction(Context context, Value, scope Value[] args)
     return guarded(context, "text", (ref ScriptRun run) {
         return predicate(context, run, JsPredicate(Predicate.matching(null, regexOf(run, args, "text")), 1, 1), "text");
     });
+}
+
+// The value kept under a name, as this run reads it: a set from the log it is of now (rebound),
+// a number as it was
+private Value savedFunction(Context context, Value, scope Value[] args)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.core_error : internalFault;
+    import log_algebra.operations : rebound;
+    import log_algebra.value : Number, Scalar;
+    import std.sumtype : match;
+
+    return guarded(context, "saved", (ref ScriptRun run) {
+        const name = stringOf(run, args, 0, 1, "saved", `saved("errors")`);
+        if (run.saved is null)
+            throw badArgument("saved", "no value is kept: this run has none to read", `saved("name") reads what was kept as name`);
+        auto kept = run.saved(name);
+
+        static Value unkept()
+        {
+            throw internalFault("saved", "a value of this kind can't be read by a program yet");
+        }
+
+        return kept.value.match!(
+            (const ComputedRecords set) => records(context, run, rebound(run.logs,
+                Caveated!ComputedRecords(set, kept.caveats), "saved")),
+            (const Scalar scalar) => scalar.match!((const Number n) {
+                run.tally.caveats = run.tally.caveats.join(kept.caveats);
+                return context.make(cast(double) n.value);
+            }, _ => unkept()),
+            _ => unkept());
+    });
+}
+
+private Value sliceMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.operations : slice;
+
+    return guarded(context, "slice", (ref ScriptRun run) {
+        enum usage = "set.slice(20, 20): the records from position 20, 20 of them";
+        if (args.length != 2)
+            throw badArgument("slice", "it takes an offset and a limit", usage);
+        return records(context, run, slice(self.set, position(args[0], "an offset", usage),
+            position(args[1], "a limit", usage)));
+    });
+}
+
+// A position or a count of an argument: a whole number from 0
+private size_t position(ref Value v, string what, string usage)
+{
+    import std.math : floor;
+
+    if (v.isNumber)
+    {
+        const number = v.to!double;
+        if (number >= 0 && number <= 2.0 ^^ 53 && number == floor(number))
+            return cast(size_t) number;
+    }
+    throw badArgument("slice", what ~ " is a whole number from 0", usage);
 }
 
 private Value whereMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -553,4 +615,135 @@ unittest
         const error = errorOf(run(code, limits));
         assert(error.kind == ScriptErrorKind.memory, code ~ ": " ~ error.message);
     }
+}
+
+@("slice: a window of a set by position, fewer at its end, none past it")
+unittest
+{
+    assert(recordsOf(run(`return logs(1).slice(1, 2);`)) == [1, 2]);
+    assert(recordsOf(run(`return logs(1).slice(3, 10);`)) == [3], "fewer at the end");
+    assert(recordsOf(run(`return logs(1).slice(4, 1);`)) == [] && recordsOf(run(`return logs(1).slice(9, 1);`)) == []);
+    assert(recordsOf(run(`return logs(1).slice(0, 0);`)) == [], "a limit of none");
+    assert(recordsOf(run(`return logs(1).where(col("tag").eq("Disk")).slice(1, 1);`)) == [3], "of a set, by its positions");
+    assert(numberOf(run(`return logs(1).slice(1, 3).count();`)) == 3);
+    assert(recordsOf(run(`return logs(1).slice(1, 3).slice(1, 1);`)) == [2]);
+}
+
+@("slice: whole non-negative offset and limit only")
+unittest
+{
+    foreach (code; [`return logs(1).slice(1);`, `return logs(1).slice();`, `return logs(1).slice(-1, 2);`,
+            `return logs(1).slice(1, -2);`, `return logs(1).slice("a", 1);`, `return logs(1).slice(1.5, 1);`,
+            `return logs(1).slice(1, 2, 3);`, `return logs(1).slice(0, 1e300);`, `return logs(1).slice(NaN, 1);`])
+    {
+        const error = errorOf(run(code));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "slice" && error.hint.canFind("slice("),
+            code ~ ": " ~ error.message);
+    }
+}
+
+version (unittest)
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.caveats : Caveats;
+    import log_algebra.core_error : internalFault;
+    import log_algebra.value : Datum, Number, Scalar;
+    import log_script.script_run : ScriptHost;
+
+    // What a program of the test logs found: a set of log 1, the Net records 0 and 1
+    private EngineValue keptNet()
+    {
+        return run(`return logs(1).where(col("tag").eq("Net"));`).value;
+    }
+
+    // A program run with the values kept given by `kept` (a name that is none is a wrong argument)
+    private ScriptOutcome runSaved(string code, EngineValue[string] kept, ScriptLimits limits = ScriptLimits.init)
+    {
+        import log_algebra.core_error : badArgument;
+
+        return run(code, limits, 10.seconds, null, (string name) {
+            if (auto found = name in kept)
+                return *found;
+            throw badArgument("saved", "nothing is kept as " ~ name, "name it first");
+        });
+    }
+}
+
+@("saved: a value kept, read by a program: a set as the log is now, narrowed, counted, sliced")
+unittest
+{
+    auto kept = ["errors": keptNet()];
+    assert(recordsOf(runSaved(`return saved("errors");`, kept)) == [0, 1], "no logs(1) in this program");
+    assert(numberOf(runSaved(`return saved("errors").count();`, kept)) == 2);
+    assert(recordsOf(runSaved(`return saved("errors").where(col("level").eq("warn"));`, kept)) == [1]);
+    assert(recordsOf(runSaved(`return saved("errors").slice(1, 5);`, kept)) == [1]);
+    assert(recordsOf(runSaved(`return saved("errors").where(text(re("retry")));`, kept)) == [1]);
+}
+
+@("saved: a number, its caveats kept with the answer")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    auto kept = ["n": EngineValue(Datum(Scalar(Number(42))), trimmed)];
+    const answer = runSaved(`return saved("n") + 1;`, kept);
+    assert(numberOf(answer) == 43 && answer.value.caveats.trimmed == [DocumentId(2)]);
+}
+
+@("saved: the log of a set is asked of the evaluation of the run, once; a program may read two values")
+unittest
+{
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto t = TestEvaluation(testStores());
+    auto kept = keptNet();
+    const outcome = runScript(`return saved("a").count() + saved("b").count();`,
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept));
+    assert(numberOf(outcome) == 4 && t.logs.opened[DocumentId(1)] == 1);
+}
+
+@("saved: a name nothing is kept under, or none given, is a wrong argument the program may catch")
+unittest
+{
+    assert(numberOf(runSaved(`try { saved("nope"); } catch (e) { return e.where === "saved" && e.hint ? 1 : 0; } return 2;`,
+        null)) == 1);
+    const missing = errorOf(runSaved(`return saved("nope");`, null));
+    assert(missing.kind == ScriptErrorKind.badArgument && missing.where == "saved" && missing.hint == "name it first");
+    foreach (code; [`return saved();`, `return saved(1);`, `return saved("a", "b");`, `return saved("a".repeat(5000));`])
+    {
+        const error = errorOf(runSaved(code, ["a": keptNet()]));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "saved", code ~ ": " ~ error.message);
+    }
+    const none = errorOf(run(`return saved("errors");`));
+    assert(none.kind == ScriptErrorKind.badArgument && none.where == "saved", "a run given no values: " ~ none.message);
+}
+
+@("saved: a set of a log read anew since it was kept is a log closed, whatever the program catches")
+unittest
+{
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto t = TestEvaluation(testStores());
+    t.logs.readAnew(DocumentId(1));
+    auto kept = keptNet();
+    const stale = errorOf(runScript(`try { saved("errors"); } catch (e) {} return 1;`,
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept)));
+    assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved" && stale.hint.length, stale.message);
+}
+
+@("saved: a fault of the lookup ends the program past every catch")
+unittest
+{
+    auto fault = run(`try { saved("a"); } catch (e) {} return 1;`, ScriptLimits.init, 10.seconds, null,
+        delegate EngineValue(string name) { throw internalFault("saved", "broken"); });
+    const error = errorOf(fault);
+    assert(error.kind == ScriptErrorKind.internal && error.message == "broken", error.message);
+}
+
+@("saved: the sets it gives count in the memory of values")
+unittest
+{
+    ScriptLimits limits;
+    limits.valueBytes = 64;
+    const error = errorOf(runSaved(`for (;;) saved("errors");`, ["errors": keptNet()], limits));
+    assert(error.kind == ScriptErrorKind.memory, error.message);
 }
