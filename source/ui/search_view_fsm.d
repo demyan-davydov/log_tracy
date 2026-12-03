@@ -6,13 +6,14 @@
 //! rebuilds the main view there is no result to show, and the document repeats
 //! the search after the filter (see LogDocument.applyViewFilter).
 //!
-//! Input: the operation events of the document and SearchCancelPressed.
+//! Input: the operation events of the document, SearchViewJoined and SearchCancelPressed.
 //! Output: SearchViewModel shown through SearchViewSink, and requests to the
 //! document through SearchViewCommands. Same structure as ui.main_view_fsm.
 module ui.search_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
-import domain.document : ContentGrown, Document, OperationFinished, OperationProgress, OperationStarted, SourceLost;
+import domain.document : ContentGrown, Document, DocumentState, OperationFinished, OperationProgress, OperationStarted,
+    SourceLost;
 
 import std.json : JSONValue;
 import utils.ui_text : plainText, say, TextForUser, UiText;
@@ -113,6 +114,13 @@ struct SearchCancelPressed
 {
 }
 
+/// The view is shown over a document open for long, right after the machine starts: `state` tells
+/// where it is (ui.main_view_fsm.MainViewJoined)
+struct SearchViewJoined
+{
+    DocumentState state;
+}
+
 struct SearchViewContext
 {
     SearchViewSink view;
@@ -196,6 +204,14 @@ struct ListingAnchors
     Transition on(in SourceLost e, ref SearchViewContext c)
     {
         return To!SearchLost;
+    }
+
+    /// Lost, or loaded: the anchors are all listed. Still loading: listed as it goes
+    Transition on(in SearchViewJoined e, ref SearchViewContext c)
+    {
+        if (e.state.sourceLost)
+            return To!SearchLost;
+        return e.state.loaded ? To!ShowingResults : NoTransition;
     }
 }
 
@@ -686,4 +702,28 @@ unittest
     check(SearchCancelledView(), `{"status": "searchCancelled", "canCancel": false}`);
     check(SearchFailedView(plainText("e")), `{"status": "searchFailed", "canCancel": false, "error": "e"}`);
     check(SearchLostView(), `{"status": "sourceLost", "canCancel": false}`);
+}
+
+@("SearchViewFsm: joined to a document it shows the anchors complete once loaded, the loss of its source")
+unittest
+{
+    import domain.document : DocumentState;
+
+    DocumentState state;
+    state.loaded = true;
+    auto f = Fixture.started();
+    f.process(SearchViewJoined(state));
+    assert(f.sink.last == vm(SearchResultsView(1)));
+    f.start(searchOperation); // the search the view is joined with: none, a new one starts
+    assert(f.sink.last == vm(SearchingView(0, 2)));
+
+    auto loading = Fixture.started();
+    loading.process(SearchViewJoined(DocumentState.init));
+    loading.start(searchOperation);
+    assert(loading.sink.last == vm(SearchingView(0, 2)));
+
+    state.sourceLost = true;
+    auto lost = Fixture.started();
+    lost.process(SearchViewJoined(state));
+    assert(lost.sink.last == vm(SearchLostView()));
 }

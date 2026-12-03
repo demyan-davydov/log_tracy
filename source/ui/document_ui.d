@@ -49,6 +49,19 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         _searchView.start();
     }
 
+    /// The UI side of a document open for long (an AI session held it without a tab): the views
+    /// start from where it is, not from a load, the mark of a stream from what it told last
+    static DocumentUi joined(DocumentStore documents, DocumentId docId)
+    {
+        auto ui = new DocumentUi(documents, docId);
+        const state = documents.doc(docId).state;
+        ui._mainView.process(MainViewJoined(state));
+        ui._searchView.process(SearchViewJoined(state));
+        if (state.streamStatusTold)
+            ui.streamMark.take(state.streamStatus);
+        return ui;
+    }
+
     /// Feeds an event of the document to both machines
     void process(E)(in E e)
     {

@@ -11,7 +11,7 @@
 - A format picked by hand (Open as) is made by `formats/registry.choiceFor(id, path, data)`:
   the variant its detector reads in the data (its first variant when it reads none) and the
   UTF-16 encoding when the data is that and the format is a text one. Unlike a saved choice,
-  it is never detected again if it fails (`LogDocument` `byHand`).
+  it is never detected again if it fails (`LogDocument`, `ChoiceOrigin.picked`).
 - What detection would pick for a file is `registry.detectedFormatId(path, head)` (pure, of the
   bytes): the pages that mark it (the lists of "Open as") ask `ui/detected_formats`, which reads
   the head of a regular file once while its size and time of change stay.

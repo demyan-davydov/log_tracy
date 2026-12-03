@@ -317,8 +317,8 @@ ptable  ←  ptable_text  ←  ui
   thread is the window's: `WindowStoreThread` posts a work to its event loop
   (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
   once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
-  window's `DocumentStore` (a file an agent holds opens again for a tab:
-  `findBySourcePath(path, accept)`) and writes the endpoint file. What the user sees of a
+  window's `DocumentStore` (a log an agent holds without a tab gets the tab when the user opens it:
+  `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. What the user sees of a
   session is its `mcp/session_status.SessionStatus` (client, logs, calls running, the journal
   of its calls, its findings, why it ended), kept up to date by `LogSession` from the threads
   of its calls under a leaf lock: `McpSession` tells a `CallObserver` of each call on the
@@ -519,9 +519,21 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   it, reads records (`Document.leaseRecords`) and the files sent in it
   (`Document.attachments`, `Document.openAttachment`) and asks how far its load has got (`Document.state`: the
   bytes and records loaded, the files sent in it, the end of the load, its error). An AI
-  session opens files too, so a document may have no tab: the window opens a file an agent
-  holds in a document of its own (`DocumentStore.findBySourcePath` with `accept`, the tabs'
-  only), and an agent takes a tab's document only while the user shares the tabs.
+  session opens files too, and keeps a tab's document after the tab closed, so a document may have
+  no tab. Opening its log gives it the tab (`AppSession.open`, `heldToJoin`, `joinTab`) if it
+  isn't done for (`DocumentState.doneFor`: its tab could only be closed) and reads the log as
+  asked, the descriptions too, a format detected for an open that detects it again (or has nothing remembered)
+  (`ui/format_request`: `FormatRequest.readBy`, `Document.formatDetected`): its views start from
+  where it is (`DocumentUi.joined`: `MainViewJoined`, `SearchViewJoined`, the stream's mark and
+  wait from what it told last, `DocumentState.streamWait`, `streamStatus`), the tab shows it as a
+  log just opened: the anchors of the file (a stream's are its document's), its filters and no
+  search, in one request (`DocumentFilters.take`, `Document.filterAnew`: what a tab before
+  filtered and searched goes, a view a cancel or a failure left stopped is built anew, nothing
+  is built again where there was nothing and is nothing; the boxes are marked applied then). In another format a document of its own is read beside it, over
+  its bytes where they can't be had again (`Document.reopenedOver`: a stream is not connected
+  again), by its path otherwise; the agent's stays as it is. A document opened anew as it asked
+  (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent takes a tab's document only while
+  the user shares the tabs.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its
   calls over to it. Its events are pumped by the window's idle loop
@@ -691,9 +703,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   and the live bytes may begin inside what a format would call a record; every reader of the bytes
   stops at the head (`State.head`: the format detection reads `data[head .. tail]`, the index and
   the catalog of transfers only what they hold; a reader that holds the log reads from its hold on:
-  below the head nothing can be read, on Windows a read there faults). Only one holder of a
-  `SharedSource` releases, and only while it is the one holder (a hold of another store could read
-  below); the policy decides by
+  below the head nothing can be read, on Windows a read there faults). The holders of a
+  `SharedSource` (documents read over one capture: one opened anew in the place of the other, or
+  read beside it) each tell where they let the head go, the source releases as far as all of them
+  did (a hold of another store could read below: a store reads down to its own head, not the
+  source's), at a release or a poll on the thread that polls, not when one closes (a store
+  closes on any thread), and takes no more once all of them asked; the policy decides by
   the first live record, which a trim moves either way. A document that will trim no more (it
   failed, its source is lost) tells its stream to take no more bytes (`RingSource.stopTaking`),
   and so does a holder that follows a document no more: `AppSession` tells one whose reopen
@@ -795,7 +810,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   swapped under a FIBEX still being read would lose the head when the FIBEX comes).
   The user may pick a format (`AppSession.reopenAs`, `openFileAs(path, formatId)`, an empty id
   detects the format again, `openFile(path)` opens as it was last time: the factory
-  gets `byHand`, `LogDocument` takes the variant and encoding of `registry.choiceFor` and no
+  gets `ChoiceOrigin.picked` (`detected` when the document a reopen replaces was detected, its first bytes telling the format or not; the variant they tell of a chosen one stays chosen; `Document.formatDetected`), `LogDocument` takes the variant and encoding of `registry.choiceFor` and no
   other format stands in for one that can't read the file; a `FormatException` says why:
   `unrecognized` (detection) or `unreadable` (the format asked for), the failure of the system
   is any other exception; `OpenResult.failureJson` carries the `kind`). Opened anew but by

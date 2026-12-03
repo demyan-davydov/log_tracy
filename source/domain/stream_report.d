@@ -49,6 +49,19 @@ struct StreamReport
         return true;
     }
 
+    //! The status takeStatus told last; false if none yet
+    bool toldStatus(out StreamStatus status) const pure nothrow @nogc @safe
+    {
+        status = _toldStatus;
+        return _statusTold;
+    }
+
+    //! Why a stream shows no record, as takeWait told it last (none before it told anything)
+    StreamWait toldWait() const pure nothrow @nogc @safe
+    {
+        return _toldWait;
+    }
+
     //! Why a stream shows no record (streamWaitOf), if it is other than told before
     //! @param splitting - bytes are being split, or the format of the first ones is waited for:
     //! nothing is told of a stream without a record meanwhile (streamWaitSettled), or the wait
@@ -110,4 +123,23 @@ unittest
     auto file = StreamReport(false, 0);
     state.records = 0;
     assert(!file.takeWait(state, false, wait));
+}
+
+@("StreamReport: what it told last, for a view that begins with a document open for long")
+unittest
+{
+    auto report = StreamReport(true, 0);
+    StreamStatus status;
+    assert(!report.toldStatus(status), "nothing told yet");
+    assert(report.toldWait == StreamWait.none);
+
+    DocumentState state;
+    state.expectsMore = true;
+    state.indexed = true;
+    state.link = ByteSource.Link.retrying;
+    StreamWait wait;
+    assert(report.takeWait(state, false, wait) && report.toldWait == StreamWait.connecting);
+    StreamStatus taken;
+    assert(report.takeStatus(state, MonoTime.currTime, taken));
+    assert(report.toldStatus(status) && status == taken);
 }

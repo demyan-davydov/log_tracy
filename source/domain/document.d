@@ -12,7 +12,7 @@ import core.time : Duration;
 import domain.attachments : Attachment, AttachmentBytes;
 import domain.index.record_store : RecordsLease;
 import domain.document_id;
-import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo, LogFormat;
+import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo, LogFormat;
 import domain.document_item;
 import domain.anchors;
 
@@ -145,7 +145,7 @@ struct StreamStatus
 //! DocumentState.error); `receiving` is decided by the document's clock (StreamReport)
 StreamStatus streamStatusOf(in DocumentState state, bool receiving) pure nothrow @nogc @safe
 {
-    const failed = state.spoolFailed || state.sourceLost || state.error.text.length != 0;
+    const failed = state.doneFor || state.sourceLost;
     return StreamStatus(state.link, !state.expectsMore, failed, receiving);
 }
 
@@ -159,7 +159,8 @@ struct ViewCounts
     bool filtered; /// the main view shows what a filter lets through, not every record
 }
 
-//! How far a document has got with its log, at one moment (Document.state)
+//! How far a document has got with its log, at one moment, and what it told of its stream last
+//! (Document.state)
 struct DocumentState
 {
     ulong loadedBytes; /// the bytes split into records so far
@@ -195,6 +196,19 @@ struct DocumentState
     //! Why the document is done for: its load, or a pass over what came later, failed (the
     //! file was lost meanwhile, say); empty if it isn't
     UiText error;
+    //! The document is done for: it failed (error), or the bytes of its stream can't be kept
+    //! (spoolFailed). Nothing brings it back, its tab could only be closed; one whose source is
+    //! lost is not: Retry opens it anew
+    bool doneFor() const scope pure nothrow @nogc @safe
+    {
+        return !error.empty || spoolFailed;
+    }
+    //! What the document told of its stream last (StreamWaitChanged, StreamStatusChanged): a view
+    //! that begins with a document open for long starts from it, the events that told it are gone.
+    //! `streamStatusTold` false: no status told yet (the first one comes)
+    StreamWait streamWait;
+    StreamStatus streamStatus; /// ditto
+    bool streamStatusTold; /// ditto
 }
 
 interface Document
@@ -228,18 +242,22 @@ interface Document
     //! is not the format to remember for the log, its first bytes tell it
     bool formatTentative() const;
 
+    //! Whether the format was detected, not chosen (remembered, picked, a finding's): an open that
+    //! asks to detect it again may take this document
+    bool formatDetected() const;
+
     //! @brief The id of the format detection picks for the bytes taken of a stream, whatever
     //! format it is open in; "" before the first of them, when no format fits, and for a
     //! file (detected by its path: ui/detected_formats)
     string detectedStreamFormat();
 
-    //! @brief The same log opened anew in the format `choice` (`byHand`: picked by the user)
+    //! @brief The same log opened anew in the format `choice` (`origin`: where it comes from)
     //! over the same bytes, when they can't be had again (a stream: a new connection would
-    //! be a new capture); null where the log is opened anew by its path. The caller puts the new
-    //! document in the place of this one and destroys this one before its next dispatchEvents():
-    //! only one of the two may poll the source they share
+    //! be a new capture); null where the log is opened anew by its path. The new document may take
+    //! the place of this one, or be read beside it: both follow the source they share, whose head
+    //! goes as far as both let it go (SharedSource)
     //! @throws Exception if the format can't read it
-    Document reopenedOver(FormatChoice choice, bool byHand);
+    Document reopenedOver(FormatChoice choice, ChoiceOrigin origin);
 
     //! @brief Its holder follows it no more (it asked to be opened anew, ReopenWanted, and that
     //! failed): its source is lost to it from then on (sourceLost, SourceLost with the next
@@ -318,6 +336,14 @@ interface Document
     void applyViewFilter(LogFilter!wchar filter);
 
     void applySearchFilter(LogFilter!wchar filter);
+
+    //! Both views anew, in one request: the main one filtered by `viewFilter` (null: none),
+    //! nothing searched, `anchors` added to those it has. A tab that begins with a document open
+    //! for long takes it so: what a tab before filtered and searched goes, its search not seen run
+    //! again nor cancelled. What has no filter nor search already, and no view a cancel or a
+    //! failure left stopped, is not built again (new anchors are listed, no operation told)
+    //! @return whether the main view is built anew (a filter pass is asked for)
+    bool filterAnew(LogFilter!wchar viewFilter, const(size_t)[] anchors);
 
     //! The search the results of the search view were found by (the running
     //! search too, while it finds them); null without one, or after a search
@@ -515,6 +541,19 @@ unittest
     assert(!streamStatusOf(state, false).failed);
     state.error = UiText("the operation was terminated unexpectedly");
     assert(streamStatusOf(state, false).failed, "a pass over what came failed");
+}
+
+@("DocumentState.doneFor: failed, or a stream's bytes can't be kept; a lost source may be retried")
+unittest
+{
+    DocumentState state;
+    state.sourceLost = true;
+    assert(!state.doneFor);
+    state.spoolFailed = true;
+    assert(state.doneFor);
+    state.spoolFailed = false;
+    state.error = UiText("broken");
+    assert(state.doneFor);
 }
 
 @("streamWaitOf: a stream whose bytes can't be kept, with no record, says so; with records it shows them")

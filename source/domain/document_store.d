@@ -12,7 +12,7 @@ import domain.index.record_store : RecordsLease;
 import domain.anchors;
 
 import log_core.log_filter : LogFilter;
-import log_core.log_format : FormatChoice, LogFormat;
+import log_core.log_format : ChoiceOrigin, FormatChoice, LogFormat;
 
 import utils.event_bus.event_bus_interface : SignalConsumer, SubscriptionToken;
 import utils.event_bus.event_bus_sync : EventBusSync;
@@ -87,6 +87,11 @@ private class NullDocument : Document
         return null;
     }
 
+    override bool formatDetected() const
+    {
+        return false;
+    }
+
     override bool formatTentative() const
     {
         return false;
@@ -101,7 +106,7 @@ private class NullDocument : Document
     {
     }
 
-    override Document reopenedOver(FormatChoice choice, bool byHand)
+    override Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)
     {
         return null;
     }
@@ -160,6 +165,11 @@ private class NullDocument : Document
 
     override void applySearchFilter(LogFilter!wchar filter)
     {
+    }
+
+    override bool filterAnew(LogFilter!wchar viewFilter, const(size_t)[] anchors)
+    {
+        return false;
     }
 
     override const(LogFilter!wchar) searchFilter()

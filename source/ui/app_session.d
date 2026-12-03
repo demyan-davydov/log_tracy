@@ -21,7 +21,7 @@ import domain.document_store;
 import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceStamp;
 import formats.registry : formatInfo;
 import ui.detected_formats : DetectedFormats;
-import log_core.log_format : ColumnInfo, FormatChange, FormatChoice, formatChangeOf, FormatException, LogFormat;
+import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChange, FormatChoice, formatChangeOf, FormatException, LogFormat;
 import log_core.rule_filter : FilterSet, RuleId;
 import log_core.search_filter : MatchBuffer, MatchRange, SearchFilter;
 import ui.app_menu : hostMenuPlatform, MenuItem, MenuPlatform, MenuState, WindowMenu, windowMenu;
@@ -30,6 +30,7 @@ import ui.document_tabs : DocumentTabs;
 import ui.document_ui : DocumentUi;
 import ui.filter_commands : DocumentFilters;
 import ui.finding_jump : FindingJump;
+import ui.format_request : FormatRequest;
 import ui.mcp_control : McpControl, McpFinding, McpTab, McpTabs;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
@@ -90,38 +91,10 @@ private string failureKindOf(const Throwable e)
     return "system";
 }
 
-/// What an open asks of the format of the file: the one it had last time, detected again, the one
-/// the user picked, or an exact choice (a finding's: the format with its variant and descriptions)
-private struct FormatRequest
-{
-    enum Kind : ubyte { remembered, detect, picked, exact }
-
-    Kind kind;
-    string id; /// of the format picked
-    FormatChoice choice; /// the exact one
-
-    static FormatRequest remembered() { return FormatRequest(Kind.remembered); }
-    static FormatRequest exact(FormatChoice choice) { return FormatRequest(Kind.exact, "", choice); }
-
-    /// The choice to open with: `saved` for the remembered kind
-    FormatChoice chosen(FormatChoice saved) const
-    {
-        final switch (kind)
-        {
-            case Kind.remembered: return saved;
-            case Kind.exact: return choice;
-            case Kind.detect: return FormatChoice.init;
-            case Kind.picked: return FormatChoice(id);
-        }
-    }
-    /// The user picked `id`; an empty one asks to detect the format again
-    static FormatRequest pick(string id) { return id.length ? FormatRequest(Kind.picked, id) : FormatRequest(Kind.detect); }
-}
-
 /// Opens the file of a document in a format (unset: detected). Throws if it can't.
-/// `byHand`: `choice` names a format the user picked (its id; the variant and the encoding are
-/// the file's): no other is tried if it can't read the file
-alias DocumentFactory = Document delegate(string path, FormatChoice choice, bool byHand);
+/// `origin`: where `choice` comes from; one the user picked names its id (the variant and the
+/// encoding are the file's): no other is tried if it can't read the file
+alias DocumentFactory = Document delegate(string path, FormatChoice choice, ChoiceOrigin origin);
 
 /// Writes the settings (to their file)
 alias SettingsWriter = void delegate(in AppSettings settings);
@@ -263,9 +236,11 @@ final class AppSession
 
         if (!_documents.isOpen(docId))
             return; // closed meanwhile
-        // The same bytes read another way (a stream keeps its capture; a file has nothing to keep)
-        const error = reopen(docId, told.isSet ? told : _documents.doc(docId).formatChoice, false, true,
-            AnchorsOnReopen.dropped);
+        // The same bytes read another way (a stream keeps its capture; a file has nothing to keep). A
+        // format detected stays so, told by them or not; the variant they tell of one chosen is chosen
+        auto current = _documents.doc(docId);
+        const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
+        const error = reopen(docId, told.isSet ? told : current.formatChoice, origin, true, AnchorsOnReopen.dropped);
         if (error.length == 0)
         {
             // Told by its first bytes: the same log read another way, the tables follow on as they did, the script runs its search again
@@ -535,10 +510,6 @@ final class AppSession
             _archives.start(path);
             return OpenResult(DocumentId.init, null, true, path);
         }
-        // A document another holder (an AI session) opened has no tab: the file is opened
-        // again, a document of its own. Giving that one a tab needs its view machines started
-        // from the state of the document, not from a load (docs/backlog.md, "Вкладка для
-        // документа другого держателя")
         const existing = _documents.findBySourcePath(path, (DocumentId id) => _tabs.has(id));
         if (existing.isValid)
         {
@@ -546,13 +517,29 @@ final class AppSession
             showTab(existing);
             return OpenResult(existing);
         }
+        // A document another holder (an AI session) holds without a tab: the tab is given to it,
+        // if it reads the records asked for and isn't done for; a stream is not connected again
+        const saved = savedFormat(_settings.recentFiles, path);
+        const held = heldToJoin(path, request, saved);
+        if (held.isValid)
+        {
+            joinTab(held, path);
+            rememberRecentFile(RecentFile(path, rememberedChoice(_documents.doc(held)), nowMs()));
+            showTab(held);
+            return OpenResult(held);
+        }
 
         try
         {
             // Opened the way it was last time: the format may have been chosen by hand
             const openStart = MonoTime.currTime;
-            const byHand = request.kind == FormatRequest.Kind.picked;
-            auto document = _open(path, request.chosen(savedFormat(_settings.recentFiles, path)), byHand);
+            const origin = request.kind == FormatRequest.Kind.picked ? ChoiceOrigin.picked : ChoiceOrigin.given;
+            const choice = request.chosen(saved);
+            // Read beside a log another holder holds without a tab in another format, over its bytes
+            // where they can't be had again (a stream: not connected again); that one stays as it is
+            auto document = readBeside(path, choice, origin);
+            if (document is null)
+                document = _open(path, choice, origin);
             const hold = _documents.add(document, path); // held by its tab
             const docId = hold.docId;
             _loadStarted[docId] = openStart; // the load goes on (BuildOffsetIndex)
@@ -677,7 +664,8 @@ final class AppSession
         auto choice = FormatChoice(formatId);
         if (had.id == formatId)
             choice.descriptions = had.descriptions; // the same format still decodes by them
-        return reopen(docId, choice, formatId.length != 0, true, AnchorsOnReopen.dropped);
+        return reopen(docId, choice, formatId.length ? ChoiceOrigin.picked : ChoiceOrigin.given, true,
+            AnchorsOnReopen.dropped);
     }
 
     /// Whether a document opened anew gets the anchors its file had
@@ -697,18 +685,19 @@ final class AppSession
         {
             FormatChoice anew;
             anew.descriptions = current.formatChoice.descriptions;
-            return reopen(docId, anew, false, false, AnchorsOnReopen.kept);
+            return reopen(docId, anew, ChoiceOrigin.given, false, AnchorsOnReopen.kept);
         }
-        return reopen(docId, current.formatChoice, false, false, AnchorsOnReopen.kept);
+        const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
+        return reopen(docId, current.formatChoice, origin, false, AnchorsOnReopen.kept);
     }
 
-    /// Opens the file of the document anew in its place, in the format `choice` (`byHand`:
-    /// picked by the user, none other is tried), its filters restored, its anchors as `anchors`
+    /// Opens the file of the document anew in its place, in the format `choice` (`origin`:
+    /// where it comes from; picked by the user, none other is tried), its filters restored, its anchors as `anchors`
     /// tells. A document that can't be opened stays as it was.
     /// @param keepCapture - over the same bytes where they can't be had again (a stream,
     /// Document.reopenedOver), unless they are lost
     /// Returns: an error message for the UI, "" if it was replaced
-    private string reopen(DocumentId docId, FormatChoice choice, bool byHand, bool keepCapture, AnchorsOnReopen anchors)
+    private string reopen(DocumentId docId, FormatChoice choice, ChoiceOrigin origin, bool keepCapture, AnchorsOnReopen anchors)
     {
         import std.stdio : writeln;
 
@@ -721,9 +710,9 @@ final class AppSession
             // that has just been reconnected or removed
             const openStart = MonoTime.currTime;
             auto current = _documents.doc(docId);
-            auto fresh = keepCapture && !current.sourceLost ? current.reopenedOver(choice, byHand) : null;
+            auto fresh = keepCapture && !current.sourceLost ? current.reopenedOver(choice, origin) : null;
             if (fresh is null)
-                fresh = _open(path, choice, byHand);
+                fresh = _open(path, choice, origin);
             const openTime = MonoTime.currTime - openStart;
             _loadStarted[docId] = openStart; // its load starts anew
 
@@ -740,7 +729,11 @@ final class AppSession
             scope (exit)
                 if (!oldGone && old !is null)
                     old.destroy();
-            addDocumentUi(docId); // the new document starts with a new machine
+            // The new document starts with new machines; one another holder holds without a tab
+            // (opened anew as it asked, ReopenWanted) has none: a tab that joins it later makes them
+            const tab = _tabs.has(docId);
+            if (tab)
+                addDocumentUi(docId);
             const otherRecords = formatChangeOf(had, fresh.formatChoice) == FormatChange.records;
             if (otherRecords)
                 // The columns of the tables of this document (and the layout of their host) are those of
@@ -754,7 +747,8 @@ final class AppSession
                 restoreAnchors(docId, path); // before the filters: their pass lists them
             else
                 toSave = forgetAnchors(path);
-            _documentUis[docId].filters.restore(filters);
+            if (tab)
+                _documentUis[docId].filters.restore(filters);
             toSave = rememberFormat(path, rememberedChoice(fresh)) || toSave;
             if (toSave)
                 settingsChanged();
@@ -1843,17 +1837,79 @@ final class AppSession
         // its machines start showing at once: their first views are queued
     }
 
-    /// A tab for the document just opened from the file `path`, held by the tab by
-    /// `hold`, after the others, with its UI side and the filters the file had last time
-    /// (before the recent list moves it)
+    /// The tab of the document held by the tab by `hold`, after the others, with its UI side `ui`
+    private void putTab(DocumentHold hold, DocumentUi ui)
+    {
+        _tabs.add(hold.docId);
+        _tabHolds[hold.docId] = hold;
+        _documentUis[hold.docId] = ui; // its machines start showing at once: their first views are queued
+    }
+
+    /// A tab for the document just opened from the file `path`, held by the tab by `hold`, with its
+    /// UI side, the anchors and the filters the file had last time (before the recent list moves it)
     private void addTab(DocumentHold hold, string path)
     {
         const docId = hold.docId;
-        _tabs.add(docId);
-        _tabHolds[docId] = hold;
-        addDocumentUi(docId);
+        putTab(hold, new DocumentUi(_documents, docId));
         restoreAnchors(docId, path); // before the filters: their pass lists them
         _documentUis[docId].filters.restore(savedFilters(_settings.recentFiles, path));
+    }
+
+    /// A tab for the document `docId` another holder holds without one (heldToJoin), opened from
+    /// `path`: its views start from where it is (DocumentUi.joined), not from a load. It shows the
+    /// log as one just opened, in one request (Document.filterAnew): the filters and the anchors of
+    /// the file, no search (its queries stay in the history of the file); what a tab before
+    /// filtered and searched goes
+    private void joinTab(DocumentId docId, string path)
+    {
+        import std.stdio : writeln;
+
+        putTab(_documents.hold(docId), DocumentUi.joined(_documents, docId));
+        auto filters = _documentUis[docId].filters;
+        filters.take(savedFilters(_settings.recentFiles, path));
+        auto doc = _documents.doc(docId);
+        // The anchors of a stream are its document's (saveAnchors)
+        const anchors = isStreamAddress(path) ? null : savedAnchors(_settings.recentFiles, path);
+        bool rebuilt;
+        try
+            rebuilt = doc.filterAnew(filters.viewFilter, anchors);
+        catch (Exception e)
+        {
+            writeln("Anchors of ", path, " not restored: ", e.msg);
+            rebuilt = doc.filterAnew(filters.viewFilter, null);
+        }
+        // The main view is complete as it is: the boxes are what it shows, a later filter cancelled
+        // goes back to them
+        if (!rebuilt)
+            filters.markApplied();
+    }
+
+    /// A document of the log at `path` another holder holds without a tab, which a tab may be
+    /// given to for an open that asks `request` (`saved`: the choice the file is remembered
+    /// with): it isn't done for (DocumentState.doneFor: its tab could only be closed, and opening
+    /// the log again would give it back) and reads the log as asked (FormatRequest.readBy). A
+    /// lost one may: its tab retries it. Invalid if none
+    private DocumentId heldToJoin(string path, FormatRequest request, FormatChoice saved)
+    {
+        return _documents.findBySourcePath(path, (DocumentId id) {
+            auto doc = _documents.doc(id);
+            return !_tabs.has(id) && !doc.state.doneFor && request.readBy(doc.formatChoice, doc.formatDetected, saved);
+        });
+    }
+
+    /// A new document of the log at `path` in the format `choice` over the bytes of one another
+    /// holder holds without a tab (Document.reopenedOver), read beside it; null if none holds
+    /// bytes that can't be had again (a file: it is opened by its path)
+    /// @throws Exception if the format can't read them
+    private Document readBeside(string path, FormatChoice choice, ChoiceOrigin origin)
+    {
+        // One done for or lost is no source of bytes to read: a stream whose bytes can't be kept
+        // took no more of them
+        const held = _documents.findBySourcePath(path, (DocumentId id) {
+            const state = _documents.doc(id).state;
+            return !_tabs.has(id) && !state.doneFor && !state.sourceLost;
+        });
+        return held.isValid ? _documents.doc(held).reopenedOver(choice, origin) : null;
     }
 
     /// Closes the tab of the document, which lets it go: closed unless another holds
@@ -1996,8 +2052,18 @@ version (unittest)
         DocumentView searchView() { return view; }
         LogFormat shown; // what format() tells: a plain text log if null
         const(LogFormat) format() { return shown is null ? plainText : shown; }
-        void applyViewFilter(LogFilter!wchar filter) {}
+        LogFilter!wchar[] viewFilters; // the filters of the main view asked, in order
+        void applyViewFilter(LogFilter!wchar filter) { viewFilters ~= filter; }
         void applySearchFilter(LogFilter!wchar filter) { searches ~= filter; current = filter; }
+        LogFilter!wchar[] filteredAnew; // what filterAnew was asked, in order: the search goes with it
+        bool rebuildsAnew; // what filterAnew answers: the main view is built anew
+        bool filterAnew(LogFilter!wchar filter, const(size_t)[] anchors)
+        {
+            filteredAnew ~= filter;
+            anchored ~= anchors;
+            current = null;
+            return rebuildsAnew;
+        }
         // As LogDocument's: the search asked last, none once it is cancelled
         const(LogFilter!wchar) searchFilter() { return current; }
         ViewCounts counts; // what viewCounts() tells
@@ -2016,7 +2082,8 @@ version (unittest)
         }
         bool anchorsFull() const { return full; }
         size_t[] exportAnchors() const pure { return anchored.dup; }
-        void importAnchors(const(size_t[]) anchors) { anchored ~= anchors; }
+        size_t imports; // importAnchors was called
+        void importAnchors(const(size_t[]) anchors) { anchored ~= anchors; ++imports; }
         bool requestCancel(Operation operation) { cancelAsked = true; current = null; return true; }
         bool lost;
         bool sourceLost() { return lost; }
@@ -2024,6 +2091,8 @@ version (unittest)
         FormatChoice formatChoice() const { return choice; }
         bool tentative;
         bool formatTentative() const { return tentative; }
+        bool detected = true; // what formatDetected tells: an agent opens a log so
+        bool formatDetected() const { return detected; }
         string streamFormat; // what detectedStreamFormat tells
         string detectedStreamFormat() { return streamFormat; }
         bool givenUp; // giveUp was asked: lost from then on, as a LogDocument
@@ -2035,8 +2104,11 @@ version (unittest)
         }
         Document offered; // what reopenedOver gives
         FormatChoice* asked; // set to what reopenedOver was asked: this document is destroyed after
-        Document reopenedOver(FormatChoice choice, bool byHand)
+        ChoiceOrigin* askedOrigin; // likewise, the origin it was asked
+        Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)
         {
+            if (askedOrigin !is null)
+                *askedOrigin = origin;
             if (asked !is null)
                 *asked = choice;
             return offered;
@@ -2094,6 +2166,7 @@ version (unittest)
             AppSettings[] written;
             FormatChoice lastChoice; // asked of the factory
             bool lastByHand; // and whether it was picked by the user
+            ChoiceOrigin lastOrigin; // where it came from
             string[] shown; // in the file manager
             bool refuseOpen; // every file opened from now on fails
             bool guess; // the format of the next one opened is a guess
@@ -2109,7 +2182,9 @@ version (unittest)
             auto records = new Records();
             f.records = records;
             f.store = new DocumentStore();
-            f.session = new AppSession(settings, f.store, (string path, FormatChoice choice, bool byHand) {
+            f.session = new AppSession(settings, f.store, (string path, FormatChoice choice, ChoiceOrigin origin) {
+                const byHand = origin == ChoiceOrigin.picked;
+                records.lastOrigin = origin;
                 records.lastChoice = choice;
                 records.lastByHand = byHand;
                 if (path.canFind("missing") || records.refuseOpen)
@@ -2175,7 +2250,7 @@ unittest
     import utils.serial_port_list : serialPorts;
 
     auto session = new AppSession(AppSettings.init, new DocumentStore(),
-        (string path, FormatChoice choice, bool byHand) => cast(Document) null, (in AppSettings s) {});
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, (in AppSettings s) {});
     scope (exit) session.closeAll();
     assert(parseJSON(session.serialPortsJson()).array.map!(p => p.str).array == serialPorts());
 }
@@ -2589,12 +2664,40 @@ unittest
     first.offered = over;
     FormatChoice asked;
     first.asked = &asked;
+    ChoiceOrigin origin;
+    first.askedOrigin = &origin;
     first.bus.publish(ReopenWanted(ReopenWanted.Why.formatTold, FormatChoice("logcat", 0)));
     f.session.dispatchEvents();
     assert(f.session.doc(id) is over && columns == 1, "the columns of another format");
-    assert(asked == FormatChoice("logcat", 0), "asked for the format told");
+    assert(asked == FormatChoice("logcat", 0) && origin == ChoiceOrigin.detected,
+        "asked for the format told, a detected one");
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onDocumentReopened", cast(int) id.toInt(), "true")),
         "the same log read another way: its search is run again");
+}
+
+@("AppSession: a log opened anew keeps its format detected if it was, by Retry, a truncation or a variant told")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    f.session.dispatchEvents();
+
+    f.docOf(path).detected = false; // remembered: its variant told by the first bytes is no detection
+    f.docOf(path).bus.publish(ReopenWanted(ReopenWanted.Why.formatTold, FormatChoice("logcat", 1)));
+    f.session.dispatchEvents();
+    assert(f.records.lastChoice == FormatChoice("logcat", 1) && f.records.lastOrigin == ChoiceOrigin.given,
+        "a chosen format stays chosen");
+
+    f.docOf(path).bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    f.session.dispatchEvents();
+    assert(f.records.lastOrigin == ChoiceOrigin.detected, "detected before (a fake opens detected)");
+
+    f.docOf(path).detected = false;
+    assert(f.session.retryDocument(cast(int) id.toInt()) == "");
+    assert(f.records.lastOrigin == ChoiceOrigin.given, "Retry of a chosen one");
+    assert(f.session.retryDocument(cast(int) id.toInt()) == "");
+    assert(f.records.lastOrigin == ChoiceOrigin.detected, "Retry of a detected one");
 }
 
 @("AppSession: Reopen as of a stream keeps its capture, not its anchors; a lost source is had by its path")
@@ -2907,26 +3010,232 @@ unittest
     assert(f.session.takeScriptCalls().length, "the views of b are still told");
 }
 
-@("AppSession: a file another holder has open without a tab opens again, a document of its own")
+@("AppSession: a document an AI session holds without a tab gets the tab, no other is opened")
+unittest
+{
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    auto agentsOwn = new FakeDocument; // opened by an AI session: no tab
+    agentsOwn.shownState.loaded = true;
+    const agent = f.store.add(agentsOwn, path);
+
+    const opened = f.session.openFile(path).docId;
+    assert(opened == agent.docId, "the same document");
+    assert(path !in f.records.opened, "nothing opened anew");
+    assert(f.session.findDocument(cast(int) opened.toInt()).isValid && f.store.holders(opened) == 2);
+    assert(namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"));
+    const docs = parseJSON(f.session.workspaceInfoJson()).array;
+    assert(docs.length == 1 && docs[0]["mainView"]["status"].str == "ready", "loaded long ago: shown, not loading");
+    assert(docs[0]["searchView"]["status"].str == "ready");
+    assert(f.session.openFile(path).docId == opened, "then its tab is shown");
+
+    f.session.closeTab(cast(int) opened.toInt());
+    assert(f.store.isOpen(opened), "the agent holds it still");
+    assert(f.session.openFile(path).docId == opened, "a tab again, on the same document");
+    f.store.release(agent);
+}
+
+@("AppSession: a document joined by a tab is searched no more, filtered as the file was, its anchors the file's")
+unittest
+{
+    auto settings = AppSettings.init;
+    auto file = RecentFile(testPath("/logs/a.log"), FormatChoice.init, 1);
+    file.anchors = [3, 5];
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    const path = testPath("/logs/a.log");
+    import log_core.search_filter : SearchChip;
+    auto held = new FakeDocument;
+    held.shownState.loaded = true;
+    held.applySearchFilter(SearchFilter.fromChips([SearchChip("x")])); // what the tab closed before searched
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+
+    f.session.openFile(path);
+    assert(held.filteredAnew == [null], "filtered by the sets of the file, none: the filter of before goes");
+    assert(held.searchFilter is null && held.searches.length == 1, "the search of the tab before goes with it");
+    assert(held.viewFilters.length == 0, "in one request");
+    assert(held.anchored == [3, 5] && held.imports == 0, "the anchors of the user, in the same request");
+}
+
+@("AppSession: a document joined with its views as they are keeps the boxes of the filters of the file after a cancel")
+unittest
+{
+    auto settings = AppSettings.init;
+    auto file = RecentFile(testPath("/logs/a.log"), FormatChoice.init, 1);
+    file.filters = [SavedFilter("kept", "", true, null)]; // filters nothing: no pass
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    auto held = new FakeDocument;
+    held.shownState.loaded = true;
+    const agent = f.store.add(held, testPath("/logs/a.log"));
+    scope (exit)
+        f.store.release(agent);
+
+    const opened = f.session.openFile(testPath("/logs/a.log")).docId;
+    auto filters = f.session.filters(opened);
+    filters.restoreApplied(); // as a cancel of a later filter does
+    assert(filters.sets.length == 1 && filters.sets[0].enabled, "the view shows them: applied");
+}
+
+@("AppSession: a stream joined by a tab is given no anchors of the recent list")
+unittest
+{
+    auto settings = AppSettings.init;
+    auto file = RecentFile("tcp://127.0.0.1:3490", FormatChoice.init, 1);
+    file.anchors = [3];
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    auto held = new FakeDocument;
+    held.shownState.loaded = true;
+    const agent = f.store.add(held, "tcp://127.0.0.1:3490");
+    scope (exit)
+        f.store.release(agent);
+
+    f.session.openFile("tcp://127.0.0.1:3490");
+    assert(held.filteredAnew == [null] && held.anchored.length == 0, "its anchors are its own");
+}
+
+@("AppSession: a document held without a tab that failed, or reads other records, is not joined")
+unittest
+{
+    auto settings = AppSettings.init;
+    settings.recentFiles = [RecentFile(testPath("/logs/b.log"), FormatChoice("logcat", 0), 1)];
+    auto f = Fixture.make(settings);
+    const a = testPath("/logs/a.log"), b = testPath("/logs/b.log");
+    auto failed = new FakeDocument;
+    failed.shownState.error = UiText("broken");
+    const failedHold = f.store.add(failed, a);
+    auto other = new FakeDocument; // plain text, the file remembered as logcat
+    const otherHold = f.store.add(other, b);
+    scope (exit)
+    {
+        f.store.release(failedHold);
+        f.store.release(otherHold);
+    }
+
+    assert(f.session.openFile(a).docId != failedHold.docId && a in f.records.opened, "opened anew");
+    assert(f.session.openFile(b).docId != otherHold.docId && b in f.records.opened, "read as the file is remembered");
+
+    // Of two held without a tab, the one that fits
+    auto g = Fixture.make();
+    auto broken = new FakeDocument;
+    broken.shownState.error = UiText("broken");
+    const first = g.store.add(broken, a);
+    const second = g.store.add(new FakeDocument, a);
+    assert(g.session.openFile(a).docId == second.docId);
+    g.store.release(first);
+    g.store.release(second);
+}
+
+@("AppSession: a file remembered with a FIBEX is not joined to a document decoding it without; the recent list keeps it")
+unittest
+{
+    auto fibex = FormatChoice("dlt", 0);
+    fibex.descriptions = testPath("/fibex/a.xml");
+    auto settings = AppSettings.init;
+    const path = testPath("/logs/a.dlt");
+    settings.recentFiles = [RecentFile(path, fibex, 1)];
+    auto f = Fixture.make(settings);
+    auto agentsOwn = new FakeDocument; // the agent opened it detected: no FIBEX
+    agentsOwn.choice = FormatChoice("dlt", 0);
+    const agent = f.store.add(agentsOwn, path);
+    scope (exit)
+        f.store.release(agent);
+
+    assert(f.session.openFile(path).docId != agent.docId && path in f.records.opened, "opened anew");
+    assert(f.records.lastChoice == fibex, "with its FIBEX");
+}
+
+@("AppSession: an open that detects the format again joins a document whose format was detected, not one chosen")
 unittest
 {
     auto f = Fixture.make();
-    auto agentsOwn = new FakeDocument; // opened by an AI session: no tab
-    const agent = f.store.add(agentsOwn, "/logs/a.log");
+    const a = testPath("/logs/a.log"), b = testPath("/logs/b.log");
+    auto chosen = new FakeDocument; // the tab closed before had it picked by hand
+    chosen.detected = false;
+    const chosenHold = f.store.add(chosen, a);
+    const detectedHold = f.store.add(new FakeDocument, b);
+    scope (exit)
+    {
+        f.store.release(chosenHold);
+        f.store.release(detectedHold);
+    }
 
-    const opened = f.session.openFile("/logs/a.log").docId;
+    assert(f.session.openFileAs(a, "").docId != chosenHold.docId && a in f.records.opened, "detected anew");
+    assert(f.session.openFileAs(b, "").docId == detectedHold.docId);
+}
+
+@("AppSession: a log held without a tab, asked for in another format, is read beside it over the same bytes")
+unittest
+{
+    auto settings = AppSettings.init;
+    const address = "tcp://127.0.0.1:3490";
+    settings.recentFiles = [RecentFile(address, FormatChoice("logcat", 0), 1)];
+    auto f = Fixture.make(settings);
+    auto held = new FakeDocument; // plain text
+    auto beside = new FakeDocument;
+    beside.choice = FormatChoice("logcat", 0);
+    held.offered = beside;
+    FormatChoice asked;
+    held.asked = &asked;
+    const agent = f.store.add(held, address);
+    scope (exit)
+        f.store.release(agent);
+    const generation = f.store.generation(agent.docId);
+
+    const opened = f.session.openFile(address).docId;
     assert(opened.isValid && opened != agent.docId, "a document of its own");
-    assert(f.session.findDocument(cast(int) opened.toInt()).isValid, "with a tab");
-    assert(f.store.doc(agent.docId) is agentsOwn, "the agent's stays as it is");
-    assert(f.session.openFile("/logs/a.log").docId == opened, "then its tab is shown");
+    assert(f.store.doc(opened) is beside && asked == FormatChoice("logcat", 0), "over the bytes of the held one");
+    assert(address !in f.records.opened, "not connected again");
+    assert(f.store.doc(agent.docId) is held && f.store.generation(agent.docId) == generation, "the agent's as it was");
+}
 
-    // The tab closed while the agent still holds the document: opened anew too
-    const shared_ = f.session.openFile("/logs/b.log").docId;
-    const holds = f.store.hold(shared_);
-    f.session.closeTab(cast(int) shared_.toInt());
-    const reopened = f.session.openFile("/logs/b.log").docId;
-    assert(reopened.isValid && reopened != shared_ && f.session.findDocument(cast(int) reopened.toInt()).isValid);
-    f.store.release(holds);
+@("AppSession: a document held without a tab, opened anew as it asks, gets no UI side of a tab")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    auto held = new FakeDocument;
+    auto anew = new FakeDocument;
+    anew.choice = FormatChoice("logcat", 0);
+    held.offered = anew;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+
+    held.bus.publish(ReopenWanted(ReopenWanted.Why.formatTold, FormatChoice("logcat", 0)));
+    f.session.dispatchEvents();
+    assert(f.store.doc(agent.docId) !is held, "opened anew for its holder");
+    assert(f.session.filters(agent.docId) is null, "no tab: nothing of one");
+
+    anew.shownState.loaded = true;
+    assert(f.session.openFile(path, FormatChoice("logcat", 0)).docId == agent.docId, "a tab joins it later");
+    assert(f.session.filters(agent.docId) !is null);
+}
+
+@("AppSession: a stream joined by a tab shows the mark of what it told last")
+unittest
+{
+    import domain.document : StreamStatus;
+    import log_core.byte_source : ByteSource;
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    auto stream = new FakeDocument;
+    stream.shownState.loaded = true;
+    stream.shownState.streamStatusTold = true;
+    stream.shownState.streamStatus = StreamStatus(ByteSource.Link.online, false, false, true);
+    const agent = f.store.add(stream, "tcp://127.0.0.1:3490");
+    scope (exit)
+        f.store.release(agent);
+
+    assert(f.session.openFile("tcp://127.0.0.1:3490").docId == agent.docId, "no second connection");
+    const docs = parseJSON(f.session.workspaceInfoJson()).array;
+    assert(docs[0]["stream"]["indicator"].str == "receiving");
 }
 
 @("AppSession: a tab closed keeps its document open while another holder holds it")
@@ -3877,7 +4186,7 @@ unittest
 
     AppSettings[] written;
     auto session = new AppSession(AppSettings.init, new DocumentStore(),
-        (string path, FormatChoice choice, bool byHand) => cast(Document) new LogDocument(path, choice, byHand),
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin),
         (in AppSettings s) { written ~= AppSettings(s); });
     scope (exit) session.closeAll();
     const id = session.openFile(path).docId;
@@ -3904,7 +4213,7 @@ unittest
     scope (exit) remove(path);
 
     auto session = new AppSession(AppSettings.init, new DocumentStore(),
-        (string path, FormatChoice choice, bool byHand) => cast(Document) new LogDocument(path, choice, byHand),
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin),
         (in AppSettings s) {});
     scope (exit) session.closeAll();
     const id = session.openFile(path).docId;
