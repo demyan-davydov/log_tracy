@@ -102,10 +102,12 @@ Caveated!ComputedRecords complement(const Caveated!ComputedRecords a, const Cave
 //! @throws CoreException (logClosed) for spans of another generation of the log
 Caveated!ComputedRecords within(const Caveated!ComputedRecords a, const Caveated!SpanSet spans)
 {
+    import log_algebra.clock : LogClock;
+
     const caveats = a.caveats.join(spans.caveats);
     const log = a.value.reading.log.log;
     LogReading spansReading;
-    if (!spans.value.readingOf(log, a.value.reading.clock, spansReading))
+    if (!spans.value.readingOf(log, LogClock.init, spansReading)) // a set keeps no clock
         return made(a.value.reading, RecordNumbers.init, caveats);
     const reading = sharedReading(a.value.reading, spansReading, "within");
     Run[] runs;
@@ -177,8 +179,9 @@ Caveated!(Nullable!Number) rank(const Caveated!ComputedRecords a, uint record)
 //! @returns `stored`, a set kept from an earlier evaluation, as the evaluation `logs` reads its log
 //!   now: cut to the records the log still has (marked if its head went), undecided if the log may
 //!   have grown past it (a stream, a log still loading when it was found)
-//! @throws CoreException: logClosed for a log no longer there, read anew or by another clock since
-//!   (its numbers and times no longer hold), named by `where`; cancelled (LogSources.of)
+//!   whatever its clock now (a zone given since: its numbers hold, its times are read by the log's now)
+//! @throws CoreException: logClosed for a log no longer there or read anew since (its numbers
+//!   no longer hold), named by `where`; cancelled (LogSources.of)
 Caveated!ComputedRecords rebound(LogSources logs, const Caveated!ComputedRecords stored, string where)
 {
     import log_algebra.core_error : logClosed;
@@ -188,9 +191,6 @@ Caveated!ComputedRecords rebound(LogSources logs, const Caveated!ComputedRecords
     const now = logs.of(kept.log.log, where).reading;
     if (kept.log.generation != now.log.generation)
         throw logClosed(where, "the log was read anew since the value was kept: its numbers no longer hold",
-            "find the records again");
-    if (kept.clock != now.clock)
-        throw logClosed(where, "the clock of the log was set anew since the value was kept: its times no longer hold",
             "find the records again");
     const reading = sharedReading(kept, now, where);
     auto caveats = caveatsBy(stored, reading);
@@ -567,24 +567,49 @@ unittest
     assert(count(again).value.value == 3);
 }
 
-@("rebound: the log read anew or by another clock since, or gone, is a log closed named by the operation")
+@("unite, intersect, subtract: of sets found before and after the log was read by another clock, either way round")
 unittest
 {
     import domain.index.test_store : storeOf;
     import log_algebra.clock : LogClock;
     import log_algebra.evaluation : TestEvaluation;
-    import log_core.log_message : TimeKind;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const before = all(t.evaluation, DocumentId(1));
+    t.evaluation.of(DocumentId(1), "x").reclock(LogClock.zoned(60));
+    const after = all(t.evaluation, DocumentId(1));
+    assert(unite(before, after).value == unite(after, before).value, "the same set whatever the order");
+    assert(intersect(before, after).value.numbers.length == 20 && subtract(before, after).value.numbers.length == 0);
+    assert(unite(before, after).value.reading.clock == LogClock.init, "a set keeps no clock");
+}
+
+@("rebound: a set kept by another clock of its log is read by its clock now: its numbers hold")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.clock : LogClock;
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const kept = all(early.evaluation, DocumentId(1));
+    auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+    later.logs.clocks[DocumentId(1)] = LogClock.zoned(60);
+    const again = rebound(later.evaluation, kept, "saved");
+    assert(again.value.numbers.length == 20 && again.caveats.empty);
+    assert(again.value.reading.clock == LogClock.init, "a set keeps no clock: times are read by the log's now");
+}
+
+@("rebound: the log read anew since, or gone, is a log closed named by the operation")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.evaluation : TestEvaluation;
 
     auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
     const kept = all(early.evaluation, DocumentId(1));
     {
         auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
         later.logs.readAnew(DocumentId(1));
-        assert(errorOf(rebound(later.evaluation, kept, "saved")) == CoreErrorKind.logClosed);
-    }
-    {
-        auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
-        later.logs.clocks[DocumentId(1)] = LogClock(TimeKind.Absolute, 5, true);
         assert(errorOf(rebound(later.evaluation, kept, "saved")) == CoreErrorKind.logClosed);
     }
     auto none = TestEvaluation([DocumentId(2): storeOf(20)]);

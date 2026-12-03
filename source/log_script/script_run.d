@@ -3,6 +3,7 @@
 //! one value of the engine or an error (ScriptOutcome). docs/stories/scripts.md.
 module log_script.script_run;
 
+import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveats;
 import log_algebra.log_source : LogSources;
 import log_algebra.value : EngineValue = Value;
@@ -12,6 +13,7 @@ public import log_script.script_limits : ScriptLimits;
 import log_script.script_error : stoppedError;
 import log_script.script_stop : ScriptStop, StopReason;
 import quickjs_ng;
+import std.typecons : Nullable;
 
 // What goes before a program: on its first line, so its lines stay, its first columns shift
 private enum string prefix = "(function () { ";
@@ -26,6 +28,10 @@ struct ScriptHost
     //! The value kept under a name, for saved(name); null: none is kept. It throws a CoreException:
     //! badArgument for a name nothing is kept under. It is called on the thread of the script
     EngineValue delegate(string name) saved;
+    //! Keeps the zone a program gave a log (set.setTimeZone; null minutes: as the log says) for the
+    //! next programs; null: kept by none. It may throw a CoreException (the log gone). It is
+    //! called on the thread of the script, before the log reads its times by the zone
+    void delegate(DocumentId log, Nullable!int minutes) zoneGiven;
 }
 
 //! What a run gives: a value with the caveats of everything it asked, or an error
@@ -70,6 +76,7 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     auto context = runtime.createContext();
     auto run = ScriptRun(host.logs, host.stop, limits);
     run.saved = host.saved;
+    run.zoneGiven = host.zoneGiven;
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);
     install(context, run);
     auto result = context.tryEval(prefix ~ code ~ "\n})()", "script");
@@ -254,10 +261,14 @@ version (unittest)
         auto logcat = storeOf(new TestSource(testLog), new LogcatFormat(LogcatFormat.Variant.Threadtime));
         auto dmesg = storeOf(new TestSource("[    1.500000] usb 1-1: new device\n[    2.250000] eth0: link up\n"),
             new DmesgFormat(DmesgFormat.Variant.Monotonic));
-        return [DocumentId(1): logcat, DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2), DocumentId(3): dmesg];
+        auto wallClock = storeOf(new TestSource("[Mon Nov  3 14:22:01 2025] usb 1-1: new device\n"
+            ~ "[Mon Nov  3 14:22:05 2025] eth0: link up\n"), new DmesgFormat(DmesgFormat.Variant.WallClock));
+        return [DocumentId(1): logcat, DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2), DocumentId(3): dmesg,
+            DocumentId(4): wallClock];
     }
 
-    // A run over the test logs: 1 of logcat, 2 a candump stream with its head gone, 3 of dmesg (since boot)
+    // A run over the test logs: 1 of logcat (no year), 2 a candump stream (UTC) with its head gone,
+    // 3 of dmesg (since boot), 4 of dmesg -T (a local time with a year)
     ScriptOutcome run(string code, ScriptLimits limits = ScriptLimits.init, Duration time = 10.seconds,
         bool delegate() cancelled = null, EngineValue delegate(string) saved = null)
     {

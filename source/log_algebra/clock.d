@@ -7,6 +7,7 @@ module log_algebra.clock;
 
 import log_algebra.log_ref : LogRef;
 import log_core.log_message : TimeKind;
+import std.typecons : Nullable;
 
 //! @brief How the record sets read the time of a log. LogClock.init: as its time column, no offset
 struct LogClock
@@ -14,6 +15,35 @@ struct LogClock
     TimeKind reading; //!< how the time of the log is read; None: as its time column (of())
     long offset; //!< ns: a time of the log plus it is on the common axis
     bool checked; //!< the offset was checked (given by the model): the clock is aligned with other checked ones
+
+    //! @returns the clock of a log whose times are written in the zone `minutes` east of UTC
+    //!   (+120: UTC+2), read as its time column; checked: the zone was given
+    static LogClock zoned(int minutes) pure nothrow @nogc
+    {
+        enum long minute = 60 * 1_000_000_000L;
+        return LogClock(TimeKind.None, -minutes * minute, true);
+    }
+
+    //! @returns the zone of the log by this clock (read as its time column, of()): the minutes east
+    //!   of UTC given (zoned), 0 for a log written in UTC; none if no zone was given to a log of
+    //!   another time, or the offset given is no zone
+    Nullable!int zoneMinutes() const pure nothrow @nogc
+    {
+        enum long minute = 60 * 1_000_000_000L;
+        if (!checked)
+            return reading == TimeKind.Absolute ? Nullable!int(0) : Nullable!int.init;
+        if (offset % minute != 0 || offset / minute < -int.max || offset / minute > int.max)
+            return Nullable!int.init;
+        return Nullable!int(cast(int)(-offset / minute));
+    }
+
+    //! @returns true if a zone may be given to the log by this clock (read as its time column):
+    //!   its time has a date with a year, written in UTC or local; not one without a year (the
+    //!   axis is not common whatever the zone), since boot (another axis) or of no time
+    bool takesZone() const pure nothrow @nogc
+    {
+        return reading == TimeKind.Absolute || reading == TimeKind.Local;
+    }
 
     //! @returns the clock, read as `column` (the kind of the log's time column) if it says nothing
     LogClock of(TimeKind column) const pure nothrow @nogc
@@ -114,6 +144,34 @@ unittest
     assert(LogClock().of(TimeKind.Absolute) == LogClock(TimeKind.Absolute));
     assert(LogClock(TimeKind.None, 5).of(TimeKind.Local) == LogClock(TimeKind.Local, 5));
     assert(LogClock(TimeKind.Local, 0, true).of(TimeKind.Absolute) == LogClock(TimeKind.Local, 0, true), "given: kept");
+}
+
+@("LogClock.zoned: a log written in a zone east of UTC is on the axis less that much, checked")
+unittest
+{
+    const clock = LogClock.zoned(120);
+    assert(clock.checked && clock.reading == TimeKind.None);
+    assert(clock.onAxis(3 * 3600 * 1_000_000_000L) == 3600 * 1_000_000_000L, "10:00 at UTC+2 is 08:00 UTC");
+    assert(LogClock.zoned(-300).onAxis(0) == 5 * 3600 * 1_000_000_000L);
+}
+
+@("LogClock.zoneMinutes: the zone given; 0 for a log written in UTC; none for one of no zone given")
+unittest
+{
+    assert(LogClock.zoned(180).of(TimeKind.Local).zoneMinutes.get == 180);
+    assert(LogClock.zoned(-90).of(TimeKind.Absolute).zoneMinutes.get == -90, "a zone given to a log of UTC");
+    assert(LogClock.zoned(0).of(TimeKind.Local).zoneMinutes.get == 0);
+    assert(LogClock().of(TimeKind.Absolute).zoneMinutes.get == 0);
+    assert(LogClock().of(TimeKind.Local).zoneMinutes.isNull && LogClock().of(TimeKind.SinceBoot).zoneMinutes.isNull);
+}
+
+@("LogClock.takesZone: a log of a date and a time, of UTC or local; not one without a year, since boot or of no time")
+unittest
+{
+    assert(LogClock().of(TimeKind.Absolute).takesZone && LogClock().of(TimeKind.Local).takesZone);
+    assert(LogClock.zoned(60).of(TimeKind.Local).takesZone);
+    assert(!LogClock().of(TimeKind.LocalNoYear).takesZone && !LogClock().of(TimeKind.SinceBoot).takesZone);
+    assert(!LogClock().of(TimeKind.None).takesZone);
 }
 
 @("aligned: one log; two logs of UTC or of offsets checked; else not")

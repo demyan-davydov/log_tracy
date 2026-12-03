@@ -469,7 +469,7 @@ version (unittest)
     // A run of a fixture's log `id`, opened
     private ScriptLogs runOf(ref ToolFixture f, uint id)
     {
-        auto logs = new ScriptLogs(f.logs, false);
+        auto logs = new ScriptLogs(f.logs, null, false);
         logs.open(DocumentId(id));
         return logs;
     }
@@ -554,7 +554,7 @@ unittest
     auto f = ToolFixture.make("script_answer_scalar");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     const number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
     assert(number.text == "42" && number.structured["kind"].str == "number" && number.structured["value"].integer == 42);
     const none = valueAnswer(EngineValue(Datum(Scalar(NoValue()))), logs, shape, stopNever);
@@ -720,7 +720,7 @@ unittest
     auto f = ToolFixture.make("script_answer_notsaved");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     auto answer = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
     noteSaved(answer, "n", Keeping(false, false, "the store is full"));
     assert(answer.text.canFind(`Not kept as "n": the store is full`) && "saved" !in answer.structured.object, answer.text);
@@ -734,7 +734,7 @@ unittest
     auto f = ToolFixture.make("script_answer_real");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     const answer = valueAnswer(EngineValue(Datum(Scalar(Real(750.25)))), logs, shape, stopNever);
     assert(answer.text == "750.25" && answer.structured["kind"].str == "number"
         && answer.structured["value"].floating == 750.25, answer.text);
@@ -748,7 +748,7 @@ unittest
     auto f = ToolFixture.make("script_answer_time");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     // 2025-11-03T09:19:51.123456Z
     const answer = valueAnswer(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_456_000)))), logs, shape, stopNever);
     assert(answer.text == "2025-11-03T09:19:51.123456+00:00 (UTC; 1762161591123.456 ms since 1970)", answer.text);
@@ -802,7 +802,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     const answer = valueAnswer(tableOf(3), logs, shape(2), stopNever);
     assert(!answer.isError);
     assert(answer.text.startsWith("Table of 3 rows: record | col.time | col.ts | col.payload"), answer.text);
@@ -825,7 +825,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_budget");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     const cut = valueAnswer(tableOf(10), logs, shape(20, 120), stopNever);
     assert(cut.structured["shown"].integer >= 1 && cut.structured["shown"].integer < 10, cut.text);
     assert(cut.structured["more"].integer == 10 - cut.structured["shown"].integer, cut.text);
@@ -837,7 +837,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_note");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     auto cut = valueAnswer(tableOf(10), logs, shape(20, 120), stopNever);
     noteSaved(cut, "rows", Keeping(true));
     assert(cut.text.canFind(`saved("rows").slice(`), cut.text);

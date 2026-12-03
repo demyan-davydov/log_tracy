@@ -9,6 +9,7 @@ import core.time : Duration, minutes, seconds;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_limits : ScriptLimits;
 import mcp.agent_scans : AgentScans;
+import mcp.log_zones : LogZones;
 import mcp.logs : SessionLogs;
 import mcp.record_text : answerBudget;
 import mcp.script_values : Keeping, ScriptValues;
@@ -26,6 +27,13 @@ struct ScriptSettings
     size_t budget = answerBudget; //!< characters of the rows of an answer, as of a search
 }
 
+//! What the programs of one session keep between their calls
+struct ScriptSession
+{
+    ScriptValues values; //!< kept by name (`name`, saved())
+    LogZones zones; //!< given to the files of logs (set.setTimeZone)
+}
+
 //! The most bytes of a program
 enum size_t maxScriptBytes = 64 << 10;
 
@@ -34,14 +42,14 @@ enum size_t maxRows = 200;
 
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
-//!   the values it keeps and reads in `values`
+//!   what its programs keep between calls in `session`: the values by name, the zones of files
 Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
-    ScriptValues values)
+    ScriptSession session)
 {
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
-    auto runner = new ScriptRunner(logs, scans, zone, settings, values);
+    auto runner = new ScriptRunner(logs, scans, zone, settings, session);
     Tool tool = {
         name: "run_script", title: "Run a program over logs",
         description: description(settings.time, settings.limits.tableRows),
@@ -108,7 +116,19 @@ private string description(Duration time, size_t tableRows)
         ~ "  set.firstBootTimeMs(), set.lastBootTimeMs() the time since boot of the device, in milliseconds, of a "
         ~ "log whose time is since boot (dmesg); else null\n"
         ~ "  isTimeComparable(a, b)     whether times of two logs (numbers or sets of them) can be compared: of one "
-        ~ "log always; of two, only if both are UTC (else their clocks may differ by hours: ask the user)\n"
+        ~ "log always; of two, only if both are UTC: written in UTC or given a zone (else their clocks may differ by "
+        ~ "hours: ask the user the zone of each)\n"
+        ~ "  set.setTimeZone(minutes)   gives the log of the set (all of it, whatever the records of the set) the zone "
+        ~ "its times are written in, minutes east of UTC (120: UTC+2; -300: UTC-5), or null: as the log says. From "
+        ~ "then on, in this program and the next ones, its times are UTC by it (firstTimeUtc, tables, "
+        ~ "isTimeComparable); times and tables found before stay as they were, sets hold. The zone is of the file "
+        ~ "for this session (a log opened again in it keeps it); other sessions and the app don't see it, and it "
+        ~ "ends with the session. A log written in UTC may take one "
+        ~ "too (a device that wrote its local time); one without a year or of a time since boot may not. Other "
+        ~ "tools (read_records, search, time_range) still write the time as the log does. Ask the user the zone, "
+        ~ "don't guess it\n"
+        ~ "  set.timeZone()             the zone of the log of the set in minutes east of UTC: 0 for a log written in "
+        ~ "UTC; null if none is given to a log of a local time, or it can't take one\n"
         ~ "The times of records are written as other tools write them: in the zone of the user with its offset (a "
         ~ "local time of a log, of no zone, without one); a time of a program and the times of a table in UTC. "
         ~ "A record set has no length or index: count() it, narrow it with where(), page it with slice(). The "
@@ -146,15 +166,15 @@ package final class ScriptRunner
     private AgentScans _scans;
     private immutable TimeZone _zone;
     private ScriptSettings _settings;
-    private ScriptValues _values;
+    private ScriptSession _session;
 
-    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, ScriptValues values)
+    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, ScriptSession session)
     {
         _logs = logs;
         _scans = scans;
         _zone = zone;
         _settings = settings;
-        _values = values;
+        _session = session;
     }
 
     // The answer of run_script; `cancelled`: of the call
@@ -204,14 +224,16 @@ package final class ScriptRunner
 
         // Its time from now: the turn is taken
         auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing);
-        auto scriptLogs = new ScriptLogs(_logs, partial, () => stop.requested);
+        auto scriptLogs = new ScriptLogs(_logs, _session.zones, partial, () => stop.requested);
         scope (exit)
             scriptLogs.close();
         // No counter of the records read: nothing tells the progress of a program
         auto evaluation = new Evaluation(&scriptLogs.open, ScanResources(pool, null, () => stop.requested));
         scope (exit)
             evaluation.close(); // first: the leases of the evaluation, then those of the answer
-        const outcome = runScript(script, ScriptHost(evaluation, stop, pool.priority, &valueNamed), _settings.limits);
+        auto host = ScriptHost(evaluation, stop, pool.priority, &valueNamed);
+        host.zoneGiven = &scriptLogs.giveZone;
+        const outcome = runScript(script, host, _settings.limits);
         if (!scriptLogs.stoppedByLoad.isNull)
             return loadingAnswer(scriptLogs.stoppedByLoad.get);
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
@@ -235,9 +257,9 @@ package final class ScriptRunner
         import std.json : JSONValue;
 
         KeptValue kept;
-        if (_values.find(name, kept))
+        if (_session.values.find(name, kept))
             return kept.value;
-        const names = _values.names;
+        const names = _session.values.names;
         throw badArgument("saved", format!"no value is kept as %s"(JSONValue(name).toString),
             names.length ? format!"the values kept: %-(%s, %) (list_values tells them)"(names)
                 : "nothing is kept yet: a program keeps its value with the name argument");
@@ -251,7 +273,7 @@ package final class ScriptRunner
         import std.sumtype : match;
 
         const none = value.value.match!((const Scalar s) => s.match!((const NoValue _) => true, _ => false), _ => false);
-        return none ? Keeping(false, false, "it is null: there is nothing in it to keep") : _values.keep(name, value);
+        return none ? Keeping(false, false, "it is null: there is nothing in it to keep") : _session.values.keep(name, value);
     }
 }
 
@@ -270,6 +292,7 @@ version (unittest)
         alias base this;
         ScriptSettings settings;
         ScriptValues values;
+        LogZones zones;
         Rebindable!(immutable TimeZone) zone; // of the user: UTC unless set
 
         static Fixture make(string name)
@@ -277,6 +300,7 @@ version (unittest)
             Fixture f;
             f.base = ToolFixture.make("run_script_" ~ name);
             f.values = new ScriptValues;
+            f.zones = new LogZones;
             return f;
         }
 
@@ -284,8 +308,13 @@ version (unittest)
         {
             import std.json : parseJSON;
 
-            return new ScriptRunner(logs, scans, zone is null ? UTC() : zone.get, settings, values).call(parseJSON(arguments),
+            return new ScriptRunner(logs, scans, zone is null ? UTC() : zone.get, settings, session).call(parseJSON(arguments),
                 cancelled !is null ? cancelled : delegate() => false);
+        }
+
+        ScriptSession session()
+        {
+            return ScriptSession(values, zones);
         }
 
         // The arguments of the program `script` (JSON written in a string of JSON), and others
@@ -458,7 +487,7 @@ unittest
     auto f = Fixture.make("description");
     scope (exit)
         f.close();
-    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.values).description.canFind("10 minutes at most"));
+    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session).description.canFind("10 minutes at most"));
 }
 
 @("run_script: its description tells name, saved and slice")
@@ -467,7 +496,7 @@ unittest
     auto f = Fixture.make("description_values");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.values);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
     foreach (word; ["`name`", "saved(", ".slice(", "forget_value", "list_values"])
         assert(tool.description.canFind(word), word);
     assert("name" in tool.inputSchema["properties"].object && "saved" in tool.outputSchema["properties"].object);
@@ -597,7 +626,7 @@ unittest
     auto f = Fixture.make("description_stage4");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.values);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
     foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "firstBootTimeMs()", "isTimeComparable(", ".at(",
             ".materialize(", "milliseconds"])
         assert(tool.description.canFind(word), word);
@@ -611,7 +640,7 @@ unittest
         f.close();
     ScriptSettings settings;
     settings.limits.tableRows = 50;
-    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.values);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.session);
     assert(tool.description.canFind("a set of 50 records at most") && !tool.description.canFind("1000"), tool.description);
 }
 
@@ -675,4 +704,81 @@ unittest
     assert(time.text.startsWith("2023-11-14T22:13:20.000+00:00"), time.text);
     const table = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).materialize(["time"]);`));
     assert(table.text.canFind("2023-11-14T22:13:20.000+00:00"), table.text);
+}
+
+version (unittest)
+{
+    // A log of dmesg -T: a local time with a year, 14:22:01 and 14:22:05 on 2025-11-03
+    private enum string wallClockLog = "[Mon Nov  3 14:22:01 2025] usb 1-1: new device\n"
+        ~ "[Mon Nov  3 14:22:05 2025] eth0: link up\n";
+}
+
+@("run_script: a zone a program gives is of the file: its times UTC by it, in this program and the next ones")
+unittest
+{
+    auto f = Fixture.make("zone_given");
+    scope (exit)
+        f.close();
+    const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
+    const given = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(120); return logs(` ~ id ~ `).firstTimeUtc();`));
+    assert(!given.isError && given.text.startsWith("2025-11-03T12:22:01.000+00:00"), given.text);
+    assert(f.call(Fixture.program(`return logs(` ~ id ~ `).timeZone();`)).text == "120");
+    assert(f.zones.of(f.logs.info(id.to!uint).path).get == 120, "by the path of its file, in the session");
+    assert(f.call(Fixture.program(`return logs(` ~ id ~ `).firstTimeUtc();`)).text.startsWith("2025-11-03T12:22:01.000+00:00"));
+}
+
+@("run_script: a log opened with a zone given to its file in the session reads its time by it; null lets it go")
+unittest
+{
+    import std.path : buildPath;
+    import std.typecons : Nullable;
+
+    auto f = Fixture.make("zone_kept");
+    scope (exit)
+        f.close();
+    f.zones.give(buildPath(f.folder, "wall.log"), Nullable!int(-60));
+    const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
+    assert(f.call(Fixture.program(`return logs(` ~ id ~ `).timeZone();`)).text == "-60");
+    const utc = f.open("can.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n").to!string;
+    assert(f.call(Fixture.program(`return isTimeComparable(` ~ id ~ `, ` ~ utc ~ `) ? 1 : 0;`)).text == "1");
+    assert(f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(null); return isTimeComparable(` ~ id ~ `, ` ~ utc
+        ~ `) ? 1 : 0;`)).text == "0");
+    assert(f.zones.of(buildPath(f.folder, "wall.log")).isNull);
+}
+
+@("run_script: a set kept before its log was given a zone is read after it: its numbers hold")
+unittest
+{
+    auto f = Fixture.make("zone_saved");
+    scope (exit)
+        f.close();
+    const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
+    assert(!f.call(Fixture.program(`return logs(` ~ id ~ `);`, `"name": "all"`)).isError);
+    assert(!f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(60); return null;`)).isError);
+    const again = f.call(Fixture.program(`return saved("all").count();`));
+    assert(!again.isError && again.text == "2", again.text);
+}
+
+@("run_script: a log without a year takes no zone: the error says why, nothing is kept")
+unittest
+{
+    auto f = Fixture.make("zone_refused");
+    scope (exit)
+        f.close();
+    const id = f.open("logcat.log", cast(const(ubyte)[]) "11-03 14:22:01.120  1234  1250 I Net: connected\n").to!string;
+    const refused = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(60); return 1;`));
+    assert(refused.isError && refused.structured["error"]["kind"].str == "badArgument"
+        && refused.text.canFind("no year"), refused.text);
+    assert(f.zones.of(f.logs.info(id.to!uint).path).isNull);
+}
+
+@("run_script: its description tells setTimeZone and timeZone")
+unittest
+{
+    auto f = Fixture.make("description_zone");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    foreach (word; [".setTimeZone(", ".timeZone()", "minutes east of UTC", "read_records"])
+        assert(tool.description.canFind(word), word);
 }

@@ -2,7 +2,8 @@
 //! asks for them (open: a log_algebra/evaluation.LogOpener over SessionLogs.leaseForTime), each
 //! with a lease of its own beside the evaluation's, for the answer to read; a log still loading
 //! stops the program unless the call reads what is loaded (partial); and what the answer says of
-//! the logs read (mark). Its errors are of the engine (CoreException), told from the types of
+//! the logs read (mark); each read by the zone given to its file (mcp/log_zones), and a zone a
+//! program gives kept there (giveZone). Its errors are of the engine (CoreException), told from the types of
 //! SessionLogs, never from their text. Used by the thread of the script while it runs, by the
 //! thread of the call after it; closed on every path (docs/stories/scripts.md, stage 2).
 module mcp.script_logs;
@@ -10,6 +11,7 @@ module mcp.script_logs;
 import domain.document_id : DocumentId;
 import domain.index.record_store : RecordsLease;
 import log_algebra.evaluation : OpenedLog;
+import mcp.log_zones : LogZones;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.session : ToolResult;
 import std.typecons : Nullable;
@@ -26,16 +28,19 @@ struct ScriptLog
 final class ScriptLogs
 {
     private SessionLogs _logs;
+    private LogZones _zones;
     private bool _partial;
     private bool delegate() _cancelled;
     private ScriptLog[] _opened; // in the order they were opened
     private Nullable!LogInfo _loading; // the log whose load stopped the program
 
+    //! @param zones - given to the files of logs: each is read by its own; null: none is
     //! @param partial - a log still loading is read as far as it is loaded
     //! @param cancelled - of the call: stops a wait for the store's thread; null: never
-    this(SessionLogs logs, bool partial, bool delegate() cancelled = null)
+    this(SessionLogs logs, LogZones zones, bool partial, bool delegate() cancelled = null)
     {
         _logs = logs;
+        _zones = zones;
         _partial = partial;
         _cancelled = cancelled;
     }
@@ -68,7 +73,30 @@ final class ScriptLogs
             throw new CoreException(CoreError(CoreErrorKind.cancelled, where, "log " ~ log.toString ~ " is loading"));
         }
         _opened ~= ScriptLog(info, lease);
-        return OpenedLog(LogRef(log, info.generation), lease);
+        return OpenedLog(LogRef(log, info.generation), lease, clockOf(info.path));
+    }
+
+    //! @brief Keeps the zone `minutes` a program gave the log `log` (null: lets it go) for the file
+    //! of the log, as the run read it (log_script ScriptHost.zoneGiven)
+    //! @throws CoreException (internal) for a log the run didn't read: the program names a set of it
+    void giveZone(DocumentId log, Nullable!int minutes)
+    {
+        import log_algebra.core_error : internalFault;
+
+        auto opened = find(log);
+        if (opened is null)
+            throw internalFault("setTimeZone", "log " ~ log.toString ~ " was not read by the program");
+        if (_zones !is null)
+            _zones.give(opened.info.path, minutes);
+    }
+
+    // The clock of the file `path`: by the zone given to it, else as the log says
+    private auto clockOf(string path)
+    {
+        import log_algebra.clock : LogClock;
+
+        const zone = _zones is null ? Nullable!int.init : _zones.of(path);
+        return zone.isNull ? LogClock.init : LogClock.zoned(zone.get);
     }
 
     //! @returns the log still loading that stopped the program, as it was then; null if none did
@@ -151,7 +179,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(10).to!uint;
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     auto opened = logs.open(DocumentId(id));
     assert(opened.log.log == DocumentId(id) && opened.log.generation == f.logs.info(id).generation);
     assert(opened.lease.records.length == 10);
@@ -172,7 +200,7 @@ unittest
     scope (exit)
         f.close();
     const stream = f.openStream(10);
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     logs.open(DocumentId(stream.to!uint));
     logs.close();
     assert(f.trimStream(stream, 5) == 5, "no lease holds them");
@@ -184,7 +212,7 @@ unittest
     auto f = ToolFixture.make("script_logs_none");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     scope (exit)
         logs.close();
     auto e = openError(logs, 7);
@@ -222,7 +250,7 @@ unittest
             session.closeAll();
         if (refusing)
             session.refuse();
-        auto logs = new ScriptLogs(session, false, cancelled);
+        auto logs = new ScriptLogs(session, null, false, cancelled);
         scope (exit)
             logs.close();
         CoreException e;
@@ -248,7 +276,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openLoading(20).to!uint;
-    auto strict = new ScriptLogs(f.logs, false);
+    auto strict = new ScriptLogs(f.logs, null, false);
     scope (exit)
         strict.close();
     auto e = openError(strict, id);
@@ -257,7 +285,7 @@ unittest
         && !strict.stoppedByLoad.get.state.loaded);
     assert(strict.opened.length == 0, "its lease let go");
 
-    auto partial = new ScriptLogs(f.logs, true);
+    auto partial = new ScriptLogs(f.logs, null, true);
     scope (exit)
         partial.close();
     assert(partial.open(DocumentId(id)).lease.records.length == 20);
@@ -280,7 +308,7 @@ unittest
     scope (exit)
         f.close();
     const stream = f.openStream(5).to!uint;
-    auto logs = new ScriptLogs(f.logs, false);
+    auto logs = new ScriptLogs(f.logs, null, false);
     scope (exit)
         logs.close();
     logs.open(DocumentId(stream));

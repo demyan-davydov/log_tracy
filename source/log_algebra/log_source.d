@@ -10,6 +10,7 @@ module log_algebra.log_source;
 
 import domain.document_id : DocumentId;
 import log_algebra.computed_records : ComputedRecords;
+import log_algebra.clock : LogClock;
 import log_algebra.log_ref : LogReading;
 import domain.time_search : TimeInterval;
 import log_algebra.grouping : CompiledGrouping;
@@ -129,6 +130,10 @@ interface LogSource
 
     //! @returns the columns its records are decoded with
     const(ColumnInfo)[] columns() const;
+
+    //! @brief Reads its time by `clock` from now on (a zone given in the middle of a program;
+    //! LogClock.of its time column): what was read by the clock before stays as it was
+    void reclock(LogClock clock);
 
     //! @returns the records of `base` that `filter` matches, up to `limit` of them from the start
     //!   of the base (`forward`) or from its end (`backward`); their reading the one the base
