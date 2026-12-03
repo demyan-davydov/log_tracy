@@ -237,7 +237,10 @@ final class SessionLogs
         atomicStore(_refused, true);
     }
 
-    //! @brief Opens the log at `path`, or gives the one the session already has open there
+    //! @brief Opens the log at `path`, or gives the one the session already has open there, or
+    //! takes the document the store already has of the file (a tab of the window, shared or not;
+    //! not one done for). A log so given is held until close or closeAll: sharing off doesn't let
+    //! it go, and a tab of the session at that path becomes such a log
     //! @param path - absolute and normalized: as a model's path is resolved
     //!   (mcp/arguments.resolvePath); a file, or a file of an archive by its path in it
     //!   (utils/archive/archive_path), never a stream

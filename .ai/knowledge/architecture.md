@@ -301,7 +301,8 @@ ptable  ←  ptable_text  ←  ui
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
   records selected, given by the window, read on the store's thread only while shared: a tab's
   id is a log of `SessionLogs`, the same document; sharing off lets them go, `McpServer.sharingChanged`
-  tells every session on a thread of its own); what their tests
+  tells every session on a thread of its own, but not a tab the model opened by its path too: that
+  is a log of the session like any other); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
@@ -554,8 +555,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   is built again where there was nothing and is nothing; the boxes are marked applied then). In another format a document of its own is read beside it, over
   its bytes where they can't be had again (`Document.reopenedOver`: a stream is not connected
   again), by its path otherwise; the agent's stays as it is. A document opened anew as it asked
-  (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent takes a tab's document only while
-  the user shares the tabs.
+  (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `open_log(path)` takes the document
+  the store has of that file (a tab's too, shared or not: a file is no state of the app;
+  `SessionLogs.takeStored`), never one done for (`DocumentState.doneFor`), and holds it until it
+  closes it; a tab taken by its id while the user shares the tabs is let go when sharing goes off.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its
   calls over to it. Its events are pumped by the window's idle loop
