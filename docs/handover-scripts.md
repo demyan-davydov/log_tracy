@@ -5,18 +5,15 @@
 
 ## Где работа
 
-- Ветка `mcp-squash`, вершина `de27fc9b`, поверх master `fe1bc2a5`. Не запушена, не слита.
-- **Этапы 1 и 2 скриптов не закоммичены** и лежат только в рабочей копии
-  `/Users/demiandavidov/prj/log_tracy`. Не делать stash, reset или checkout: работа пропадет.
-- Файлы этой работы (вывод `git status`):
-  - новые: `source/log_script/` (весь пакет), `source/mcp/run_script.d`,
-    `source/mcp/script_logs.d`, `source/mcp/script_answer.d`, `docs/stories/scripts.md`, этот файл;
-  - измененные: `dub.sdl`, `dub.selections.json` (зависимость `quickjs_ng` 0.2.1),
-    `THIRD-PARTY-NOTICES.txt`, `AGENTS.md`, `.ai/knowledge/architecture.md`, `docs/backlog.md`,
-    `docs/building.md`, `docs/mcp-debug.md`, `docs/stories/mcp.md`, `docs/stories/record-sets.md`,
-    `scripts/build.mjs`, `scripts/utils/mcp-smoke.mjs`, `source/log_algebra/{grouping,leased_log,numbers,predicate}.d`,
-    `source/log_core/column_lookup.d`, `source/mcp/{log_session,logs,query,record_range}.d`,
-    `source/utils/portable_regex.d`.
+- Ветка `mcp-squash`, вершина `f385f2b9` (`mcp-squash: run programs of record sets over logs
+  (log_script, run_script)`), поверх master `fe1bc2a5`. Не запушена, не слита.
+- **Этапы 1 и 2 скриптов закоммичены** одним коммитом `f385f2b9` вместе с этим документом;
+  рабочая копия чистая. В коммит вошли: пакет `source/log_script/`, `source/mcp/run_script.d`,
+  `script_logs.d`, `script_answer.d`, правки `log_algebra`, `log_core/column_lookup.d`,
+  `mcp/{log_session,logs,query,record_range}.d`, `utils/portable_regex.d`, зависимость
+  `quickjs_ng` 0.2.1 (`dub.sdl`, `dub.selections.json`, `THIRD-PARTY-NOTICES.txt`), скрипты
+  `scripts/build.mjs`, `scripts/utils/mcp-smoke.mjs` и документы (`docs/stories/scripts.md`,
+  `AGENTS.md`, `.ai/knowledge/architecture.md` и другие).
 
 ## Что сделано
 
@@ -39,18 +36,27 @@
   Отклоненная находка — в `docs/backlog.md`: «Скрипты AI: поток программы держит замок сессии».
 - Проверено на macOS arm64: `node scripts/test.mjs` (D, JS, `.ai/`) проходит,
   `node scripts/utils/mcp-smoke.mjs` проходит (число и набор через `run_script` по DLT в 20 МБ).
+- Проверено настоящим клиентом (Claude Code, сервер `log-tracy` через окно, 2026-12-03), замечаний
+  нет: подсчет (`Case2.dlt`, 147 fatal, как у `count_by`); набор (12 записей `UDC1`, `more`,
+  времена по оси лога); составной предикат (212, как у `search` в режиме `count`); `null`;
+  ошибки в программе (нет колонки, плохая регулярка) со строкой, кареткой и подсказкой; лог,
+  которого нет; загружающийся лог в 15 ГБ: без `partial` ответ «loading», с `partial` число по
+  загруженной части и пометка; живой поток `tcp://` (logcat): без `partial`, пометка «is a
+  stream: read up to #N, more may have come», второй запуск видит новые записи, число
+  совпало с `search`.
 - В `~/.claude.json` исправлен путь сервера `log-tracy`:
   `/Users/demiandavidov/prj/log_tracy/build/osx-aarch64-debug/log_tracy --mcp`. Новая сессия
-  его подхватит.
+  его подхватит, но только если работает окно приложения из той же папки: `--mcp` без окна
+  завершается с кодом 1 (клиент видит `CONNECTION_CLOSED`). Для сервера без окна нужен
+  `--mcp --headless` (`docs/mcp-debug.md`). После запуска окна или смены аргументов сервер
+  переподключают командой `/mcp` в Claude Code.
 
 ## Что осталось
 
-1. **Проверка настоящим клиентом**: в новой сессии вызвать `run_script` у сервера `log-tracy`
-   (подсчет, набор, ошибка в программе, загружающийся лог, поток). Пока не делалась.
-2. Сборка и тесты на Linux и Windows (этап 1 их еще не прошел; зависимость держит всю ветку).
-3. Коммит этапов 1 и 2 — **только когда пользователь скажет**. Темы коммитов на ветке
-   начинаются с `mcp-squash: `.
-4. Дальше по `scripts.md`, «Этапы»: этап 3 (именованные значения), этап 4 (остальные операции,
+1. Сборка и тесты на Linux и Windows (этап 1 их еще не прошел; зависимость держит всю ветку).
+2. Этапы 1 и 2 закоммичены (`f385f2b9`). Пуш и слияние в master — **только когда пользователь
+   скажет**. Темы коммитов на ветке начинаются с `mcp-squash: `.
+3. Дальше по `scripts.md`, «Этапы»: этап 3 (именованные значения), этап 4 (остальные операции,
    несколько логов, часы), этап 5 (замеры; там же — инверсия приоритетов из backlog). Каждый
    этап начинается с плана в `scripts.md` и согласия пользователя.
 
