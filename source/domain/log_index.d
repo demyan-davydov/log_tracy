@@ -334,10 +334,12 @@ struct LogIndex
     //! records begin (RecordStore.firstOffset), where trim() could cut now (RecordStore.trimBound:
     //! 0, nowhere; trimBoundUnleased), where the bytes the source counts end (ByteSource.State.tail). Also while a
     //! pass runs
-    RingRoom ringRoom() nothrow @nogc
+    //! @param pastScanned - the bounds of a cut past what is split (RecordStore.trim)
+    RingRoom ringRoom(bool pastScanned = false) nothrow @nogc
     {
         auto lock = LockGuard(mutex);
-        return RingRoom(_store.firstOffset, _store.trimBound, _store.trimBoundUnleased, _store.state.tail);
+        return RingRoom(_store.firstOffset, _store.trimBound(pastScanned), _store.trimBoundUnleased(pastScanned),
+            _store.state.tail);
     }
 
     //! The leases of records before `offset` are asked to give their room (RecordStore.askRoom). Also
@@ -487,12 +489,13 @@ struct LogIndex
     //! rows from the top of the views, the files they opened. Not past the bytes held (a lease, a
     //! file opened): their readers read on. The numbers and the positions of what is left stay; a
     //! pass goes on from them. While no pass runs
-    StoreTrim trim(size_t upToOffset)
+    //! @param pastScanned - as RecordStore.trim takes it
+    StoreTrim trim(size_t upToOffset, bool pastScanned = false)
     {
         assert(!busy, "a pass is running");
         synchronized (mutex)
         {
-            const cut = _store.trim(upToOffset);
+            const cut = _store.trim(upToOffset, pastScanned);
             if (cut.moved)
             {
                 const first = _store.first;

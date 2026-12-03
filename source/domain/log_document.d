@@ -504,21 +504,31 @@ class LogDocument : Document
     //! HeadTrimmed (and AttachmentsChanged if files sent in it went), before the view events of
     //! the round, delivered in it. A pass that runs is stopped once they outgrew it by much and the trim frees
     //! something: the trim is made when it ends (passFinished). A document that trims no more
-    //! tells its source to take no more
+    //! tells its source to take no more. One that did, while another holder of its source takes on,
+    //! goes after that one's head instead of its own policy, past what it split too
+    //! (SharedSource.followPoint): or it would keep every byte since
     private void trimRing()
     {
-        if (trimsNoMore || _reopenWanted || (passRunning && _trimCancelAsked))
+        if (_reopenWanted || (passRunning && _trimCancelAsked))
+            return;
+        const follow = _shared is null ? 0 : _shared.followPoint;
+        if (follow == 0 && trimsNoMore)
             return;
         const limit = _index.ringLimit;
         if (limit == 0)
             return;
         // From the first live record, not the head of the source: a source another holds too keeps
         // its bytes, and a cut by its head would stop every pass for nothing
-        const room = _index.ringRoom;
+        const room = _index.ringRoom(follow != 0);
         // The leases keeping what would go are asked for it: it goes at a later poll, once they let go
         if (const wanted = roomWanted(limit, room, _trimPortion))
-            _index.askRoom(wanted);
-        const cut = ringCut(limit, room.head, room.bound, room.tail, _trimPortion);
+            _index.askRoom(follow && follow < wanted ? follow : wanted);
+        auto cut = ringCut(limit, room.head, room.bound, room.tail, _trimPortion);
+        if (follow)
+        {
+            const upTo = follow < room.bound ? follow : room.bound;
+            cut.upTo = upTo > room.head ? upTo : 0;
+        }
         if (cut.upTo == 0)
             return;
         if (passRunning)
@@ -530,7 +540,7 @@ class LogDocument : Document
             }
             return;
         }
-        const rows = _index.trim(cut.upTo);
+        const rows = _index.trim(cut.upTo, follow != 0);
         if (!rows.moved)
             return; // leased, or nothing to cut: a view may lose no row while its bytes go
         _anchors.dropBefore(_index.firstMessage);
@@ -540,9 +550,9 @@ class LogDocument : Document
             _events.publish(AttachmentsChanged());
     }
 
-    //! The document trims its log no more: it failed, or its source is lost (given up by its holder
-    //! too, giveUp). One waiting to be opened anew (ReopenWanted) doesn't trim meanwhile, but
-    //! its source goes on: the document opened anew takes it over
+    //! The document trims its log by its own policy no more: it failed, or its source is lost (given
+    //! up by its holder too, giveUp). One waiting to be opened anew (ReopenWanted) doesn't trim
+    //! meanwhile, but its source goes on: the document opened anew takes it over
     private bool trimsNoMore()
     {
         return _failed || sourceLost;
@@ -5259,6 +5269,62 @@ unittest
     assert(other._index.firstMessage == 2);
     assert(atomicLoad(ring.head) == one._index.ringRoom.head, "both let it go");
     assert(atomicLoad(ring.head) > 0);
+}
+
+@("LogDocument: a document that stopped its capture follows the head of the one beside it that takes on")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import formats.plain_text : PlainTextFormat;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12)); // 108 bytes
+    auto first = new SharedSource(ring);
+    auto one = new LogDocument(first, new PlainTextFormat(), 1);
+    scope (exit)
+        one.destroy();
+    auto other = new LogDocument(first.another(), new PlainTextFormat(), 1);
+    scope (exit)
+        other.destroy();
+    size_t trimmed;
+    one.events.subscribe((const HeadTrimmed e) { ++trimmed; });
+    waitIdle(one);
+    waitIdle(other);
+    assert(one.setAnchor(1, true));
+    const error = uiText("the operation was terminated unexpectedly");
+    one.passFinished(PassFinished(OperationFinished.Result.Failed, error));
+    assert(one._failed && !atomicLoad(ring.stopped), "the other takes on");
+
+    void trimBoth()
+    {
+        foreach (i; 0 .. 2)
+        {
+            other.dispatchEvents();
+            one.dispatchEvents();
+        }
+    }
+
+    {
+        auto lease = one.leaseRecords();
+        ring.write(numberedLines(12, 12)); // lines it never split
+        waitIdle(other);
+        atomicStore(ring.ringLimit, 90);
+        trimBoth();
+        assert(other._index.firstMessage > 12, "past what the first one split");
+        assert(one._index.firstMessage == 0 && atomicLoad(ring.head) == 0 && trimmed == 0, "its lease keeps the head");
+        assert(lease.records.yields, "asked for its room: the capture outgrew the limit by much");
+    }
+    trimBoth();
+    assert(one._index.firstMessage == 12 && one.messageCount == 12, "every record it had is gone");
+    assert(trimmed == 1 && one.exportAnchors.length == 0, "told, the anchor went with its record");
+    assert(atomicLoad(ring.head) == other._index.ringRoom.head && one._index.ringRoom.head == atomicLoad(ring.head),
+        "the head goes as far as the one that takes on");
+
+    other.giveUp(); // nobody follows the capture: neither trims
+    const head = atomicLoad(ring.head);
+    atomicStore(ring.ringLimit, 9);
+    trimBoth();
+    assert(atomicLoad(ring.stopped) && atomicLoad(ring.head) == head);
 }
 
 @("LogDocument: the format of a capture whose head went is told by its live bytes, its records numbered from 0")

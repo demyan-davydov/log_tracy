@@ -257,17 +257,19 @@ final class RecordStore
     //! message is open (holding()), the offset of the last record that can be read; not past the
     //! lowest offset held (RecordHold, a lease too). 0 when nothing may go (no record before the
     //! open message): by the holder, under its lock
-    size_t trimBound() const nothrow @nogc
+    //! @param pastScanned - as for trim(): only what is held bounds the cut then (size_t.max: nothing)
+    size_t trimBound(bool pastScanned = false) const nothrow @nogc
     {
         import std.algorithm.comparison : min;
 
-        return boundBelow(min(_holds.lowest, _leases.lowest));
+        const held = min(_holds.lowest, _leases.lowest);
+        return pastScanned ? held : boundBelow(held);
     }
 
     //! trimBound() if no lease held the log: ditto
-    size_t trimBoundUnleased() const nothrow @nogc
+    size_t trimBoundUnleased(bool pastScanned = false) const nothrow @nogc
     {
-        return boundBelow(_holds.lowest);
+        return pastScanned ? _holds.lowest : boundBelow(_holds.lowest);
     }
 
     //! @brief The leases of records before `offset` are asked to give their room: their readers
@@ -333,20 +335,25 @@ final class RecordStore
     //! bytes of a log that made no record at all. Not past trimBound(): not past the bytes held
     //! (RecordHold, a lease), whose readers read on meanwhile. By the holder, under its lock, while
     //! no reader of its own (a pass, a scan) runs
+    //! @param pastScanned - of a store that takes no more records, whose source another holder lets
+    //! go (SharedSource.followPoint): the cut may be past the bytes split into records and past an
+    //! open message, every record before it goes, the last one too; only what is held bounds it.
+    //! The bytes up to it count as split then, an open message whose head goes closes
     //! @return what went; nothing (StoreTrim.init) if the live bytes begin where they did
-    StoreTrim trim(size_t upToOffset) nothrow @nogc
+    StoreTrim trim(size_t upToOffset, bool pastScanned = false) nothrow @nogc
     {
-        const bound = trimBound;
+        const bound = trimBound(pastScanned);
         if (bound == 0)
             return StoreTrim.init; // held at the first record left, or no record before the open message
         if (upToOffset > bound)
             upToOffset = bound;
         const from = _offsets.first;
-        const readable = length;
+        // Past what was split, the records that can't be read go too
+        const readable = pastScanned ? _offsets.length : length;
         // The offsets of the records ascend
         size_t record = lowerBoundBy!((OffsetIndexItem item) => item.offset)(_offsets, from, readable, upToOffset);
         // Every record starts before the cut: the last one stays while it may reach the cut
-        if (record == readable && readable > from
+        if (!pastScanned && record == readable && readable > from
             && (holding || upToOffset - _offsets[readable - 1].offset <= lastRecordRoom))
             record = readable - 1;
         // The live bytes begin at the first record left; with none left, or none going and the cut
@@ -365,6 +372,15 @@ final class RecordStore
         trimmed.moved = true;
         trimmed.records = record - from;
         _liveFrom = head;
+        if (pastScanned)
+        {
+            if (_parts.holding && _parts.firstOpenRecord < record)
+                _parts.flush();
+            if (_scannedBytes < head)
+                _scannedBytes = head;
+            if (_lastFound < head)
+                _lastFound = head;
+        }
         _offsets.releaseBefore(record);
         _parts.trim(record, head);
         trimmed.transfers = _transfers.trim(record, head);
@@ -1633,6 +1649,75 @@ unittest
     assert(store.trim(100) == StoreTrim(1, false, true) && store.firstOffset == 8);
     destroy(later);
     assert(store.trimBound == 19);
+}
+
+@("RecordStore.trim: a store that scans no more goes past what it split, every record before the cut")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    // one@0, two@4, three@8, 14 split; the bytes after came when it split no more
+    auto source = new RingText("one\ntwo\nthree\n");
+    auto store = new RecordStore(source, new PlainTextFormat());
+    scanAll(store, true);
+    source.add("four\nfive\n");
+
+    assert(store.trim(6, true) == StoreTrim(2, false, true), "among the records: as any cut");
+    assert(store.first == 2 && store.firstOffset == 8 && store.scannedBytes == 14);
+    assert(store.trim(6, true) == StoreTrim.init, "below the head: nothing");
+
+    assert(store.trim(19, true) == StoreTrim(1, false, true), "the last record goes too");
+    assert(store.first == 3 && store.length == 3 && store.records.length == 3 && store.records.first == 3);
+    assert(store.firstOffset == 19 && store.scannedBytes == 19 && source.released == 19);
+    assert(store.trim(19, true) == StoreTrim.init);
+    assert(store.trim(22, true) == StoreTrim(0, false, true) && source.released == 22, "bytes of no record");
+    assert(store.trimBound == 22 && store.trim(22) == StoreTrim.init, "a plain trim goes on as it did");
+    auto lease = store.lease();
+    assert(lease.records.length == lease.records.first);
+}
+
+@("RecordStore.trim: past what was split, the holds and leases still keep their bytes")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new RingText("one\ntwo\nthree\n");
+    auto store = new RecordStore(source, new PlainTextFormat());
+    scanAll(store, true);
+    source.add("four\n");
+    {
+        auto lease = store.lease(); // from the first record
+        assert(store.trim(19, true) == StoreTrim.init && store.first == 0);
+        {
+            auto hold = store.hold(8);
+            assert(payloadOf(lease.records, 0) == "one");
+        }
+    }
+    {
+        auto hold = store.hold(8);
+        assert(store.trim(19, true) == StoreTrim(2, false, true), "up to the bytes held");
+        assert(store.first == 2 && source.released == 8 && payloadOf(store.records, 2) == "three");
+    }
+    assert(store.trim(19, true) == StoreTrim(1, false, true) && source.released == 19);
+}
+
+@("RecordStore.trim: past what was split, an open message before the cut closes and goes, one after stays")
+unittest
+{
+    // x@0, A1@2 open, z@15
+    auto source = new RingText("x\nA1 1/2: he\nz\n");
+    auto store = new RecordStore(source, new PartedText());
+    scanAll(store, false);
+    assert(store.length == 1 && store.holding);
+
+    assert(store.trim(2, true) == StoreTrim(1, false, true));
+    assert(store.holding && store.length == 1, "the cut doesn't reach the message: it waits as before");
+
+    source.add("more\n");
+    assert(store.trim(source.data.length, true) == StoreTrim(2, false, true));
+    assert(!store.holding && store.first == 3 && store.length == 3);
+    assert(source.released == source.data.length && store.scannedBytes == source.data.length);
+    assert(store.records.length == 3 && store.trimBound == source.data.length);
 }
 
 @("RecordStore.askRoom: a lease of records before the offset is asked, a later one begins past it; a file's hold isn't")

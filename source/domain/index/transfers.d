@@ -649,6 +649,19 @@ unittest
     assert(t.length == 2 && (*t)[1].ended && t.inTurnOffsets(1) == [400, 500]);
 }
 
+@("Transfers.trim: a cut past every record lets every transfer and packet go, again with none left")
+unittest
+{
+    Log log;
+    log.add(start(1, 1), data(1, 1), end(1), start(2, 3), data(2, 1)); // records 0 .. 4, the last open
+    auto t = &log.t;
+    assert(t.trim(9, 5000));
+    assert(t.first == 2 && t.length == 2 && t._packets.first == t._packets.length);
+    assert(!t.trim(9, 6000));
+    log.add(data(2, 2));
+    assert(t.length == 3 && !(*t)[2].started, "nothing open is left");
+}
+
 @("Transfers.fits: room for the transfers and the packets of the messages asked for")
 unittest
 {

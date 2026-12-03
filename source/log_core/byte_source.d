@@ -184,8 +184,9 @@ interface RingSource
     //! as it ends; a head released after it ended keeps its disk till close()). A head before the
     //! last one is ignored; `head` is not past the tail of a state.
     //! Every reader of data() must stop at the head first, whoever holds the source (another
-    //! holder of a SharedSource too): a read below it gives zeros on Posix, and on Windows, where
-    //! the memory of the head is let go, it is a fault nobody catches
+    //! holder of a SharedSource too, one that takes no more as well: SharedSource.followPoint):
+    //! a read below it gives zeros on Posix, and on Windows, where the memory of the head is let
+    //! go, it is a fault nobody catches
     void release(size_t head) nothrow @nogc;
 
     //! @brief Takes no more bytes and keeps what it has: the stream ends as if its connection had
