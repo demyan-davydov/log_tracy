@@ -8,7 +8,7 @@ module log_script.script_zones;
 
 import log_algebra.clock : LogClock;
 import log_algebra.core_error : badArgument;
-import log_script.script_api : guarded, JsRecords, plain, plainNull, ScriptRun;
+import log_script.script_api : clockNow, guarded, JsRecords, plain, plainNull, ScriptRun;
 import quickjs_ng;
 import std.typecons : Nullable;
 
@@ -42,7 +42,7 @@ package Value timeZoneMethod(Context context, ref JsRecords self, scope Value[] 
     return guarded(context, "timeZone", (ref ScriptRun run) {
         if (args.length)
             throw badArgument("timeZone", "it takes no arguments", "set.timeZone()");
-        const zone = run.logs.of(self.set.value.reading.log.log, "timeZone").reading.clock.zoneMinutes;
+        const zone = clockNow(run, self.set).zoneMinutes;
         return zone.isNull ? plainNull(context, run, self.set.caveats) : plain(context, run, zone.get, self.set.caveats);
     });
 }

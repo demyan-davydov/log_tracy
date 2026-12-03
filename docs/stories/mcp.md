@@ -453,6 +453,9 @@ Attachments: 1 (use list_attachments)
   `set.timeZone()` читает. Пояс — у файла в пределах сессии (`mcp/log_zones`): другие сессии и окно
   его не видят, после сессии он не хранится (решение пользователя: AI не меняет приложение).
   `open_log` и `list_logs` показывают заданный пояс; остальные инструменты пишут время, как лог.
+- Наборы одного лога (`docs/stories/scripts.md`, «Часть 1»): `first` / `last`, `union` /
+  `intersection` / `difference`, `after` / `before`, `records(from, to)`, `rank`, `timeRange` /
+  `timeRangeBootMs` (обе границы включены).
 
 ### get_columns
 Колонки лога подробно — чтобы модель знала, что есть и как это фильтровать. Аргумент `log`.

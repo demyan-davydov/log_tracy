@@ -104,6 +104,20 @@ private string description(Duration time, size_t tableRows)
         ~ "  re(\"pattern\", \"flags\")     a regular expression of the portable dialect; flags i, s, m\n"
         ~ "  p.and(q), p.or(q), p.not() predicates joined\n"
         ~ "  set.slice(offset, limit)   `limit` records of a set from the position `offset`: to page through it\n"
+        ~ "  set.first(p, n), set.last(p, n) the first / last n (1 if left out) records of a set p matches; the "
+        ~ "scan stops at them\n"
+        ~ "  a.union(b), a.intersection(b), a.difference(b) the records of a or b, of both, of a and not b: sets of "
+        ~ "one log (relate logs by time)\n"
+        ~ "  set.after(r), set.before(r) the records of a set after / before the record r (not it): a record "
+        ~ "(set.at(k)) or its number in the log\n"
+        ~ "  set.records(from, to)      the records of a set numbered from to to, both included\n"
+        ~ "  set.rank(r)                the position of the record r in a set, or null if it is not in it\n"
+        ~ "  set.timeRange(from, to)    the records of a set with a time from to to, UTC, both included (a record on "
+        ~ "the bound of two ranges in a row is in both); a time is one of a set (firstTimeUtc()), milliseconds since "
+        ~ "1970 UTC or a Date, each bound as you like: timeRange(new Date(\"2025-11-03T14:22:00Z\"), t + 5000). "
+        ~ "Write the zone of a Date of a string (Z or +02:00): one without is read in the zone of the machine\n"
+        ~ "  set.timeRangeBootMs(from, to) the same in milliseconds since boot, of a log whose time is since boot "
+        ~ "(dmesg)\n"
         ~ "  saved(\"name\")             the value an earlier program kept under that name (see `name`)\n"
         ~ "  set.at(k)                  the record at the position k of a set, or null\n"
         ~ "  set.materialize([\"id\", …]) a table of the record and the values of these columns of each record "
@@ -135,6 +149,8 @@ private string description(Duration time, size_t tableRows)
         ~ "answer of a set is its count, its first and last records and the first `limit` of them. Examples:\n"
         ~ "  return logs(1).where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
         ~ "  const net = logs(1).where(col(\"tag\").eq(\"Net\")); return net.where(text(re(\"retry\"))).count();\n"
+        ~ "  const crash = logs(1).first(text(re(\"FATAL\"))).at(0);\n"
+        ~ "  return logs(1).before(crash).last(col(\"level\").eq(\"error\"), 5);\n"
         ~ "Pass `name` to keep what the program returns (null is not kept) under that "
         ~ "name in this session, then read it in any later program: `return saved(\"errors\").slice(20, 20);`, "
         ~ "`saved(\"errors\").where(...)`. A set and a record are kept by their numbers: they go stale when their log is "
@@ -629,6 +645,18 @@ unittest
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
     foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "firstBootTimeMs()", "isTimeComparable(", ".at(",
             ".materialize(", "milliseconds"])
+        assert(tool.description.canFind(word), word);
+}
+
+@("run_script: its description tells the sets of one log: first, last, union, after, records, rank, timeRange")
+unittest
+{
+    auto f = Fixture.make("description_sets");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    foreach (word; [".first(", ".last(", ".union(", ".intersection(", ".difference(", ".after(", ".before(",
+            ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "both included"])
         assert(tool.description.canFind(word), word);
 }
 
