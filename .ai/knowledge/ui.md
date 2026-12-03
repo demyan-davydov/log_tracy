@@ -32,7 +32,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   kind-free `StreamStatus` (`StreamStatusChanged`, `domain.document`), `DocumentUi` keeps a
   `StreamMark` (`ui/stream_indicator`: the `StreamIndicator` of it, only for a stream by
   `isStreamAddress` of its path; its first mark is told too, the tab of a document opened anew
-  shows the one before),
+  shows the one before; a tab given to a document open for long, `DocumentUi` joined, starts
+  from the status it told last, `DocumentState.streamStatus`, as its views start from where it
+  is: `MainViewJoined`, `SearchViewJoined`),
   `AppSession` gives it in `workspaceInfoJson` (`"stream"`, null for a file) and tells a change by
   `onStreamStatusChanged`; the pane keeps it (`DocumentPane.stream`), `TabStrip.setStatus` draws
   `.tab-stream` (`icons/stream-*.svg`, fills by `[indicator]` in `style.css`, colors

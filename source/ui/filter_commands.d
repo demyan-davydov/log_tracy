@@ -36,6 +36,7 @@ final class DocumentFilters
     private RuleIdGenerator _ruleIds; // the rules get their ids when they come in
     private bool[] _appliedSets; // the boxes of the sets and rules (by id) when the view was complete
     private bool[RuleId] _appliedRules;
+    private bool _marked; // the view was complete once: the boxes above are what it showed
 
     // The commands return their messages as UiText, the session puts them; what is made as text
     // here (the JSON of the panel, the name of a new set or rule) is put by the TextForUser
@@ -190,8 +191,19 @@ final class DocumentFilters
     //! @brief Takes the sets saved for the log and filters the view with them
     void restore(const(SavedFilter)[] filters)
     {
+        // The view of a log just opened has no filter yet: a cancel of theirs goes back to it
+        if (!_marked)
+            markApplied();
+        if (take(filters))
+            apply();
+    }
+
+    //! @brief Takes the sets saved for the log, without filtering the view by them (viewFilter)
+    //! @return whether they filter it
+    bool take(const(SavedFilter)[] filters)
+    {
         if (!canFilter())
-            return;
+            return false;
         bool changed;
         foreach (ref saved; filters)
         {
@@ -205,8 +217,13 @@ final class DocumentFilters
             _sets ~= set;
         }
         rematch();
-        if (changed)
-            apply();
+        return changed;
+    }
+
+    //! The filter of the view by the sets: null if they filter nothing
+    LogFilter!wchar viewFilter() const
+    {
+        return RuleFilter.compile(_columns, _sets);
     }
 
     //! @brief Removes a set
@@ -269,6 +286,7 @@ final class DocumentFilters
     //! Remembers the boxes as the view shows them: its filter is complete
     void markApplied()
     {
+        _marked = true;
         _appliedSets = _sets.map!(set => set.enabled).array;
         _appliedRules = null;
         foreach (set; _sets)
@@ -277,9 +295,14 @@ final class DocumentFilters
     }
 
     //! Puts the boxes as they were when the view was complete and filters it anew: for a filter the
-    //! user cancelled, which isn't applied, so no box may say it is
+    //! user cancelled, which isn't applied, so no box may say it is. Before it was ever complete (the
+    //! first filter of a tab given to a document open for long, take; restore marks the view of a
+    //! log just opened) they stay: the view shows none
+    //! other, the cancel leaves it as it is
     UiText restoreApplied()
     {
+        if (!_marked)
+            return UiText.init;
         foreach (i, ref set; _sets)
         {
             set.enabled = i < _appliedSets.length && _appliedSets[i];
@@ -542,8 +565,7 @@ final class DocumentFilters
     //! Filters the view with the enabled rules
     private void apply()
     {
-        const columns = _columns;
-        _apply(RuleFilter.compile(columns, _sets)); // null: no filter
+        _apply(viewFilter);
     }
 }
 
@@ -1143,4 +1165,45 @@ unittest
     assert(fx.filters.problemOf(fx.filters.sets[0].rules[0]).empty, "fixed");
     assert(fx.filters.updateRule(0, 0, broken).empty);
     assert(!fx.filters.problemOf(fx.filters.sets[0].rules[0]).empty, "broken again");
+}
+
+@("DocumentFilters.restore: filters the view only when the sets do")
+unittest
+{
+    auto fx = new Fixture();
+    fx.filters.restore(null);
+    assert(fx.applyCount == 0, "nothing to filter by");
+}
+
+@("DocumentFilters.take: the sets taken, the view not filtered by them; viewFilter is their filter")
+unittest
+{
+    auto made = new Fixture();
+    assert(made.filters.newSet().empty && made.filters.addRule(0, appRule("x", "APP1")).empty);
+    const saved = made.filters.saved;
+
+    auto fx = new Fixture();
+    assert(!fx.filters.take(null) && fx.filters.viewFilter is null, "none: nothing filters");
+    assert(fx.filters.take(saved) && fx.filters.sets.length == 1, "they filter the view");
+    assert(fx.filters.viewFilter !is null && fx.applyCount == 0, "the view is filtered by whoever took them");
+}
+
+@("DocumentFilters.restoreApplied: nothing applied yet, the boxes stay as they are")
+unittest
+{
+    auto made = new Fixture();
+    assert(made.filters.newSet().empty && made.filters.addRule(0, appRule("x", "APP1")).empty);
+
+    auto fx = new Fixture();
+    assert(fx.filters.take(made.filters.saved));
+    assert(fx.filters.restoreApplied().empty);
+    assert(fx.filters.sets[0].enabled && fx.filters.sets[0].rules[0].enabled, "kept: the view never showed others");
+    assert(fx.applyCount == 0, "nothing to go back to");
+
+    // Restored with a log just opened: its view had no filter before them, a cancel goes back to it
+    auto opened = new Fixture();
+    opened.filters.restore(made.filters.saved);
+    assert(opened.applied !is null);
+    assert(opened.filters.restoreApplied().empty);
+    assert(!opened.filters.sets[0].enabled && opened.applied is null, "the boxes and the view as the log opened");
 }

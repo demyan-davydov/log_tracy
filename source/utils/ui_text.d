@@ -16,7 +16,7 @@ struct UiText
                                 /// as it is, also a const one (an event, a view)
 
     /// Whether there is no text (no error)
-    bool empty() const pure nothrow @nogc @safe => text.length == 0;
+    bool empty() const scope pure nothrow @nogc @safe => text.length == 0;
 
     /// The text as an immutable one, to be a parameter of another
     immutable(UiText) frozen() const pure nothrow @safe => immutable UiText(text, plain, names, values);

@@ -295,6 +295,15 @@ struct FormatInfo
     bool readsHead;
 }
 
+//! Where the format choice a log is opened with comes from
+enum ChoiceOrigin : ubyte
+{
+    given, //< remembered, or a finding's: one that can't read the log gives way to detection
+    picked, //< by the user (its id only): the variant and the encoding are the log's, no other stands in
+    detected, //< detected before: the document it is opened anew in place of was (its first bytes
+              //< telling the format, or not), as a choice chosen stays chosen
+}
+
 //! The format a file was opened with, to open it the same way again:
 //! the detector (FormatInfo.id), the variant it created and the encoding of
 //! the text it read

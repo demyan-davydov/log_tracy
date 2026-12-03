@@ -1,14 +1,16 @@
 //! SharedSource: one source of bytes held by several, closed by the last of them. A stream
-//! opened anew by another format keeps its capture so.
+//! read by another format keeps its capture so: opened anew in its place, or read beside it.
 module log_core.shared_source;
 
-import core.atomic : atomicLoad, atomicOp;
+import core.sync.mutex : Mutex;
 import log_core.byte_source : ByteSource, PolledSource, RingSource;
 
 //! @brief A holder of a source others hold too: the source is closed when the last one is.
-//! Each holder is an object of its own, closed once. Only one of them polls at a time (the
-//! document that follows the source), and only that one releases its head (RingSource), only
-//! while no other holds it: a source that keeps every byte has a limit of 0
+//! Each holder is an object of its own, closed once. Each one may poll it (the documents that
+//! follow it, on one thread: a poll only takes in what came). The head of a ring (RingSource) goes
+//! as far as every holder open let it go, each from the head the source had when it began (at a
+//! release or a poll, on the thread that polls: not when a holder closes); the source stops taking
+//! once every holder open asked it to. A source that keeps every byte has a limit of 0
 final class SharedSource : ByteSource, PolledSource, RingSource
 {
     override bool isStream() const pure nothrow @nogc => _core.source.isStream;
@@ -17,18 +19,24 @@ final class SharedSource : ByteSource, PolledSource, RingSource
     private static final class Core
     {
         ByteSource source;
-        shared size_t holders;
+        Mutex lock; // of `holders` and of what each of them let go and asked
+        SharedSource[] holders; // those open
+        bool releaseDue; // one closed: the head may go further, at the next poll (under the lock)
     }
 
     private Core _core;
     private bool _closed; // this holder let the source go
+    private size_t _released; // the head this holder let go up to (under the lock)
+    private bool _stopAsked; // this holder asked the source to take no more (under the lock)
 
     //! @param source - owned from now on by the holders
     this(ByteSource source)
     {
         _core = new Core;
         _core.source = source;
-        _core.holders = 1;
+        _core.lock = new Mutex;
+        _core.holders = [this];
+        _released = source.state.head;
     }
 
     private this(Core core)
@@ -36,12 +44,17 @@ final class SharedSource : ByteSource, PolledSource, RingSource
         _core = core;
     }
 
-    //! Another holder of the same source
+    //! Another holder of the same source: it reads from the head the source has now
     SharedSource another()
     {
         assert(!_closed, "a holder that let go gives no other");
-        atomicOp!"+="(_core.holders, 1);
-        return new SharedSource(_core);
+        auto holder = new SharedSource(_core);
+        _core.lock.lock_nothrow();
+        scope (exit)
+            _core.lock.unlock_nothrow();
+        holder._released = _core.source.state.head;
+        _core.holders ~= holder;
+        return holder;
     }
 
     override const(ubyte)[] data() const pure nothrow @nogc
@@ -60,6 +73,17 @@ final class SharedSource : ByteSource, PolledSource, RingSource
     {
         if (_closed) // as data(): this holder let it go
             return;
+        {
+            // What a holder that closed held back goes on this thread, the one that grows the source
+            _core.lock.lock_nothrow();
+            scope (exit)
+                _core.lock.unlock_nothrow();
+            if (_core.releaseDue)
+            {
+                _core.releaseDue = false;
+                releaseShared();
+            }
+        }
         if (auto polled = cast(PolledSource) _core.source)
             polled.poll();
     }
@@ -76,32 +100,88 @@ final class SharedSource : ByteSource, PolledSource, RingSource
         return ring is null ? 0 : ring.limit;
     }
 
-    //! Released by the one holder only: while another holds it too (a document opened anew over the
-    //! capture, a lease or a file being saved of the one before that outlived it), it may read
-    //! below the new head: the holds of one store are not known to the other
+    //! This holder reads nothing before `head` from now on: the head of the source goes as far as
+    //! every holder open let it go (another one, a document read beside this one or the one before
+    //! it whose lease or file being saved outlived it, may read below: the holds of one store are
+    //! not known to the other)
     override void release(size_t head) nothrow @nogc
     {
-        if (_closed || atomicLoad(_core.holders) > 1)
+        if (_closed)
             return;
-        if (auto ring = cast(RingSource) _core.source)
-            ring.release(head);
+        _core.lock.lock_nothrow();
+        scope (exit)
+            _core.lock.unlock_nothrow();
+        if (head > _released)
+            _released = head;
+        releaseShared();
     }
 
+    //! This holder will follow the source no more: it takes no more bytes once every holder open
+    //! asked the same
     override void stopTaking() nothrow
     {
         if (_closed)
             return;
-        if (auto ring = cast(RingSource) _core.source)
-            ring.stopTaking();
+        _core.lock.lock_nothrow();
+        scope (exit)
+            _core.lock.unlock_nothrow();
+        _stopAsked = true;
+        stopIfAllAsked();
     }
 
     override void close() nothrow
     {
+        import std.algorithm.mutation : remove, SwapStrategy;
+        import std.algorithm.searching : countUntil;
+
         if (_closed)
             return;
         _closed = true;
-        if (atomicOp!"-="(_core.holders, 1) == 0)
+        bool last;
+        {
+            _core.lock.lock_nothrow();
+            scope (exit)
+                _core.lock.unlock_nothrow();
+            const at = _core.holders.countUntil!(h => h is this);
+            _core.holders = _core.holders.remove!(SwapStrategy.unstable)(at);
+            last = _core.holders.length == 0;
+            // What the others asked is done. What this one held back goes at the next poll or
+            // release of one left: a holder closes on any thread (the store of a document, as its
+            // last lease goes), the head is let go on the thread that grows the source
+            if (!last)
+            {
+                _core.releaseDue = true;
+                stopIfAllAsked();
+            }
+        }
+        if (last)
             _core.source.close();
+    }
+
+    // The head of the source to where every holder open let it go; under the lock
+    private void releaseShared() nothrow @nogc
+    {
+        auto ring = cast(RingSource) _core.source;
+        if (ring is null)
+            return;
+        size_t head = size_t.max;
+        foreach (holder; _core.holders)
+            if (holder._released < head)
+                head = holder._released;
+        if (head != size_t.max)
+            ring.release(head); // one before its last is ignored
+    }
+
+    // The source takes no more once every holder open asked; under the lock
+    private void stopIfAllAsked() nothrow
+    {
+        auto ring = cast(RingSource) _core.source;
+        if (ring is null)
+            return;
+        foreach (holder; _core.holders)
+            if (!holder._stopAsked)
+                return;
+        ring.stopTaking();
     }
 }
 
@@ -166,20 +246,19 @@ unittest
 
     // A holder that let go releases nothing and stops nothing: the other follows the source
     auto other = shared_.another();
-    other.close();
+    other.close(); // the one left asked to stop already: stopped again
     ring.stopped = false;
     other.release(9);
     other.stopTaking();
     assert(ring.head == 7 && !ring.stopped);
 
-    // While two hold it, neither releases: the other may read below the new head
     auto second = shared_.another();
-    shared_.release(9);
     second.release(9);
-    assert(ring.head == 7, "released by the one holder only");
-    second.close();
     shared_.release(9);
-    assert(ring.head == 9);
+    assert(ring.head == 9, "released once both let it go");
+    second.close();
+    shared_.release(10);
+    assert(ring.head == 10);
 
     static final class Plain : ByteSource
     {
@@ -205,6 +284,116 @@ unittest
     plain.release(5); // nothing to give back
     plain.stopTaking();
     assert(plain.state.head == 0);
+}
+
+version (unittest)
+{
+    // A ring whose head is the last released, its taking stopped or not
+    private final class TestRing : ByteSource, PolledSource, RingSource
+    {
+        override bool isStream() const pure nothrow @nogc => true;
+
+        size_t head;
+        bool stopped;
+        int polls;
+
+        override const(ubyte)[] data() const pure nothrow @nogc
+        {
+            return null;
+        }
+
+        override State state() const nothrow @nogc
+        {
+            auto state = State(100, Flow.expectsMore, Link.online);
+            state.head = head;
+            return state;
+        }
+
+        override void poll()
+        {
+            ++polls;
+        }
+
+        override bool truncated() const nothrow @nogc
+        {
+            return false;
+        }
+
+        override void close() nothrow
+        {
+        }
+
+        override size_t limit() const nothrow @nogc
+        {
+            return 50;
+        }
+
+        override void release(size_t head) nothrow @nogc
+        {
+            this.head = head;
+        }
+
+        override void stopTaking() nothrow
+        {
+            stopped = true;
+        }
+    }
+}
+
+@("SharedSource: the head goes as far as every holder let it go, a holder that closed holds nothing back")
+unittest
+{
+    auto ring = new TestRing;
+    auto first = new SharedSource(ring);
+    auto second = first.another();
+
+    first.release(9);
+    assert(ring.head == 0, "the second reads from the start still");
+    second.release(5);
+    assert(ring.head == 5, "as far as both let it go");
+    second.release(12);
+    assert(ring.head == 9);
+    first.release(4); // before its last: nothing
+    assert(ring.head == 9);
+    first.release(15);
+    assert(ring.head == 12);
+    second.close();
+    assert(ring.head == 12, "a holder closes on any thread: the head goes on the thread of those left");
+    first.poll();
+    assert(ring.head == 15, "at the next poll of the one left, which may trim no more");
+
+    // Another holder reads from the head as it is: it holds back what is after it only
+    auto third = first.another();
+    first.release(20);
+    assert(ring.head == 15);
+    third.release(18);
+    assert(ring.head == 18);
+    third.close();
+    first.poll();
+    assert(ring.head == 20);
+}
+
+@("SharedSource: each holder polls its source, the source stops taking once every holder asked")
+unittest
+{
+    auto ring = new TestRing;
+    auto first = new SharedSource(ring);
+    auto second = first.another();
+    first.poll();
+    second.poll();
+    assert(ring.polls == 2, "two documents follow it, each polls");
+
+    first.stopTaking();
+    assert(!ring.stopped, "the second follows it still");
+    second.stopTaking();
+    assert(ring.stopped);
+
+    auto other = new TestRing;
+    auto a = new SharedSource(other);
+    auto b = a.another();
+    a.stopTaking();
+    b.close();
+    assert(other.stopped, "the one left asked already");
 }
 
 @("SharedSource: the source is closed by the last holder, each closes once, all see its bytes")

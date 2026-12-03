@@ -33,8 +33,10 @@ struct Anchors
             throw new Exception(
                 "Invalid anchors length: " ~ anchors.length.to!string ~ ", max: " ~ MaxAnchors
                     .to!string);
+        // Added to those it has (a tab joining a document that has some): no more than fit
         foreach (offset; anchors)
-            _anchors[offset] = void[0].init;
+            if (_anchors.length < MaxAnchors || has(offset))
+                _anchors[offset] = void[0].init;
 
         _anchors.rehash();
     }
@@ -97,4 +99,22 @@ unittest
     assert(!anchors.has(0) && !anchors.has(20) && anchors.has(30) && anchors.length == Anchors.MaxAnchors - 3);
     assert(anchors.set(1000, true), "room again");
     assert(!anchors.dropBefore(25), "none left before it");
+}
+
+@("Anchors.importAnchors: added to those it has until it is full, no more")
+unittest
+{
+    Anchors anchors;
+    foreach (i; 0 .. 10)
+        anchors.set(i, true);
+    size_t[] more;
+    foreach (i; 0 .. 10)
+        more ~= 100 + i;
+    anchors.importAnchors(more);
+    assert(anchors.length == Anchors.MaxAnchors);
+    foreach (i; 0 .. 10)
+        assert(anchors.has(i), "the ones it had stay");
+    assert(!anchors.set(1000, true), "full");
+    anchors.importAnchors([3, 5]);
+    assert(anchors.length == Anchors.MaxAnchors, "those it has take no room");
 }

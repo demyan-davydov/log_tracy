@@ -2,9 +2,10 @@
 //! while the file loads, a filter runs, after a failure or the loss of the file, and why a
 //! stream with no record waits.
 //!
-//! Input: the operation events of the document (StreamWaitChanged too) and the user's intents
-//! (CancelPressed). Output: MainViewModel shown through MainViewSink, and
-//! requests to the document through MainViewCommands. The machine knows nothing
+//! Input: the operation events of the document (StreamWaitChanged too), where a document open for
+//! long is when the view joins it (MainViewJoined), and the user's intents (CancelPressed).
+//! Output: MainViewModel shown through MainViewSink, and requests to the document through
+//! MainViewCommands. The machine knows nothing
 //! about Sciter or the Document implementation, so it is tested in isolation.
 //!
 //! Transitions follow the facts reported by the document, not the requests:
@@ -13,8 +14,8 @@
 module ui.main_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
-import domain.document : ContentGrown, Document, OperationFinished, OperationProgress, OperationStarted, SourceLost,
-    StreamWait, StreamWaitChanged;
+import domain.document : ContentGrown, Document, DocumentState, OperationFinished, OperationProgress, OperationStarted,
+    SourceLost, StreamWait, StreamWaitChanged;
 
 import std.json : JSONValue;
 import utils.ui_text : plainText, say, TextForUser, UiText;
@@ -152,6 +153,13 @@ struct CancelPressed
 {
 }
 
+/// The view is shown over a document open for long (one an AI session held without a tab), right
+/// after the machine starts: the events that told its state are gone, `state` tells it
+struct MainViewJoined
+{
+    DocumentState state;
+}
+
 struct MainViewContext
 {
     MainViewSink view;
@@ -275,6 +283,23 @@ struct Loading
     Transition on(in SourceLost e, ref MainViewContext c)
     {
         return To!Lost;
+    }
+
+    /// Where the document is: loaded, lost, done for, or still loading (its end is told yet)
+    Transition on(in MainViewJoined e, ref MainViewContext c)
+    {
+        c.wait = e.state.streamWait;
+        if (e.state.sourceLost)
+            return To!Lost;
+        if (!e.state.error.empty)
+        {
+            c.error = e.state.error;
+            return To!LoadFailed;
+        }
+        if (e.state.loaded)
+            return To!Ready;
+        showLoading(c);
+        return NoTransition;
     }
 }
 
@@ -862,4 +887,48 @@ unittest
     assert(f.sink.last.match!((StreamConnectingView v) => !v.loading, _ => false));
     f.process(StreamWaitChanged(StreamWait.waiting));
     assert(f.sink.last.match!((StreamWaitingView v) => !v.loading, _ => false));
+}
+
+@("MainViewFsm: joined to a document loaded long ago it shows the messages, or why its stream waits")
+unittest
+{
+    DocumentState state;
+    state.loaded = true;
+    auto f = Fixture.started();
+    f.process(MainViewJoined(state));
+    assert(f.sink.last == MainViewModel(ReadyView(1)));
+    f.start(filterOperation); // the filter applied to it: the view follows it
+    assert(f.sink.last == MainViewModel(FilteringView(0, 2)));
+
+    state.streamWait = StreamWait.waiting;
+    auto stream = Fixture.started(true);
+    stream.process(MainViewJoined(state));
+    assert(stream.sink.last == MainViewModel(StreamWaitingView(false, true)));
+}
+
+@("MainViewFsm: joined to a document that loads it shows the load until its end")
+unittest
+{
+    auto f = Fixture.started();
+    f.process(MainViewJoined(DocumentState.init));
+    assert(f.sink.last == MainViewModel(LoadingFileView(0, 1)));
+    f.finish(loadOperation, Result.Completed);
+    assert(f.sink.last == MainViewModel(ReadyView(1)));
+}
+
+@("MainViewFsm: joined to a document lost or failed it shows so")
+unittest
+{
+    DocumentState lost;
+    lost.loaded = true;
+    lost.sourceLost = true;
+    auto f = Fixture.started();
+    f.process(MainViewJoined(lost));
+    assert(f.sink.last == MainViewModel(SourceLostView()));
+
+    DocumentState failed;
+    failed.error = plainText("broken");
+    auto g = Fixture.started();
+    g.process(MainViewJoined(failed));
+    assert(g.sink.last == MainViewModel(LoadFailedView(plainText("broken"))));
 }

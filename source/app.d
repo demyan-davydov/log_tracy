@@ -8,7 +8,7 @@ import ui.app_resources : appResource, appResourceUrl;
 import domain.document : Document;
 import domain.document_store : DocumentStore;
 import domain.log_document : LogDocument;
-import log_core.log_format : FormatChoice;
+import log_core.log_format : ChoiceOrigin, FormatChoice;
 import ui.app_menu : hostMenuPlatform, windowMenu;
 import ui.app_session : AppSession;
 import ui.main_window;
@@ -43,7 +43,7 @@ private AppSession newSession(AppSettings settings, DocumentStore documents, out
 	import std.process : environment;
 
 	auto session = new AppSession(settings, documents,
-		(string path, FormatChoice choice, bool byHand) => cast(Document) new LogDocument(path, choice, byHand));
+		(string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
 	// UI_PLATFORM=windows|linux: the interface of that platform (the menu, the styles of ui-platform),
 	// for a try on any platform; the OS stays what it is (Cmd or Ctrl, the native menu of macOS)
 	session.showMenu(windowMenu(hostMenuPlatform(), environment.get("UI_PLATFORM", "")));

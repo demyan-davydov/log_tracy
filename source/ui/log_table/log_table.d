@@ -234,14 +234,14 @@ version (unittest)
         import domain.document : Document;
         import domain.document_store : DocumentStore;
         import domain.log_document : LogDocument;
-        import log_core.log_format : FormatChoice;
+        import log_core.log_format : ChoiceOrigin, FormatChoice;
         import ui.app_settings : AppSettings;
 
         TestLog log;
         log.path = buildPath(tempDir(), name);
         write(log.path, "a line of the log with some words in it\n".replicate(lines));
         log.session = new AppSession(AppSettings.init, new DocumentStore(),
-            (string path, FormatChoice choice, bool byHand) => cast(Document) new LogDocument(path, choice, byHand), (in AppSettings s) {});
+            (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin), (in AppSettings s) {});
         log.id = log.session.openFile(log.path).docId;
         foreach (attempt; 0 .. 500)
         {

@@ -33,7 +33,7 @@ import domain.stream_report : StreamReport;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
 import log_core.source_open : openByteSource;
-import log_core.log_format : ColumnInfo, FormatChoice, LogFormat;
+import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, LogFormat;
 
 import utils.lock_guard;
 
@@ -94,6 +94,9 @@ class LogDocument : Document
 
     private PendingRequest _pendingViewFilter;
     private PendingRequest _pendingSearch;
+    // A cancel or a failure left the main view incomplete (stopViewFilter), the search view
+    // empty (stopSearch): no pass fills them until a filter, or a search, is asked for
+    private bool _viewStopped, _searchStopped;
     // The messages whose anchor was set or cleared while a pass ran: _anchors has them
     // already, the index gets them once the pass stops (applyPending), each once
     private size_t[] _pendingAnchors;
@@ -139,6 +142,7 @@ class LogDocument : Document
     private HeldWait _heldWait; // when a message of ranges has held the rows too long
     private string _path; // the "path" the document was opened by
     private bool _guess; // the format was told by no byte (formatTentative)
+    private bool _detected; // the format was detected, not chosen (formatDetected)
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
     private SharedSource _shared; // the source of a stream or of a file unpacked, which a document opened anew may hold too
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
@@ -156,10 +160,10 @@ class LogDocument : Document
 
     //! @brief Opens the file in the format chosen before, or detects it
     //! @param choice - the format to open with; unset: detect it
-    //! @param byHand - `choice` is a format the user picked (its id only): the variant and the
-    //! encoding are chosen by the file, and a format that can't read it is an error
+    //! @param origin - where `choice` comes from: picked by the user (its id only), the variant and
+    //! the encoding are chosen by the file, and a format that can't read it is an error
     //! @throws Exception if the file can't be opened or its format is unknown
-    this(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
+    this(string path, FormatChoice choice = FormatChoice.init, ChoiceOrigin origin = ChoiceOrigin.given)
     {
         auto source = openByteSource(path);
         // Bytes that are made as they are read, a stream or a file being unpacked from an archive: kept
@@ -167,11 +171,11 @@ class LogDocument : Document
         // or another format picked, which then neither loses them nor unpacks them again
         if (source.isStream || source.state.filling)
             source = new SharedSource(source);
-        this(path, source, choice, byHand);
+        this(path, source, choice, origin);
     }
 
     //! As the public one, over the source of `path` already made, which it owns
-    private this(string path, ByteSource source, FormatChoice choice, bool byHand)
+    private this(string path, ByteSource source, FormatChoice choice, ChoiceOrigin origin)
     {
         scope (failure)
             source.close();
@@ -187,7 +191,7 @@ class LogDocument : Document
         // variant) is detected again instead of locking the file out
         LogFormat format;
         const descriptions = choice.descriptions;
-        if (choice.isSet && byHand)
+        if (choice.isSet && origin == ChoiceOrigin.picked)
         {
             // Picked by the user: the variant and the encoding are the file's for that format, and no
             // other format stands in its place if it can't read the file
@@ -212,6 +216,7 @@ class LogDocument : Document
             choice.descriptions = null;
         this(source, format);
         _path = path;
+        _detected = detected || origin == ChoiceOrigin.detected; // what detected it before: detected
         if (detectLater)
         {
             _firstBytes = FirstBytes(name, detected ? null : choice.id);
@@ -236,6 +241,11 @@ class LogDocument : Document
         return _guess;
     }
 
+    override bool formatDetected() const pure nothrow @nogc
+    {
+        return _detected;
+    }
+
     override string detectedStreamFormat()
     {
         // Asked at every progress of the File Info
@@ -248,9 +258,9 @@ class LogDocument : Document
         stopTakingIfDone();
     }
 
-    override Document reopenedOver(FormatChoice choice, bool byHand)
+    override Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)
     {
-        return _shared is null ? null : new LogDocument(_path, _shared.another(), choice, byHand);
+        return _shared is null ? null : new LogDocument(_path, _shared.another(), choice, origin);
     }
 
     override FormatChoice formatChoice() const pure nothrow @nogc
@@ -676,6 +686,8 @@ class LogDocument : Document
         state.sourceLost = sourceLost;
         state.error = _failure;
         state.openedTrimmed = _openedTrimmed;
+        state.streamWait = _report.toldWait;
+        state.streamStatusTold = _report.toldStatus(state.streamStatus);
         return state;
     }
 
@@ -712,6 +724,41 @@ class LogDocument : Document
             return;
         _pendingSearch = PendingRequest(filter, true);
         applyPending();
+    }
+
+    override bool filterAnew(LogFilter!wchar viewFilter, const(size_t)[] anchors)
+    {
+        if (sourceLost || _failed)
+            return false;
+        const had = _anchors.length;
+        _anchors.importAnchors(anchors); // taken by the passes asked below, as many as fit
+        const anchored = _anchors.length > had; // one it hadn't: to be listed
+        // As it will be once what is asked already is applied; a view a cancel or a failure left
+        // stopped is built anew too
+        const filtered = _viewStopped
+            || (_pendingViewFilter.requested ? _pendingViewFilter.filter !is null : _viewFilter !is null);
+        const searched = _searchStopped
+            || (_pendingSearch.requested ? _pendingSearch.filter !is null : _searchFilter !is null);
+        const main = viewFilter !is null || filtered;
+        if (main)
+        {
+            // Its pass lists the anchors, the search view restarts with none: the search of before
+            // is not repeated over it
+            _pendingViewFilter = PendingRequest(viewFilter, true);
+            _pendingSearch = PendingRequest.init;
+            _searchFilter = null;
+        }
+        else if (searched)
+        {
+            // Results of before are replaced: told, so the view is shown anew. A view left empty
+            // only grows by the anchors: quietly
+            const replaced = _pendingSearch.requested ? _pendingSearch.filter !is null : _searchFilter !is null;
+            _pendingSearch = PendingRequest(null, true, !replaced && !_searching);
+        }
+        else if (anchored)
+            rebuildViews(false, true); // the search view lists them, no operation told
+        applyPending();
+        return main;
     }
 
     override const(LogFilter!wchar) searchFilter()
@@ -764,6 +811,7 @@ class LogDocument : Document
             finish(Operation.BuildSearchIndex, OperationFinished.Result.Cancelled);
             finish(Operation.BuildFilterIndex, OperationFinished.Result.Cancelled); // replaced before its end
             _index.setViewFilter(filter, Anchors(_anchors)); // a snapshot for the worker
+            _viewStopped = _searchStopped = false; // the search restarts with the view
             _viewFilter = filter;
             _searchFilter = null;
             start(Operation.BuildFilterIndex);
@@ -776,6 +824,7 @@ class LogDocument : Document
             if (!quiet)
                 finish(Operation.BuildSearchIndex, OperationFinished.Result.Cancelled); // replaced before its end
             _index.setSearchFilter(filter, Anchors(_anchors));
+            _searchStopped = false;
             _searchFilter = filter;
             if (!quiet)
                 start(Operation.BuildSearchIndex);
@@ -876,6 +925,7 @@ class LogDocument : Document
         if (!_searching)
             return;
         _index.stopSearch();
+        _searchStopped = true;
         _searchFilter = null;
         finish(Operation.BuildSearchIndex, result, error);
     }
@@ -938,6 +988,7 @@ class LogDocument : Document
             {
                 dropSearch(Result.Cancelled);
                 _index.stopViewFilter(); // the view keeps what was found, incomplete
+                _viewStopped = _searchStopped = true;
                 finish(Operation.BuildFilterIndex, Result.Cancelled);
             }
             else if (cancelSearch)
@@ -957,6 +1008,7 @@ class LogDocument : Document
             {
                 dropSearch(Result.Failed, error);
                 _index.stopViewFilter(); // the view keeps what was found, incomplete
+                _viewStopped = _searchStopped = true;
                 finish(Operation.BuildFilterIndex, Result.Failed, error);
                 break;
             }
@@ -974,6 +1026,7 @@ class LogDocument : Document
             if (_filtering)
             {
                 _index.stopViewFilter();
+                _viewStopped = _searchStopped = true;
                 finish(Operation.BuildFilterIndex, Result.Failed, error);
             }
             break;
@@ -1519,6 +1572,28 @@ version (unittest)
     }
 }
 
+@("LogDocument.formatDetected: opened with no choice, detected; by a choice, not")
+unittest
+{
+    import std.file : remove;
+
+    auto path = writeTestDlt("dlt_document_detected.dlt", 10);
+    scope (exit)
+        remove(path);
+    auto detected = new LogDocument(path);
+    scope (exit)
+        detected.destroy();
+    assert(detected.formatDetected);
+    auto chosen = new LogDocument(path, detected.formatChoice);
+    scope (exit)
+        chosen.destroy();
+    assert(!chosen.formatDetected);
+    auto told = new LogDocument(path, detected.formatChoice, ChoiceOrigin.detected);
+    scope (exit)
+        told.destroy();
+    assert(told.formatDetected, "detected before (told by its first bytes): detected");
+}
+
 @("LogDocument: a format picked by hand opens the file in it, the variant and the encoding the file has")
 unittest
 {
@@ -1530,7 +1605,7 @@ unittest
     scope (exit)
         remove(path);
 
-    auto doc = new LogDocument(path, FormatChoice("text"), true);
+    auto doc = new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     assert(doc.formatChoice == FormatChoice("text"), "not logcat, which detection would pick");
@@ -1553,10 +1628,10 @@ unittest
     scope (exit)
         remove(path);
 
-    auto e = collectException!FormatException(new LogDocument(path, FormatChoice("nope"), true));
+    auto e = collectException!FormatException(new LogDocument(path, FormatChoice("nope"), ChoiceOrigin.picked));
     assert(e !is null && e.kind == FormatException.Kind.unreadable);
     // The one saved before that this build can't make is detected again: not locked out
-    auto saved = new LogDocument(path, FormatChoice("nope"), false);
+    auto saved = new LogDocument(path, FormatChoice("nope"), ChoiceOrigin.given);
     scope (exit)
         saved.destroy();
     assert(saved.formatChoice.id == "text");
@@ -2042,9 +2117,10 @@ version (unittest)
     }
 
     //! Opens the file at `path` with the test clock, set to now: after the file was opened
-    private LogDocument openWithTestClock(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
+    private LogDocument openWithTestClock(string path, FormatChoice choice = FormatChoice.init,
+        ChoiceOrigin origin = ChoiceOrigin.given)
     {
-        auto doc = new LogDocument(path, choice, byHand);
+        auto doc = new LogDocument(path, choice, origin);
         testNow = MonoTime.currTime;
         doc._clock = &testClock;
         return doc;
@@ -2187,7 +2263,7 @@ unittest
     scope (exit)
         server.close();
     const address = "tcp://127.0.0.1:" ~ server.port.to!string;
-    auto doc = new LogDocument(address, FormatChoice("text"), true);
+    auto doc = new LogDocument(address, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     auto client = server.accept();
@@ -2384,7 +2460,7 @@ unittest
     auto server = new LocalServer;
     const port = server.port;
     server.close(); // nobody listens: refused
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), true);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
@@ -2404,6 +2480,29 @@ unittest
     assert(told[$ - 1] == StreamWait.none && doc.messageCount == 1, told.to!string);
 }
 
+@("LogDocument.state: what was told of the stream last, its status and why it waits")
+unittest
+{
+    import log_core.tcp_transport : LocalServer;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    const port = server.port;
+    server.close(); // nobody listens: refused
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
+    scope (exit)
+        doc.destroy();
+    assert(!doc.state.streamStatusTold, "nothing told before the first dispatch");
+    StreamWait[] waits;
+    StreamStatus[] statuses;
+    doc.events.subscribe((const StreamWaitChanged e) { waits ~= e.wait; });
+    doc.events.subscribe((const StreamStatusChanged e) { statuses ~= e.status; });
+    dispatchUntil(doc, () => waits.length >= 1 && statuses.length >= 1);
+    const state = doc.state;
+    assert(state.streamWait == waits[$ - 1] && state.streamWait == StreamWait.connecting);
+    assert(state.streamStatusTold && state.streamStatus == statuses[$ - 1]);
+}
+
 @("LogDocument: bytes with no whole record leave why a stream waits as it is, told once")
 unittest
 {
@@ -2415,7 +2514,7 @@ unittest
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     StreamWait[] told;
@@ -2447,13 +2546,13 @@ unittest
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     auto client = server.accept();
     send(client, "one\ntwo\n");
     client.close(); // the server sends once and goes: what it sent can't be had again
     dispatchUntil(doc, () => doc.messageCount == 2);
 
-    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), true);
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
     assert(anew !is null);
     doc.destroy(); // the one before lets the capture go, the new one holds it
     scope (exit)
@@ -2469,7 +2568,7 @@ unittest
     auto file = new LogDocument(path);
     scope (exit)
         file.destroy();
-    assert(file.reopenedOver(FormatChoice("text"), true) is null, "a file is opened by its path");
+    assert(file.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked) is null, "a file is opened by its path");
 }
 
 @("LogDocument.reopenedOver: over the bytes of a file of an archive, not unpacked again")
@@ -2487,7 +2586,7 @@ unittest
     const zip = buildPath(folder, "a.zip");
     write(zip, zipOf("a.log", textOf(1000)));
     auto doc = new LogDocument(archiveMemberPath(zip, "a.log"));
-    auto anew = doc.reopenedOver(FormatChoice("text"), true);
+    auto anew = doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
     doc.destroy();
     assert(anew !is null, "the bytes unpacked are kept for it");
     anew.destroy();
@@ -2526,7 +2625,7 @@ unittest
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     assert(doc.detectedStreamFormat == "", "nothing to tell it by");
@@ -2818,7 +2917,7 @@ unittest
     write(path, "");
     scope (exit)
         remove(path);
-    auto doc = openWithTestClock(path, FormatChoice("logcat"), true);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), ChoiceOrigin.picked);
     waitIdle(doc);
 
     size_t wanted;
@@ -2842,7 +2941,7 @@ unittest
     write(path, "");
     scope (exit)
         remove(path);
-    auto doc = openWithTestClock(path, FormatChoice("dlt"), true);
+    auto doc = openWithTestClock(path, FormatChoice("dlt"), ChoiceOrigin.picked);
     waitIdle(doc);
     assert(doc.formatChoice == FormatChoice("dlt", DltDetector.Variant.storageHeader), "no byte tells another yet");
 
@@ -2966,7 +3065,7 @@ unittest
     write(path, "");
     scope (exit)
         remove(path);
-    auto doc = openWithTestClock(path, FormatChoice("logcat"), true);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), ChoiceOrigin.picked);
     waitIdle(doc);
     const picked = doc.formatChoice;
 
@@ -3016,6 +3115,126 @@ unittest
     assert(log.count("BuildSearchIndex started") == 2, "both searches must start");
     assert(log[$ - 1] == "BuildSearchIndex Completed");
     assert(doc.searchView.itemsCount == messageCount, "the result must be the latest search's");
+}
+
+@("LogDocument.filterAnew: the views anew in one request with the anchors, filtered as asked and searched no more; nothing to do, nothing runs")
+unittest
+{
+    import std.algorithm : canFind, count;
+    import std.conv : to;
+    import std.file : remove;
+
+    auto path = writeTestDlt("dlt_document_filter_anew.dlt", 1000);
+    scope (exit)
+        remove(path);
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    string[] log;
+    doc.events.subscribe((const OperationStarted e) { log ~= e.operation.to!string ~ " started"; });
+    doc.events.subscribe((const OperationFinished e) { log ~= e.operation.to!string ~ " " ~ e.result.to!string; });
+    dispatchUntil(doc, () => views.mainReady);
+
+    log = null;
+    assert(!doc.filterAnew(null, null), "the main view is not built anew");
+    doc.dispatchEvents();
+    assert(log.length == 0 && !doc.passRunning, "neither filtered nor searched, no anchor: " ~ log.to!string);
+
+    assert(!doc.filterAnew(null, [5]));
+    dispatchUntil(doc, () => !doc.passRunning && doc.searchView.itemsCount == 1);
+    assert(log.length == 0 && doc.searchView.itemsCount == 1, "a new anchor listed with no operation told: " ~ log.to!string);
+    assert(!doc.filterAnew(null, [5]) && !doc.passRunning, "the anchors it has: nothing runs");
+
+    doc.applySearchFilter(new ConstFilter(true));
+    dispatchUntil(doc, () => log.canFind("BuildSearchIndex Completed"));
+    log = null;
+    assert(!doc.filterAnew(null, [7]));
+    dispatchUntil(doc, () => log.canFind("BuildSearchIndex Completed"));
+    assert(doc.searchFilter is null && !log.canFind("BuildFilterIndex started"), "the search goes alone: " ~ log.to!string);
+    assert(log.count("BuildSearchIndex started") == 1, "the search of before isn't run again first: " ~ log.to!string);
+    assert(doc.searchView.itemsCount == 2, "the anchors listed");
+
+    doc.applyViewFilter(new ConstFilter(false)); // hides every record but the anchored
+    doc.applySearchFilter(new ConstFilter(true));
+    dispatchUntil(doc, () => !doc.passRunning && log.canFind("BuildFilterIndex Completed"));
+    assert(doc.mainView.itemsCount == 2);
+    log = null;
+    assert(doc.filterAnew(null, null), "the filter of before goes");
+    dispatchUntil(doc, () => log.canFind("BuildFilterIndex Completed") && !doc.passRunning);
+    assert(doc.searchFilter is null, "the search is not repeated over the view filtered anew");
+    assert(!log.canFind("BuildSearchIndex started"), "the filter lists the anchors: no search told: " ~ log.to!string);
+    assert(doc.searchView.itemsCount == 2);
+    assert(doc.mainView.itemsCount == 1000);
+}
+
+@("LogDocument.filterAnew: anchors that don't fit list nothing anew")
+unittest
+{
+    import std.file : remove;
+
+    auto path = writeTestDlt("dlt_document_filter_anew_full.dlt", 100);
+    scope (exit)
+        remove(path);
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    size_t[] full;
+    foreach (i; 0 .. Anchors.MaxAnchors)
+        full ~= i;
+    doc.importAnchors(full);
+    dispatchUntil(doc, () => !doc.passRunning);
+    assert(!doc.filterAnew(null, [50, 60]));
+    assert(!doc.passRunning && doc.exportAnchors.length == Anchors.MaxAnchors, "full: none added, nothing runs");
+}
+
+@("LogDocument.filterAnew: a search cancelled, or a filter, left its view stopped: built anew")
+unittest
+{
+    import std.algorithm : canFind;
+    import std.conv : to;
+    import std.file : remove;
+
+    auto path = writeTestDlt("dlt_document_filter_anew_stopped.dlt", 2000);
+    scope (exit)
+        remove(path);
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    string[] log;
+    doc.events.subscribe((const OperationStarted e) { log ~= e.operation.to!string ~ " started"; });
+    doc.events.subscribe((const OperationFinished e) { log ~= e.operation.to!string ~ " " ~ e.result.to!string; });
+    dispatchUntil(doc, () => views.mainReady);
+    doc.importAnchors([3]);
+    dispatchUntil(doc, () => !doc.passRunning);
+
+    // Each pass is held at its gate till the cancel is asked: it can't end before
+    auto search = new GateFilter(1000);
+    doc.applySearchFilter(search);
+    dispatchUntil(doc, () => search.reached);
+    assert(doc.requestCancel(Document.Operation.BuildSearchIndex));
+    search.open();
+    dispatchUntil(doc, () => log.canFind("BuildSearchIndex Cancelled") && !doc.passRunning);
+    assert(doc.searchFilter is null && doc.searchView.itemsCount == 0, "cancelled: nothing listed");
+    log = null;
+    assert(!doc.filterAnew(null, null));
+    dispatchUntil(doc, () => !doc.passRunning && doc.searchView.itemsCount == 1);
+    assert(doc.searchView.itemsCount == 1, "listed anew, the anchor");
+    assert(!log.canFind("BuildSearchIndex started"), "it only grows: no search told: " ~ log.to!string);
+
+    auto filter = new GateFilter(1000);
+    doc.applyViewFilter(filter);
+    dispatchUntil(doc, () => filter.reached);
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex));
+    filter.open();
+    dispatchUntil(doc, () => log.canFind("BuildFilterIndex Cancelled") && !doc.passRunning);
+    log = null;
+    assert(doc.filterAnew(null, null), "built anew");
+    dispatchUntil(doc, () => log.canFind("BuildFilterIndex Completed") && !doc.passRunning);
+    assert(doc.mainView.itemsCount == 2000);
 }
 
 @("LogDocument: requestCancel stops a running search")
@@ -4925,7 +5144,7 @@ unittest
     auto source = new MemorySource(64);
     source.write("one\ntwo\n");
     source.uncounted = 8; // in the mapping, not counted: a write under way
-    auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, false);
+    auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, ChoiceOrigin.given);
     scope (exit)
         doc.destroy();
     assert(doc.formatTentative, "no byte told the format");
@@ -5012,6 +5231,36 @@ unittest
     assert(changed == 1, "the transfer went with its records");
 }
 
+@("LogDocument: two documents read one capture, its head goes as far as both trimmed")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import formats.plain_text : PlainTextFormat;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12));
+    auto first = new SharedSource(ring);
+    auto one = new LogDocument(first, new PlainTextFormat(), 1);
+    scope (exit)
+        one.destroy();
+    auto other = new LogDocument(first.another(), new PlainTextFormat(), 1);
+    scope (exit)
+        other.destroy();
+    waitIdle(one);
+    waitIdle(other);
+
+    atomicStore(ring.ringLimit, 90);
+    one.dispatchEvents();
+    one.dispatchEvents();
+    assert(one._index.firstMessage == 2, "each trims its own log");
+    assert(atomicLoad(ring.head) == 0, "the other reads it from the start still");
+    other.dispatchEvents();
+    other.dispatchEvents();
+    assert(other._index.firstMessage == 2);
+    assert(atomicLoad(ring.head) == one._index.ringRoom.head, "both let it go");
+    assert(atomicLoad(ring.head) > 0);
+}
+
 @("LogDocument: the format of a capture whose head went is told by its live bytes, its records numbered from 0")
 unittest
 {
@@ -5020,7 +5269,7 @@ unittest
     // What went with the head reads as zeros: a format told by them would be no text
     auto ring = new RingMemory(1024, 18);
     ring.write(cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n");
-    auto doc = new LogDocument("tcp://h:1", new SharedSource(ring), FormatChoice.init, false);
+    auto doc = new LogDocument("tcp://h:1", new SharedSource(ring), FormatChoice.init, ChoiceOrigin.given);
     scope (exit)
         doc.destroy();
     waitIdle(doc);
