@@ -13,6 +13,10 @@ enum appResourceUrl = "this://app/";
 private enum string[] builtIn = [
     "backend.js",
     "about-dialog.htm",
+    "archive-dialog.htm",
+    "archive-open.js",
+    "archive-progress.htm",
+    "archive-tree.js",
     "attachment-list.js",
     "attachment-panel.js",
     "column-settings.js",
@@ -44,6 +48,7 @@ private enum string[] builtIn = [
     "icons/enter.svg",
     "icons/exclude.svg",
     "icons/export.svg",
+    "icons/folder.svg",
     "icons/half.svg",
     "icons/hat-light.png",
     "icons/hat.png",

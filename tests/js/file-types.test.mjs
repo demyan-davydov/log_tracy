@@ -27,6 +27,8 @@ test("a | in a name (a translation) would shift the pairs: it is no |", () => {
 test("the dialog that opens a log: the types of logs elsewhere, no filter on macOS (any file)", () => {
     assert.equal(logFileFilter(true), "", "its panel takes the patterns for the only extensions allowed: no .bin, no .gz");
     const other = logFileFilter(false);
-    assert.ok(other.startsWith("Log Files (*.dlt;*.log;*.txt)|*.dlt;*.log;*.txt|"));
+    assert.ok(other.startsWith("Log Files (*.dlt;*.log;*.txt;*.zip;*.gz;*.tgz;*.tar)|*.dlt;*.log;*.txt;*.zip;*.gz;*.tgz;*.tar|"),
+        "the logs in archives too");
+    assert.ok(other.includes("|Archives (*.zip;*.gz;*.tgz;*.tar)|*.zip;*.gz;*.tgz;*.tar|"));
     assert.ok(other.endsWith("All Files (*.*)|*.*"));
 });

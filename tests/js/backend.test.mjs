@@ -121,6 +121,18 @@ test("openFile: the id of the document, or why the file can't be opened", () => 
         { failure: { path: "/c.log", error: "not json" } }, "a plain message is the error");
 });
 
+test("an archive opened is listed: how far it got is asked, its listing can be stopped", () => {
+    assert.deepEqual(callOf(() => backend.openFile("file:///a.zip"), `{"listing":true,"archive":"/a.zip"}`).value,
+        { listing: true, archive: "/a.zip" }, "by the path the backend lists it by");
+    assert.deepEqual(callOf(() => backend.openFileAs("/a.zip", "dlt"), `{"listing":true}`).value,
+        { listing: true, archive: "/a.zip" }, "none told: the path given");
+    assert.deepEqual(callOf(() => backend.archiveListing("/a.zip"), `{"done":0.5}`),
+        { call: ["archiveListing", "/a.zip"], value: { done: 0.5 } });
+    assert.deepEqual(callOf(() => backend.archiveListing("/a.zip")).value, { ended: true },
+        "no answer: ended, the window of progress closes");
+    assert.deepEqual(callOf(() => backend.cancelArchive("/a.zip")).call, ["cancelArchive", "/a.zip"]);
+});
+
 test("results that are no JSON objects keep their shape", () => {
     assert.equal(callOf(() => backend.filterRule(3, 0, 1), "null").value, null, "no such rule");
     assert.equal(callOf(() => backend.checkFilterRuleJson(3, { name: "r" }), `{"error": ""}`).value,

@@ -37,6 +37,7 @@ import utils.lock_guard;
 
 import utils.event_bus.event_bus_async : EventBusAsync;
 import utils.event_bus.event_bus_interface : SignalConsumer;
+import utils.archive.archive : withoutGz;
 import utils.background_slot : BackgroundSlot;
 import utils.ui_text : uiText, UiText, uiTextOf;
 
@@ -128,7 +129,7 @@ class LogDocument : Document
     private string _path; // the "path" the document was opened by
     private bool _guess; // the format was told by no byte (formatTentative)
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
-    private SharedSource _shared; // the source of a stream, which a document opened anew may hold too
+    private SharedSource _shared; // the source of a stream or of a file unpacked, which a document opened anew may hold too
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
 
     // ── The ring of a stream (RingSource) ──
@@ -150,8 +151,10 @@ class LogDocument : Document
     this(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
     {
         auto source = openByteSource(path);
-        // A stream: its bytes are kept for a document opened anew over them (reopenedOver)
-        if (source.isStream)
+        // Bytes that are made as they are read, a stream or a file being unpacked from an archive: kept
+        // for a document opened anew over them (reopenedOver), its first bytes telling another format
+        // or another format picked, which then neither loses them nor unpacks them again
+        if (source.isStream || source.state.filling)
             source = new SharedSource(source);
         this(path, source, choice, byHand);
     }
@@ -163,6 +166,8 @@ class LogDocument : Document
             source.close();
         // From the head: a capture opened anew over a ring has let the bytes before it go
         const live = log_core.byte_source.liveBytes(source);
+        // The name its format is known by: of a gz, its log's (`trace.dlt.gz`)
+        const name = withoutGz(path);
         // Told by its name only, or a format chosen (by hand, or remembered) that no byte told a
         // variant of yet: the first bytes written to it tell it again
         const detectLater = live.length == 0;
@@ -175,7 +180,7 @@ class LogDocument : Document
         {
             // Picked by the user: the variant and the encoding are the file's for that format, and no
             // other format stands in its place if it can't read the file
-            choice = choiceFor(choice.id, path, live);
+            choice = choiceFor(choice.id, name, live);
             format = createFormat(choice, live);
         }
         else if (choice.isSet)
@@ -187,7 +192,7 @@ class LogDocument : Document
         }
         if (format is null)
         {
-            format = detectFormat(path, live, choice);
+            format = detectFormat(name, live, choice);
             detected = true;
         }
         choice.descriptions = descriptions; // not detected: kept for the format detected too
@@ -198,7 +203,7 @@ class LogDocument : Document
         _path = path;
         if (detectLater)
         {
-            _firstBytes = FirstBytes(path, detected ? null : choice.id);
+            _firstBytes = FirstBytes(name, detected ? null : choice.id);
             _guess = detected;
         }
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
@@ -850,8 +855,10 @@ class LogDocument : Document
         final switch (e.result)
         {
         case Result.Completed:
-            // The file first: the views are told it is whole before their own end
-            finish(Operation.BuildOffsetIndex, Result.Completed);
+            // The file first: the views are told it is whole before their own end. Not a file
+            // being made that the pass caught up with: its load goes on till it ended
+            if (_index.loadReached)
+                finish(Operation.BuildOffsetIndex, Result.Completed);
             finish(Operation.BuildFilterIndex, Result.Completed);
             finish(Operation.BuildSearchIndex, Result.Completed);
             break;
@@ -1140,6 +1147,9 @@ version (unittest)
         private shared bool _closed;
         shared bool isLost;
         shared bool spoolLost; /// once ended: it ended because its spool can't be written
+        bool filling; /// a file being made (State.filling) while it isn't ended
+        ulong expected; /// State.expected
+        UiText failure; /// once ended: why it ended before its bytes were all there
 
         /// All the bytes there will be
         this(const(ubyte)[] data)
@@ -1196,7 +1206,12 @@ version (unittest)
             const lost = atomicLoad(isLost);
             if (flow == Flow.ended && atomicLoad(spoolLost))
                 return State.spoolLost(data.length);
-            return State(data.length - uncounted, flow, lost ? Link.disconnected : Link.online, lost);
+            auto state = State(data.length - uncounted, flow, lost ? Link.disconnected : Link.online, lost);
+            state.filling = filling && flow != Flow.ended;
+            state.expected = expected;
+            if (flow == Flow.ended)
+                state.failure = failure;
+            return state;
         }
 
         override void close() nothrow @nogc
@@ -2079,6 +2094,71 @@ version (unittest)
     }
 }
 
+@("LogDocument: a source that is filling is loading till it ended, its progress by the bytes it expects")
+unittest
+{
+    import core.time : msecs;
+    import std.math : isClose;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    source.stream = false;
+    source.filling = true;
+    source.expected = 16;
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    OperationFinished.Result[] loads;
+    float load = 0;
+    doc.events.subscribe((const OperationFinished e) {
+        if (e.operation == Document.Operation.BuildOffsetIndex)
+            loads ~= e.result;
+    });
+    doc.events.subscribe((const OperationProgress e) {
+        const v = e.values[Document.Operation.BuildOffsetIndex];
+        if (v == v) // not NaN: the load runs
+            load = v;
+    });
+
+    source.write("one\ntwo\n");
+    tickUntil(doc, 300.msecs, () => doc.messageCount == 2 && load > 0);
+    assert(doc.messageCount == 2, "its records are there while it fills");
+    assert(loads.length == 0 && !doc.state.loaded, "loading till it ended");
+    assert(isClose(load, 0.5f), "half of what it expects");
+
+    source.write("three\nfo");
+    source.end();
+    tickUntil(doc, 300.msecs, () => loads.length != 0);
+    assert(loads == [OperationFinished.Result.Completed] && doc.state.loaded);
+    assert(doc.messageCount == 4, "the last line let out at its end");
+}
+
+@("LogDocument: a source that ended with a failure fails its load with it")
+unittest
+{
+    import core.time : msecs;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    source.stream = false;
+    source.filling = true;
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    OperationFinished[] loads;
+    doc.events.subscribe((const OperationFinished e) {
+        if (e.operation == Document.Operation.BuildOffsetIndex)
+            loads ~= e;
+    });
+    source.write("one\n");
+    tickUntil(doc, 300.msecs, () => doc.messageCount == 1);
+    source.failure = uiText("the archive is damaged");
+    source.end();
+    tickUntil(doc, 300.msecs, () => loads.length != 0);
+    assert(loads.length == 1 && loads[0].result == OperationFinished.Result.Failed);
+    assert(loads[0].error == uiText("the archive is damaged") && doc.state.error == uiText("the archive is damaged"));
+}
+
 @("LogDocument: the status of a stream is told from its start, receiving while bytes come and for the hold after")
 unittest
 {
@@ -2244,6 +2324,47 @@ unittest
     scope (exit)
         file.destroy();
     assert(file.reopenedOver(FormatChoice("text"), true) is null, "a file is opened by its path");
+}
+
+@("LogDocument.reopenedOver: over the bytes of a file of an archive, not unpacked again")
+unittest
+{
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : textOf, zipOf;
+
+    const folder = testFolder("log_document_archive");
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    write(zip, zipOf("a.log", textOf(1000)));
+    auto doc = new LogDocument(archiveMemberPath(zip, "a.log"));
+    auto anew = doc.reopenedOver(FormatChoice("text"), true);
+    doc.destroy();
+    assert(anew !is null, "the bytes unpacked are kept for it");
+    anew.destroy();
+}
+
+@("LogDocument: a gz is detected by the name of its log")
+unittest
+{
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import utils.anon_file : testFolder;
+    import utils.archive.samples : gzipped;
+
+    const folder = testFolder("log_document_gz");
+    scope (exit)
+        rmdirRecurse(folder);
+    const gz = buildPath(folder, "trace.dlt.gz");
+    write(gz, gzipped(buildDltMessage()));
+    auto doc = new LogDocument(gz);
+    scope (exit)
+        doc.destroy();
+    assert(doc.formatChoice.id == "dlt", doc.formatChoice.id);
 }
 
 @("LogDocument.detectedStreamFormat: by the bytes taken, whatever the stream is open as, none for a file")

@@ -219,6 +219,12 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`document-pane.js`), the menu of a tab and the menu of a recent file (`script.js`,
   `recent-file-menu.js`: when the item is on)
 - Tabs: `tabs.js`, `drag-strip.js`, `drag-order.js`
+- Opening an archive (`script.js` `opened`, `onArchiveListed`, the decisions in `archive-open.js`:
+  one window of progress per archive, its files opened as it was, one at once, of more a choice):
+  the window of progress of a long listing `archive-progress.htm` (shown after
+  `listingDialogDelay`, asks `backend.archiveListing` itself by a timer, closes itself), the files
+  to choose `archive-dialog.htm` over `archive-tree.js` (the tree that doesn't fold, the files
+  chosen in its order: the last one's tab is shown)
 - One document's panel: `document-pane.js`, `view-table.js`, `filter-panel.js`,
   `search-bar.js`, `status-view.js`, `pane-state.js`, `pane-commands.js`, `panel-sizes.js`
 - The log table: `log-table-view.js` (the table of a view), `log-table-look.js`, `log-table-gesture.js`, `table.css`, `row-selection.js`,

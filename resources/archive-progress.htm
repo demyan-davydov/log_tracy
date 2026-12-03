@@ -1,0 +1,68 @@
+<html theme="light" window-width="380" window-height="130">
+
+<!-- The listing of an archive that takes long (a big tar.gz), opened modal by script.js some time
+     after the archive was opened (archive-open.js listingDialogDelay). Parameters: { theme, catalog,
+     archive (its path), poll (how far it got: { done: 0..1 } or { ended: true }, backend.archiveListing) }.
+     A modal dialog holds the loop of the window: the news of the listing wait, so it asks how far it
+     got itself, by a timer. Closes with true once the listing ended (its end is told after it), null
+     on Cancel (the caller cancels the listing). -->
+
+<head>
+    <title>Reading the Archive</title>
+    <style src="theme-light.css" />
+    <style src="theme-dark.css" />
+    <style src="style.css" />
+    <style>
+        html, body { background: var(--bg-main); color: var(--text-main); overflow: hidden; }
+        body { flow: vertical; }
+        main { size: *; padding: 12pt 15pt; flow: vertical; border-spacing: 7.5pt; }
+        /* A long path cut in the middle: the name of the archive stays */
+        #name { white-space: nowrap; overflow-x: hidden; text-overflow: path-ellipsis; }
+        progress { width: *; height: 6dip; }
+        footer > button#btn-cancel { margin-left: *; }
+    </style>
+    <script type="module">
+        import { $ } from "@sciter";
+        import * as platform from "platform.js";
+        import { applyTheme } from "theme.js";
+        import { setCatalog, tr } from "i18n/i18n.js";
+        import { translateTree } from "i18n/dom.js";
+
+        const params = platform.dialogParameters() || {};
+        setCatalog(params.catalog || null);
+        // Opened on its own to look at it: a listing half done
+        const poll = typeof params.poll === "function" ? params.poll : () => ({ done: 0.5 });
+
+        // How far it got: closed once it ended
+        function update() {
+            const state = poll() || { ended: true };
+            if (state.ended) {
+                platform.closeDialog(true);
+                return;
+            }
+            $("progress").value = Math.round((state.done || 0) * 100);
+        }
+
+        document.on("ready", () => {
+            if (params.theme === "dark") applyTheme("dark");
+            translateTree(document);
+            platform.setDialogTitle(tr("Reading the Archive"));
+            $("#name").innerText = params.archive || "";
+            update();
+            setInterval(update, 100);
+        });
+        $("#btn-cancel").on("click", () => platform.closeDialog(null));
+    </script>
+</head>
+
+<body>
+    <main>
+        <span id="name"></span>
+        <progress value="0" max="100"></progress>
+    </main>
+    <footer>
+        <button id="btn-cancel" role="cancel-button" data-tr="Cancel"></button>
+    </footer>
+</body>
+
+</html>
