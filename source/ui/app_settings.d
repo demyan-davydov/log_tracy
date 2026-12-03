@@ -161,6 +161,9 @@ string columnSettingsJson(const ColumnLayouts layouts, string currentFormat)
     return JSONValue(["current": JSONValue(currentFormat), "formats": JSONValue(formats)]).toString();
 }
 
+// The values of `AppSettings.dateOrder`
+private immutable string[] dateOrderNames = ["system", "ymd", "dmy", "mdy"];
+
 struct AppSettings
 {
     WindowRect windowRect;
@@ -171,6 +174,7 @@ struct AppSettings
     int tableFontSize = 100; /// font size of the log tables, % of the normal one
     bool singleLineRows; /// every row of the log tables one line high, the payload cut
     bool monospacePayload; /// the payload of the log tables in the monospace font of the levels
+    string dateOrder = "system"; /// of the dates of the log tables: "system" or a name of `utils.date_order.DateOrder`
     ColumnLayouts columnLayouts; /// the columns of the log tables, by format
     string language; /// of the interface: a BCP 47 tag ("ru", "x-pseudo"); "": the language of the system
     string searchPanelHeight; /// of the search (bottom) panel of the documents, as on exit ("250dip"); "": the script's own
@@ -188,6 +192,7 @@ struct AppSettings
         this.tableFontSize = rhs.tableFontSize;
         this.singleLineRows = rhs.singleLineRows;
         this.monospacePayload = rhs.monospacePayload;
+        this.dateOrder = rhs.dateOrder;
         this.columnLayouts = copyOf(rhs.columnLayouts);
         this.language = rhs.language;
         this.searchPanelHeight = rhs.searchPanelHeight;
@@ -205,6 +210,7 @@ struct AppSettings
         this.tableFontSize = rhs.tableFontSize;
         this.singleLineRows = rhs.singleLineRows;
         this.monospacePayload = rhs.monospacePayload;
+        this.dateOrder = rhs.dateOrder;
         this.columnLayouts = copyOf(rhs.columnLayouts);
         this.language = rhs.language;
         this.searchPanelHeight = rhs.searchPanelHeight;
@@ -222,6 +228,7 @@ struct AppSettings
             tableFontSize == rhs.tableFontSize &&
             singleLineRows == rhs.singleLineRows &&
             monospacePayload == rhs.monospacePayload &&
+            dateOrder == rhs.dateOrder &&
             columnLayouts == rhs.columnLayouts &&
             language == rhs.language &&
             searchPanelHeight == rhs.searchPanelHeight &&
@@ -239,6 +246,7 @@ struct AppSettings
         hash = hashOf(tableFontSize, hash);
         hash = hashOf(singleLineRows, hash);
         hash = hashOf(monospacePayload, hash);
+        hash = hashOf(dateOrder, hash);
         hash = hashOf(language, hash);
         hash = hashOf(searchPanelHeight, hash);
         hash = hashOf(bottomPanelCollapsed, hash);
@@ -378,6 +386,7 @@ static JSONValue toJSON(in AppSettings settings)
     j.object["tableFontSize"] = JSONValue(settings.tableFontSize);
     j.object["singleLineRows"] = JSONValue(settings.singleLineRows);
     j.object["monospacePayload"] = JSONValue(settings.monospacePayload);
+    j.object["dateOrder"] = JSONValue(settings.dateOrder);
     j.object["language"] = JSONValue(settings.language);
     j.object["searchPanelHeight"] = JSONValue(settings.searchPanelHeight);
     j.object["bottomPanelCollapsed"] = JSONValue(settings.bottomPanelCollapsed);
@@ -473,7 +482,7 @@ AppSettings mergeAppStateFromScript(const AppSettings base, const(char)[] appSta
 
 /// Reads what both the settings file and the state of the script hold: the
 /// window rect, the theme, the font size of the tables, whether their rows are
-/// single-line, whether their payload is monospace, the language, the height of the search panel and whether it is collapsed,
+/// single-line, whether their payload is monospace, the order of their dates, the language, the height of the search panel and whether it is collapsed,
 /// the width of the list of the files sent in a log. Keys `j`
 /// doesn't have leave their values in `settings` (a key it no longer knows, as
 /// the sidePanelWidth of the removed side panel, is ignored).
@@ -492,6 +501,8 @@ private void readPreferences(in JSONValue j, ref AppSettings settings)
     if (const monospace = "monospacePayload" in j)
         if (monospace.type == JSONType.true_ || monospace.type == JSONType.false_)
             settings.monospacePayload = monospace.boolean;
+    if (const order = "dateOrder" in j) // a value it does not know: the system's
+        settings.dateOrder = order.type == JSONType.string && dateOrderNames.canFind(order.str) ? order.str : "system";
     if (const language = "language" in j)
         settings.language = language.type == JSONType.string ? language.str : "";
     if (const height = "searchPanelHeight" in j)
@@ -613,6 +624,29 @@ unittest
     assert(!loadSettings(path).monospacePayload, "settings without the key: off");
     std.file.write(path, `{"theme": "dark", "monospacePayload": 1}`);
     assert(!loadSettings(path).monospacePayload, "a value not a bool is ignored");
+}
+
+@("settings: the order of the date survives a save and a load, the system's by default and for a value it does not know")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_date_order_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    AppSettings settings;
+    assert(settings.dateOrder == "system");
+    settings.dateOrder = "dmy";
+    saveSettings(settings, path);
+    assert(loadSettings(path).dateOrder == "dmy");
+
+    std.file.write(path, `{"theme": "dark"}`);
+    assert(loadSettings(path).dateOrder == "system");
+    foreach (wrong; [`{"dateOrder": "ydm"}`, `{"dateOrder": 1}`])
+    {
+        std.file.write(path, wrong);
+        assert(loadSettings(path).dateOrder == "system", wrong);
+    }
+    assert(mergeAppStateFromScript(settings, `{"dateOrder": "mdy"}`).dateOrder == "mdy");
+    assert(mergeAppStateFromScript(settings, `{"theme": "dark"}`).dateOrder == "dmy", "kept when not sent");
 }
 
 @("mergeAppStateFromScript: the monospace payload comes from the script, kept when not sent")

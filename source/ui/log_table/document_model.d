@@ -35,6 +35,7 @@ import ui.row_cells : putColumnText, putNumber;
 import ui.view_listeners : ViewListener, ViewVersion;
 
 import std.datetime.timezone : LocalTime, TimeZone;
+import utils.date_order : DateOrder;
 import std.typecons : Tuple;
 import std.uni : toLower;
 
@@ -48,6 +49,7 @@ struct LogColumnLook
 {
     double payloadPadLeft = -1, payloadPadRight = -1;
     bool wrapPayload = true;
+    DateOrder dateOrder; /// of the dates of the columns of time
     LogLook look; /// the colors the columns that draw by themselves read; null: the default look
     bool delegate() anchorsFull; /// whether no room is left for another anchor: null, there is always room
     TextMeasurer measurer; /// what the columns measure their texts and fonts by; null: nothing (a test)
@@ -138,7 +140,7 @@ Column!LogRow[] documentColumns(const(ColumnInfo)[] infos, immutable TimeZone zo
     columns[0].extra = columns[1].extra = marks;
     foreach (i; 0 .. infos.length)
     {
-        columns[2 + i].text = formatColumnText(infos, i, zone);
+        columns[2 + i].text = formatColumnText(infos, i, zone, look.dateOrder);
         if (infos[i].kind == ColumnKind.Level || infos[i].byLevel)
             columns[2 + i].extra = marks;
     }
@@ -148,10 +150,11 @@ Column!LogRow[] documentColumns(const(ColumnInfo)[] infos, immutable TimeZone zo
 
 // The writer of the cell of the column `at` of the format. A function of its own: a closure made in a loop
 // shares the variables of the loop's function (every column would write the last one's text)
-private void delegate(ref const LogRow, ref Buffer!wchar) formatColumnText(const(ColumnInfo)[] infos, size_t at, immutable TimeZone zone)
+private void delegate(ref const LogRow, ref Buffer!wchar) formatColumnText(const(ColumnInfo)[] infos, size_t at, immutable TimeZone zone,
+    DateOrder dateOrder)
 {
     return (ref const LogRow row, ref Buffer!wchar into) {
-        putColumnText(into, row.item.message, infos[at], zone);
+        putColumnText(into, row.item.message, infos[at], zone, dateOrder);
     };
 }
 
@@ -502,6 +505,26 @@ unittest
     columns[3].fragments(row, into);
     assert(into[] == [Fragment(2, 5, Extra(3))]);
     assert(documentColumns(infos, UTC())[3].fragments is null, "none told: none");
+}
+
+@("documentColumns: a column of time writes its date in the order of the look")
+unittest
+{
+    import std.datetime.timezone : UTC;
+    import log_core.log_message : LogMessage, TimeKind;
+
+    const ColumnInfo[] infos = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("payload", "Payload", ColumnKind.Payload)];
+    LogColumnLook look;
+    look.dateOrder = DateOrder.dmy;
+    auto columns = documentColumns(infos, UTC(), look);
+    LogRow row;
+    auto msg = cast(LogMessage!wchar*)&row.item.message(); // the item fills its own record from a document only
+    msg.beginRecord();
+    msg.timeNs = 1_795_017_016_873_000_000L;
+    msg.timeKind = TimeKind.Local;
+    auto into = Buffer!wchar(mallocAllocator());
+    columns[2].text(row, into);
+    assert(into[] == "18/11/2026 15:50:16.873000"w);
 }
 
 @("timeParts: the date that putTime writes heads the rows of its day, the rest is the body; a time of no date has no head")

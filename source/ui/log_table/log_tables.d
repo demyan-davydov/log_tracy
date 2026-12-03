@@ -8,6 +8,7 @@ module ui.log_table.log_tables;
 
 import ptable.columnhost : ColumnHost;
 import ptable.table : OverKinds;
+import utils.date_order : DateOrder;
 import ui.log_table.log_columns : anchorColumnId, indexColumnId;
 import ui.log_table.log_look : defaultLogLook, LogLook;
 import ui.table_script : TableControl, TableRegistry;
@@ -97,6 +98,7 @@ unittest
 final class LogTables
 {
     private bool _wrapPayload = true;
+    private DateOrder _dateOrder;
     private ColumnHost[int] _hosts;
     private LogLook _look;
     private TableRegistry _tables; // the tables attached, by their numbers
@@ -109,6 +111,16 @@ final class LogTables
     {
         _wrapPayload = on;
         _tables.each((TableControl table) { table.wrapPayload(on); });
+    }
+
+    /// The order the dates of the log tables are written in: a table starts so
+    DateOrder dateOrder() const { return _dateOrder; }
+
+    /// The setting of the order of the dates changed: every table now, the next ones from the start
+    void dateOrder(DateOrder order)
+    {
+        _dateOrder = order;
+        _tables.each((TableControl table) { table.dateOrder(order); });
     }
 
     /// The table `control` attached as `id`: the script talks to it from now on; it hears the enters and leaves of `hears`, what the
@@ -222,6 +234,25 @@ unittest
     assert(a.wraps == [false] && b.wraps == [false] && gone.wraps.length == 0, "the tables there are, not one gone");
     assert(!tables.wrapPayload, "the next table starts so");
     assert(tables.table(1) is a && tables.table(3) is null && tables.table(9) is null);
+}
+
+@("LogTables: the order of the dates reaches every table attached, and a table attached later starts so")
+unittest
+{
+    import std.typecons : BlackHole;
+
+    static class Told : BlackHole!TableControl
+    {
+        DateOrder[] orders;
+        override void dateOrder(DateOrder order) { orders ~= order; }
+    }
+
+    auto tables = new LogTables;
+    assert(tables.dateOrder == DateOrder.ymd);
+    auto a = new Told;
+    tables.attached(1, a);
+    tables.dateOrder(DateOrder.dmy);
+    assert(a.orders == [DateOrder.dmy] && tables.dateOrder == DateOrder.dmy);
 }
 
 @("LogTables: a table attached hears the enters and leaves the script asked for on its element before it attached")

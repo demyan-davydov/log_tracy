@@ -1,13 +1,13 @@
-<html theme="light" window-width="920" window-height="520">
+<html theme="light" window-width="920" window-height="600">
 
 <!-- The Settings dialog, opened modal by openSettingsAction() in script.js.
      Its sections are listed on the left; Save applies all of them at once.
      Parameters: { section (shown first: "appearance", "table"), theme, tableFontSize,
-     singleLineRows, monospacePayload, language (the setting, "": the
+     singleLineRows, monospacePayload, dateOrder, systemDateOrder, language (the setting, "": the
      system's), languages (of the translations, as getLanguages gives them),
      catalog (of the translations the texts are in, null: english), columns (as
      getColumnSettings gives them, see column-settings.js) }.
-     Closes with { theme, tableFontSize, singleLineRows, monospacePayload, language, columnLayouts }, or null on
+     Closes with { theme, tableFontSize, singleLineRows, monospacePayload, dateOrder, language, columnLayouts }, or null on
      Cancel. -->
 
 <head>
@@ -49,6 +49,10 @@
         .setting-group select { width: 16em; }
         /* A checkbox setting: the box and its text on one line, the text not bold */
         .setting-group label.check { flow: horizontal; vertical-align: middle; border-spacing: 6dip; font-weight: normal; }
+        /* The orders of the date: radio buttons side by side, as the kinds of a rule */
+        #date-order { flow: horizontal-wrap; border-spacing: 8dip 18dip; }
+        #date-order > label { white-space: nowrap; font-weight: normal; }
+
         /* The word of the monospace font set in it: the font of the Payload when the setting is on (ui/log_table/log_look.d, levelFamily) */
         .monospace-word { font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
 
@@ -213,6 +217,7 @@
         import * as platform from "platform.js";
         import { initialSection, fontSizeRange, fontSizeMarks, startFontSize } from "settings-sections.js";
         import { Slider } from "slider.js";
+        import { dateOrderChoices, dateOrderSetting } from "date-order.js";
         import { applyTheme } from "theme.js";
         import { setCatalog, tr, trParts } from "i18n/i18n.js";
         import { translateTree } from "i18n/dom.js";
@@ -337,6 +342,20 @@
                 marks: fontSizeMarks(params.tableFontSize),
                 format: value => `${value}%`,
             });
+        }
+
+        // The order of the date: the buttons of the markup, each by its pattern, the system's saying what it is
+        function renderDateOrders() {
+            for (const { value, pattern } of dateOrderChoices(params.systemDateOrder)) {
+                const radio = $(`input[name=date-order][value=${value}]`);
+                radio.parentElement.$("span").textContent = value === "system" ? tr("System: {order}", { order: pattern }) : pattern;
+            }
+            $(`input[name=date-order][value=${dateOrderSetting(params.dateOrder)}]`).state.checked = true;
+        }
+
+        function selectedDateOrder() {
+            const radio = [...$$("input[name=date-order]")].find(r => r.state.checked);
+            return dateOrderSetting(radio?.getAttribute("value"));
         }
 
         // ── Dragging a column ────────────────────────────────────────────────
@@ -476,6 +495,7 @@
             if (theme === "dark") applyTheme("dark");
             $(`button.theme-option[value=${theme}]`).state.checked = true;
             renderFontSize();
+            renderDateOrders();
             $("#single-line-rows").value = !!params.singleLineRows;
             $("#monospace-payload").value = !!params.monospacePayload;
             $("#monospace-payload-text").content(<span>{trParts("{monospace} font for the payload",
@@ -498,6 +518,7 @@
                 tableFontSize: fontSize.value,
                 singleLineRows: !!$("#single-line-rows").value,
                 monospacePayload: !!$("#monospace-payload").value,
+                dateOrder: selectedDateOrder(),
                 columnLayouts: formats.length ? layoutsOf(formats) : null,
             });
         });
@@ -542,11 +563,13 @@
                     <div id="table-font-size"></div>
                 </div>
                 <div class="setting-group">
-                    <label class="check"><input type="checkbox" id="single-line-rows" /><span data-tr="Single-line rows"></span></label>
-                    <div class="hint" data-tr="Every row is one line high; a long payload goes on to the right, scroll the table sideways to read it."></div>
-                </div>
-                <div class="setting-group">
-                    <label class="check"><input type="checkbox" id="monospace-payload" /><span id="monospace-payload-text"></span></label>
+                    <label data-tr="Date order"></label>
+                    <div id="date-order">
+                        <label><input type="radio" name="date-order" value="system" /> <span></span></label>
+                        <label><input type="radio" name="date-order" value="ymd" /> <span></span></label>
+                        <label><input type="radio" name="date-order" value="dmy" /> <span></span></label>
+                        <label><input type="radio" name="date-order" value="mdy" /> <span></span></label>
+                    </div>
                 </div>
                 <div id="columns-content" style="flow: vertical; border-spacing: 12dip;">
                     <div class="setting-group">
@@ -573,6 +596,13 @@
                     </div>
                 </div>
                 <div class="hint" id="no-columns" style="display: none;" data-tr="No format has columns to arrange."></div>
+                <div class="setting-group">
+                    <label class="check"><input type="checkbox" id="single-line-rows" /><span data-tr="Single-line rows"></span></label>
+                    <div class="hint" data-tr="Every row is one line high; a long payload goes on to the right, scroll the table sideways to read it."></div>
+                </div>
+                <div class="setting-group">
+                    <label class="check"><input type="checkbox" id="monospace-payload" /><span id="monospace-payload-text"></span></label>
+                </div>
             </div>
         </main>
     </div>

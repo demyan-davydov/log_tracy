@@ -115,6 +115,10 @@ export const logTableCall = (tableId, method, ...args) => Window.this.xcall("log
 export const logTableSetLook = json => Window.this.xcall("logTableSetLook", json);
 export const logTableMinWidthNames = () => parsed(Window.this.xcall("logTableMinWidthNames"), []);
 export const logTableSingleLine = on => Window.this.xcall("logTableSingleLine", on);
+// The order of the dates of the log tables, as the setting names it ("system", "ymd", "dmy", "mdy")
+export const logTableDateOrder = setting => Window.this.xcall("logTableDateOrder", setting);
+// The order the system writes dates in: "ymd", "dmy" or "mdy"
+export const systemDateOrder = () => parsed(xcall("systemDateOrder"), "ymd");
 
 // ── The views ────────────────────────────────────────────────────────────────
 

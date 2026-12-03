@@ -1,4 +1,5 @@
 import { $ } from "@sciter";
+import { dateOrderSetting } from "date-order.js";
 import { logTableLookChanged } from "log-table-view.js";
 import { plusShown, failureNote } from "new-tab.js";
 import { lastStream } from "stream-form.js";
@@ -40,6 +41,8 @@ let tableFontSize = 100;
 let singleLineRows = false;
 // The payload of the log tables in the monospace font of the levels (Settings)
 let monospacePayload = false;
+// The order of the dates of the log tables, as the setting names it (Settings)
+let dateOrder = "system";
 // The state of the window (window-state.js): the documents, the New Tab, the
 // file that failed to open. Changed by its events only, rendered by refreshTabs()
 let win = initialWindow;
@@ -126,6 +129,7 @@ function restoreSettings(settings) {
             if (settings.tableFontSize) setTableFontSize(settings.tableFontSize);
             setSingleLineRows(settings.singleLineRows === true);
             setMonospacePayload(settings.monospacePayload === true);
+            setDateOrder(settings.dateOrder);
             setAttachmentListWidth(settings.attachmentListWidth || null);
         }
     } catch (e) {
@@ -395,6 +399,12 @@ function setSingleLineRows(on) {
     backend.logTableSingleLine(on); // D keeps it for every table, those that start later too
 }
 
+// Sets the order of the dates of the log tables
+function setDateOrder(setting) {
+    dateOrder = dateOrderSetting(setting);
+    backend.logTableDateOrder(dateOrder); // D keeps it for every table, those that start later too
+}
+
 // Sets the payload of the log tables in the monospace font of the levels or
 // in the system's font: a change of the fonts, as of their size
 function setMonospacePayload(on) {
@@ -409,6 +419,7 @@ function setMonospacePayload(on) {
 function openSettingsAction(section = "appearance") {
     const result = platform.showModal("settings.htm", {
         section, theme: currentTheme, tableFontSize, singleLineRows, monospacePayload,
+        dateOrder, systemDateOrder: backend.systemDateOrder(),
         language: currentLanguage, languages: backend.languages(), catalog: currentCatalog(),
         columns: backend.columnSettings()
     });
@@ -419,6 +430,7 @@ function openSettingsAction(section = "appearance") {
     if (typeof result.singleLineRows === "boolean") setSingleLineRows(result.singleLineRows);
     if (typeof result.monospacePayload === "boolean" && result.monospacePayload !== monospacePayload)
         setMonospacePayload(result.monospacePayload);
+    if (result.dateOrder) setDateOrder(result.dateOrder);
     if (result.columnLayouts) {
         backend.setColumnLayouts(result.columnLayouts); // the log tables hear of it from the backend
     }
@@ -835,6 +847,7 @@ globalThis.getAppState = function () {
         tableFontSize,
         singleLineRows,
         monospacePayload,
+        dateOrder,
         language: currentLanguage,
         attachmentListWidth: attachmentListWidth() ?? undefined, // the one saved stays while none was moved
         ...sizes

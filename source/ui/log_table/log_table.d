@@ -3,6 +3,7 @@
 //! and knows no Sciter: the behavior that shows it (ui/log_table_behavior) joins it to an element.
 module ui.log_table.log_table;
 
+import utils.date_order : DateOrder;
 import domain.document_id : DocumentId;
 import ptable.columnar : ColumnarModel;
 import ptable.columnhost : ColumnHost;
@@ -29,6 +30,7 @@ struct TableSource
     bool search;
     ColumnHost host;
     bool wrapPayload = true; /// the Payload wraps, else every row is one line high (the setting of the application): from the start
+    DateOrder dateOrder; /// of the dates (the setting of the application): from the start
 }
 
 /// What follows a change of the look, in the order that matters: when the metrics changed (the fonts, their sizes, the
@@ -73,6 +75,7 @@ final class LogTable
         _columnLook.measurer = measurer;
         _columnLook.anchorsFull = () => source.session.doc(source.docId).anchorsFull; // the document says whether there is room
         _columnLook.wrapPayload = source.wrapPayload;
+        _columnLook.dateOrder = source.dateOrder;
         readSpacing(_columnLook, look);
         AliasSeq!(_model, _rows) = documentTableModel(source.session, source.docId, source.search, () => _columnLook)[];
         auto ports = TablePorts(new LogPainter(look));
@@ -113,6 +116,21 @@ final class LogTable
             return;
         _columnLook.wrapPayload = on;
         _table.restyle(LookChange.metrics); // the columns are read again, the rows are wrapped again, the place is kept
+    }
+
+    /// The order the dates are written in
+    DateOrder dateOrder() const
+    {
+        return _columnLook.dateOrder;
+    }
+
+    /// ditto
+    void dateOrder(DateOrder order)
+    {
+        if (order == _columnLook.dateOrder)
+            return;
+        _columnLook.dateOrder = order;
+        _table.restyle(LookChange.metrics); // the columns are made again, the dates written anew
     }
 
     /// An anchor was set or cleared on the message `message`: its row is read again; `moved`: the row came into the view or left it

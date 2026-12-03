@@ -9,6 +9,7 @@ import log_core.log_message : LogMessage, TimeKind;
 import ptable.memory : Buffer, mallocAllocator;
 
 import std.datetime : SysTime, TimeZone, UTC, unixTimeToStdTime;
+import utils.date_order : DateOrder;
 import std.format : formattedWrite;
 
 /// Appends `value` in decimal (a sign, then the magnitude: `long.min` too)
@@ -69,9 +70,29 @@ void putUtf8(ref Buffer!wchar buffer, const(char)[] text) nothrow
     }
 }
 
+// The date in the order `order`, "/" between its parts
+private void putDate(ref Buffer!wchar buffer, int year, int month, int day, bool withYear, DateOrder order) nothrow
+{
+    const yearFirst = withYear && order == DateOrder.ymd;
+    if (yearFirst)
+    {
+        putPadded(buffer, year, 4);
+        buffer.put('/');
+    }
+    const dayFirst = order == DateOrder.dmy;
+    putPadded(buffer, dayFirst ? day : month, 2);
+    buffer.put('/');
+    putPadded(buffer, dayFirst ? month : day, 2);
+    if (withYear && !yearFirst)
+    {
+        buffer.put('/');
+        putPadded(buffer, year, 4);
+    }
+}
+
 /// Appends the text of a time cell: `ns` since the epoch (Absolute: shown in `zone`; Local*: the
-/// wall clock stored as if it were UTC, shown as is) or since the boot. "-" for no time.
-void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone zone) nothrow
+/// wall clock stored as if it were UTC, shown as is) or since the boot. The date in the order `order`. "-" for no time.
+void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone zone, DateOrder order = DateOrder.ymd) nothrow
 {
     const us = ns / 1000;
     const seconds = us / 1_000_000;
@@ -91,14 +112,7 @@ void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone
     try
     {
         const moment = SysTime(unixTimeToStdTime(seconds), kind == TimeKind.Absolute ? zone : UTC());
-        if (kind != TimeKind.LocalNoYear)
-        {
-            putPadded(buffer, moment.year, 4);
-            buffer.put('/');
-        }
-        putPadded(buffer, cast(int) moment.month, 2);
-        buffer.put('/');
-        putPadded(buffer, moment.day, 2);
+        putDate(buffer, moment.year, cast(int) moment.month, moment.day, kind != TimeKind.LocalNoYear, order);
         buffer.put(' ');
         putPadded(buffer, moment.hour, 2);
         buffer.put(':');
@@ -114,18 +128,27 @@ void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone
     }
 }
 
-/// The pattern of the date `date` as `putTime` writes it (the head the rows of a day go by); null for what is no date of it
-string datePattern(const(wchar)[] date) pure nothrow @nogc @safe
+/// The pattern of the date `date` as `putTime` writes it in the order `order` (the head the rows of a day go by); null for
+/// what is no date of it
+string datePattern(const(wchar)[] date, DateOrder order = DateOrder.ymd) pure nothrow @nogc @safe
 {
-    // by the length: the two dates putTime writes, "2026/11/18" and "11/18"
-    return date.length == 10 ? "YYYY/MM/DD" : date.length == 5 ? "MM/DD" : null;
+    // the length says whether the year is written: "2026/11/18" and "11/18" in any order
+    const withYear = date.length == 10;
+    if (!withYear && date.length != 5)
+        return null;
+    final switch (order)
+    {
+    case DateOrder.ymd: return withYear ? "YYYY/MM/DD" : "MM/DD";
+    case DateOrder.dmy: return withYear ? "DD/MM/YYYY" : "DD/MM";
+    case DateOrder.mdy: return withYear ? "MM/DD/YYYY" : "MM/DD";
+    }
 }
 
 /// The text of a time cell as a string (see `putTime`)
-wstring formatTime(long ns, TimeKind kind, immutable TimeZone zone)
+wstring formatTime(long ns, TimeKind kind, immutable TimeZone zone, DateOrder order = DateOrder.ymd)
 {
     auto buffer = Buffer!wchar(mallocAllocator());
-    putTime(buffer, ns, kind, zone);
+    putTime(buffer, ns, kind, zone, order);
     return buffer[].idup;
 }
 
@@ -249,9 +272,10 @@ private struct ColumnWriter
     Buffer!wchar* buffer;
     const(ColumnInfo)[] columns; // the one column
     immutable TimeZone zone;
+    DateOrder dateOrder;
 
     void nothing(size_t column) {}
-    void time(size_t column, long ns, TimeKind kind) { putTime(*buffer, ns, kind, zone); }
+    void time(size_t column, long ns, TimeKind kind) { putTime(*buffer, ns, kind, zone, dateOrder); }
     void level(size_t column, LogLevel level) { buffer.put(levelName(level)); }
     void text(size_t column, const(wchar)[] value) { buffer.put(value); }
     void hex(size_t column, const(wchar)[] digits) { buffer.put(digits); }
@@ -259,9 +283,10 @@ private struct ColumnWriter
 }
 
 /// Appends the text of the cell of `column` of the record `msg` (nothing for a value it has none of)
-void putColumnText(ref Buffer!wchar buffer, ref const(LogMessage!wchar) msg, ref const ColumnInfo column, immutable TimeZone zone)
+void putColumnText(ref Buffer!wchar buffer, ref const(LogMessage!wchar) msg, ref const ColumnInfo column, immutable TimeZone zone,
+    DateOrder dateOrder = DateOrder.ymd)
 {
-    auto writer = ColumnWriter(&buffer, (&column)[0 .. 1], zone);
+    auto writer = ColumnWriter(&buffer, (&column)[0 .. 1], zone, dateOrder);
     writeColumnValues(writer, msg, (&column)[0 .. 1]);
 }
 
@@ -289,6 +314,27 @@ unittest
     assert(datePattern(formatTime(ns, TimeKind.Local, UTC())[0 .. 10]) == "YYYY/MM/DD");
     assert(datePattern(formatTime(ns, TimeKind.LocalNoYear, UTC())[0 .. 5]) == "MM/DD");
     assert(datePattern("-"w) is null && datePattern(""w) is null);
+}
+
+@("formatTime: the date in the order asked, with the year or without it, and datePattern says that order")
+unittest
+{
+    import std.datetime : UTC;
+
+    enum long ns = 1_795_017_016_873_000_000L; // 2026-11-18 15:50:16.873000 UTC
+    string written(TimeKind kind, DateOrder order)
+    {
+        import std.conv : to;
+
+        return formatTime(ns, kind, UTC(), order).to!string;
+    }
+
+    assert(written(TimeKind.Local, DateOrder.dmy) == "18/11/2026 15:50:16.873000");
+    assert(written(TimeKind.Local, DateOrder.mdy) == "11/18/2026 15:50:16.873000");
+    assert(written(TimeKind.LocalNoYear, DateOrder.dmy) == "18/11 15:50:16.873000");
+    assert(written(TimeKind.LocalNoYear, DateOrder.mdy) == "11/18 15:50:16.873000");
+    assert(datePattern("18/11/2026"w, DateOrder.dmy) == "DD/MM/YYYY" && datePattern("18/11"w, DateOrder.dmy) == "DD/MM");
+    assert(datePattern("11/18/2026"w, DateOrder.mdy) == "MM/DD/YYYY" && datePattern("11/18"w, DateOrder.mdy) == "MM/DD");
 }
 
 @("formatTime: an absolute time in the zone given, to the microsecond")

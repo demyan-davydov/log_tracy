@@ -273,6 +273,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`hint` of the event: `Table.stuckHead`, `ui.row_cells.datePattern` beside `putTime`; no tip on the dates between rows):
   `column-tip.js` (when it shows and hides, pure), shown by
   `LogTableView.makeTip` through `onPointer` (`hintsOf`); it hides on a wheel, a pan, a key, a context menu, the window losing the focus
+- The order of the dates of the log tables (Settings, Table: system / ymd / dmy / mdy): the names in `utils/date_order`
+  (which asks the OS for its order) and `date-order.js` (the choices of the window); the script tells D by
+  `logTableDateOrder`, `LogTables` keeps it for the tables there are and the next ones, a table makes its columns again;
+  `putTime` writes the date by it and `datePattern` says it in the tip
 - The menu button (Windows, Linux), the look of every menu: `main-menu.js`, `main-menu.css`, `menu-shortcuts.js`
 - Theme and window frame: `theme.js`, `theme-light.css`, `theme-dark.css`, `window-frame.js`,
   `osx-frame.css`, `win-frame.css`

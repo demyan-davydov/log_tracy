@@ -7,6 +7,7 @@ module ui.table_script;
 
 import ptable.tablehit : CopyTarget;
 import ptable.table : OverKinds;
+import utils.date_order : DateOrder;
 import std.math : isNaN;
 
 /// The numbers of a call's arguments after its method; a value that is not a number is NaN
@@ -103,6 +104,9 @@ interface TableControl
 
     /// The Payload wrapped, or every row one line with the Payload cut at its cell (the setting of the log tables)
     void wrapPayload(bool on);
+
+    /// The order the dates are written in (the setting of the log tables)
+    void dateOrder(DateOrder order);
 
     void resetStats();
 
@@ -327,6 +331,7 @@ version (unittest)
         void setWrap(bool bySciter) { calls ~= "setWrap " ~ bySciter.to!string; }
         void setLimits(size_t texts) { calls ~= "setLimits " ~ texts.to!string; }
         void wrapPayload(bool on) { calls ~= "wrapPayload " ~ on.to!string; }
+        void dateOrder(DateOrder order) { calls ~= "dateOrder " ~ order.to!string; }
         void resetStats() { calls ~= "resetStats"; }
         void select(double x1, double y1, double x2, double y2) { calls ~= "select " ~ [x1, y1, x2, y2].to!string; }
         void selectWord(double x, double y, bool word) { calls ~= "selectWord " ~ x.to!string ~ " " ~ y.to!string ~ " " ~ word.to!string; }

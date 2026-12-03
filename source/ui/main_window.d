@@ -3,6 +3,7 @@
 //! the log tables as Sciter values.
 module ui.main_window;
 
+import utils.date_order : dateOrderOf, systemDateOrder;
 import sciter.event_handler : SciterEventHandler;
 import sciter.window;
 import sciter.value;
@@ -73,7 +74,8 @@ class MainWindow : SciterWindow
         }
         const id = shown.id;
         const hears = hearsOf(attributeOf(he, "hears"));
-        auto source = TableSource(_session, _session.findDocument(shown.doc), shown.search, _tables.hostOf(shown.doc), _tables.wrapPayload);
+        auto source = TableSource(_session, _session.findDocument(shown.doc), shown.search, _tables.hostOf(shown.doc), _tables.wrapPayload,
+            _tables.dateOrder);
         return new LogTableBehavior(source, _tables.look,
             TableHooks(id, (TableControl control) { _tables.attached(id, control, hears); }, &_tables.detached, &_tableCalls.put));
     }
@@ -308,6 +310,15 @@ class MainWindow : SciterWindow
         case "logTableSingleLine":
             // logTableSingleLine(on): the rows of the painted tables are one line high (the setting of the application): every table now, the next ones from the start
             _tables.wrapPayload(!param!bool(0)); // from here on the setting is whether the Payload wraps
+            return true;
+
+        case "logTableDateOrder":
+            // logTableDateOrder(setting): the order of the dates of the painted tables ("system" or a name of an order): every table now, the next ones from the start
+            _tables.dateOrder(dateOrderOf(param!string(0), systemDateOrder()));
+            return true;
+        case "systemDateOrder":
+            // systemDateOrder() -> "ymd" / "dmy" / "mdy": the order the system writes dates in, for the Settings window
+            answer(`"` ~ systemDateOrder().to!string ~ `"`);
             return true;
 
         // ── The views ───────────────────────────────────────────────────────
