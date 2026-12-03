@@ -1,0 +1,102 @@
+<html theme="light" window-width="460" window-height="420">
+
+<!-- The files of an archive to open, opened modal by script.js once an archive with more than one log
+     is listed. Parameters: { theme, catalog, archive (its path), rows (archive-tree.js archiveRows) }.
+     A tree that doesn't fold: folders open, files with a check box each, none checked. Closes with the
+     paths of the files checked in the order of the tree (archive-tree.js chosenFiles), null on Cancel. -->
+
+<head>
+    <title>Open from Archive</title>
+    <style src="theme-light.css" />
+    <style src="theme-dark.css" />
+    <style src="style.css" />
+    <style>
+        html, body { background: var(--bg-main); color: var(--text-main); overflow: hidden; }
+        body { flow: vertical; }
+        main { size: *; padding: 9pt 12pt; flow: vertical; border-spacing: 6pt; }
+        /* A long path cut in the middle: the name of the archive stays */
+        #name { white-space: nowrap; overflow-x: hidden; text-overflow: path-ellipsis; color: var(--text-label); }
+        #files {
+            size: *;
+            overflow-y: auto;
+            border: 1dip solid var(--border-color);
+            border-radius: 4dip;
+            padding: 3pt 0;
+            flow: vertical;
+        }
+        #files > .row { flow: horizontal; vertical-align: middle; border-spacing: 4.5pt; padding: 1.5pt 6pt; white-space: nowrap; }
+        /* A long name cut, the whole of it in the tooltip of the cut */
+        #files > .row > .name { width: *; overflow-x: hidden; text-overflow: ellipsis; }
+        #files > label.row { cursor: pointer; }
+        #files > label.row:hover { background: var(--bg-header); }
+        #files > .folder { color: var(--text-label); }
+        #btn-ok:disabled { opacity: 0.4; cursor: default; }
+        footer > button#btn-cancel { margin-left: *; }
+    </style>
+    <script type="module">
+        import { $, $$ } from "@sciter";
+        import * as platform from "platform.js";
+        import { applyTheme } from "theme.js";
+        import { setCatalog, tr } from "i18n/i18n.js";
+        import { translateTree } from "i18n/dom.js";
+        import { archiveRows, chosenFiles } from "archive-tree.js";
+
+        const params = platform.dialogParameters() || {};
+        setCatalog(params.catalog || null);
+        // Opened on its own to look at it: a sample archive
+        const rows = params.rows || archiveRows("/x.zip", ["/x.zip/a.log", "/x.zip/dir/b.dlt", "/x.zip/dir/sub/c.log"]);
+        // The depth of a row is its indent
+        const indentOf = depth => `padding-left: ${6 + depth * 13.5}pt`;
+
+        // The paths checked, in the order of the tree
+        function chosen() {
+            const checked = new Set();
+            for (const box of $$("#files input[type=checkbox]"))
+                if (box.value) checked.add(box.getAttribute("path"));
+            return chosenFiles(rows, checked);
+        }
+
+        // OK opens the files checked: none, nothing to open
+        function updateOk() {
+            $("#btn-ok").state.disabled = chosen().length === 0;
+        }
+
+        document.on("ready", () => {
+            if (params.theme === "dark") applyTheme("dark");
+            translateTree(document);
+            platform.setDialogTitle(tr("Open from Archive"));
+            $("#name").innerText = params.archive || "";
+            const files = $("#files");
+            for (const row of rows) {
+                const indent = indentOf(row.depth);
+                if (row.kind === "folder")
+                    files.append(<div class="row folder" style={indent}><span class="name">{row.name + "/"}</span></div>);
+                else
+                    files.append(<label class="row" style={indent}><input type="checkbox" path={row.path} /><span class="name">{row.name}</span></label>);
+            }
+            updateOk();
+            // The keyboard starts at the first file: Space checks it
+            $("#files input[type=checkbox]")?.focus();
+        });
+
+        document.on("change", "#files input[type=checkbox]", () => updateOk());
+        $("#btn-ok").on("click", () => {
+            const paths = chosen();
+            if (paths.length) platform.closeDialog(paths);
+        });
+        $("#btn-cancel").on("click", () => platform.closeDialog(null));
+    </script>
+</head>
+
+<body>
+    <main>
+        <span id="name"></span>
+        <div id="files"></div>
+    </main>
+    <footer>
+        <button id="btn-cancel" role="cancel-button" data-tr="Cancel"></button>
+        <button id="btn-ok" class="primary" role="default-button" data-tr="Open"></button>
+    </footer>
+</body>
+
+</html>

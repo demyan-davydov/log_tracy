@@ -243,8 +243,23 @@ class MainWindow : SciterWindow
                 : _session.openFile(pathOfFileUrl(path));
             if (opened.docId.isValid)
                 resultView = cast(int) opened.docId.toInt();
+            else if (opened.listing)
+            {
+                // An archive: its files are told later (onArchiveListed), by the path it is listed by
+                import std.json : JSONValue;
+
+                answer(JSONValue(["listing": JSONValue(true), "archive": JSONValue(pathOfFileUrl(path))]).toString());
+            }
             else
                 answer(opened.failureJson);
+            return true;
+        case "archiveListing":
+            // archiveListing(path) -> {"done": 0..1} while the archive is listed, {"ended": true} after
+            answer(_session.archiveListingJson(pathOfFileUrl(param!string(0))));
+            return true;
+        case "cancelArchive":
+            // cancelArchive(path): stops listing the archive (openFile told listing): told cancelled
+            _session.cancelArchive(pathOfFileUrl(param!string(0)));
             return true;
         case "reopenAs":
             // reopenAs(docId, formatId) -> error message, "" if the file was reopened in the format

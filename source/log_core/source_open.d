@@ -1,6 +1,8 @@
-//! openByteSource: the source of the bytes of a log by its "path": a file, or a stream (TCP, serial, UDP) by its address.
+//! openByteSource: the source of the bytes of a log by its "path": a file, a file of an archive
+//! (`bundle.zip/dir/trace.dlt`, a gz), or a stream (TCP, serial, UDP) by its address.
 module log_core.source_open;
 
+import log_core.archive_source : ArchiveSource;
 import log_core.byte_source : ByteSource, FileSource;
 import log_core.stream_address : parseStreamAddress, StreamAddress;
 import log_core.stream_source : StreamSource;
@@ -17,7 +19,7 @@ ByteSource openByteSource(string path)
 {
     StreamAddress address;
     if (!parseStreamAddress(path, address))
-        return new FileSource(path);
+        return fileSourceOf(path);
     final switch (address.kind)
     {
     case StreamAddress.Kind.tcp:
@@ -27,6 +29,25 @@ ByteSource openByteSource(string path)
     case StreamAddress.Kind.udp:
         return new StreamSource(new UdpTransport(UdpEndpoint("", address.port)));
     }
+}
+
+//! The source of a file: of an archive by its path in it (`bundle.zip/dir/trace.dlt`), of a gz
+//! the file in it, else the file as it is
+private ByteSource fileSourceOf(string path)
+{
+    import utils.archive.archive : ArchiveKind, archiveKindAt, holdsFiles;
+    import utils.archive.archive_path : ArchivePath, isFileAt, splitArchivePath;
+    import utils.ui_text : UiTextException, uiText;
+
+    ArchivePath inArchive;
+    if (splitArchivePath(path, p => isFileAt(p), inArchive))
+        return new ArchiveSource(inArchive.archive, inArchive.inner);
+    const kind = archiveKindAt(path);
+    if (holdsFiles(kind))
+        throw new UiTextException(uiText("{path} is an archive: open a file in it", "path", path));
+    if (kind == ArchiveKind.gz)
+        return new ArchiveSource(path, "");
+    return new FileSource(path); // a file that can't be read tells why, as ever
 }
 
 @("openByteSource: a path is a file, a tcp address is a stream that gives the bytes of the server")
@@ -71,3 +92,53 @@ unittest
     assert(stream.state.ended);
 }
 
+
+version (unittest)
+{
+    import utils.anon_file : testFolder;
+    import utils.archive.samples : gzipped, zipOf;
+}
+
+@("openByteSource: a path in an archive, as if it were a folder, is the file of the archive")
+unittest
+{
+    import log_core.archive_source : ArchiveSource;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.archive.archive_path : archiveMemberPath;
+
+    const folder = testFolder("source_open_member");
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    write(zip, zipOf("dir/b.log", cast(const(ubyte)[]) "one\n"));
+    auto source = openByteSource(archiveMemberPath(zip, "dir/b.log"));
+    scope (exit)
+        source.close();
+    assert(cast(ArchiveSource) source !is null);
+}
+
+@("openByteSource: a gz is its file; a zip itself is an archive to open a file of")
+unittest
+{
+    import log_core.archive_source : ArchiveSource;
+    import std.exception : assertThrown;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.ui_text : UiTextException;
+
+    const folder = testFolder("source_open_gz");
+    scope (exit)
+        rmdirRecurse(folder);
+    const path = buildPath(folder, "a.log.gz");
+    write(path, gzipped(cast(const(ubyte)[]) "one\n"));
+    auto source = openByteSource(path);
+    scope (exit)
+        source.close();
+    assert(cast(ArchiveSource) source !is null);
+
+    const zip = buildPath(folder, "a.zip");
+    write(zip, zipOf("b.log", cast(const(ubyte)[]) "one\n"));
+    assertThrown!UiTextException(openByteSource(zip));
+    assertThrown(openByteSource(buildPath(folder, "none.log")), "no such file: as ever");
+}

@@ -18,6 +18,8 @@ export const allFiles = () => [tr("All Files"), "*.*"];
 // (the dialog of a FIBEX keeps its filter: it is XML)
 export function logFileFilter(mac) {
     if (mac) return "";
-    return fileFilter([[tr("Log Files"), "*.dlt;*.log;*.txt"], [tr("DLT Files"), "*.dlt"],
-        [tr("Text Logs"), "*.log;*.txt"], allFiles()]);
+    // The logs in archives too: a zip, a tar, a tar.gz is listed, a gz is its log
+    const archives = "*.zip;*.gz;*.tgz;*.tar";
+    return fileFilter([[tr("Log Files"), "*.dlt;*.log;*.txt;" + archives], [tr("DLT Files"), "*.dlt"],
+        [tr("Text Logs"), "*.log;*.txt"], [tr("Archives"), archives], allFiles()]);
 }

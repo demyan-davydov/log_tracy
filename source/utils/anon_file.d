@@ -210,6 +210,34 @@ struct AnonFile
         }
     }
 
+    //! @brief Makes the file `size` bytes long at once, what isn't written yet reading as zeros: a
+    //! hole where the file system has them (the file is sparse, see create), so no disk is taken
+    //! till written. One that has none may write the zeros (FAT). Not while it is written
+    //! @throws Exception if the file system refuses that size (too big for it, the disk full)
+    void setSize(ulong size)
+    {
+        assert(isOpen, "the file is closed");
+        version (Posix)
+        {
+            import core.sys.posix.unistd : ftruncate;
+            import std.exception : errnoEnforce;
+
+            errnoEnforce(ftruncate(_handle, cast(long) size) == 0, "Can't set the size of the temporary file");
+        }
+        else version (Windows)
+        {
+            import core.sys.windows.windows;
+            import std.exception : enforce;
+            import std.windows.syserror : sysErrorString;
+
+            // The position moved is of nobody: the file is written at given offsets only
+            LARGE_INTEGER at;
+            at.QuadPart = cast(long) size;
+            enforce(SetFilePointerEx(_handle, at, null, FILE_BEGIN) && SetEndOfFile(_handle),
+                "Can't set the size of the temporary file: " ~ sysErrorString(GetLastError()));
+        }
+    }
+
     //! @brief Gives the disk of the bytes before `upTo` back: they become a hole of the file (it is
     //! sparse), read as zeros and take no room; the size of the file and the offsets after it
     //! stay. Whole blocks of the file system only (macOS rounds down to them), so a few bytes
@@ -401,6 +429,33 @@ unittest
     mapped.grow();
     assert(cast(const(char)[]) mapped.data[$ - 4 .. $] == "more", "written after it as before");
     assert(file.release(2 * mib), "released again, up to where it was: nothing more to do");
+}
+
+@("AnonFile.setSize: as long at once and no disk taken, a mapping made then shows what is written later to its last byte")
+unittest
+{
+    import utils.mapped_file : MappedFile;
+
+    const folder = testFolder("set_size");
+    scope (exit)
+        rmdirRecurse(folder);
+    AnonFile file;
+    file.create(folder);
+    // Whole 64K pieces: on Windows a mapping takes them as a view of the file, the rest it reads
+    // at once into memory of its own, which wouldn't show what is written after
+    enum size_t size = 3 << 16;
+    file.setSize(size);
+    auto mapped = MappedFile.of(file.handle);
+    assert(mapped.data.length == size, "the size set");
+    assert(mapped.data[0] == 0 && mapped.data[$ - 1] == 0, "zeros till written");
+    version (Posix)
+        assert(diskBytesOf(file) < size, "a hole: no disk taken");
+
+    file.writeAt(0, cast(const(ubyte)[]) "first");
+    file.writeAt(size - 4, cast(const(ubyte)[]) "last");
+    assert(cast(const(char)[]) mapped.data[0 .. 5] == "first", "written after the mapping was made");
+    assert(cast(const(char)[]) mapped.data[$ - 4 .. $] == "last", "to its last byte");
+    assert(mapped.data.length == size);
 }
 
 version (unittest)

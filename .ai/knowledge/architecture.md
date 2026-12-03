@@ -5,7 +5,8 @@
 From bytes to the table:
 
 ```
-ByteSource (log_core/byte_source)          bytes of a log, addressed by offset (FileSource = mmap, grows; StreamSource = a stream spooled to a file)
+ByteSource (log_core/byte_source)          bytes of a log, addressed by offset (FileSource = mmap, grows; StreamSource = a stream spooled to a file;
+                                           ArchiveSource = a file of an archive unpacked into a temporary file as it is read)
   └ LogFormat (log_core/log_format)        splits bytes into records, decodes one into a LogMessage,
        │                                   declares the table columns (ColumnInfo)
        ├ DltFormat (formats/dlt/format)    binary DLT; parser in formats/dlt/parser
@@ -81,9 +82,10 @@ ptable  ←  ptable_text  ←  ui
   a tty or a COM port), the serial ports there are now (`utils/serial_port_list`: `cu.*` of
   macOS without the system's own, the ttys of Linux with a device, the COM ports of the
   registry of Windows; no names of the devices), a temporary file with no name (`utils/anon_file`), what one thread fires
-  to wake another out of `select` or `poll` (`utils/wake_signal`).
+  to wake another out of `select` or `poll` (`utils/wake_signal`), archives read by zlib and the
+  path of a file in one (`utils/archive/`, see Archives).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
-  column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source` and `stream_source` (a stream spooled to a file), the values of the columns of a record (`column_values`: the one place the
+  column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source`, `stream_source` (a stream spooled to a file), `archive_source` (a file of an archive unpacked as it is read) and `temp_folder` (where their temporary files go), the values of the columns of a record (`column_values`: the one place the
   columns of a record are read as values to show; the log table writes the texts of its cells
   through it, `ui/row_cells`), the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
@@ -91,7 +93,8 @@ ptable  ←  ptable_text  ←  ui
   (`formats/dlt/`, `formats/can/`, `formats/syslog/`). `formats/registry.d` lists them.
   `formats/generator/` is not a format: the test log generator, compiled only for the
   unittests and the `gen_log` tool (`.ai/knowledge/formats.md`, The Log Generator).
-- `domain/`: documents, indexes, anchors. Knows formats only through `LogFormat`,
+- `domain/`: documents, indexes, anchors, the files of an archive a log can be opened of
+  (`archive_members`). Knows formats only through `LogFormat`,
   `detectFormat` and the interfaces a format may add, asked by a cast (`PartedFormat`,
   `TransferringFormat`, both a `MarkedFormat`).
 - `sciter/`: the D wrapper over Sciter (window, application, value, ...); `sciter/capi/` the C
@@ -388,7 +391,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   and as it ends (`AnonFile.release` through `SpoolHoles`; a file system without holes keeps
   every byte), on Windows the private memory of the head goes too (`MappedFile.dropHead`: a
   read below the head there is a fault nobody catches). The spool is an
-  `AnonFile` (`utils/anon_file`): a file made in `spoolFolder()` of `log_core/stream_source` whose name is
+  `AnonFile` (`utils/anon_file`): a file made in `sourceTempFolder()` of `log_core/temp_folder` whose name is
   removed at once on Posix (`mkstemp`, `unlink`), deleted on the close of the last handle on
   Windows (`FILE_FLAG_DELETE_ON_CLOSE`), so that nothing is left on the disk after a crash or a
   kill and nothing is cleaned at the start; the writer writes at offsets (`pwrite`, `WriteFile`
@@ -431,8 +434,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   recent list, the open documents), `sourceExists` and `sourceDisplayName` (the name of a tab),
   and the same address opened twice shows its tab, not a second capture.
   `log_core/source_open.openByteSource(path)` is the one place that makes a source of a "path"
-  (`LogDocument` opens through it): a file, or a stream with its transport and an anonymous spool
-  (`spoolFolder()`: a disk, `/var/tmp` on Linux unless TMPDIR is set, the temp folder of the user
+  (`LogDocument` opens through it): a file, a file of an archive (below), or a stream with its transport and an anonymous spool
+  (`sourceTempFolder()` of `log_core/temp_folder`: a disk, `/var/tmp` on Linux unless TMPDIR is set, the temp folder of the user
   elsewhere; the temp folder of some Linux systems is memory). The format
   of a stream is detected by its first bytes, as of a file empty when opened. Opened anew in another format (the first
   bytes tell it, "Reopen as") a stream keeps its capture, which can't be had again:
@@ -631,6 +634,64 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   the table for the row of a message when it uses it (`rowOf`; the items of a context menu carry
   the message).
 
+## Archives
+
+An archive is a folder in a path: `/logs/bundle.zip/dir/trace.dlt` is one string in the recent
+list, on the command line and for MCP (`utils/archive/archive_path`: split at the first existing
+file up the path; a file has no files under it, so no path is both). A gz is its one file, by its
+own path, its format told by the name of its log (`withoutGz`: `trace.dlt.gz`). Read by zlib only
+(`etc.c.zlib`): zip (stored, deflate, zip64), tar (ustar, GNU long names, pax), tar.gz, gz
+(`utils/archive/`: knows nothing of logs; the metadata macOS puts in archives, the "._" files and
+the folder "__MACOSX", is no file). Which kinds hold files and which is one file: `holdsFiles`,
+the one place. The tests make their archives with `utils/archive/samples`.
+
+- Where a path is a file of the disk, it is that of its archive (`diskFileOf`): whether it is
+  there (`sourceExists`, the recent list), the folder shown (`AppSession.showInFolder`), the size
+  and time `ui/detected_formats` keeps its detection by. That detection reads the head of the file
+  unpacked only where it is cheap (`cheapMemberHead`: zip, tar, gz; not a file of a tar.gz, which
+  would be unpacked up to it on the window's thread): nothing is marked then.
+
+- Opening a file of an archive is loading it: `log_core/archive_source.ArchiveSource` unpacks it on
+  a thread of its own into an `AnonFile` (in `sourceTempFolder()`), the reader maps it (see the Windows item below).
+  Its state is `filling` till the thread is done (`ByteSource.State.filling`, `expected`: the
+  size of the file), so the load of the index goes on till it ended and its progress is of the
+  whole file (`LogIndex`: `loadReached`, the pass keeps `loading` while the source fills); a file
+  that couldn't be unpacked to its end ends with `State.failure`, which fails the load with it
+  (the tab: "Failed to load the file" and why). Nothing else changes for a source that doesn't fill.
+  The thread (`Unpacking`) is asked to stop where it unpacks and where it looks for the file in the
+  archive (`memberStream`'s `stopped`, every MB): a close doesn't wait a tar.gz read to its file.
+  A source that fills is shared as a stream is (`SharedSource`, `LogDocument.reopenedOver`): its
+  first bytes telling another format, or Open as, open it anew over the bytes unpacked; Retry
+  unpacks it again.
+- On Windows a file that grows after it was mapped is read into private memory, at most 16 MB a
+  poll (`MappedFile.grow`, `readPerGrow`). So the thread sets the temporary file to the size the
+  archive tells (`AnonFile.setSize`, in whole 64K pieces: a hole, the file is sparse) before it
+  writes, and `ArchiveSource` maps it in the first poll after that (`Unpacking.sized`), the whole
+  of it a view of the file; `data()` is what is written (`min` of the mapping and `written`),
+  zeros past it. Till then `data()` is empty; a mapping that fails ends the source with why. A
+  size the bytes of the file can't hold (`plausibleSize` in `memberStream`: of a zip more than
+  deflate makes of its own compressed bytes, or than they are if stored; more than a tar has)
+  isn't told: the file then grows as it is written, as one of a gz of 4 GB or more may (its
+  trailer tells the size modulo 4 GB) or one the archive told too small. A mapping that can't
+  grow to what was written (no room: `cantTakeRest`) ends the source with what it took and why.
+- What reads an archive checks its mapping after reading (`MappedFile.lost`): a disk gone gives
+  zeros, which are no file's bytes. The thread of `ArchiveSource` then ends with
+  `archiveGone()`, so do `openableMembers` and `cheapMemberHead`.
+- `archiveKindAt` reads only a regular file: a pipe or a device given as a path would hold the UI
+  thread (`AppSession.openFile` asks it of every path).
+- The script keeps the archives it lists by the path the backend lists them by (`openFile`'s
+  `{listing, archive}`), not by the file URL a dialog gives: `onArchiveListed` tells that path.
+- Opening an archive of files (zip, tar, tar.gz): `AppSession.open` answers `listing` and lists it
+  in the background (`ui/archive_listings`, one at a time; `domain/archive_members.openableMembers`:
+  the first 64 KB of each file through `detectFormat`, in memory). The script is told by
+  `onArchiveListed`: the paths to open, cancelled, or a failure as of a file that can't be opened
+  (the archive then in the recent list with why). `archiveListing(path)` answers how far it got
+  for the window of progress, which asks itself: a modal dialog holds the news. The files listed
+  are opened as the archive was: in the format picked for it (Open as), or each as it was last time
+  (`resources/archive-open.js`).
+- Opening an archive itself through `openByteSource` (MCP, a path given) refuses it with
+  "{path} is an archive: open a file in it".
+
 ## If You Need X, Start Here (backend)
 
 - Opening a file, tabs, views, search, settings as the script sees them: `ui/app_session`
@@ -649,6 +710,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `domain/anchors`; the progress of its operations from the positions of the index:
   `domain/operation_progress`
 - Formats and detection: `formats/registry` (see `.ai/knowledge/formats.md`)
+- Archives (above): reading them `utils/archive/`, a file of one as a source `log_core/archive_source`,
+  their logs `domain/archive_members`, their listing for the window `ui/archive_listings`
 - Files sent in a log (the file transfer of DLT): `formats/dlt/file_transfer`,
   `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`,
   the save `ui/attachment_save` (`AppSession.startSaveAttachment`), the type of a file by its first

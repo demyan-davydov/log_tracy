@@ -1,0 +1,643 @@
+//! An archive of any kind this build reads (zip, tar, tar.gz, gz), the same way: its kind by its
+//! bytes, its files one after another with their first bytes, the bytes of one of them by its path.
+//! Over the bytes of the whole archive (a mapped file). Knows nothing of logs. Sciter-free.
+module utils.archive.archive;
+
+import utils.archive.stream : ArchiveException, ByteStream, InflateStream, SliceStream, Wrapping;
+import utils.archive.tar : isTar, TarEntry, TarReader;
+import utils.archive.zip : isZip, ZipEntry, zipEntries, zipMemberStream;
+import utils.ui_text : UiText, uiText;
+
+//! The kinds of archives this build reads
+enum ArchiveKind
+{
+    none, //! not an archive
+    zip,
+    tar,
+    tarGz, //! a tar compressed by gzip
+    gz, //! one file compressed by gzip
+}
+
+//! Whether an archive of `kind` holds files, one of which is opened by its path in it (zip, tar,
+//! tar.gz), not one file opened by the path of the archive itself (gz)
+bool holdsFiles(ArchiveKind kind) pure nothrow @nogc @safe
+{
+    return kind == ArchiveKind.zip || kind == ArchiveKind.tar || kind == ArchiveKind.tarGz;
+}
+
+//! Thrown when what reads an archive was told to stop (eachMember's progress, memberStream's stopped)
+final class ArchiveStopped : Exception
+{
+    this() pure nothrow @safe
+    {
+        super("stopped");
+    }
+}
+
+//! A file of an archive
+struct ArchiveMember
+{
+    string path; //! in the archive: '/' between folders, no "./" nor "/" before
+    ulong size; //! unpacked, as the archive tells it (0 for a gz: it doesn't tell it for sure)
+    UiText problem; //! why its bytes can't be read (encrypted...); empty if they can
+}
+
+//! @param bytes - of the file, its start at least (a gz: 512 bytes of it inflate to a tar's header)
+//! @return what kind of archive they start, none if no kind this build reads
+ArchiveKind archiveKindOf(const(ubyte)[] bytes)
+{
+    if (isZip(bytes))
+        return ArchiveKind.zip;
+    if (isTar(bytes))
+        return ArchiveKind.tar;
+    if (bytes.length < 2 || bytes[0] != 0x1F || bytes[1] != 0x8B)
+        return ArchiveKind.none;
+    // A gz: a tar inside it if its first bytes are a tar's header
+    ubyte[512] head;
+    size_t got;
+    try
+    {
+        auto stream = new InflateStream(bytes, Wrapping.gzip);
+        for (size_t n; got < head.length && (n = stream.read(head[got .. $])) != 0;)
+            got += n;
+    }
+    catch (ArchiveException)
+    {
+        // Damaged or only its start given: what inflated tells
+    }
+    return isTar(head[0 .. got]) ? ArchiveKind.tarGz : ArchiveKind.gz;
+}
+
+//! The kind of archive the file at `path` is, by its first bytes: none if it isn't one, can't be read,
+//! or is no regular file (a pipe or a device would wait for its bytes)
+ArchiveKind archiveKindAt(string path)
+{
+    import std.file : DirEntry;
+    import std.stdio : File;
+
+    try
+    {
+        if (!DirEntry(path).isFile)
+            return ArchiveKind.none;
+        ubyte[4096] head;
+        auto file = File(path, "rb");
+        return archiveKindOf(file.rawRead(head[]));
+    }
+    catch (Exception)
+        return ArchiveKind.none;
+}
+
+//! @brief Visits the files of the archive in their order, with their first bytes (at most
+//! `headSize`): folders, links and the like are not visited
+//! @param name - of the archive file: the name of the file of a gz is its own without ".gz"
+//! @param progress - told how many bytes of the archive were read, now and then: false stops
+//! @return false if `progress` stopped it
+//! @throws ArchiveException if it is damaged or cut
+bool eachMember(const(ubyte)[] archive, ArchiveKind kind, string name, size_t headSize,
+    scope void delegate(in ArchiveMember, const(ubyte)[] head) visit, scope bool delegate(ulong) progress = null)
+{
+    auto head = new ubyte[headSize];
+    try
+    {
+        final switch (kind)
+        {
+        case ArchiveKind.none:
+            throw notAnArchive();
+        case ArchiveKind.zip:
+            foreach (entry; zipEntries(archive))
+            {
+                if (entry.isFolder)
+                    continue;
+                auto member = ArchiveMember(normalizedMemberPath(entry.name), entry.size);
+                size_t got;
+                try
+                {
+                    // Its zlib let go at once: a zip may have many thousands of files
+                    auto stream = zipMemberStream(archive, entry);
+                    scope (exit)
+                        stream.close();
+                    got = readFully(stream, head);
+                }
+                catch (ArchiveException e)
+                    member.problem = e.text; // the others can be read still
+                if (!isMacMetadata(member.path, head[0 .. got]))
+                    visit(member, head[0 .. got]);
+                if (progress !is null && !progress(entry.localOffset + entry.compressedSize))
+                    return false;
+            }
+            break;
+        case ArchiveKind.tar:
+        case ArchiveKind.tarGz:
+            auto source = new Watched(sourceOf(archive, kind), progress);
+            scope (exit)
+                source.close();
+            auto reader = new TarReader(source);
+            TarEntry entry;
+            while (reader.next(entry))
+                if (entry.kind == TarEntry.Kind.file)
+                {
+                    const got = readFully(reader.member, head);
+                    const path = normalizedMemberPath(entry.name);
+                    if (!isMacMetadata(path, head[0 .. got]))
+                        visit(ArchiveMember(path, entry.size), head[0 .. got]);
+                }
+            break;
+        case ArchiveKind.gz:
+            auto stream = new InflateStream(archive, Wrapping.gzip);
+            scope (exit)
+                stream.close();
+            const got = readFully(stream, head);
+            visit(ArchiveMember(gzFileName(name), 0), head[0 .. got]);
+            break;
+        }
+    }
+    catch (ArchiveStopped)
+        return false;
+    return progress is null || progress(archive.length);
+}
+
+//! @return the bytes of the file at `path` of the archive as they are unpacked (a gz: its file,
+//! whatever `path`)
+//! @throws ArchiveException if there is no such file, or its bytes can't be read
+ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path)
+{
+    ulong size;
+    return memberStream(archive, kind, path, size);
+}
+
+//! ditto, `size` set to its size unpacked as far as it is known: a gz tells it only modulo 4 GB,
+//! and a size the bytes it is made of can't hold is a lie (plausibleSize) (0: not known)
+//! @param stopped - asked now and then, every MB of the archive read (a tar.gz is unpacked up to the
+//! file, and so is a tar read): true stops the search and the reads of the stream given, which throw
+//! ArchiveStopped then
+ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path, out ulong size,
+    bool delegate() stopped = null)
+{
+    const wanted = normalizedMemberPath(path);
+    final switch (kind)
+    {
+    case ArchiveKind.none:
+        throw notAnArchive();
+    case ArchiveKind.zip:
+        foreach (entry; zipEntries(archive))
+            if (!entry.isFolder && normalizedMemberPath(entry.name) == wanted)
+            {
+                // Stored, it is its bytes as they are; deflated, at most what deflate makes of them
+                size = plausibleSize(entry.size, entry.method == 0 ? entry.compressedSize : inflated(entry.compressedSize));
+                return zipMemberStream(archive, entry);
+            }
+        break;
+    case ArchiveKind.tar:
+    case ArchiveKind.tarGz:
+        auto source = new Watched(sourceOf(archive, kind), stopped is null ? null : (ulong) => !stopped());
+        auto reader = new TarReader(source);
+        TarEntry entry;
+        while (reader.next(entry))
+            if (entry.kind == TarEntry.Kind.file && normalizedMemberPath(entry.name) == wanted)
+            {
+                // A tar holds no file longer than itself, nor a tar.gz more than deflate makes of it
+                size = plausibleSize(entry.size, kind == ArchiveKind.tar ? archive.length : inflated(archive.length));
+                return new Owning(reader.member, source);
+            }
+        source.close();
+        break;
+    case ArchiveKind.gz:
+        size = plausibleSize(gzSize(archive), inflated(archive.length));
+        return new InflateStream(archive, Wrapping.gzip);
+    }
+    throw new ArchiveException(uiText("there is no {path} in the archive", "path", path));
+}
+
+//! @brief The first bytes of a file of an archive (at most `size`), if they can be had without
+//! unpacking more than them: of a zip, a tar, a gz (the file of a gz whatever `inner`); not of a
+//! tar.gz, which is unpacked up to the file
+//! @param archive - the path of the archive file
+//! @return null if it is a tar.gz or no archive
+//! @throws Exception if it can't be read, or has no such file
+ubyte[] cheapMemberHead(string archive, string inner, size_t size)
+{
+    import utils.mapped_file : MappedFile;
+
+    auto file = MappedFile(archive);
+    scope (exit)
+        file.close();
+    const kind = archiveKindOf(file.data);
+    if (kind == ArchiveKind.none || kind == ArchiveKind.tarGz)
+        return null;
+    auto stream = memberStream(file.data, kind, inner);
+    scope (exit)
+        stream.close();
+    auto head = new ubyte[size];
+    const got = readFully(stream, head);
+    if (file.lost)
+        throw new ArchiveException(archiveGone()); // zeros, not its bytes
+    return head[0 .. got];
+}
+
+//! A path of an archive as the members are named: '/' between folders, no "./" nor "/" before,
+//! no "." between
+string normalizedMemberPath(string path) pure @safe
+{
+    import std.algorithm : filter, splitter;
+    import std.array : join, replace;
+
+    const folder = path.length && (path[$ - 1] == '/' || path[$ - 1] == '\\');
+    const joined = path.replace('\\', '/').splitter('/').filter!(p => p.length && p != ".").join("/");
+    return folder && joined.length ? joined ~ "/" : joined;
+}
+
+//! @brief Whether the file at `path` of an archive, whose first bytes are `head`, is metadata macOS
+//! puts in archives, no file of their own: the "._" files of AppleDouble (resource forks, extended
+//! attributes: by their name and their magic number), all of "__MACOSX/" (a zip of the Finder)
+private bool isMacMetadata(string path, const(ubyte)[] head) pure nothrow @nogc @safe
+{
+    import std.algorithm : startsWith;
+
+    if (path.startsWith("__MACOSX/"))
+        return true;
+    size_t start = path.length;
+    while (start > 0 && path[start - 1] != '/')
+        --start;
+    const name = path[start .. $];
+    return name.startsWith("._") && head.length >= 4 && head[0 .. 4] == [0x00, 0x05, 0x16, 0x07];
+}
+
+//! `size` told for a file of an archive, if the bytes it is made of can hold it (`most`); else 0, not
+//! known (a damaged or a forged archive)
+private ulong plausibleSize(ulong size, ulong most) pure nothrow @nogc @safe
+{
+    return size <= most ? size : 0;
+}
+
+//! The most deflate makes of `compressed` bytes: 1032 of one
+private ulong inflated(ulong compressed) pure nothrow @nogc @safe
+{
+    enum ulong deflateRatio = 1032;
+    return compressed <= ulong.max / deflateRatio ? compressed * deflateRatio : ulong.max;
+}
+
+//! The size of the file of a gz as its trailer tells it: modulo 4 GB, of its last member only. Not
+//! less than the gz itself (a log is compressed), else not known: 0
+private ulong gzSize(const(ubyte)[] archive) pure nothrow @nogc @safe
+{
+    if (archive.length < 18)
+        return 0;
+    const t = archive[$ - 4 .. $];
+    const size = cast(ulong) (t[0] | t[1] << 8 | t[2] << 16 | cast(uint) t[3] << 24);
+    return size >= archive.length ? size : 0;
+}
+
+//! The name of the file of a gz: the archive's own without ".gz"
+private string gzFileName(string name) pure @safe
+{
+    import std.path : baseName;
+
+    return withoutGz(baseName(name));
+}
+
+//! @brief `path` without ".gz" at its end, if it has it: the name of the log a gz holds, which tells
+//! its format as the name of a log does (`trace.dlt.gz`)
+string withoutGz(string path) pure @safe
+{
+    import std.uni : sicmp;
+
+    return path.length > 3 && sicmp(path[$ - 3 .. $], ".gz") == 0 ? path[0 .. $ - 3] : path;
+}
+
+private ByteStream sourceOf(const(ubyte)[] archive, ArchiveKind kind)
+{
+    if (kind == ArchiveKind.tarGz)
+        return new InflateStream(archive, Wrapping.gzip);
+    return new SliceStream(archive);
+}
+
+//! Why an archive can't be read any more: the disk it is on is gone (its mapping read zeros,
+//! MappedFile.lost)
+UiText archiveGone()
+{
+    return uiText("the disk of the archive is gone");
+}
+
+private ArchiveException notAnArchive()
+{
+    return new ArchiveException(uiText("not an archive"));
+}
+
+// Reads as many as fit, fewer only at the end
+private size_t readFully(ByteStream stream, ubyte[] buffer)
+{
+    size_t got;
+    for (size_t n; got < buffer.length && (n = stream.read(buffer[got .. $])) != 0;)
+        got += n;
+    return got;
+}
+
+// The member of a tar, the stream of the tar under it closed with it
+private final class Owning : ByteStream
+{
+    private ByteStream _member, _source;
+
+    this(ByteStream member, ByteStream source)
+    {
+        _member = member;
+        _source = source;
+    }
+
+    override size_t read(ubyte[] buffer) => _member.read(buffer);
+
+    override void skip(ulong count)
+    {
+        _member.skip(count);
+    }
+
+    override void close()
+    {
+        _source.close();
+    }
+}
+
+// A stream that tells the bytes of the archive it read, every MB, to a progress that may stop it
+private final class Watched : ByteStream
+{
+    enum ulong every = 1 << 20;
+    private ByteStream _source; // a SliceStream or an InflateStream: taken() tells it
+    private bool delegate(ulong) _progress;
+    private ulong _told;
+
+    this(ByteStream source, bool delegate(ulong) progress)
+    {
+        _source = source;
+        _progress = progress;
+    }
+
+    override size_t read(ubyte[] buffer)
+    {
+        const n = _source.read(buffer);
+        tell();
+        return n;
+    }
+
+    override void skip(ulong count)
+    {
+        _source.skip(count);
+        tell();
+    }
+
+    override void close()
+    {
+        _source.close();
+    }
+
+    private void tell()
+    {
+        if (_progress is null)
+            return;
+        const taken = takenOf(_source);
+        if (taken >= _told + every)
+        {
+            _told = taken;
+            if (!_progress(taken))
+                throw new ArchiveStopped;
+        }
+    }
+
+    private static ulong takenOf(ByteStream s)
+    {
+        if (auto slice = cast(SliceStream) s)
+            return slice.taken;
+        return (cast(InflateStream) s).taken;
+    }
+}
+
+version (unittest)
+{
+    import utils.archive.samples : gzipped, tarEnd, tarMember, textOf, zipOf;
+    import utils.archive.stream : readAll;
+
+    private ubyte[][string] headsOf(const(ubyte)[] archive, string name, size_t headSize)
+    {
+        ubyte[][string] heads;
+        eachMember(archive, archiveKindOf(archive), name, headSize, (in ArchiveMember m, const(ubyte)[] head) {
+            heads[m.path] = head.dup;
+        });
+        return heads;
+    }
+}
+
+@("archiveKindOf: zip, tar, tar.gz and gz by their bytes, none for a log")
+unittest
+{
+    const tar = tarMember("a.log", textOf(10)) ~ tarEnd();
+    assert(archiveKindOf(zipOf(["a"], [textOf(3)])) == ArchiveKind.zip);
+    assert(archiveKindOf(tar) == ArchiveKind.tar);
+    assert(archiveKindOf(gzipped(tar)) == ArchiveKind.tarGz);
+    assert(archiveKindOf(gzipped(textOf(2000))) == ArchiveKind.gz);
+    assert(archiveKindOf(textOf(2000)) == ArchiveKind.none);
+    assert(archiveKindOf(null) == ArchiveKind.none);
+}
+
+@("archiveKindOf: a damaged gz is a gz still: what is wrong is told when it is read")
+unittest
+{
+    auto gz = gzipped(textOf(2000));
+    gz[12 .. 30] = 0xFF;
+    assert(archiveKindOf(gz) == ArchiveKind.gz);
+}
+
+@("eachMember: the files of a zip, a tar and a tar.gz with their heads, folders not visited")
+unittest
+{
+    const names = ["./a.log", "dir/", "dir/b.dlt"];
+    const ubyte[][] contents = [textOf(100), [], textOf(5000)];
+    const tar = tarMember(names[0], contents[0]) ~ tarMember(names[1], [], '5') ~ tarMember(names[2], contents[2])
+        ~ tarEnd();
+    foreach (archive; [zipOf(names.dup, contents.dup), tar, gzipped(tar)])
+    {
+        const heads = headsOf(archive, "x", 1000);
+        assert(heads.length == 2, "the files only");
+        assert(heads["a.log"] == textOf(100), "a whole small one, without ./");
+        assert(heads["dir/b.dlt"] == textOf(1000), "a head of a big one");
+    }
+}
+
+@("eachMember: the metadata of macOS (._ files of AppleDouble, __MACOSX/ of a zip) is no file")
+unittest
+{
+    const ubyte[] appleDouble = cast(const(ubyte)[]) "\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        ";
+    const tar = tarMember("._a.log", appleDouble) ~ tarMember("a.log", textOf(10)) ~ tarMember("dir/._b.log", appleDouble)
+        ~ tarEnd();
+    assert(headsOf(tar, "x", 100).keys == ["a.log"]);
+    const zip = zipOf(["a.log", "__MACOSX/._a.log"], [textOf(10), appleDouble]);
+    assert(headsOf(zip, "x", 100).keys == ["a.log"]);
+    const named = tarMember("._notes.log", textOf(10)) ~ tarEnd();
+    assert(headsOf(named, "x", 100).keys == ["._notes.log"], "a ._ file of its own, not AppleDouble, is one");
+}
+
+@("eachMember: a gz is one file named as the archive without .gz")
+unittest
+{
+    const heads = headsOf(gzipped(textOf(50)), "trace.dlt.gz", 1000);
+    assert(heads.keys == ["trace.dlt"] && heads["trace.dlt"] == textOf(50));
+    assert(headsOf(gzipped(textOf(5)), "packed", 10).keys == ["packed"], "no .gz: its own name");
+}
+
+@("eachMember: progress is told, false stops it")
+unittest
+{
+    // Told every MB: a member longer than that is stopped in
+    const tar = tarMember("a.log", textOf(3_000_000)) ~ tarMember("b.log", textOf(10)) ~ tarEnd();
+    ulong last;
+    int visits;
+    assert(eachMember(tar, ArchiveKind.tar, "x", 10, (in ArchiveMember, const(ubyte)[]) { ++visits; }, (ulong done) {
+        last = done;
+        return true;
+    }));
+    assert(visits == 2 && last == tar.length, "the whole archive read at the end");
+    visits = 0;
+    assert(!eachMember(tar, ArchiveKind.tar, "x", 10, (in ArchiveMember, const(ubyte)[]) { ++visits; },
+        (ulong) => false));
+    assert(visits <= 1);
+}
+
+@("eachMember: an encrypted member of a zip is visited with its problem, no head")
+unittest
+{
+    auto zip = zipOf(["a.log"], [textOf(10)]);
+    // The flag of encryption, in the central directory (the local header is not read for it)
+    import std.algorithm : countUntil;
+
+    const at = zip.countUntil(cast(const(ubyte)[]) "PK\x01\x02");
+    zip[at + 8] |= 1;
+    bool told;
+    eachMember(zip, ArchiveKind.zip, "x", 100, (in ArchiveMember m, const(ubyte)[] head) {
+        told = !m.problem.empty && head.length == 0;
+    });
+    assert(told);
+}
+
+@("memberStream: the bytes of a file by its path, ./ or not; none such, an ArchiveException")
+unittest
+{
+    import std.exception : assertThrown;
+
+    const tar = tarMember("./dir/b.log", textOf(3000)) ~ tarEnd();
+    foreach (archive; [zipOf(["dir/b.log"], [textOf(3000)]), tar, gzipped(tar)])
+    {
+        const kind = archiveKindOf(archive);
+        assert(readAll(memberStream(archive, kind, "dir/b.log")) == textOf(3000));
+        assertThrown!ArchiveException(memberStream(archive, kind, "dir/none.log"));
+    }
+    assert(readAll(memberStream(gzipped(textOf(20)), ArchiveKind.gz, "")) == textOf(20));
+}
+
+@("memberStream: the size of the file, of a gz by its trailer")
+unittest
+{
+    ulong size;
+    memberStream(zipOf(["a.log"], [textOf(3000)]), ArchiveKind.zip, "a.log", size);
+    assert(size == 3000);
+    memberStream(tarMember("a.log", textOf(700)) ~ tarEnd(), ArchiveKind.tar, "a.log", size);
+    assert(size == 700);
+    memberStream(gzipped(textOf(50_000)), ArchiveKind.gz, "", size);
+    assert(size == 50_000);
+}
+
+@("memberStream: a size the bytes of the file can't hold isn't known (0): more than deflate makes of them, more than stored, more than a tar has")
+unittest
+{
+    import std.algorithm : countUntil;
+    import std.bitmanip : littleEndianToNative, nativeToLittleEndian;
+    import std.format : format;
+
+    ulong size;
+    auto zip = zipOf(["a.log"], [textOf(3000)]);
+    const at = zip.countUntil(cast(const(ubyte)[]) "PK\x01\x02"); // the central directory
+    const ubyte[4] field = zip[at + 20 .. at + 24];
+    const compressed = littleEndianToNative!uint(field);
+    zip[at + 24 .. at + 28] = nativeToLittleEndian(cast(uint) (compressed * 1032));
+    memberStream(zip, ArchiveKind.zip, "a.log", size);
+    assert(size == compressed * 1032, "a lie it can hold is told as it is");
+    zip[at + 24 .. at + 28] = nativeToLittleEndian(cast(uint) (compressed * 1032 + 1));
+    memberStream(zip, ArchiveKind.zip, "a.log", size);
+    assert(size == 0, "deflate makes at most 1032 bytes of one: of its own, not of the whole archive");
+
+    auto stored = zipOf(["a.log"], [textOf(3000)], false);
+    const s = stored.countUntil(cast(const(ubyte)[]) "PK\x01\x02");
+    stored[s + 24 .. s + 28] = nativeToLittleEndian(cast(uint) 3001);
+    memberStream(stored, ArchiveKind.zip, "a.log", size);
+    assert(size == 0, "stored: its bytes as they are");
+
+    // The size in the header bigger than the tar: the reader finds the file, its bytes not yet read
+    auto tar = tarMember("a.log", textOf(700)) ~ tarEnd();
+    tar[124 .. 136] = cast(const(ubyte)[]) format("%011o\0", tar.length + 1);
+    tar[148 .. 156] = ' ';
+    uint sum;
+    foreach (b; tar[0 .. 512])
+        sum += b;
+    tar[148 .. 156] = cast(const(ubyte)[]) format("%06o\0 ", sum);
+    memberStream(tar, ArchiveKind.tar, "a.log", size);
+    assert(size == 0, "a tar holds no file longer than itself");
+}
+
+version (Posix)
+@("archiveKindAt: a pipe is no archive, and isn't waited for")
+unittest
+{
+    import core.sys.posix.sys.stat : mkfifo;
+    import std.conv : octal, to;
+    import std.file : remove, tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.string : toStringz;
+
+    // Opened for reading, a pipe with no writer would hold the caller till one comes
+    const fifo = buildPath(tempDir(), "archive_kind_fifo_" ~ thisProcessID.to!string);
+    assert(mkfifo(fifo.toStringz, octal!600) == 0);
+    scope (exit)
+        remove(fifo);
+    assert(archiveKindAt(fifo) == ArchiveKind.none);
+}
+
+@("holdsFiles: a zip, a tar and a tar.gz hold files, a gz is one")
+unittest
+{
+    assert(holdsFiles(ArchiveKind.zip) && holdsFiles(ArchiveKind.tar) && holdsFiles(ArchiveKind.tarGz));
+    assert(!holdsFiles(ArchiveKind.gz) && !holdsFiles(ArchiveKind.none));
+}
+
+@("memberStream: stopped while it looks for the file in a tar or a tar.gz, ArchiveStopped")
+unittest
+{
+    import std.exception : assertThrown;
+
+    import std.random : Random, uniform;
+
+    // Asked every MB of the archive: a file before it of more than that, compressed too
+    auto random = Random(7);
+    auto noise = new ubyte[3_000_000];
+    foreach (ref x; noise)
+        x = cast(ubyte) uniform(0, 256, random);
+    const tar = tarMember("a.bin", noise) ~ tarMember("b.log", textOf(10)) ~ tarEnd();
+    foreach (archive; [tar, gzipped(tar)])
+    {
+        ulong size;
+        assertThrown!ArchiveStopped(memberStream(archive, archiveKindOf(archive), "b.log", size, () => true));
+        assert(readAll(memberStream(archive, archiveKindOf(archive), "b.log", size, () => false)) == textOf(10));
+    }
+}
+
+@("withoutGz: the name of the log a gz holds")
+unittest
+{
+    assert(withoutGz("/logs/trace.dlt.gz") == "/logs/trace.dlt");
+    assert(withoutGz("a.log.GZ") == "a.log" && withoutGz("a.log") == "a.log" && withoutGz(".gz") == ".gz");
+}
+
+@("normalizedMemberPath: no ./ nor / before, no ./ between, backslashes of a zip made on Windows")
+unittest
+{
+    assert(normalizedMemberPath("./a/./b.log") == "a/b.log");
+    assert(normalizedMemberPath("/a//b.log") == "a/b.log");
+    assert(normalizedMemberPath("a\\b.log") == "a/b.log");
+    assert(normalizedMemberPath("dir/") == "dir/");
+}

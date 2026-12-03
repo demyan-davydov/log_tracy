@@ -38,6 +38,7 @@ import ui.search_view_fsm : toJson;
 
 import std.json : JSONValue;
 import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
+import ui.archive_listings : ArchiveListings, ListingEnd;
 import ui.attachment_saves : AttachmentSaves;
 import ui.attachment_text_reads : AttachmentTextReads;
 import ui.dom_text : safeForDom;
@@ -69,6 +70,7 @@ struct OpenResult
     DocumentId docId; // invalid on failure
     string failureJson; // {"path" (as in the recent list), "error", "kind": "system" | "unrecognized" | "unreadable",
                         // "format": the name of the one picked by the user, when there was one}
+    bool listing; // an archive: listed in the background, its files told later (onArchiveListed)
 }
 
 /// What the script is told of why a file could not be opened: "system" (no file, no right, ...: no
@@ -125,6 +127,7 @@ final class AppSession
                                     // initializer here would make one object for every session)
     private AttachmentTextReads _textReads; // the text of a file sent in a log, one read a document (made by the
                                             // constructor, as _saves)
+    private ArchiveListings _archives; // of the archives opened, one at a time (made by the constructor, as _saves)
     private void delegate(DocumentId)[] _documentClosed; // told when the tab of a document goes
     private ViewListeners _viewListeners; // the painted tables, each hearing the views of its document
     private Reopening[] _reopen; // to be opened anew after the dispatch (ReopenWanted)
@@ -150,6 +153,7 @@ final class AppSession
         _detected = new DetectedFormats;
         _saves = new AttachmentSaves;
         _textReads = new AttachmentTextReads;
+        _archives = new ArchiveListings;
         subscribeDocumentClosed(&_textReads.giveUp); // the page that waited for it is gone
         assert(documents !is null && open !is null);
         _settings = settings;
@@ -218,6 +222,7 @@ final class AppSession
     /// counts the rows its view grew by, which take that row in already
     ScriptCall[] takeScriptCalls()
     {
+        takeArchiveNews();
         foreach (news; _saves.take((UiText t) => _catalog.translate(t)))
             _scriptCalls ~= ScriptCall(news.name, idOf(news.docId), news.json);
         foreach (news; _textReads.take((UiText t) => _catalog.translate(t)))
@@ -306,6 +311,7 @@ final class AppSession
             saveSettings("{}");
         _saves.stop(); // no ".part" is left behind
         _textReads.stop();
+        _archives.stop();
         closeAll();
     }
 
@@ -422,6 +428,13 @@ final class AppSession
         import std.stdio : writeln;
 
         writeln("Opening file: ", path);
+        // An archive of files: listed in the background, the script opens the files of it it is told
+        // (a gz is its one file: opened as a log is)
+        if (isArchiveOfFiles(path))
+        {
+            _archives.start(path);
+            return OpenResult(DocumentId.init, null, true);
+        }
         const existing = _documents.findBySourcePath(path);
         if (existing.isValid)
         {
@@ -467,6 +480,57 @@ final class AppSession
                 failure["format"] = formatInfo(request.id).name; // the one that did not read it
             return OpenResult(DocumentId.init, failure.toString());
         }
+    }
+
+    /// How far the listing of the archive at `archive` has got: {"done": 0..1}, or {"ended": true} once
+    /// it ended (its end is told by onArchiveListed) or if it isn't listed. Asked by the dialog that
+    /// shows it while the news wait
+    string archiveListingJson(string archive)
+    {
+        import std.json : JSONValue;
+        import std.math : isNaN;
+
+        const done = _archives.progressOf(archive);
+        return isNaN(done) ? `{"ended":true}` : JSONValue(["done": JSONValue(done)]).toString();
+    }
+
+    /// Stops listing the archive at `archive` (OpenResult.listing): told cancelled (onArchiveListed)
+    void cancelArchive(string archive)
+    {
+        _archives.cancel(archive);
+    }
+
+    /// Whether `path` is an archive of files (zip, tar, tar.gz), not a log nor a gz of one
+    private static bool isArchiveOfFiles(string path)
+    {
+        import utils.archive.archive : archiveKindAt, holdsFiles;
+
+        return holdsFiles(archiveKindAt(path));
+    }
+
+    /// What the script is told of the listings of archives: the end of each (onArchiveListed, {archive,
+    /// and files: their paths to open, or cancelled: true, or failure: as that of a file that can't be
+    /// opened, the archive then in the recent list to be tried again as such a file is}). How far one
+    /// got is asked (archiveListingJson)
+    private void takeArchiveNews()
+    {
+        import std.json : JSONValue;
+
+        _archives.take((in ListingEnd e) {
+            JSONValue told = ["archive": e.archive];
+            if (e.failure !is null)
+            {
+                _settings.recentFiles = withFailedFile(_settings.recentFiles, e.archive);
+                settingsChanged();
+                told["failure"] = ["path": recentFilePath(e.archive), "error": _catalog.translate(uiTextOf(e.failure)),
+                    "kind": failureKindOf(e.failure)];
+            }
+            else if (e.cancelled)
+                told["cancelled"] = true;
+            else
+                told["files"] = JSONValue(e.files.dup);
+            _scriptCalls ~= ScriptCall("onArchiveListed", 0, told.toString());
+        });
     }
 
     /// Reopens the file of a document whose source was lost, in the same tab.
@@ -680,8 +744,10 @@ final class AppSession
     {
         if (isStreamAddress(path))
             return _catalog.translate(uiText("a stream has no folder to show"));
+        import utils.archive.archive_path : diskFileOf;
+
         try
-            _showInFolder(path);
+            _showInFolder(diskFileOf(path)); // a file of an archive: the archive
         catch (Exception e)
             return e.msg;
         return "";
@@ -1780,6 +1846,107 @@ unittest
     assert(f.session.menuBar(MenuPlatform.mac)[2].items[0].label == "Show Bottom Panel", "the native menu too");
     f.session.setBottomPanelShown(true);
     assert(label() == "Hide Bottom Panel");
+}
+
+version (unittest)
+{
+    import utils.anon_file : testFolder;
+    import utils.archive.samples : zipOf;
+
+    // The calls of the script till one named `name` came (5 s at most)
+    private ScriptCall[] callsTill(AppSession session, string name)
+    {
+        import core.thread : Thread;
+        import core.time : msecs, seconds, MonoTime;
+        import std.algorithm : canFind;
+
+        ScriptCall[] all;
+        const until = MonoTime.currTime + 5.seconds;
+        while (!all.canFind!(c => c.name == name) && MonoTime.currTime < until)
+        {
+            all ~= session.takeScriptCalls();
+            Thread.sleep(1.msecs);
+        }
+        return all;
+    }
+}
+
+@("AppSession: an archive opened is listed in the background, the script told its files later")
+unittest
+{
+    import std.algorithm : find, sort;
+    import std.file : rmdirRecurse, write;
+    import std.json : parseJSON;
+    import std.path : buildPath;
+    import utils.archive.archive_path : archiveMemberPath;
+
+    const folder = testFolder("app_session_archive_listed");
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    write(zip, zipOf(["a.log", "dir/b.log"], [cast(const(ubyte)[]) "one\n", cast(const(ubyte)[]) "two\n"]));
+    auto f = Fixture.make();
+    const result = f.session.openFile(zip);
+    assert(result.listing && !result.docId.isValid && result.failureJson is null, "listed, not opened");
+    assert(f.session.settings.recentFiles.length == 0, "the archive is no recent file");
+    const listed = callsTill(f.session, "onArchiveListed").find!(c => c.name == "onArchiveListed");
+    assert(listed.length, "told its end");
+    const told = parseJSON(listed[0].json);
+    assert(told["archive"].str == zip);
+    string[] files;
+    foreach (file; told["files"].array)
+        files ~= file.str;
+    assert(files.sort.release == [archiveMemberPath(zip, "a.log"), archiveMemberPath(zip, "dir/b.log")]);
+}
+
+@("AppSession: an archive that can't be listed fails as a file does: in the recent list with why")
+unittest
+{
+    import std.algorithm : find;
+    import std.file : rmdirRecurse, write;
+    import std.json : parseJSON;
+    import std.path : buildPath;
+
+    const folder = testFolder("app_session_archive_failed");
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "pictures.zip");
+    write(zip, zipOf(["pic.png"], [cast(const(ubyte)[]) "\x89PNG\r\n\x1A\n\0\0\0\rIHDR"]));
+    auto f = Fixture.make();
+    assert(f.session.openFile(zip).listing);
+    const listed = callsTill(f.session, "onArchiveListed").find!(c => c.name == "onArchiveListed");
+    assert(listed.length);
+    const failure = parseJSON(listed[0].json)["failure"];
+    assert(failure["error"].str == "there is no log in the archive" && failure["kind"].str == "system");
+    assert(f.session.settings.recentFiles.pathsOf == [zip], "listed, to be tried again, as a file that fails");
+    assert(failure["path"].str == zip);
+}
+
+@("AppSession: the listing of an archive cancelled is told cancelled")
+unittest
+{
+    import std.algorithm : find;
+    import std.file : rmdirRecurse, write;
+    import std.json : parseJSON;
+    import std.path : buildPath;
+
+    const folder = testFolder("app_session_archive_cancelled");
+    scope (exit)
+        rmdirRecurse(folder);
+    const first = buildPath(folder, "first.zip"), second = buildPath(folder, "second.zip");
+    write(first, zipOf(["a.log"], [cast(const(ubyte)[]) "one\n"]));
+    write(second, zipOf(["a.log"], [cast(const(ubyte)[]) "one\n"]));
+    auto f = Fixture.make();
+    f.session.openFile(first);
+    f.session.openFile(second); // waits for the first
+    f.session.cancelArchive(second);
+    auto calls = callsTill(f.session, "onArchiveListed");
+    calls ~= callsTill(f.session, "none: the rest");
+    bool cancelled;
+    foreach (c; calls)
+        if (c.name == "onArchiveListed" && parseJSON(c.json)["archive"].str == second)
+            cancelled = parseJSON(c.json)["cancelled"].boolean;
+    assert(cancelled);
 }
 
 @("AppSession: a file opened gets a document; the script is told later, not during the call")
@@ -3115,6 +3282,24 @@ unittest
     assert(f.session.showInFolder(testPath("/logs/a.log")) == "");
     assert(f.records.shown == [testPath("/logs/a.log")]);
     assert(f.session.showInFolder(testPath("/logs/missing.log")) == "no such file");
+}
+
+@("AppSession: a file of an archive is shown as its archive")
+unittest
+{
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import utils.archive.archive_path : archiveMemberPath;
+
+    const folder = testFolder("app_session_show_archive");
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    write(zip, "PK");
+    auto f = Fixture.make();
+    assert(f.session.showInFolder(archiveMemberPath(zip, "dir/b.log")) == "");
+    assert(f.records.shown == [zip]);
 }
 
 @("AppSession: an open file is not removed from the recent list")

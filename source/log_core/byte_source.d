@@ -2,6 +2,7 @@
 module log_core.byte_source;
 
 import utils.mapped_file : Growth, MappedFile;
+import utils.ui_text : UiText;
 
 //! Where the bytes of a log come from: a file, growing or not, or a stream spooled to
 //! disk. Records are addressed by their offset in data().
@@ -57,6 +58,15 @@ interface ByteSource
         //! The bytes that came can't be kept (a stream's spool can't be written: the disk is full):
         //! the source ended because of it, not because its connection did. See spoolLost
         bool spoolFailed;
+        //! A file being made whose end is to come (a file of an archive being unpacked), not a
+        //! stream: its load is over only once it ended, and goes as far as `expected` tells
+        bool filling;
+        //! The bytes a source that is filling will have, as far as it is known (not less than
+        //! `tail`); 0 if not known
+        ulong expected;
+        //! Why it ended before its bytes were all there (a file of an archive that can't be
+        //! unpacked): its load fails with it. Empty if it didn't
+        UiText failure;
 
         //! A stream ended because its spool can't be written: what it has is `tail`
         static State spoolLost(size_t tail) pure nothrow @nogc @safe

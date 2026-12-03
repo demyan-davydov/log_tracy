@@ -28,6 +28,8 @@ import { showNotice } from "notice.js";
 import { restorableFrame } from "window-frame.js";
 import { defaultRows, savedSizesOf, splittersOf } from "panel-sizes.js";
 import { liveJumps } from "go-to-message.js";
+import { archiveRows } from "archive-tree.js";
+import { ArchiveOpenings, listingDialogDelay } from "archive-open.js";
 
 
 let currentTheme = "light";
@@ -271,13 +273,65 @@ function recentFileCommand(command, path, item) {
 // (brought up if needed) shows why under it.
 // As it was last time, or detected
 function openFile(path) {
-    showOpenFailure(path, backend.openFile(path));
+    opened(path, backend.openFile(path), null);
 }
 
 // In the format the user picked, "" detects it again (not as it was last time)
 function openFileAs(path, formatId) {
-    showOpenFailure(path, backend.openFileAs(path, formatId));
+    opened(path, backend.openFileAs(path, formatId), formatId);
 }
+
+// The archives being listed, and how their files are to be opened
+const archiveOpenings = new ArchiveOpenings();
+
+// What came of opening `path` (with `formatId`, null: as it was last time): an archive is listed (its
+// files are opened once it is, the same way: onArchiveListed), else it was opened or failed
+function opened(path, result, formatId) {
+    if (result.listing) {
+        // By the path the backend lists it by (not a file URL): onArchiveListed tells that one
+        if (archiveOpenings.started(result.archive, formatId)) showListingLater(result.archive);
+    }
+    else showOpenFailure(path, result);
+}
+
+// The listing of an archive that takes long shows its progress in a modal window, with Cancel: a zip, a
+// tar is listed sooner and shows none. Its end comes after the window (onArchiveListed)
+function showListingLater(archive) {
+    setTimeout(() => {
+        if (backend.archiveListing(archive).ended) return;
+        const done = platform.showModal("archive-progress.htm", {
+            theme: currentTheme, catalog: currentCatalog(), archive,
+            poll: () => backend.archiveListing(archive)
+        });
+        if (done !== true) backend.cancelArchive(archive); // Cancel, or the window closed
+    }, listingDialogDelay);
+}
+
+// Native: an archive opened was listed. json: { archive, and files (the paths of its logs, as if it were
+// a folder), or cancelled, or failure (as of a file that can't be opened) }. One log is opened at once;
+// of more, those the user checks, in the order of the tree: the last one's tab is shown
+globalThis.onArchiveListed = function (_, json) {
+    const told = JSON.parse(json);
+    console.log("Native: onArchiveListed", told.archive, told.files?.length ?? (told.cancelled ? "cancelled" : "failed"));
+    const next = archiveOpenings.ended(told);
+    const open = path => next.formatId === null ? openFile(path) : openFileAs(path, next.formatId);
+    switch (next.kind) {
+        case "failure":
+            showOpenFailure(told.archive, { failure: next.failure });
+            break;
+        case "open":
+            next.files.forEach(open);
+            break;
+        case "choose": {
+            const chosen = platform.showModal("archive-dialog.htm", {
+                theme: currentTheme, catalog: currentCatalog(), archive: told.archive,
+                rows: archiveRows(told.archive, next.files)
+            });
+            (chosen || []).forEach(open);
+            break;
+        }
+    }
+};
 
 function showOpenFailure(path, { failure }) {
     if (!failure) return; // opened

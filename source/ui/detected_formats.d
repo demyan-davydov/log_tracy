@@ -2,11 +2,14 @@
 //! of "Open as" (to mark that format): read from the first bytes of the file once, remembered while
 //! the file stays as it is (its size and time of change), so the pages that ask again and again
 //! (a progress of the load, every render of the start screen) read nothing. Only a regular file is
-//! read: a pipe or a device would wait.
+//! read: a pipe or a device would wait. A file of an archive is told by its archive's size and time,
+//! by its head unpacked if that is cheap (utils.archive.archive.cheapMemberHead: not of a tar.gz).
 module ui.detected_formats;
 
 import formats.registry : detectedFormatId, detectionHeadSize;
 import log_core.stream_address : isStreamAddress;
+import utils.archive.archive : withoutGz;
+import utils.archive.archive_path : diskFileOf;
 
 import std.algorithm : min;
 
@@ -39,8 +42,9 @@ final class DetectedFormats
 
         try
         {
-            // One stat for the kind, the size and the time of change: the file may be on a slow disk
-            auto entry = DirEntry(path);
+            // One stat for the kind, the size and the time of change: the file may be on a slow disk.
+            // Of a file of an archive, those of the archive
+            auto entry = DirEntry(diskFileOf(path));
             if (!entry.isFile)
                 return "";
             const size = entry.size;
@@ -48,7 +52,7 @@ final class DetectedFormats
             if (auto have = path in _known)
                 if (have.size == size && have.modified == modified)
                     return have.id;
-            const id = detectedFormatId(path, _readHead(path));
+            const id = detectedFormatId(withoutGz(path), _readHead(path)); // a gz: by the name of its log
             _known[path] = Known(size, modified, id);
             return id;
         }
@@ -57,9 +61,23 @@ final class DetectedFormats
     }
 }
 
+// Of a file of an archive, or of a gz, the bytes of its log
 private const(ubyte)[] readHeadOf(string path)
 {
     import std.stdio : File;
+    import utils.archive.archive : ArchiveKind, archiveKindAt, cheapMemberHead;
+    import utils.archive.archive_path : ArchivePath, isFileAt, splitArchivePath;
+
+    ArchivePath split;
+    const inArchive = splitArchivePath(path, p => isFileAt(p), split);
+    if (inArchive || archiveKindAt(path) == ArchiveKind.gz)
+    {
+        auto head = inArchive ? cheapMemberHead(split.archive, split.inner, detectionHeadSize)
+            : cheapMemberHead(path, "", detectionHeadSize);
+        if (head is null)
+            throw new Exception("not read: it would be unpacked up to the file"); // not told
+        return head;
+    }
 
     auto file = File(path, "rb");
     auto head = new ubyte[min(file.size, detectionHeadSize)];
@@ -131,4 +149,28 @@ unittest
     assert(formats.of("tcp://127.0.0.1:3490") == "");
     assert(formats.of("serial:///dev/ttyUSB0?baud=9600") == "");
     assert(reads == 0);
+}
+
+@("DetectedFormats.of: a file of a zip by its head unpacked, a gz by its log, a file of a tar.gz not read")
+unittest
+{
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : gzipped, tarEnd, tarMember, zipOf;
+
+    const folder = testFolder("detected_formats_archive");
+    scope (exit)
+        rmdirRecurse(folder);
+    const line = cast(const(ubyte)[]) logcatLine;
+    const zip = buildPath(folder, "a.zip"), gz = buildPath(folder, "a.log.gz"), tgz = buildPath(folder, "a.tgz");
+    write(zip, zipOf("dir/a.log", line));
+    write(gz, gzipped(line));
+    write(tgz, gzipped(tarMember("a.log", line) ~ tarEnd()));
+    auto formats = new DetectedFormats;
+    assert(formats.of(archiveMemberPath(zip, "dir/a.log")) == "logcat");
+    assert(formats.of(gz) == "logcat");
+    assert(formats.of(archiveMemberPath(tgz, "a.log")) == "", "it would be unpacked up to the file");
+    assert(formats.of(archiveMemberPath(zip, "none.log")) == "");
 }

@@ -7,7 +7,7 @@
 // when there is none. The backend tells the script
 // what changed by calling the global functions of script.js (onDocumentOpened,
 // onMainViewChanged, onSearchViewChanged, onAnchorApplied, onAttachmentsChanged,
-// onAttachmentSaveProgress, onAttachmentSaved, onAttachmentText,
+// onAttachmentSaveProgress, onAttachmentSaved, onAttachmentText, onArchiveListed,
 // onFileInfoChanged, onStreamStatusChanged, onDocumentReopened, getAppState),
 // never from inside one of these calls. Kept free of Sciter but for Window:
 // tests/js.
@@ -69,7 +69,10 @@ export const removeRecentFile = path => xcall("removeRecentFile", path) === true
 export const showInFolder = path => message(xcall("showInFolder", path));
 // Opens a file in a new tab, as it was last time or detected: { docId } of its document, or
 // { failure: { path (as in the recent files), error, kind ("system", "unrecognized",
-// "unreadable"), format (the name of the one picked, when there was one) } } if it can't be opened
+// "unreadable"), format (the name of the one picked, when there was one) } } if it can't be opened,
+// or { listing: true, archive } for an archive: listed in the background by the path `archive` (a
+// file URL given: its path), archiveListing tells how far, onArchiveListed(0, { archive, and files:
+// the paths of its logs to open, or cancelled: true, or failure: as above }) its end
 export const openFile = path => opened(path, xcall("openFile", path));
 // The same in the format `formatId` the user picked (formats()), detected again if "" (not as it
 // was last time)
@@ -77,11 +80,17 @@ export const openFileAs = (path, formatId) => opened(path, xcall("openFileAs", p
 function opened(path, result) {
     if (typeof result !== "string") return { docId: result };
     try {
-        return { failure: JSON.parse(result) };
+        const told = JSON.parse(result);
+        return told.listing ? { listing: true, archive: told.archive ?? path } : { failure: told };
     } catch (e) {
         return { failure: { path, error: result } };
     }
 }
+// How far the listing of the archive at `path` has got: { done: 0..1 }, or { ended: true } once it
+// ended (onArchiveListed tells how, after a modal dialog that holds the loop of the window)
+export const archiveListing = path => parsed(xcall("archiveListing", path), { ended: true });
+// Stops listing the archive at `path` (openFile told listing): onArchiveListed tells it cancelled
+export const cancelArchive = path => { xcall("cancelArchive", path); };
 // Reopens a lost file in the same tab: why it can't be, "" if it was reopened
 export const retryDocument = docId => message(xcall("retryDocument", docId));
 // Opens the file of a document anew in its tab in the format `formatId` (formats()), detected

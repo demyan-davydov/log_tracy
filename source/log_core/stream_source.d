@@ -5,6 +5,7 @@ import core.atomic : atomicLoad, atomicStore, cas, MemoryOrder;
 import core.thread : Thread;
 import core.time : MonoTime, msecs;
 import log_core.byte_source : ByteSource, PolledSource, RingSource;
+import log_core.temp_folder : sourceTempFolder;
 import log_core.transport : Transport;
 import std.algorithm : min;
 import utils.anon_file : AnonFile, AnonFileException;
@@ -13,29 +14,6 @@ import utils.ui_text : UiTextException, uiText;
 
 //! How the bytes are written into the spool: AnonFile.writeAt (a test gives one that fails)
 package alias SpoolWrite = void delegate(ref AnonFile file, ulong offset, const(ubyte)[] bytes);
-
-//! @brief The folder the spools are made in (AnonFile), a place on a disk: a stream has no end
-//! and no size limit, and the temp folder of some Linux systems is memory (tmpfs). The temp folder
-//! of the user (macOS and Windows have it on a disk, one for each user); on Linux `/var/tmp`, which
-//! is meant for the big and the long-lived and is a disk, unless TMPDIR names a folder
-private string spoolFolder()
-{
-    import std.file : exists, isDir, tempDir;
-    import std.process : environment;
-
-    bool linux;
-    version (linux)
-        linux = true;
-    return spoolFolderOf(linux, environment.get("TMPDIR", ""), f => exists(f) && isDir(f), tempDir());
-}
-
-//! spoolFolder() of a system: @param systemTemp - what the system calls its temp folder
-private string spoolFolderOf(bool linux, string tmpdir, scope bool delegate(string) isFolder, string systemTemp)
-{
-    if (!linux || (tmpdir.length && isFolder(tmpdir)))
-        return systemTemp; // a TMPDIR that is a folder is what the system tells
-    return isFolder("/var/tmp") ? "/var/tmp" : systemTemp;
-}
 
 //! @brief The head of a spool given back to the disk: how far its holder released it (ask, the
 //! holder's thread), how far the thread that writes the spool gave it back (giveBack, between its
@@ -356,7 +334,7 @@ final class StreamSource : ByteSource, PolledSource, RingSource
     private bool _truncated;
 
     //! @param folder - where the spool is made (a file nobody can find by a name); none: the folder
-    //! of the spools (spoolFolder)
+    //! of the spools (log_core.temp_folder)
     //! @throws UiTextException if the spool can't be made
     this(Transport transport, string folder = null)
     {
@@ -369,7 +347,7 @@ final class StreamSource : ByteSource, PolledSource, RingSource
         _transport = transport;
         try
         {
-            _writer = new SpoolWriter(transport, folder.length ? folder : spoolFolder(), write);
+            _writer = new SpoolWriter(transport, folder.length ? folder : sourceTempFolder(), write);
             scope (failure)
                 _writer.stop();
             _file = MappedFile.of(_writer.handle, room ? room : spoolRoom);
@@ -886,21 +864,6 @@ unittest
     assert(cast(const(char)[]) mapped.data == "one\n");
     writer.stop();
     assert(cast(const(char)[]) mapped.data == "one\n", "a mapping keeps the file");
-}
-
-@("spoolFolderOf: on Linux the disk folder unless TMPDIR names a folder, elsewhere the temp folder of the system")
-unittest
-{
-    bool there(string folder)
-    {
-        return folder == "/var/tmp" || folder == "/home/u/tmp";
-    }
-
-    assert(spoolFolderOf(true, "", &there, "/tmp") == "/var/tmp", "no TMPDIR: the disk, not /tmp");
-    assert(spoolFolderOf(true, "/home/u/tmp", &there, "/home/u/tmp") == "/home/u/tmp", "TMPDIR is the user's");
-    assert(spoolFolderOf(true, "/home/u/gone", &there, "/tmp") == "/var/tmp", "a TMPDIR that is no folder");
-    assert(spoolFolderOf(true, "", f => false, "/tmp") == "/tmp", "no /var/tmp");
-    assert(spoolFolderOf(false, "", &there, "/var/folders/x/T") == "/var/folders/x/T", "macOS, Windows");
 }
 
 @("StreamSource: a spool that can't be made is refused with a text for the user")

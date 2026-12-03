@@ -243,15 +243,16 @@ string sourceKey(string path)
 }
 
 //! Whether the source of a "path" can be opened as far as can be told without opening it: a
-//! file is there, an address is a good one
+//! file is there (of a file of an archive, the archive), an address is a good one
 bool sourceExists(string path)
 {
     import std.file : exists;
+    import utils.archive.archive_path : diskFileOf;
 
     StreamAddress address;
     if (tryParseStreamAddress(path, address))
         return true;
-    return !isStreamAddress(path) && exists(path);
+    return !isStreamAddress(path) && exists(diskFileOf(path));
 }
 
 //! The name of a source for a tab or a list: the file name of a file; of a stream its kind as the
@@ -325,6 +326,23 @@ unittest
     scope (exit)
         remove(path);
     assert(sourceExists(path));
+}
+
+@("sourceExists: a file of an archive is there if the archive is")
+unittest
+{
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import utils.archive.archive_path : archiveMemberPath;
+
+    const archive = buildPath(tempDir(), "stream_address_exists_" ~ thisProcessID.to!string ~ ".zip");
+    write(archive, "PK");
+    scope (exit)
+        remove(archive);
+    assert(sourceExists(archiveMemberPath(archive, "dir/a.log")));
+    assert(!sourceExists(archiveMemberPath(archive ~ ".gone", "a.log")));
 }
 
 @("sourceDisplayName: the file name; a stream by its kind, then where it comes from")

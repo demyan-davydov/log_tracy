@@ -299,6 +299,9 @@ struct LogIndex
         // message, and a record cut by the end of the data, are let out
         if (state.ended && !_store.full && (_store.holding || _store.scannedBytes < state.tail))
             return true;
+        // A source that was filling ended: its load, which went on till then, is over (or fails)
+        if (state.ended && !_loaded)
+            return true;
         if (_view.behind(_store.length))
             return true;
         return _search.behind(viewLength());
@@ -370,6 +373,12 @@ struct LogIndex
     bool sourceLost() nothrow @nogc
     {
         return _store.lost;
+    }
+
+    //! A pass reached the end of the source once: the load is over. While no pass runs
+    bool loadReached() const pure nothrow @nogc
+    {
+        return _loaded;
     }
 
     //! @throws Exception if the file is lost: fails the running operation
@@ -659,6 +668,8 @@ struct LogIndex
         bool loading; // the end of the source wasn't reached yet
         bool grows; // a source that was loaded got more
         bool tailWaits; // the last bytes are the start of a record still to come
+        bool filling; // a file being made (ByteSource.State.filling): its load is over once it ended
+        ulong expected; // the bytes it will have, as far as known (ByteSource.State.expected)
     }
 
     //! How far a pass has got, by its positions
@@ -666,8 +677,10 @@ struct LogIndex
     {
         PassProgress p;
         p.loadedBytes = _store.scannedBytes;
-        p.bytes = bytes.data.length;
-        p.loadBehind = _store.scannedBytes < bytes.data.length && !bytes.tailWaits && !_store.full;
+        // A file being made: its load goes as far as the bytes it will have
+        p.bytes = bytes.filling && bytes.expected > bytes.data.length ? bytes.expected : bytes.data.length;
+        p.loadBehind = (_store.scannedBytes < bytes.data.length && !bytes.tailWaits && !_store.full)
+            || (bytes.loading && bytes.filling);
         p.records = _store.length;
         p.filtered = _view.live ? _view.scanned : p.records;
         p.rows = viewLength();
@@ -695,6 +708,11 @@ struct LogIndex
         bytes.head = source.head;
         bytes.loading = !_loaded;
         bytes.grows = _loaded;
+        bytes.filling = source.filling;
+        bytes.expected = source.expected;
+        // A file of an archive that couldn't be unpacked to its end: the load fails with why
+        if (source.ended && !source.failure.empty)
+            throw new UiTextException(source.failure);
         scope void delegate() told = () { progress.report(positions(bytes)); };
         // Whatever it moved: the document decides the end of a stage by it
         scope void delegate() toldNow = () { progress.report(positions(bytes), true); };
@@ -721,7 +739,8 @@ struct LogIndex
                 _grown.records |= bytes.grows && _store.length != before;
             }
             // The load is over, whatever follows it: told at once
-            if (bytes.loading && (_store.scannedBytes == bytes.data.length || bytes.tailWaits || _store.full))
+            if (bytes.loading && !bytes.filling
+                && (_store.scannedBytes == bytes.data.length || bytes.tailWaits || _store.full))
             {
                 toldNow();
                 bytes.loading = false;
@@ -790,8 +809,8 @@ struct LogIndex
         _seenBytes = bytes.data.length;
         synchronized (mutex)
             _tailWaitedAt = bytes.tailWaits ? bytes.data.length : size_t.max;
-        // Every index covers what it is built over
-        assert(!bytes.loading);
+        // Every index covers what it is built over; the load of a file being made goes on
+        assert(!bytes.loading || bytes.filling);
         toldNow();
         return true;
     }
