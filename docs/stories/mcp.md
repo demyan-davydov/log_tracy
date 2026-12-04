@@ -460,6 +460,11 @@ Attachments: 1 (use list_attachments)
   `extract`, `histogram`, у таблицы `count`, `at` (строка — объект JS, ячейка набора — набор),
   `sortBy`. Ячейка набора в ответе — «N records: #first … #last». Таблица с наборами хранится по
   `name`, как набор: устаревает с логом, `list_values` называет ее лог.
+- Время между логами (`docs/stories/scripts.md`, «Часть 3»): окна времени `around`, `timeWindow`
+  (класс `TimeWindows`: `count`, `at`), `within`, `precededBy` / `followedBy` / `notPrecededBy` /
+  `notFollowedBy` (`{undecided: true}` — нерешенные записи растущего лога), `clockOffsets`
+  (таблица одной строки). Ответ окнами — «N windows of time (UTC)» и окна «from … to»; окна по
+  `name` не хранятся (решение пользователя): отказ с подсказкой хранить записи `within`.
 
 ### get_columns
 Колонки лога подробно — чтобы модель знала, что есть и как это фильтровать. Аргумент `log`.

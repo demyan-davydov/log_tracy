@@ -167,7 +167,8 @@ ptable  ←  ptable_text  ←  ui
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own),
   `compacted` of a value kept by a caller: sets, scalars and tables, their sets compacted
-  (`Table.bytes`), not spans, windows or a table of spans yet; `operations.rebound` of a table
+  (`Table.bytes`), not spans or a table of spans yet, nor windows (the store of MCP keeps none:
+  `ScriptValues.keep`); `operations.rebound` of a table
   rebinds each set of its cells), `key` (`Key`: none, columns, or a group extracted from the opening and
   the closing record, checked when made; `compile` against a log's columns and clock → `CompiledKey`,
   the bytes of the key of a record as an opening and as a closing one, `log_core/column_key`: the
@@ -322,6 +323,14 @@ ptable  ←  ptable_text  ←  ui
   and a table of rows made anew (`tableOfRows`, its array of rows counted) are in `script_kinds`.
   `saved` rebinds a table of sets like a set (`operations.rebound`, through
   `log_algebra/table.withSets`; `eachSet` walks the sets of the cells for `logsOf`).
+  `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time
+  (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, `count` and `at`,
+  their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
+  `notPrecededBy`, `notFollowedBy`; `{undecided: true}` is `Verdict.undecided`), `clockOffsets`
+  (a table). Windows are answered (`mcp/script_answer`, its rows by `AnswerRows` like those of a
+  set and a table) but not kept by name: `ScriptValues.keep` (`mcp/script_values`) refuses them with
+  the hint to keep the records `within` them (the user's decision). An option true or false of a
+  call is read by `script_api.flagOf`.
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with

@@ -91,8 +91,8 @@ private string description(Duration time, size_t tableRows)
     import std.format : format;
 
     return "Run a short JavaScript program over the logs open in this session and get one answer. The program "
-        ~ "is the body of a function: it ends with `return` of one record set, a record, a time, a table, a number "
-        ~ "or null. Calls are "
+        ~ "is the body of a function: it ends with `return` of one record set, a record, a time, a table, windows "
+        ~ "of time, a number or null. Calls are "
         ~ "synchronous, no await; no files, network or console. "
         ~ format!"It runs for %s at most, one at a time with the searches of all agents.\n"(timeText(time))
         ~ "  logs(n)                    every record of log n (the id open_log and list_logs give)\n"
@@ -154,6 +154,22 @@ private string description(Duration time, size_t tableRows)
         ~ "  isTimeComparable(a, b)     whether times of two logs (numbers or sets of them) can be compared: of one "
         ~ "log always; of two, only if both are UTC: written in UTC or given a zone (else their clocks may differ by "
         ~ "hours: ask the user the zone of each)\n"
+        ~ "  set.around(beforeMs, afterMs) windows of time from beforeMs before to afterMs after each record of the "
+        ~ "set with a time, those that overlap joined\n"
+        ~ "  timeWindow(from, to)       one window of time, both included; a time as in timeRange\n"
+        ~ "  set.within(windows)        the records of a set (of any log) with a time in the windows, by the clock of "
+        ~ "its log: logs(2).within(logs(1).where(text(re(\"restart\"))).around(5000, 5000)) the records of log 2 "
+        ~ "within 5 s of a restart in log 1\n"
+        ~ "  windows.count(), windows.at(k) how many windows; the window k, {from, to} of times, or null\n"
+        ~ "  x.precededBy(y, dtMs), x.followedBy(y, dtMs) the records of x with a record of y (a set of any log) at "
+        ~ "most dtMs before / after them; x.notPrecededBy(y, dtMs), x.notFollowedBy(y, dtMs) those with none: "
+        ~ "requests.notFollowedBy(answers, 2000) the requests with no answer in 2 s. Of a log still written, a "
+        ~ "record too recent to tell is left out and the answer says so; {undecided: true} gives those records\n"
+        ~ "  a.clockOffsets(b)          by an event in two logs (a and b its records in each), how far the clock of b "
+        ~ "is from that of a: a table of one row, pairs, median, q1, q3, min, max in milliseconds (a median near "
+        ~ "whole hours is a difference of zones). The nearest records are paired: the event must be rarer than the "
+        ~ "offset\n"
+        ~ "Times of two logs are related as isTimeComparable says; if they can't be, the answer says so.\n"
         ~ "  set.setTimeZone(minutes)   gives the log of the set (all of it, whatever the records of the set) the zone "
         ~ "its times are written in, minutes east of UTC (120: UTC+2; -300: UTC-5), or null: as the log says. From "
         ~ "then on, in this program and the next ones, its times are UTC by it (firstTimeUtc, tables, "
@@ -166,7 +182,7 @@ private string description(Duration time, size_t tableRows)
         ~ "  set.timeZone()             the zone of the log of the set in minutes east of UTC: 0 for a log written in "
         ~ "UTC; null if none is given to a log of a local time, or it can't take one\n"
         ~ "The times of records are written as other tools write them: in the zone of the user with its offset (a "
-        ~ "local time of a log, of no zone, without one); a time of a program and the times of a table in UTC. "
+        ~ "local time of a log, of no zone, without one); a time of a program and the times of a table in UTC, its durations in milliseconds. "
         ~ "A record set has no length or index: count() it, narrow it with where(), page it with slice(). The "
         ~ "answer of a set is its count, its first and last records and the first `limit` of them. Examples:\n"
         ~ "  return logs(1).where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
@@ -177,7 +193,7 @@ private string description(Duration time, size_t tableRows)
         ~ "name in this session, then read it in any later program: `return saved(\"errors\").slice(20, 20);`, "
         ~ "`saved(\"errors\").where(...)`. A set, a record and a table with record sets (groupBy, topMessages) are kept "
         ~ "by their numbers: they go stale when their log is closed or read anew (saved() then fails: find the records "
-        ~ "again). A number, a time and a table of values are kept by their value and outlive the log. Only a limited number "
+        ~ "again). A number, a time and a table of values are kept by their value and outlive the log; windows of time are not kept (keep the records within them). Only a limited number "
         ~ "of values fit and none is dropped to make room: list_values tells them, forget_value lets one go. A "
         ~ "program that fails keeps nothing.\n"
         ~ "A log still loading stops the program unless partial is passed. A program over a stream may stop "
@@ -691,7 +707,9 @@ unittest
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
     foreach (word; [".groupBy(", ".distinct(", ".topMessages(", ".extract(", ".histogram(", "table.at(",
             "table.count()", ".sortBy(", "row.records", "not saved() in the loop",
-            "{per: \"app\"}", "n rows in all, not n for each"])
+            "{per: \"app\"}", "n rows in all, not n for each", ".around(", "timeWindow(", ".within(",
+            ".precededBy(", ".followedBy(", ".notPrecededBy(", ".notFollowedBy(", "{undecided: true}",
+            ".clockOffsets(", "windows of time", "its durations in milliseconds"])
         assert(tool.description.canFind(word), word);
 }
 
@@ -863,4 +881,23 @@ unittest
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
     foreach (word; [".setTimeZone(", ".timeZone()", "minutes east of UTC", "read_records"])
         assert(tool.description.canFind(word), word);
+}
+
+@("run_script: records of one log near those of another by time, the windows answered, not kept by name")
+unittest
+{
+    auto f = Fixture.make("time_across");
+    scope (exit)
+        f.close();
+    const a = f.open("a.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n(1700000010.000000) can0 124#01\n")
+        .to!string;
+    const b = f.open("b.log", cast(const(ubyte)[])("(1700000001.000000) can0 200#00\n(1700000005.000000) can0 201#00\n"
+        ~ "(1700000011.500000) can0 202#00\n")).to!string;
+    const near = f.call(Fixture.program(`return logs(` ~ b ~ `).within(logs(` ~ a ~ `).around(0, 2000));`));
+    assert(!near.isError && near.structured["count"].integer == 2 && !near.text.canFind("not aligned"), near.text);
+    const after = f.call(Fixture.program(`return logs(` ~ a ~ `).notFollowedBy(logs(` ~ b ~ `), 1000);`));
+    assert(after.structured["count"].integer == 1, after.text);
+    const windows = f.call(Fixture.program(`return logs(` ~ a ~ `).around(0, 2000);`, `"name": "w"`));
+    assert(!windows.isError && windows.text.startsWith("2 windows of time") && windows.text.canFind("Not kept as \"w\"")
+        && "saved" !in windows.structured.object, windows.text);
 }

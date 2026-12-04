@@ -1,6 +1,6 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
 // stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
-// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram, windows of time and the records within them), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
 // `node scripts/utils/mcp-smoke.mjs --help` for the options.
@@ -215,6 +215,14 @@ async function main(options) {
         const histogram = await client.call("run_script", { script: `return logs(${id}).histogram(60000);` });
         if (histogram.data.kind !== "table") throw new Error(`run_script answered no histogram: ${histogram.text}`);
         console.log(`run_script, tables: ${groups.text.split("\n")[1]}; a histogram of ${histogram.data.count} minutes`);
+        const windows = await client.call("run_script", { script: `return logs(${id}).where(col("level").eq("error")).around(1000, 1000);`, limit: 1 });
+        if (windows.data.kind !== "windows") throw new Error(`run_script answered no windows of time: ${windows.text}`);
+        const near = await client.call("run_script", { script: `const all = logs(${id}), errors = all.where(col("level").eq("error"));
+            const within = all.within(errors.around(1000, 1000)).count(), alone = errors.notPrecededBy(all.difference(errors), 1000).count();
+            if (alone > errors.count() || within < errors.count()) throw new Error("records near errors: " + within + ", errors alone: " + alone);
+            return within;` });
+        if (near.data.kind !== "number") throw new Error(`run_script answered no count of records by time: ${near.text}`);
+        console.log(`run_script, by time: ${windows.data.count} windows around errors, ${near.data.value} records in them`);
         const listed = await client.call("list_values", {});
         if (!listed.data.values.some((v) => v.name === "errors" && v.count === set.data.count)) throw new Error(`list_values doesn't show errors: ${listed.text}`);
         const forgotten = await client.call("forget_value", { name: "errors" });

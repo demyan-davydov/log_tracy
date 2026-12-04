@@ -1,5 +1,6 @@
 //! The values of a program that are not record sets nor conditions: a time (Time: UTC as far
-//! as its log can tell it, milliseconds in arithmetic), a record (Record) and a table (Table),
+//! as its log can tell it, milliseconds in arithmetic), a record (Record), a table (Table) and
+//! windows of time (TimeWindows),
 //! and the methods of a record set that give them (firstTimeUtc, firstBootTimeMs, at,
 //! materialize), and a time of an argument (momentOf, bootNsOf). Their calls go through the
 //! adapter of script_api (guarded) like the others.
@@ -9,6 +10,7 @@ import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument;
 import log_algebra.table : Table;
+import log_algebra.time_windows : TimeWindows;
 import log_algebra.value : milliseconds, Moment, RecordRef;
 import log_script.script_api : clockNow, guarded, hold, isBootTimeOnly, JsRecords, plain, plainNull, position,
     ScriptRun, textOf;
@@ -30,6 +32,12 @@ package struct JsRecord
 package struct JsTable
 {
     Caveated!Table table;
+}
+
+//! Windows of time of a program: set.around(before, after), timeWindow(from, to)
+package struct JsWindows
+{
+    Caveated!TimeWindows windows;
 }
 
 package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -218,6 +226,15 @@ package Value table(ref Context context, ref ScriptRun run, Caveated!Table t)
 {
     hold(run, t.value.bytes);
     return run.classes.table.wrap(context, JsTable(t));
+}
+
+// The windows of time `w` as a value of the program, the memory of their times counted
+package Value windows(ref Context context, ref ScriptRun run, Caveated!TimeWindows w)
+{
+    import domain.time_search : TimeInterval;
+
+    hold(run, w.value.intervals.length * TimeInterval.sizeof);
+    return run.classes.windows.wrap(context, JsWindows(w));
 }
 
 // The table `t` of the rows of another table (sorted, sliced) as a value of the program: only its

@@ -20,13 +20,15 @@ import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
 import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, JsMoment, JsRecord, JsTable,
-    lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, valueOfMethod;
+    JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
     lastMethod, rankMethod, recordsMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_stop : ScriptStop;
 import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, sortByMethod,
     tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
+import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
+    notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, withinMethod;
 import log_script.script_zones : setTimeZoneMethod, timeZoneMethod;
 import quickjs_ng;
 import std.typecons : Nullable;
@@ -52,6 +54,7 @@ package struct ScriptClasses
     JSClass!JsMoment moment;
     JSClass!JsRecord record;
     JSClass!JsTable table;
+    JSClass!JsWindows windows;
 }
 
 //! One run of a program, on the stack of its thread: what its calls share
@@ -109,9 +112,14 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!rankMethod("rank").method!timeRangeMethod("timeRange")
         .method!timeRangeBootMsMethod("timeRangeBootMs").method!groupByMethod("groupBy")
         .method!distinctMethod("distinct").method!topMessagesMethod("topMessages")
-        .method!extractMethod("extract").method!histogramMethod("histogram").build();
+        .method!extractMethod("extract").method!histogramMethod("histogram").method!aroundMethod("around")
+        .method!withinMethod("within").method!precededByMethod("precededBy").method!followedByMethod("followedBy")
+        .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
+        .method!clockOffsetsMethod("clockOffsets").build();
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf").build();
     run.classes.record = context.defineClass!JsRecord("Record").build();
+    run.classes.windows = context.defineClass!JsWindows("TimeWindows").method!windowsCountMethod("count")
+        .method!windowsAtMethod("at").build();
     run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice")
         .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy").build();
     run.classes.column = context.defineClass!JsColumn("Column")
@@ -126,6 +134,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!textFunction("text");
     context.setGlobalFunction!savedFunction("saved");
     context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");
+    context.setGlobalFunction!timeWindowFunction("timeWindow");
 }
 
 // Every call of a program goes through here, its errors named by it. A wrong argument is an
@@ -307,6 +316,17 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
         return records(context, run, slice(self.set, position(args[0], "slice", "an offset", usage),
             position(args[1], "slice", "a limit", usage)));
     });
+}
+
+// The option `name` of the object of options `options`: true or false, false if left out
+package bool flagOf(ref Value options, string name, string op, string usage)
+{
+    auto given = options[name];
+    if (given.isUndefined)
+        return false;
+    if (!given.isBool)
+        throw badArgument(op, name ~ " is true or false", usage);
+    return given.to!bool;
 }
 
 // A position or a count of an argument: a whole number from 0

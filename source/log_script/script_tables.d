@@ -8,7 +8,7 @@ import log_algebra.core_error : badArgument;
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.grouping : Grouping;
 import log_algebra.table : Cell, CellType, NoValue;
-import log_script.script_api : clockNow, guarded, JsRecords, plain, plainNull, position, ScriptRun, textOf;
+import log_script.script_api : clockNow, flagOf, guarded, JsRecords, plain, plainNull, position, ScriptRun, textOf;
 import log_script.script_kinds : bootNsOf, columnsOf, JsMoment, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
 import utils.portable_regex : PortableRegex;
@@ -62,13 +62,7 @@ package Value topMessagesMethod(Context context, ref JsRecords self, scope Value
                 per = [textOf(run, columns, op)];
             else if (!columns.isUndefined)
                 per = columnsOf(run, self, columns, true, op, usage);
-            auto isLeast = args[1]["least"];
-            if (!isLeast.isUndefined)
-            {
-                if (!isLeast.isBool)
-                    throw badArgument(op, "least is true or false", usage);
-                least = isLeast.to!bool;
-            }
+            least = flagOf(args[1], "least", op, usage);
         }
         return table(context, run, topMessages(run.logs, self.set, n, per, least));
     });
@@ -221,13 +215,7 @@ package Value sortByMethod(Context context, ref JsTable self, scope Value[] args
         {
             if (!args[1].isObject)
                 throw badArgument(op, "the options are an object: {descending}", usage);
-            auto given = args[1]["descending"];
-            if (!given.isUndefined)
-            {
-                if (!given.isBool)
-                    throw badArgument(op, "descending is true or false", usage);
-                descending = given.to!bool;
-            }
+            descending = flagOf(args[1], "descending", op, usage);
         }
         return tableOfRows(context, run, sortBy(self.table, field, descending));
     });

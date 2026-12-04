@@ -29,7 +29,7 @@ folder.
 ## Check it without a client
 
 ```sh
-node scripts/utils/mcp-smoke.mjs    # builds, then initialize, tools/list, open_log, search, count_by, run_script (a value kept by name, read, listed, forgotten; a time and a table kept and read; a zone given to a log and let go; a chain of sets of one log; a table of groups kept and read, a histogram)
+node scripts/utils/mcp-smoke.mjs    # builds, then initialize, tools/list, open_log, search, count_by, run_script (a value kept by name, read, listed, forgotten; a time and a table kept and read; a zone given to a log and let go; a chain of sets of one log; a table of groups kept and read, a histogram; windows of time and the records within them)
 ```
 
 It opens `build/mcp-smoke.dlt` (made once by `gen-log`, or `--log <file>`), checks that stdout

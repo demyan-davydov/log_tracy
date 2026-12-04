@@ -1,7 +1,7 @@
 //! The answer of a run of a program for the model (mcp/run_script), as text and as data: its
 //! value of the record sets (a record set: how many, its first and last records and their
 //! times, its first rows; a record and its row; a time in UTC; a number; a table, its first rows;
-//! null), its caveats as notes, within one budget of
+//! windows of time, the first of them; null; the rows of each within the shape: AnswerRows), its caveats as notes, within one budget of
 //! characters; or its error (the kind, the operation, the line of the program marked under the
 //! column, the hint); or the log still loading that stopped it. A set is read from the leases of
 //! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, stage 2).
@@ -16,7 +16,7 @@ import mcp.record_text : answerBudget;
 import mcp.script_logs : ScriptLogs;
 import mcp.script_values : Keeping;
 import mcp.session : ToolResult;
-import mcp.time_text : durationText, utcText;
+import mcp.time_text : utcText;
 import std.datetime.timezone : TimeZone;
 
 //! How a value is shown
@@ -33,6 +33,7 @@ struct AnswerShape
 ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, in AnswerShape shape, ScriptStop stop)
 {
     import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.time_windows : TimeWindows;
     import log_algebra.table : NoValue;
     import log_algebra.table : Table;
     import log_algebra.value : milliseconds, Moment, Number, Real, RecordRef, Scalar;
@@ -64,6 +65,7 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, in Answer
             (const NoValue _) => scalar("null (no value)", "null"),
             _ => cannotShow()),
         (const Table t) => tableAnswer(t, shape),
+        (const TimeWindows w) => windowsAnswer(w, shape),
         _ => cannotShow());
     if (!result.isError)
         noteCaveats(result, value.caveats, logs);
@@ -204,7 +206,6 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
     import log_core.log_message : LogMessage;
     import log_script.script_error : ScriptErrorKind, scriptErrorOf;
     import mcp.record_text : RecordLine, recordText;
-    import mcp.session : notedResult;
     import mcp.time_text : columnTimeText;
     import std.format : format;
     import std.json : JSONValue;
@@ -245,12 +246,10 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
     }
 
     auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
-    string rows;
-    JSONValue[] items;
-    size_t used, shown;
+    auto rows = AnswerRows(shape);
     foreach (k; 0 .. count)
     {
-        if (shown == shape.rows)
+        if (rows.full)
             break;
         const n = set.numbers.at(k);
         if (n < records.first)
@@ -258,19 +257,10 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
         if (records.givesUp(() => stop.requested))
             return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop.reason), null);
         JSONValue item;
-        const text = recordText(line, records, n, msg, item);
-        if (shown > 0 && used + text.length + 1 > shape.budget)
+        if (!rows.add(recordText(line, records, n, msg, item), item))
             break;
-        rows ~= "\n" ~ text;
-        items ~= item;
-        used += text.length + 1;
-        ++shown;
     }
-    data["records"] = items;
-    data["shown"] = cast(long) shown;
-    data["more"] = cast(long)(count - shown);
-    const tail = count > shown ? format!"\n%,d more: narrow the set with where()"(count - shown) : null;
-    return notedResult(head, rows, tail, data);
+    return rows.answer(head, data, "records", count, "narrow the set with where()");
 }
 
 // The answer of a record: its log, its number, its row
@@ -311,7 +301,7 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
     import log_algebra.table : CellType, NoValue;
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.spans : SpanSet;
-    import mcp.session : notedResult;
+    import log_algebra.value : milliseconds;
     import std.algorithm.iteration : map;
     import std.array : join;
     import std.format : format;
@@ -349,10 +339,9 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
                 const text = utcText(n);
                 value = text;
                 return text;
-            case CellType.duration:
-                const text = durationText(n, 1_000_000_000);
-                value = text;
-                return text;
+            case CellType.duration: // milliseconds, as a program has them (table.at)
+                value = milliseconds(n);
+                return decimalText(n, 1_000_000) ~ " ms";
             case CellType.integer:
             case CellType.text:
             case CellType.records:
@@ -366,12 +355,10 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
         }, (ref const ComputedRecords set) => setCellText(set, value), (ref const SpanSet _) => "(spans)");
     }
 
-    string rows;
-    JSONValue[] items;
-    size_t used, shown;
+    auto rows = AnswerRows(shape);
     foreach (i; 0 .. count)
     {
-        if (shown == shape.rows)
+        if (rows.full)
             break;
         string[] texts;
         JSONValue item = JSONValue(string[string].init);
@@ -381,19 +368,80 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
             texts ~= cellText(table.cell(i, k), field.type, value);
             item[field.name] = value;
         }
-        const text = texts.join(" | ");
-        if (shown > 0 && used + text.length + 1 > shape.budget)
+        if (!rows.add(texts.join(" | "), item))
             break;
-        rows ~= "\n" ~ text;
-        items ~= item;
-        used += text.length + 1;
-        ++shown;
     }
-    data["rows"] = items;
-    data["shown"] = cast(long) shown;
-    data["more"] = cast(long)(count - shown);
-    const tail = count > shown ? format!"\n%,d more: read the rest with slice()"(count - shown) : null;
-    return notedResult(head, rows, tail, data);
+    return rows.answer(head, data, "rows", count, "read the rest with slice()");
+}
+
+// The rows of an answer of many: as many as its shape takes, within its budget of characters
+private struct AnswerRows
+{
+    import std.json : JSONValue;
+
+    private size_t _limit, _budget, _used, _shown;
+    private string _text;
+    private JSONValue[] _items;
+
+    this(in AnswerShape shape)
+    {
+        _limit = shape.rows;
+        _budget = shape.budget;
+    }
+
+    //! @returns true if it has as many rows as the shape takes
+    bool full() const
+    {
+        return _shown == _limit;
+    }
+
+    //! @returns true if the row `line` and its data `item` were added: the first always is, a
+    //!   later one if it fits the budget
+    bool add(string line, JSONValue item)
+    {
+        if (_shown > 0 && _used + line.length + 1 > _budget)
+            return false;
+        _text ~= "\n" ~ line;
+        _items ~= item;
+        _used += line.length + 1;
+        ++_shown;
+        return true;
+    }
+
+    //! @returns the answer of `head` and these rows of `count` in all: their data under `field` of
+    //!   `data` with shown and more, a last line of how many more and `rest`, how to read them
+    ToolResult answer(string head, JSONValue data, string field, size_t count, string rest)
+    {
+        import mcp.session : notedResult;
+        import std.format : format;
+
+        data[field] = _items;
+        data["shown"] = cast(long) _shown;
+        data["more"] = cast(long)(count - _shown);
+        const tail = count > _shown ? format!"\n%,d more: %s"(count - _shown, rest) : null;
+        return notedResult(head, _text, tail, data);
+    }
+}
+
+// The answer of windows of time: how many, the first of them within the budget, each from to in UTC
+private ToolResult windowsAnswer(const imported!"log_algebra.time_windows".TimeWindows windows, in AnswerShape shape)
+{
+    import std.format : format;
+    import std.json : JSONValue;
+
+    const all = windows.intervals;
+    const head = format!"%,d window%s of time (UTC)"(all.length, all.length == 1 ? "" : "s");
+    auto rows = AnswerRows(shape);
+    foreach (ref w; all)
+    {
+        if (rows.full)
+            break;
+        const from = utcText(w.from), to = utcText(w.to);
+        if (!rows.add(from ~ " … " ~ to, JSONValue(["from": from, "to": to])))
+            break;
+    }
+    JSONValue data = ["kind": JSONValue("windows"), "count": JSONValue(cast(long) all.length)];
+    return rows.answer(head, data, "windows", all.length, "windows.at(k) reads them");
 }
 
 // `units` of 1/`perUnit` as a decimal without trailing zeros: 1500000 of 1/1e6 is 1.5 (milliseconds)
@@ -811,7 +859,7 @@ version (unittest)
     }
 }
 
-@("valueAnswer: a table: its fields, its first rows (times in UTC, durations in seconds, no value empty), more")
+@("valueAnswer: a table: its fields, its first rows (times in UTC, durations in milliseconds, no value empty), more")
 unittest
 {
     auto f = ToolFixture.make("script_answer_table");
@@ -821,15 +869,15 @@ unittest
     const answer = valueAnswer(tableOf(3), logs, shape(2), stopNever);
     assert(!answer.isError);
     assert(answer.text.startsWith("Table of 3 rows: record | col.time | col.ts | col.payload"), answer.text);
-    assert(answer.text.canFind("\n0 | 2025-11-03T09:19:51.123+00:00 | 0.001500000 | line 0")
-        && answer.text.canFind("\n1 | 2025-11-03T09:19:51.124+00:00 | 0.001500000 | ")
+    assert(answer.text.canFind("\n0 | 2025-11-03T09:19:51.123+00:00 | 1.5 ms | line 0")
+        && answer.text.canFind("\n1 | 2025-11-03T09:19:51.124+00:00 | 1.5 ms | ")
         && !answer.text.canFind("line 2"), answer.text);
     assert(answer.text.canFind("1 more: read the rest with slice()"), answer.text);
     const data = answer.structured;
     assert(data["kind"].str == "table" && data["count"].integer == 3 && data["shown"].integer == 2
         && data["more"].integer == 1 && data["fields"].array.length == 4 && data["fields"][1]["type"].str == "time");
     assert(data["rows"][0]["col.time"].str == "2025-11-03T09:19:51.123+00:00" && data["rows"][0]["record"].integer == 0
-        && data["rows"][0]["col.ts"].str == "0.001500000" && data["rows"][1]["col.payload"].isNull);
+        && data["rows"][0]["col.ts"].floating == 1.5 && data["rows"][1]["col.payload"].isNull);
     const empty = valueAnswer(tableOf(0), logs, shape, stopNever);
     assert(empty.text.startsWith("Table of 0 rows") && empty.structured["shown"].integer == 0, empty.text);
 }
@@ -876,4 +924,29 @@ unittest
     auto cut = valueAnswer(tableOf(10), logs, shape(20, 120), stopNever);
     noteSaved(cut, "rows", Keeping(true));
     assert(cut.text.canFind(`The rest of the table: saved("rows").slice(`), cut.text);
+}
+
+@("valueAnswer: windows of time: how many, each from a time to a time in UTC, within the rows; more told")
+unittest
+{
+    import domain.time_search : TimeInterval;
+    import log_algebra.time_windows : TimeWindows;
+
+    auto f = ToolFixture.make("script_answer_windows");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, null, false);
+    enum second = 1_000_000_000L;
+    const three = TimeWindows.of([TimeInterval(10 * second, 11 * second), TimeInterval(20 * second, 20 * second),
+        TimeInterval(30 * second, 31 * second + second / 2)]);
+    const answer = valueAnswer(EngineValue(Datum(three)), logs, shape(2), stopNever);
+    assert(answer.text.startsWith("3 windows of time")
+        && answer.text.canFind("\n1970-01-01T00:00:10.000+00:00 … 1970-01-01T00:00:11.000+00:00")
+        && answer.text.canFind("\n1970-01-01T00:00:20.000+00:00 … 1970-01-01T00:00:20.000+00:00")
+        && !answer.text.canFind("00:00:30") && answer.text.canFind("1 more"), answer.text);
+    assert(answer.structured["kind"].str == "windows" && answer.structured["count"].integer == 3
+        && answer.structured["shown"].integer == 2 && answer.structured["more"].integer == 1);
+    assert(answer.structured["windows"][1]["from"].str == "1970-01-01T00:00:20.000+00:00", answer.structured.toString);
+    const none = valueAnswer(EngineValue(Datum(TimeWindows.of(null))), logs, shape, stopNever);
+    assert(none.text.startsWith("0 windows of time") && none.structured["count"].integer == 0, none.text);
 }

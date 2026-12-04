@@ -1,0 +1,354 @@
+//! The operations of a program by time across logs (log_algebra/time_operations): windows of
+//! time around the records of a set (around) or given (timeWindow), the records of a set within
+//! windows (within), the neighbours in time of the records of a set among those of a set of any
+//! log (precededBy, followedBy, notPrecededBy, notFollowedBy; {undecided: true}: those a growing
+//! log hasn't decided yet), the offsets of the clocks of the logs of two sets (clockOffsets); and
+//! the methods of windows (count, at).
+module log_script.script_times;
+
+import log_algebra.caveats : Caveated;
+import log_algebra.core_error : badArgument;
+import log_algebra.time_operations : Verdict;
+import log_algebra.value : Elapsed, Moment;
+import log_script.script_api : flagOf, guarded, JsRecords, plain, plainNull, position, records, ScriptRun;
+import log_script.script_kinds : JsMoment, JsWindows, momentOf, nsOf, table, windows;
+import quickjs_ng;
+
+package Value aroundMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.time_operations : around;
+
+    return guarded(context, "around", (ref ScriptRun run) {
+        enum op = "around", usage = "set.around(5000, 5000): windows of time from 5 s before to 5 s after each "
+            ~ "record of the set; logs(2).within(windows): the records of log 2 in them";
+        if (args.length != 2)
+            throw badArgument(op, "it takes the milliseconds before and after each record", usage);
+        const before = durationOf(args[0], op, usage), after = durationOf(args[1], op, usage);
+        return windows(context, run, around(run.logs, self.set, before, after));
+    });
+}
+
+package Value timeWindowFunction(Context context, Value, scope Value[] args)
+{
+    import log_algebra.time_operations : window;
+
+    return guarded(context, "timeWindow", (ref ScriptRun run) {
+        enum op = "timeWindow", usage = `timeWindow(new Date("2025-11-03T14:22:00Z"), t + 5000): a window of time `
+            ~ `from a time to a time (a Time, milliseconds UTC or a Date), both included`;
+        if (args.length != 2)
+            throw badArgument(op, "it takes a time from and a time to", usage);
+        const from = momentOf(run, args[0], op, usage), to = momentOf(run, args[1], op, usage);
+        if (from.value.ns > to.value.ns)
+            throw badArgument(op, "from is after to", usage);
+        auto made = window(from.value, to.value);
+        return windows(context, run, Caveated!(typeof(made.value))(made.value,
+            made.caveats.join(from.caveats).join(to.caveats)));
+    });
+}
+
+package Value withinMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.time_operations : within;
+
+    return guarded(context, "within", (ref ScriptRun run) {
+        enum op = "within", usage = `logs(2).within(logs(1).where(text(re("restart"))).around(5000, 5000)): the `
+            ~ `records of log 2 within 5 s of a restart in log 1`;
+        if (args.length == 1)
+        {
+            auto given = run.classes.windows.tryUnwrap(args[0]);
+            if (!given.isNull)
+                return records(context, run, within(run.logs, self.set, given.get.windows));
+        }
+        throw badArgument(op, "it takes windows of time: set.around(before, after) or timeWindow(from, to)", usage);
+    });
+}
+
+package Value precededByMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.time_operations : precededBy;
+
+    return neighbours!precededBy(context, self, args, "precededBy", "x.precededBy(y, 2000): the records of x with "
+        ~ "a record of y at most 2 s before them");
+}
+
+package Value followedByMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.time_operations : followedBy;
+
+    return neighbours!followedBy(context, self, args, "followedBy", "x.followedBy(y, 2000): the records of x with "
+        ~ "a record of y at most 2 s after them");
+}
+
+package Value notPrecededByMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.time_operations : notPrecededBy;
+
+    return neighbours!notPrecededBy(context, self, args, "notPrecededBy", "x.notPrecededBy(y, 2000): the records "
+        ~ "of x with no record of y at most 2 s before them");
+}
+
+package Value notFollowedByMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.time_operations : notFollowedBy;
+
+    return neighbours!notFollowedBy(context, self, args, "notFollowedBy", "x.notFollowedBy(y, 2000): the records "
+        ~ "of x with no record of y at most 2 s after them (a request with no answer)");
+}
+
+// The records of `self` by the neighbourhood `kind` of the engine among a set of any log
+private Value neighbours(alias kind)(ref Context context, ref JsRecords self, scope Value[] args, string op,
+    string what)
+{
+    return guarded(context, op, (ref ScriptRun run) {
+        const usage = what ~ "; {undecided: true}: those a growing log may still decide";
+        if (args.length < 2 || args.length > 3)
+            throw badArgument(op, "it takes a record set, milliseconds and may take {undecided}", usage);
+        auto other = run.classes.records.tryUnwrap(args[0]);
+        if (other.isNull)
+            throw badArgument(op, "it takes a record set", usage);
+        const dt = durationOf(args[1], op, usage);
+        auto which = Verdict.yes;
+        if (args.length == 3)
+        {
+            if (!args[2].isObject)
+                throw badArgument(op, "the options are an object: {undecided}", usage);
+            if (flagOf(args[2], "undecided", op, usage))
+                which = Verdict.undecided;
+        }
+        return records(context, run, kind(run.logs, self.set, other.get.set, dt, which));
+    });
+}
+
+package Value clockOffsetsMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.time_operations : clockOffsets;
+
+    return guarded(context, "clockOffsets", (ref ScriptRun run) {
+        enum op = "clockOffsets", usage = `a.clockOffsets(b): by an event in both logs (a and b its records), how `
+            ~ `far the clock of b is from that of a: pairs, median, q1, q3, min, max in milliseconds`;
+        if (args.length == 1)
+        {
+            auto other = run.classes.records.tryUnwrap(args[0]);
+            if (!other.isNull)
+                return table(context, run, clockOffsets(run.logs, self.set, other.get.set));
+        }
+        throw badArgument(op, "it takes a record set", usage);
+    });
+}
+
+package Value windowsCountMethod(Context context, ref JsWindows self, scope Value[] args)
+{
+    return guarded(context, "count", (ref ScriptRun run) {
+        if (args.length != 0)
+            throw badArgument("count", "it takes no arguments", "windows.count()");
+        return plain(context, run, cast(double) self.windows.value.intervals.length, self.windows.caveats);
+    });
+}
+
+package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[] args)
+{
+    return guarded(context, "at", (ref ScriptRun run) {
+        enum usage = "windows.at(0): the first window of time, {from, to}";
+        if (args.length != 1)
+            throw badArgument("at", "it takes a position", usage);
+        const k = position(args[0], "at", "a position", usage);
+        const all = self.windows.value.intervals;
+        if (k >= all.length)
+            return plainNull(context, run, self.windows.caveats);
+        auto window = context.newObject();
+        window["from"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].from),
+            self.windows.caveats)));
+        window["to"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].to),
+            self.windows.caveats)));
+        return window;
+    });
+}
+
+// A length of time of an argument: milliseconds, a fraction kept
+private Elapsed durationOf(ref Value v, string op, string usage)
+{
+    if (!v.isNumber)
+        throw badArgument(op, "a length of time is a number of milliseconds", usage);
+    if (v.to!double < 0)
+        throw badArgument(op, "a negative length of time", usage);
+    return Elapsed(nsOf(v.to!double, op, usage));
+}
+
+version (unittest)
+{
+    import core.time : seconds;
+    import domain.document_id : DocumentId;
+    import domain.index.record_store : RecordStore;
+    import domain.index.test_store : canLines, canStore, TestSource;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.table : Table;
+    import log_algebra.time_windows : TimeWindows;
+    import log_script.script_error : ScriptErrorKind;
+    import log_script.script_limits : ScriptLimits;
+    import log_script.script_run;
+    import log_script.script_stop : ScriptStop;
+    import std.algorithm.searching : canFind;
+    import std.sumtype : match;
+
+    enum second = 1_000_000_000L;
+
+    // Two logs of candump (UTC): 1 at 10, 20 and 30 s, 2 at 8, 19 and 25 s
+    RecordStore[DocumentId] twoLogs()
+    {
+        return [DocumentId(1): canStore([10, 20, 30]), DocumentId(2): canStore([8, 19, 25])];
+    }
+
+    // A run of `code` over the logs `stores`
+    ScriptOutcome runOver(RecordStore[DocumentId] stores, string code, ScriptLimits limits = ScriptLimits.init)
+    {
+        auto t = TestEvaluation(stores);
+        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0, null), limits);
+    }
+
+    // The windows the program returned, as pairs of ns
+    long[2][] windowsOf(ScriptOutcome o)
+    {
+        assert(o.ok, o.error.message);
+        long[2][] found;
+        o.value.value.match!((const TimeWindows w) {
+            foreach (i; w.intervals)
+                found ~= [i.from, i.to];
+        }, (_) { assert(false, "no windows"); });
+        return found;
+    }
+
+    // The error of `code` over `stores` is a wrong argument of the call `op`, with a hint of how to call it
+    void refusedWithHint(RecordStore[DocumentId] stores, string code, string op)
+    {
+        const error = errorOf(runOver(stores, code));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == op && error.hint.canFind(op ~ "("),
+            code ~ ": " ~ error.where ~ ": " ~ error.message ~ " | " ~ error.hint);
+    }
+}
+
+@("around: a window of time around each record of the set, those that overlap joined")
+unittest
+{
+    assert(windowsOf(runOver(twoLogs, `return logs(1).around(2000, 1000);`))
+        == [[8 * second, 11 * second], [18 * second, 21 * second], [28 * second, 31 * second]]);
+    assert(windowsOf(runOver(twoLogs, `return logs(1).around(6000, 5000);`)) == [[4 * second, 35 * second]], "joined");
+    assert(windowsOf(runOver(twoLogs, `return logs(1).slice(0, 0).around(1, 1);`)).length == 0, "an empty set");
+}
+
+@("around: milliseconds of 0 or more before and after")
+unittest
+{
+    foreach (args; [``, `1`, `"1", 1`, `1, null`, `1, 2, 3`, `-1, 0`, `0, -1`])
+        refusedWithHint(twoLogs, `return logs(1).around(` ~ args ~ `);`, "around");
+}
+
+@("timeWindow: one window from a time to a time, both included; from after to a wrong argument")
+unittest
+{
+    foreach (from; [`10000`, `new Date(10000)`, `logs(1).firstTimeUtc()`])
+        assert(windowsOf(runOver(twoLogs, `return timeWindow(` ~ from ~ `, 12500);`))
+            == [[10 * second, 12 * second + second / 2]], from);
+    foreach (args; [``, `1`, `"a", 2`, `2, 1`])
+        refusedWithHint(twoLogs, `return timeWindow(` ~ args ~ `);`, "timeWindow");
+}
+
+@("within: the records of a set of any log within windows, by the clock of their log")
+unittest
+{
+    assert(recordsOf(runOver(twoLogs, `return logs(2).within(logs(1).around(2000, 0));`)) == [0, 1]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).within(timeWindow(15000, 25000));`)) == [1]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).slice(1, 2).within(logs(2).around(0, 1000));`))
+        == [1]);
+    foreach (args; [``, `1`, `logs(2)`, `logs(2).around(1, 1), 1`])
+        refusedWithHint(twoLogs, `return logs(1).within(` ~ args ~ `);`, "within");
+}
+
+@("windows: count, and the window at a position as {from, to} of times, null past the end")
+unittest
+{
+    enum w = `const w = logs(1).around(2000, 1000);`;
+    assert(numberOf(runOver(twoLogs, w ~ `return w.count();`)) == 3);
+    assert(scalarOf!Moment(runOver(twoLogs, w ~ `return w.at(1).from;`)) == Moment(18 * second));
+    assert(numberOf(runOver(twoLogs, w ~ `return w.at(2).to - w.at(0).from;`)) == 23_000);
+    assert(isNone(runOver(twoLogs, w ~ `return w.at(3);`)));
+    refusedWithHint(twoLogs, w ~ `return w.at(-1);`, "at");
+}
+
+@("windows: the memory of their times counted in the values of the program")
+unittest
+{
+    ScriptLimits limits;
+    limits.valueBytes = 1024;
+    const made = runOver(twoLogs, `for (let k = 0; k < 100; ++k) logs(1).around(0, 0); return 1;`, limits);
+    assert(!made.ok && made.error.kind == ScriptErrorKind.memory, "3 windows of 16 bytes, 100 times");
+}
+
+@("precededBy: the records with a record of another set at most dt before them")
+unittest
+{
+    assert(recordsOf(runOver(twoLogs, `return logs(1).precededBy(logs(2), 2000);`)) == [0, 1]);
+}
+
+@("notPrecededBy: the records with a time and no record of another set at most dt before them")
+unittest
+{
+    assert(recordsOf(runOver(twoLogs, `return logs(1).notPrecededBy(logs(2), 2000);`)) == [2]);
+}
+
+@("followedBy: the records with a record of another set at most dt after them, a record not its own")
+unittest
+{
+    assert(recordsOf(runOver(twoLogs, `return logs(1).followedBy(logs(2), 5000);`)) == [1]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).followedBy(logs(1), 10000);`)) == [0, 1], "not its own");
+}
+
+@("notFollowedBy: the records with a time and no record of another set at most dt after them")
+unittest
+{
+    assert(recordsOf(runOver(twoLogs, `return logs(1).notFollowedBy(logs(2), 5000);`)) == [0, 2]);
+}
+
+@("neighbours: a set, milliseconds of 0 or more, {undecided} true or false only, in each of the four calls")
+unittest
+{
+    foreach (op; ["precededBy", "followedBy", "notPrecededBy", "notFollowedBy"])
+        foreach (args; [``, `logs(2)`, `1, 1`, `logs(2), "1"`, `logs(2), -1`, `logs(2), 1, 2`,
+                `logs(2), 1, {undecided: 1}`, `logs(2), 1, {}, 2`])
+            refusedWithHint(twoLogs, `return logs(1).` ~ op ~ `(` ~ args ~ `);`, op);
+}
+
+@("notFollowedBy: of a growing log, the records not decided yet marked, and given with {undecided: true}")
+unittest
+{
+    RecordStore[DocumentId] growing()
+    {
+        auto source = new TestSource(canLines([8, 19, 25]));
+        auto y = canStore(source);
+        source.complete(false); // still written
+        return [DocumentId(1): canStore([10, 20, 30]), DocumentId(2): y];
+    }
+
+    const decided = runOver(growing, `return logs(1).notFollowedBy(logs(2), 3000);`);
+    assert(recordsOf(decided) == [0, 1] && decided.value.caveats.undecided, "30 + 3 is past the last time, 25");
+    assert(recordsOf(runOver(growing, `return logs(1).notFollowedBy(logs(2), 3000, {undecided: true});`)) == [2]);
+    assert(recordsOf(runOver(growing, `return logs(1).notFollowedBy(logs(2), 3000, {undecided: false});`)) == [0, 1]);
+}
+
+@("neighbours: logs of clocks not aligned are related, the result marked")
+unittest
+{
+    const o = run(`return logs(1).precededBy(logs(2), 1000);`); // logcat of no year, candump in UTC
+    assert(o.ok && o.value.caveats.unaligned == [DocumentId(1), DocumentId(2)], o.error.message);
+}
+
+@("clockOffsets: by the nearest records, how far the clock of the other log is: a table of one row, in ms")
+unittest
+{
+    auto stores = [DocumentId(1): canStore([10, 20, 30]), DocumentId(2): canStore([13, 23, 33.5])];
+    const t = tableOf(runOver(stores, `return logs(1).clockOffsets(logs(2));`));
+    assert(t.rowCount == 1 && t.fields.length == 6 && t.fields[0].name == "pairs");
+    assert(numberOf(runOver(stores, `return logs(1).clockOffsets(logs(2)).at(0).median;`)) == 3000);
+    assert(numberOf(runOver(stores, `return logs(1).clockOffsets(logs(2)).at(0).max;`)) == 3500);
+    foreach (args; [``, `1`, `logs(2), 1`])
+        refusedWithHint(stores, `return logs(1).clockOffsets(` ~ args ~ `);`, "clockOffsets");
+}
