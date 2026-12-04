@@ -8,7 +8,7 @@ import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument;
 import log_algebra.value : Moment;
-import log_script.script_api : clockNow, guarded, isBootTimeOnly, JsRecords, plain, plainNull, position, records,
+import log_script.script_api : clockNow, guarded, JsRecords, plain, plainNull, position, records,
     ScriptRun;
 import log_script.script_kinds : bootNsOf, momentOf;
 import quickjs_ng;
@@ -144,7 +144,7 @@ package Value timeRangeMethod(Context context, ref JsRecords self, scope Value[]
         const clock = clockNow(run, self.set);
         if (clock.reading == TimeKind.None)
             throw badArgument(op, "the log has no time", usage);
-        if (isBootTimeOnly(clock))
+        if (clock.bootTimeOnly)
             throw badArgument(op, "the log has a time since boot alone",
                 "set.timeRangeBootMs(1500, 2250): the records from 1500 to 2250 milliseconds since boot");
         const from = momentOf(run, args[0], op, usage);

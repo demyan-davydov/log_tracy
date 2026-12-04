@@ -1,7 +1,7 @@
 //! The answer of a run of a program for the model (mcp/run_script), as text and as data: its
 //! value of the record sets (a record set: how many, its first and last records and their
 //! times, its first rows; a record and its row; a time in UTC; a number; a table, its first rows;
-//! windows of time, the first of them; null; the rows of each within the shape: AnswerRows), its caveats as notes, within one budget of
+//! windows of time, the first of them; spans, the first of them; null; the rows of each within the shape: AnswerRows), its caveats as notes, within one budget of
 //! characters; or its error (the kind, the operation, the line of the program marked under the
 //! column, the hint); or the log still loading that stopped it. A set is read from the leases of
 //! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, stage 2).
@@ -19,6 +19,9 @@ import mcp.session : ToolResult;
 import mcp.time_text : utcText;
 import std.datetime.timezone : TimeZone;
 
+//! The clock a run read the log `log` by (LogClock), read as its time column
+alias ClockOf = imported!"log_algebra.clock".LogClock delegate(imported!"domain.document_id".DocumentId log);
+
 //! How a value is shown
 struct AnswerShape
 {
@@ -28,11 +31,15 @@ struct AnswerShape
     immutable(TimeZone) zone; //!< of its times
 }
 
-//! @returns the answer of `value`, read from `logs`; a set's rows stop once the run's `stop` is
-//!   requested, its log closed or the ring of a stream needs their room: then the answer is that error
-ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, in AnswerShape shape, ScriptStop stop)
+//! @returns the answer of `value`, read from `logs`, its times of spans by `clockOf`, the clock the
+//!   run read a log by (that of its evaluation: the answer is written before it is closed); a set's
+//!   rows stop once the run's `stop` is requested, its log closed or the ring of a stream needs their
+//!   room: then the answer is that error
+ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, scope ClockOf clockOf, in AnswerShape shape,
+    ScriptStop stop)
 {
     import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.spans : SpanSet;
     import log_algebra.time_windows : TimeWindows;
     import log_algebra.table : NoValue;
     import log_algebra.table : Table;
@@ -66,7 +73,7 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, in Answer
             _ => cannotShow()),
         (const Table t) => tableAnswer(t, shape),
         (const TimeWindows w) => windowsAnswer(w, shape),
-        _ => cannotShow());
+        (const SpanSet s) => spansAnswer(s, clockOf, shape));
     if (!result.isError)
         noteCaveats(result, value.caveats, logs);
     return result;
@@ -93,7 +100,8 @@ void noteSaved(ref ToolResult result, string name, in Keeping keeping)
         && result.structured["more"].integer > 0 && "shown" in result.structured.object)
     {
         const shown = result.structured["shown"].integer;
-        const what = result.structured["kind"].str == "table" ? "table" : "set";
+        const kind = result.structured["kind"].str;
+        const what = kind == "table" ? "table" : kind == "spans" ? "spans" : "set";
         addNote(result, format!"The rest of the %s: saved(%s).slice(%s, %s)"(what, quoted, shown, shown));
     }
 }
@@ -444,6 +452,68 @@ private ToolResult windowsAnswer(const imported!"log_algebra.time_windows".TimeW
     return rows.answer(head, data, "windows", all.length, "windows.at(k) reads them");
 }
 
+// The answer of spans: how many, of which log, the first of them within the budget, each its first
+// and last records, start (UTC on the axis by the clock of the run; of a log whose time is since
+// boot alone, milliseconds since boot), duration in milliseconds, status and depth
+private ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans, scope ClockOf clockOf,
+    in AnswerShape shape)
+{
+    import log_algebra.clock : minus;
+    import log_algebra.core_error : CoreException;
+    import log_algebra.value : milliseconds;
+    import log_script.script_error : ScriptErrorKind;
+    import std.conv : to;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    const all = spans.spans;
+    JSONValue data = ["kind": JSONValue("spans"), "count": JSONValue(cast(long) all.length)];
+    auto head = format!"%,d span%s"(all.length, all.length == 1 ? "" : "s");
+    imported!"domain.document_id".DocumentId log;
+    try
+        log = spans.onlyLog("answer"); // a set of spans of a program is of one log
+    catch (CoreException e)
+        return errorAnswer(ScriptError(ScriptErrorKind.internal, e.error.message), null);
+    data["log"] = cast(long) log.toInt;
+    const clock = clockOf(log);
+    head ~= format!" of log %s"(log.toInt);
+    const sinceBoot = clock.bootTimeOnly;
+    head ~= sinceBoot ? " (starts in ms since boot)" : " (UTC)";
+    auto rows = AnswerRows(shape);
+    foreach (ref span; all)
+    {
+        if (rows.full)
+            break;
+        const records = span.records.first == span.records.last ? format!"#%s"(span.records.first)
+            : format!"#%s … #%s"(span.records.first, span.records.last);
+        JSONValue item = ["first": JSONValue(cast(long) span.records.first),
+            "last": JSONValue(cast(long) span.records.last), "status": JSONValue(span.block.status.to!string),
+            "depth": JSONValue(cast(long) span.block.depth)];
+        string time = "no time";
+        if (span.time.known)
+        {
+            const duration = minus(span.time.end, span.time.start);
+            const at = clock.valueTime(span.time.start);
+            string start;
+            if (sinceBoot)
+            {
+                start = decimalText(at, 1_000_000) ~ " ms";
+                item["start"] = milliseconds(at);
+            }
+            else
+            {
+                start = utcText(at);
+                item["start"] = start;
+            }
+            item["duration"] = milliseconds(duration);
+            time = start ~ " | " ~ decimalText(duration, 1_000_000) ~ " ms";
+        }
+        if (!rows.add(format!"%s | %s | %s | %s"(records, time, span.block.status, span.block.depth), item))
+            break;
+    }
+    return rows.answer(head, data, "spans", all.length, "spans.slice(offset, limit) or spans.at(k) reads them");
+}
+
 // `units` of 1/`perUnit` as a decimal without trailing zeros: 1500000 of 1/1e6 is 1.5 (milliseconds)
 string decimalText(long units, long perUnit)
 {
@@ -544,6 +614,17 @@ version (unittest)
         return EngineValue(Datum(ComputedRecords(reading, RecordNumbers.of(numbers))), caveats);
     }
 
+    // The clocks of the logs `logs` read, as an evaluation of no zones reads them
+    private ClockOf clocksOf(const ScriptLogs logs)
+    {
+        import log_algebra.clock : axisClock, LogClock;
+
+        return (DocumentId id) {
+            const log = logs.find(id);
+            return log is null ? LogClock.init : axisClock(LogClock.init, log.lease.records.columns);
+        };
+    }
+
     private AnswerShape shape(size_t rows = 20, size_t budget = answerBudget)
     {
         return AnswerShape(rows, 300, budget, UTC());
@@ -578,7 +659,7 @@ unittest
     auto logs = runOf(f, id);
     scope (exit)
         logs.close();
-    const answer = valueAnswer(setOf(logs, id, [1, 2, 3]), logs, shape(2), stopNever);
+    const answer = valueAnswer(setOf(logs, id, [1, 2, 3]), logs, clocksOf(logs), shape(2), stopNever);
     assert(!answer.isError);
     assert(answer.text.startsWith("3 records of log " ~ id.to!string ~ ": #1 … #3, "), answer.text);
     assert(answer.text.canFind("14:22:01.121") && answer.text.canFind("14:22:01.123"), "their times: " ~ answer.text);
@@ -603,10 +684,10 @@ unittest
     auto logs = runOf(f, id);
     scope (exit)
         logs.close();
-    const none = valueAnswer(setOf(logs, id, []), logs, shape, stopNever);
+    const none = valueAnswer(setOf(logs, id, []), logs, clocksOf(logs), shape, stopNever);
     assert(none.text == "No records of log " ~ id.to!string, none.text);
     assert(none.structured["count"].integer == 0 && "records" !in none.structured.object);
-    const cut = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, shape(20, 80), stopNever);
+    const cut = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape(20, 80), stopNever);
     assert(cut.structured["shown"].integer == 1 && cut.structured["more"].integer == 3, cut.text);
 }
 
@@ -617,9 +698,9 @@ unittest
     scope (exit)
         f.close();
     auto logs = new ScriptLogs(f.logs, null, false);
-    const number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
+    const number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, clocksOf(logs), shape, stopNever);
     assert(number.text == "42" && number.structured["kind"].str == "number" && number.structured["value"].integer == 42);
-    const none = valueAnswer(EngineValue(Datum(Scalar(NoValue()))), logs, shape, stopNever);
+    const none = valueAnswer(EngineValue(Datum(Scalar(NoValue()))), logs, clocksOf(logs), shape, stopNever);
     assert(none.text == "null (no value)" && none.structured["kind"].str == "null", none.text);
 }
 
@@ -637,7 +718,7 @@ unittest
     caveats.undecided = true;
     caveats.trimmed = [DocumentId(id)];
     caveats.unaligned = [DocumentId(1), DocumentId(2)];
-    const answer = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, shape, stopNever);
+    const answer = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
     const notes = notesOf(answer);
     assert(notes.length == 3, answer.text);
     assert(answer.text.canFind("left undecided") && answer.text.canFind("Records before #0 are gone")
@@ -647,7 +728,7 @@ unittest
 
     caveats = Caveats.init;
     caveats.trimmed = [DocumentId(id), DocumentId(id + 1)];
-    const two = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, shape, stopNever);
+    const two = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
     assert(notesOf(two).length == 2 && two.text.canFind("Log " ~ id.to!string ~ ": Records before #0"), two.text);
     assert(two.structured["trimmed"].array.length == 2 && "goneBefore" !in two.structured.object);
 }
@@ -662,9 +743,9 @@ unittest
     auto logs = runOf(f, id);
     scope (exit)
         logs.close();
-    const answer = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNow(StopReason.cancelled));
+    const answer = valueAnswer(setOf(logs, id, [0, 1]), logs, clocksOf(logs), shape, stopNow(StopReason.cancelled));
     assert(answer.isError && answer.structured["error"]["kind"].str == "cancelled", answer.text);
-    const late = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNow(StopReason.timeout));
+    const late = valueAnswer(setOf(logs, id, [0, 1]), logs, clocksOf(logs), shape, stopNow(StopReason.timeout));
     assert(late.isError && late.structured["error"]["kind"].str == "timeout", late.text);
 }
 
@@ -679,7 +760,7 @@ unittest
     scope (exit)
         read.close();
     f.askStreamRoom(stream, 5);
-    const room = valueAnswer(setOf(read, stream.to!uint, [0, 1]), read, shape, stopNever);
+    const room = valueAnswer(setOf(read, stream.to!uint, [0, 1]), read, clocksOf(read), shape, stopNever);
     assert(room.isError && room.structured["error"]["kind"].str == "roomNeeded", room.text);
 
     const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
@@ -687,7 +768,7 @@ unittest
     scope (exit)
         logs.close();
     f.logs.close(id);
-    const closed = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNever);
+    const closed = valueAnswer(setOf(logs, id, [0, 1]), logs, clocksOf(logs), shape, stopNever);
     assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed", closed.text);
 }
 
@@ -762,17 +843,17 @@ unittest
     auto logs = runOf(f, id);
     scope (exit)
         logs.close();
-    auto answer = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, shape(2), stopNever);
+    auto answer = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape(2), stopNever);
     noteSaved(answer, "errors", Keeping(true));
     assert(answer.structured["saved"].str == "errors" && answer.text.canFind(`Kept as "errors"`), answer.text);
     assert(answer.text.canFind(`The rest of the set: saved("errors").slice(2, `) && notesOf(answer).length == 4,
         answer.text); // the head, "more", kept, the page
 
-    auto whole = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNever);
+    auto whole = valueAnswer(setOf(logs, id, [0, 1]), logs, clocksOf(logs), shape, stopNever);
     noteSaved(whole, "pair", Keeping(true, true));
     assert(whole.text.canFind(`Kept as "pair", replacing the earlier value`) && !whole.text.canFind("slice("), whole.text);
 
-    auto number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
+    auto number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, clocksOf(logs), shape, stopNever);
     noteSaved(number, "n", Keeping(true));
     assert(number.text == "42\nKept as \"n\"" && number.structured["value"].integer == 42, number.text);
 }
@@ -784,7 +865,7 @@ unittest
     scope (exit)
         f.close();
     auto logs = new ScriptLogs(f.logs, null, false);
-    auto answer = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, shape, stopNever);
+    auto answer = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, clocksOf(logs), shape, stopNever);
     noteSaved(answer, "n", Keeping(false, false, "the store is full"));
     assert(answer.text.canFind(`Not kept as "n": the store is full`) && "saved" !in answer.structured.object, answer.text);
 }
@@ -798,7 +879,7 @@ unittest
     scope (exit)
         f.close();
     auto logs = new ScriptLogs(f.logs, null, false);
-    const answer = valueAnswer(EngineValue(Datum(Scalar(Real(750.25)))), logs, shape, stopNever);
+    const answer = valueAnswer(EngineValue(Datum(Scalar(Real(750.25)))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text == "750.25" && answer.structured["kind"].str == "number"
         && answer.structured["value"].floating == 750.25, answer.text);
 }
@@ -813,7 +894,7 @@ unittest
         f.close();
     auto logs = new ScriptLogs(f.logs, null, false);
     // 2025-11-03T09:19:51.123456Z
-    const answer = valueAnswer(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_456_000)))), logs, shape, stopNever);
+    const answer = valueAnswer(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_456_000)))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text == "2025-11-03T09:19:51.123456+00:00 (UTC; 1762161591123.456 ms since 1970)", answer.text);
     assert(answer.structured["kind"].str == "time" && answer.structured["utc"].str == "2025-11-03T09:19:51.123456+00:00"
         && answer.structured["ms"].floating > 1762161591123.455 && answer.structured["ms"].floating < 1762161591123.457);
@@ -832,14 +913,14 @@ unittest
     scope (exit)
         logs.close();
     const log = LogRef(DocumentId(id), logs.find(DocumentId(id)).info.generation);
-    const answer = valueAnswer(EngineValue(Datum(Scalar(RecordRef(log, 2)))), logs, shape, stopNever);
+    const answer = valueAnswer(EngineValue(Datum(Scalar(RecordRef(log, 2)))), logs, clocksOf(logs), shape, stopNever);
     assert(!answer.isError && answer.text.startsWith("Record #2 of log " ~ id.to!string) && answer.text.canFind("\n#2 | ")
         && answer.text.canFind("Disk"), answer.text);
     const data = answer.structured;
     assert(data["kind"].str == "record" && data["log"].integer == id && data["record"].integer == 2
         && data["row"]["values"]["tag"].str == "Disk");
     f.logs.close(id);
-    const closed = valueAnswer(EngineValue(Datum(Scalar(RecordRef(log, 2)))), logs, shape, stopNever);
+    const closed = valueAnswer(EngineValue(Datum(Scalar(RecordRef(log, 2)))), logs, clocksOf(logs), shape, stopNever);
     assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed", closed.text);
 }
 
@@ -866,7 +947,7 @@ unittest
     scope (exit)
         f.close();
     auto logs = new ScriptLogs(f.logs, null, false);
-    const answer = valueAnswer(tableOf(3), logs, shape(2), stopNever);
+    const answer = valueAnswer(tableOf(3), logs, clocksOf(logs), shape(2), stopNever);
     assert(!answer.isError);
     assert(answer.text.startsWith("Table of 3 rows: record | col.time | col.ts | col.payload"), answer.text);
     assert(answer.text.canFind("\n0 | 2025-11-03T09:19:51.123+00:00 | 1.5 ms | line 0")
@@ -878,7 +959,7 @@ unittest
         && data["more"].integer == 1 && data["fields"].array.length == 4 && data["fields"][1]["type"].str == "time");
     assert(data["rows"][0]["col.time"].str == "2025-11-03T09:19:51.123+00:00" && data["rows"][0]["record"].integer == 0
         && data["rows"][0]["col.ts"].floating == 1.5 && data["rows"][1]["col.payload"].isNull);
-    const empty = valueAnswer(tableOf(0), logs, shape, stopNever);
+    const empty = valueAnswer(tableOf(0), logs, clocksOf(logs), shape, stopNever);
     assert(empty.text.startsWith("Table of 0 rows") && empty.structured["shown"].integer == 0, empty.text);
 }
 
@@ -893,7 +974,7 @@ unittest
     auto builder = TableBuilder([Field("col.app", CellType.text), Field("records", CellType.records)]);
     foreach (i, numbers; [[3u, 5, 9], [7u], []])
         builder.addRow([Cell("A" ~ i.to!string), Cell(ComputedRecords(reading, RecordNumbers.of(numbers.idup)))]);
-    const answer = valueAnswer(EngineValue(Datum(builder.build())), logs, shape, stopNever);
+    const answer = valueAnswer(EngineValue(Datum(builder.build())), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text.canFind("\nA0 | 3 records: #3 … #9") && answer.text.canFind("\nA1 | 1 record: #7")
         && answer.text.canFind("\nA2 | 0 records"), answer.text);
     const rows = answer.structured["rows"];
@@ -909,7 +990,7 @@ unittest
     scope (exit)
         f.close();
     auto logs = new ScriptLogs(f.logs, null, false);
-    const cut = valueAnswer(tableOf(10), logs, shape(20, 120), stopNever);
+    const cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     assert(cut.structured["shown"].integer >= 1 && cut.structured["shown"].integer < 10, cut.text);
     assert(cut.structured["more"].integer == 10 - cut.structured["shown"].integer, cut.text);
 }
@@ -921,7 +1002,7 @@ unittest
     scope (exit)
         f.close();
     auto logs = new ScriptLogs(f.logs, null, false);
-    auto cut = valueAnswer(tableOf(10), logs, shape(20, 120), stopNever);
+    auto cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     noteSaved(cut, "rows", Keeping(true));
     assert(cut.text.canFind(`The rest of the table: saved("rows").slice(`), cut.text);
 }
@@ -939,7 +1020,7 @@ unittest
     enum second = 1_000_000_000L;
     const three = TimeWindows.of([TimeInterval(10 * second, 11 * second), TimeInterval(20 * second, 20 * second),
         TimeInterval(30 * second, 31 * second + second / 2)]);
-    const answer = valueAnswer(EngineValue(Datum(three)), logs, shape(2), stopNever);
+    const answer = valueAnswer(EngineValue(Datum(three)), logs, clocksOf(logs), shape(2), stopNever);
     assert(answer.text.startsWith("3 windows of time")
         && answer.text.canFind("\n1970-01-01T00:00:10.000+00:00 … 1970-01-01T00:00:11.000+00:00")
         && answer.text.canFind("\n1970-01-01T00:00:20.000+00:00 … 1970-01-01T00:00:20.000+00:00")
@@ -947,6 +1028,98 @@ unittest
     assert(answer.structured["kind"].str == "windows" && answer.structured["count"].integer == 3
         && answer.structured["shown"].integer == 2 && answer.structured["more"].integer == 1);
     assert(answer.structured["windows"][1]["from"].str == "1970-01-01T00:00:20.000+00:00", answer.structured.toString);
-    const none = valueAnswer(EngineValue(Datum(TimeWindows.of(null))), logs, shape, stopNever);
+    const none = valueAnswer(EngineValue(Datum(TimeWindows.of(null))), logs, clocksOf(logs), shape, stopNever);
     assert(none.text.startsWith("0 windows of time") && none.structured["count"].integer == 0, none.text);
+}
+
+@("valueAnswer: spans: how many of which log, each its records, start in UTC, duration, status and depth; more told")
+unittest
+{
+    import log_algebra.key : Key;
+    import log_algebra.spans : Block, Span, SpanSet, SpanStatus, SpanTime;
+    import utils.interval_set : Interval;
+
+    enum second = 1_000_000_000L;
+    auto f = ToolFixture.make("script_answer_spans");
+    scope (exit)
+        f.close();
+    const id = f.open("a.log", cast(const(ubyte)[]) ("(1.000000) can0 123#AA\n(4.000000) can0 123#BB\n"
+        ~ "(5.000000) can0 123#BB\n"));
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const log = logs.find(DocumentId(id));
+    const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
+    const spans = SpanSet.of([Span(DocumentId(id), Interval(0, 1), SpanTime(1 * second, 4 * second + second / 2)),
+        Span(DocumentId(id), Interval(2, 2), SpanTime.init, Block(SpanStatus.orphanClose)),
+        Span(DocumentId(id), Interval(1, 1), SpanTime(4 * second, 4 * second))], [reading], Key.none);
+    const answer = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape(2), stopNever);
+    assert(answer.text.startsWith("3 spans of log " ~ id.to!string ~ " (UTC)"), answer.text);
+    assert(answer.text.canFind("\n#0 … #1 | 1970-01-01T00:00:01.000+00:00 | 3500 ms | closed | 0"), answer.text);
+    assert(answer.text.canFind("\n#1 | 1970-01-01T00:00:04.000+00:00 | 0 ms | closed | 0")
+        && !answer.text.canFind("orphanClose") && answer.text.canFind("1 more"), answer.text);
+    const data = answer.structured;
+    assert(data["kind"].str == "spans" && data["log"].integer == id && data["count"].integer == 3
+        && data["shown"].integer == 2 && data["more"].integer == 1, data.toString);
+    assert(data["spans"][0]["first"].integer == 0 && data["spans"][0]["last"].integer == 1
+        && data["spans"][0]["start"].str == "1970-01-01T00:00:01.000+00:00"
+        && data["spans"][0]["duration"].floating == 3500 && data["spans"][0]["status"].str == "closed", data.toString);
+    const orphan = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape, stopNever);
+    assert(orphan.text.canFind("\n#2 | no time | orphanClose | 0"), orphan.text);
+}
+
+@("valueAnswer: spans of a log whose time is since boot: starts in milliseconds since boot")
+unittest
+{
+    import log_algebra.key : Key;
+    import log_algebra.spans : Span, SpanSet, SpanTime;
+    import utils.interval_set : Interval;
+
+    auto f = ToolFixture.make("script_answer_spans_boot");
+    scope (exit)
+        f.close();
+    const id = f.open("boot.dmesg", cast(const(ubyte)[]) "[    0.500000] one\n[    1.000000] two\n");
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const log = logs.find(DocumentId(id));
+    const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
+    const spans = SpanSet.of([Span(DocumentId(id), Interval(0, 1), SpanTime(500_000_000, 1_000_000_000))], [reading],
+        Key.none);
+    const answer = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape, stopNever);
+    assert(answer.text.startsWith("1 span of log " ~ id.to!string ~ " (starts in ms since boot)")
+        && answer.text.canFind("\n#0 … #1 | 500 ms | 500 ms | closed | 0"), answer.text);
+    assert(answer.structured["spans"][0]["start"].floating == 500, answer.structured.toString);
+}
+
+@("valueAnswer: no spans still name their log")
+unittest
+{
+    import log_algebra.key : Key;
+    import log_algebra.spans : SpanSet;
+
+    auto f = ToolFixture.make("script_answer_spans_none");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const log = logs.find(DocumentId(id));
+    const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
+    const answer = valueAnswer(EngineValue(Datum(SpanSet.of(null, [reading], Key.none))), logs, clocksOf(logs), shape, stopNever);
+    assert(answer.text.startsWith("0 spans of log " ~ id.to!string), answer.text);
+    assert(answer.structured["count"].integer == 0 && answer.structured["log"].integer == id);
+}
+
+@("noteSaved: the rest of spans kept read by saved(name).slice")
+unittest
+{
+    import mcp.script_values : Keeping;
+    import std.json : JSONValue;
+
+    auto answer = ToolResult("2 spans", JSONValue(["kind": JSONValue("spans"), "shown": JSONValue(1L),
+        "more": JSONValue(1L)]));
+    noteSaved(answer, "sessions", Keeping(true));
+    assert(answer.text.canFind(`The rest of the spans: saved("sessions").slice(1, 1)`), answer.text);
 }

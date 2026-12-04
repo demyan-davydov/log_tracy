@@ -53,6 +53,24 @@ struct Grouping
         return Grouping(GroupingKind.extract, Key.byExtract(re, re, group, column));
     }
 
+    //! @returns a grouping by the key `key`: its columns, or the group its opening expression extracts
+    //! @throws CoreException (badArgument) for a key of none
+    static Grouping byKey(const Key key)
+    {
+        import log_algebra.core_error : badArgument;
+        import log_algebra.key : KeyKind;
+
+        final switch (key.kind)
+        {
+        case KeyKind.none:
+            throw badArgument("grouping", "a grouping takes a key: columns or an expression and its group");
+        case KeyKind.columns:
+            return Grouping(GroupingKind.columns, key);
+        case KeyKind.extract:
+            return Grouping(GroupingKind.extract, key);
+        }
+    }
+
     //! @returns a grouping by the template of the text of a record, apart for each sender by
     //!   the values of the columns `per` (none: the whole log)
     //! @throws CoreException (badArgument) if a column is named twice
@@ -403,4 +421,17 @@ unittest
         const key = keyBytes(g, msgs[0]);
         assert(!key.isNull && textOf(keyCells(key.get)[0]) == value, pattern);
     }
+}
+
+@("Grouping.byKey: by the columns or the extracted group of a key; a key of none a wrong argument")
+unittest
+{
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import std.exception : collectException;
+
+    assert(Grouping.byKey(Key.byColumns(["app"])) == Grouping.byColumns(["app"]));
+    const re = PortableRegex.parse(`id=(\d+)`);
+    assert(Grouping.byKey(Key.byExtract(re, re, 1, "payload")) == Grouping.byExtract(re, 1, "payload"));
+    auto e = collectException!CoreException(Grouping.byKey(Key.none));
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument);
 }

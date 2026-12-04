@@ -20,10 +20,13 @@ import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
 import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, JsMoment, JsRecord, JsTable,
-    JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, valueOfMethod;
+    JsSpans, JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
     lastMethod, rankMethod, recordsMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
+import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, duringMethod, durationsMethod,
+    endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
+    spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
 import log_script.script_stop : ScriptStop;
 import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, sortByMethod,
     tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
@@ -55,6 +58,7 @@ package struct ScriptClasses
     JSClass!JsRecord record;
     JSClass!JsTable table;
     JSClass!JsWindows windows;
+    JSClass!JsSpans spans;
 }
 
 //! One run of a program, on the stack of its thread: what its calls share
@@ -115,11 +119,18 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!extractMethod("extract").method!histogramMethod("histogram").method!aroundMethod("around")
         .method!withinMethod("within").method!precededByMethod("precededBy").method!followedByMethod("followedBy")
         .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
-        .method!clockOffsetsMethod("clockOffsets").build();
+        .method!clockOffsetsMethod("clockOffsets").method!blocksMethod("blocks").method!gapRunsMethod("gapRuns")
+        .build();
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf").build();
     run.classes.record = context.defineClass!JsRecord("Record").build();
     run.classes.windows = context.defineClass!JsWindows("TimeWindows").method!windowsCountMethod("count")
         .method!windowsAtMethod("at").build();
+    run.classes.spans = context.defineClass!JsSpans("SpanSet").method!spansCountMethod("count")
+        .method!spansAtMethod("at").method!spansSliceMethod("slice").method!unclosedMethod("unclosed")
+        .method!orphansMethod("orphans").method!overLimitMethod("overLimit").method!atDepthMethod("atDepth")
+        .method!startsMethod("starts").method!endsMethod("ends").method!durationsMethod("durations")
+        .method!overlappingMethod("overlapping").method!containingMethod("containing").method!duringMethod("during")
+        .method!spanWindowsMethod("windows").build();
     run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice")
         .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy").build();
     run.classes.column = context.defineClass!JsColumn("Column")
@@ -277,7 +288,9 @@ private Value savedFunction(Context context, Value, scope Value[] args)
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.core_error : internalFault;
     import log_algebra.operations : rebound, reboundRecord;
+    import log_algebra.spans : SpanSet;
     import log_algebra.value : Number, Real, Scalar;
+    import log_script.script_kinds : spans;
     import std.sumtype : match;
 
     return guarded(context, "saved", (ref ScriptRun run) {
@@ -301,6 +314,7 @@ private Value savedFunction(Context context, Value, scope Value[] args)
                     Caveated!RecordRef(r, kept.caveats), "saved")),
                 _ => unkept()),
             (const Table t) => table(context, run, rebound(run.logs, Caveated!Table(t, kept.caveats), "saved")),
+            (const SpanSet s) => spans(context, run, rebound(run.logs, Caveated!SpanSet(s, kept.caveats), "saved")),
             _ => unkept());
     });
 }
@@ -316,6 +330,14 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
         return records(context, run, slice(self.set, position(args[0], "slice", "an offset", usage),
             position(args[1], "slice", "a limit", usage)));
     });
+}
+
+// The options `v` of a call of `op`, an object (not an array) of the fields `names` ("{column}")
+package ref Value optionsOf(return ref Value v, string names, string op, string usage)
+{
+    if (!v.isObject || v.isArray)
+        throw badArgument(op, "the options are an object: " ~ names, usage);
+    return v;
 }
 
 // The option `name` of the object of options `options`: true or false, false if left out
@@ -438,14 +460,6 @@ package LogClock clockNow(ref ScriptRun run, const Caveated!ComputedRecords set)
     return run.logs.of(set.value.reading.log.log, "clock").reading.clock;
 }
 
-// True if `clock` tells a time since boot alone: none UTC (firstTimeUtc is null, timeRange refuses)
-package bool isBootTimeOnly(in LogClock clock)
-{
-    import log_core.log_message : TimeKind;
-
-    return clock.reading == TimeKind.SinceBoot && !clock.utc;
-}
-
 // The set `set` as a value of the program, its memory counted
 package Value records(ref Context context, ref ScriptRun run, Caveated!ComputedRecords set)
 {
@@ -476,8 +490,11 @@ private Value joined(alias join)(ref Context context, ref ScriptRun run, ref JsP
 private Value checked(ref Context context, ref ScriptRun run, string column, Check check, scope Value[] args,
     string op)
 {
-    if (args.length < 1 || args.length > 2 || (args.length == 2 && !args[1].isObject))
-        throw badArgument(op, "it takes a value and may take options", `col("tag").` ~ op ~ `("net", {ignoreCase: true})`);
+    const usage = `col("tag").` ~ op ~ `("net", {ignoreCase: true})`;
+    if (args.length < 1 || args.length > 2)
+        throw badArgument(op, "it takes a value and may take options", usage);
+    if (args.length == 2)
+        optionsOf(args[1], "{ignoreCase}", op, usage);
     const ignoreCase = args.length == 2 && args[1]["ignoreCase"].to!bool;
     const p = Predicate.condition(column, check, valueOf(run, args[0], op), ignoreCase);
     return predicate(context, run, JsPredicate(p, 1, 1), op);
@@ -964,4 +981,17 @@ unittest
     auto gone = ["g": EngineValue(Datum(Scalar(RecordRef(stream.log, stream.record - 1))))];
     const none = runSaved(`return saved("g");`, gone);
     assert(isNone(none) && none.value.caveats.trimmed == [DocumentId(2)]);
+}
+
+@("optionsOf: the options of a call are an object, an array of them a wrong argument with a hint")
+unittest
+{
+    foreach (code; [`logs(1).groupBy(re("id=(\\d+)"), 1, [])`, `logs(1).extract(re("id=(\\d+)"), 1, [])`,
+            `logs(1).topMessages(3, [])`, `logs(1).histogram(1000, [])`, `logs(1).groupBy("tag").sortBy("count", [])`,
+            `logs(1).precededBy(logs(1), 1000, [])`, `col("tag").eq("Net", [])`])
+    {
+        const error = errorOf(run(`return ` ~ code ~ `;`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("options"), code ~ ": "
+            ~ error.message);
+    }
 }

@@ -167,9 +167,12 @@ ptable  ←  ptable_text  ←  ui
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own),
   `compacted` of a value kept by a caller: sets, scalars and tables, their sets compacted
-  (`Table.bytes`), not spans or a table of spans yet, nor windows (the store of MCP keeps none:
-  `ScriptValues.keep`); `operations.rebound` of a table
-  rebinds each set of its cells), `key` (`Key`: none, columns, or a group extracted from the opening and
+  (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
+  it was found in: `SpanSet.of`), not a table of spans (no operation gives one), nor windows (the
+  store of MCP keeps none: `ScriptValues.keep`); `operations.rebound` of a table
+  rebinds each set of its cells, of spans each reading like a set (generation, `mayGrow`:
+  undecided, records gone from the head marked; the spans as they were, the operations cut what
+  is gone)), `key` (`Key`: none, columns, or a group extracted from the opening and
   the closing record, checked when made; `compile` against a log's columns and clock → `CompiledKey`,
   the bytes of the key of a record as an opening and as a closing one, `log_core/column_key`: the
   values as cells show them, a time on the axis; two keys are one when their bytes are, a hash
@@ -192,7 +195,11 @@ ptable  ←  ptable_text  ←  ui
   table has none: the table's cover it); the exact type of an operation says whether it always
   answers (`Caveated!Number`) or may have no value (`Caveated!(Nullable!RecordRef)` of `at`
   past the end, `rank` of a record not in the set)); `plus` of
-  `clock`: times and durations added saturated; `time_windows`
+  `clock`: times and durations added saturated; `clock.axisClock`: a clock read as the first Time
+  column of a log (`LeasedLog`); `LogClock.bootTimeOnly` and `valueTime`: the one decision whether a
+  time a value gives is on the axis of dates or since boot (a log whose time is since boot, no boot
+  of its device given): `histogram`, `durations`, the start of a span in `spans.at(k)` and in the
+  answer of MCP, `firstTimeUtc` and `timeRange` of a program; `time_windows`
   (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined, with the
   readings of the logs that made them, by the clock they were made by: `within` refuses them,
   `logClosed`, once the clock of such a log changed: times found before a zone is given stay as
@@ -260,7 +267,9 @@ ptable  ←  ptable_text  ←  ui
   marked, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
-  `unclosed` / `orphans` / `overLimit` / `atDepth`, `starts` / `ends`, `durations` (the caveats
+  `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice`, `starts` / `ends`, `spanWindows` (the
+  windows of time of spans), `durations` (its start by `LogClock.valueTime`; the time of a span
+  on the axis for the relations and the windows in one place, `axisTime`; the caveats
   of its spans; with the key of their set, its cells as groupBy has them, read by `rowsOf` from
   the first record of each span, of a closing alone by the closing expression),
   `overlapping` / `containing` / `during`: a log scanned once into a small table of marked
@@ -331,6 +340,20 @@ ptable  ←  ptable_text  ←  ui
   set and a table) but not kept by name: `ScriptValues.keep` (`mcp/script_values`) refuses them with
   the hint to keep the records `within` them (the user's decision). An option true or false of a
   call is read by `script_api.flagOf`.
+  `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
+  `{key, group, column, maxSpanMs}`, `gapRuns`; the class `SpanSet` of `script_kinds`, `JsSpans`,
+  its spans counted in `valueBytes`: `count`, `at` (a span a plain object of JS: first, last,
+  start a `Time` or milliseconds since boot, duration, status, depth), `slice`, `unclosed`,
+  `orphans`, `overLimit`, `atDepth`, `starts` / `ends`, `durations` (refused above `tableRows`),
+  `overlapping` / `containing` / `during`, `windows`), and `withinSpans`, the branch of `within`
+  `script_times` takes for spans (refused for spans of another log, with the hint to `windows()`).
+  The key of `groupBy`, `blocks` and `gapRuns` is one parse, `script_kinds.keyOf` (its regular
+  expression, group and column `regexKeyOf`, `extract`'s too; a grouping of a key
+  `Grouping.byKey` (`log_algebra/grouping`)); the options of every call are checked by
+  `script_api.optionsOf`. A set of spans of a program is of one log (`SpanSet.onlyLog`, an internal
+  fault else); its answer (`mcp/script_answer.valueAnswer`) reads the clock of that log from the
+  evaluation of the run (`ClockOf`: the answer is written before it is closed); it is kept by
+  name like a set and read again by `saved` (`operations.rebound`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with

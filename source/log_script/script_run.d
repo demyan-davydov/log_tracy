@@ -231,9 +231,13 @@ private ScriptOutcome answer(ref Value result, ref ScriptRun run)
     auto windows = run.classes.windows.tryUnwrap(result);
     if (!windows.isNull)
         return of(Datum(windows.get.windows.value), windows.get.windows.caveats.join(run.tally.caveats));
+    auto spans = run.classes.spans.tryUnwrap(result);
+    if (!spans.isNull)
+        return of(Datum(spans.get.spans.value), spans.get.spans.caveats.join(run.tally.caveats));
     return failed(ScriptError(ScriptErrorKind.script,
         result.isUndefined ? "the program returned nothing" : "what the program returned is no value of the record sets",
-        null, "end it with `return` of one record set, a record, a time, a table, windows of time, a number or null"));
+        null, "end it with `return` of one record set, a record, a time, a table, windows of time, spans, a number "
+        ~ "or null"));
 }
 
 version (unittest)

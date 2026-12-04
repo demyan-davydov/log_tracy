@@ -6,6 +6,7 @@
 module log_algebra.clock;
 
 import log_algebra.log_ref : LogRef;
+import log_core.log_format : ColumnInfo;
 import log_core.log_message : TimeKind;
 import std.typecons : Nullable;
 
@@ -66,12 +67,35 @@ struct LogClock
         return offset == long.min ? (t >= 0 ? long.max : plus(t + 1, long.max)) : plus(t, -offset);
     }
 
+    //! @returns true if its time is since boot and no boot of the device was given (checked): on no
+    //!   axis of dates, its times are given since boot (histogram, durations, the start of a span)
+    bool bootTimeOnly() const pure nothrow @nogc
+    {
+        return reading == TimeKind.SinceBoot && !checked;
+    }
+
+    //! @returns the time `ns` of the log as values give it: its own time since boot by a clock of a
+    //!   time since boot alone (bootTimeOnly), else on the common axis (onAxis)
+    long valueTime(long ns) const pure nothrow @nogc
+    {
+        return bootTimeOnly ? ns : onAxis(ns);
+    }
+
     //! @returns true if its times are UTC: the log is written in UTC (needs no check), or its
     //!   offset was given (checked: the model was told the zone or the boot of the device)
     bool utc() const pure nothrow @nogc
     {
         return checked || reading == TimeKind.Absolute;
     }
+}
+
+//! @returns the clock `clock` read as the first Time column of `columns`, the axis (LogClock.of)
+LogClock axisClock(LogClock clock, const(ColumnInfo)[] columns) pure nothrow @nogc
+{
+    import log_core.column_lookup : firstTimeColumn;
+
+    const axis = firstTimeColumn(columns);
+    return clock.of(axis < 0 ? TimeKind.None : columns[axis].timeKind);
 }
 
 //! @returns `a + b` saturated at the ends of long, not wrapped: a time plus a duration or an
@@ -186,4 +210,20 @@ unittest
     assert(aligned(a, utc, b, checked) && aligned(a, checked, b, checked));
     assert(!aligned(a, utc, b, local) && !aligned(a, local, b, local));
     assert(!aligned(a, LogClock(TimeKind.SinceBoot), b, LogClock(TimeKind.SinceBoot)));
+}
+
+@("LogClock.bootTimeOnly: a log whose time is since boot and no boot of the device given; not one of a date")
+unittest
+{
+    assert(LogClock(TimeKind.SinceBoot).bootTimeOnly);
+    assert(!LogClock(TimeKind.SinceBoot, 5, true).bootTimeOnly, "the boot given: on the axis of dates");
+    assert(!LogClock(TimeKind.Absolute).bootTimeOnly && !LogClock(TimeKind.Local).bootTimeOnly);
+}
+
+@("LogClock.valueTime: a time of the log as values give it: since boot of a log of a time since boot alone, else on the axis")
+unittest
+{
+    assert(LogClock(TimeKind.SinceBoot, 5).valueTime(100) == 100, "since boot: its own time");
+    assert(LogClock(TimeKind.SinceBoot, 5, true).valueTime(100) == 105, "the boot given: on the axis");
+    assert(LogClock(TimeKind.Local, 7, true).valueTime(100) == 107);
 }

@@ -66,18 +66,27 @@ struct SpanSet
     private Key _key;
 
     //! @returns the spans `spans`, in any order, ordered; `readings` has the reading of each of
-    //!   their logs (more are dropped; kept without their clocks: the times of spans are their
-    //!   logs' own, and hold whatever clock a log is read by later); `key`: the key they were
-    //!   made by (Key.none: none)
+    //!   their logs (more are dropped; of no spans, all are kept: an empty set still tells the log
+    //!   it was found in; kept without their clocks: the times of spans are their logs' own, and
+    //!   hold whatever clock a log is read by later); `key`: the key they were made by (Key.none:
+    //!   none)
     //! @throws CoreException (internal) if a span's log has no reading
     static SpanSet of(const(Span)[] spans, const(LogReading)[] readings, const Key key)
     {
         import log_algebra.core_error : internalFault;
-        import std.algorithm.searching : countUntil;
+        import std.algorithm.searching : canFind, countUntil;
         import std.exception : assumeUnique;
 
         auto set = ordered(spans);
         LogReading[] kept;
+        if (spans.length == 0) // none: the logs it was found in, each once
+            foreach (ref given; readings)
+                if (!kept.canFind!(r => r.log.log == given.log.log))
+                {
+                    LogReading reading = given;
+                    reading.clock = LogClock.init;
+                    kept ~= reading;
+                }
         foreach (ref span; set._spans)
         {
             if (kept.length && kept[$ - 1].log.log == span.log)
@@ -105,6 +114,19 @@ struct SpanSet
     Key key() const pure nothrow @nogc
     {
         return _key;
+    }
+
+    //! @returns the log of a set of one log (of no spans too: the log they were found in); every
+    //!   operation of one log gives such a set (blocks, gapRuns, what picks or relates them)
+    //! @throws CoreException (internal), named by `where`, for a set of no log or of several
+    DocumentId onlyLog(string where) const
+    {
+        import log_algebra.core_error : internalFault;
+        import std.format : format;
+
+        if (_readings.length != 1)
+            throw internalFault(where, format!"a set of spans of %s logs, not one"(_readings.length));
+        return _readings[0].log.log;
     }
 
     //! @returns the reading of each log of the spans, in the order of the logs
@@ -324,3 +346,34 @@ unittest
     assert(set.readings[0].clock == LogClock.init && set.readings[0].snapshot == 50 && set.readings[0].growing);
 }
 
+@("SpanSet.of: of no spans, the readings given kept: an empty set still tells its log")
+unittest
+{
+    import log_algebra.log_ref : LogRef;
+
+    const base = LogReading(LogRef(DocumentId(1), 3), 50);
+    const none = SpanSet.of(null, [base], Key.none);
+    assert(none.length == 0 && none.readings == [base]);
+    LogReading reading;
+    assert(none.readingOf(DocumentId(1), LogClock.init, reading) && reading == base);
+    const some = SpanSet.of([span(1, 0, 1)], [base], Key.none);
+    assert(some.withSpans(null).readings == [base], "none picked: still of its log");
+}
+
+
+@("SpanSet.onlyLog: the log of a set of one log, of no spans too; of none or of several an internal fault")
+unittest
+{
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_algebra.log_ref : LogRef;
+    import std.exception : collectException;
+
+    const one = LogReading(LogRef(DocumentId(1), 1), 100), two = LogReading(LogRef(DocumentId(2), 1), 50);
+    assert(SpanSet.of([span(1, 0, 1)], [one], Key.none).onlyLog("starts") == DocumentId(1));
+    assert(SpanSet.of(null, [one], Key.none).onlyLog("starts") == DocumentId(1), "no spans: the log they were found in");
+    foreach (set; [SpanSet.init, SpanSet.of([span(1, 0, 1), span(2, 3, 4)], [one, two], Key.none)])
+    {
+        auto e = collectException!CoreException(set.onlyLog("starts"));
+        assert(e !is null && e.error.kind == CoreErrorKind.internal && e.error.where == "starts");
+    }
+}

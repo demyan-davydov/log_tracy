@@ -1,6 +1,6 @@
 //! The operations of a program by time across logs (log_algebra/time_operations): windows of
 //! time around the records of a set (around) or given (timeWindow), the records of a set within
-//! windows (within), the neighbours in time of the records of a set among those of a set of any
+//! windows or within spans of its log (within; spans: log_script/script_spans), the neighbours in time of the records of a set among those of a set of any
 //! log (precededBy, followedBy, notPrecededBy, notFollowedBy; {undecided: true}: those a growing
 //! log hasn't decided yet), the offsets of the clocks of the logs of two sets (clockOffsets); and
 //! the methods of windows (count, at).
@@ -10,8 +10,9 @@ import log_algebra.caveats : Caveated;
 import log_algebra.core_error : badArgument;
 import log_algebra.time_operations : Verdict;
 import log_algebra.value : Elapsed, Moment;
-import log_script.script_api : flagOf, guarded, JsRecords, plain, plainNull, position, records, ScriptRun;
-import log_script.script_kinds : JsMoment, JsWindows, momentOf, nsOf, table, windows;
+import log_script.script_api : flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, records, ScriptRun;
+import log_script.script_kinds : durationOf, JsMoment, JsWindows, momentOf, table, windows;
+import log_script.script_spans : withinSpans;
 import quickjs_ng;
 
 package Value aroundMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -58,8 +59,12 @@ package Value withinMethod(Context context, ref JsRecords self, scope Value[] ar
             auto given = run.classes.windows.tryUnwrap(args[0]);
             if (!given.isNull)
                 return records(context, run, within(run.logs, self.set, given.get.windows));
+            auto spans = run.classes.spans.tryUnwrap(args[0]);
+            if (!spans.isNull)
+                return withinSpans(context, run, self, spans.get, usage);
         }
-        throw badArgument(op, "it takes windows of time: set.around(before, after) or timeWindow(from, to)", usage);
+        throw badArgument(op, "it takes windows of time (set.around(before, after), timeWindow(from, to), "
+            ~ "spans.windows()) or spans of the log of the set", usage);
     });
 }
 
@@ -110,8 +115,7 @@ private Value neighbours(alias kind)(ref Context context, ref JsRecords self, sc
         auto which = Verdict.yes;
         if (args.length == 3)
         {
-            if (!args[2].isObject)
-                throw badArgument(op, "the options are an object: {undecided}", usage);
+            optionsOf(args[2], "{undecided}", op, usage);
             if (flagOf(args[2], "undecided", op, usage))
                 which = Verdict.undecided;
         }
@@ -162,16 +166,6 @@ package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[]
             self.windows.caveats)));
         return window;
     });
-}
-
-// A length of time of an argument: milliseconds, a fraction kept
-private Elapsed durationOf(ref Value v, string op, string usage)
-{
-    if (!v.isNumber)
-        throw badArgument(op, "a length of time is a number of milliseconds", usage);
-    if (v.to!double < 0)
-        throw badArgument(op, "a negative length of time", usage);
-    return Elapsed(nsOf(v.to!double, op, usage));
 }
 
 version (unittest)
