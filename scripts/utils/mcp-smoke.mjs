@@ -1,6 +1,6 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
 // stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
-// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again, a zone given to a log, a chain of sets of one log), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
 // `node scripts/utils/mcp-smoke.mjs --help` for the options.
@@ -206,6 +206,15 @@ async function main(options) {
                 .union(all.records(0, 0));`, limit: 3 });
         if (chain.data.kind !== "records") throw new Error(`run_script answered no record set of a chain: ${chain.text}`);
         console.log(`run_script, sets of one log: ${chain.text.split("\n")[0]}`);
+        const groups = await client.call("run_script", { script: `const t = logs(${id}).groupBy("level").sortBy("count", {descending: true});
+            if (t.at(0).records.count() !== t.at(0).count) throw new Error("the records of a group are not its count");
+            return t;`, name: "levels", limit: 3 });
+        if (groups.data.kind !== "table" || groups.data.saved !== "levels") throw new Error(`run_script kept no table of groups: ${groups.text}`);
+        const group = await client.call("run_script", { script: `return saved("levels").at(0).records.count();` });
+        if (group.data.kind !== "number" || group.data.value !== groups.data.rows[0].count) throw new Error(`run_script read no group kept: ${group.text}`);
+        const histogram = await client.call("run_script", { script: `return logs(${id}).histogram(60000);` });
+        if (histogram.data.kind !== "table") throw new Error(`run_script answered no histogram: ${histogram.text}`);
+        console.log(`run_script, tables: ${groups.text.split("\n")[1]}; a histogram of ${histogram.data.count} minutes`);
         const listed = await client.call("list_values", {});
         if (!listed.data.values.some((v) => v.name === "errors" && v.count === set.data.count)) throw new Error(`list_values doesn't show errors: ${listed.text}`);
         const forgotten = await client.call("forget_value", { name: "errors" });

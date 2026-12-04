@@ -1,7 +1,8 @@
 //! The values of a program that are not record sets nor conditions: a time (Time: UTC as far
 //! as its log can tell it, milliseconds in arithmetic), a record (Record) and a table (Table),
 //! and the methods of a record set that give them (firstTimeUtc, firstBootTimeMs, at,
-//! materialize). Their calls go through the adapter of script_api (guarded) like the others.
+//! materialize), and a time of an argument (momentOf, bootNsOf). Their calls go through the
+//! adapter of script_api (guarded) like the others.
 module log_script.script_kinds;
 
 import log_algebra.caveats : Caveated, Caveats;
@@ -29,19 +30,6 @@ package struct JsRecord
 package struct JsTable
 {
     Caveated!Table table;
-}
-
-package Value tableSliceMethod(Context context, ref JsTable self, scope Value[] args)
-{
-    import log_algebra.aggregates : slice;
-
-    return guarded(context, "slice", (ref ScriptRun run) {
-        enum usage = "table.slice(20, 20): the rows from position 20, 20 of them";
-        if (args.length != 2)
-            throw badArgument("slice", "it takes an offset and a limit", usage);
-        return table(context, run, slice(self.table, position(args[0], "slice", "an offset", usage),
-            position(args[1], "slice", "a limit", usage)));
-    });
 }
 
 package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -117,6 +105,43 @@ private auto edgeTime(ref ScriptRun run, const Caveated!ComputedRecords set, boo
     return first ? firstTime(run.logs, set) : lastTime(run.logs, set);
 }
 
+// A time UTC of an argument: a time of a set, milliseconds since 1970 UTC or a Date
+package Caveated!Moment momentOf(ref ScriptRun run, ref Value v, string op, string usage)
+{
+    if (v.isNumber)
+        return Caveated!Moment(Moment(nsOf(v.to!double, op, usage)), Caveats.init);
+    if (v.isObject)
+    {
+        auto time = run.classes.moment.tryUnwrap(v);
+        if (!time.isNull)
+            return time.get.time;
+        double ms;
+        if (JS_IsDate(v.raw) && v.tryTo(ms)) // as +date in JS
+            return Caveated!Moment(Moment(nsOf(ms, op, usage)), Caveats.init);
+    }
+    throw badArgument(op, "a time is one of a set (set.firstTimeUtc()), milliseconds since 1970 UTC or a Date", usage);
+}
+
+// A time since boot of an argument, nanoseconds of the log's own time: a number of milliseconds
+package long bootNsOf(ref Value v, string op, string usage)
+{
+    if (v.isNumber)
+        return nsOf(v.to!double, op, usage);
+    throw badArgument(op, "a time since boot is a number of milliseconds (set.firstBootTimeMs())", usage);
+}
+
+// `ms` milliseconds in nanoseconds, the fraction kept
+package long nsOf(double ms, string op, string usage)
+{
+    import std.math : floor, isFinite, round;
+
+    enum limit = double(long.max / 1_000_000 - 1);
+    if (!isFinite(ms) || ms > limit || ms < -limit)
+        throw badArgument(op, "a time is a finite number of milliseconds, within 292 years of its zero", usage);
+    const whole = floor(ms);
+    return cast(long) whole * 1_000_000 + cast(long) round((ms - whole) * 1e6);
+}
+
 // A time in arithmetic: its milliseconds since the epoch, its caveats kept by the run
 package Value valueOfMethod(Context context, ref JsMoment self, scope Value[] args)
 {
@@ -127,34 +152,50 @@ package Value valueOfMethod(Context context, ref JsMoment self, scope Value[] ar
 package Value materializeMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     import log_algebra.aggregates : materialize;
-    import std.format : format;
 
     return guarded(context, "materialize", (ref ScriptRun run) {
         enum op = "materialize", usage = `set.materialize(["time", "payload"]); every column: set.materialize()`;
-        immutable(string)[] columns;
         if (args.length > 1 || (args.length == 1 && !args[0].isArray))
             throw badArgument(op, "it takes an array of the ids of columns, or nothing", usage);
-        if (args.length == 1)
-        {
-            // Each column named once at most: no more than the log has, checked before they are copied
-            const n = args[0].length;
-            const has = run.logs.of(self.set.value.reading.log.log, op).columns.length;
-            if (n > has)
-                throw badArgument(op, format!"%s columns named: the log has %s"(n, has), usage);
-            foreach (i; 0 .. cast(size_t) n)
-            {
-                auto item = args[0][i];
-                if (!item.isString)
-                    throw badArgument(op, "the id of a column is a string", usage);
-                columns ~= textOf(run, item, op);
-            }
-        }
-        const count = self.set.value.numbers.length;
-        if (count > run.limits.tableRows)
-            throw badArgument(op, format!"the set has %s records: a table takes %s at most"(count, run.limits.tableRows),
-                format!"materialize a part of it: set.slice(0, %s).materialize(...)"(run.limits.tableRows));
+        const columns = args.length == 1 ? columnsOf(run, self, args[0], true, op, usage) : null;
+        withinTableRows(run, self.set, op);
         return table(context, run, materialize(run.logs, self.set, columns, 0, run.limits.tableRows));
     });
+}
+
+// The ids of columns of the array `v`, no more than the log of `self` has; none only if `canBeNone`
+package immutable(string)[] columnsOf(ref ScriptRun run, ref JsRecords self, ref Value v, bool canBeNone, string op,
+    string usage)
+{
+    import std.format : format;
+
+    if (!v.isArray)
+        throw badArgument(op, "the columns are an array of their ids", usage);
+    // Each column named once at most: no more than the log has, checked before they are copied
+    const n = v.length;
+    const has = run.logs.of(self.set.value.reading.log.log, op).columns.length;
+    if ((n == 0 && !canBeNone) || n > has)
+        throw badArgument(op, n == 0 ? "no column named" : format!"%s columns named: the log has %s"(n, has), usage);
+    immutable(string)[] ids;
+    foreach (i; 0 .. cast(size_t) n)
+    {
+        auto item = v[i];
+        if (!item.isString)
+            throw badArgument(op, "the id of a column is a string", usage);
+        ids ~= textOf(run, item, op);
+    }
+    return ids;
+}
+
+// Refuses a set of more records than a table of `op` takes, with the hint to take a part of it
+package void withinTableRows(ref ScriptRun run, const Caveated!ComputedRecords set, string op)
+{
+    import std.format : format;
+
+    const count = set.value.numbers.length;
+    if (count > run.limits.tableRows)
+        throw badArgument(op, format!"the set has %s records: a table takes %s at most"(count, run.limits.tableRows),
+            format!"%s a part of it: set.slice(0, %s).%s(...)"(op, run.limits.tableRows, op));
 }
 
 // No arguments for `op`
@@ -176,6 +217,16 @@ package Value record(ref Context context, ref ScriptRun run, const Caveated!(imp
 package Value table(ref Context context, ref ScriptRun run, Caveated!Table t)
 {
     hold(run, t.value.bytes);
+    return run.classes.table.wrap(context, JsTable(t));
+}
+
+// The table `t` of the rows of another table (sorted, sliced) as a value of the program: only its
+// new array of rows counted, its rows and their cells are shared
+package Value tableOfRows(ref Context context, ref ScriptRun run, Caveated!Table t)
+{
+    import log_algebra.table : Cell;
+
+    hold(run, t.value.rowCount * (immutable(Cell)[]).sizeof);
     return run.classes.table.wrap(context, JsTable(t));
 }
 
@@ -299,15 +350,3 @@ unittest
     const error = errorOf(run(`const all = logs(1); for (;;) all.materialize();`, limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
 }
-
-@("table.slice: its rows by position, fewer at its end")
-unittest
-{
-    import std.sumtype : match;
-
-    const table = tableOf(run(`return logs(1).materialize(["tag"]).slice(2, 5);`));
-    assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 2, _ => false));
-    assert(tableOf(run(`return logs(1).materialize(["tag"]).slice(9, 1);`)).rowCount == 0);
-    assert(errorOf(run(`return logs(1).materialize(["tag"]).slice(-1, 1);`)).where == "slice");
-}
-

@@ -91,7 +91,8 @@ void noteSaved(ref ToolResult result, string name, in Keeping keeping)
         && result.structured["more"].integer > 0 && "shown" in result.structured.object)
     {
         const shown = result.structured["shown"].integer;
-        addNote(result, format!"The rest of the set: saved(%s).slice(%s, %s)"(quoted, shown, shown));
+        const what = result.structured["kind"].str == "table" ? "table" : "set";
+        addNote(result, format!"The rest of the %s: saved(%s).slice(%s, %s)"(what, quoted, shown, shown));
     }
 }
 
@@ -324,6 +325,19 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
     JSONValue data = ["kind": JSONValue("table"), "count": JSONValue(cast(long) count), "fields": JSONValue(fields)];
     const head = format!"Table of %,d row%s: %-(%s | %)"(count, count == 1 ? "" : "s", table.fields.map!(f => f.name));
 
+    // A cell of a record set: how many, its first and last records
+    string setCellText(ref const ComputedRecords set, out JSONValue value)
+    {
+        const n = set.numbers.length;
+        value = ["count": JSONValue(cast(long) n)];
+        if (n == 0)
+            return "0 records";
+        const first = set.numbers.at(0), last = set.numbers.at(n - 1);
+        value["first"] = cast(long) first;
+        value["last"] = cast(long) last;
+        return n == 1 ? format!"1 record: #%s"(first) : format!"%,d records: #%s … #%s"(n, first, last);
+    }
+
     // The text of a cell of the type `type`, and its value in the data
     string cellText(ref const imported!"log_algebra.table".Cell cell, CellType type, out JSONValue value)
     {
@@ -349,7 +363,7 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
         }, (string text) {
             value = text;
             return cutText(text, shape.maxChars);
-        }, (ref const ComputedRecords _) => "(records)", (ref const SpanSet _) => "(spans)");
+        }, (ref const ComputedRecords set) => setCellText(set, value), (ref const SpanSet _) => "(spans)");
     }
 
     string rows;
@@ -703,7 +717,8 @@ unittest
     auto answer = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, shape(2), stopNever);
     noteSaved(answer, "errors", Keeping(true));
     assert(answer.structured["saved"].str == "errors" && answer.text.canFind(`Kept as "errors"`), answer.text);
-    assert(answer.text.canFind(`saved("errors").slice(2, `) && notesOf(answer).length == 4, answer.text); // the head, "more", kept, the page
+    assert(answer.text.canFind(`The rest of the set: saved("errors").slice(2, `) && notesOf(answer).length == 4,
+        answer.text); // the head, "more", kept, the page
 
     auto whole = valueAnswer(setOf(logs, id, [0, 1]), logs, shape, stopNever);
     noteSaved(whole, "pair", Keeping(true, true));
@@ -819,6 +834,26 @@ unittest
     assert(empty.text.startsWith("Table of 0 rows") && empty.structured["shown"].integer == 0, empty.text);
 }
 
+@("valueAnswer: a cell of a record set: how many records, the first and the last")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_table_sets");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, null, false);
+    const reading = LogReading(LogRef(DocumentId(1), 1), 100);
+    auto builder = TableBuilder([Field("col.app", CellType.text), Field("records", CellType.records)]);
+    foreach (i, numbers; [[3u, 5, 9], [7u], []])
+        builder.addRow([Cell("A" ~ i.to!string), Cell(ComputedRecords(reading, RecordNumbers.of(numbers.idup)))]);
+    const answer = valueAnswer(EngineValue(Datum(builder.build())), logs, shape, stopNever);
+    assert(answer.text.canFind("\nA0 | 3 records: #3 … #9") && answer.text.canFind("\nA1 | 1 record: #7")
+        && answer.text.canFind("\nA2 | 0 records"), answer.text);
+    const rows = answer.structured["rows"];
+    assert(rows[0]["records"]["count"].integer == 3 && rows[0]["records"]["first"].integer == 3
+        && rows[0]["records"]["last"].integer == 9, rows.toString);
+    assert(rows[2]["records"]["count"].integer == 0 && "first" !in rows[2]["records"].object, rows.toString);
+}
+
 @("valueAnswer: rows of a table past the budget go to more")
 unittest
 {
@@ -831,7 +866,7 @@ unittest
     assert(cut.structured["more"].integer == 10 - cut.structured["shown"].integer, cut.text);
 }
 
-@("noteSaved: a table cut tells the rest by saved(name).slice, as a set")
+@("noteSaved: a table cut tells the rest of the table by saved(name).slice")
 unittest
 {
     auto f = ToolFixture.make("script_answer_table_note");
@@ -840,5 +875,5 @@ unittest
     auto logs = new ScriptLogs(f.logs, null, false);
     auto cut = valueAnswer(tableOf(10), logs, shape(20, 120), stopNever);
     noteSaved(cut, "rows", Keeping(true));
-    assert(cut.text.canFind(`saved("rows").slice(`), cut.text);
+    assert(cut.text.canFind(`The rest of the table: saved("rows").slice(`), cut.text);
 }

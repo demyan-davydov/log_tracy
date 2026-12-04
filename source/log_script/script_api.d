@@ -2,7 +2,8 @@
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
 //! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in
-//! script_kinds; the zone of a log in script_zones; the sets of a set in script_sets.
+//! script_kinds; the zone of a log in script_zones; the sets of a set in script_sets; the
+//! aggregates in script_tables.
 module log_script.script_api;
 
 import domain.document_id : DocumentId;
@@ -19,11 +20,13 @@ import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
 import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, JsMoment, JsRecord, JsTable,
-    lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, tableSliceMethod, valueOfMethod;
+    lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
     lastMethod, rankMethod, recordsMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_stop : ScriptStop;
+import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, sortByMethod,
+    tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
 import log_script.script_zones : setTimeZoneMethod, timeZoneMethod;
 import quickjs_ng;
 import std.typecons : Nullable;
@@ -104,10 +107,13 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!intersectionMethod("intersection").method!differenceMethod("difference")
         .method!afterMethod("after").method!beforeMethod("before").method!recordsMethod("records")
         .method!rankMethod("rank").method!timeRangeMethod("timeRange")
-        .method!timeRangeBootMsMethod("timeRangeBootMs").build();
+        .method!timeRangeBootMsMethod("timeRangeBootMs").method!groupByMethod("groupBy")
+        .method!distinctMethod("distinct").method!topMessagesMethod("topMessages")
+        .method!extractMethod("extract").method!histogramMethod("histogram").build();
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf").build();
     run.classes.record = context.defineClass!JsRecord("Record").build();
-    run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice").build();
+    run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice")
+        .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy").build();
     run.classes.column = context.defineClass!JsColumn("Column")
         .method!eqMethod("eq").method!containsMethod("contains").method!rangeMethod("range")
         .method!matchesMethod("matches").build();
@@ -285,7 +291,7 @@ private Value savedFunction(Context context, Value, scope Value[] args)
                 (const RecordRef r) => record(context, run, reboundRecord(run.logs,
                     Caveated!RecordRef(r, kept.caveats), "saved")),
                 _ => unkept()),
-            (const Table t) => table(context, run, Caveated!Table(t, kept.caveats)),
+            (const Table t) => table(context, run, rebound(run.logs, Caveated!Table(t, kept.caveats), "saved")),
             _ => unkept());
     });
 }
@@ -903,6 +909,22 @@ unittest
     assert(scalarOf!Moment(runSaved(`return saved("t");`, kept)).ns == logcatTime(120));
     assert(fractionOf(runSaved(`return saved("f") * 2;`, kept)) == 5);
     assert(tableOf(runSaved(`return saved("rows").slice(1, 1);`, kept)).rowCount == 1);
+}
+
+@("saved: a table of sets as the log is now: its groups read; read anew is a log closed")
+unittest
+{
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto kept = ["groups": run(`return logs(1).groupBy("tag");`).value];
+    assert(recordsOf(runSaved(`return saved("groups").at(1).records;`, kept)) == [2, 3]);
+    assert(recordsOf(runSaved(`return saved("groups").at(0).records.where(col("level").eq("warn"));`, kept)) == [1]);
+    auto t = TestEvaluation(testStores());
+    t.logs.readAnew(DocumentId(1));
+    auto groups = kept["groups"];
+    const stale = errorOf(runScript(`try { saved("groups"); } catch (e) {} return 1;`,
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => groups)));
+    assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved", stale.message);
 }
 
 @("saved: a record as the log is now: read anew is a log closed; gone from the head of a stream, null and marked")
