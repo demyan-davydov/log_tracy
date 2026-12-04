@@ -71,7 +71,7 @@ Value toValue(T)(const Caveated!T given)
 
 //! @returns the bytes of memory `value` holds: what a place that keeps values counts them by
 //! @throws CoreException (internalFault) for a kind that can't be kept yet: windows (two numbers
-//!   make them again) and a table with a field of spans (no operation gives one)
+//!   make them again)
 size_t bytesOf(const Value value)
 {
     import log_algebra.log_ref : LogReading;
@@ -79,7 +79,7 @@ size_t bytesOf(const Value value)
     import std.sumtype : match;
 
     return value.value.match!((const ComputedRecords set) => set.bytes, (const Scalar _) => Value.sizeof,
-        (const Table table) => Value.sizeof + keptTable(table).bytes,
+        (const Table table) => Value.sizeof + table.bytes,
         (const SpanSet s) => Value.sizeof + s.spans.length * Span.sizeof + s.readings.length * LogReading.sizeof,
         (_) => cannotKeep!size_t);
 }
@@ -93,7 +93,7 @@ immutable(LogRef)[] logsOf(const Value value)
 
     return value.value.match!((const ComputedRecords set) => [set.reading.log].idup,
         (const Scalar s) => s.match!((const RecordRef r) => [r.log].idup, (_) => (immutable(LogRef)[]).init),
-        (const Table table) => logsOfCells(keptTable(table)), (const SpanSet s) => logsOfSpans(s),
+        (const Table table) => logsOfCells(table), (const SpanSet s) => logsOfSpans(s),
         (_) => cannotKeep!(immutable(LogRef)[]));
 }
 
@@ -108,7 +108,7 @@ Value compacted(const Value value)
 
     Value copy = value;
     return value.value.match!((const ComputedRecords set) => Value(Datum(set.compacted), value.caveats),
-        (const Scalar _) => copy, (const Table table) => Value(Datum(withSets(keptTable(table),
+        (const Scalar _) => copy, (const Table table) => Value(Datum(withSets(table,
         (ref const ComputedRecords set) => set.compacted)), value.caveats),
         (const SpanSet s) => Value(Datum(s.withSpans(s.spans)), value.caveats), (_) => cannotKeep!Value);
 }
@@ -134,17 +134,6 @@ private immutable(LogRef)[] logsOfCells(const Table table)
             logs ~= set.reading.log;
     });
     return logs;
-}
-
-// `table`, if it can be kept: no field of spans
-private const(Table) keptTable(const Table table)
-{
-    import log_algebra.table : CellType;
-
-    foreach (ref field; table.fields)
-        if (field.type == CellType.spans)
-            return cannotKeep!(const Table);
-    return table;
 }
 
 private T cannotKeep(T)()
@@ -212,7 +201,7 @@ unittest
     static assert(!__traits(compiles, toValue(Caveated!int(1))), "no value of the record sets");
 }
 
-@("bytesOf: the cut of a set, not the whole; a scalar a value; a table its cells, the numbers of its sets; a table of spans not")
+@("bytesOf: the cut of a set, not the whole; a scalar a value; a table its cells, the numbers of its sets")
 unittest
 {
     import log_algebra.caveats : Caveats;
@@ -232,8 +221,6 @@ unittest
     assert(bytesOf(Value(Datum(table))) == Value.sizeof + table.bytes);
     const sets = tableOfSets();
     assert(bytesOf(Value(Datum(sets))) == Value.sizeof + sets.bytes && sets.bytes > 3 * uint.sizeof);
-    auto e = collectException!CoreException(bytesOf(Value(Datum(tableOfSpans()))));
-    assert(e !is null && e.error.kind == CoreErrorKind.internal && e.error.where == "keep");
 }
 
 @("logsOf: the reading of a log of a set or a record, of the sets of a table each once; none for a value of its own")
@@ -252,7 +239,6 @@ unittest
         assert(logsOf(Value(Datum(own))).length == 0);
     assert(logsOf(Value(Datum(testTable()))).length == 0, "a table of values is of no log");
     assert(logsOf(Value(Datum(tableOfSets()))) == [setsLog], "the log of its sets, once");
-    assert(collectException!CoreException(logsOf(Value(Datum(tableOfSpans())))) !is null);
 }
 
 version (unittest)
@@ -397,14 +383,6 @@ version (unittest)
         auto builder = TableBuilder([Field("key", CellType.text), Field("records", CellType.records)]);
         builder.addRow([Cell("a"), Cell(ComputedRecords(LogReading(setsLog, 100), RecordNumbers.of([1, 4])))]);
         builder.addRow([Cell("b"), Cell(ComputedRecords(LogReading(setsLog, 100), RecordNumbers.of([2])))]);
-        return builder.build();
-    }
-
-    // A table with a field of spans
-    private Table tableOfSpans()
-    {
-        auto builder = TableBuilder([Field("key", CellType.text), Field("spans", CellType.spans)]);
-        builder.addRow([Cell("a"), Cell(SpanSet.init)]);
         return builder.build();
     }
 }

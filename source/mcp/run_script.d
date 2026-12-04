@@ -117,7 +117,7 @@ private string description(Duration time, size_t tableRows)
         ~ "1970 UTC or a Date, each bound as you like: timeRange(new Date(\"2025-11-03T14:22:00Z\"), t + 5000). "
         ~ "Write the zone of a Date of a string (Z or +02:00): one without is read in the zone of the machine\n"
         ~ "  set.timeRangeBootMs(from, to) the same in milliseconds since boot, of a log whose time is since boot "
-        ~ "(dmesg)\n"
+        ~ "(dmesg) or that has one (the timestamp of DLT)\n"
         ~ "  saved(\"name\")             the value an earlier program kept under that name (see `name`)\n"
         ~ "  set.at(k)                  the record at the position k of a set, or null\n"
         ~ "  set.materialize([\"id\", …]) a table of the record and the values of these columns of each record "
@@ -148,9 +148,11 @@ private string description(Duration time, size_t tableRows)
         ~ "  set.firstTimeUtc(), set.lastTimeUtc()   the time of the first / last record of a set with one, as "
         ~ "UTC as its log can tell it, or null (a log whose time is since boot alone has none): an object shown as a "
         ~ "time; in arithmetic it is milliseconds since 1970 with a fraction: t2 - t1 is the milliseconds between, "
-        ~ "+t the number (t1 === t2 compares the objects: compare +t1 === +t2)\n"
+        ~ "+t the number (t1 === t2 compares the objects: compare +t1 === +t2); JSON.stringify writes it as the "
+        ~ "answer does, UTC text\n"
         ~ "  set.firstBootTimeMs(), set.lastBootTimeMs() the time since boot of the device, in milliseconds, of a "
-        ~ "log whose time is since boot (dmesg); else null\n"
+        ~ "log whose time is since boot (dmesg) or that has one (the timestamp of DLT); else null. In DLT each ECU "
+        ~ "counts from its own start, again after a restart: narrow to one first, where(col(\"ecu\").eq(\"ECU1\"))\n"
         ~ "  isTimeComparable(a, b)     whether times of two logs (numbers or sets of them) can be compared: of one "
         ~ "log always; of two, only if both are UTC: written in UTC or given a zone (else their clocks may differ by "
         ~ "hours: ask the user the zone of each)\n"
@@ -600,6 +602,17 @@ unittest
     foreach (word; ["`name`", "saved(", ".slice(", "forget_value", "list_values"])
         assert(tool.description.canFind(word), word);
     assert("name" in tool.inputSchema["properties"].object && "saved" in tool.outputSchema["properties"].object);
+}
+
+@("run_script: its description tells the time since boot of DLT, of each ECU its own, and JSON of a time")
+unittest
+{
+    auto f = Fixture.make("description_boot");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    foreach (word; ["timestamp of DLT", `where(col("ecu")`, "JSON.stringify"])
+        assert(tool.description.canFind(word), word);
 }
 
 @("run_script: the value of a program kept under its name, a set by its numbers, read by a later program")

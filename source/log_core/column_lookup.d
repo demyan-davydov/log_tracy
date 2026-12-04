@@ -27,6 +27,19 @@ ptrdiff_t firstTimeColumn(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
     return -1;
 }
 
+//! @returns the index of the first Duration column since boot of `columns` (the timestamp of DLT),
+//!   or -1: a time since boot of a log other than its axis
+ptrdiff_t bootDurationColumn(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
+{
+    import log_core.log_format : ColumnKind;
+    import log_core.log_message : TimeKind;
+
+    foreach (i, ref column; columns)
+        if (column.kind == ColumnKind.Duration && column.timeKind == TimeKind.SinceBoot)
+            return i;
+    return -1;
+}
+
 //! @returns the index of the first Payload column of `columns`, or -1: the text of a record
 ptrdiff_t firstPayloadColumn(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
 {
@@ -75,6 +88,20 @@ unittest
     assert(firstTimeColumn(two) == 2, "a duration is no Time column");
     assert(firstTimeColumn(testColumns[1 .. $]) == -1);
     assert(firstTimeColumn(null) == -1);
+}
+
+@("bootDurationColumn: the first duration since boot of a log; -1 without one, a Time column since boot not one")
+unittest
+{
+    import log_core.log_message : TimeKind;
+
+    immutable ColumnInfo[] dmesg = [ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.SinceBoot)];
+    immutable ColumnInfo[] dlt = [ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.Absolute),
+        ColumnInfo("span", "Span", ColumnKind.Duration, 1), ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 2,
+        TimeKind.SinceBoot, 10_000)];
+    assert(bootDurationColumn(dlt) == 2, "not the first duration: the one since boot");
+    assert(bootDurationColumn(dmesg) == -1, "the axis is no duration");
+    assert(bootDurationColumn(testColumns) == -1 && bootDurationColumn(null) == -1);
 }
 
 @("firstPayloadColumn: the first column of the text of a record; -1 without one")

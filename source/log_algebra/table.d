@@ -4,7 +4,6 @@
 module log_algebra.table;
 
 import log_algebra.computed_records : ComputedRecords;
-import log_algebra.spans : SpanSet;
 import std.sumtype : SumType;
 
 //! The type of the values of a field
@@ -15,7 +14,6 @@ enum CellType
     duration, //!< nanoseconds: long
     text, //!< string
     records, //!< ComputedRecords
-    spans, //!< SpanSet
 }
 
 //! A field of a table: its name and the type of its values
@@ -31,7 +29,7 @@ struct NoValue
 }
 
 //! A cell of a table
-alias Cell = SumType!(NoValue, long, string, ComputedRecords, SpanSet);
+alias Cell = SumType!(NoValue, long, string, ComputedRecords);
 
 //! @brief A table: fields and rows of cells of their types. Immutable: copies share it
 struct Table
@@ -74,7 +72,7 @@ struct Table
 
     //! @returns the bytes of memory it holds: its fields and their names, its rows and their
     //!   cells, the text of a text cell and the numbers of a set (what a place that keeps values
-    //!   counts; the spans of a cell of spans are not counted)
+    //!   counts)
     size_t bytes() const pure nothrow @nogc
     {
         import std.sumtype : match;
@@ -170,8 +168,7 @@ struct TableBuilder
                 (NoValue _) => true,
                 (long _) => type == CellType.integer || type == CellType.time || type == CellType.duration,
                 (string _) => type == CellType.text,
-                (ref const ComputedRecords _) => type == CellType.records,
-                (ref const SpanSet _) => type == CellType.spans);
+                (ref const ComputedRecords _) => type == CellType.records);
             if (!fits)
                 throw fault(format!"a cell of the wrong type in the field %s (%s)"(_fields[i].name, type));
         }
@@ -312,3 +309,11 @@ unittest
     assert(!called && same.row(0).ptr is values.row(0).ptr, "its rows shared");
 }
 
+@("Cell: a set of records the largest of its kinds, no more: a table of many rows stays small")
+unittest
+{
+    import log_algebra.computed_records : ComputedRecords;
+
+    assert(Cell.sizeof <= 128, "a cell of 224 bytes made a histogram of 233 rows 104 KB");
+    assert(Cell.sizeof <= ComputedRecords.sizeof + 16, "no kind larger than a set of records");
+}

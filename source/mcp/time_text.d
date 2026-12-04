@@ -13,7 +13,7 @@ import log_core.log_format : ColumnInfo;
 import log_core.log_message : TimeKind;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
-import utils.time_steps : floorDiv, floorMod;
+import utils.time_steps : floorDiv;
 
 //! @returns a time of a record as text: an absolute one (nanoseconds since the epoch, UTC)
 //!   in `zone` with its UTC offset, `2025-11-03T10:19:51.123+01:00`; a local one as the log
@@ -24,36 +24,23 @@ string timeText(long nanoseconds, TimeKind kind, immutable TimeZone zone)
     import std.datetime.systime : SysTime, unixTimeToStdTime;
     import std.datetime.timezone : UTC;
     import std.format : format;
+    import utils.iso_time : fractionText, isoTimeText;
 
     if (kind == TimeKind.SinceBoot)
     {
         const micros = (nanoseconds < 0 ? -nanoseconds : nanoseconds) / 1000;
         return format!"%s%s.%06d"(nanoseconds < 0 ? "-" : "", micros / 1_000_000, micros % 1_000_000);
     }
+    if (kind == TimeKind.Absolute)
+        return isoTimeText(nanoseconds, zone);
     // A local time is stored as if it were UTC: it is written as it is, whatever the zone
-    const at = SysTime(unixTimeToStdTime(0) + floorDiv(nanoseconds, 100),
-        kind == TimeKind.Absolute ? zone : UTC());
-    const micros = floorMod(nanoseconds, 1_000_000_000) / 1000;
-    const fraction = micros % 1000 ? format!"%06d"(micros) : format!"%03d"(micros / 1000);
-    if (kind == TimeKind.LocalNoYear)
-        return format!"%02d-%02d %02d:%02d:%02d.%s"(at.month, at.day, at.hour, at.minute, at.second, fraction);
-    auto text = format!"%04d-%02d-%02dT%02d:%02d:%02d.%s"(at.year, at.month, at.day, at.hour, at.minute, at.second,
-        fraction);
-    if (kind != TimeKind.Absolute)
-        return text;
-    const offset = at.utcOffset.total!"minutes";
-    const sign = offset < 0 ? '-' : '+';
-    const magnitude = offset < 0 ? -offset : offset;
-    return text ~ format!"%s%02d:%02d"(sign, magnitude / 60, magnitude % 60);
+    if (kind != TimeKind.LocalNoYear)
+        return isoTimeText(nanoseconds, UTC(), false);
+    const at = SysTime(unixTimeToStdTime(0) + floorDiv(nanoseconds, 100), UTC());
+    return format!"%02d-%02d %02d:%02d:%02d.%s"(at.month, at.day, at.hour, at.minute, at.second,
+        fractionText(nanoseconds));
 }
 
-//! @returns a time on the axis as UTC: 2025-11-03T09:19:51.123+00:00
-string utcText(long ns)
-{
-    import std.datetime.timezone : UTC;
-
-    return timeText(ns, TimeKind.Absolute, UTC());
-}
 
 //! @returns a duration of `units` 1/unitsPerSecond of a second, in seconds with the digits
 //!   of its units: 12345 of 1/10000 s is `1.2345`

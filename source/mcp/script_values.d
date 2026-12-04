@@ -283,7 +283,7 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
     import log_algebra.value : logsOf, Moment, Number, Real, RecordRef, Scalar;
     import mcp.log_tools : bytesText;
     import mcp.log_tools : realText;
-    import mcp.time_text : utcText;
+    import utils.iso_time : isoUtcText;
     import mcp.session : notedResult;
     import std.format : format;
     import std.sumtype : match;
@@ -320,8 +320,8 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
                 what = "number " ~ realText(r.value);
             }, (const Moment m) {
                 item["kind"] = "time";
-                item["utc"] = utcText(m.ns);
-                what = "time " ~ utcText(m.ns);
+                item["utc"] = isoUtcText(m.ns);
+                what = "time " ~ isoUtcText(m.ns);
             }, (const RecordRef r) {
                 item["kind"] = "record";
                 item["log"] = cast(long) r.log.log.toInt;

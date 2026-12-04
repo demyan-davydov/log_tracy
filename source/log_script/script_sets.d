@@ -10,7 +10,7 @@ import log_algebra.core_error : badArgument;
 import log_algebra.value : Moment;
 import log_script.script_api : clockNow, guarded, JsRecords, plain, plainNull, position, records,
     ScriptRun;
-import log_script.script_kinds : bootNsOf, momentOf;
+import log_script.script_kinds : bootColumnOf, bootNsOf, bootRange, momentOf;
 import quickjs_ng;
 
 package Value firstMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -164,14 +164,22 @@ package Value timeRangeBootMsMethod(Context context, ref JsRecords self, scope V
             ~ "2250 milliseconds since boot, both included";
         if (args.length != 2)
             throw badArgument(op, "it takes two times, milliseconds since boot", usage);
-        const clock = clockNow(run, self.set);
-        if (clock.reading == TimeKind.None)
-            throw badArgument(op, "the log has no time", usage);
-        if (clock.reading != TimeKind.SinceBoot)
-            throw badArgument(op, "the time of the log is a date, not since boot",
-                `set.timeRange(new Date("2025-11-03T14:22:00Z"), t + 5000): the records from one time to another, UTC`);
         const from = bootNsOf(args[0], op, usage);
         const to = bootNsOf(args[1], op, usage);
+        const clock = clockNow(run, self.set);
+        if (clock.reading != TimeKind.SinceBoot)
+        {
+            // By its column of a time since boot (the timestamp of DLT), if it has one, whatever its axis
+            const column = bootColumnOf(run, self.set, op);
+            if (column is null && clock.reading == TimeKind.None)
+                throw badArgument(op, "the log has no time", usage);
+            if (column is null)
+                throw badArgument(op, "the time of the log is a date, not since boot", `set.timeRange(new Date(`
+                    ~ `"2025-11-03T14:22:00Z"), t + 5000): the records from one time to another, UTC`);
+            import log_algebra.log_source : noLimit;
+
+            return records(context, run, bootRange(run, self.set, column, from, to, noLimit, false, op));
+        }
         return records(context, run, range(run.logs, self.set, Moment(clock.onAxis(from)), Moment(clock.onAxis(to))));
     });
 }
@@ -457,6 +465,23 @@ unittest
     assert(recordsOf(run(`return logs(3).timeRangeBootMs(1500, 2250);`)) == [0, 1]);
     assert(recordsOf(run(`return logs(3).timeRangeBootMs(1500.5, 2249.5);`)) == []);
     assert(recordsOf(run(`const t = logs(3).lastBootTimeMs(); return logs(3).timeRangeBootMs(t, t);`)) == [1]);
+}
+
+@("timeRangeBootMs: of DLT, the records whose timestamp is in the range, both ends included")
+unittest
+{
+    assert(recordsOf(runOnDlt(`return logs(1).timeRangeBootMs(1500, 2250);`)) == [1, 2]);
+    assert(recordsOf(runOnDlt(`return logs(1).timeRangeBootMs(1600, 3000);`)) == [2]);
+    assert(recordsOf(runOnDlt(`return logs(1).timeRangeBootMs(0, 1000);`)).length == 0);
+    assert(recordsOf(runOnDlt(`return logs(1).timeRangeBootMs(2000, 3000);`, false)) == [2], "no storage header");
+}
+
+@("timeRangeBootMs: of DLT, a bound between two units of the timestamp takes in no record outside it")
+unittest
+{
+    assert(recordsOf(runOnDlt(`return logs(1).timeRangeBootMs(1500.04, 2250);`)) == [2]);
+    assert(recordsOf(runOnDlt(`return logs(1).timeRangeBootMs(1500, 2249.96);`)) == [1]);
+    assert(recordsOf(runOnDlt(`return logs(1).timeRangeBootMs(1499.96, 2250.04);`)) == [1, 2]);
 }
 
 @("timeRangeBootMs: a log of a time since boot, two numbers of milliseconds in order")

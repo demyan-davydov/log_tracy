@@ -783,6 +783,23 @@ unittest
     }
 }
 
+@("formatColumns: a duration is a length of time or a time since boot, never a date")
+unittest
+{
+    import log_core.log_format : ColumnKind;
+    import log_core.log_message : TimeKind;
+
+    foreach (info; formatInfos())
+        foreach (column; formatColumns(info.id))
+            if (column.kind == ColumnKind.Duration)
+                assert(column.timeKind == TimeKind.None || column.timeKind == TimeKind.SinceBoot,
+                    info.id ~ ": " ~ column.id);
+    import std.algorithm.searching : find;
+
+    assert(formatColumns("dlt").find!(c => c.id == "timestamp")[0].timeKind == TimeKind.SinceBoot,
+        "the timestamp of DLT: since its ECU started");
+}
+
 @("formatColumns: the variants of a format agree on the order of their common columns")
 unittest
 {

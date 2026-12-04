@@ -20,7 +20,8 @@ import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
 import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, JsMoment, JsRecord, JsTable,
-    JsSpans, JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, table, valueOfMethod;
+    JsSpans, JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, recordToJsonMethod,
+    refusedToJsonMethod, table, timeToJsonMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
     lastMethod, rankMethod, recordsMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
@@ -120,19 +121,21 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!withinMethod("within").method!precededByMethod("precededBy").method!followedByMethod("followedBy")
         .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
         .method!clockOffsetsMethod("clockOffsets").method!blocksMethod("blocks").method!gapRunsMethod("gapRuns")
-        .build();
-    run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf").build();
-    run.classes.record = context.defineClass!JsRecord("Record").build();
+        .method!(refusedToJsonMethod!JsRecords)("toJSON").build();
+    run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf")
+        .method!timeToJsonMethod("toJSON").build();
+    run.classes.record = context.defineClass!JsRecord("Record").method!recordToJsonMethod("toJSON").build();
     run.classes.windows = context.defineClass!JsWindows("TimeWindows").method!windowsCountMethod("count")
-        .method!windowsAtMethod("at").build();
+        .method!windowsAtMethod("at").method!(refusedToJsonMethod!JsWindows)("toJSON").build();
     run.classes.spans = context.defineClass!JsSpans("SpanSet").method!spansCountMethod("count")
         .method!spansAtMethod("at").method!spansSliceMethod("slice").method!unclosedMethod("unclosed")
         .method!orphansMethod("orphans").method!overLimitMethod("overLimit").method!atDepthMethod("atDepth")
         .method!startsMethod("starts").method!endsMethod("ends").method!durationsMethod("durations")
         .method!overlappingMethod("overlapping").method!containingMethod("containing").method!duringMethod("during")
-        .method!spanWindowsMethod("windows").build();
+        .method!spanWindowsMethod("windows").method!(refusedToJsonMethod!JsSpans)("toJSON").build();
     run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice")
-        .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy").build();
+        .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy")
+        .method!(refusedToJsonMethod!JsTable)("toJSON").build();
     run.classes.column = context.defineClass!JsColumn("Column")
         .method!eqMethod("eq").method!containsMethod("contains").method!rangeMethod("range")
         .method!matchesMethod("matches").build();
