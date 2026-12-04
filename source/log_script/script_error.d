@@ -4,7 +4,7 @@
 module log_script.script_error;
 
 import log_algebra.core_error : CoreError, CoreErrorKind;
-import log_script.script_stop : StopReason;
+import log_script.script_stop : ScriptStop, StopReason;
 
 //! What went wrong
 enum ScriptErrorKind
@@ -30,13 +30,29 @@ struct ScriptError
     int column;
 }
 
-//! @returns the error of a run stopped for `reason`, in the operation `where`
-ScriptError stoppedError(StopReason reason, string where = null) pure nothrow @safe
+//! @returns the error of a run stopped by `stop`, in the operation `where`; one stopped for
+//!   memory is of the pass that grew past its limits (ScriptStop.overgrowth)
+ScriptError stoppedError(const ScriptStop stop, string where = null)
 {
-    if (reason == StopReason.timeout)
+    import std.format : format;
+
+    final switch (stop.reason)
+    {
+    case StopReason.timeout:
         return ScriptError(ScriptErrorKind.timeout, "the program ran out of its time", where,
             "ask less in one program: narrow the sets, stop at a limit");
-    return ScriptError(ScriptErrorKind.cancelled, "the program was cancelled", where);
+    case StopReason.memory:
+        const growth = stop.overgrowth;
+        enum hint = "narrow the set before: where(), slice(), a shorter time";
+        if (growth.groups > stop.passGroups)
+            return ScriptError(ScriptErrorKind.memory, format!"more than %,d groups in one pass: the engine stopped it"(
+                stop.passGroups), growth.where, hint);
+        return ScriptError(ScriptErrorKind.memory, format!"one pass took more than %,d MB: the engine stopped it"(
+            stop.passBytes >> 20), growth.where, hint);
+    case StopReason.cancelled:
+    case StopReason.none:
+        return ScriptError(ScriptErrorKind.cancelled, "the program was cancelled", where);
+    }
 }
 
 //! @brief The errors of the calls of one run
@@ -66,15 +82,15 @@ struct ScriptFaults
     }
 
     //! @brief ditto, with an error of the engine (scriptErrorOf)
-    void latch(in CoreError error, StopReason reason) pure nothrow
+    void latch(in CoreError error, const ScriptStop stop)
     {
-        latch(scriptErrorOf(error, reason));
+        latch(scriptErrorOf(error, stop));
     }
 }
 
-//! @returns the error of a run that `error` of the engine ended, the run stopped for `reason`
-//!   (none if it wasn't): a cancel of a run out of its time is a timeout
-ScriptError scriptErrorOf(const CoreError error, StopReason reason) pure nothrow
+//! @returns the error of a run that `error` of the engine ended, the run stopped by `stop` or
+//!   not: a cancel of a run out of its time is a timeout, of one stopped for memory that error
+ScriptError scriptErrorOf(const CoreError error, const ScriptStop stop)
 {
     static ScriptErrorKind kindOf(CoreErrorKind kind) pure nothrow @nogc
     {
@@ -93,9 +109,24 @@ ScriptError scriptErrorOf(const CoreError error, StopReason reason) pure nothrow
         }
     }
 
-    if (error.kind == CoreErrorKind.cancelled && reason == StopReason.timeout)
-        return stoppedError(reason, error.where);
+    if (error.kind == CoreErrorKind.cancelled && (stop.reason == StopReason.timeout
+            || stop.reason == StopReason.memory))
+        return stoppedError(stop, error.where);
     return ScriptError(kindOf(error.kind), error.message, error.where, error.hint);
+}
+
+version (unittest)
+{
+    // A stop of a run come for `reason` (none: not stopped)
+    private ScriptStop stopFor(StopReason reason)
+    {
+        import core.time : Duration, hours;
+
+        auto stop = reason == StopReason.timeout ? new ScriptStop(Duration.zero)
+            : new ScriptStop(1.hours, () => reason == StopReason.cancelled);
+        assert(stop.requested == (reason != StopReason.none) && stop.reason == reason);
+        return stop;
+    }
 }
 
 @("ScriptFaults.latch: the first error ends the run; a cancel of a run out of time is a timeout")
@@ -103,7 +134,7 @@ unittest
 {
     ScriptFaults faults;
     assert(!faults.failed);
-    faults.latch(CoreError(CoreErrorKind.cancelled, "where", "cancelled"), StopReason.timeout);
+    faults.latch(CoreError(CoreErrorKind.cancelled, "where", "cancelled"), stopFor(StopReason.timeout));
     assert(faults.failed && faults.fault.kind == ScriptErrorKind.timeout && faults.fault.where == "where");
     faults.latch(ScriptError(ScriptErrorKind.internal, "later"));
     assert(faults.fault.kind == ScriptErrorKind.timeout, "the first one stays");
@@ -112,10 +143,50 @@ unittest
 @("scriptErrorOf: the kind of the engine's error, its words; a cancel of a run out of time a timeout")
 unittest
 {
-    const room = scriptErrorOf(CoreError(CoreErrorKind.roomNeeded, "count", "room", "again"), StopReason.none);
+    const room = scriptErrorOf(CoreError(CoreErrorKind.roomNeeded, "count", "room", "again"), stopFor(StopReason.none));
     assert(room == ScriptError(ScriptErrorKind.roomNeeded, "room", "count", "again"));
-    assert(scriptErrorOf(CoreError(CoreErrorKind.cancelled, "count", "x"), StopReason.cancelled).kind
+    assert(scriptErrorOf(CoreError(CoreErrorKind.cancelled, "count", "x"), stopFor(StopReason.cancelled)).kind
         == ScriptErrorKind.cancelled);
-    assert(scriptErrorOf(CoreError(CoreErrorKind.cancelled, "count", "x"), StopReason.timeout).kind
+    assert(scriptErrorOf(CoreError(CoreErrorKind.cancelled, "count", "x"), stopFor(StopReason.timeout)).kind
         == ScriptErrorKind.timeout);
+}
+
+version (unittest)
+{
+    import log_algebra.leased_log : PassGrowth;
+
+    // A stop of a run of an hour, a pass allowed 10 groups and 2 MiB, the pass `growth` told
+    private ScriptStop overgrown(PassGrowth growth)
+    {
+        import core.time : hours;
+        import log_script.script_limits : ScriptLimits;
+
+        ScriptLimits limits;
+        limits.passGroups = 10;
+        limits.passBytes = 2 << 20;
+        auto stop = new ScriptStop(1.hours, null, null, limits);
+        stop.grown(growth);
+        return stop;
+    }
+}
+
+@("stoppedError: a run stopped for memory names the pass, the limit it went over and how to ask less")
+unittest
+{
+    const groups = stoppedError(overgrown(PassGrowth("groupBy", 11, 0)), "count");
+    assert(groups.kind == ScriptErrorKind.memory && groups.where == "groupBy", "the pass, not the later call");
+    assert(groups.message == "more than 10 groups in one pass: the engine stopped it", groups.message);
+    assert(groups.hint.length > 0);
+    const bytes = stoppedError(overgrown(PassGrowth("around", 0, 3 << 20)));
+    assert(bytes.kind == ScriptErrorKind.memory && bytes.where == "around");
+    assert(bytes.message == "one pass took more than 2 MB: the engine stopped it", bytes.message);
+}
+
+@("scriptErrorOf: a cancel of the engine in a run stopped for memory is the error of memory")
+unittest
+{
+    const error = scriptErrorOf(CoreError(CoreErrorKind.cancelled, "histogram", "cancelled"),
+        overgrown(PassGrowth("histogram", 11, 0)));
+    assert(error.kind == ScriptErrorKind.memory && error.where == "histogram");
+    assert(error.message == "more than 10 groups in one pass: the engine stopped it");
 }

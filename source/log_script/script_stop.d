@@ -1,11 +1,15 @@
-//! When a run of a script has to stop (ScriptStop): its time is over or its caller cancelled it.
+//! When a run of a script has to stop (ScriptStop): its time is over, its caller cancelled it, or
+//! a pass of the engine grew past what the run allows it (ScriptLimits.passGroups, passBytes).
 //! One of them is given to the run and, by its caller, to the scans of the evaluation
-//! (ScanResources.cancelled), so that an operation of the engine stops as the script does.
+//! (ScanResources.cancelled and grown), so that an operation of the engine stops as the script
+//! does. The limits of the passes are only here: the engine tells the growth and keeps none.
 //! A reason of the caller's own (the ring of a stream needs its room) is only a cancel here:
 //! run_script has to tell them apart itself (docs/stories/scripts.md, stage 2).
 module log_script.script_stop;
 
 import core.time : Duration, MonoTime;
+import log_algebra.leased_log : PassGrowth;
+import log_script.script_limits : ScriptLimits;
 
 //! Why a run has to stop
 enum StopReason
@@ -13,6 +17,7 @@ enum StopReason
     none, //!< it hasn't to
     cancelled, //!< its caller cancelled it
     timeout, //!< its time is over
+    memory, //!< a pass of the engine grew past its limits (ScriptStop.overgrowth)
 }
 
 //! @brief The stop of one run, its time counted from when it is made. Thread-safe
@@ -23,11 +28,17 @@ final class ScriptStop
     private MonoTime _deadline;
     private shared int _reason;
     private shared bool _noDeadline;
+    private immutable size_t _passGroups, _passBytes;
+    private PassGrowth _overgrowth; // written before the reason, read on the thread of the run after it
 
     //! @param cancelled - whether the caller cancelled; null: never
     //! @param now - the clock; null: MonoTime.currTime. Both called from many threads
-    this(Duration limit, bool delegate() cancelled = null, MonoTime delegate() now = null)
+    //! @param limits - of the run: those of its passes are taken (passGroups, passBytes)
+    this(Duration limit, bool delegate() cancelled = null, MonoTime delegate() now = null,
+        in ScriptLimits limits = ScriptLimits.init)
     {
+        _passGroups = limits.passGroups;
+        _passBytes = limits.passBytes;
         _cancelled = cancelled;
         _now = now !is null ? now : () => MonoTime.currTime;
         _deadline = _now() + limit;
@@ -58,6 +69,43 @@ final class ScriptStop
         import core.atomic : atomicStore;
 
         atomicStore(_noDeadline, true);
+    }
+
+    //! @brief Weighs the growth of a pass of the engine (ScanResources.grown): past the groups or
+    //! the bytes allowed, the run has to stop for memory. On the thread of the pass, one at a time
+    //! @returns false once the run has to stop, for this reason or another
+    bool grown(in PassGrowth growth)
+    {
+        import core.atomic : cas;
+
+        if (growth.groups > _passGroups || growth.bytes > _passBytes)
+        {
+            if (reason == StopReason.none)
+            {
+                _overgrowth = growth;
+                cas(&_reason, cast(int) StopReason.none, cast(int) StopReason.memory); // the first one stays
+            }
+            return false;
+        }
+        return !requested;
+    }
+
+    //! @returns the growth of the pass that stopped the run for memory
+    PassGrowth overgrowth() const nothrow @nogc
+    {
+        return _overgrowth;
+    }
+
+    //! @returns the groups a pass may find
+    size_t passGroups() const nothrow @nogc
+    {
+        return _passGroups;
+    }
+
+    //! @returns the bytes a pass may build
+    size_t passBytes() const nothrow @nogc
+    {
+        return _passBytes;
     }
 
     //! @returns why, as first found by requested()
@@ -111,4 +159,53 @@ unittest
     assert(stop.requested && stop.reason == StopReason.cancelled);
     at += 10.seconds;
     assert(stop.requested && stop.reason == StopReason.cancelled);
+}
+
+version (unittest)
+{
+    import log_algebra.leased_log : PassGrowth;
+    import log_script.script_limits : ScriptLimits;
+
+    // A stop of an hour, a pass allowed 10 groups and 1000 bytes
+    private ScriptStop smallPasses(bool delegate() cancelled = null)
+    {
+        import core.time : hours;
+
+        ScriptLimits limits;
+        limits.passGroups = 10;
+        limits.passBytes = 1000;
+        return new ScriptStop(1.hours, cancelled, null, limits);
+    }
+}
+
+@("ScriptStop.grown: a pass within its limits goes on, the run not stopped")
+unittest
+{
+    auto stop = smallPasses();
+    assert(stop.grown(PassGrowth("groupBy", 10, 1000)));
+    assert(!stop.requested && stop.reason == StopReason.none);
+}
+
+@("ScriptStop.grown: more groups or bytes than a pass is allowed stop the run for memory, the growth kept")
+unittest
+{
+    auto groups = smallPasses();
+    assert(!groups.grown(PassGrowth("groupBy", 11, 10)));
+    assert(groups.requested && groups.reason == StopReason.memory);
+    assert(groups.overgrowth == PassGrowth("groupBy", 11, 10));
+    auto bytes = smallPasses();
+    assert(!bytes.grown(PassGrowth("around", 0, 1001)) && bytes.reason == StopReason.memory);
+    assert(bytes.overgrowth.where == "around" && bytes.passGroups == 10 && bytes.passBytes == 1000);
+    assert(!bytes.grown(PassGrowth("around", 0, 1)), "the run stays stopped");
+}
+
+@("ScriptStop.grown: a run stopped for another reason first keeps it")
+unittest
+{
+    bool cancel;
+    auto stop = smallPasses(() => cancel);
+    cancel = true;
+    assert(stop.requested);
+    assert(!stop.grown(PassGrowth("groupBy", 11, 0)), "stopped all the same");
+    assert(stop.reason == StopReason.cancelled);
 }

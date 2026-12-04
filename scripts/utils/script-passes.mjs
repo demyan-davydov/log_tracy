@@ -1,0 +1,233 @@
+// Measures the memory the passes of run_script programs take on big logs (macOS): each scenario in
+// a process of its own (`log_tracy --mcp --headless` of an optimized build with the debug code, over stdio), its logs
+// opened and loaded, the footprint of the process sampled before and while one program runs
+// (`footprint`: phys_footprint, the dirty memory without the clean pages of the mapped log).
+// The plan and the results: docs/experiments/2026-12-04-script-passes-memory.md.
+// `node scripts/utils/script-passes.mjs --help` for the options.
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BuildError, targetPath } from "../build.mjs";
+import { programName } from "./screenshot.mjs";
+
+const usage = `Measures the memory of the passes of run_script programs on big logs (macOS).
+
+  node scripts/utils/script-passes.mjs [options] [scenario...]
+
+  --log1 <file>  the first log (default: build/bench/passes-1.dlt)
+  --log2 <file>  the second log, of the programs across logs (default: build/bench/passes-2.dlt)
+  --program <f>  the program (default: build/<platform>-<arch>-plain/log_tracy: an optimized build
+                 with the debug code, where --mcp --headless is; see the experiment note)
+  --list         the scenarios
+  --help         this text
+
+Takes the program as it is: build it first (the experiment note tells how). No scenario named: all.
+The table goes to stdout and to build/script-passes.md, the stderr of the processes to
+build/script-passes.log.`;
+
+// The scenarios: a program (logs(1), logs(2) are the two logs) or a call of a tool, and the logs it needs
+const scenarios = [
+    { id: "C1", logs: 1, script: `return logs(1).where(text(re("zzzz_none"))).count();`, what: "a pass, nothing built" },
+    { id: "A1", logs: 1, script: `return logs(1).groupBy("payload").count();`, what: "groupBy of payload" },
+    { id: "A2", logs: 1, script: `return logs(1).topMessages(10).count();`, what: "topMessages" },
+    { id: "A3", logs: 1, script: `return logs(1).histogram(1).count();`, what: "histogram of 1 ms" },
+    { id: "A4", logs: 1, script: `return logs(1).distinct("app").count();`, what: "distinct of app" },
+    { id: "A5", logs: 1, script: `return logs(1).slice(0, 900000).groupBy("payload").count();`,
+        what: "groupBy of payload below the limit of groups" },
+    { id: "K1", logs: 1, tool: ["count_by", { group_by: "payload" }], what: "count_by of payload (1M groups at most)" },
+    { id: "T1", logs: 1, script: `return logs(1).around(0, 0).count();`, what: "around" },
+    { id: "T2", logs: 2, script: `return logs(2).within(logs(1).around(1000, 1000)).count();`, what: "within across logs" },
+    { id: "T3", logs: 2, script: `return logs(1).notFollowedBy(logs(2), 1000).count();`, what: "notFollowedBy" },
+    { id: "T4", logs: 2, script: `return logs(1).clockOffsets(logs(2)).count();`, what: "clockOffsets" },
+    { id: "S1", logs: 1, script: `return logs(1).gapRuns(0).count();`, what: "gapRuns(0)" },
+    { id: "S2", logs: 1, script: `return logs(1).blocks(col("level").eq("info"), col("level").eq("debug")).count();`,
+        what: "blocks of frequent conditions" },
+    { id: "S3", logs: 1, script: `return logs(1).blocks(text(re("a")), text(re("e")), {key: "app"}).count();`,
+        what: "blocks by a key" },
+];
+
+/// A client of the process over its stdio
+class Client {
+    constructor(child) {
+        this.child = child;
+        this.pending = new Map();
+        this.nextId = 0;
+        child.stdout.setEncoding("utf8");
+        let buffer = "";
+        child.stdout.on("data", (chunk) => {
+            buffer += chunk;
+            let end;
+            while ((end = buffer.indexOf("\n")) >= 0) {
+                const line = buffer.slice(0, end);
+                buffer = buffer.slice(end + 1);
+                let message;
+                try {
+                    message = JSON.parse(line);
+                } catch {
+                    continue;
+                }
+                const waiting = this.pending.get(message.id);
+                if (waiting) {
+                    this.pending.delete(message.id);
+                    waiting(message);
+                }
+            }
+        });
+    }
+
+    notify(method, params = {}) {
+        this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+    }
+
+    failAll(reason) {
+        for (const waiting of this.pending.values()) waiting({ error: { message: reason } });
+        this.pending.clear();
+    }
+
+    ask(method, params = {}, timeoutMs = 15 * 60000) {
+        const id = this.nextId++;
+        return new Promise((done, fail) => {
+            const timer = setTimeout(() => fail(new Error(`no answer to ${method} in ${timeoutMs / 1000} s`)), timeoutMs);
+            this.pending.set(id, (message) => {
+                clearTimeout(timer);
+                if (message.error) fail(new Error(`${method}: ${message.error.message}`));
+                else done(message.result);
+            });
+            this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        });
+    }
+
+    /// The answer of a tool: its text, its data, whether it is an error (not thrown: a refusal is a result)
+    async call(name, args) {
+        const result = await this.ask("tools/call", { name, arguments: args });
+        return { text: result.content.map((c) => c.text).join("\n"), data: result.structuredContent, error: !!result.isError };
+    }
+}
+
+/// The phys_footprint of the process `pid` in bytes, or null if it is gone
+function footprint(pid) {
+    try {
+        const out = execFileSync("footprint", ["-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+        const m = out.match(/phys_footprint:\s+([\d.]+)\s+(B|KB|MB|GB)/);
+        if (!m) return null;
+        return Number(m[1]) * { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 }[m[2]];
+    } catch {
+        return null;
+    }
+}
+
+const mb = (bytes) => (bytes / 1024 ** 2).toFixed(0);
+
+/// Runs `scenario` in a process of its own: a row of the table
+async function measure(program, scenario, paths, logStream) {
+    const child = spawn(program, ["--mcp", "--headless"], { stdio: ["pipe", "pipe", "pipe"] });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => logStream.push(`[${scenario.id}] ${chunk}`));
+    const client = new Client(child);
+    const ended = new Promise((done) => child.on("exit", (code, signal) => {
+        client.failAll(`the process ended ${signal ? `by ${signal}` : `with ${code}`}`);
+        done();
+    }));
+    child.stdin.on("error", () => {});
+    try {
+        await client.ask("initialize", { protocolVersion: "2025-06-18", capabilities: {},
+            clientInfo: { name: "script-passes", version: "1" } });
+        client.notify("notifications/initialized");
+        const ids = [];
+        let records = [];
+        for (const path of paths.slice(0, scenario.logs)) {
+            const opened = await client.call("open_log", { path });
+            if (opened.error) throw new Error(opened.text);
+            ids.push(opened.data.log);
+        }
+        const loading = Date.now();
+        for (;;) { // the same path again tells how far each has loaded
+            records = [];
+            let loaded = true;
+            for (const path of paths.slice(0, scenario.logs)) {
+                const again = await client.call("open_log", { path });
+                loaded &&= again.data.status === "loaded";
+                records.push(again.data.records);
+            }
+            if (loaded) break;
+            if (Date.now() - loading > 10 * 60000) throw new Error("the logs didn't load in 10 minutes");
+            await new Promise((done) => setTimeout(done, 250));
+        }
+        const loadSeconds = (Date.now() - loading) / 1000;
+        await new Promise((done) => setTimeout(done, 1000)); // the threads of the load settle
+        const before = footprint(child.pid);
+        let peak = before;
+        let sampling = true;
+        const sampler = (async () => {
+            while (sampling) {
+                const now = footprint(child.pid);
+                if (now !== null && now > peak) peak = now;
+                await new Promise((done) => setTimeout(done, 100));
+            }
+        })();
+        const started = Date.now();
+        const answer = scenario.tool
+            ? await client.call(scenario.tool[0], { log: ids[0], ...scenario.tool[1] })
+            : await client.call("run_script", { script: scenario.script });
+        const seconds = (Date.now() - started) / 1000;
+        sampling = false;
+        await sampler;
+        const after = footprint(child.pid);
+        if (after !== null && after > peak) peak = after;
+        const said = answer.error ? `refused: ${answer.text.split("\n")[0]}`
+            : answer.data?.value !== undefined ? String(answer.data.value) : answer.text.split("\n")[0];
+        return { id: scenario.id, what: scenario.what, records: records.join(" + "), load: loadSeconds.toFixed(1),
+            before: mb(before), peak: mb(peak), pass: mb(peak - before), seconds: seconds.toFixed(1), said };
+    } finally {
+        child.stdin.end();
+        const killer = setTimeout(() => child.kill("SIGKILL"), 30000);
+        await ended;
+        clearTimeout(killer);
+    }
+}
+
+async function main() {
+    const argv = process.argv.slice(2);
+    if (argv.includes("--help")) return console.log(usage);
+    if (argv.includes("--list")) return scenarios.forEach((s) => console.log(`${s.id}  ${s.what}: ${s.script ?? s.tool[0]}`));
+    const root = resolve(fileURLToPath(import.meta.url), "../../..");
+    const paths = [resolve("build/bench/passes-1.dlt"), resolve("build/bench/passes-2.dlt")];
+    let program = null;
+    const named = [];
+    for (let i = 0; i < argv.length; i++) {
+        if (argv[i] === "--log1") paths[0] = resolve(argv[++i]);
+        else if (argv[i] === "--log2") paths[1] = resolve(argv[++i]);
+        else if (argv[i] === "--program") program = resolve(argv[++i]);
+        else if (argv[i].startsWith("--")) throw new BuildError(`unknown option ${argv[i]}: see --help`);
+        else named.push(argv[i]);
+    }
+    if (process.platform !== "darwin") throw new BuildError("footprint is of macOS");
+    process.chdir(root);
+    program ??= join(targetPath({ release: false, arch: null }).replace(/-debug\/?$/, "-plain"),
+        programName(process.platform));
+    const chosen = named.length ? scenarios.filter((s) => named.includes(s.id)) : scenarios;
+    mkdirSync("build", { recursive: true });
+    const log = [];
+    const head = "| | What | Records | Load s | Before MB | Peak MB | Pass MB | Seconds | Answer |\n|---|---|---|---|---|---|---|---|---|";
+    console.log(head);
+    const rows = [];
+    for (const scenario of chosen) {
+        let row;
+        try {
+            const r = await measure(program, scenario, paths, log);
+            row = `| ${r.id} | ${r.what} | ${r.records} | ${r.load} | ${r.before} | ${r.peak} | ${r.pass} | ${r.seconds} | ${r.said} |`;
+        } catch (e) {
+            row = `| ${scenario.id} | ${scenario.what} | | | | | | | FAILED: ${e.message} |`;
+        }
+        console.log(row);
+        rows.push(row);
+        writeFileSync("build/script-passes.md", [head, ...rows].join("\n") + "\n");
+        writeFileSync("build/script-passes.log", log.join(""));
+    }
+}
+
+main().catch((e) => {
+    console.error(e instanceof BuildError ? e.message : `FAILED: ${e.message}`);
+    process.exit(1);
+});

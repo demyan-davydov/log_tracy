@@ -63,12 +63,33 @@ private const(uint)[] mergedKeys(ref KeyTable!() all, ref const KeyTable!() bloc
     return map[0 .. block.length];
 }
 
+//! How much a pass over the records of a set has built so far: what its caller may weigh (the
+//! engine keeps no limit of its own)
+struct PassGrowth
+{
+    string where; //!< the operation of the script the pass is of
+    size_t groups; //!< the keys or the steps of time it has found; 0 for a pass of no groups
+    size_t bytes; //!< of what it has built since it began: a rough count, the room of its arrays and tables
+}
+
 //! What an evaluation scans with: given by its caller, the same for all its logs
 struct ScanResources
 {
     TaskPool pool; //!< the threads of the scans: required, no shared pool by default
     ScanProgress progress; //!< counts the records read by every scan of the evaluation (one read twice, twice; not a share of a base); may be null
     bool delegate() cancelled; //!< called from many threads; once true, it stays true; null: never
+    //! told the growth of a pass that builds a value a record or a group (groups, times, marks, rows)
+    //! after each block it merges, on the thread that runs the pass, one pass at a time; false
+    //! stops the pass as a cancel does (its room taken at once, `reserve`, is counted from the first
+    //! block on). Null: no one weighs it
+    bool delegate(in PassGrowth growth) grown;
+}
+
+// The bytes `array` holds room for: its capacity, else its length (a slice of another's memory)
+private size_t roomBytes(T)(const(T)[] array) nothrow
+{
+    const room = array.capacity;
+    return (room > array.length ? room : array.length) * T.sizeof;
 }
 
 //! @brief The records of a lease of a log, for one evaluation
@@ -248,8 +269,10 @@ final class LeasedLog : LogSource
                     if (acc.capacity == 0)
                         acc.reserve(scanBlockLength);
                     acc ~= TimedRecord(cast(uint) record, ns);
-                }, stopOf, (size_t, ref TimedRecord[] acc) { times ~= acc; return true; }, _resources.pool,
-                _resources.progress))
+                }, stopOf, (size_t, ref TimedRecord[] acc) {
+                    times ~= acc;
+                    return grown(where, 0, roomBytes(times));
+                }, _resources.pool, _resources.progress))
             throw stoppedReading(records, where);
         return times;
     }
@@ -310,7 +333,7 @@ final class LeasedLog : LogSource
                             row.closeKey = ids[row.closeKey];
                     }
                     rows ~= acc.rows;
-                    return true;
+                    return grown(where, 0, roomBytes(rows) + roomBytes(map) + keys.memoryBytes);
                 }, _resources.pool, _resources.progress))
             throw stoppedReading(records, where);
         return MarkedRecords(reading, rows);
@@ -368,7 +391,8 @@ final class LeasedLog : LogSource
                     groupOf ~= acc.keys;
                     keyless ~= acc.keyless;
                     keylessCount += acc.keylessCount;
-                    return true;
+                    return grown(where, all.length, all.memoryBytes + roomBytes(map) + roomBytes(keyed)
+                        + roomBytes(groupOf) + roomBytes(keyless));
                 }, _resources.pool, _resources.progress))
             throw stoppedReading(records, where);
         // The cells of a key read back from its bytes, once a group: its record not decoded again
@@ -399,8 +423,10 @@ final class LeasedLog : LogSource
         GroupTable all;
         if (!foldTimes!GroupTable(records, 0, numbers.length, scanBlockLength, (size_t p) => cast(size_t) numbers.at(p),
                 (ref GroupTable acc, size_t record, long ns) { acc.add(cast(ulong) stepOf(ns, origin, step), record); },
-                stopOf, (size_t, ref GroupTable acc) { all.merge(acc); return true; }, _resources.pool,
-                _resources.progress))
+                stopOf, (size_t, ref GroupTable acc) {
+                    all.merge(acc);
+                    return grown(where, all.length, all.memoryBytes);
+                }, _resources.pool, _resources.progress))
             throw stoppedReading(records, where);
         auto steps = new StepCount[all.length];
         foreach (i, ref g; all.select(all.length,
@@ -422,13 +448,18 @@ final class LeasedLog : LogSource
         const numbers = heldBy(set.numbers, reading);
         RecordRow[] rows;
         rows.reserve(numbers.length);
+        size_t cellBytes; // of the cells of the rows: their texts not counted
         if (!foldRecords!(RecordRow[])(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
                 (ref RecordRow[] acc, size_t record, ref const(LogMessage!wchar) msg) {
                     if (acc.capacity == 0) // a block at once: not one allocation a record from every thread
                         acc.reserve(scanBlockLength);
                     acc ~= RecordRow(cast(uint) record, rowOf(msg));
-                }, stopOf, (size_t, ref RecordRow[] acc) { rows ~= acc; return true; }, _resources.pool,
-                _resources.progress))
+                }, stopOf, (size_t, ref RecordRow[] acc) {
+                    foreach (ref row; acc)
+                        cellBytes += row.cells.length * Cell.sizeof;
+                    rows ~= acc;
+                    return grown(where, 0, roomBytes(rows) + cellBytes);
+                }, _resources.pool, _resources.progress))
             throw stoppedReading(records, where);
         return rows;
     }
@@ -470,7 +501,7 @@ final class LeasedLog : LogSource
                     foreach (ref one; unkeyed ? null : acc.rows)
                         one.key = ids[one.key];
                     keyed ~= acc.rows;
-                    return true;
+                    return grown(where, 0, roomBytes(keyed) + roomBytes(map) + keys.memoryBytes);
                 }, _resources.pool, _resources.progress))
             throw stoppedReading(records, where);
         return keyed;
@@ -548,6 +579,13 @@ final class LeasedLog : LogSource
             if (records.givesUp(stopOf))
                 throw stoppedReading(records, where);
         };
+    }
+
+    // Tells the growth of the pass `where`; false: it has to stop (ScanResources.grown)
+    private bool grown(string where, size_t groups, size_t bytes)
+    {
+        auto grown = _resources.grown;
+        return grown is null || grown(PassGrowth(where, groups, bytes));
     }
 
     // Whether the evaluation was cancelled
@@ -630,6 +668,28 @@ version (unittest)
         shared bool on;
     }
 
+    // What the passes of a test told of their growth; the report `refused` (from 0) is answered false
+    private final class Growth
+    {
+        PassGrowth[] reports;
+        size_t refused = size_t.max;
+
+        bool tell(in PassGrowth growth)
+        {
+            reports ~= growth;
+            return reports.length - 1 != refused;
+        }
+
+        // Whether the reports are of `where`, `count` of them, their bytes above 0 and never less
+        bool told(string where, size_t count) const
+        {
+            foreach (i, ref r; reports)
+                if (r.where != where || r.bytes == 0 || (i > 0 && r.bytes < reports[i - 1].bytes))
+                    return false;
+            return reports.length == count;
+        }
+    }
+
     // A log over `store`, scanned on a pool of its own; the pool is finished when the test ends
     private struct TestLog
     {
@@ -637,6 +697,7 @@ version (unittest)
         ScanProgress progress;
         LeasedLog log;
         Cancel cancel;
+        Growth growth;
 
         this(RecordStore store, LogRef log = testLog)
         {
@@ -645,7 +706,9 @@ version (unittest)
             pool = new TaskPool(2);
             progress = new ScanProgress;
             auto flag = cancel = new Cancel;
-            this.log = new LeasedLog(log, store.lease, ScanResources(pool, progress, () => atomicLoad(flag.on)));
+            growth = new Growth;
+            this.log = new LeasedLog(log, store.lease, ScanResources(pool, progress, () => atomicLoad(flag.on),
+                &growth.tell));
         }
 
         ~this()
@@ -1404,4 +1467,73 @@ unittest
     assert(errorOf(t.log.scan(every, sevens, noLimit, Direction.forward, "x")) == CoreErrorKind.roomNeeded);
     auto later = TestLog(store);
     assert(later.log.reading.first == 5, "evaluated again: past it");
+}
+
+@("LeasedLog: a pass tells its growth after each block: the groups so far, its bytes never less")
+unittest
+{
+    import log_algebra.cells : columnCells;
+    import log_algebra.key : compile, Key;
+    import log_core.log_message : LogMessage;
+
+    auto t = TestLog(storeOf(3 * scanBlockLength)); // 3 blocks: 3 reports
+    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), true, "groupBy");
+    assert(t.growth.told("groupBy", 3) && t.growth.reports[$ - 1].groups == groups.groups.length);
+    assert(t.growth.reports[$ - 1].bytes >= 3 * scanBlockLength * 2 * uint.sizeof, "a record and its group a record");
+    t.growth.reports = null;
+    const columns = t.log.columns;
+    immutable(Cell)[] rowOf(ref const(LogMessage!wchar) msg)
+    {
+        return columnCells(msg, columns, LogClock.init);
+    }
+
+    const rows = t.log.rowsOf(allOf(t.log), &rowOf, "durations");
+    assert(t.growth.told("durations", 3) && t.growth.reports[$ - 1].groups == 0);
+    assert(t.growth.reports[$ - 1].bytes >= rows.length * (RecordRow.sizeof + columns.length * Cell.sizeof),
+        "the rows and their cells");
+    t.growth.reports = null;
+    const key = compile(Key.none, t.log.columns, t.log.reading.clock, "blocks");
+    KeyTable!() keys;
+    t.log.mark(allOf(t.log), [sevens], key, keys, "blocks");
+    assert(t.growth.told("blocks", 3));
+}
+
+@("LeasedLog: the passes of time and the histogram tell their growth; the histogram its steps as groups")
+unittest
+{
+    import log_algebra.key : compile, Key;
+
+    auto t = TestLog(canStore([1, 2, noTime, 4, 15, 25]));
+    t.log.timesOf(allOf(t.log), "around");
+    assert(t.growth.told("around", 1) && t.growth.reports[0].bytes >= 5 * TimedRecord.sizeof);
+    t.growth.reports = null;
+    t.log.keyedTimesOf(allOf(t.log), compile(Key.none, t.log.columns, t.log.reading.clock, "gapRuns"), "gapRuns");
+    assert(t.growth.told("gapRuns", 1) && t.growth.reports[0].bytes >= 5 * KeyedTime.sizeof);
+    t.growth.reports = null;
+    t.log.timeCounts(allOf(t.log), 10 * second, 0, "histogram");
+    assert(t.growth.told("histogram", 1) && t.growth.reports[0].groups == 3);
+}
+
+@("LeasedLog: a growth answered false stops the pass, a cancel as for a scan; the last block too")
+unittest
+{
+    auto t = TestLog(storeOf(3 * scanBlockLength));
+    t.growth.refused = 0;
+    assert(errorOf(t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), true, "groupBy"))
+        == CoreErrorKind.cancelled);
+    assert(t.growth.reports.length == 1, "no block merged after it");
+    auto timed = TestLog(canStore([1, 2, 4]));
+    timed.growth.refused = 0;
+    assert(errorOf(timed.log.timesOf(allOf(timed.log), "around")) == CoreErrorKind.cancelled, "its only block");
+}
+
+@("LeasedLog: no one told of the growth, a pass as before")
+unittest
+{
+    auto store = storeOf(3 * scanBlockLength);
+    auto pool = new TaskPool(1);
+    scope (exit)
+        pool.finish(true);
+    auto log = new LeasedLog(testLog, store.lease, ScanResources(pool));
+    assert(log.group(allOf(log), groupingOf(log, Grouping.byTemplate()), true, "groupBy").groups.length == 2);
 }

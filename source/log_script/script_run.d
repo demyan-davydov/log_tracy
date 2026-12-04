@@ -86,13 +86,13 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
         if (run.faults.failed)
             return failed(run.faults.fault);
         if (host.stop.reason != StopReason.none)
-            return failed(stoppedError(host.stop.reason));
+            return failed(stoppedError(host.stop));
         return failed(thrownError(thrown));
     }
     if (run.faults.failed) // caught by the program and passed over
         return failed(run.faults.fault);
     if (host.stop.reason != StopReason.none) // ditto: a promise rejects with the interrupt
-        return failed(stoppedError(host.stop.reason));
+        return failed(stoppedError(host.stop));
     host.stop.endDeadline();
     return answer(result, run);
 }
@@ -276,11 +276,13 @@ version (unittest)
 
     // A run over the test logs: 1 of logcat (no year), 2 a candump stream (UTC) with its head gone,
     // 3 of dmesg (since boot), 4 of dmesg -T (a local time with a year)
+    // The scans stopped and weighed by the stop of the run, as run_script does
     ScriptOutcome run(string code, ScriptLimits limits = ScriptLimits.init, Duration time = 10.seconds,
         bool delegate() cancelled = null, EngineValue delegate(string) saved = null)
     {
-        auto t = TestEvaluation(testStores());
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(time, cancelled), 0, saved), limits);
+        auto stop = new ScriptStop(time, cancelled, null, limits);
+        auto t = TestEvaluation(testStores(), () => stop.requested, &stop.grown);
+        return runScript(code, ScriptHost(t.evaluation, stop, 0, saved), limits);
     }
 
     long numberOf(ScriptOutcome o)
@@ -463,6 +465,34 @@ unittest
     limits.jsMemory = 16 << 20;
     const error = errorOf(run("const a = []; for (;;) a.push(new Array(1000).fill(1.5));", limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
+}
+
+@("runScript: a pass of the engine past the groups or the bytes it may build stops the run for memory")
+unittest
+{
+    ScriptLimits groups;
+    groups.passGroups = 1;
+    const byTag = errorOf(run(`return logs(1).groupBy("tag");`, groups));
+    assert(byTag.kind == ScriptErrorKind.memory && byTag.where == "groupBy", byTag.message);
+    assert(byTag.message == "more than 1 groups in one pass: the engine stopped it" && byTag.hint.length > 0);
+    const steps = errorOf(run(`return logs(2).histogram(1);`, groups));
+    assert(steps.kind == ScriptErrorKind.memory && steps.where == "histogram", steps.message);
+    const caught = errorOf(run(`try { logs(1).groupBy("tag"); } catch (e) {} return 1;`, groups));
+    assert(caught.kind == ScriptErrorKind.memory, "past every catch");
+    import std.algorithm.searching : startsWith;
+
+    ScriptLimits bytes;
+    bytes.passBytes = 16;
+    const times = errorOf(run(`return logs(2).around(0, 0);`, bytes));
+    assert(times.kind == ScriptErrorKind.memory && times.where == "around", times.message);
+    assert(times.message.startsWith("one pass took more than "), times.message);
+}
+
+@("runScript: the same passes within their limits run")
+unittest
+{
+    assert(run(`return logs(1).groupBy("tag");`).ok && run(`return logs(2).histogram(1);`).ok);
+    assert(run(`return logs(2).around(0, 0);`).ok);
 }
 
 @("runScript: a recursion without end is an error of the program, on a thread of enough stack")

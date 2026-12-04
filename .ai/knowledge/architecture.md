@@ -228,7 +228,10 @@ ptable  ←  ptable_text  ←  ui
   unittests), `leased_log` (`LeasedLog`: a `RecordsLease` taken with its generation by the
   caller, scanned by `scanMatches` (by time: `TimeSearch.spanRuns` and `foldTimes`, records of
   runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own,
-  progress, cancel; a scan holds its own copy of the lease; a scan cut short is no error at
+  progress, cancel, and `grown`: the passes that build a value a record or a group (`group`,
+  `timeCounts`, `timesOf`, `keyedTimesOf`, `mark`, `rowsOf`) tell it their growth (`PassGrowth`:
+  groups, rough bytes) after each block, on the thread of the pass, and stop as for a cancel on
+  false. The engine keeps no limit: the caller weighs the growth (`ScriptStop.grown`); a scan holds its own copy of the lease; a scan cut short is no error at
   its limit, `logClosed` for records lost or closing or the log let go by `close`, `roomNeeded` for a
   lease asked for its room (`Records.yields`), else `cancelled`), `predicate` (`Predicate`, a description: and, or, not over conditions
   (`ModelCondition`) and regexes of the portable dialect, checked when made and again by
@@ -292,8 +295,9 @@ ptable  ←  ptable_text  ←  ui
   caveats of all it asked, or a `ScriptError`), `script_api` (what a program calls; every call
   goes through `guarded`: a wrong argument may be caught by the program, any other error ends the
   run past every catch), `script_kinds` (the time, the record and the table of a program and the
-  calls that give them, through the same `guarded`), `script_stop` (`ScriptStop`: the time and the cancel of a run, for the
-  scans of the evaluation too; `endDeadline` when the program has ended: what renders its answer
+  calls that give them, through the same `guarded`), `script_stop` (`ScriptStop`: the time and the cancel of a run, and the limits of
+  the passes of the engine (`passGroups`, `passBytes` of `ScriptLimits`): `grown` past them stops
+  the run for memory and keeps the growth for the error; for the scans of the evaluation too; `endDeadline` when the program has ended: what renders its answer
   is stopped by a cancel only), `script_limits`, `script_error`. A stop is kept: the handler of
   the interrupt and `halted` ask for the next check (`JS_RequestInterruptPoll`), because a
   promise turns an interrupt into a rejection; the stop is looked at after the program too. A

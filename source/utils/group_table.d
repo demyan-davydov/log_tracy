@@ -44,6 +44,12 @@ struct GroupTable
         return _items;
     }
 
+    //! @returns the bytes it has taken: its slots, the free ones too
+    size_t memoryBytes() const pure nothrow @nogc @safe
+    {
+        return _capacity * Group.sizeof;
+    }
+
     //! @brief Counts the item `item` in the group `key`; items come in increasing order
     //! @returns true if it is the first item of the group
     bool add(ulong key, size_t item) nothrow @nogc
@@ -270,4 +276,16 @@ unittest
 {
     GroupTable table;
     assert(table.add(5, 0) && !table.add(5, 1) && table.add(6, 2));
+}
+
+@("GroupTable.memoryBytes: nothing taken before the first add; its slots after")
+unittest
+{
+    GroupTable table;
+    assert(table.memoryBytes == 0);
+    table.add(1, 0);
+    assert(table.memoryBytes == 64 * Group.sizeof);
+    foreach (item; 0 .. 1000)
+        table.add(item, item);
+    assert(table.memoryBytes == 2048 * Group.sizeof, "1000 groups: 2048 slots, half of them free at most");
 }
