@@ -217,6 +217,40 @@ Caveated!Table rebound(LogSources logs, const Caveated!Table stored, string wher
     return Caveated!Table(table, caveats);
 }
 
+//! @returns `stored`, spans kept from an earlier evaluation, as the evaluation `logs` reads their
+//!   logs now: the same spans (their times are their logs' own: a clock given since changes none),
+//!   undecided if a log may have grown past them (an unclosed block may close, a run go on),
+//!   marked for a log whose records of a span are gone from its head; the operations cut what is
+//!   gone (starts, within, durations)
+//! @throws CoreException: logClosed for a log no longer there or read anew since (the numbers of
+//!   its spans no longer hold), named by `where`; cancelled (LogSources.of)
+Caveated!SpanSet rebound(LogSources logs, const Caveated!SpanSet stored, string where)
+{
+    import log_algebra.core_error : logClosed;
+    import log_algebra.log_ref : LogReading, mayGrow;
+
+    Caveats caveats = stored.caveats;
+    LogReading[] readings;
+    foreach (ref kept; stored.value.readings)
+    {
+        const now = logs.of(kept.log.log, where).reading;
+        if (kept.log.generation != now.log.generation)
+            throw logClosed(where, "the log was read anew since the spans were kept: their numbers no longer hold",
+                "find the spans again");
+        const reading = sharedReading(kept, now, where);
+        readings ~= reading;
+        if (mayGrow(kept, now))
+            caveats.undecided = true;
+        foreach (ref span; stored.value.ofLog(kept.log.log).spans)
+            if (span.records.first < reading.first)
+            {
+                caveats = caveats.join(Caveats(null, false, [kept.log.log]));
+                break;
+            }
+    }
+    return Caveated!SpanSet(SpanSet.of(stored.value.spans, readings, stored.value.key), caveats);
+}
+
 //! @returns `stored`, a record kept from an earlier evaluation, as the evaluation `logs` reads its
 //!   log now: the same record, or none if it is gone from the head of the log (marked). A record
 //!   is no time and no count: the clock and the length of the log don't change it
@@ -583,6 +617,51 @@ unittest
     assert(again.value.numbers.array == [0, 7, 14] && again.value.reading.snapshot == 20 && again.caveats.empty);
     assert(later.logs.opened.get(DocumentId(1), 0) == 1, "the log is asked of this evaluation: its lease, its generation");
     assert(count(again).value.value == 3);
+}
+
+@("rebound: spans kept are read by the log of this evaluation: undecided if it may have grown, marked if records are gone")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.key : Key;
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.spans : Span;
+
+    auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const reading = early.evaluation.of(DocumentId(1), "x").reading;
+    const kept = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(2, 5)), Span(DocumentId(1), Interval(9, 9))],
+        [reading], Key.byColumns(["payload"])), Caveats.init);
+    auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const again = rebound(later.evaluation, kept, "saved");
+    assert(again.value.spans == kept.value.spans && again.value.key.columns == ["payload"] && again.caveats.empty);
+    assert(later.logs.opened.get(DocumentId(1), 0) == 1, "the log is asked of this evaluation");
+    auto anew = TestEvaluation([DocumentId(1): storeOf(20)]);
+    anew.logs.readAnew(DocumentId(1));
+    assert(errorOf(rebound(anew.evaluation, kept, "saved")) == CoreErrorKind.logClosed, "read anew since");
+    LogReading shorter = reading;
+    shorter.snapshot = 10; // kept when the log had 10 records
+    const early10 = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(2, 5))], [shorter], Key.none),
+        Caveats.init);
+    assert(rebound(later.evaluation, early10, "saved").caveats.undecided, "a log grown past them");
+}
+
+@("rebound: spans kept of a stream whose head went since are marked: their records are gone")
+unittest
+{
+    import domain.index.test_store : trimmedCanStore;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.key : Key;
+    import log_algebra.log_ref : LogReading, LogRef;
+    import log_algebra.spans : Span;
+
+    auto later = TestEvaluation([DocumentId(1): trimmedCanStore([1, 2, 3, 4, 5], 2)]);
+    const now = later.evaluation.of(DocumentId(1), "x").reading;
+    LogReading before = now;
+    before.first = 0;
+    const kept = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(0, 3))], [before], Key.none),
+        Caveats.init);
+    assert(rebound(later.evaluation, kept, "saved").caveats.trimmed == [DocumentId(1)]);
 }
 
 @("unite, intersect, subtract: of sets found before and after the log was read by another clock, either way round")

@@ -70,14 +70,18 @@ Value toValue(T)(const Caveated!T given)
 }
 
 //! @returns the bytes of memory `value` holds: what a place that keeps values counts them by
-//! @throws CoreException (internalFault) for a kind that can't be kept yet: spans, windows and a
-//!   table with a field of spans come with the operations that give them
+//! @throws CoreException (internalFault) for a kind that can't be kept yet: windows (two numbers
+//!   make them again) and a table with a field of spans (no operation gives one)
 size_t bytesOf(const Value value)
 {
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.spans : Span;
     import std.sumtype : match;
 
     return value.value.match!((const ComputedRecords set) => set.bytes, (const Scalar _) => Value.sizeof,
-        (const Table table) => Value.sizeof + keptTable(table).bytes, (_) => cannotKeep!size_t);
+        (const Table table) => Value.sizeof + keptTable(table).bytes,
+        (const SpanSet s) => Value.sizeof + s.spans.length * Span.sizeof + s.readings.length * LogReading.sizeof,
+        (_) => cannotKeep!size_t);
 }
 
 //! @returns the logs `value` is of, each with the reading of it (generation) its numbers hold
@@ -89,12 +93,13 @@ immutable(LogRef)[] logsOf(const Value value)
 
     return value.value.match!((const ComputedRecords set) => [set.reading.log].idup,
         (const Scalar s) => s.match!((const RecordRef r) => [r.log].idup, (_) => (immutable(LogRef)[]).init),
-        (const Table table) => logsOfCells(keptTable(table)), (_) => cannotKeep!(immutable(LogRef)[]));
+        (const Table table) => logsOfCells(keptTable(table)), (const SpanSet s) => logsOfSpans(s),
+        (_) => cannotKeep!(immutable(LogRef)[]));
 }
 
 //! @returns `value` in memory of its own, to be kept: a cut of a bigger set is no slice of its
-//!   array, nor a set of a cell of a table; a scalar and a table of values are (a table shares
-//!   only its immutable rows)
+//!   array, nor a set of a cell of a table, nor spans a slice of more; a scalar and a table of
+//!   values are (a table shares only its immutable rows)
 //! @throws CoreException (internalFault) as bytesOf
 Value compacted(const Value value)
 {
@@ -104,7 +109,17 @@ Value compacted(const Value value)
     Value copy = value;
     return value.value.match!((const ComputedRecords set) => Value(Datum(set.compacted), value.caveats),
         (const Scalar _) => copy, (const Table table) => Value(Datum(withSets(keptTable(table),
-        (ref const ComputedRecords set) => set.compacted)), value.caveats), (_) => cannotKeep!Value);
+        (ref const ComputedRecords set) => set.compacted)), value.caveats),
+        (const SpanSet s) => Value(Datum(s.withSpans(s.spans)), value.caveats), (_) => cannotKeep!Value);
+}
+
+// The logs of the readings of `spans`, each once (of no spans too: the log they were found in)
+private immutable(LogRef)[] logsOfSpans(const SpanSet spans)
+{
+    immutable(LogRef)[] logs;
+    foreach (ref reading; spans.readings)
+        logs ~= reading.log;
+    return logs;
 }
 
 // The logs of the sets of the cells of `table`, each once, in the order of their first cells
@@ -238,7 +253,62 @@ unittest
     assert(logsOf(Value(Datum(testTable()))).length == 0, "a table of values is of no log");
     assert(logsOf(Value(Datum(tableOfSets()))) == [setsLog], "the log of its sets, once");
     assert(collectException!CoreException(logsOf(Value(Datum(tableOfSpans())))) !is null);
-    assert(collectException!CoreException(logsOf(Value(Datum(SpanSet.init)))) !is null);
+}
+
+version (unittest)
+{
+    // Spans of log 3: three, and the first two of them picked (a slice of the array of all)
+    private struct TestSpans
+    {
+        SpanSet all, some;
+    }
+
+    private TestSpans testSpans()
+    {
+        import log_algebra.key : Key;
+        import log_algebra.log_ref : LogReading;
+        import log_algebra.spans : Span;
+        import utils.interval_set : Interval;
+
+        const all = SpanSet.of([Span(DocumentId(3), Interval(0, 4)), Span(DocumentId(3), Interval(6, 9)),
+            Span(DocumentId(3), Interval(12, 12))], [LogReading(LogRef(DocumentId(3), 2), 100)], Key.none);
+        return TestSpans(all, all.withSpans(all.spans[0 .. 2]));
+    }
+}
+
+@("bytesOf: spans by their array and the readings of their logs")
+unittest
+{
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.spans : Span;
+
+    assert(bytesOf(Value(Datum(testSpans.some))) == Value.sizeof + 2 * Span.sizeof + LogReading.sizeof);
+}
+
+@("logsOf: spans of the logs of their readings, of no spans too")
+unittest
+{
+    import log_algebra.key : Key;
+    import log_algebra.log_ref : LogReading;
+
+    const log = LogRef(DocumentId(3), 2);
+    assert(logsOf(Value(Datum(testSpans.some))) == [log]);
+    assert(logsOf(Value(Datum(SpanSet.of(null, [LogReading(log, 100)], Key.none)))) == [log], "no spans: their log");
+}
+
+@("compacted: spans in an array of their own, their readings and caveats kept")
+unittest
+{
+    import log_algebra.caveats : Caveats;
+    import std.sumtype : match;
+
+    const spans = testSpans;
+    const caveats = Caveats(null, true);
+    const value = Value(Datum(spans.some), caveats);
+    const own = compacted(value);
+    assert(own.caveats == caveats && bytesOf(own) == bytesOf(value));
+    assert(own.value.match!((const SpanSet s) => s.spans == spans.some.spans && s.spans.ptr !is spans.all.spans.ptr
+        && s.readings == spans.some.readings, _ => false));
 }
 
 @("compacted: a set with numbers of its own, its caveats kept; a scalar and a table of values as they are")

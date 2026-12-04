@@ -1,6 +1,6 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
 // stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
-// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram, windows of time and the records within them), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// programs of run_script over it (a number, a record set, a time, a table, values kept by name and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram, windows of time and the records within them, runs by gaps as spans kept and read again), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
 // `node scripts/utils/mcp-smoke.mjs --help` for the options.
@@ -223,6 +223,13 @@ async function main(options) {
             return within;` });
         if (near.data.kind !== "number") throw new Error(`run_script answered no count of records by time: ${near.text}`);
         console.log(`run_script, by time: ${windows.data.count} windows around errors, ${near.data.value} records in them`);
+        const runs = await client.call("run_script", { script: `return logs(${id}).gapRuns(1000);`, name: "runs", limit: 1 });
+        if (runs.data.kind !== "spans" || runs.data.saved !== "runs") throw new Error(`run_script kept no spans: ${runs.text}`);
+        const inRuns = await client.call("run_script", { script: `const s = saved("runs");
+            if (s.count() !== ${runs.data.count}) throw new Error("spans kept: " + s.count());
+            return logs(${id}).within(s).count() + logs(${id}).within(s.windows()).count() - s.starts().count();` });
+        if (inRuns.data.kind !== "number") throw new Error(`run_script answered no count of records in spans: ${inRuns.text}`);
+        console.log(`run_script, spans: ${runs.text.split("\n")[0]}`);
         const listed = await client.call("list_values", {});
         if (!listed.data.values.some((v) => v.name === "errors" && v.count === set.data.count)) throw new Error(`list_values doesn't show errors: ${listed.text}`);
         const forgotten = await client.call("forget_value", { name: "errors" });

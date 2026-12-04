@@ -92,7 +92,7 @@ private string description(Duration time, size_t tableRows)
 
     return "Run a short JavaScript program over the logs open in this session and get one answer. The program "
         ~ "is the body of a function: it ends with `return` of one record set, a record, a time, a table, windows "
-        ~ "of time, a number or null. Calls are "
+        ~ "of time, spans, a number or null. Calls are "
         ~ "synchronous, no await; no files, network or console. "
         ~ format!"It runs for %s at most, one at a time with the searches of all agents.\n"(timeText(time))
         ~ "  logs(n)                    every record of log n (the id open_log and list_logs give)\n"
@@ -169,6 +169,31 @@ private string description(Duration time, size_t tableRows)
         ~ "is from that of a: a table of one row, pairs, median, q1, q3, min, max in milliseconds (a median near "
         ~ "whole hours is a difference of zones). The nearest records are paired: the event must be rarer than the "
         ~ "offset\n"
+        ~ "  set.blocks(open, close, {key, group, column, maxSpanMs}) spans: the blocks of the log of a set from a "
+        ~ "record open matches to one close matches (predicates as where takes), nested ones deeper; key as groupBy "
+        ~ "takes it pairs records of one value (a regular expression is looked for in both): "
+        ~ "logs(1).blocks(text(re(\"req id=\")), text(re(\"resp id=\")), {key: re(\"id=(\\\\d+)\"), group: 1, "
+        ~ "maxSpanMs: 2000}).overLimit() the requests answered after 2 s\n"
+        ~ "  set.gapRuns(gapMs, {key, group, column}) spans: the runs of records of a set with at most gapMs between "
+        ~ "neighbours (with a key, of each value apart)\n"
+        ~ "  spans.count(), spans.at(k), spans.slice(offset, limit) how many; the span k, {first, last, start, "
+        ~ "duration, status, depth} (record numbers, a time or milliseconds since boot, milliseconds, closed / "
+        ~ "unclosed / orphanClose / overLimit, how deep it is nested), or null; a part of them\n"
+        ~ "  spans.unclosed(), spans.orphans(), spans.overLimit() the blocks not closed to the end of the log; the "
+        ~ "closings with no opening; the blocks longer than maxSpanMs\n"
+        ~ "  spans.atDepth(min, max)    the spans nested min to max deep (0: in none)\n"
+        ~ "  spans.starts(), spans.ends() a record set of their first / last records\n"
+        ~ format!("  spans.durations()          a table of the spans: log, first, last, start, duration, status, depth, "
+            ~ "the fields of their key; %s spans at most: slice() more. With a key it reads the first record of each "
+            ~ "span: keep it in a variable, not durations() in a loop\n")(tableRows)
+        ~ "  s.overlapping(t), s.containing(t), s.during(t) the spans of s that share a time with a span of t, "
+        ~ "contain one, lie within one (t of any log)\n"
+        ~ "  set.within(spans)          the records of a set within spans of its log, by their numbers\n"
+        ~ "  spans.windows()            their windows of time, those that overlap joined: logs(2).within("
+        ~ "sessions.windows()) the records of log 2 during any of the sessions (during each: walk sessions.at(k) "
+        ~ "and timeWindow(start, start + duration)). Of a log whose clock goes back, within(spans) and "
+        ~ "within(spans.windows()) of it differ\n"
+        ~ "Of a log still written an unclosed block may close and a run go on: the answer says so.\n"
         ~ "Times of two logs are related as isTimeComparable says; if they can't be, the answer says so.\n"
         ~ "  set.setTimeZone(minutes)   gives the log of the set (all of it, whatever the records of the set) the zone "
         ~ "its times are written in, minutes east of UTC (120: UTC+2; -300: UTC-5), or null: as the log says. From "
@@ -191,9 +216,11 @@ private string description(Duration time, size_t tableRows)
         ~ "  return logs(1).before(crash).last(col(\"level\").eq(\"error\"), 5);\n"
         ~ "Pass `name` to keep what the program returns (null is not kept) under that "
         ~ "name in this session, then read it in any later program: `return saved(\"errors\").slice(20, 20);`, "
-        ~ "`saved(\"errors\").where(...)`. A set, a record and a table with record sets (groupBy, topMessages) are kept "
-        ~ "by their numbers: they go stale when their log is closed or read anew (saved() then fails: find the records "
-        ~ "again). A number, a time and a table of values are kept by their value and outlive the log; windows of time are not kept (keep the records within them). Only a limited number "
+        ~ "`saved(\"errors\").where(...)`. A set, a record, spans and a table with record sets (groupBy, topMessages) "
+        ~ "are kept by their numbers: they go stale when their log is closed or read anew (saved() then fails: find the records "
+        ~ "again); spans of a log still written are marked as such when read: find them again. A number, a time and a "
+        ~ "table of values are kept by their value and outlive the log; windows of time are not kept (keep the records "
+        ~ "within them). Only a limited number "
         ~ "of values fit and none is dropped to make room: list_values tells them, forget_value lets one go. A "
         ~ "program that fails keeps nothing.\n"
         ~ "A log still loading stops the program unless partial is passed. A program over a stream may stop "
@@ -293,7 +320,8 @@ package final class ScriptRunner
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
             throw new ToolError("the server is stopping: the program was cancelled");
         const shape = AnswerShape(rows, AnswerShape.init.maxChars, _settings.budget, _zone);
-        auto result = outcome.ok ? valueAnswer(outcome.value, scriptLogs, shape, stop)
+        auto result = outcome.ok ? valueAnswer(outcome.value, scriptLogs,
+            (log) => evaluation.of(log, "answer").reading.clock, shape, stop)
             : errorAnswer(outcome.error, script);
         if (name !is null && outcome.ok && !result.isError)
             noteSaved(result, name, keep(name, outcome.value));
@@ -883,6 +911,20 @@ unittest
         assert(tool.description.canFind(word), word);
 }
 
+@("run_script: its description tells the spans: blocks, gapRuns, their methods, windows joined, kept by numbers")
+unittest
+{
+    auto f = Fixture.make("description_spans");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    foreach (word; ["set.blocks(open, close", "maxSpanMs", "set.gapRuns(gapMs", "spans.at(k)", "spans.unclosed()",
+            "spans.orphans()", "spans.overLimit()", "spans.atDepth(", "spans.starts()", "spans.durations()",
+            "s.overlapping(t)", "s.containing(t)", "s.during(t)", "set.within(spans)", "spans.windows()",
+            "during any of", "keep it in a variable", "spans of a log still written"])
+        assert(tool.description.canFind(word), word);
+}
+
 @("run_script: records of one log near those of another by time, the windows answered, not kept by name")
 unittest
 {
@@ -900,4 +942,28 @@ unittest
     const windows = f.call(Fixture.program(`return logs(` ~ a ~ `).around(0, 2000);`, `"name": "w"`));
     assert(!windows.isError && windows.text.startsWith("2 windows of time") && windows.text.canFind("Not kept as \"w\"")
         && "saved" !in windows.structured.object, windows.text);
+}
+
+@("run_script: the blocks of a log answered as spans, kept by name, read again by a later program")
+unittest
+{
+    auto f = Fixture.make("spans");
+    scope (exit)
+        f.close();
+    const a = f.open("a.log", cast(const(ubyte)[]) ("(1700000000.000000) can0 123#AA\n(1700000002.500000) can0 123#BB\n"
+        ~ "(1700000003.000000) can0 123#BB\n")).to!string;
+    const blocks = f.call(Fixture.program(`return logs(` ~ a ~ `).blocks(text(re("AA")), text(re("BB")));`,
+        `"name": "b"`));
+    assert(!blocks.isError && blocks.text.startsWith("2 spans of log " ~ a ~ " (UTC)")
+        && blocks.text.canFind("#0 … #1 | 2023-11-14T22:13:20.000+00:00 | 2500 ms | closed | 0")
+        && blocks.text.canFind("Kept as \"b\""), blocks.text);
+    assert(blocks.structured["kind"].str == "spans" && blocks.structured["saved"].str == "b");
+    const zoned = f.call(Fixture.program(`logs(` ~ a ~ `).setTimeZone(120); return logs(` ~ a
+        ~ `).blocks(text(re("AA")), text(re("BB")));`));
+    assert(!zoned.isError && zoned.text.canFind("#0 … #1 | 2023-11-14T20:13:20.000+00:00"), "by the zone given: "
+        ~ zoned.text);
+    f.call(Fixture.program(`logs(` ~ a ~ `).setTimeZone(null); return 0;`));
+    const again = f.call(Fixture.program(`return saved("b").orphans().starts();`));
+    assert(!again.isError && again.structured["count"].integer == 1 && again.structured["first"].integer == 2,
+        again.text);
 }

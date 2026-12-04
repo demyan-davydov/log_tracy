@@ -465,6 +465,11 @@ Attachments: 1 (use list_attachments)
   `notFollowedBy` (`{undecided: true}` — нерешенные записи растущего лога), `clockOffsets`
   (таблица одной строки). Ответ окнами — «N windows of time (UTC)» и окна «from … to»; окна по
   `name` не хранятся (решение пользователя): отказ с подсказкой хранить записи `within`.
+- Спаны (`docs/stories/scripts.md`, «Часть 4»): `blocks`, `gapRuns`, класс `SpanSet` (`count`, `at` —
+  спан объектом JS, `slice`, `unclosed`, `orphans`, `overLimit`, `atDepth`, `starts` / `ends`,
+  `durations`, `overlapping` / `containing` / `during`, `windows`), `within(spans)` своего лога. Ответ
+  спанами — «N spans of log L» и строки «#first … #last | начало | длительность | статус | глубина».
+  Спаны хранятся по `name`, как набор: устаревают с логом.
 
 ### get_columns
 Колонки лога подробно — чтобы модель знала, что есть и как это фильтровать. Аргумент `log`.

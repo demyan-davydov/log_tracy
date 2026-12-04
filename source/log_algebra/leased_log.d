@@ -12,7 +12,7 @@ import domain.index.match_scan : ScanProgress;
 import domain.index.match_scan : scanBlockLength;
 import domain.index.record_store : Records, RecordsLease;
 import domain.time_search : TimeInterval, TimeSearch;
-import log_algebra.clock : LogClock;
+import log_algebra.clock : axisClock, LogClock;
 import log_algebra.computed_records : ComputedRecords, heldBy;
 import log_algebra.core_error : CoreException;
 import log_algebra.log_ref : LogReading, LogRef;
@@ -93,7 +93,7 @@ final class LeasedLog : LogSource
             throw internalFault("log", "the log has more records than the record sets can number");
         _lease = lease;
         _resources = resources;
-        _reading = LogReading(log, lease.records.length, clockOf(clock, lease.records.columns), lease.records.growing);
+        _reading = LogReading(log, lease.records.length, axisClock(clock, lease.records.columns), lease.records.growing);
     }
 
     //! @brief Lets the lease go: the log is closed from then on (logClosed). By the owner of the
@@ -122,16 +122,7 @@ final class LeasedLog : LogSource
     override void reclock(LogClock clock)
     {
         checkOpen("log");
-        _reading.clock = clockOf(clock, _lease.records.columns);
-    }
-
-    // The clock `clock` read as the first Time column of `columns`, the axis (LogClock.of)
-    private static LogClock clockOf(LogClock clock, const(ColumnInfo)[] columns) pure nothrow @nogc
-    {
-        import log_core.column_lookup : firstTimeColumn;
-
-        const axis = firstTimeColumn(columns);
-        return clock.of(axis < 0 ? TimeKind.None : columns[axis].timeKind);
+        _reading.clock = axisClock(clock, _lease.records.columns);
     }
 
     override const(ColumnInfo)[] columns() const

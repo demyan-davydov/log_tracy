@@ -4,7 +4,7 @@
 //! called under it), within a number and a weight, never dropping one to make room; it knows no
 //! log of the session (a program judges a set against its log when it reads it). The tools
 //! list_values and forget_value are over it. A set and a record are kept by their numbers and
-//! the reading of their log; a number, a time and a table by their value.
+//! the reading of their log, spans by theirs; a number, a time and a table by their value.
 module mcp.script_values;
 
 import log_algebra.value : EngineValue = Value;
@@ -224,8 +224,8 @@ Tool[] scriptValueTools(SessionLogs logs, ScriptValues values)
     Tool list = {
         name: "list_values", title: "List the values kept",
         description: "List the values run_script kept under names (its `name` argument): the name, what it is "
-            ~ "(a record set or a record of a log, a number, a time, a table), its size, and whether "
-            ~ "a set, a record or a table of sets is stale: its log was closed or read anew, so `saved(\"name\")` no longer reads it. The values themselves are read by a program: "
+            ~ "(a record set or a record of a log, spans of a log, a number, a time, a table), its size, and whether "
+            ~ "a set, a record, spans or a table of sets is stale: its log was closed or read anew, so `saved(\"name\")` no longer reads it. The values themselves are read by a program: "
             ~ "`return saved(\"name\")`.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"values": {"type": "array", "items": {
@@ -278,6 +278,7 @@ private ToolResult forgetValue(ScriptValues values, const JSONValue arguments)
 private ToolResult listValues(SessionLogs logs, ScriptValues values)
 {
     import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.spans : SpanSet;
     import log_algebra.table : Table;
     import log_algebra.value : logsOf, Moment, Number, Real, RecordRef, Scalar;
     import mcp.log_tools : bytesText;
@@ -336,6 +337,16 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
             what = format!"table of %,d row%s, %s field%s"(t.rowCount, t.rowCount == 1 ? "" : "s", t.fields.length,
                 t.fields.length == 1 ? "" : "s");
             if (of.length == 1) // of its sets
+            {
+                item["log"] = cast(long) of[0].log.toInt;
+                what ~= format!" of log %s"(of[0].log.toInt);
+            }
+        }, (const SpanSet s) {
+            const count = s.spans.length;
+            item["kind"] = "spans";
+            item["count"] = cast(long) count;
+            what = format!"%,d span%s"(count, count == 1 ? "" : "s");
+            if (of.length == 1) // of one log, as a set of spans of a program is (SpanSet.onlyLog)
             {
                 item["log"] = cast(long) of[0].log.toInt;
                 what ~= format!" of log %s"(of[0].log.toInt);
@@ -539,7 +550,7 @@ unittest
         refused.why);
 }
 
-@("list_values: its description tells a table of sets goes stale too")
+@("list_values: its description tells spans and a table of sets go stale too")
 unittest
 {
     auto x = Fixture.make("list_values_description");
@@ -547,7 +558,7 @@ unittest
         x.f.close();
     foreach (tool; x.tools)
         if (tool.name == "list_values")
-            assert(tool.description.canFind("a set, a record or a table of sets is stale"), tool.description);
+            assert(tool.description.canFind("a set, a record, spans or a table of sets is stale"), tool.description);
 }
 
 @("list_values: each value with its kind, size and weight; none says how to keep one")
@@ -630,6 +641,32 @@ unittest
     assert(listed.text.canFind("groups: table of 1 row, 3 fields of log " ~ log.to!string), listed.text);
     const item = listed.structured["values"][0];
     assert(item["kind"].str == "table" && item["log"].integer == log && "stale" !in item.object);
+    x.f.logs.close(log);
+    const later = x.call("list_values", `{}`);
+    assert(later.structured["values"][0]["stale"].boolean && later.text.canFind("is closed"), later.text);
+}
+
+@("list_values: spans of a log, how many, stale when it is closed")
+unittest
+{
+    import log_algebra.key : Key;
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.spans : Span, SpanSet;
+    import utils.interval_set : Interval;
+
+    auto x = Fixture.make("list_values_spans");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(20).to!uint;
+    const reading = LogReading(LogRef(DocumentId(log), x.f.logs.info(log).generation), 20);
+    const spans = SpanSet.of([Span(DocumentId(log), Interval(0, 4)), Span(DocumentId(log), Interval(7, 9))],
+        [reading], Key.none);
+    assert(x.values.keep("sessions", EngineValue(Datum(spans))).kept);
+    const listed = x.call("list_values", `{}`);
+    assert(listed.text.canFind("sessions: 2 spans of log " ~ log.to!string), listed.text);
+    const item = listed.structured["values"][0];
+    assert(item["kind"].str == "spans" && item["log"].integer == log && item["count"].integer == 2
+        && "stale" !in item.object, item.toString);
     x.f.logs.close(log);
     const later = x.call("list_values", `{}`);
     assert(later.structured["values"][0]["stale"].boolean && later.text.canFind("is closed"), later.text);

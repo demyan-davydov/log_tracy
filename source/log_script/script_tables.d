@@ -8,10 +8,10 @@ import log_algebra.core_error : badArgument;
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.grouping : Grouping;
 import log_algebra.table : Cell, CellType, NoValue;
-import log_script.script_api : clockNow, flagOf, guarded, JsRecords, plain, plainNull, position, ScriptRun, textOf;
-import log_script.script_kinds : bootNsOf, columnsOf, JsMoment, JsTable, momentOf, nsOf, table, tableOfRows,
+import log_script.script_api : clockNow, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
+    textOf;
+import log_script.script_kinds : bootNsOf, columnsOf, keyOf, regexKeyOf, JsMoment, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
-import utils.portable_regex : PortableRegex;
 import quickjs_ng;
 
 package Value groupByMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -35,7 +35,7 @@ private Value grouped(alias aggregate)(ref Context context, ref JsRecords self, 
     string usage)
 {
     return guarded(context, op, (ref ScriptRun run) {
-        const grouping = groupingOf(run, self, args, op, usage);
+        const grouping = groupingOf(context, run, self, args, op, usage);
         return table(context, run, aggregate(run.logs, self.set, grouping));
     });
 }
@@ -55,8 +55,7 @@ package Value topMessagesMethod(Context context, ref JsRecords self, scope Value
         bool least;
         if (args.length == 2)
         {
-            if (!args[1].isObject)
-                throw badArgument(op, "the options are an object: {per, least}", usage);
+            optionsOf(args[1], "{per, least}", op, usage);
             auto columns = args[1]["per"];
             if (columns.isString)
                 per = [textOf(run, columns, op)];
@@ -75,13 +74,15 @@ package Value extractMethod(Context context, ref JsRecords self, scope Value[] a
     return guarded(context, "extract", (ref ScriptRun run) {
         enum op = "extract", usage = `set.extract(re("took (\\d+) ms"), 1): a row a record it is found in, the `
             ~ `record and the value of the group; {column: "payload"}: in a column, not the text of the record`;
-        auto key = extractKeyOf(run, args, op, usage);
-        if (key.isNull)
+        if (args.length < 2 || args.length > 3)
             throw badArgument(op, "it takes a regular expression and its group", usage);
+        auto re = run.classes.regex.tryUnwrap(args[0]);
+        if (re.isNull)
+            throw badArgument(op, "it takes a regular expression and its group", usage);
+        auto column = args.length == 3 ? optionsOf(args[2], "{column}", op, usage)["column"] : context.undefined;
+        const key = regexKeyOf(run, re.get.regex, args[1], column, op, usage);
         withinTableRows(run, self.set, op);
-        with (key.get)
-            return table(context, run, name.length ? extract(run.logs, self.set, re, name, column)
-                : extract(run.logs, self.set, re, number, column));
+        return table(context, run, extract(run.logs, self.set, key));
     });
 }
 
@@ -103,8 +104,7 @@ package Value histogramMethod(Context context, ref JsRecords self, scope Value[]
         bool given;
         if (args.length == 2)
         {
-            if (!args[1].isObject)
-                throw badArgument(op, "the options are an object: {origin}", usage);
+            optionsOf(args[1], "{origin}", op, usage);
             auto from = args[1]["origin"];
             if (!from.isUndefined)
             {
@@ -213,71 +213,23 @@ package Value sortByMethod(Context context, ref JsTable self, scope Value[] args
         bool descending;
         if (args.length == 2)
         {
-            if (!args[1].isObject)
-                throw badArgument(op, "the options are an object: {descending}", usage);
+            optionsOf(args[1], "{descending}", op, usage);
             descending = flagOf(args[1], "descending", op, usage);
         }
         return tableOfRows(context, run, sortBy(self.table, field, descending));
     });
 }
 
-// What a value is extracted by: a regular expression, its group by number or by name, the column
-// (none: the text of the record)
-private struct ExtractKey
-{
-    PortableRegex re;
-    size_t number;
-    string name;
-    string column;
-}
-
-// The key of extract of the arguments: a regular expression, its group and {column}; null if the
-// first is no regular expression
-private auto extractKeyOf(ref ScriptRun run, scope Value[] args, string op, string usage)
-{
-    import std.typecons : Nullable;
-
-    Nullable!ExtractKey key;
-    if (args.length < 2 || args.length > 3)
-        return key;
-    auto found = run.classes.regex.tryUnwrap(args[0]);
-    if (found.isNull)
-        return key;
-    ExtractKey k;
-    k.re = found.get.regex;
-    if (args.length == 3)
-    {
-        if (!args[2].isObject)
-            throw badArgument(op, "the options are an object: {column}", usage);
-        auto given = args[2]["column"];
-        if (!given.isUndefined)
-        {
-            if (!given.isString)
-                throw badArgument(op, "the column is the id of a column, a string", usage);
-            k.column = textOf(run, given, op);
-        }
-    }
-    if (args[1].isString)
-        k.name = textOf(run, args[1], op);
-    else
-        k.number = position(args[1], op, "a group", usage);
-    key = k;
-    return key;
-}
-
 // The key of a grouping of the arguments: a column, an array of columns, or a regular expression,
-// its group (a number or a name) and {column}
-private Grouping groupingOf(ref ScriptRun run, ref JsRecords self, scope Value[] args, string op, string usage)
+// its group (a number or a name) and {column} (keyOf, shared with blocks and gapRuns)
+private Grouping groupingOf(ref Context context, ref ScriptRun run, ref JsRecords self, scope Value[] args, string op,
+    string usage)
 {
-    if (args.length == 1 && args[0].isString)
-        return Grouping.byColumns([textOf(run, args[0], op)]);
-    if (args.length == 1 && args[0].isArray)
-        return Grouping.byColumns(columnsOf(run, self, args[0], false, op, usage));
-    auto key = extractKeyOf(run, args, op, usage);
-    if (!key.isNull)
-        with (key.get)
-            return name.length ? Grouping.byExtract(re, name, column) : Grouping.byExtract(re, number, column);
-    throw badArgument(op, "it takes a column, an array of columns, or a regular expression and its group", usage);
+    if (args.length < 1 || args.length > 3)
+        throw badArgument(op, "it takes a column, an array of columns, or a regular expression and its group", usage);
+    auto column = args.length == 3 ? optionsOf(args[2], "{column}", op, usage)["column"] : context.undefined;
+    return Grouping.byKey(keyOf(run, self, args[0], args.length >= 2 ? args[1] : context.undefined, column, op,
+        usage));
 }
 
 version (unittest)

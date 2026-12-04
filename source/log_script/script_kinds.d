@@ -1,20 +1,24 @@
 //! The values of a program that are not record sets nor conditions: a time (Time: UTC as far
-//! as its log can tell it, milliseconds in arithmetic), a record (Record), a table (Table) and
-//! windows of time (TimeWindows),
-//! and the methods of a record set that give them (firstTimeUtc, firstBootTimeMs, at,
-//! materialize), and a time of an argument (momentOf, bootNsOf). Their calls go through the
-//! adapter of script_api (guarded) like the others.
+//! as its log can tell it, milliseconds in arithmetic), a record (Record), a table (Table),
+//! windows of time (TimeWindows) and spans (SpanSet: their methods in script_spans), and the
+//! methods of a record set that give some of them (firstTimeUtc, firstBootTimeMs, at,
+//! materialize); and what an argument is read as: a time (momentOf, bootNsOf), a length of time
+//! (durationOf), columns (columnsOf), the key of groupBy, blocks and gapRuns (keyOf, regexKeyOf,
+//! extract's too). Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_kinds;
 
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument;
+import log_algebra.key : Key;
+import log_algebra.spans : SpanSet;
 import log_algebra.table : Table;
 import log_algebra.time_windows : TimeWindows;
-import log_algebra.value : milliseconds, Moment, RecordRef;
-import log_script.script_api : clockNow, guarded, hold, isBootTimeOnly, JsRecords, plain, plainNull, position,
+import log_algebra.value : Elapsed, milliseconds, Moment, RecordRef;
+import log_script.script_api : clockNow, guarded, hold, JsRecords, plain, plainNull, position,
     ScriptRun, textOf;
 import quickjs_ng;
+import utils.portable_regex : PortableRegex;
 
 //! A time of a program: UTC, as far as its log can tell it (firstTimeUtc); milliseconds in arithmetic
 package struct JsMoment
@@ -38,6 +42,12 @@ package struct JsTable
 package struct JsWindows
 {
     Caveated!TimeWindows windows;
+}
+
+//! A set of spans of a program (log_algebra/spans)
+package struct JsSpans
+{
+    Caveated!SpanSet spans;
 }
 
 package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -68,7 +78,7 @@ private Value utcTime(ref Context context, ref JsRecords self, scope Value[] arg
 {
     return guarded(context, op, (ref ScriptRun run) {
         noArguments(args, op);
-        if (isBootTimeOnly(clockNow(run, self.set)))
+        if (clockNow(run, self.set).bootTimeOnly)
             return plainNull(context, run, self.set.caveats);
         auto time = edgeTime(run, self.set, first);
         if (time.value.isNull)
@@ -195,6 +205,46 @@ package immutable(string)[] columnsOf(ref ScriptRun run, ref JsRecords self, ref
     return ids;
 }
 
+// The key of `key` (a column, an array of columns, or a regular expression), `group` (of an
+// expression: the number or the name of its group) and `column` (of an expression: the column it
+// is looked for in; undefined: the text of the record): the key of groupBy, blocks and gapRuns.
+// An expression is looked for in the opening and the closing record of a block alike
+package Key keyOf(ref ScriptRun run, ref JsRecords self, Value key, Value group, Value column, string op,
+    string usage)
+{
+    if (key.isString || key.isArray)
+    {
+        if (!group.isUndefined || !column.isUndefined)
+            throw badArgument(op, "a group and a column go with a regular expression, not with columns", usage);
+        if (key.isString)
+            return Key.byColumns([textOf(run, key, op)]);
+        return Key.byColumns(columnsOf(run, self, key, false, op, usage));
+    }
+    auto found = run.classes.regex.tryUnwrap(key);
+    if (found.isNull)
+        throw badArgument(op, "a key is a column, an array of columns, or a regular expression and its group", usage);
+    return regexKeyOf(run, found.get.regex, group, column, op, usage);
+}
+
+// The key of the regular expression `re` of a program: its group `group` (a number or a name) in
+// the column `column` (undefined: the text of the record), looked for in the opening and the
+// closing record alike: of keyOf and extract
+package Key regexKeyOf(ref ScriptRun run, PortableRegex re, Value group, Value column, string op, string usage)
+{
+    if (group.isUndefined)
+        throw badArgument(op, "a regular expression takes the number or the name of its group", usage);
+    string inColumn;
+    if (!column.isUndefined)
+    {
+        if (!column.isString)
+            throw badArgument(op, "the column is the id of a column, a string", usage);
+        inColumn = textOf(run, column, op);
+    }
+    if (group.isString)
+        return Key.byExtract(re, re, textOf(run, group, op), inColumn);
+    return Key.byExtract(re, re, position(group, op, "a group", usage), inColumn);
+}
+
 // Refuses a set of more records than a table of `op` takes, with the hint to take a part of it
 package void withinTableRows(ref ScriptRun run, const Caveated!ComputedRecords set, string op)
 {
@@ -235,6 +285,25 @@ package Value windows(ref Context context, ref ScriptRun run, Caveated!TimeWindo
 
     hold(run, w.value.intervals.length * TimeInterval.sizeof);
     return run.classes.windows.wrap(context, JsWindows(w));
+}
+
+// A length of time of an argument: milliseconds, a fraction kept
+package Elapsed durationOf(ref Value v, string op, string usage)
+{
+    if (!v.isNumber)
+        throw badArgument(op, "a length of time is a number of milliseconds", usage);
+    if (v.to!double < 0)
+        throw badArgument(op, "a negative length of time", usage);
+    return Elapsed(nsOf(v.to!double, op, usage));
+}
+
+// The spans `s` as a value of the program: their array counted
+package Value spans(ref Context context, ref ScriptRun run, Caveated!SpanSet s)
+{
+    import log_algebra.spans : Span;
+
+    hold(run, s.value.spans.length * Span.sizeof);
+    return run.classes.spans.wrap(context, JsSpans(s));
 }
 
 // The table `t` of the rows of another table (sorted, sliced) as a value of the program: only its
