@@ -228,9 +228,12 @@ private ScriptOutcome answer(ref Value result, ref ScriptRun run)
     auto table = run.classes.table.tryUnwrap(result);
     if (!table.isNull)
         return of(Datum(table.get.table.value), table.get.table.caveats.join(run.tally.caveats));
+    auto windows = run.classes.windows.tryUnwrap(result);
+    if (!windows.isNull)
+        return of(Datum(windows.get.windows.value), windows.get.windows.caveats.join(run.tally.caveats));
     return failed(ScriptError(ScriptErrorKind.script,
         result.isUndefined ? "the program returned nothing" : "what the program returned is no value of the record sets",
-        null, "end it with `return` of one record set, a record, a time, a table, a number or null"));
+        null, "end it with `return` of one record set, a record, a time, a table, windows of time, a number or null"));
 }
 
 version (unittest)

@@ -70,11 +70,14 @@ final class ScriptValues
         import std.format : format;
         import mcp.log_tools : bytesText;
 
+        if (isWindows(value)) // the user's decision: two numbers make them again
+            return Keeping(false, false, "windows of time are not kept: keep the records within them, "
+                ~ "set.within(windows)");
         size_t weight;
         try
             weight = bytesOf(value) + name.length; // as of its copy: judged before it is made
         catch (CoreException e)
-            return Keeping(false, false, e.error.message);
+            return Keeping(false, false, e.error.hint.length ? e.error.message ~ ": " ~ e.error.hint : e.error.message);
         {
             _lock.lock();
             scope (exit)
@@ -103,6 +106,15 @@ final class ScriptValues
             _values ~= KeptValue(name, own, weight);
         _bytes = _bytes - earlier + weight;
         return Keeping(true, replaced);
+    }
+
+    // True if `value` is windows of time
+    private static bool isWindows(const EngineValue value)
+    {
+        import log_algebra.time_windows : TimeWindows;
+        import std.sumtype : match;
+
+        return value.value.match!((const TimeWindows _) => true, _ => false);
     }
 
     // Why a value of `weight` bytes can't be kept under `name` now, or kept: under the lock
@@ -513,6 +525,18 @@ unittest
     const again = x.call("forget_value", `{"name": "errors"}`);
     assert(!again.isError && !again.structured["forgotten"].boolean && again.text.canFind("not kept"), again.text);
     assert(errorOf({ x.call("forget_value", `{"name": "no good"}`); }).canFind("name"));
+}
+
+@("ScriptValues.keep: windows of time not kept, the records within them are")
+unittest
+{
+    import domain.time_search : TimeInterval;
+    import log_algebra.time_windows : TimeWindows;
+
+    auto values = new ScriptValues;
+    const refused = values.keep("w", EngineValue(Datum(TimeWindows.of([TimeInterval(1, 2)]))));
+    assert(!refused.kept && refused.why.canFind("windows of time are not kept") && refused.why.canFind("within("),
+        refused.why);
 }
 
 @("list_values: its description tells a table of sets goes stale too")
