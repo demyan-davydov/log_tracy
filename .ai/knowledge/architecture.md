@@ -165,9 +165,10 @@ ptable  ←  ptable_text  ←  ui
   time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
   for the data; `toValue` makes one of what an operation gives: a `Nullable` without a value
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
-  `LogRef` of a set or a record; none for a value of its own), `compacted` of a value kept by a
-  caller: sets, scalars and tables of values (`Table.bytes`), not spans, windows or a table of sets
-  yet), `key` (`Key`: none, columns, or a group extracted from the opening and
+  `LogRef` of a set or a record, of the sets of a table; none for a value of its own),
+  `compacted` of a value kept by a caller: sets, scalars and tables, their sets compacted
+  (`Table.bytes`), not spans, windows or a table of spans yet; `operations.rebound` of a table
+  rebinds each set of its cells), `key` (`Key`: none, columns, or a group extracted from the opening and
   the closing record, checked when made; `compile` against a log's columns and clock → `CompiledKey`,
   the bytes of the key of a record as an opening and as a closing one, `log_core/column_key`: the
   values as cells show them, a time on the axis; two keys are one when their bytes are, a hash
@@ -243,7 +244,8 @@ ptable  ←  ptable_text  ←  ui
   `Grouping` (rows by first records, the records without a key a last row of no key; `distinct`
   keeps no records), `topMessages` (templates, the most or the least, ties by first records, the
   numbers of the chosen groups only), `extract` (a row a record with the group found),
-  `histogram` (steps of the axis from an origin, by `timeCounts` in the log's own time),
+  `histogram` (steps of the axis from an origin, by `timeCounts` in the log's own time; of a log
+  of a time since boot, the start of a step since boot, a duration, as `cells.columnFields`),
   `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `materialize` (a page by `slice`,
   read by `rowsOf`), `sortBy` (stable, no value last) and `slice` of a table, in memory; no
   limit on an aggregate that needs every record: a cut one is a wrong answer),
@@ -291,10 +293,10 @@ ptable  ←  ptable_text  ←  ui
   no store, MCP or session): a set is judged by the log of this run when read
   (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation),
   a record by `operations.reboundRecord` (its generation; gone from the head: null, trimmed), a
-  number, a time and a table as they were; the sets and tables it gives count in `valueBytes`.
+  number, a time and a table of values as they were, a table of sets rebound set by set; the sets and tables it gives count in `valueBytes`.
   `set.slice(offset, limit)` pages a set. Stage 4: `set.at(k)`, `set.materialize(columns)` (a
   table, `tableRows` rows at most, the log's columns at most; a time since boot a duration:
-  `cells.columnFields`), `table.slice`, `set.firstTimeUtc()` / `lastTimeUtc()` (a time
+  `cells.columnFields`), `set.firstTimeUtc()` / `lastTimeUtc()` (a time
   of the axis, an object whose `valueOf` is milliseconds (`log_algebra/value.milliseconds`): `t2 - t1`; null for a log whose time is
   since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
   since boot), `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). A plain
@@ -311,6 +313,15 @@ ptable  ←  ptable_text  ←  ui
   of an argument is a record of the set's log or its number, a time a `Time`, milliseconds UTC or
   a `Date`. What the engine checks (sets of two logs, bounds out of order) is checked there only:
   `guarded` names every error by the call of the program (`union`, not the engine's `unite`).
+  `script_tables`: the aggregates of a set (`groupBy` / `distinct` by a key of a column, columns
+  or a regular expression and its group; `topMessages`, `extract`, `histogram` from the first
+  record of the set or an origin) and the methods of a table (`count`, `at`: a row an object of
+  JS, a set of a cell a `RecordSet`, a time a `Time`, a duration milliseconds; `sortBy`, `slice`).
+  A time of an argument (`momentOf`, `bootNsOf`, `nsOf`), the columns of an argument (`columnsOf`),
+  the bound of rows of a table made of every record (`withinTableRows`: `materialize`, `extract`)
+  and a table of rows made anew (`tableOfRows`, its array of rows counted) are in `script_kinds`.
+  `saved` rebinds a table of sets like a set (`operations.rebound`, through
+  `log_algebra/table.withSets`; `eachSet` walks the sets of the cells for `logsOf`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
@@ -337,8 +348,8 @@ ptable  ←  ptable_text  ←  ui
   says so), in `mcp/script_values` (`ScriptValues`: the values of a session by name, its lock a
   leaf, a number and a weight of them limited and none dropped to make room; a set kept compacted
   (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
-  logs it is of), with `list_values` (stale by `logsOf`: a set or a record of a log closed or read
-  anew) and `forget_value`; it knows no log: a set or a record is judged when read); the records a scanning
+  logs it is of), with `list_values` (stale by `logsOf`: a set, a record or a table of sets of a log
+  closed or read anew) and `forget_value`; it knows no log: a set or a record is judged when read); the records a scanning
   tool selects, `mcp/record_range`, with its query compiled into the rules of the filters by
   `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times

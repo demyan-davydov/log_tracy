@@ -10,6 +10,7 @@ import log_algebra.core_error : badArgument;
 import log_algebra.value : Moment;
 import log_script.script_api : clockNow, guarded, isBootTimeOnly, JsRecords, plain, plainNull, position, records,
     ScriptRun;
+import log_script.script_kinds : bootNsOf, momentOf;
 import quickjs_ng;
 
 package Value firstMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -173,43 +174,6 @@ package Value timeRangeBootMsMethod(Context context, ref JsRecords self, scope V
         const to = bootNsOf(args[1], op, usage);
         return records(context, run, range(run.logs, self.set, Moment(clock.onAxis(from)), Moment(clock.onAxis(to))));
     });
-}
-
-// A time UTC of an argument: a time of a set, milliseconds since 1970 UTC or a Date
-private Caveated!Moment momentOf(ref ScriptRun run, ref Value v, string op, string usage)
-{
-    if (v.isNumber)
-        return Caveated!Moment(Moment(nsOf(v.to!double, op, usage)), Caveats.init);
-    if (v.isObject)
-    {
-        auto time = run.classes.moment.tryUnwrap(v);
-        if (!time.isNull)
-            return time.get.time;
-        double ms;
-        if (JS_IsDate(v.raw) && v.tryTo(ms)) // as +date in JS
-            return Caveated!Moment(Moment(nsOf(ms, op, usage)), Caveats.init);
-    }
-    throw badArgument(op, "a time is one of a set (set.firstTimeUtc()), milliseconds since 1970 UTC or a Date", usage);
-}
-
-// A time since boot of an argument, nanoseconds of the log's own time: a number of milliseconds
-private long bootNsOf(ref Value v, string op, string usage)
-{
-    if (v.isNumber)
-        return nsOf(v.to!double, op, usage);
-    throw badArgument(op, "a time since boot is a number of milliseconds (set.firstBootTimeMs())", usage);
-}
-
-// `ms` milliseconds in nanoseconds, the fraction kept
-private long nsOf(double ms, string op, string usage)
-{
-    import std.math : floor, isFinite, round;
-
-    enum limit = double(long.max / 1_000_000 - 1);
-    if (!isFinite(ms) || ms > limit || ms < -limit)
-        throw badArgument(op, "a time is a finite number of milliseconds, within 292 years of its zero", usage);
-    const whole = floor(ms);
-    return cast(long) whole * 1_000_000 + cast(long) round((ms - whole) * 1e6);
 }
 
 // The number of a record of an argument: a record of the log of `set`, or a whole number from 0

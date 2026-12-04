@@ -163,14 +163,16 @@ private Caveated!Table extracted(LogSources logs, const Caveated!ComputedRecords
 }
 
 //! @returns a row a step of time `step` long from `origin` of the common axis with records of
-//!   `a` in it, in order: `time` (its start on the axis), `count`; the records without a time a
-//!   last row of no time. Zones are the binding's: it gives the origin (a local midnight)
+//!   `a` in it, in order: `time` (its start on the axis; of a log of a time since boot, its start
+//!   since boot, a duration, as cells.columnFields gives that time), `count`; the records without
+//!   a time a last row of no time. Zones are the binding's: it gives the origin (a local midnight)
 //! @throws CoreException: badArgument for a step not above 0 or a log without a time column;
 //!   logClosed; cancelled
 Caveated!Table histogram(LogSources logs, const Caveated!ComputedRecords a, Elapsed step, Moment origin = Moment(0))
 {
     import log_algebra.core_error : badArgument;
     import log_algebra.table : Cell, CellType, Field, NoValue, TableBuilder;
+    import log_core.log_message : TimeKind;
     import utils.time_steps : stepStart;
 
     enum op = "histogram";
@@ -180,10 +182,14 @@ Caveated!Table histogram(LogSources logs, const Caveated!ComputedRecords a, Elap
     const clock = source.reading.clock;
     const own = clock.ofAxis(origin.ns); // the steps in the log's own time: the offset of the clock is one shift
     const counts = source.timeCounts(a.value, step.ns, own, op);
-    static immutable fields = [Field("time", CellType.time), Field("count", CellType.integer)];
-    auto builder = TableBuilder(fields);
+    const sinceBoot = clock.reading == TimeKind.SinceBoot;
+    auto builder = TableBuilder([Field("time", sinceBoot ? CellType.duration : CellType.time),
+        Field("count", CellType.integer)]);
     foreach (ref s; counts.steps)
-        builder.addRow([Cell(clock.onAxis(stepStart(s.step, own, step.ns))), Cell(cast(long) s.count)]);
+    {
+        const start = stepStart(s.step, own, step.ns);
+        builder.addRow([Cell(sinceBoot ? start : clock.onAxis(start)), Cell(cast(long) s.count)]);
+    }
     if (counts.untimed > 0)
         builder.addRow([Cell(NoValue()), Cell(cast(long) counts.untimed)]);
     return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
@@ -488,6 +494,18 @@ unittest
     t.logs.clocks[one] = LogClock(TimeKind.None, 100 * second, true);
     const table = histogram(t.evaluation, all(t.evaluation, one), Elapsed(10 * second)).value;
     assert(column(table, "time") == ["100000000000", "110000000000"] && column(table, "count") == ["2", "1"]);
+}
+
+@("histogram: of a log of a time since boot, steps of its own time, a duration since boot")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([1, 2, 12])]);
+    t.logs.clocks[one] = LogClock(TimeKind.SinceBoot, 100 * second);
+    const table = histogram(t.evaluation, all(t.evaluation, one), Elapsed(10 * second)).value;
+    assert(table.fields[0].type == CellType.duration);
+    assert(column(table, "time") == ["0", "10000000000"] && column(table, "count") == ["2", "1"]);
+    const fromOne = histogram(t.evaluation, all(t.evaluation, one), Elapsed(10 * second), Moment(101 * second)).value;
+    assert(column(fromOne, "time") == ["1000000000", "11000000000"], "the origin on the axis, the steps in its own time");
 }
 
 @("firstTime, lastTime: of the first and the last record with a time, on the common axis; none without one")

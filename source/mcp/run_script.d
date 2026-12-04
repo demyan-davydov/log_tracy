@@ -123,6 +123,28 @@ private string description(Duration time, size_t tableRows)
         ~ "  set.materialize([\"id\", …]) a table of the record and the values of these columns of each record "
         ~ format!"(none named: all), a set of %s records at most: slice() a bigger one\n"(tableRows)
         ~ "  table.slice(offset, limit) `limit` rows of a table from the position `offset`\n"
+        ~ "  set.groupBy(key)           a table: a row a value of the key, in the order of their first records: its "
+        ~ "fields (col.<id> of a column, value of a regular expression), count, records (the records of the group); "
+        ~ "the records without the key a last row of none. A key: a column \"app\", columns [\"ecu\", \"app\"], or a "
+        ~ "regular expression and its group, a number or a name: groupBy(re(\"user=(\\\\w+)\"), 1), "
+        ~ "{column: \"payload\"} to look in a column, not the text of the record\n"
+        ~ "  set.distinct(key)          the same without records\n"
+        ~ "  set.topMessages(n, {per, least}) the n most frequent messages, numbers left out (template "
+        ~ "\"retry # of #\"): template, count, records; {least: true}: the least frequent (a rare message is often "
+        ~ "the one); {per: \"app\"} or {per: [\"ecu\", \"app\"]}: a message counted apart for each app, a column "
+        ~ "of the row each; n rows in all, not n for each app\n"
+        ~ format!"  set.extract(re, group, {column}) a row a record the group is found in: record, value; a set of %s "(
+            tableRows)
+        ~ "records at most: slice() a bigger one\n"
+        ~ "  set.histogram(stepMs, {origin}) how many records a step of time, the steps with records: time, count; "
+        ~ "from the first record of the set; {origin: 0}: from midnight UTC (of a log of a time since boot: from "
+        ~ "boot), or from a time. The time of a step UTC, of a log of a time since boot milliseconds since boot\n"
+        ~ "  table.count(), table.at(k) how many rows; the row k as an object of its fields, or null: "
+        ~ "row[\"col.app\"], row.count, row.records (a record set like any other), a time an object of time, a time "
+        ~ "since boot milliseconds, no value null. Walk the groups: for (let i = 0; i < t.count(); ++i) t.at(i); "
+        ~ "of a table kept, read it once: const t = saved(\"groups\"), not saved() in the loop (each reads it anew)\n"
+        ~ "  table.sortBy(field, {descending}) the rows by a field, stable, no value last: "
+        ~ "sortBy(\"count\", {descending: true}).slice(0, 10) the top 10\n"
         ~ "  set.firstTimeUtc(), set.lastTimeUtc()   the time of the first / last record of a set with one, as "
         ~ "UTC as its log can tell it, or null (a log whose time is since boot alone has none): an object shown as a "
         ~ "time; in arithmetic it is milliseconds since 1970 with a fraction: t2 - t1 is the milliseconds between, "
@@ -153,9 +175,9 @@ private string description(Duration time, size_t tableRows)
         ~ "  return logs(1).before(crash).last(col(\"level\").eq(\"error\"), 5);\n"
         ~ "Pass `name` to keep what the program returns (null is not kept) under that "
         ~ "name in this session, then read it in any later program: `return saved(\"errors\").slice(20, 20);`, "
-        ~ "`saved(\"errors\").where(...)`. A set and a record are kept by their numbers: they go stale when their log is "
-        ~ "closed or read anew (saved() then fails: find the records again). A number, a time and a table are kept by "
-        ~ "their value and outlive the log. Only a limited number "
+        ~ "`saved(\"errors\").where(...)`. A set, a record and a table with record sets (groupBy, topMessages) are kept "
+        ~ "by their numbers: they go stale when their log is closed or read anew (saved() then fails: find the records "
+        ~ "again). A number, a time and a table of values are kept by their value and outlive the log. Only a limited number "
         ~ "of values fit and none is dropped to make room: list_values tells them, forget_value lets one go. A "
         ~ "program that fails keeps nothing.\n"
         ~ "A log still loading stops the program unless partial is passed. A program over a stream may stop "
@@ -658,6 +680,38 @@ unittest
     foreach (word; [".first(", ".last(", ".union(", ".intersection(", ".difference(", ".after(", ".before(",
             ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "both included"])
         assert(tool.description.canFind(word), word);
+}
+
+@("run_script: its description tells the aggregates and the rows of a table")
+unittest
+{
+    auto f = Fixture.make("description_tables");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    foreach (word; [".groupBy(", ".distinct(", ".topMessages(", ".extract(", ".histogram(", "table.at(",
+            "table.count()", ".sortBy(", "row.records", "not saved() in the loop",
+            "{per: \"app\"}", "n rows in all, not n for each"])
+        assert(tool.description.canFind(word), word);
+}
+
+@("run_script: a table of groups answered with its sets, kept by name, read, gone with its log")
+unittest
+{
+    auto f = Fixture.make("saved_groups");
+    scope (exit)
+        f.close();
+    const id = f.openText(20);
+    const groups = f.call(Fixture.program(`return logs(` ~ id ~ `).groupBy(re("line ([0-9])"), 1);`,
+        `"name": "groups"`));
+    assert(!groups.isError && groups.text.startsWith("Table of 10 rows: value | count | records")
+        && groups.text.canFind("\n1 | 11 | 11 records: #1 … #19") && groups.text.canFind(`Kept as "groups"`), groups.text);
+    assert(groups.structured["rows"][1]["records"]["count"].integer == 11);
+    const read = f.call(Fixture.program(`return saved("groups").at(1).records.count();`));
+    assert(read.text == "11", read.text);
+    f.logs.close(id.to!uint);
+    const gone = f.call(Fixture.program(`return saved("groups");`));
+    assert(gone.isError && gone.structured["error"]["kind"].str == "logClosed", gone.text);
 }
 
 @("runScriptTool: its description says the rows a table may have, as the limits are")

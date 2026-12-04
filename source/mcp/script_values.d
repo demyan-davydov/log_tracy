@@ -70,19 +70,47 @@ final class ScriptValues
         import std.format : format;
         import mcp.log_tools : bytesText;
 
-        EngineValue own;
         size_t weight;
         try
-        {
-            own = compacted(value);
-            weight = bytesOf(own) + name.length;
-        }
+            weight = bytesOf(value) + name.length; // as of its copy: judged before it is made
         catch (CoreException e)
             return Keeping(false, false, e.error.message);
+        {
+            _lock.lock();
+            scope (exit)
+                _lock.unlock();
+            const refused = refusal(name, weight);
+            if (!refused.kept)
+                return refused;
+        }
+        auto own = compacted(value); // outside the lock: a big table takes a while
 
         _lock.lock();
         scope (exit)
             _lock.unlock();
+        const refused = refusal(name, weight); // again: another call may have kept a value meanwhile
+        if (!refused.kept)
+            return refused;
+        size_t at = _values.length;
+        foreach (i, ref kept; _values)
+            if (kept.name == name)
+                at = i;
+        const replaced = at < _values.length;
+        const earlier = replaced ? _values[at].bytes : 0;
+        if (replaced)
+            _values[at] = KeptValue(name, own, weight);
+        else
+            _values ~= KeptValue(name, own, weight);
+        _bytes = _bytes - earlier + weight;
+        return Keeping(true, replaced);
+    }
+
+    // Why a value of `weight` bytes can't be kept under `name` now, or kept: under the lock
+    private Keeping refusal(string name, size_t weight)
+    {
+        import mcp.log_tools : bytesText;
+        import std.format : format;
+
         size_t at = _values.length;
         foreach (i, ref kept; _values)
             if (kept.name == name)
@@ -97,11 +125,6 @@ final class ScriptValues
             return Keeping(false, replaced, format!("the value takes %s and the values kept take %s of the %s there is "
                 ~ "room for: forget those you don't need with forget_value (list_values tells them).%s")(
                     bytesText(weight), bytesText(_bytes - earlier), bytesText(_maxBytes), keeps));
-        if (replaced)
-            _values[at] = KeptValue(name, own, weight);
-        else
-            _values ~= KeptValue(name, own, weight);
-        _bytes = _bytes - earlier + weight;
         return Keeping(true, replaced);
     }
 
@@ -189,8 +212,8 @@ Tool[] scriptValueTools(SessionLogs logs, ScriptValues values)
     Tool list = {
         name: "list_values", title: "List the values kept",
         description: "List the values run_script kept under names (its `name` argument): the name, what it is "
-            ~ "(a record set or a record of a log, a number, a time, a table), its size, and whether a set or a "
-            ~ "record is stale: its log was closed or read anew, so `saved(\"name\")` no longer reads it. The values themselves are read by a program: "
+            ~ "(a record set or a record of a log, a number, a time, a table), its size, and whether "
+            ~ "a set, a record or a table of sets is stale: its log was closed or read anew, so `saved(\"name\")` no longer reads it. The values themselves are read by a program: "
             ~ "`return saved(\"name\")`.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"values": {"type": "array", "items": {
@@ -266,6 +289,7 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
     {
         JSONValue item = ["name": JSONValue(one.name), "bytes": JSONValue(cast(long) one.bytes)];
         string what;
+        const of = logsOf(one.value); // its numbers are of these logs
         one.value.value.match!((const ComputedRecords set) {
             const log = set.reading.log.log.toInt, count = set.numbers.length;
             item["kind"] = "records";
@@ -299,12 +323,17 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
             item["count"] = cast(long) t.rowCount;
             what = format!"table of %,d row%s, %s field%s"(t.rowCount, t.rowCount == 1 ? "" : "s", t.fields.length,
                 t.fields.length == 1 ? "" : "s");
+            if (of.length == 1) // of its sets
+            {
+                item["log"] = cast(long) of[0].log.toInt;
+                what ~= format!" of log %s"(of[0].log.toInt);
+            }
         }, (_) {
             item["kind"] = "value";
             what = "a value";
         });
         // Stale: its numbers are of a log closed, or read anew since
-        foreach (log; logsOf(one.value))
+        foreach (log; of)
         {
             const now = log.log.toInt in generations;
             if (now !is null && *now == log.generation)
@@ -486,6 +515,17 @@ unittest
     assert(errorOf({ x.call("forget_value", `{"name": "no good"}`); }).canFind("name"));
 }
 
+@("list_values: its description tells a table of sets goes stale too")
+unittest
+{
+    auto x = Fixture.make("list_values_description");
+    scope (exit)
+        x.f.close();
+    foreach (tool; x.tools)
+        if (tool.name == "list_values")
+            assert(tool.description.canFind("a set, a record or a table of sets is stale"), tool.description);
+}
+
 @("list_values: each value with its kind, size and weight; none says how to keep one")
 unittest
 {
@@ -543,6 +583,32 @@ unittest
     assert(listed.text.canFind("log " ~ reread.to!string ~ " was read anew"), listed.text);
     foreach (item; listed.structured["values"].array)
         assert(item["stale"].boolean, item["name"].str);
+}
+
+@("list_values: a table of sets is of the log of its sets, stale when it is closed")
+unittest
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.numbers : RecordNumbers;
+    import log_algebra.table : Cell, CellType, Field, TableBuilder;
+
+    auto x = Fixture.make("list_values_table_sets");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(20).to!uint;
+    const reading = LogReading(LogRef(DocumentId(log), x.f.logs.info(log).generation), 20);
+    auto builder = TableBuilder([Field("col.level", CellType.text), Field("count", CellType.integer),
+        Field("records", CellType.records)]);
+    builder.addRow([Cell("info"), Cell(2L), Cell(ComputedRecords(reading, RecordNumbers.of([1, 3])))]);
+    assert(x.values.keep("groups", EngineValue(Datum(builder.build()))).kept);
+    const listed = x.call("list_values", `{}`);
+    assert(listed.text.canFind("groups: table of 1 row, 3 fields of log " ~ log.to!string), listed.text);
+    const item = listed.structured["values"][0];
+    assert(item["kind"].str == "table" && item["log"].integer == log && "stale" !in item.object);
+    x.f.logs.close(log);
+    const later = x.call("list_values", `{}`);
+    assert(later.structured["values"][0]["stale"].boolean && later.text.canFind("is closed"), later.text);
 }
 
 @("list_values: a time, a fraction, a record and a table, each with what it is; a record of a log closed is stale")

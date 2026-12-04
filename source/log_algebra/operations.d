@@ -20,6 +20,7 @@ import log_algebra.numbers : RecordNumbers, Run;
 import N = log_algebra.numbers;
 import log_algebra.predicate : Predicate;
 import log_algebra.spans : SpanSet;
+import log_algebra.table : Table;
 import log_algebra.value : Number, RecordRef;
 import std.typecons : Nullable;
 
@@ -197,6 +198,23 @@ Caveated!ComputedRecords rebound(LogSources logs, const Caveated!ComputedRecords
     if (mayGrow(kept, now))
         caveats.undecided = true;
     return made(reading, heldBy(stored.value.numbers, reading), caveats);
+}
+
+//! @returns `stored`, a table kept from an earlier evaluation, as the evaluation `logs` reads its
+//!   logs now: the set of each cell rebound (above), their caveats joined; a table of no field of
+//!   sets as it was, no log asked
+//! @throws CoreException: as rebound of a set, named by `where`
+Caveated!Table rebound(LogSources logs, const Caveated!Table stored, string where)
+{
+    import log_algebra.table : withSets;
+
+    Caveats caveats = stored.caveats;
+    const table = withSets(stored.value, (ref const ComputedRecords set) {
+        auto again = rebound(logs, Caveated!ComputedRecords(set, stored.caveats), where);
+        caveats = caveats.join(again.caveats);
+        return again.value;
+    });
+    return Caveated!Table(table, caveats);
 }
 
 //! @returns `stored`, a record kept from an earlier evaluation, as the evaluation `logs` reads its
@@ -583,6 +601,35 @@ unittest
     assert(unite(before, after).value.reading.clock == LogClock.init, "a set keeps no clock");
 }
 
+@("rebound: a table kept is read from the log of this evaluation: its sets rebound, its values as they were")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.aggregates : groupBy;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.grouping : Grouping;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+    import std.sumtype : match;
+
+    auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const kept = groupBy(early.evaluation, where(early.evaluation, all(early.evaluation, DocumentId(1)),
+        Predicate.condition("payload", Check.Contains, ModelValue("seven"))), Grouping.byColumns(["payload"]));
+    auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
+    const again = rebound(later.evaluation, kept, "saved");
+    assert(again.caveats.empty && again.value.rowCount == kept.value.rowCount);
+    foreach (i; 0 .. again.value.rowCount)
+        assert(again.value.cell(i, 2).match!((const ComputedRecords r) => r.numbers == kept.value.cell(i, 2)
+            .match!((const ComputedRecords k) => k.numbers, _ => RecordNumbers.init), _ => false));
+    assert(later.logs.opened.get(DocumentId(1), 0) >= 1, "the log is asked of this evaluation");
+    auto anew = TestEvaluation([DocumentId(1): storeOf(20)]);
+    anew.logs.readAnew(DocumentId(1));
+    assert(errorOf(rebound(anew.evaluation, kept, "saved")) == CoreErrorKind.logClosed, "read anew since");
+    auto none = TestEvaluation([DocumentId(2): storeOf(1)]);
+    const values = Caveated!Table(Table.init, Caveats.init);
+    assert(rebound(none.evaluation, values, "saved").value == Table.init, "a table of values is of no log");
+}
+
 @("rebound: a set kept by another clock of its log is read by its clock now: its numbers hold")
 unittest
 {
@@ -638,6 +685,31 @@ unittest
     const again = rebound(later.evaluation, kept, "saved");
     assert(again.value.numbers.array == [2, 3] && again.value.reading.first == 2, "no record gone is kept");
     assert(again.caveats.trimmed == [DocumentId(2)]);
+}
+
+@("rebound: a table of a log that lost its head since: the records of its sets before it gone, marked")
+unittest
+{
+    import domain.index.test_store : trimmedCanStore;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.table : Cell, CellType, Field, TableBuilder;
+    import std.sumtype : match;
+
+    auto early = TestEvaluation([DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2)]);
+    auto reading = early.evaluation.of(DocumentId(2), "x").reading; // as it was before its head went
+    reading.first = 0;
+    auto builder = TableBuilder([Field("key", CellType.text), Field("records", CellType.records)]);
+    builder.addRow([Cell("gone"), Cell(ComputedRecords(reading, RecordNumbers.of([0, 1])))]);
+    builder.addRow([Cell("half"), Cell(ComputedRecords(reading, RecordNumbers.of([1, 3])))]);
+    auto later = TestEvaluation([DocumentId(2): trimmedCanStore([0, 1, 2, 3], 2)]);
+    const again = rebound(later.evaluation, Caveated!Table(builder.build(), Caveats.init), "saved");
+    immutable(uint)[] numbersAt(size_t row)
+    {
+        return again.value.cell(row, 1).match!((const ComputedRecords r) => r.numbers.array.idup,
+            _ => (immutable(uint)[]).init);
+    }
+    assert(numbersAt(0) == [] && numbersAt(1) == [3], "no record gone is kept");
+    assert(again.caveats.trimmed == [DocumentId(2)], "marked once");
 }
 
 @("rebound: a set found of a log shorter than it is now is undecided: records past it were not judged")

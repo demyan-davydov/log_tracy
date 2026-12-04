@@ -93,6 +93,37 @@ struct Table
     }
 }
 
+//! @brief Calls `visit` with the set of each cell of a field of sets, row by row
+void eachSet(const Table table, scope void delegate(ref const ComputedRecords set) visit)
+{
+    import std.sumtype : match;
+
+    foreach (i; 0 .. table.rowCount)
+        foreach (ref cell; table.row(i))
+            cell.match!((ref const ComputedRecords set) => visit(set), (ref const _) {});
+}
+
+//! @returns `table` with the set of each cell of a field of sets made by `make` of it, the other
+//!   cells as they were; `table` itself (its rows shared) if it has no field of sets
+Table withSets(const Table table, scope ComputedRecords delegate(ref const ComputedRecords set) make)
+{
+    import std.algorithm.searching : any;
+    import std.sumtype : match;
+
+    if (!table.fields.any!(f => f.type == CellType.records))
+        return Table(table._fields, table._rows);
+    auto builder = TableBuilder(table.fields);
+    foreach (i; 0 .. table.rowCount)
+    {
+        auto row = new immutable(Cell)[](0);
+        row.reserve(table.fields.length);
+        foreach (ref cell; table.row(i))
+            row ~= cell.match!((ref const ComputedRecords set) => immutable Cell(make(set)), (ref const _) => cell);
+        builder.addRow(row);
+    }
+    return builder.build();
+}
+
 //! @brief Builds a table row by row
 struct TableBuilder
 {
@@ -235,3 +266,49 @@ unittest
     assert(copy.row(0) is table.row(0), "the same cells");
     assert(errorOf(again.addRow(table.row(0)[0 .. 2])) == CoreErrorKind.internal, "checked as any row");
 }
+
+@("eachSet: the set of each cell of a field of sets, row by row; a cell of no value none")
+unittest
+{
+    import log_algebra.log_ref : LogReading, LogRef;
+    import log_algebra.numbers : RecordNumbers;
+    import domain.document_id : DocumentId;
+
+    const reading = LogReading(LogRef(DocumentId(1), 1), 10);
+    auto builder = TableBuilder(testFields);
+    builder.addRow([Cell("ECU1"), Cell(2L), Cell(ComputedRecords(reading, RecordNumbers.of([1, 4])))]);
+    builder.addRow([Cell("ECU2"), Cell(0L), Cell(NoValue())]);
+    builder.addRow([Cell("ECU3"), Cell(1L), Cell(ComputedRecords(reading, RecordNumbers.of([7])))]);
+    uint[][] seen;
+    eachSet(builder.build(), (ref const ComputedRecords set) { seen ~= set.numbers.array.dup; });
+    assert(seen == [[1, 4], [7]]);
+}
+
+@("withSets: each set made anew, the other cells as they were; a table of no sets shared as it is")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.log_ref : LogReading, LogRef;
+    import log_algebra.numbers : RecordNumbers;
+    import std.sumtype : match;
+
+    const reading = LogReading(LogRef(DocumentId(1), 1), 10);
+    auto builder = TableBuilder(testFields);
+    builder.addRow([Cell("ECU1"), Cell(2L), Cell(ComputedRecords(reading, RecordNumbers.of([1, 4])))]);
+    builder.addRow([Cell("ECU2"), Cell(0L), Cell(NoValue())]);
+    const made = withSets(builder.build(), (ref const ComputedRecords set) => ComputedRecords(set.reading,
+        set.numbers.cut(2, 10)));
+    assert(made.rowCount == 2 && made.cell(0, 0).match!((string s) => s == "ECU1", _ => false));
+    assert(made.cell(0, 2).match!((const ComputedRecords r) => r.numbers.array == [4], _ => false));
+    assert(made.cell(1, 2).match!((NoValue _) => true, _ => false));
+    auto plain = TableBuilder([Field("ecu", CellType.text)]);
+    plain.addRow([Cell("ECU1")]);
+    const values = plain.build();
+    bool called;
+    const same = withSets(values, (ref const ComputedRecords set) {
+        called = true;
+        return ComputedRecords(set.reading, set.numbers);
+    });
+    assert(!called && same.row(0).ptr is values.row(0).ptr, "its rows shared");
+}
+

@@ -456,6 +456,10 @@ Attachments: 1 (use list_attachments)
 - Наборы одного лога (`docs/stories/scripts.md`, «Часть 1»): `first` / `last`, `union` /
   `intersection` / `difference`, `after` / `before`, `records(from, to)`, `rank`, `timeRange` /
   `timeRangeBootMs` (обе границы включены).
+- Агрегаты (`docs/stories/scripts.md`, «Часть 2»): `groupBy` / `distinct`, `topMessages`,
+  `extract`, `histogram`, у таблицы `count`, `at` (строка — объект JS, ячейка набора — набор),
+  `sortBy`. Ячейка набора в ответе — «N records: #first … #last». Таблица с наборами хранится по
+  `name`, как набор: устаревает с логом, `list_values` называет ее лог.
 
 ### get_columns
 Колонки лога подробно — чтобы модель знала, что есть и как это фильтровать. Аргумент `log`.
