@@ -77,7 +77,8 @@ ptable  ←  ptable_text  ←  ui
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), a 64-bit hash of a
   stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), steps of time from an origin
-  rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), arithmetic
+  rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a time in
+  nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic
   of times saturated at the ends of long (`utils/saturated`: the steps, the clock of the record
   sets, the time of a key), a descriptor
   of the process taken for one writer (`utils/stdio_divert`), the kind of
@@ -159,7 +160,8 @@ ptable  ←  ptable_text  ←  ui
   block; `Block.init` for a run by gaps); no key: `SpanSet` keeps the `Key` it was made by, nested
   spans apart and the reading of each of its logs (`withSpans`: some of its spans, its readings
   and key kept), `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
-  may be a set; `TableBuilder`; immutable, as every value: it may go to another thread),
+  may be a set, never spans (no operation gives a table of them: the variant made every cell
+  224 bytes); `TableBuilder`; immutable, as every value: it may go to another thread),
   `computed_records` (`ComputedRecords`: numbers with the reading of their log, of no clock, `bytes` its weight, `compacted` in memory of its own: a cut of a written-out set shares the array of the whole), `value`
   (`Value` = `Caveated!Datum`: one wrapper of caveats outside records, spans, windows of
   time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
@@ -168,7 +170,7 @@ ptable  ←  ptable_text  ←  ui
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own),
   `compacted` of a value kept by a caller: sets, scalars and tables, their sets compacted
   (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
-  it was found in: `SpanSet.of`), not a table of spans (no operation gives one), nor windows (the
+  it was found in: `SpanSet.of`), nor windows (the
   store of MCP keeps none: `ScriptValues.keep`); `operations.rebound` of a table
   rebinds each set of its cells, of spans each reading like a set (generation, `mayGrow`:
   undecided, records gone from the head marked; the spans as they were, the operations cut what
@@ -294,8 +296,10 @@ ptable  ←  ptable_text  ←  ui
   function on a thread and a runtime of its own, answering a value of the engine with the
   caveats of all it asked, or a `ScriptError`), `script_api` (what a program calls; every call
   goes through `guarded`: a wrong argument may be caught by the program, any other error ends the
-  run past every catch), `script_kinds` (the time, the record and the table of a program and the
-  calls that give them, through the same `guarded`), `script_stop` (`ScriptStop`: the time and the cancel of a run, and the limits of
+  run past every catch; the place of an error of an operation is moved to its call, `aimAtCall`:
+  QuickJS places it on the last call among its arguments), `script_kinds` (the time, the record and the table of a program and the
+  calls that give them, through the same `guarded`; `toJSON` of its classes: a time as UTC text, a
+  record as `{log, record}`, a value of many records a wrong argument), `script_stop` (`ScriptStop`: the time and the cancel of a run, and the limits of
   the passes of the engine (`passGroups`, `passBytes` of `ScriptLimits`): `grown` past them stops
   the run for memory and keeps the growth for the error; for the scans of the evaluation too; `endDeadline` when the program has ended: what renders its answer
   is stopped by a cancel only), `script_limits`, `script_error`. A stop is kept: the handler of
@@ -313,7 +317,9 @@ ptable  ←  ptable_text  ←  ui
   `cells.columnFields`), `set.firstTimeUtc()` / `lastTimeUtc()` (a time
   of the axis, an object whose `valueOf` is milliseconds (`log_algebra/value.milliseconds`): `t2 - t1`; null for a log whose time is
   since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
-  since boot), `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). A plain
+  since boot, or by its column of a time since boot: `log_core/column_lookup.bootDurationColumn`, the
+  timestamp of DLT, read by `where`/`first`/`last` and one cell of `materialize`, no operation of
+  its own; `timeRangeBootMs` likewise, its bounds rounded inward to whole units of the column), `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_zones`:
   `set.setTimeZone(minutes)` gives the log of a set the zone its times are written in
   (`LogClock.zoned`; only a log whose clock `takesZone`), told to the host
@@ -389,8 +395,9 @@ ptable  ←  ptable_text  ←  ui
   tool selects, `mcp/record_range`, with its query compiled into the rules of the filters by
   `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
-  written and read back by `mcp/time_text` (a time of the axis as UTC, `utcText`, for the
-  answers of `run_script`; the rules and the search of a tab of the user
+  written and read back by `mcp/time_text` (a time of the axis as UTC for the answers of
+  `run_script` is `utils/iso_time.isoUtcText`, which `Time.toJSON` of a program calls too, and an
+  absolute time of `timeText` is written by `utils/iso_time` as well: one writer, so the model reads one time one way; the rules and the search of a tab of the user
   written as such a query: `rulesQuery`, `markersQuery`, `chipsQuery`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
   records selected, given by the window, read on the store's thread only while shared: a tab's

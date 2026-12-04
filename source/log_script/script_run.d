@@ -87,7 +87,7 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
             return failed(run.faults.fault);
         if (host.stop.reason != StopReason.none)
             return failed(stoppedError(host.stop));
-        return failed(thrownError(thrown));
+        return failed(thrownError(thrown, code));
     }
     if (run.faults.failed) // caught by the program and passed over
         return failed(run.faults.fault);
@@ -151,8 +151,8 @@ private string textOf(ref Value value, string name)
         return null;
 }
 
-// An error JS threw out of the program: its own, or one of an argument it didn't catch
-private ScriptError thrownError(const Thrown what)
+// An error JS threw out of the program `code`: its own, or one of an argument it didn't catch
+private ScriptError thrownError(const Thrown what, string code)
 {
     const thrown = what.exception;
     ScriptError error;
@@ -168,7 +168,85 @@ private ScriptError thrownError(const Thrown what)
         error = ScriptError(ScriptErrorKind.script,
             thrown.jsName.length ? thrown.jsName ~ ": " ~ thrown.msg : thrown.msg);
     locate(error, thrown.jsStack);
+    aimAtCall(error, code);
     return error;
+}
+
+// Moves the place of an error of the operation `error.where` to its call: QuickJS places a call
+// where its arguments begin, and a call among them places it anew. From that place back, over
+// lines, the first `(` not closed after a name that is `where`; strings and comments of JS not
+// told apart (a guess: no such call, the place stays). Columns in bytes, as QuickJS counts them
+private void aimAtCall(ref ScriptError error, string code)
+{
+    import std.ascii : isAlphaNum, isWhite;
+
+    if (error.where.length == 0)
+        return;
+    const place = offsetOf(code, error.line, error.column);
+    if (place < 0)
+        return;
+    static bool namePart(char c) => isAlphaNum(c) || c == '_' || c == '$';
+    size_t depth;
+    for (size_t i = place; i > 0; --i)
+    {
+        const c = code[i - 1];
+        if (c == ')')
+            ++depth;
+        else if (c == '(' && depth > 0)
+            --depth;
+        else if (c == '(')
+        {
+            size_t end = i - 1; // past the name: spaces between it and `(`
+            while (end > 0 && isWhite(code[end - 1]))
+                --end;
+            size_t start = end;
+            while (start > 0 && namePart(code[start - 1]))
+                --start;
+            if (code[start .. end] != error.where)
+                continue;
+            const call = placeOf(code, start);
+            error.line = call.line;
+            error.column = call.column;
+            return;
+        }
+    }
+}
+
+// The offset in `code` of the line `line` and the column `column` (from 1, in bytes); -1 past its
+// end or for a place before its start
+private ptrdiff_t offsetOf(string code, int line, int column)
+{
+    if (line < 1 || column < 1)
+        return -1;
+    size_t at; // the start of the line
+    foreach (_; 1 .. line)
+    {
+        while (at < code.length && code[at] != '\n')
+            ++at;
+        if (at == code.length)
+            return -1;
+        ++at;
+    }
+    return at + column - 1 <= code.length ? at + column - 1 : -1;
+}
+
+// The line and the column (from 1, in bytes) of the offset `offset` in `code`
+private auto placeOf(string code, size_t offset)
+{
+    import std.typecons : tuple;
+
+    int line = 1, column = 1;
+    foreach (c; code[0 .. offset])
+    {
+        if (c == '\n')
+        {
+            ++line;
+            column = 1;
+        }
+        else
+            ++column;
+    }
+    return tuple!("line", "column")(line, column);
 }
 
 // The line and column of `error` by the first frame of the program in `stack`
@@ -285,6 +363,31 @@ version (unittest)
         return runScript(code, ScriptHost(t.evaluation, stop, 0, saved), limits);
     }
 
+    // A DLT log of 4 records: the time of storage of each 1000 s + n, the time since its ECU started
+    // (timestamp, 1/10 000 s) 1.5 s on record 1, 2.25 s on record 2, none on records 0 and 3
+    ScriptOutcome runOnDlt(string code, bool storage = true)
+    {
+        import core.time : seconds;
+        import domain.index.test_store : storeOf, TestSource;
+        import formats.dlt.format : DltFormat;
+        import formats.dlt.testing_utils : BuildV1;
+        import log_algebra.evaluation : TestEvaluation;
+        import log_script.script_stop : ScriptStop;
+
+        ubyte[] bytes;
+        foreach (i, ts; [0u, 15_000, 22_500, 0])
+        {
+            BuildV1 r;
+            r.storage = storage;
+            r.storageSeconds = cast(uint)(1000 + i);
+            r.withTimestamp = ts > 0;
+            r.timestamp = ts;
+            bytes ~= r.bytes();
+        }
+        auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(cast(string) bytes), new DltFormat(storage))]);
+        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+    }
+
     long numberOf(ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
@@ -387,6 +490,55 @@ unittest
     const thrown = errorOf(run("const a = 1;\n  null.x;"));
     assert(thrown.kind == ScriptErrorKind.script && thrown.line == 2, thrown.message);
     assert(errorOf(run("throw new Error('mine');")).message.canFind("mine"));
+}
+
+@("runScript: a wrong argument is placed on its call, not on a call in its arguments")
+unittest
+{
+    // QuickJS places a call where its arguments begin; a call among them places it anew
+    const global = errorOf(run(`return timeWindow(new Date(2), new Date(1));`));
+    assert(global.where == "timeWindow" && global.line == 1 && global.column == 8,
+        format!"%s:%s"(global.line, global.column));
+    const method = errorOf(run("const s = logs(1);\nreturn s.slice(s.count(), -1);"));
+    assert(method.where == "slice" && method.line == 2 && method.column == 10,
+        format!"%s:%s"(method.line, method.column));
+    const lines = errorOf(run("return timeWindow(\n  new Date(2),\n  new Date(1));"));
+    assert(lines.line == 1 && lines.column == 8, format!"%s:%s"(lines.line, lines.column));
+    const nested = errorOf(run(`return logs(1).slice(logs(1).slice(0, 1).count(), -1);`));
+    assert(nested.line == 1 && nested.column == 16, format!"the outer one: %s:%s"(nested.line, nested.column));
+}
+
+@("offsetOf: the offset of a line and a column of a program, in bytes; -1 outside it")
+unittest
+{
+    assert(offsetOf("ab\ncd", 1, 1) == 0 && offsetOf("ab\ncd", 2, 2) == 4);
+    assert(offsetOf("ab\ncd", 2, 3) == 5, "the end of the program is a place");
+    assert(offsetOf("ab\ncd", 2, 4) == -1 && offsetOf("ab\ncd", 3, 1) == -1);
+    assert(offsetOf("ab", 0, 1) == -1 && offsetOf("ab", 1, 0) == -1);
+}
+
+@("placeOf: the line and the column of an offset of a program, in bytes")
+unittest
+{
+    assert(placeOf("ab\ncd", 0).line == 1 && placeOf("ab\ncd", 0).column == 1);
+    const second = placeOf("ab\ncd", 4);
+    assert(second.line == 2 && second.column == 2);
+    assert(placeOf("é\n", 2).column == 3, "bytes, not characters");
+    foreach (offset; 0 .. 6)
+    {
+        const p = placeOf("ab\ncd", offset);
+        assert(offsetOf("ab\ncd", p.line, p.column) == offset, "one the reverse of the other");
+    }
+}
+
+@("runScript: a call of another name that ends with the name of the operation is not its call")
+unittest
+{
+    const other = errorOf(run("const mytimeWindow = timeWindow;\nreturn mytimeWindow(new Date(2), new Date(1));"));
+    // A guard: the place QuickJS gives (the last call among its arguments, `Date`) kept; never the
+    // name inside `mytimeWindow`
+    assert(other.where == "timeWindow" && other.line == 2 && other.column == 38,
+        format!"%s:%s"(other.line, other.column));
 }
 
 @("runScript: no files, no network, no console")

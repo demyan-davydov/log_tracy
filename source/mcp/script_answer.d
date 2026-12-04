@@ -16,7 +16,7 @@ import mcp.record_text : answerBudget;
 import mcp.script_logs : ScriptLogs;
 import mcp.script_values : Keeping;
 import mcp.session : ToolResult;
-import mcp.time_text : utcText;
+import utils.iso_time : isoUtcText;
 import std.datetime.timezone : TimeZone;
 
 //! The clock a run read the log `log` by (LogClock), read as its time column
@@ -63,7 +63,7 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, scope Clo
             answer.structured["value"] = r.value;
             return answer;
         }, (const Moment m) {
-            const utc = utcText(m.ns);
+            const utc = isoUtcText(m.ns);
             auto answer = scalar(utc ~ " (UTC; " ~ decimalText(m.ns, 1_000_000) ~ " ms since 1970)", "time");
             answer.structured["utc"] = utc;
             answer.structured["ms"] = milliseconds(m.ns);
@@ -308,7 +308,6 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
 {
     import log_algebra.table : CellType, NoValue;
     import log_algebra.computed_records : ComputedRecords;
-    import log_algebra.spans : SpanSet;
     import log_algebra.value : milliseconds;
     import std.algorithm.iteration : map;
     import std.array : join;
@@ -344,7 +343,7 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
             final switch (type)
             {
             case CellType.time:
-                const text = utcText(n);
+                const text = isoUtcText(n);
                 value = text;
                 return text;
             case CellType.duration: // milliseconds, as a program has them (table.at)
@@ -353,14 +352,13 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
             case CellType.integer:
             case CellType.text:
             case CellType.records:
-            case CellType.spans:
                 value = n;
                 return n.to!string;
             }
         }, (string text) {
             value = text;
             return cutText(text, shape.maxChars);
-        }, (ref const ComputedRecords set) => setCellText(set, value), (ref const SpanSet _) => "(spans)");
+        }, (ref const ComputedRecords set) => setCellText(set, value));
     }
 
     auto rows = AnswerRows(shape);
@@ -444,7 +442,7 @@ private ToolResult windowsAnswer(const imported!"log_algebra.time_windows".TimeW
     {
         if (rows.full)
             break;
-        const from = utcText(w.from), to = utcText(w.to);
+        const from = isoUtcText(w.from), to = isoUtcText(w.to);
         if (!rows.add(from ~ " … " ~ to, JSONValue(["from": from, "to": to])))
             break;
     }
@@ -502,7 +500,7 @@ private ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
             }
             else
             {
-                start = utcText(at);
+                start = isoUtcText(at);
                 item["start"] = start;
             }
             item["duration"] = milliseconds(duration);

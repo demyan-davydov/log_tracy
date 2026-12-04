@@ -90,6 +90,10 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   storage header, only that. `parseDltItem` sets it, `dltTimeOf` reads it by the headers alone
   for `DltFormat.timeOf`, which doesn't call `recordAt`: the scan found the record sound, and
   `recordAt` would look for the next storage header in all of its payload again.
+- The column `timestamp` (a `Duration` of 1/10 000 s) is the time since its ECU started:
+  `TimeKind.SinceBoot` on a `Duration` column says so (`ColumnInfo.timeKind`: of a `Duration`,
+  `None` or `SinceBoot`; `log_core/column_lookup.bootDurationColumn` finds it). Of each ECU its
+  own, from 0 again after a restart.
 - The length of a record is decided in one place, `DltFormat.layoutOf`, for the scan and for
   `recordAt` alike (the index keeps offsets only): with storage headers a length too long is
   cut at the first storage header inside the record when none follows it (`cutAtNextHeader`,

@@ -170,7 +170,6 @@ private Value cellValue(ref Context context, ref ScriptRun run, ref const Cell c
     const Caveats caveats)
 {
     import log_algebra.computed_records : ComputedRecords;
-    import log_algebra.spans : SpanSet;
     import log_algebra.value : milliseconds, Moment;
     import std.sumtype : match;
 
@@ -184,20 +183,13 @@ private Value cellValue(ref Context context, ref ScriptRun run, ref const Cell c
         case CellType.integer:
         case CellType.text:
         case CellType.records:
-        case CellType.spans:
             return plain(context, run, cast(double) n, caveats);
         }
     }, (string text) {
         run.tally.caveats = run.tally.caveats.join(caveats);
         return context.make(text);
     }, (ref const ComputedRecords set) => run.classes.records.wrap(context, // counted with the table
-        JsRecords(Caveated!ComputedRecords(set, caveats))),
-        (ref const SpanSet _) => spansUnread());
-}
-
-private Value spansUnread()
-{
-    throw badArgument("at", "a cell of spans can't be read yet");
+        JsRecords(Caveated!ComputedRecords(set, caveats))));
 }
 
 package Value sortByMethod(Context context, ref JsTable self, scope Value[] args)
@@ -258,7 +250,7 @@ version (unittest)
         string[] cells;
         foreach (ref cell; t.row(row))
             cells ~= cell.match!((NoValue _) => "-", (long n) => n.to!string, (string s) => s,
-                (ref const ComputedRecords set) => set.numbers.array.to!string, _ => "?");
+                (ref const ComputedRecords set) => set.numbers.array.to!string);
         return cells;
     }
 

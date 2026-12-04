@@ -87,8 +87,9 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
 
     private static immutable ColumnInfo[] _columns = [
         ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.Absolute),
+        // The time since its ECU started: of each ECU its own, from 0 again after a restart
         ColumnInfo("timestamp", "Timestamp", ColumnKind.Duration, DltField.Timestamp,
-            TimeKind.None, 10_000),
+            TimeKind.SinceBoot, 10_000),
         ColumnInfo("counter", "Cnt", ColumnKind.Integer, DltField.Counter, hint: "Message counter",
             shownByDefault: false),
         ColumnInfo("ecu", "Ecu", ColumnKind.Text, DltField.EcuId, hint: "ECU ID"),

@@ -52,7 +52,7 @@ struct ColumnInfo
     string title;
     ColumnKind kind;
     int field = -1; // LogMessage field for the field kinds
-    TimeKind timeKind; // Time: how the time is shown
+    TimeKind timeKind; // Time: how the time is shown; Duration: None, or SinceBoot for a time since the device started
     long unitsPerSecond; // Duration
     string[] labels; // Enum
     bool byLevel; // the cell is colored by the level of its record (an HTTP status)

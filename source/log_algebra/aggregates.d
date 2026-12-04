@@ -275,7 +275,7 @@ Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, im
 
 //! @returns the rows of `table` by the field `field`, ascending or `descending`, stable; a cell
 //!   of no value last either way
-//! @throws CoreException (badArgument) for a field not there, or of sets or spans
+//! @throws CoreException (badArgument) for a field not there, or of sets
 Caveated!Table sortBy(const Caveated!Table table, string field, bool descending = false)
 {
     import log_algebra.core_error : badArgument;
@@ -291,7 +291,7 @@ Caveated!Table sortBy(const Caveated!Table table, string field, bool descending 
     const at = t.fieldIndex(field);
     if (at < 0)
         throw badArgument(op, "the table has no field " ~ field, "its fields: " ~ fieldNamesOf(t));
-    if (t.fields[at].type == CellType.records || t.fields[at].type == CellType.spans)
+    if (t.fields[at].type == CellType.records)
         throw badArgument(op, "the field " ~ field ~ " holds sets: they have no order", "sort by another field");
     // -1, 0, 1 as `x` goes before, with or after `y` ascending; no value after any value
     int compared(ref const Cell x, ref const Cell y)
@@ -389,7 +389,7 @@ version (unittest)
         string[] texts;
         foreach (row; 0 .. table.rowCount)
             texts ~= table.cell(row, at).match!((NoValue _) => "-", (long n) => n.to!string, (string s) => s,
-                (const ComputedRecords r) => r.numbers.array.to!string, _ => "?");
+                (const ComputedRecords r) => r.numbers.array.to!string);
         return texts;
     }
 

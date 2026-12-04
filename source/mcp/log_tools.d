@@ -323,6 +323,7 @@ private JSONValue logData(const ref LogInfo info)
 private ToolResult columnsResult(const ref LogInfo info)
 {
     import log_core.log_format : ColumnKind;
+    import log_core.log_message : TimeKind;
     import log_core.rule_filter : checksOf, levelNames;
     import mcp.session : ToolResult;
     import std.algorithm.iteration : map;
@@ -362,7 +363,9 @@ private ToolResult columnsResult(const ref LogInfo info)
             what = "integer, written in hex";
             break;
         case ColumnKind.Duration:
-            what = format!"duration in seconds (to 1/%s s)"(column.unitsPerSecond);
+            what = column.timeKind == TimeKind.SinceBoot // the timestamp of DLT: of each ECU its own
+                ? format!"seconds since its device started (to 1/%s s), of each device its own"(column.unitsPerSecond)
+                : format!"duration in seconds (to 1/%s s)"(column.unitsPerSecond);
             item["unitsPerSecond"] = column.unitsPerSecond;
             break;
         case ColumnKind.Enum:
@@ -702,6 +705,8 @@ unittest
     assert(columns.text.canFind("\nlevel (Level): level: fatal, error, warn, info, debug, verbose"));
     assert(columns.text.canFind("\ntime (Time): date and time, local with the UTC offset; can't be filtered"));
     assert(columns.text.canFind("\npayload (Payload): the text of the record; checks: equals, contains, regex"));
+    assert(columns.text.canFind("\ntimestamp (Timestamp): seconds since its device started (to 1/10000 s), "
+        ~ "of each device its own"), columns.text);
 
     auto items = columns.structured["columns"].array;
     assert(columns.structured["log"].integer == id && items.length > 5);
