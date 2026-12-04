@@ -263,7 +263,7 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
         if (n < records.first)
             continue; // gone with the head of a stream: its caveat says so
         if (records.givesUp(() => stop.requested))
-            return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop.reason), null);
+            return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop), null);
         JSONValue item;
         if (!rows.add(recordText(line, records, n, msg, item), item))
             break;
@@ -294,7 +294,7 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
     if (record.record < records.first)
         return notedResult(head ~ ": gone with the head of the stream", "", "", data);
     if (records.givesUp(() => stop.requested))
-        return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop.reason), null);
+        return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop), null);
     LogMessage!wchar msg;
     auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
     JSONValue item;

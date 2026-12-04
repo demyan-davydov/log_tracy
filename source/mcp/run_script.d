@@ -304,12 +304,14 @@ package final class ScriptRunner
         import mcp.session : ToolError;
 
         // Its time from now: the turn is taken
-        auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing);
+        // The limits of the passes are the stop's: null as `grown` below lifts them (the engine keeps none)
+        auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing, null, _settings.limits);
         auto scriptLogs = new ScriptLogs(_logs, _session.zones, partial, () => stop.requested);
         scope (exit)
             scriptLogs.close();
         // No counter of the records read: nothing tells the progress of a program
-        auto evaluation = new Evaluation(&scriptLogs.open, ScanResources(pool, null, () => stop.requested));
+        auto evaluation = new Evaluation(&scriptLogs.open, ScanResources(pool, null, () => stop.requested,
+            &stop.grown));
         scope (exit)
             evaluation.close(); // first: the leases of the evaluation, then those of the answer
         auto host = ScriptHost(evaluation, stop, pool.priority, &valueNamed);
@@ -462,6 +464,22 @@ unittest
     f.settings.time = 100.msecs;
     const result = f.call(Fixture.program("for (;;);"));
     assert(result.isError && result.structured["error"]["kind"].str == "timeout", result.text);
+}
+
+@("run_script: a pass past the groups its settings allow ends the program with an error of memory")
+unittest
+{
+    auto f = Fixture.make("pass_limits");
+    scope (exit)
+        f.close();
+    const id = f.openText(100);
+    f.settings.limits.passGroups = 10;
+    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).groupBy(re("line (\\d+)"), 1);`));
+    const error = result.structured["error"];
+    assert(result.isError && error["kind"].str == "memory" && error["where"].str == "groupBy", result.text);
+    assert(result.text.canFind("more than 10 groups in one pass"), result.text);
+    f.settings.limits.passGroups = 100;
+    assert(!f.call(Fixture.program(`return logs(` ~ id ~ `).groupBy(re("line (\\d+)"), 1);`)).isError);
 }
 
 @("run_script: a program cancelled with its call stops")

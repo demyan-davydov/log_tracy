@@ -140,12 +140,14 @@ version (unittest)
 
         @disable this(this);
 
-        this(RecordStore[DocumentId] stores)
+        //! @param cancelled, grown - those of its scans (ScanResources); null: none
+        this(RecordStore[DocumentId] stores, bool delegate() cancelled = null,
+            bool delegate(in imported!"log_algebra.leased_log".PassGrowth) grown = null)
         {
             pool = new TaskPool(2);
             progress = new ScanProgress;
             logs = new TestLogs(stores);
-            evaluation = new Evaluation(&logs.open, ScanResources(pool, progress));
+            evaluation = new Evaluation(&logs.open, ScanResources(pool, progress, cancelled, grown));
         }
 
         ~this()

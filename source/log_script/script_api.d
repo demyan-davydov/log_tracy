@@ -157,14 +157,14 @@ package Value guarded(ref Context context, string op, scope Value delegate(ref S
 
     auto run = cast(ScriptRun*) JS_GetContextOpaque(context.handle);
     if (!run.faults.failed && run.stop.requested)
-        run.faults.latch(stoppedError(run.stop.reason, op));
+        run.faults.latch(stoppedError(run.stop, op));
     if (run.faults.failed)
         return halted(context, run.faults.fault.message);
     try
     {
         auto result = call(*run);
         if (run.stop.requested)
-            run.faults.latch(stoppedError(run.stop.reason, op));
+            run.faults.latch(stoppedError(run.stop, op));
         return run.faults.failed ? halted(context, run.faults.fault.message) : result;
     }
     catch (JSException e) // of JS itself, called back by a conversion
@@ -175,7 +175,7 @@ package Value guarded(ref Context context, string op, scope Value delegate(ref S
         error.where = op; // the call of the program, not the operation of the engine it made
         if (error.kind == CoreErrorKind.badArgument)
             return refused(context, error);
-        run.faults.latch(error, run.stop.reason);
+        run.faults.latch(error, run.stop);
         return halted(context, run.faults.fault.message);
     }
 }

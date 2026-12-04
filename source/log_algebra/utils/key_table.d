@@ -57,6 +57,12 @@ struct KeyTable(alias hash = utils.hash64.hashOf)
         return _items;
     }
 
+    //! @returns the bytes it has taken: its places, its keys (their room too) and the blocks of their bytes
+    size_t memoryBytes() const pure nothrow @nogc @safe
+    {
+        return _capacity * uint.sizeof + _room * Entry.sizeof + _arena.memoryBytes;
+    }
+
     //! @returns the number of the key of `bytes`, `item` counted in it; `fresh` true if the key is
     //!   new. Items come in increasing order
     uint add(scope const(ubyte)[] bytes, size_t item, out bool fresh) nothrow @nogc
@@ -193,8 +199,15 @@ private struct ByteArena
     private size_t _room;
     private size_t _used; // of the last block, if it is a shared one
     private bool _lastShared;
+    private size_t _taken; // bytes of its blocks and of their list
 
     @disable this(this);
+
+    // The bytes it has taken
+    size_t memoryBytes() const pure nothrow @nogc @safe
+    {
+        return _taken;
+    }
 
     ~this() nothrow @nogc
     {
@@ -237,8 +250,10 @@ private struct ByteArena
         auto block = cast(ubyte*) malloc(size);
         if (block is null)
             onOutOfMemoryError();
+        _taken += size;
         if (_blocks.length == _room) // twice the room: a list of many long keys is not copied a key
         {
+            _taken += (_room ? _room : 16) * (ubyte*).sizeof;
             _room = _room ? _room * 2 : 16;
             auto grown = cast(ubyte**) realloc(_blocks.ptr, _room * (ubyte*).sizeof);
             if (grown is null)
@@ -368,4 +383,21 @@ unittest
 unittest
 {
     assert(KeyTable!().Entry.sizeof == 32);
+}
+
+@("KeyTable.memoryBytes: nothing taken before a key; its places, keys and their bytes after")
+unittest
+{
+    KeyTable!() table;
+    assert(table.memoryBytes == 0);
+    bool fresh;
+    table.add(key("a"), 0, fresh);
+    const one = table.memoryBytes;
+    assert(one >= 64 * uint.sizeof + 64 * KeyTable!().Entry.sizeof + 64 * 1024, "the first places, entries, block");
+    foreach (i; 1 .. 10_000)
+        table.add(cast(immutable(ubyte)[]) [cast(ubyte) i, cast(ubyte)(i >> 8)], i, fresh);
+    assert(table.memoryBytes >= 10_000 * (2 * uint.sizeof + KeyTable!().Entry.sizeof), "grows with the keys");
+    auto long_ = new ubyte[100_000];
+    table.add(long_, 10_000, fresh);
+    assert(table.memoryBytes >= 10_000 * KeyTable!().Entry.sizeof + 100_000, "a long key's block counted");
 }
