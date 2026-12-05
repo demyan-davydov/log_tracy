@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Log Tracy: DLT Viewer and Log Viewer for huge logs</title>
-<meta name="description" content="Log Tracy is a modern DLT Viewer and Log Viewer, an investigation tool for DLT and other logs of many gigabytes. Free, for macOS, Linux and Windows.">
+<title>Log Tracy: DLT Viewer alternative and log viewer for huge logs</title>
+<meta name="description" content="Log Tracy is a modern DLT log viewer, a DLT Viewer alternative for Diagnostic Log and Trace (AUTOSAR DLT) files, logcat and other logs of many gigabytes. Free, for macOS, Linux and Windows.">
 <link rel="stylesheet" href="style.css">
 <script type="application/ld+json">
 {
@@ -13,6 +13,7 @@
   "name": "Log Tracy",
   "alternateName": ["LogTracy", "log-tracy", "log_tracy"],
   "description": "A DLT Viewer and Log Viewer, an investigation tool for DLT and other logs of many gigabytes.",
+  "keywords": "DLT viewer, DLT log viewer, DLT Viewer alternative, Diagnostic Log and Trace, AUTOSAR DLT, .dlt file viewer, logcat viewer, large log file viewer, automotive log analysis",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
   "url": "https://demyan-davydov.github.io/log_tracy/",
@@ -39,8 +40,8 @@
   <section class="hero wrap">
     <h1>A modern viewer and investigation tool for DLT and other logs</h1>
     <p class="lead">A DLT Viewer and Log Viewer built for digging into a failure, not just watching
-      log levels go by. Opens DLT and text logs of many gigabytes on macOS, Linux and
-      Windows.</p>
+      log levels go by. Opens DLT (Diagnostic Log and Trace, the AUTOSAR logging format), logcat
+      and text logs of many gigabytes on macOS, Linux and Windows.</p>
     <p><a class="button" href="#download">Download</a>
        <a class="button ghost" href="https://github.com/demyan-davydov/log_tracy">Source on GitHub</a></p>
     <img class="shot" src="screenshot.png" width="1600"
@@ -113,9 +114,9 @@
   </section>
 
   <section id="dlt" class="wrap">
-    <h2>DLT Viewer features</h2>
+    <h2>DLT log viewer: Diagnostic Log and Trace</h2>
     <ul class="list">
-      <li>Binary DLT, protocol versions 1 and 2.</li>
+      <li>Binary DLT files (<code>.dlt</code>), protocol versions 1 and 2.</li>
       <li><strong>Non-verbose messages decoded.</strong> Load the FIBEX of the firmware (a file or
         a folder of them): non-verbose messages get their AppId, CtxId, level and text, and
         filters and search work on them. The log is shown while the FIBEX is being read.</li>
@@ -131,7 +132,7 @@
   </section>
 
   <section id="sources" class="wrap">
-    <h2>Log Viewer: logs and sources</h2>
+    <h2>Log file viewer: formats and sources</h2>
     <ul class="list">
       <li><strong>Formats.</strong> DLT, Android logcat, kernel log (dmesg), syslog, web server
         access logs, CAN traces (candump, Vector ASC) and plain text. The format is detected by
@@ -166,6 +167,34 @@
         <code>log_tracy.exe</code>. The program isn't signed: on the first start SmartScreen
         warns about it, "More info", then "Run anyway".</li>
     </ul>
+  </section>
+
+  <section id="alternatives" class="wrap">
+    <h2>Inspired by, and alongside: other DLT viewers</h2>
+    <p>Looking for a DLT Viewer alternative? Here are the tools I know and how Log Tracy relates
+      to them.</p>
+    <div class="grid">
+      <article>
+        <h3><a href="https://github.com/COVESA/dlt-viewer">DLT Viewer</a></h3>
+        <p>The de facto standard of the DLT world, from COVESA: it opens everything, talks to the
+          ECU directly, sets log levels and has plugins. Need to control a target? Use it. It is
+          also the reason Log Tracy exists: its interface leaves much to be desired, and really big
+          files are a struggle. Enough painful hours with both made me write my own viewer.</p>
+      </article>
+      <article>
+        <h3><a href="https://github.com/esrlabs/chipmunk">Chipmunk</a></h3>
+        <p>A fast log viewer from ESR Labs, written in Rust and remarkably careful with memory.
+          Huge files, DLT and SOME/IP, many kinds of sources. A fine tool; I just find it less
+          comfortable for the way I investigate, and Log Tracy is built around that way.</p>
+      </article>
+      <article>
+        <h3><a href="https://github.com/indagium/indagium">Indagium</a></h3>
+        <p>An Android log viewer and logcat analyzer that opens DLT too: crashes, ANRs,
+          bugreports, an AI assistant. It can do almost anything with a log, but it doesn't seem
+          built for big files: in my tests it took a lot of memory and couldn't open the largest
+          ones. And its interface felt crowded to me.</p>
+      </article>
+    </div>
   </section>
 </main>
 
