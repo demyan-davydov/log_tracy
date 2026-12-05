@@ -21,7 +21,7 @@ package Value aroundMethod(Context context, ref JsRecords self, scope Value[] ar
 
     return guarded(context, "around", (ref ScriptRun run) {
         enum op = "around", usage = "set.around(5000, 5000): windows of time from 5 s before to 5 s after each "
-            ~ "record of the set; logs(2).within(windows): the records of log 2 in them";
+            ~ "record of the set; logs(2).records().within(windows): the records of log 2 in them";
         if (args.length != 2)
             throw badArgument(op, "it takes the milliseconds before and after each record", usage);
         const before = durationOf(args[0], op, usage), after = durationOf(args[1], op, usage);
@@ -52,7 +52,7 @@ package Value withinMethod(Context context, ref JsRecords self, scope Value[] ar
     import log_algebra.time_operations : within;
 
     return guarded(context, "within", (ref ScriptRun run) {
-        enum op = "within", usage = `logs(2).within(logs(1).where(text(re("restart"))).around(5000, 5000)): the `
+        enum op = "within", usage = `logs(2).records().within(logs(1).records().where(text(re("restart"))).around(5000, 5000)): the `
             ~ `records of log 2 within 5 s of a restart in log 1`;
         if (args.length == 1)
         {
@@ -223,23 +223,23 @@ version (unittest)
 @("around: a window of time around each record of the set, those that overlap joined")
 unittest
 {
-    assert(windowsOf(runOver(twoLogs, `return logs(1).around(2000, 1000);`))
+    assert(windowsOf(runOver(twoLogs, `return logs(1).records().around(2000, 1000);`))
         == [[8 * second, 11 * second], [18 * second, 21 * second], [28 * second, 31 * second]]);
-    assert(windowsOf(runOver(twoLogs, `return logs(1).around(6000, 5000);`)) == [[4 * second, 35 * second]], "joined");
-    assert(windowsOf(runOver(twoLogs, `return logs(1).slice(0, 0).around(1, 1);`)).length == 0, "an empty set");
+    assert(windowsOf(runOver(twoLogs, `return logs(1).records().around(6000, 5000);`)) == [[4 * second, 35 * second]], "joined");
+    assert(windowsOf(runOver(twoLogs, `return logs(1).records().slice(0, 0).around(1, 1);`)).length == 0, "an empty set");
 }
 
 @("around: milliseconds of 0 or more before and after")
 unittest
 {
     foreach (args; [``, `1`, `"1", 1`, `1, null`, `1, 2, 3`, `-1, 0`, `0, -1`])
-        refusedWithHint(twoLogs, `return logs(1).around(` ~ args ~ `);`, "around");
+        refusedWithHint(twoLogs, `return logs(1).records().around(` ~ args ~ `);`, "around");
 }
 
 @("timeWindow: one window from a time to a time, both included; from after to a wrong argument")
 unittest
 {
-    foreach (from; [`10000`, `new Date(10000)`, `logs(1).firstTimeUtc()`])
+    foreach (from; [`10000`, `new Date(10000)`, `logs(1).records().firstTimeUtc()`])
         assert(windowsOf(runOver(twoLogs, `return timeWindow(` ~ from ~ `, 12500);`))
             == [[10 * second, 12 * second + second / 2]], from);
     foreach (args; [``, `1`, `"a", 2`, `2, 1`])
@@ -249,18 +249,18 @@ unittest
 @("within: the records of a set of any log within windows, by the clock of their log")
 unittest
 {
-    assert(recordsOf(runOver(twoLogs, `return logs(2).within(logs(1).around(2000, 0));`)) == [0, 1]);
-    assert(recordsOf(runOver(twoLogs, `return logs(1).within(timeWindow(15000, 25000));`)) == [1]);
-    assert(recordsOf(runOver(twoLogs, `return logs(1).slice(1, 2).within(logs(2).around(0, 1000));`))
+    assert(recordsOf(runOver(twoLogs, `return logs(2).records().within(logs(1).records().around(2000, 0));`)) == [0, 1]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().within(timeWindow(15000, 25000));`)) == [1]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().slice(1, 2).within(logs(2).records().around(0, 1000));`))
         == [1]);
-    foreach (args; [``, `1`, `logs(2)`, `logs(2).around(1, 1), 1`])
-        refusedWithHint(twoLogs, `return logs(1).within(` ~ args ~ `);`, "within");
+    foreach (args; [``, `1`, `logs(2).records()`, `logs(2).records().around(1, 1), 1`])
+        refusedWithHint(twoLogs, `return logs(1).records().within(` ~ args ~ `);`, "within");
 }
 
 @("windows: count, and the window at a position as {from, to} of times, null past the end")
 unittest
 {
-    enum w = `const w = logs(1).around(2000, 1000);`;
+    enum w = `const w = logs(1).records().around(2000, 1000);`;
     assert(numberOf(runOver(twoLogs, w ~ `return w.count();`)) == 3);
     assert(scalarOf!Moment(runOver(twoLogs, w ~ `return w.at(1).from;`)) == Moment(18 * second));
     assert(numberOf(runOver(twoLogs, w ~ `return w.at(2).to - w.at(0).from;`)) == 23_000);
@@ -273,42 +273,42 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 1024;
-    const made = runOver(twoLogs, `for (let k = 0; k < 100; ++k) logs(1).around(0, 0); return 1;`, limits);
+    const made = runOver(twoLogs, `for (let k = 0; k < 100; ++k) logs(1).records().around(0, 0); return 1;`, limits);
     assert(!made.ok && made.error.kind == ScriptErrorKind.memory, "3 windows of 16 bytes, 100 times");
 }
 
 @("precededBy: the records with a record of another set at most dt before them")
 unittest
 {
-    assert(recordsOf(runOver(twoLogs, `return logs(1).precededBy(logs(2), 2000);`)) == [0, 1]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().precededBy(logs(2).records(), 2000);`)) == [0, 1]);
 }
 
 @("notPrecededBy: the records with a time and no record of another set at most dt before them")
 unittest
 {
-    assert(recordsOf(runOver(twoLogs, `return logs(1).notPrecededBy(logs(2), 2000);`)) == [2]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().notPrecededBy(logs(2).records(), 2000);`)) == [2]);
 }
 
 @("followedBy: the records with a record of another set at most dt after them, a record not its own")
 unittest
 {
-    assert(recordsOf(runOver(twoLogs, `return logs(1).followedBy(logs(2), 5000);`)) == [1]);
-    assert(recordsOf(runOver(twoLogs, `return logs(1).followedBy(logs(1), 10000);`)) == [0, 1], "not its own");
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().followedBy(logs(2).records(), 5000);`)) == [1]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().followedBy(logs(1).records(), 10000);`)) == [0, 1], "not its own");
 }
 
 @("notFollowedBy: the records with a time and no record of another set at most dt after them")
 unittest
 {
-    assert(recordsOf(runOver(twoLogs, `return logs(1).notFollowedBy(logs(2), 5000);`)) == [0, 2]);
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().notFollowedBy(logs(2).records(), 5000);`)) == [0, 2]);
 }
 
 @("neighbours: a set, milliseconds of 0 or more, {undecided} true or false only, in each of the four calls")
 unittest
 {
     foreach (op; ["precededBy", "followedBy", "notPrecededBy", "notFollowedBy"])
-        foreach (args; [``, `logs(2)`, `1, 1`, `logs(2), "1"`, `logs(2), -1`, `logs(2), 1, 2`,
-                `logs(2), 1, {undecided: 1}`, `logs(2), 1, {}, 2`])
-            refusedWithHint(twoLogs, `return logs(1).` ~ op ~ `(` ~ args ~ `);`, op);
+        foreach (args; [``, `logs(2).records()`, `1, 1`, `logs(2).records(), "1"`, `logs(2).records(), -1`, `logs(2).records(), 1, 2`,
+                `logs(2).records(), 1, {undecided: 1}`, `logs(2).records(), 1, {}, 2`])
+            refusedWithHint(twoLogs, `return logs(1).records().` ~ op ~ `(` ~ args ~ `);`, op);
 }
 
 @("notFollowedBy: of a growing log, the records not decided yet marked, and given with {undecided: true}")
@@ -322,16 +322,16 @@ unittest
         return [DocumentId(1): canStore([10, 20, 30]), DocumentId(2): y];
     }
 
-    const decided = runOver(growing, `return logs(1).notFollowedBy(logs(2), 3000);`);
+    const decided = runOver(growing, `return logs(1).records().notFollowedBy(logs(2).records(), 3000);`);
     assert(recordsOf(decided) == [0, 1] && decided.value.caveats.undecided, "30 + 3 is past the last time, 25");
-    assert(recordsOf(runOver(growing, `return logs(1).notFollowedBy(logs(2), 3000, {undecided: true});`)) == [2]);
-    assert(recordsOf(runOver(growing, `return logs(1).notFollowedBy(logs(2), 3000, {undecided: false});`)) == [0, 1]);
+    assert(recordsOf(runOver(growing, `return logs(1).records().notFollowedBy(logs(2).records(), 3000, {undecided: true});`)) == [2]);
+    assert(recordsOf(runOver(growing, `return logs(1).records().notFollowedBy(logs(2).records(), 3000, {undecided: false});`)) == [0, 1]);
 }
 
 @("neighbours: logs of clocks not aligned are related, the result marked")
 unittest
 {
-    const o = run(`return logs(1).precededBy(logs(2), 1000);`); // logcat of no year, candump in UTC
+    const o = run(`return logs(1).records().precededBy(logs(2).records(), 1000);`); // logcat of no year, candump in UTC
     assert(o.ok && o.value.caveats.unaligned == [DocumentId(1), DocumentId(2)], o.error.message);
 }
 
@@ -339,10 +339,10 @@ unittest
 unittest
 {
     auto stores = [DocumentId(1): canStore([10, 20, 30]), DocumentId(2): canStore([13, 23, 33.5])];
-    const t = tableOf(runOver(stores, `return logs(1).clockOffsets(logs(2));`));
+    const t = tableOf(runOver(stores, `return logs(1).records().clockOffsets(logs(2).records());`));
     assert(t.rowCount == 1 && t.fields.length == 6 && t.fields[0].name == "pairs");
-    assert(numberOf(runOver(stores, `return logs(1).clockOffsets(logs(2)).at(0).median;`)) == 3000);
-    assert(numberOf(runOver(stores, `return logs(1).clockOffsets(logs(2)).at(0).max;`)) == 3500);
-    foreach (args; [``, `1`, `logs(2), 1`])
-        refusedWithHint(stores, `return logs(1).clockOffsets(` ~ args ~ `);`, "clockOffsets");
+    assert(numberOf(runOver(stores, `return logs(1).records().clockOffsets(logs(2).records()).at(0).median;`)) == 3000);
+    assert(numberOf(runOver(stores, `return logs(1).records().clockOffsets(logs(2).records()).at(0).max;`)) == 3500);
+    foreach (args; [``, `1`, `logs(2).records(), 1`])
+        refusedWithHint(stores, `return logs(1).records().clockOffsets(` ~ args ~ `);`, "clockOffsets");
 }

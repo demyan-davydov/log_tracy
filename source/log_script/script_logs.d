@@ -1,0 +1,496 @@
+//! The logs of a program: logs(n) gives the log n (Log), not a set of its records. Its records
+//! are records() (or records(from, to): numbered from to), and its properties are its methods:
+//! number, count, growing, firstRecordNumber, columns (as get_columns writes them), timeKind and
+//! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
+//! UTC; null: as the log says), timeZone() reads it. The host keeps a zone for the next programs
+//! (ScriptHost.zoneGiven), and the log reads its times by it from then on (LogSource.reclock); what
+//! was read before stays as it was (docs/stories/scripts.md, the clocks of logs). A method of a set
+//! called on a log is a wrong argument that says so; set.log() is the log of a set.
+module log_script.script_logs;
+
+import domain.document_id : DocumentId;
+import log_algebra.clock : LogClock;
+import log_algebra.core_error : badArgument;
+import log_script.script_api : guarded, JsRecords, plain, plainNull, records, ScriptRun;
+import quickjs_ng;
+import std.typecons : Nullable;
+
+//! The zones a log may be given, minutes east of UTC: from UTC-12:00 to UTC+14:00
+enum int westmostZone = -12 * 60, eastmostZone = 14 * 60;
+
+//! A log of a program: logs(n)
+package struct JsLog
+{
+    DocumentId id;
+}
+
+//! The methods of a set a log doesn't have: called on a log, each says its records are records()
+package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "firstBootTimeMs",
+    "lastBootTimeMs", "at", "materialize", "first", "last", "union", "intersection", "difference", "after", "before",
+    "rank", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
+    "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns"];
+
+package Value logsFunction(Context context, Value, scope Value[] args)
+{
+    return guarded(context, "logs", (ref ScriptRun run) {
+        if (args.length != 1)
+            throw badArgument("logs", "it takes the number of one log", "logs(1)");
+        const id = logOf(args[0], "logs", "logs(1)");
+        run.logs.of(id, "logs"); // read now: a log not open stops the program here, as before
+        return run.classes.log.wrap(context, JsLog(id));
+    });
+}
+
+//! @returns the log a program names by its number, from 1
+//! @throws CoreException (badArgument) for anything else
+package DocumentId logOf(ref Value v, string op, string usage)
+{
+    if (v.isNumber)
+    {
+        const number = v.to!double;
+        if (number >= 1 && number <= uint.max && number == cast(long) number)
+            return DocumentId(cast(uint) number);
+    }
+    throw badArgument(op, "a log is named by its number, from 1", usage);
+}
+
+// The records of a log: all of them, or those numbered from to
+package Value logRecordsMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    import log_algebra.operations : all;
+    import log_script.script_sets : numbered;
+
+    return guarded(context, "records", (ref ScriptRun run) {
+        enum usage = "logs(1).records(): all its records; logs(1).records(100, 200): those numbered 100 to 200";
+        auto whole = all(run.logs, self.id);
+        return records(context, run, args.length == 0 ? whole : numbered(run, whole, args, usage));
+    });
+}
+
+package Value numberMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    return guarded(context, "number", (ref ScriptRun run) {
+        noArguments(args, "number");
+        return context.make(cast(double) self.id.toInt);
+    });
+}
+
+// How many records a log has, as records().count() tells it: those gone from its head not counted
+package Value logCountMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    import log_algebra.aggregates : count;
+    import log_algebra.operations : all;
+
+    return guarded(context, "count", (ref ScriptRun run) {
+        noArguments(args, "count");
+        const found = count(all(run.logs, self.id));
+        return plain(context, run, cast(double) found.value.value, found.caveats);
+    });
+}
+
+// Whether more records may come: a stream, a file written on or not read whole (LogReading.growing)
+package Value growingMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    return guarded(context, "growing", (ref ScriptRun run) {
+        noArguments(args, "growing");
+        return context.make(run.logs.of(self.id, "growing").reading.growing);
+    });
+}
+
+// The number of the first record a log still has: 0 of a file, past those gone of a stream
+package Value firstRecordNumberMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    return guarded(context, "firstRecordNumber", (ref ScriptRun run) {
+        noArguments(args, "firstRecordNumber");
+        return context.make(cast(double) run.logs.of(self.id, "firstRecordNumber").reading.first);
+    });
+}
+
+// The columns of a log as get_columns writes them (mcp/log_tools): id, title, kind, and the time of a
+// time column
+package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    import log_core.log_format : ColumnKind, columnKindName;
+    import log_core.log_message : timeKindName;
+
+    return guarded(context, "columns", (ref ScriptRun run) {
+        noArguments(args, "columns");
+        auto written = context.newArray();
+        foreach (i, ref column; run.logs.of(self.id, "columns").columns)
+        {
+            auto item = context.newObject();
+            item["id"] = context.make(column.id);
+            item["title"] = context.make(column.title);
+            item["kind"] = context.make(columnKindName(column.kind));
+            if (column.kind == ColumnKind.Time)
+                item["time"] = context.make(timeKindName(column.timeKind));
+            written[i] = item;
+        }
+        return written;
+    });
+}
+
+// How a log reads its time, as get_columns writes the time of a column: absolute, local,
+// localnoyear, sinceboot, none (a log of no time)
+package Value timeKindMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    import log_core.log_message : timeKindName;
+
+    return guarded(context, "timeKind", (ref ScriptRun run) {
+        noArguments(args, "timeKind");
+        return context.make(timeKindName(run.logs.of(self.id, "timeKind").reading.clock.reading));
+    });
+}
+
+// The log of a set
+package Value setLogMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return guarded(context, "log", (ref ScriptRun run) {
+        noArguments(args, "log");
+        return run.classes.log.wrap(context, JsLog(self.set.value.reading.log.log));
+    });
+}
+
+// A method of a set called on a log: a wrong argument that says its records are records()
+package Value notOfLogMethod(string op)(Context context, ref JsLog self, scope Value[] args)
+{
+    import std.format : format;
+
+    return guarded(context, op, (ref ScriptRun run) {
+        throw badArgument(op, "a log is not a set of records",
+            format!"logs(%s).records().%s(...): %s of its records"(self.id.toInt, op, op));
+        return Value.init;
+    });
+}
+
+// What JSON.stringify of a log refuses: written out it would be its fields, nothing a program reads
+package Value logToJsonMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    return guarded(context, "toJSON", (ref ScriptRun run) {
+        throw badArgument("toJSON", "a log is not written out as JSON",
+            "write out its properties: number(), count(), growing(), firstRecordNumber(), columns(), timeKind()");
+        return Value.init;
+    });
+}
+
+package Value setTimeZoneMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    import std.format : format;
+
+    return guarded(context, "setTimeZone", (ref ScriptRun run) {
+        enum op = "setTimeZone", usage = "logs(1).setTimeZone(120): its times are written at UTC+2;"
+            ~ " setTimeZone(null): as the log says";
+        if (args.length != 1)
+            throw badArgument(op, "it takes the zone: minutes east of UTC, or null", usage);
+        const minutes = zoneOf(args[0], op, usage);
+        const id = self.id;
+        auto log = run.logs.of(id, op);
+        if (!log.reading.clock.takesZone)
+            throw badArgument(op, format!"log %s takes no zone: its time %s"(id.toInt, whyNoZone(log.reading.clock)),
+                "a zone is given to a log of a date and a time with a year, of UTC or local");
+        if (run.zoneGiven !is null)
+            run.zoneGiven(id, minutes);
+        log.reclock(minutes.isNull ? LogClock.init : LogClock.zoned(minutes.get));
+        return context.make(null);
+    });
+}
+
+package Value timeZoneMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    import log_algebra.caveats : Caveats;
+
+    return guarded(context, "timeZone", (ref ScriptRun run) {
+        if (args.length)
+            throw badArgument("timeZone", "it takes no arguments", "logs(1).timeZone()");
+        const zone = run.logs.of(self.id, "timeZone").reading.clock.zoneMinutes;
+        return zone.isNull ? plainNull(context, run, Caveats.init) : plain(context, run, zone.get, Caveats.init);
+    });
+}
+
+// A call of no arguments given some: a wrong argument
+private void noArguments(scope Value[] args, string op)
+{
+    if (args.length)
+        throw badArgument(op, "it takes no arguments", "logs(1)." ~ op ~ "()");
+}
+
+// The zone a program gives: whole minutes east of UTC within the zones there are, or null
+private Nullable!int zoneOf(ref Value v, string op, string usage)
+{
+    if (v.isNull)
+        return Nullable!int.init;
+    if (v.isNumber)
+    {
+        const number = v.to!double;
+        if (number >= westmostZone && number <= eastmostZone && number == cast(int) number)
+            return Nullable!int(cast(int) number);
+    }
+    throw badArgument(op, "a zone is whole minutes east of UTC, from -720 to 840, or null", usage);
+}
+
+// Why a log of the clock `clock` takes no zone
+private string whyNoZone(in LogClock clock)
+{
+    import log_core.log_message : TimeKind;
+
+    final switch (clock.reading)
+    {
+    case TimeKind.LocalNoYear:
+        return "has no year: whatever the zone, it is not on the time of other logs";
+    case TimeKind.SinceBoot:
+        return "is since boot: another axis, not a zone";
+    case TimeKind.None:
+    case TimeKind.Absolute:
+    case TimeKind.Local:
+        return "is none";
+    }
+}
+
+version (unittest)
+{
+    import core.time : seconds;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.value : Moment;
+    import log_script.script_error : ScriptErrorKind;
+    import log_script.script_run;
+    import log_script.script_stop : ScriptStop;
+    import std.algorithm.searching : canFind;
+
+    // A zone the host was told of
+    struct Given
+    {
+        DocumentId log;
+        Nullable!int minutes;
+    }
+
+    // A run over the test logs whose host keeps the zones given in `given`
+    ScriptOutcome runZoned(string code, ref Given[] given)
+    {
+        auto t = TestEvaluation(testStores());
+        auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+        Given[]* kept = &given;
+        host.zoneGiven = (DocumentId log, Nullable!int minutes) { *kept ~= Given(log, minutes); };
+        return runScript(code, host);
+    }
+}
+
+@("logs: a log, not a set: its records are records()")
+unittest
+{
+    assert(numberOf(run(`return logs(1) instanceof Object && typeof logs(1).records === "function" ? 1 : 0;`)) == 1);
+    assert(recordsOf(run(`return logs(1).records();`)) == [0, 1, 2, 3]);
+    assert(numberOf(run(`return logs(1).number();`)) == 1);
+}
+
+@("logs: a number of no log, a log closed, refused at logs(n) itself")
+unittest
+{
+    foreach (code; [`logs(0);`, `logs(1.5);`, `logs("1");`, `logs();`])
+    {
+        const error = errorOf(run(code ~ " return 1;"));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "logs", code);
+    }
+    const closed = errorOf(run(`try { logs(7); } catch (e) {} return 1;`));
+    assert(closed.kind == ScriptErrorKind.logClosed && closed.where == "logs", closed.message);
+}
+
+@("Log: a method of a set is a wrong argument that says its records are records()")
+unittest
+{
+    foreach (op; ["where", "slice", "groupBy", "firstTimeUtc", "at", "within", "timeRange", "materialize"])
+    {
+        const error = errorOf(run(`return logs(1).` ~ op ~ `(1);`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == op
+            && error.hint.canFind("logs(1).records()."), op ~ ": " ~ error.message ~ " | " ~ error.hint);
+    }
+}
+
+@("Log: every method of a set but those of a log too is a wrong argument that says records(); none missed")
+unittest
+{
+    // A method added to RecordSet and not to setOnlyMethods would be a bare TypeError on a log
+    const code = `const ofLog = new Set(["count", "log", "records", "toJSON", "constructor"]);`
+        ~ ` const names = Object.getOwnPropertyNames(Object.getPrototypeOf(logs(1).records()))`
+        ~ `.filter(n => !ofLog.has(n));`
+        ~ ` const refused = names.filter(n => { try { logs(1)[n](); return false; }`
+        ~ ` catch (e) { return e.name === "BadArgument" && e.hint.includes("logs(1).records()."); } });`
+        ~ ` return refused.length === names.length ? names.length : -1;`;
+    assert(numberOf(run(code)) == setOnlyMethods.length);
+}
+
+@("records: of a log all its records, or those numbered from to; one argument a wrong argument")
+unittest
+{
+    assert(recordsOf(run(`return logs(1).records(1, 2);`)) == [1, 2]);
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).records();`)) == [2, 3],
+        "of a set, none: the set itself");
+    foreach (code; [`logs(1).records(1)`, `logs(1).records().records(1)`, `logs(1).records(1, 2, 3)`])
+    {
+        const error = errorOf(run(`return ` ~ code ~ `;`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "records", code);
+    }
+}
+
+@("count: of a log, its records there are, as records().count(); a head gone told")
+unittest
+{
+    assert(numberOf(run(`return logs(1).count();`)) == 4);
+    const trimmed = run(`return logs(2).count();`);
+    assert(numberOf(trimmed) == 2 && trimmed.value.caveats.trimmed == [DocumentId(2)]);
+    assert(numberOf(run(`return logs(2).count() === logs(2).records().count() ? 1 : 0;`)) == 1);
+}
+
+@("firstRecordNumber: the number of the first record a log still has; 0 of a file")
+unittest
+{
+    assert(numberOf(run(`return logs(1).firstRecordNumber();`)) == 0);
+    assert(numberOf(run(`return logs(2).firstRecordNumber();`)) == 2);
+}
+
+@("growing: whether more records may come; not of a file read whole")
+unittest
+{
+    assert(numberOf(run(`return logs(1).growing() ? 1 : 0;`)) == 0);
+    assert(numberOf(run(`return logs(2).growing() ? 1 : 0;`)) == 1, "a stream");
+}
+
+@("columns: of a log as get_columns writes them: id, title, kind; the time of a time column")
+unittest
+{
+    const code = `const c = logs(1).columns(); const t = c.find(x => x.kind === "time");`
+        ~ ` const tag = c.find(x => x.id === "tag");`
+        ~ ` return [Array.isArray(c), tag !== undefined && tag.title.length > 0, t.time === "localnoyear",`
+        ~ ` tag.time === undefined].every(x => x) ? c.length : -1;`;
+    assert(numberOf(run(code)) > 3);
+}
+
+@("timeKind: how a log reads its time, as get_columns writes it")
+unittest
+{
+    foreach (log, expected; ["1": "localnoyear", "2": "absolute", "3": "sinceboot", "4": "local"])
+        assert(numberOf(run(`return logs(` ~ log ~ `).timeKind() === "` ~ expected ~ `" ? 1 : 0;`)) == 1, log);
+}
+
+@("log: the log of a set")
+unittest
+{
+    assert(numberOf(run(`return logs(1).records().where(col("tag").eq("Disk")).log().number();`)) == 1);
+    assert(numberOf(run(`return logs(3).records().slice(1, 1).log().timeKind() === "sinceboot" ? 1 : 0;`)) == 1);
+    assert(errorOf(run(`return logs(1).records().log(1);`)).where == "log");
+}
+
+@("install: a set has no setTimeZone, timeZone: the zone is of its log")
+unittest
+{
+    assert(numberOf(run(`return typeof logs(4).records().setTimeZone === "undefined"`
+        ~ ` && typeof logs(4).records().timeZone === "undefined" ? 1 : 0;`)) == 1);
+}
+
+@("isTimeComparable: of logs too, beside their numbers and sets")
+unittest
+{
+    assert(numberOf(run(`return isTimeComparable(logs(2), logs(2)) ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`return isTimeComparable(logs(1), 2) ? 1 : 0;`)) == 0);
+}
+
+@("Log: no value of the record sets: returned or written as JSON, a wrong argument that says what to do")
+unittest
+{
+    const returned = errorOf(run(`return logs(3);`));
+    assert(returned.message.canFind("log") && returned.hint.canFind("logs(3).records()"),
+        returned.message ~ " | " ~ returned.hint);
+    const json = errorOf(run(`JSON.stringify(logs(1)); return 1;`));
+    assert(json.kind == ScriptErrorKind.badArgument && json.where == "toJSON" && json.hint.canFind("count()")
+        && !json.hint.canFind("at("), json.hint);
+}
+
+@("timeZone: 0 for a log of UTC; null for a local time no zone was given, one without a year, since boot")
+unittest
+{
+    assert(numberOf(run(`return logs(2).timeZone();`)) == 0);
+    assert(isNone(run(`return logs(4).timeZone();`)) && isNone(run(`return logs(1).timeZone();`)));
+    assert(isNone(run(`return logs(3).timeZone();`)));
+    assert(errorOf(run(`return logs(4).timeZone(1);`)).where == "timeZone");
+}
+
+@("setTimeZone: the log reads its times by the zone from then on, and the host keeps it")
+unittest
+{
+    Given[] given;
+    enum hour = 3600 * 1_000_000_000L;
+    const local = scalarOf!Moment(run(`return logs(4).records().firstTimeUtc();`)).ns;
+    const zoned = runZoned(`const r = logs(4).setTimeZone(120); if (r !== null) throw 1;`
+        ~ ` return logs(4).records().firstTimeUtc();`, given);
+    assert(scalarOf!Moment(zoned).ns == local - 2 * hour, "14:22 at UTC+2 is 12:22 UTC");
+    assert(given == [Given(DocumentId(4), Nullable!int(120))]);
+    given = null;
+    assert(numberOf(runZoned(`logs(4).setTimeZone(120); return logs(4).timeZone();`, given)) == 120);
+    assert(numberOf(runZoned(`logs(4).setTimeZone(-90); return isTimeComparable(4, 2) ? 1 : 0;`, given)) == 1,
+        "a local time given a zone and UTC");
+}
+
+@("setTimeZone: null gives the log back the time it says: UTC, or a local time of no zone")
+unittest
+{
+    Given[] given;
+    assert(isNone(runZoned(`logs(4).setTimeZone(60); logs(4).setTimeZone(null); return logs(4).timeZone();`, given)));
+    assert(given[$ - 1] == Given(DocumentId(4), Nullable!int.init));
+    assert(numberOf(runZoned(`logs(2).setTimeZone(180); logs(2).setTimeZone(null); return logs(2).timeZone();`,
+        given)) == 0);
+}
+
+@("setTimeZone: a log of UTC takes a zone too: its device wrote a local time")
+unittest
+{
+    Given[] given;
+    assert(numberOf(runZoned(`logs(2).setTimeZone(-60); return logs(2).timeZone();`, given)) == -60);
+}
+
+@("setTimeZone: of a log, through the log of a set too; a set found before goes on by the clock of now")
+unittest
+{
+    Given[] given;
+    const code = `const a = logs(4).records().slice(0, 1); a.log().setTimeZone(60);`
+        ~ ` return a.where(text(re("usb"))).count() + logs(4).timeZone();`;
+    assert(numberOf(runZoned(code, given)) == 61);
+    assert(given == [Given(DocumentId(4), Nullable!int(60))]);
+}
+
+@("isTimeComparable: of a set found before its log was given a zone, by the zone now")
+unittest
+{
+    Given[] given;
+    assert(numberOf(runZoned(`const a = logs(4).records(); logs(4).setTimeZone(120);`
+        ~ ` return isTimeComparable(a, 2) ? 1 : 0;`, given)) == 1);
+    assert(numberOf(runZoned(`logs(4).setTimeZone(120); const a = logs(4).records(); logs(4).setTimeZone(null);`
+        ~ ` return isTimeComparable(a, 2) ? 1 : 0;`, given)) == 0, "a zone let go: not comparable any more");
+}
+
+@("setTimeZone: refused, the zone kept as it was, for a log without a year, since boot, and for a wrong zone")
+unittest
+{
+    Given[] given;
+    foreach (code; [`logs(1).setTimeZone(60);`, `logs(3).setTimeZone(60);`, `logs(4).setTimeZone(1.5);`,
+            `logs(4).setTimeZone("+02:00");`, `logs(4).setTimeZone(841);`, `logs(4).setTimeZone(-721);`,
+            `logs(4).setTimeZone();`, `logs(4).setTimeZone(60, 1);`])
+    {
+        const error = errorOf(runZoned(code ~ " return 1;", given));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "setTimeZone", code);
+        assert(error.hint.length, code);
+    }
+    assert(given.length == 0, "the host told nothing");
+    assert(numberOf(runZoned(`try { logs(4).setTimeZone(900); } catch (e) {} return logs(4).timeZone() === null ? 1 : 0;`,
+        given)) == 1, "a wrong zone may be caught");
+}
+
+@("setTimeZone: a fault of the host keeping it ends the program past every catch")
+unittest
+{
+    import log_algebra.core_error : logClosed;
+
+    auto t = TestEvaluation(testStores());
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    host.zoneGiven = (DocumentId log, Nullable!int minutes) { throw logClosed("setTimeZone", "gone", "open it"); };
+    const error = errorOf(runScript(`try { logs(4).setTimeZone(60); } catch (e) {} return 1;`, host));
+    assert(error.kind == ScriptErrorKind.logClosed && error.where == "setTimeZone");
+}

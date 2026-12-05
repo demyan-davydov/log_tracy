@@ -24,6 +24,22 @@ enum TimeKind : ubyte
     SinceBoot, // nanoseconds since the device started (dmesg)
 }
 
+//! @returns the name of a kind of time as a tool or a program writes it: lower case ("localnoyear")
+string timeKindName(TimeKind kind) pure @safe
+{
+    import std.conv : to;
+    import std.uni : toLower;
+
+    return kind.to!string.toLower;
+}
+
+@("timeKindName: the name of a kind of time, lower case")
+unittest
+{
+    assert(timeKindName(TimeKind.LocalNoYear) == "localnoyear" && timeKindName(TimeKind.SinceBoot) == "sinceboot");
+    assert(timeKindName(TimeKind.None) == "none");
+}
+
 //! A log record of any format, decoded for display and filtering.
 //!
 //! The core (time, level, payload) is common to all formats. Everything else

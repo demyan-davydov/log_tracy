@@ -773,7 +773,7 @@ unittest
 @("errorAnswer: the operation, the line of the program marked under its column, the hint")
 unittest
 {
-    const script = "const all = logs(1);\nreturn all.where(col(\"nope\").eq(\"x\"));";
+    const script = "const all = logs(1).records();\nreturn all.where(col(\"nope\").eq(\"x\"));";
     const answer = errorAnswer(ScriptError(ScriptErrorKind.badArgument, `no column "nope" in log 1`, "where",
         "its columns: tag, payload", 2, 18), script);
     assert(answer.isError);

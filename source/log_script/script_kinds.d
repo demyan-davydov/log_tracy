@@ -436,29 +436,29 @@ version (unittest)
 @("firstTimeUtc: with lastTimeUtc, the time of the first and the last record of a set, as milliseconds in arithmetic")
 unittest
 {
-    assert(scalarOf!Moment(run(`return logs(1).firstTimeUtc();`)).ns == logcatTime(120));
-    assert(scalarOf!Moment(run(`return logs(1).lastTimeUtc();`)).ns == logcatTime(123));
-    assert(scalarOf!Moment(run(`return logs(1).where(col("tag").eq("Disk")).firstTimeUtc();`)).ns == logcatTime(122));
-    assert(numberOf(run(`return logs(1).lastTimeUtc() - logs(1).firstTimeUtc();`)) == 3, "milliseconds");
-    assert(numberOf(run(`return logs(1).firstTimeUtc() < logs(1).lastTimeUtc() ? 1 : 0;`)) == 1);
-    assert(numberOf(run(`return +logs(1).firstTimeUtc();`)) == logcatTime(120) / 1_000_000);
-    assert(errorOf(run(`return logs(1).firstTimeUtc(1);`)).where == "firstTimeUtc");
+    assert(scalarOf!Moment(run(`return logs(1).records().firstTimeUtc();`)).ns == logcatTime(120));
+    assert(scalarOf!Moment(run(`return logs(1).records().lastTimeUtc();`)).ns == logcatTime(123));
+    assert(scalarOf!Moment(run(`return logs(1).records().where(col("tag").eq("Disk")).firstTimeUtc();`)).ns == logcatTime(122));
+    assert(numberOf(run(`return logs(1).records().lastTimeUtc() - logs(1).records().firstTimeUtc();`)) == 3, "milliseconds");
+    assert(numberOf(run(`return logs(1).records().firstTimeUtc() < logs(1).records().lastTimeUtc() ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`return +logs(1).records().firstTimeUtc();`)) == logcatTime(120) / 1_000_000);
+    assert(errorOf(run(`return logs(1).records().firstTimeUtc(1);`)).where == "firstTimeUtc");
 }
 
 @("firstTimeUtc: null for an empty set, or for a log of no time but since boot")
 unittest
 {
-    assert(isNone(run(`return logs(1).slice(0, 0).firstTimeUtc();`)));
-    assert(isNone(run(`return logs(3).firstTimeUtc();`)) && isNone(run(`return logs(3).lastTimeUtc();`)));
+    assert(isNone(run(`return logs(1).records().slice(0, 0).firstTimeUtc();`)));
+    assert(isNone(run(`return logs(3).records().firstTimeUtc();`)) && isNone(run(`return logs(3).records().lastTimeUtc();`)));
 }
 
 @("firstTimeUtc: its caveats go with the time, or with the run when there is no time")
 unittest
 {
-    assert(run(`return logs(2).firstTimeUtc();`).value.caveats.trimmed == [DocumentId(2)]);
-    const none = run(`const t = logs(2).slice(9, 1).firstTimeUtc(); return t === null ? 1 : 0;`);
+    assert(run(`return logs(2).records().firstTimeUtc();`).value.caveats.trimmed == [DocumentId(2)]);
+    const none = run(`const t = logs(2).records().slice(9, 1).firstTimeUtc(); return t === null ? 1 : 0;`);
     assert(numberOf(none) == 1 && none.value.caveats.trimmed == [DocumentId(2)], "null tells no caveat: the run keeps it");
-    const difference = run(`return logs(2).lastTimeUtc() - logs(2).firstTimeUtc();`);
+    const difference = run(`return logs(2).records().lastTimeUtc() - logs(2).records().firstTimeUtc();`);
     assert(difference.value.caveats.trimmed == [DocumentId(2)], "a number made of times keeps their caveats");
 }
 
@@ -467,23 +467,23 @@ unittest
 {
     import utils.iso_time : isoUtcText;
 
-    const json = errorOf(run(`throw new Error(JSON.stringify({t: logs(1).firstTimeUtc()}));`));
+    const json = errorOf(run(`throw new Error(JSON.stringify({t: logs(1).records().firstTimeUtc()}));`));
     assert(json.message == `Error: {"t":"` ~ isoUtcText(logcatTime(120)) ~ `"}`, json.message);
-    const kept = run(`JSON.stringify(logs(2).firstTimeUtc()); return 1;`);
+    const kept = run(`JSON.stringify(logs(2).records().firstTimeUtc()); return 1;`);
     assert(numberOf(kept) == 1 && kept.value.caveats.trimmed == [DocumentId(2)], "the caveat of a time written out");
 }
 
 @("toJSON: a record as its log and number")
 unittest
 {
-    const record = errorOf(run(`throw new Error(JSON.stringify(logs(1).at(1)));`));
+    const record = errorOf(run(`throw new Error(JSON.stringify(logs(1).records().at(1)));`));
     assert(record.message == `Error: {"log":1,"record":1}`, record.message);
 }
 
 @("toJSON: a set, windows, spans or a table is a wrong argument")
 unittest
 {
-    foreach (value; [`logs(1)`, `logs(1).around(0, 0)`, `logs(1).gapRuns(0)`, `logs(1).groupBy("tag")`])
+    foreach (value; [`logs(1).records()`, `logs(1).records().around(0, 0)`, `logs(1).records().gapRuns(0)`, `logs(1).records().groupBy("tag")`])
     {
         const error = errorOf(run(`JSON.stringify(` ~ value ~ `); return 1;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "toJSON" && error.hint.length > 0,
@@ -494,30 +494,30 @@ unittest
 @("firstBootTimeMs: with lastBootTimeMs, the time since boot as milliseconds; null for a log of another time")
 unittest
 {
-    assert(fractionOf(run(`return logs(3).firstBootTimeMs();`)) == 1500);
-    assert(fractionOf(run(`return logs(3).lastBootTimeMs() - logs(3).firstBootTimeMs();`)) == 750);
-    assert(isNone(run(`return logs(1).firstBootTimeMs();`)) && isNone(run(`return logs(3).slice(0, 0).lastBootTimeMs();`)));
-    assert(errorOf(run(`return logs(3).firstBootTimeMs(1);`)).where == "firstBootTimeMs");
+    assert(fractionOf(run(`return logs(3).records().firstBootTimeMs();`)) == 1500);
+    assert(fractionOf(run(`return logs(3).records().lastBootTimeMs() - logs(3).records().firstBootTimeMs();`)) == 750);
+    assert(isNone(run(`return logs(1).records().firstBootTimeMs();`)) && isNone(run(`return logs(3).records().slice(0, 0).lastBootTimeMs();`)));
+    assert(errorOf(run(`return logs(3).records().firstBootTimeMs(1);`)).where == "firstBootTimeMs");
 }
 
 @("firstBootTimeMs: of DLT, by its timestamp: the first and the last record with one")
 unittest
 {
-    assert(fractionOf(runOnDlt(`return logs(1).firstBootTimeMs();`)) == 1500);
-    assert(fractionOf(runOnDlt(`return logs(1).lastBootTimeMs();`)) == 2250);
-    assert(isNone(runOnDlt(`return logs(1).slice(3, 1).firstBootTimeMs();`)), "no record of the set has one");
-    assert(scalarOf!Moment(runOnDlt(`return logs(1).firstTimeUtc();`)).ns == 1000L * 1_000_000_000,
+    assert(fractionOf(runOnDlt(`return logs(1).records().firstBootTimeMs();`)) == 1500);
+    assert(fractionOf(runOnDlt(`return logs(1).records().lastBootTimeMs();`)) == 2250);
+    assert(isNone(runOnDlt(`return logs(1).records().slice(3, 1).firstBootTimeMs();`)), "no record of the set has one");
+    assert(scalarOf!Moment(runOnDlt(`return logs(1).records().firstTimeUtc();`)).ns == 1000L * 1_000_000_000,
         "its time of storage as before");
-    assert(fractionOf(runOnDlt(`return logs(1).firstBootTimeMs();`, false)) == 1500, "no storage header: no time but it");
+    assert(fractionOf(runOnDlt(`return logs(1).records().firstBootTimeMs();`, false)) == 1500, "no storage header: no time but it");
 }
 
 @("at: the record of a set at a position; null past its end")
 unittest
 {
-    const record = scalarOf!RecordRef(run(`return logs(1).where(col("tag").eq("Disk")).at(1);`));
+    const record = scalarOf!RecordRef(run(`return logs(1).records().where(col("tag").eq("Disk")).at(1);`));
     assert(record.record == 3 && record.log.log == DocumentId(1));
-    assert(isNone(run(`return logs(1).at(4);`)));
-    foreach (code; [`return logs(1).at();`, `return logs(1).at(-1);`, `return logs(1).at("a");`, `return logs(1).at(1.5);`])
+    assert(isNone(run(`return logs(1).records().at(4);`)));
+    foreach (code; [`return logs(1).records().at();`, `return logs(1).records().at(-1);`, `return logs(1).records().at("a");`, `return logs(1).records().at(1.5);`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "at", code ~ ": " ~ error.message);
@@ -530,14 +530,14 @@ unittest
     import log_algebra.table : CellType, Field;
     import std.sumtype : match;
 
-    const table = tableOf(run(`return logs(1).slice(1, 2).materialize(["tag", "level"]);`));
+    const table = tableOf(run(`return logs(1).records().slice(1, 2).materialize(["tag", "level"]);`));
     assert(table.fields == [Field("record", CellType.integer), Field("col.tag", CellType.text),
         Field("col.level", CellType.text)]);
     assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 1, _ => false)
         && table.cell(1, 1).match!((string s) => s == "Disk", _ => false));
-    assert(tableOf(run(`return logs(1).materialize();`)).fields.length > 3, "every column");
-    foreach (code; [`return logs(1).materialize("tag");`, `return logs(1).materialize([1]);`,
-            `return logs(1).materialize(["nope"]);`, `return logs(1).materialize(["tag"], 1);`])
+    assert(tableOf(run(`return logs(1).records().materialize();`)).fields.length > 3, "every column");
+    foreach (code; [`return logs(1).records().materialize("tag");`, `return logs(1).records().materialize([1]);`,
+            `return logs(1).records().materialize(["nope"]);`, `return logs(1).records().materialize(["tag"], 1);`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "materialize", code ~ ": " ~ error.message);
@@ -550,7 +550,7 @@ unittest
     import log_algebra.table : CellType, Field;
     import std.sumtype : match;
 
-    const table = tableOf(run(`return logs(3).materialize(["time"]);`));
+    const table = tableOf(run(`return logs(3).records().materialize(["time"]);`));
     assert(table.fields == [Field("record", CellType.integer), Field("col.time", CellType.duration)]);
     assert(table.cell(1, 1).match!((long ns) => ns == 2_250_000_000, _ => false));
 }
@@ -560,8 +560,8 @@ unittest
 {
     ScriptLimits limits;
     limits.tableRows = 1;
-    assert(tableOf(run(`return logs(1).slice(0, 1).materialize(["tag", "level"]);`, limits)).fields.length == 3);
-    const error = errorOf(run(`return logs(1).materialize(new Array(100).fill("tag"));`));
+    assert(tableOf(run(`return logs(1).records().slice(0, 1).materialize(["tag", "level"]);`, limits)).fields.length == 3);
+    const error = errorOf(run(`return logs(1).records().materialize(new Array(100).fill("tag"));`));
     assert(error.kind == ScriptErrorKind.badArgument && error.where == "materialize" && error.message.canFind("columns"),
         error.message);
 }
@@ -571,9 +571,9 @@ unittest
 {
     ScriptLimits limits;
     limits.tableRows = 3;
-    const error = errorOf(run(`return logs(1).materialize(["tag"]);`, limits));
+    const error = errorOf(run(`return logs(1).records().materialize(["tag"]);`, limits));
     assert(error.kind == ScriptErrorKind.badArgument && error.hint.canFind("slice("), error.message);
-    assert(tableOf(run(`return logs(1).slice(0, 3).materialize(["tag"]);`, limits)).rowCount == 3);
+    assert(tableOf(run(`return logs(1).records().slice(0, 3).materialize(["tag"]);`, limits)).rowCount == 3);
 }
 
 @("materialize: its tables count in the memory of values")
@@ -581,6 +581,6 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 64 << 10;
-    const error = errorOf(run(`const all = logs(1); for (;;) all.materialize();`, limits));
+    const error = errorOf(run(`const all = logs(1).records(); for (;;) all.materialize();`, limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
 }

@@ -31,7 +31,7 @@ struct ScriptSettings
 struct ScriptSession
 {
     ScriptValues values; //!< kept by name (`name`, saved())
-    LogZones zones; //!< given to the files of logs (set.setTimeZone)
+    LogZones zones; //!< given to the files of logs (log.setTimeZone)
 }
 
 //! The most bytes of a program
@@ -95,7 +95,13 @@ private string description(Duration time, size_t tableRows)
         ~ "of time, spans, a number or null. Calls are "
         ~ "synchronous, no await; no files, network or console. "
         ~ format!"It runs for %s at most, one at a time with the searches of all agents.\n"(timeText(time))
-        ~ "  logs(n)                    every record of log n (the id open_log and list_logs give)\n"
+        ~ "  logs(n)                    the log n (the id open_log and list_logs give): not a set; its records are "
+        ~ "log.records(), all of them (log.records(from, to): those numbered from to to). Its properties: "
+        ~ "number(), count() (how many records it has), growing() (more may come: a stream, a file written on "
+        ~ "or not read whole), firstRecordNumber() (of a stream, those before it are gone), columns() (as "
+        ~ "get_columns writes them: id, title, kind, time), timeKind() (absolute, local, localnoyear, sinceboot, "
+        ~ "none), timeZone(), setTimeZone(minutes)\n"
+        ~ "  set.log()                  the log of a set\n"
         ~ "  set.where(predicate)       the records of a set a predicate matches\n"
         ~ "  set.count()                how many records a set has: a plain number\n"
         ~ "  col(\"id\")                  a column (get_columns tells the ids), with\n"
@@ -153,15 +159,15 @@ private string description(Duration time, size_t tableRows)
         ~ "  set.firstBootTimeMs(), set.lastBootTimeMs() the time since boot of the device, in milliseconds, of a "
         ~ "log whose time is since boot (dmesg) or that has one (the timestamp of DLT); else null. In DLT each ECU "
         ~ "counts from its own start, again after a restart: narrow to one first, where(col(\"ecu\").eq(\"ECU1\"))\n"
-        ~ "  isTimeComparable(a, b)     whether times of two logs (numbers or sets of them) can be compared: of one "
+        ~ "  isTimeComparable(a, b)     whether times of two logs (numbers, logs or sets of them) can be compared: of one "
         ~ "log always; of two, only if both are UTC: written in UTC or given a zone (else their clocks may differ by "
         ~ "hours: ask the user the zone of each)\n"
         ~ "  set.around(beforeMs, afterMs) windows of time from beforeMs before to afterMs after each record of the "
         ~ "set with a time, those that overlap joined\n"
         ~ "  timeWindow(from, to)       one window of time, both included; a time as in timeRange\n"
         ~ "  set.within(windows)        the records of a set (of any log) with a time in the windows, by the clock of "
-        ~ "its log: logs(2).within(logs(1).where(text(re(\"restart\"))).around(5000, 5000)) the records of log 2 "
-        ~ "within 5 s of a restart in log 1\n"
+        ~ "its log: logs(2).records().within(logs(1).records().where(text(re(\"restart\"))).around(5000, 5000)) "
+        ~ "the records of log 2 within 5 s of a restart in log 1\n"
         ~ "  windows.count(), windows.at(k) how many windows; the window k, {from, to} of times, or null\n"
         ~ "  x.precededBy(y, dtMs), x.followedBy(y, dtMs) the records of x with a record of y (a set of any log) at "
         ~ "most dtMs before / after them; x.notPrecededBy(y, dtMs), x.notFollowedBy(y, dtMs) those with none: "
@@ -174,7 +180,7 @@ private string description(Duration time, size_t tableRows)
         ~ "  set.blocks(open, close, {key, group, column, maxSpanMs}) spans: the blocks of the log of a set from a "
         ~ "record open matches to one close matches (predicates as where takes), nested ones deeper; key as groupBy "
         ~ "takes it pairs records of one value (a regular expression is looked for in both): "
-        ~ "logs(1).blocks(text(re(\"req id=\")), text(re(\"resp id=\")), {key: re(\"id=(\\\\d+)\"), group: 1, "
+        ~ "logs(1).records().blocks(text(re(\"req id=\")), text(re(\"resp id=\")), {key: re(\"id=(\\\\d+)\"), group: 1, "
         ~ "maxSpanMs: 2000}).overLimit() the requests answered after 2 s\n"
         ~ "  set.gapRuns(gapMs, {key, group, column}) spans: the runs of records of a set with at most gapMs between "
         ~ "neighbours (with a key, of each value apart)\n"
@@ -191,13 +197,13 @@ private string description(Duration time, size_t tableRows)
         ~ "  s.overlapping(t), s.containing(t), s.during(t) the spans of s that share a time with a span of t, "
         ~ "contain one, lie within one (t of any log)\n"
         ~ "  set.within(spans)          the records of a set within spans of its log, by their numbers\n"
-        ~ "  spans.windows()            their windows of time, those that overlap joined: logs(2).within("
+        ~ "  spans.windows()            their windows of time, those that overlap joined: logs(2).records().within("
         ~ "sessions.windows()) the records of log 2 during any of the sessions (during each: walk sessions.at(k) "
         ~ "and timeWindow(start, start + duration)). Of a log whose clock goes back, within(spans) and "
         ~ "within(spans.windows()) of it differ\n"
         ~ "Of a log still written an unclosed block may close and a run go on: the answer says so.\n"
         ~ "Times of two logs are related as isTimeComparable says; if they can't be, the answer says so.\n"
-        ~ "  set.setTimeZone(minutes)   gives the log of the set (all of it, whatever the records of the set) the zone "
+        ~ "  log.setTimeZone(minutes)   gives the log (all of it; of a set found: set.log().setTimeZone) the zone "
         ~ "its times are written in, minutes east of UTC (120: UTC+2; -300: UTC-5), or null: as the log says. From "
         ~ "then on, in this program and the next ones, its times are UTC by it (firstTimeUtc, tables, "
         ~ "isTimeComparable); times and tables found before stay as they were, sets hold. The zone is of the file "
@@ -206,16 +212,17 @@ private string description(Duration time, size_t tableRows)
         ~ "too (a device that wrote its local time); one without a year or of a time since boot may not. Other "
         ~ "tools (read_records, search, time_range) still write the time as the log does. Ask the user the zone, "
         ~ "don't guess it\n"
-        ~ "  set.timeZone()             the zone of the log of the set in minutes east of UTC: 0 for a log written in "
+        ~ "  log.timeZone()             the zone of the log in minutes east of UTC: 0 for a log written in "
         ~ "UTC; null if none is given to a log of a local time, or it can't take one\n"
         ~ "The times of records are written as other tools write them: in the zone of the user with its offset (a "
         ~ "local time of a log, of no zone, without one); a time of a program and the times of a table in UTC, its durations in milliseconds. "
         ~ "A record set has no length or index: count() it, narrow it with where(), page it with slice(). The "
         ~ "answer of a set is its count, its first and last records and the first `limit` of them. Examples:\n"
-        ~ "  return logs(1).where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
-        ~ "  const net = logs(1).where(col(\"tag\").eq(\"Net\")); return net.where(text(re(\"retry\"))).count();\n"
-        ~ "  const crash = logs(1).first(text(re(\"FATAL\"))).at(0);\n"
-        ~ "  return logs(1).before(crash).last(col(\"level\").eq(\"error\"), 5);\n"
+        ~ "  return logs(1).records().where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
+        ~ "  const net = logs(1).records().where(col(\"tag\").eq(\"Net\"));\n"
+        ~ "  return net.where(text(re(\"retry\"))).count();\n"
+        ~ "  const crash = logs(1).records().first(text(re(\"FATAL\"))).at(0);\n"
+        ~ "  return logs(1).records().before(crash).last(col(\"level\").eq(\"error\"), 5);\n"
         ~ "Pass `name` to keep what the program returns (null is not kept) under that "
         ~ "name in this session, then read it in any later program: `return saved(\"errors\").slice(20, 20);`, "
         ~ "`saved(\"errors\").where(...)`. A set, a record, spans and a table with record sets (groupBy, topMessages) "
@@ -420,7 +427,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).where(text(re("line 1[0-2] "))).count();`));
+    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(text(re("line 1[0-2] "))).count();`));
     assert(!result.isError && result.text == "3", result.text);
     assert(result.structured["kind"].str == "number" && result.structured["value"].integer == 3);
 }
@@ -432,7 +439,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).where(text(re("line [5-7] ")));`, `"limit": 2`));
+    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(text(re("line [5-7] ")));`, `"limit": 2`));
     assert(!result.isError, result.text);
     assert(result.text.startsWith("3 records of log " ~ id ~ ": #5 … #7"), result.text);
     assert(result.text.canFind("\n#5 | line 5 of the test log") && result.text.canFind("1 more"), result.text);
@@ -450,7 +457,7 @@ unittest
     assert(syntax.isError && syntax.structured["error"]["kind"].str == "script"
         && syntax.structured["error"]["line"].integer == 1 && syntax.structured["error"]["code"].str == "return 1 +;",
         syntax.text);
-    const column = f.call(Fixture.program("const all = logs(" ~ id ~ ");\nreturn all.where(col(\"nope\").eq(\"x\"));"));
+    const column = f.call(Fixture.program("const all = logs(" ~ id ~ ").records();\nreturn all.where(col(\"nope\").eq(\"x\"));"));
     const error = column.structured["error"];
     assert(column.isError && error["kind"].str == "badArgument" && error["where"].str == "where"
         && error["line"].integer == 2 && error["hint"].str.canFind("payload"), column.text);
@@ -476,12 +483,12 @@ unittest
         f.close();
     const id = f.openText(100);
     f.settings.limits.passGroups = 10;
-    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).groupBy(re("line (\\d+)"), 1);`));
+    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`));
     const error = result.structured["error"];
     assert(result.isError && error["kind"].str == "memory" && error["where"].str == "groupBy", result.text);
     assert(result.text.canFind("more than 10 groups in one pass"), result.text);
     f.settings.limits.passGroups = 100;
-    assert(!f.call(Fixture.program(`return logs(` ~ id ~ `).groupBy(re("line (\\d+)"), 1);`)).isError);
+    assert(!f.call(Fixture.program(`return logs(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`)).isError);
 }
 
 @("run_script: a program cancelled with its call stops")
@@ -622,7 +629,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const first = f.call(Fixture.program(`return logs(` ~ id ~ `).where(text(re("line [1-4]. ")));`, `"name": "tens", "limit": 2`));
+    const first = f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(text(re("line [1-4]. ")));`, `"name": "tens", "limit": 2`));
     assert(!first.isError && first.structured["saved"].str == "tens" && first.text.canFind(`Kept as "tens"`), first.text);
     assert(first.text.canFind(`saved("tens").slice(2, 2)`), "how to read the rest: " ~ first.text);
     assert(f.values.names == ["tens"]);
@@ -634,7 +641,7 @@ unittest
         && page.structured["first"].integer == 12, page.text);
     const narrower = f.call(Fixture.program(`return saved("tens").where(text(re("line 2.")));`, `"name": "twenties"`));
     assert(narrower.structured["count"].integer == 10 && f.values.names == ["tens", "twenties"], narrower.text);
-    const again = f.call(Fixture.program(`return logs(` ~ id ~ `).where(text(re("line 5. ")));`, `"name": "tens"`));
+    const again = f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(text(re("line 5. ")));`, `"name": "tens"`));
     assert(again.text.canFind("replacing the earlier value") && f.values.names == ["tens", "twenties"], again.text);
     assert(f.call(Fixture.program(`return saved("tens").count();`)).text == "10", "the new one is read");
 }
@@ -653,13 +660,13 @@ unittest
     const none = f.call(Fixture.program(`return null;`, `"name": "nothing"`));
     assert(!none.isError && none.text.canFind(`Not kept as "nothing"`) && none.text.canFind("null")
         && "saved" !in none.structured.object && f.values.names == ["total"], none.text);
-    const wrong = f.call(Fixture.program(`return logs(` ~ id ~ `).where(col("nope").eq("x"));`, `"name": "bad"`));
+    const wrong = f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(col("nope").eq("x"));`, `"name": "bad"`));
     assert(wrong.isError && f.values.names == ["total"], "an error leaves nothing");
     f.settings.time = 100.msecs;
     const late = f.call(Fixture.program(`for (;;);`, `"name": "endless"`));
     assert(late.isError && f.values.names == ["total"], "a program past its time leaves nothing");
     f.settings.time = ScriptSettings.init.time;
-    f.call(Fixture.program(`return logs(` ~ id ~ `);`));
+    f.call(Fixture.program(`return logs(` ~ id ~ `).records();`));
     assert(f.values.names == ["total"], "no name: nothing kept");
 }
 
@@ -691,14 +698,14 @@ unittest
     scope (exit)
         f.close();
     const closing = f.openText(10);
-    f.call(Fixture.program(`return logs(` ~ closing ~ `);`, `"name": "gone"`));
+    f.call(Fixture.program(`return logs(` ~ closing ~ `).records();`, `"name": "gone"`));
     f.logs.close(closing.to!uint);
     const closed = f.call(Fixture.program(`try { return saved("gone"); } catch (e) { return 1; }`));
     assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed"
         && closed.structured["error"]["hint"].str.length, closed.text);
 
     const reread = f.openText(10);
-    f.call(Fixture.program(`return logs(` ~ reread ~ `).where(text(re("line 1")));`, `"name": "old"`));
+    f.call(Fixture.program(`return logs(` ~ reread ~ `).records().where(text(re("line 1")));`, `"name": "old"`));
     auto old = f.store.replace(DocumentId(reread.to!uint), new LogDocument(buildPath(f.folder, "text.log"), FormatChoice.init));
     destroy(old);
     {
@@ -779,7 +786,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(20);
-    const groups = f.call(Fixture.program(`return logs(` ~ id ~ `).groupBy(re("line ([0-9])"), 1);`,
+    const groups = f.call(Fixture.program(`return logs(` ~ id ~ `).records().groupBy(re("line ([0-9])"), 1);`,
         `"name": "groups"`));
     assert(!groups.isError && groups.text.startsWith("Table of 10 rows: value | count | records")
         && groups.text.canFind("\n1 | 11 | 11 records: #1 … #19") && groups.text.canFind(`Kept as "groups"`), groups.text);
@@ -810,12 +817,12 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const record = f.call(Fixture.program(`return logs(` ~ id ~ `).at(7);`, `"name": "seventh"`));
+    const record = f.call(Fixture.program(`return logs(` ~ id ~ `).records().at(7);`, `"name": "seventh"`));
     assert(!record.isError && record.text.startsWith("Record #7 of log " ~ id) && record.text.canFind("line 7 of the test log")
         && record.text.canFind(`Kept as "seventh"`), record.text);
     assert(f.call(Fixture.program(`return saved("seventh");`)).structured["record"].integer == 7);
 
-    const table = f.call(Fixture.program(`return logs(` ~ id ~ `).slice(10, 5).materialize();`,
+    const table = f.call(Fixture.program(`return logs(` ~ id ~ `).records().slice(10, 5).materialize();`,
         `"name": "rows", "limit": 2`));
     assert(!table.isError && table.text.startsWith("Table of 5 rows: record") && table.structured["shown"].integer == 2
         && table.text.canFind(`saved("rows").slice(2, 2)`), table.text);
@@ -839,7 +846,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(1500);
-    const refused = f.call(Fixture.program(`return logs(` ~ id ~ `).materialize();`));
+    const refused = f.call(Fixture.program(`return logs(` ~ id ~ `).records().materialize();`));
     assert(refused.isError && refused.structured["error"]["kind"].str == "badArgument"
         && refused.text.canFind("slice("), refused.text);
 }
@@ -855,13 +862,13 @@ unittest
         f.close();
     f.zone = new immutable SimpleTimeZone(2.hours);
     const id = f.open("a.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n(1700000001.500000) can0 124#01\n");
-    const set = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `);`));
+    const set = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).records();`));
     assert(!set.isError && set.text.canFind("2023-11-15T00:13:20.000+02:00"), set.text);
-    const record = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).at(1);`));
+    const record = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).records().at(1);`));
     assert(record.text.canFind("00:13:21.500+02:00"), record.text);
-    const time = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).firstTimeUtc();`));
+    const time = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).records().firstTimeUtc();`));
     assert(time.text.startsWith("2023-11-14T22:13:20.000+00:00"), time.text);
-    const table = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).materialize(["time"]);`));
+    const table = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).records().materialize(["time"]);`));
     assert(table.text.canFind("2023-11-14T22:13:20.000+00:00"), table.text);
 }
 
@@ -879,11 +886,11 @@ unittest
     scope (exit)
         f.close();
     const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
-    const given = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(120); return logs(` ~ id ~ `).firstTimeUtc();`));
+    const given = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(120); return logs(` ~ id ~ `).records().firstTimeUtc();`));
     assert(!given.isError && given.text.startsWith("2025-11-03T12:22:01.000+00:00"), given.text);
     assert(f.call(Fixture.program(`return logs(` ~ id ~ `).timeZone();`)).text == "120");
     assert(f.zones.of(f.logs.info(id.to!uint).path).get == 120, "by the path of its file, in the session");
-    assert(f.call(Fixture.program(`return logs(` ~ id ~ `).firstTimeUtc();`)).text.startsWith("2025-11-03T12:22:01.000+00:00"));
+    assert(f.call(Fixture.program(`return logs(` ~ id ~ `).records().firstTimeUtc();`)).text.startsWith("2025-11-03T12:22:01.000+00:00"));
 }
 
 @("run_script: a log opened with a zone given to its file in the session reads its time by it; null lets it go")
@@ -912,7 +919,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
-    assert(!f.call(Fixture.program(`return logs(` ~ id ~ `);`, `"name": "all"`)).isError);
+    assert(!f.call(Fixture.program(`return logs(` ~ id ~ `).records();`, `"name": "all"`)).isError);
     assert(!f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(60); return null;`)).isError);
     const again = f.call(Fixture.program(`return saved("all").count();`));
     assert(!again.isError && again.text == "2", again.text);
@@ -929,6 +936,16 @@ unittest
     assert(refused.isError && refused.structured["error"]["kind"].str == "badArgument"
         && refused.text.canFind("no year"), refused.text);
     assert(f.zones.of(f.logs.info(id.to!uint).path).isNull);
+}
+
+@("run_script: its description tells a log is not a set: its records, its properties, the log of a set")
+unittest
+{
+    const text = description(10.seconds, 1000);
+    foreach (word; ["the log n", "not a set", "log.records()", "log.records(from, to)", "count()", "growing()",
+            "firstRecordNumber()", "columns()", "timeKind()", "set.log()"])
+        assert(text.canFind(word), word);
+    assert(!text.canFind("every record of log n"));
 }
 
 @("run_script: its description tells setTimeZone and timeZone")
@@ -966,11 +983,11 @@ unittest
         .to!string;
     const b = f.open("b.log", cast(const(ubyte)[])("(1700000001.000000) can0 200#00\n(1700000005.000000) can0 201#00\n"
         ~ "(1700000011.500000) can0 202#00\n")).to!string;
-    const near = f.call(Fixture.program(`return logs(` ~ b ~ `).within(logs(` ~ a ~ `).around(0, 2000));`));
+    const near = f.call(Fixture.program(`return logs(` ~ b ~ `).records().within(logs(` ~ a ~ `).records().around(0, 2000));`));
     assert(!near.isError && near.structured["count"].integer == 2 && !near.text.canFind("not aligned"), near.text);
-    const after = f.call(Fixture.program(`return logs(` ~ a ~ `).notFollowedBy(logs(` ~ b ~ `), 1000);`));
+    const after = f.call(Fixture.program(`return logs(` ~ a ~ `).records().notFollowedBy(logs(` ~ b ~ `).records(), 1000);`));
     assert(after.structured["count"].integer == 1, after.text);
-    const windows = f.call(Fixture.program(`return logs(` ~ a ~ `).around(0, 2000);`, `"name": "w"`));
+    const windows = f.call(Fixture.program(`return logs(` ~ a ~ `).records().around(0, 2000);`, `"name": "w"`));
     assert(!windows.isError && windows.text.startsWith("2 windows of time") && windows.text.canFind("Not kept as \"w\"")
         && "saved" !in windows.structured.object, windows.text);
 }
@@ -983,14 +1000,14 @@ unittest
         f.close();
     const a = f.open("a.log", cast(const(ubyte)[]) ("(1700000000.000000) can0 123#AA\n(1700000002.500000) can0 123#BB\n"
         ~ "(1700000003.000000) can0 123#BB\n")).to!string;
-    const blocks = f.call(Fixture.program(`return logs(` ~ a ~ `).blocks(text(re("AA")), text(re("BB")));`,
+    const blocks = f.call(Fixture.program(`return logs(` ~ a ~ `).records().blocks(text(re("AA")), text(re("BB")));`,
         `"name": "b"`));
     assert(!blocks.isError && blocks.text.startsWith("2 spans of log " ~ a ~ " (UTC)")
         && blocks.text.canFind("#0 … #1 | 2023-11-14T22:13:20.000+00:00 | 2500 ms | closed | 0")
         && blocks.text.canFind("Kept as \"b\""), blocks.text);
     assert(blocks.structured["kind"].str == "spans" && blocks.structured["saved"].str == "b");
     const zoned = f.call(Fixture.program(`logs(` ~ a ~ `).setTimeZone(120); return logs(` ~ a
-        ~ `).blocks(text(re("AA")), text(re("BB")));`));
+        ~ `).records().blocks(text(re("AA")), text(re("BB")));`));
     assert(!zoned.isError && zoned.text.canFind("#0 … #1 | 2023-11-14T20:13:20.000+00:00"), "by the zone given: "
         ~ zoned.text);
     f.call(Fixture.program(`logs(` ~ a ~ `).setTimeZone(null); return 0;`));

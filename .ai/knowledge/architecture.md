@@ -320,16 +320,23 @@ ptable  ←  ptable_text  ←  ui
   since boot, or by its column of a time since boot: `log_core/column_lookup.bootDurationColumn`, the
   timestamp of DLT, read by `where`/`first`/`last` and one cell of `materialize`, no operation of
   its own; `timeRangeBootMs` likewise, its bounds rounded inward to whole units of the column), `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). A plain
-  number or null made of a value hands its caveats to the run (`ScriptTally`). `script_zones`:
-  `set.setTimeZone(minutes)` gives the log of a set the zone its times are written in
+  number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
+  `logs(n)` gives a log (`Log`, `JsLog`), not a set: the log is read at once (`LogSources.of`, a
+  log not open stops the program there); its records are `log.records()` (or `records(from, to)`,
+  one check with `set.records` in `script_sets.numbered`), its properties its methods (`number`,
+  `count` as `records().count()`, `growing`, `firstRecordNumber`, `columns` and `timeKind` written
+  as `get_columns` writes them: `log_core/log_format.columnKindName`, `log_core/log_message.timeKindName`),
+  and a method of a set called on it a wrong argument that says `records()` (`setOnlyMethods`, held to
+  the class of a set by a test); `set.log()` is the log of a set; a log returned or written as
+  JSON is refused. `log.setTimeZone(minutes)` gives the log the zone its times are written in
   (`LogClock.zoned`; only a log whose clock `takesZone`), told to the host
   (`ScriptHost.zoneGiven`, a delegate) before the log reads its times by it (`LogSource.reclock`:
-  from then on); `set.timeZone()` reads it (`LogClock.zoneMinutes`). Whatever a program reads a
+  from then on); `log.timeZone()` reads it (`LogClock.zoneMinutes`). Whatever a program reads a
   time or a clock of (`isTimeComparable`, `firstTimeUtc`, `firstBootTimeMs`, `timeRange`) asks the
   log for its clock now (`script_api.clockNow`): a set keeps none.
   `script_sets`: the methods that give a set of the same log, each one call of
   `log_algebra/operations` or `time_operations.range` (`first` / `last`, `union` / `intersection` /
-  `difference`, `after` / `before`, `records`, `rank`, `timeRange` / `timeRangeBootMs`); a record
+  `difference`, `after` / `before`, `records` (none: the set itself), `rank`, `timeRange` / `timeRangeBootMs`); a record
   of an argument is a record of the set's log or its number, a time a `Time`, milliseconds UTC or
   a `Date`. What the engine checks (sets of two logs, bounds out of order) is checked there only:
   `guarded` names every error by the call of the program (`union`, not the engine's `unite`).
