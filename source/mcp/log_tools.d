@@ -322,8 +322,8 @@ private JSONValue logData(const ref LogInfo info)
 // The columns of a log, as text and data
 private ToolResult columnsResult(const ref LogInfo info)
 {
-    import log_core.log_format : ColumnKind;
-    import log_core.log_message : TimeKind;
+    import log_core.log_format : ColumnKind, columnKindName;
+    import log_core.log_message : TimeKind, timeKindName;
     import log_core.rule_filter : checksOf, levelNames;
     import mcp.session : ToolResult;
     import std.algorithm.iteration : map;
@@ -337,14 +337,14 @@ private ToolResult columnsResult(const ref LogInfo info)
     foreach (const ref column; info.columns)
     {
         const checks = checksOf(column.kind).map!(c => c.to!string.toLower).array;
-        JSONValue item = ["id": column.id, "title": column.title, "kind": column.kind.to!string.toLower];
+        JSONValue item = ["id": column.id, "title": column.title, "kind": columnKindName(column.kind)];
         item["checks"] = checks;
         string what;
         final switch (column.kind)
         {
         case ColumnKind.Time:
             what = timeText(column);
-            item["time"] = column.timeKind.to!string.toLower;
+            item["time"] = timeKindName(column.timeKind);
             break;
         case ColumnKind.Level:
             what = format!"level: %-(%s, %) (1 = fatal to 6 = verbose: a range is by these numbers)"(levelNames[1 .. $]);

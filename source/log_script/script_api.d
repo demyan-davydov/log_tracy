@@ -2,7 +2,7 @@
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
 //! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in
-//! script_kinds; the zone of a log in script_zones; the sets of a set in script_sets; the
+//! script_kinds; a log (logs(n)), its properties and its zone in script_logs; the sets of a set in script_sets; the
 //! aggregates in script_tables.
 module log_script.script_api;
 
@@ -33,7 +33,9 @@ import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, 
     tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, withinMethod;
-import log_script.script_zones : setTimeZoneMethod, timeZoneMethod;
+import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
+    logRecordsMethod, logsFunction, logToJsonMethod, notOfLogMethod, numberMethod, setLogMethod, setOnlyMethods,
+    setTimeZoneMethod, timeKindMethod, timeZoneMethod;
 import quickjs_ng;
 import std.typecons : Nullable;
 import utils.portable_regex : PortableRegex, RegexNode = Node;
@@ -60,6 +62,7 @@ package struct ScriptClasses
     JSClass!JsTable table;
     JSClass!JsWindows windows;
     JSClass!JsSpans spans;
+    JSClass!JsLog log;
 }
 
 //! One run of a program, on the stack of its thread: what its calls share
@@ -110,8 +113,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!firstTimeUtcMethod("firstTimeUtc").method!lastTimeUtcMethod("lastTimeUtc")
         .method!firstBootTimeMethod("firstBootTimeMs").method!lastBootTimeMethod("lastBootTimeMs")
         .method!atMethod("at").method!materializeMethod("materialize")
-        .method!setTimeZoneMethod("setTimeZone").method!timeZoneMethod("timeZone")
-        .method!firstMethod("first").method!lastMethod("last").method!unionMethod("union")
+        .method!setLogMethod("log").method!firstMethod("first").method!lastMethod("last").method!unionMethod("union")
         .method!intersectionMethod("intersection").method!differenceMethod("difference")
         .method!afterMethod("after").method!beforeMethod("before").method!recordsMethod("records")
         .method!rankMethod("rank").method!timeRangeMethod("timeRange")
@@ -122,6 +124,14 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
         .method!clockOffsetsMethod("clockOffsets").method!blocksMethod("blocks").method!gapRunsMethod("gapRuns")
         .method!(refusedToJsonMethod!JsRecords)("toJSON").build();
+    auto log = context.defineClass!JsLog("Log");
+    log.method!logRecordsMethod("records").method!numberMethod("number").method!logCountMethod("count")
+        .method!growingMethod("growing").method!firstRecordNumberMethod("firstRecordNumber")
+        .method!columnsMethod("columns").method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
+        .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON");
+    static foreach (op; setOnlyMethods)
+        log.method!(notOfLogMethod!op)(op);
+    run.classes.log = log.build();
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf")
         .method!timeToJsonMethod("toJSON").build();
     run.classes.record = context.defineClass!JsRecord("Record").method!recordToJsonMethod("toJSON").build();
@@ -208,29 +218,6 @@ private Value halted(ref Context context, string message)
     return thrown;
 }
 
-private Value logsFunction(Context context, Value, scope Value[] args)
-{
-    import log_algebra.operations : all;
-
-    return guarded(context, "logs", (ref ScriptRun run) {
-        if (args.length != 1)
-            throw badArgument("logs", "it takes the number of one log", "logs(1)");
-        return records(context, run, all(run.logs, logOf(args[0], "logs", "logs(1)")));
-    });
-}
-
-// The log a program names by its number, from 1
-private DocumentId logOf(ref Value v, string op, string usage)
-{
-    if (v.isNumber)
-    {
-        const number = v.to!double;
-        if (number >= 1 && number <= uint.max && number == cast(long) number)
-            return DocumentId(cast(uint) number);
-    }
-    throw badArgument(op, "a log is named by its number, from 1", usage);
-}
-
 // Whether times of two logs, each named by its number or by a set of it, can be compared:
 // those of one log always; of two, if both are UTC (log_algebra/clock aligned)
 private Value isTimeComparableFunction(Context context, Value, scope Value[] args)
@@ -239,7 +226,7 @@ private Value isTimeComparableFunction(Context context, Value, scope Value[] arg
     import log_algebra.log_ref : LogRef;
 
     return guarded(context, "isTimeComparable", (ref ScriptRun run) {
-        enum op = "isTimeComparable", usage = "isTimeComparable(1, 2), or of sets: isTimeComparable(a, b)";
+        enum op = "isTimeComparable", usage = "isTimeComparable(1, 2), of logs or of sets: isTimeComparable(a, b)";
         if (args.length != 2)
             throw badArgument(op, "it takes two logs", usage);
         LogRef[2] logs;
@@ -247,7 +234,9 @@ private Value isTimeComparableFunction(Context context, Value, scope Value[] arg
         foreach (i; 0 .. 2)
         {
             auto set = run.classes.records.tryUnwrap(args[i]);
-            const id = set.isNull ? logOf(args[i], op, usage) : set.get.set.value.reading.log.log;
+            auto log = run.classes.log.tryUnwrap(args[i]);
+            const id = !set.isNull ? set.get.set.value.reading.log.log : !log.isNull ? log.get.id
+                : logOf(args[i], op, usage);
             const reading = run.logs.of(id, op).reading; // the clock now: a set keeps none
             logs[i] = reading.log;
             clocks[i] = reading.clock;
@@ -570,61 +559,61 @@ version (unittest)
     import std.algorithm.searching : canFind;
 }
 
-@("logs: every record of a log, by its number")
+@("logs: a log by its number: its count and its records")
 unittest
 {
     assert(numberOf(run("return logs(1).count();")) == 4);
-    assert(recordsOf(run("return logs(1);")) == [0, 1, 2, 3]);
+    assert(recordsOf(run("return logs(1).records();")) == [0, 1, 2, 3]);
 }
 
 @("where: conditions of a column")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).where(col("tag").eq("Net"));`)) == [0, 1]);
-    assert(recordsOf(run(`return logs(1).where(col("tag").eq("net"));`)) == []);
-    assert(recordsOf(run(`return logs(1).where(col("tag").eq("net", {ignoreCase: true}));`)) == [0, 1]);
-    assert(recordsOf(run(`return logs(1).where(col("payload").contains("id="));`)) == [0, 2]);
-    assert(recordsOf(run(`return logs(1).where(col("level").range("error", "warn"));`)) == [1, 2]);
-    assert(recordsOf(run(`return logs(1).where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Net"));`)) == [0, 1]);
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("net"));`)) == []);
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("net", {ignoreCase: true}));`)) == [0, 1]);
+    assert(recordsOf(run(`return logs(1).records().where(col("payload").contains("id="));`)) == [0, 2]);
+    assert(recordsOf(run(`return logs(1).records().where(col("level").range("error", "warn"));`)) == [1, 2]);
+    assert(recordsOf(run(`return logs(1).records().where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
 }
 
 @("where: regular expressions of a column or of the text of a record")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).where(col("tag").matches(re("^d", "i")));`)) == [2, 3]);
-    assert(recordsOf(run(`return logs(1).where(text(re("id=\\d")));`)) == [0, 2]);
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").matches(re("^d", "i")));`)) == [2, 3]);
+    assert(recordsOf(run(`return logs(1).records().where(text(re("id=\\d")));`)) == [0, 2]);
 }
 
 @("where: predicates joined by and, or, not")
 unittest
 {
     assert(recordsOf(run(`const net = col("tag").eq("Net");
-        return logs(1).where(net.and(text(re("retry"))));`)) == [1]);
-    assert(recordsOf(run(`return logs(1).where(col("tag").eq("Net").or(text(re("flushed"))));`)) == [0, 1, 3]);
-    assert(recordsOf(run(`return logs(1).where(col("tag").eq("Net").not());`)) == [2, 3]);
+        return logs(1).records().where(net.and(text(re("retry"))));`)) == [1]);
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Net").or(text(re("flushed"))));`)) == [0, 1, 3]);
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Net").not());`)) == [2, 3]);
 }
 
 @("count: a plain number, its caveats kept with the answer")
 unittest
 {
-    assert(numberOf(run(`const n = logs(1).where(col("tag").eq("Net")).count(); return n * 10;`)) == 20);
-    const trimmed = run(`const n = logs(2).count(); return n > 0 ? 1 : 0;`);
+    assert(numberOf(run(`const n = logs(1).records().where(col("tag").eq("Net")).count(); return n * 10;`)) == 20);
+    const trimmed = run(`const n = logs(2).records().count(); return n > 0 ? 1 : 0;`);
     assert(numberOf(trimmed) == 1 && trimmed.value.caveats.trimmed.length == 1, "the head of the stream is gone");
-    assert(run(`return logs(1).count();`).value.caveats.empty);
+    assert(run(`return logs(1).records().count();`).value.caveats.empty);
 }
 
 @("guarded: a wrong argument is an error the program may catch, with the operation and a hint")
 unittest
 {
-    assert(numberOf(run(`try { logs(1).where(col("nope").eq("x")); } catch (e) { return 7; } return 0;`)) == 7);
-    const column = errorOf(run("const all = logs(1);\nreturn all.where(col(\"nope\").eq(\"x\"));"));
+    assert(numberOf(run(`try { logs(1).records().where(col("nope").eq("x")); } catch (e) { return 7; } return 0;`)) == 7);
+    const column = errorOf(run("const all = logs(1).records();\nreturn all.where(col(\"nope\").eq(\"x\"));"));
     assert(column.kind == ScriptErrorKind.badArgument && column.where == "where" && column.hint.canFind("payload")
         && column.line == 2, column.message ~ " | " ~ column.hint);
     const regex = errorOf(run(`return re("(a)\\1");`));
     assert(regex.kind == ScriptErrorKind.badArgument && regex.where == "re" && regex.message.canFind("character"),
         regex.message);
     foreach (code; [`return logs("1");`, `return logs(0);`, `return logs(1.5);`, `return logs();`,
-            `return logs(1).where(1);`, `return logs(1).where();`, `return col(5);`, `return col("tag").eq({});`,
+            `return logs(1).records().where(1);`, `return logs(1).records().where();`, `return col(5);`, `return col("tag").eq({});`,
             `return col("tag").eq("a").and(1);`, `return text("a");`, `return col("tag").matches("a");`,
             `return col("tag").range(1);`])
     {
@@ -636,7 +625,8 @@ unittest
 @("install: its values can't be made but by its calls")
 unittest
 {
-    foreach (code; ["const C = logs(1).constructor; return new C();", `const C = col("a").constructor; C(); return 1;`,
+    foreach (code; ["const C = logs(1).records().constructor; return new C();", "const C = logs(1).constructor; return new C();",
+            `const C = col("a").constructor; C(); return 1;`, "const f = logs(1).records().count; return f.call({});",
             "const f = logs(1).count; return f.call({});"])
         assert(errorOf(run(code)).kind == ScriptErrorKind.script, code);
 }
@@ -660,7 +650,7 @@ unittest
         import log_algebra.core_error : CoreException;
 
         auto logs = new FailingLogs(cast(CoreException) fault);
-        return errorOf(runScript(`try { logs(1); } catch (e) {} return 1;`,
+        return errorOf(runScript(`try { logs(1).records(); } catch (e) {} return 1;`,
             ScriptHost(logs, new ScriptStop(10.seconds))));
     }
 
@@ -673,7 +663,7 @@ unittest
 @("guarded: a wrong argument the engine finds is named by the call of the program")
 unittest
 {
-    const error = errorOf(run(`return logs(1).union(logs(3));`)); // the engine's unite refuses
+    const error = errorOf(run(`return logs(1).records().union(logs(3).records());`)); // the engine's unite refuses
     assert(error.kind == ScriptErrorKind.badArgument && error.where == "union", error.where);
 }
 
@@ -692,7 +682,7 @@ unittest
     auto evaluation = new Evaluation(&logs.open, ScanResources(pool, null, () => true));
     scope (exit)
         evaluation.close();
-    const error = errorOf(runScript(`try { logs(1).where(col("tag").eq("Net")); } catch (e) {} return 1;`,
+    const error = errorOf(runScript(`try { logs(1).records().where(col("tag").eq("Net")); } catch (e) {} return 1;`,
         ScriptHost(evaluation, new ScriptStop(10.seconds))));
     assert(error.kind == ScriptErrorKind.cancelled && error.where == "where", error.message);
 }
@@ -713,7 +703,7 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 64;
-    const error = errorOf(run(`const all = logs(1); for (;;) all.where(col("tag").eq("Net"));`, limits));
+    const error = errorOf(run(`const all = logs(1).records(); for (;;) all.where(col("tag").eq("Net"));`, limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
 }
 
@@ -762,21 +752,21 @@ unittest
 @("slice: a window of a set by position, fewer at its end, none past it")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).slice(1, 2);`)) == [1, 2]);
-    assert(recordsOf(run(`return logs(1).slice(3, 10);`)) == [3], "fewer at the end");
-    assert(recordsOf(run(`return logs(1).slice(4, 1);`)) == [] && recordsOf(run(`return logs(1).slice(9, 1);`)) == []);
-    assert(recordsOf(run(`return logs(1).slice(0, 0);`)) == [], "a limit of none");
-    assert(recordsOf(run(`return logs(1).where(col("tag").eq("Disk")).slice(1, 1);`)) == [3], "of a set, by its positions");
-    assert(numberOf(run(`return logs(1).slice(1, 3).count();`)) == 3);
-    assert(recordsOf(run(`return logs(1).slice(1, 3).slice(1, 1);`)) == [2]);
+    assert(recordsOf(run(`return logs(1).records().slice(1, 2);`)) == [1, 2]);
+    assert(recordsOf(run(`return logs(1).records().slice(3, 10);`)) == [3], "fewer at the end");
+    assert(recordsOf(run(`return logs(1).records().slice(4, 1);`)) == [] && recordsOf(run(`return logs(1).records().slice(9, 1);`)) == []);
+    assert(recordsOf(run(`return logs(1).records().slice(0, 0);`)) == [], "a limit of none");
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).slice(1, 1);`)) == [3], "of a set, by its positions");
+    assert(numberOf(run(`return logs(1).records().slice(1, 3).count();`)) == 3);
+    assert(recordsOf(run(`return logs(1).records().slice(1, 3).slice(1, 1);`)) == [2]);
 }
 
 @("slice: whole non-negative offset and limit only")
 unittest
 {
-    foreach (code; [`return logs(1).slice(1);`, `return logs(1).slice();`, `return logs(1).slice(-1, 2);`,
-            `return logs(1).slice(1, -2);`, `return logs(1).slice("a", 1);`, `return logs(1).slice(1.5, 1);`,
-            `return logs(1).slice(1, 2, 3);`, `return logs(1).slice(0, 1e300);`, `return logs(1).slice(NaN, 1);`])
+    foreach (code; [`return logs(1).records().slice(1);`, `return logs(1).records().slice();`, `return logs(1).records().slice(-1, 2);`,
+            `return logs(1).records().slice(1, -2);`, `return logs(1).records().slice("a", 1);`, `return logs(1).records().slice(1.5, 1);`,
+            `return logs(1).records().slice(1, 2, 3);`, `return logs(1).records().slice(0, 1e300);`, `return logs(1).records().slice(NaN, 1);`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "slice" && error.hint.canFind("slice("),
@@ -795,7 +785,7 @@ version (unittest)
     // What a program of the test logs found: a set of log 1, the Net records 0 and 1
     private EngineValue keptNet()
     {
-        return run(`return logs(1).where(col("tag").eq("Net"));`).value;
+        return run(`return logs(1).records().where(col("tag").eq("Net"));`).value;
     }
 
     // A program run with the values kept given by `kept` (a name that is none is a wrong argument)
@@ -815,7 +805,7 @@ version (unittest)
 unittest
 {
     auto kept = ["errors": keptNet()];
-    assert(recordsOf(runSaved(`return saved("errors");`, kept)) == [0, 1], "no logs(1) in this program");
+    assert(recordsOf(runSaved(`return saved("errors");`, kept)) == [0, 1], "no logs(1).records() in this program");
     assert(numberOf(runSaved(`return saved("errors").count();`, kept)) == 2);
     assert(recordsOf(runSaved(`return saved("errors").where(col("level").eq("warn"));`, kept)) == [1]);
     assert(recordsOf(runSaved(`return saved("errors").slice(1, 5);`, kept)) == [1]);
@@ -826,10 +816,10 @@ unittest
 unittest
 {
     auto kept = ["net": keptNet()];
-    enum disk = `logs(1).where(col("tag").eq("Disk"))`;
+    enum disk = `logs(1).records().where(col("tag").eq("Disk"))`;
     assert(recordsOf(runSaved(`return saved("net").union(` ~ disk ~ `);`, kept)) == [0, 1, 2, 3]);
-    assert(recordsOf(runSaved(`return logs(1).difference(saved("net"));`, kept)) == [2, 3]);
-    assert(recordsOf(runSaved(`return saved("net").intersection(logs(1).after(0));`, kept)) == [1]);
+    assert(recordsOf(runSaved(`return logs(1).records().difference(saved("net"));`, kept)) == [2, 3]);
+    assert(recordsOf(runSaved(`return saved("net").intersection(logs(1).records().after(0));`, kept)) == [1]);
 }
 
 @("saved: a number, its caveats kept with the answer")
@@ -919,10 +909,10 @@ version (unittest)
 unittest
 {
     assert(numberOf(run(`return isTimeComparable(1, 1) ? 1 : 0;`)) == 1, "one log");
-    assert(numberOf(run(`return isTimeComparable(logs(1), logs(1).slice(1, 1)) ? 1 : 0;`)) == 1, "one log, by sets");
-    assert(numberOf(run(`return isTimeComparable(3, logs(3)) ? 1 : 0;`)) == 1, "since boot, of one log");
+    assert(numberOf(run(`return isTimeComparable(logs(1).records(), logs(1).records().slice(1, 1)) ? 1 : 0;`)) == 1, "one log, by sets");
+    assert(numberOf(run(`return isTimeComparable(3, logs(3).records()) ? 1 : 0;`)) == 1, "since boot, of one log");
     assert(numberOf(run(`return isTimeComparable(1, 2) ? 1 : 0;`)) == 0, "a local time and UTC");
-    assert(numberOf(run(`return isTimeComparable(logs(2), 3) ? 1 : 0;`)) == 0, "UTC and since boot");
+    assert(numberOf(run(`return isTimeComparable(logs(2).records(), 3) ? 1 : 0;`)) == 0, "UTC and since boot");
     foreach (code; [`return isTimeComparable(1);`, `return isTimeComparable(1, "a");`, `return isTimeComparable(0, 1);`,
             `return isTimeComparable(1, 2, 3);`])
         assert(errorOf(run(code)).where == "isTimeComparable", code);
@@ -943,8 +933,8 @@ unittest
 {
     const trimmed = Caveats(null, false, [DocumentId(2)]);
     auto kept = ["t": EngineValue(Datum(Scalar(Moment(logcatTime(120)))), trimmed),
-        "f": run(`return 2.5;`).value, "rows": run(`return logs(1).materialize(["tag"]);`).value];
-    const elapsed = runSaved(`return logs(1).lastTimeUtc() - saved("t");`, kept);
+        "f": run(`return 2.5;`).value, "rows": run(`return logs(1).records().materialize(["tag"]);`).value];
+    const elapsed = runSaved(`return logs(1).records().lastTimeUtc() - saved("t");`, kept);
     assert(numberOf(elapsed) == 3 && elapsed.value.caveats.trimmed == [DocumentId(2)]);
     assert(scalarOf!Moment(runSaved(`return saved("t");`, kept)).ns == logcatTime(120));
     assert(fractionOf(runSaved(`return saved("f") * 2;`, kept)) == 5);
@@ -956,7 +946,7 @@ unittest
 {
     import log_algebra.evaluation : TestEvaluation;
 
-    auto kept = ["groups": run(`return logs(1).groupBy("tag");`).value];
+    auto kept = ["groups": run(`return logs(1).records().groupBy("tag");`).value];
     assert(recordsOf(runSaved(`return saved("groups").at(1).records;`, kept)) == [2, 3]);
     assert(recordsOf(runSaved(`return saved("groups").at(0).records.where(col("level").eq("warn"));`, kept)) == [1]);
     auto t = TestEvaluation(testStores());
@@ -972,7 +962,7 @@ unittest
 {
     import log_algebra.evaluation : TestEvaluation;
 
-    auto kept = ["r": run(`return logs(1).at(2);`).value];
+    auto kept = ["r": run(`return logs(1).records().at(2);`).value];
     assert(scalarOf!RecordRef(runSaved(`return saved("r");`, kept)).record == 2);
     auto t = TestEvaluation(testStores());
     t.logs.readAnew(DocumentId(1));
@@ -980,7 +970,7 @@ unittest
         ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept["r"])));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved", stale.message);
 
-    const stream = scalarOf!RecordRef(run(`return logs(2).at(0);`));
+    const stream = scalarOf!RecordRef(run(`return logs(2).records().at(0);`));
     auto gone = ["g": EngineValue(Datum(Scalar(RecordRef(stream.log, stream.record - 1))))];
     const none = runSaved(`return saved("g");`, gone);
     assert(isNone(none) && none.value.caveats.trimmed == [DocumentId(2)]);
@@ -989,9 +979,9 @@ unittest
 @("optionsOf: the options of a call are an object, an array of them a wrong argument with a hint")
 unittest
 {
-    foreach (code; [`logs(1).groupBy(re("id=(\\d+)"), 1, [])`, `logs(1).extract(re("id=(\\d+)"), 1, [])`,
-            `logs(1).topMessages(3, [])`, `logs(1).histogram(1000, [])`, `logs(1).groupBy("tag").sortBy("count", [])`,
-            `logs(1).precededBy(logs(1), 1000, [])`, `col("tag").eq("Net", [])`])
+    foreach (code; [`logs(1).records().groupBy(re("id=(\\d+)"), 1, [])`, `logs(1).records().extract(re("id=(\\d+)"), 1, [])`,
+            `logs(1).records().topMessages(3, [])`, `logs(1).records().histogram(1000, [])`, `logs(1).records().groupBy("tag").sortBy("count", [])`,
+            `logs(1).records().precededBy(logs(1).records(), 1000, [])`, `col("tag").eq("Net", [])`])
     {
         const error = errorOf(run(`return ` ~ code ~ `;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("options"), code ~ ": "

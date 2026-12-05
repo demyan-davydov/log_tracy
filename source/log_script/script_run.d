@@ -28,7 +28,7 @@ struct ScriptHost
     //! The value kept under a name, for saved(name); null: none is kept. It throws a CoreException:
     //! badArgument for a name nothing is kept under. It is called on the thread of the script
     EngineValue delegate(string name) saved;
-    //! Keeps the zone a program gave a log (set.setTimeZone; null minutes: as the log says) for the
+    //! Keeps the zone a program gave a log (log.setTimeZone; null minutes: as the log says) for the
     //! next programs; null: kept by none. It may throw a CoreException (the log gone). It is
     //! called on the thread of the script, before the log reads its times by the zone
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven;
@@ -277,6 +277,7 @@ private ScriptOutcome answer(ref Value result, ref ScriptRun run)
 {
     import log_algebra.table : NoValue;
     import log_algebra.value : Datum, Number, Real, Scalar;
+    import std.format : format;
     import std.math : abs, floor, isFinite;
 
     static ScriptOutcome of(Datum datum, Caveats caveats)
@@ -312,6 +313,11 @@ private ScriptOutcome answer(ref Value result, ref ScriptRun run)
     auto spans = run.classes.spans.tryUnwrap(result);
     if (!spans.isNull)
         return of(Datum(spans.get.spans.value), spans.get.spans.caveats.join(run.tally.caveats));
+    auto log = run.classes.log.tryUnwrap(result);
+    if (!log.isNull)
+        return failed(ScriptError(ScriptErrorKind.script, "the program returned a log: no value of the record sets",
+            null, format!"return its records: `return logs(%s).records()`, or one of its properties: count(), timeKind()"(
+            log.get.id.toInt)));
     return failed(ScriptError(ScriptErrorKind.script,
         result.isUndefined ? "the program returned nothing" : "what the program returned is no value of the record sets",
         null, "end it with `return` of one record set, a record, a time, a table, windows of time, spans, a number "
@@ -499,13 +505,13 @@ unittest
     const global = errorOf(run(`return timeWindow(new Date(2), new Date(1));`));
     assert(global.where == "timeWindow" && global.line == 1 && global.column == 8,
         format!"%s:%s"(global.line, global.column));
-    const method = errorOf(run("const s = logs(1);\nreturn s.slice(s.count(), -1);"));
+    const method = errorOf(run("const s = logs(1).records();\nreturn s.slice(s.count(), -1);"));
     assert(method.where == "slice" && method.line == 2 && method.column == 10,
         format!"%s:%s"(method.line, method.column));
     const lines = errorOf(run("return timeWindow(\n  new Date(2),\n  new Date(1));"));
     assert(lines.line == 1 && lines.column == 8, format!"%s:%s"(lines.line, lines.column));
-    const nested = errorOf(run(`return logs(1).slice(logs(1).slice(0, 1).count(), -1);`));
-    assert(nested.line == 1 && nested.column == 16, format!"the outer one: %s:%s"(nested.line, nested.column));
+    const nested = errorOf(run(`return logs(1).records().slice(logs(1).records().slice(0, 1).count(), -1);`));
+    assert(nested.line == 1 && nested.column == 26, format!"the outer one: %s:%s"(nested.line, nested.column));
 }
 
 @("offsetOf: the offset of a line and a column of a program, in bytes; -1 outside it")
@@ -598,7 +604,7 @@ unittest
             throw new Exception("seen");
         }
     };
-    runScript("logs(1);", ScriptHost(logs, new ScriptStop(10.seconds), Thread.PRIORITY_MIN));
+    runScript("logs(1).records();", ScriptHost(logs, new ScriptStop(10.seconds), Thread.PRIORITY_MIN));
     assert(seen == Thread.PRIORITY_MIN || Thread.PRIORITY_MIN == 0, format!"%s"(seen));
     const refused = errorOf(runScript("return 1;", ScriptHost(logs, new ScriptStop(10.seconds), int.max)));
     assert(refused.kind == ScriptErrorKind.internal, refused.message);
@@ -624,18 +630,18 @@ unittest
 {
     ScriptLimits groups;
     groups.passGroups = 1;
-    const byTag = errorOf(run(`return logs(1).groupBy("tag");`, groups));
+    const byTag = errorOf(run(`return logs(1).records().groupBy("tag");`, groups));
     assert(byTag.kind == ScriptErrorKind.memory && byTag.where == "groupBy", byTag.message);
     assert(byTag.message == "more than 1 groups in one pass: the engine stopped it" && byTag.hint.length > 0);
-    const steps = errorOf(run(`return logs(2).histogram(1);`, groups));
+    const steps = errorOf(run(`return logs(2).records().histogram(1);`, groups));
     assert(steps.kind == ScriptErrorKind.memory && steps.where == "histogram", steps.message);
-    const caught = errorOf(run(`try { logs(1).groupBy("tag"); } catch (e) {} return 1;`, groups));
+    const caught = errorOf(run(`try { logs(1).records().groupBy("tag"); } catch (e) {} return 1;`, groups));
     assert(caught.kind == ScriptErrorKind.memory, "past every catch");
     import std.algorithm.searching : startsWith;
 
     ScriptLimits bytes;
     bytes.passBytes = 16;
-    const times = errorOf(run(`return logs(2).around(0, 0);`, bytes));
+    const times = errorOf(run(`return logs(2).records().around(0, 0);`, bytes));
     assert(times.kind == ScriptErrorKind.memory && times.where == "around", times.message);
     assert(times.message.startsWith("one pass took more than "), times.message);
 }
@@ -643,8 +649,8 @@ unittest
 @("runScript: the same passes within their limits run")
 unittest
 {
-    assert(run(`return logs(1).groupBy("tag");`).ok && run(`return logs(2).histogram(1);`).ok);
-    assert(run(`return logs(2).around(0, 0);`).ok);
+    assert(run(`return logs(1).records().groupBy("tag");`).ok && run(`return logs(2).records().histogram(1);`).ok);
+    assert(run(`return logs(2).records().around(0, 0);`).ok);
 }
 
 @("runScript: a recursion without end is an error of the program, on a thread of enough stack")

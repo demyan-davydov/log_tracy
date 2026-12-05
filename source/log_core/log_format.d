@@ -43,6 +43,21 @@ enum ColumnKind : ubyte
     Enum, // number of a field, shown as labels[number]
 }
 
+//! @returns the name of a kind of column as a tool or a program writes it: lower case ("duration")
+string columnKindName(ColumnKind kind) pure @safe
+{
+    import std.conv : to;
+    import std.uni : toLower;
+
+    return kind.to!string.toLower;
+}
+
+@("columnKindName: the name of a kind of column, lower case")
+unittest
+{
+    assert(columnKindName(ColumnKind.Time) == "time" && columnKindName(ColumnKind.Duration) == "duration");
+}
+
 //! A column of the log table, as declared by a format. How it looks (its
 //! width) is up to the style of the table, by the id of the format and the
 //! column (resources/table.css).

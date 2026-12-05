@@ -1,4 +1,4 @@
-//! LogZones: the zones the programs of run_script of one session gave the logs (set.setTimeZone),
+//! LogZones: the zones the programs of run_script of one session gave the logs (log.setTimeZone),
 //! by the path of the file: a log opened again in the session reads its time by its zone too.
 //! Of the session alone: other sessions and the window don't see them, nothing keeps them past
 //! it (the user's decision: an AI changes nothing of the app). A log of no zone given reads its

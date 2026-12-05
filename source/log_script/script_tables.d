@@ -266,17 +266,17 @@ version (unittest)
 @("groupBy: a row a value of a column, by its first record: the value, count, records")
 unittest
 {
-    const t = tableOf(run(`return logs(1).groupBy("tag");`));
+    const t = tableOf(run(`return logs(1).records().groupBy("tag");`));
     assert(fieldsOf(t) == ["col.tag", "count", "records"]);
     assert(t.rowCount == 2 && rowOf(t, 0) == ["Net", "2", "[0, 1]"] && rowOf(t, 1) == ["Disk", "2", "[2, 3]"]);
-    const of = tableOf(run(`return logs(1).where(col("level").range("error", "warn")).groupBy("tag");`));
+    const of = tableOf(run(`return logs(1).records().where(col("level").range("error", "warn")).groupBy("tag");`));
     assert(of.rowCount == 2 && rowOf(of, 0) == ["Net", "1", "[1]"] && rowOf(of, 1) == ["Disk", "1", "[2]"], "of a set");
 }
 
 @("groupBy: a row a combination of the values of columns")
 unittest
 {
-    const t = tableOf(run(`return logs(1).groupBy(["tag", "tid"]);`));
+    const t = tableOf(run(`return logs(1).records().groupBy(["tag", "tid"]);`));
     assert(fieldsOf(t) == ["col.tag", "col.tid", "count", "records"]);
     assert(t.rowCount == 2 && rowOf(t, 0) == ["Net", "1250", "2", "[0, 1]"], rowOf(t, 0).to!string);
 }
@@ -284,22 +284,22 @@ unittest
 @("groupBy: a row a value a regular expression extracts, by its group; the records without it last")
 unittest
 {
-    const t = tableOf(run(`return logs(1).groupBy(re("id=(\\d+)"), 1);`));
+    const t = tableOf(run(`return logs(1).records().groupBy(re("id=(\\d+)"), 1);`));
     assert(fieldsOf(t) == ["value", "count", "records"]);
     assert(t.rowCount == 3 && rowOf(t, 0) == ["42", "1", "[0]"] && rowOf(t, 1) == ["7", "1", "[2]"]
         && rowOf(t, 2) == ["-", "2", "[1, 3]"]);
-    const named = tableOf(run(`return logs(1).groupBy(re("id=(?<n>\\d+)"), "n");`));
+    const named = tableOf(run(`return logs(1).records().groupBy(re("id=(?<n>\\d+)"), "n");`));
     assert(named.rowCount == 3 && rowOf(named, 0) == ["42", "1", "[0]"], "a group by its name");
-    const column = tableOf(run(`return logs(1).groupBy(re("^(.)"), 1, {column: "tag"});`));
+    const column = tableOf(run(`return logs(1).records().groupBy(re("^(.)"), 1, {column: "tag"});`));
     assert(column.rowCount == 2 && rowOf(column, 0) == ["N", "2", "[0, 1]"], "in a column");
 }
 
 @("distinct: the rows of groupBy without their records")
 unittest
 {
-    const t = tableOf(run(`return logs(1).distinct("tag");`));
+    const t = tableOf(run(`return logs(1).records().distinct("tag");`));
     assert(fieldsOf(t) == ["col.tag", "count"] && t.rowCount == 2 && rowOf(t, 1) == ["Disk", "2"]);
-    const extracted = tableOf(run(`return logs(1).distinct(re("id=(\\d+)"), 1);`));
+    const extracted = tableOf(run(`return logs(1).records().distinct(re("id=(\\d+)"), 1);`));
     assert(fieldsOf(extracted) == ["value", "count"] && extracted.rowCount == 3);
 }
 
@@ -308,7 +308,7 @@ unittest
 {
     foreach (op; ["groupBy", "distinct"])
     {
-        const trimmed = run(`return logs(2).` ~ op ~ `("id");`);
+        const trimmed = run(`return logs(2).records().` ~ op ~ `("id");`);
         assert(trimmed.ok && trimmed.value.caveats.trimmed.length == 1, op);
     }
 }
@@ -318,7 +318,7 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 256;
-    const error = errorOf(run(`return logs(1).groupBy("payload");`, limits));
+    const error = errorOf(run(`return logs(1).records().groupBy("payload");`, limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
 }
 
@@ -330,10 +330,10 @@ unittest
         foreach (args; [``, `1`, `[]`, `["tag", 1]`, `"tag", 1`, `re("(a)")`, `re("(a)"), 1.5`, `re("(a)"), 1, 2`,
                 `re("(a)"), 1, {column: 5}`, `re("(a)"), 1, {}, 3`, `col("tag")`,
                 `["a","b","c","d","e","f","g","h","i","j"]`])
-            refusedWithHint("return logs(1)." ~ op ~ "(" ~ args ~ ");", op);
+            refusedWithHint("return logs(1).records()." ~ op ~ "(" ~ args ~ ");", op);
         foreach (args; [`"nope"`, `["tag", "tag"]`, `re("(a)"), 2`, `re("(a)"), "nope"`, `re("(a)"), 1, {column: "nope"}`])
         {
-            const code = "return logs(1)." ~ op ~ "(" ~ args ~ ");";
+            const code = "return logs(1).records()." ~ op ~ "(" ~ args ~ ");";
             const error = errorOf(run(code));
             assert(error.kind == ScriptErrorKind.badArgument && error.where == op, code ~ ": " ~ error.where);
         }
@@ -343,16 +343,16 @@ unittest
 @("topMessages: the most frequent templates of the texts, the least with least, apart for each sender by per")
 unittest
 {
-    const t = tableOf(run(`return logs(1).topMessages(2);`));
+    const t = tableOf(run(`return logs(1).records().topMessages(2);`));
     assert(fieldsOf(t) == ["template", "count", "records"]);
     assert(t.rowCount == 2 && rowOf(t, 0) == ["connected id=#", "1", "[0]"] && rowOf(t, 1) == ["retry # of #", "1", "[1]"],
         "a tie by the first record");
-    const least = tableOf(run(`return logs(1).topMessages(1, {least: true});`));
+    const least = tableOf(run(`return logs(1).records().topMessages(1, {least: true});`));
     assert(least.rowCount == 1 && rowOf(least, 0)[0] == "connected id=#");
-    const per = tableOf(run(`return logs(1).topMessages(9, {per: ["tag"]});`));
+    const per = tableOf(run(`return logs(1).records().topMessages(9, {per: ["tag"]});`));
     assert(fieldsOf(per) == ["template", "col.tag", "count", "records"] && per.rowCount == 4
         && rowOf(per, 2) == ["failed id=#", "Disk", "1", "[2]"]);
-    const one = tableOf(run(`return logs(1).topMessages(9, {per: "tag"});`));
+    const one = tableOf(run(`return logs(1).records().topMessages(9, {per: "tag"});`));
     assert(fieldsOf(one) == fieldsOf(per) && one.rowCount == 4 && rowOf(one, 2) == rowOf(per, 2), "a column as a string");
 }
 
@@ -360,10 +360,10 @@ unittest
 unittest
 {
     foreach (args; [``, `"2"`, `-1`, `1.5`, `2, 3`, `2, {per: 1}`, `2, {per: [1]}`, `2, {least: 1}`, `2, {}, 3`])
-        refusedWithHint("return logs(1).topMessages(" ~ args ~ ");", "topMessages");
+        refusedWithHint("return logs(1).records().topMessages(" ~ args ~ ");", "topMessages");
     foreach (args; [`0`, `2, {per: ["nope"]}`, `2, {per: ["tag", "tag"]}`])
     {
-        const error = errorOf(run("return logs(1).topMessages(" ~ args ~ ");"));
+        const error = errorOf(run("return logs(1).records().topMessages(" ~ args ~ ");"));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "topMessages", args ~ ": " ~ error.where);
     }
 }
@@ -371,11 +371,11 @@ unittest
 @("extract: a row a record a group of a regular expression is found in: the record, the value")
 unittest
 {
-    const t = tableOf(run(`return logs(1).extract(re("id=(\\d+)"), 1);`));
+    const t = tableOf(run(`return logs(1).records().extract(re("id=(\\d+)"), 1);`));
     assert(fieldsOf(t) == ["record", "value"] && t.rowCount == 2 && rowOf(t, 0) == ["0", "42"] && rowOf(t, 1) == ["2", "7"]);
-    const named = tableOf(run(`return logs(1).extract(re("id=(?<n>\\d+)"), "n");`));
+    const named = tableOf(run(`return logs(1).records().extract(re("id=(?<n>\\d+)"), "n");`));
     assert(named.rowCount == 2 && rowOf(named, 1) == ["2", "7"]);
-    const column = tableOf(run(`return logs(1).extract(re("^(.)"), 1, {column: "tag"});`));
+    const column = tableOf(run(`return logs(1).records().extract(re("^(.)"), 1, {column: "tag"});`));
     assert(column.rowCount == 4 && rowOf(column, 3) == ["3", "D"]);
 }
 
@@ -384,10 +384,10 @@ unittest
 {
     ScriptLimits limits;
     limits.tableRows = 3;
-    const error = errorOf(run(`return logs(1).extract(re("(a)"), 1);`, limits));
+    const error = errorOf(run(`return logs(1).records().extract(re("(a)"), 1);`, limits));
     assert(error.kind == ScriptErrorKind.badArgument && error.where == "extract" && error.hint.canFind(".slice("),
         error.message ~ " | " ~ error.hint);
-    assert(tableOf(run(`return logs(1).slice(0, 3).extract(re("(i)"), 1);`, limits)).rowCount == 2);
+    assert(tableOf(run(`return logs(1).records().slice(0, 3).extract(re("(i)"), 1);`, limits)).rowCount == 2);
 }
 
 @("extract: a regular expression, its group and {column}")
@@ -395,7 +395,7 @@ unittest
 {
     foreach (args; [``, `"tag"`, `re("(a)")`, `re("(a)"), 1.5`, `re("(a)"), 1, 2`, `re("(a)"), 1, {column: 5}`,
             `re("(a)"), 1, {}, 3`])
-        refusedWithHint("return logs(1).extract(" ~ args ~ ");", "extract");
+        refusedWithHint("return logs(1).records().extract(" ~ args ~ ");", "extract");
 }
 
 version (unittest)
@@ -406,45 +406,45 @@ version (unittest)
 @("histogram: the records a step of time from the first record of the set, or from an origin")
 unittest
 {
-    enum t = `const t = +logs(1).firstTimeUtc();`; // 120 ms of the test log
-    const fromFirst = tableOf(run(`return logs(1).histogram(3);`));
+    enum t = `const t = +logs(1).records().firstTimeUtc();`; // 120 ms of the test log
+    const fromFirst = tableOf(run(`return logs(1).records().histogram(3);`));
     assert(fieldsOf(fromFirst) == ["time", "count"] && fromFirst.rowCount == 2);
     assert(rowOf(fromFirst, 0) == [logcatTime(120).to!string, "3"] && rowOf(fromFirst, 1) == [logcatTime(123).to!string, "1"]);
-    foreach (origin; [`t + 1`, `new Date(t + 1)`, `logs(1).slice(1, 1).firstTimeUtc()`])
+    foreach (origin; [`t + 1`, `new Date(t + 1)`, `logs(1).records().slice(1, 1).firstTimeUtc()`])
     {
-        const from = tableOf(run(t ~ `return logs(1).histogram(3, {origin: ` ~ origin ~ `});`));
+        const from = tableOf(run(t ~ `return logs(1).records().histogram(3, {origin: ` ~ origin ~ `});`));
         assert(from.rowCount == 2 && rowOf(from, 0) == [logcatTime(118).to!string, "1"]
             && rowOf(from, 1) == [logcatTime(121).to!string, "3"], origin);
     }
-    assert(tableOf(run(`return logs(1).slice(0, 0).histogram(3);`)).rowCount == 0, "an empty set");
+    assert(tableOf(run(`return logs(1).records().slice(0, 0).histogram(3);`)).rowCount == 0, "an empty set");
 }
 
 @("histogram: of a log of a time since boot, steps of milliseconds since boot")
 unittest
 {
-    const fromFirst = tableOf(run(`return logs(3).histogram(1000);`));
+    const fromFirst = tableOf(run(`return logs(3).records().histogram(1000);`));
     assert(fromFirst.rowCount == 1 && rowOf(fromFirst, 0) == ["1500000000", "2"]);
-    const fromZero = tableOf(run(`return logs(3).histogram(1000, {origin: 0});`));
+    const fromZero = tableOf(run(`return logs(3).records().histogram(1000, {origin: 0});`));
     assert(fromZero.rowCount == 2 && rowOf(fromZero, 0) == ["1000000000", "1"] && rowOf(fromZero, 1) == ["2000000000", "1"]);
 }
 
 @("histogram: the caveats of the set kept")
 unittest
 {
-    const trimmed = run(`return logs(2).histogram(1000);`);
+    const trimmed = run(`return logs(2).records().histogram(1000);`);
     assert(trimmed.ok && trimmed.value.caveats.trimmed.length == 1);
 }
 
 @("histogram: a step of milliseconds above 0, an origin of the time of the log")
 unittest
 {
-    foreach (args; [``, `"1"`, `NaN`, `1, 2`, `1, {origin: "x"}`, `1, {}, 3`, `1, {origin: logs(1).at(0)}`])
-        refusedWithHint("return logs(1).histogram(" ~ args ~ ");", "histogram");
-    foreach (args; [`1000, {origin: logs(1).firstTimeUtc()}`, `1000, {origin: new Date(0)}`])
-        refusedWithHint("return logs(3).histogram(" ~ args ~ ");", "histogram");
+    foreach (args; [``, `"1"`, `NaN`, `1, 2`, `1, {origin: "x"}`, `1, {}, 3`, `1, {origin: logs(1).records().at(0)}`])
+        refusedWithHint("return logs(1).records().histogram(" ~ args ~ ");", "histogram");
+    foreach (args; [`1000, {origin: logs(1).records().firstTimeUtc()}`, `1000, {origin: new Date(0)}`])
+        refusedWithHint("return logs(3).records().histogram(" ~ args ~ ");", "histogram");
     foreach (args; [`0`, `-1`])
     {
-        const error = errorOf(run("return logs(1).histogram(" ~ args ~ ");"));
+        const error = errorOf(run("return logs(1).records().histogram(" ~ args ~ ");"));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "histogram", args ~ ": " ~ error.where);
     }
 }
@@ -452,33 +452,33 @@ unittest
 @("table.slice: its rows by position, fewer at its end")
 unittest
 {
-    const table = tableOf(run(`return logs(1).materialize(["tag"]).slice(2, 5);`));
+    const table = tableOf(run(`return logs(1).records().materialize(["tag"]).slice(2, 5);`));
     assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 2, _ => false));
-    assert(tableOf(run(`return logs(1).materialize(["tag"]).slice(9, 1);`)).rowCount == 0);
-    assert(errorOf(run(`return logs(1).materialize(["tag"]).slice(-1, 1);`)).where == "slice");
+    assert(tableOf(run(`return logs(1).records().materialize(["tag"]).slice(9, 1);`)).rowCount == 0);
+    assert(errorOf(run(`return logs(1).records().materialize(["tag"]).slice(-1, 1);`)).where == "slice");
 }
 
 @("table.count: how many rows a table has")
 unittest
 {
-    assert(numberOf(run(`return logs(1).groupBy("tag").count();`)) == 2);
-    assert(numberOf(run(`return logs(1).slice(0, 0).materialize().count();`)) == 0);
-    assert(errorOf(run(`return logs(1).groupBy("tag").count(1);`)).where == "count");
+    assert(numberOf(run(`return logs(1).records().groupBy("tag").count();`)) == 2);
+    assert(numberOf(run(`return logs(1).records().slice(0, 0).materialize().count();`)) == 0);
+    assert(errorOf(run(`return logs(1).records().groupBy("tag").count(1);`)).where == "count");
 }
 
 @("table.at: a row as an object of its fields: numbers, texts, times, null, record sets")
 unittest
 {
-    enum tags = `const t = logs(1).groupBy("tag");`;
+    enum tags = `const t = logs(1).records().groupBy("tag");`;
     assert(numberOf(run(tags ~ `const g = t.at(0); return g["col.tag"] === "Net" && g.count === 2 ? 1 : 0;`)) == 1);
     assert(recordsOf(run(tags ~ `return t.at(1).records;`)) == [2, 3], "a set of the group");
     assert(recordsOf(run(tags ~ `return t.at(1).records.first(text(re("id")));`)) == [2], "a set like any other");
     assert(isNone(run(tags ~ `return t.at(2);`)), "null past the end");
-    assert(numberOf(run(`const t = logs(1).groupBy(re("id=(\\d+)"), 1); return t.at(2).value === null ? 1 : 0;`)) == 1,
+    assert(numberOf(run(`const t = logs(1).records().groupBy(re("id=(\\d+)"), 1); return t.at(2).value === null ? 1 : 0;`)) == 1,
         "null of no value");
-    assert(numberOf(run(`const r = logs(1).materialize(["time"]).at(1);
-        return r.record === 1 && +r["col.time"] === +logs(1).slice(1, 1).firstTimeUtc() ? 1 : 0;`)) == 1, "a time");
-    assert(fractionOf(run(`return logs(3).histogram(1000).at(0).time;`)) == 1500, "a time since boot: milliseconds");
+    assert(numberOf(run(`const r = logs(1).records().materialize(["time"]).at(1);
+        return r.record === 1 && +r["col.time"] === +logs(1).records().slice(1, 1).firstTimeUtc() ? 1 : 0;`)) == 1, "a time");
+    assert(fractionOf(run(`return logs(3).records().histogram(1000).at(0).time;`)) == 1500, "a time since boot: milliseconds");
     assert(numberOf(run(tags ~ `let n = 0; for (let i = 0; i < t.count(); ++i) n += t.at(i).records.count();
         return n;`)) == 4, "the groups walked through");
 }
@@ -486,9 +486,9 @@ unittest
 @("table.at: the caveats of the table go with its values")
 unittest
 {
-    const number = run(`const n = logs(2).groupBy("id").at(0).count; return n;`);
+    const number = run(`const n = logs(2).records().groupBy("id").at(0).count; return n;`);
     assert(numberOf(number) == 2 && number.value.caveats.trimmed.length == 1, "records 2 and 3 of one id");
-    const set = run(`return logs(2).groupBy("id").at(0).records;`);
+    const set = run(`return logs(2).records().groupBy("id").at(0).records;`);
     assert(set.ok && set.value.caveats.trimmed.length == 1);
 }
 
@@ -496,13 +496,13 @@ unittest
 unittest
 {
     foreach (args; [``, `-1`, `"0"`, `1.5`, `0, 1`])
-        refusedWithHint(`return logs(1).groupBy("tag").at(` ~ args ~ `);`, "at");
+        refusedWithHint(`return logs(1).records().groupBy("tag").at(` ~ args ~ `);`, "at");
 }
 
 @("table.sortBy: the rows of a table by a field, ascending or descending, stable; no value last")
 unittest
 {
-    enum ids = `const t = logs(1).groupBy(re("id=(\\d+)"), 1);`; // 42, 7, none
+    enum ids = `const t = logs(1).records().groupBy(re("id=(\\d+)"), 1);`; // 42, 7, none
     const down = tableOf(run(ids ~ `return t.sortBy("count", {descending: true});`));
     assert(rowOf(down, 0) == ["-", "2", "[1, 3]"] && rowOf(down, 1)[0] == "42" && rowOf(down, 2)[0] == "7");
     const up = tableOf(run(ids ~ `return t.sortBy("value");`));
@@ -514,10 +514,10 @@ unittest
 unittest
 {
     foreach (args; [``, `1`, `"count", 1`, `"count", {descending: 1}`, `"count", {}, 2`])
-        refusedWithHint(`return logs(1).groupBy("tag").sortBy(` ~ args ~ `);`, "sortBy");
+        refusedWithHint(`return logs(1).records().groupBy("tag").sortBy(` ~ args ~ `);`, "sortBy");
     foreach (args; [`"nope"`, `"records"`])
     {
-        const error = errorOf(run(`return logs(1).groupBy("tag").sortBy(` ~ args ~ `);`));
+        const error = errorOf(run(`return logs(1).records().groupBy("tag").sortBy(` ~ args ~ `);`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "sortBy", args ~ ": " ~ error.where);
     }
 }
@@ -527,7 +527,7 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 4096;
-    const walked = run(`const t = logs(1).groupBy("tag");
+    const walked = run(`const t = logs(1).records().groupBy("tag");
         for (let k = 0; k < 10000; ++k) t.at(k % 2).records; return 1;`, limits);
     assert(walked.ok, walked.error.message);
 }
@@ -537,10 +537,10 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 4096;
-    const sorted = run(`const t = logs(1).groupBy("tag"); for (let k = 0; k < 50; ++k) t.sortBy("count"); return 1;`,
+    const sorted = run(`const t = logs(1).records().groupBy("tag"); for (let k = 0; k < 50; ++k) t.sortBy("count"); return 1;`,
         limits);
     assert(sorted.ok, sorted.error.message);
-    const sliced = run(`const t = logs(1).groupBy("tag"); for (let k = 0; k < 50; ++k) t.slice(0, 2); return 1;`,
+    const sliced = run(`const t = logs(1).records().groupBy("tag"); for (let k = 0; k < 50; ++k) t.slice(0, 2); return 1;`,
         limits);
     assert(sliced.ok, sliced.error.message);
 }

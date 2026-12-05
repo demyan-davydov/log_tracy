@@ -53,6 +53,9 @@
 | S2 | `logs(1).blocks(col("level").eq("info"), col("level").eq("debug")).count()` | частые условия: метки и много блоков |
 | S3 | `logs(1).blocks(text(re("a")), text(re("e")), {key: "app"}).count()` | метки с ключом |
 
+Программы записаны в API того дня. С 2026-12-04 `logs(n)` — лог, а не набор: в
+`scripts/utils/script-passes.mjs` те же сценарии пишутся через `logs(n).records()`.
+
 Для сравнения — `count_by` по `payload` (у него предел 1 млн групп): сколько памяти берет он и где
 отказывает.
 
