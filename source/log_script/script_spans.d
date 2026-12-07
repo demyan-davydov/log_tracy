@@ -80,7 +80,7 @@ package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] arg
     import std.conv : to;
 
     return guarded(context, "at", (ref ScriptRun run) {
-        enum usage = "spans.at(0): the first span, {first, last, start, duration, status, depth}";
+        enum usage = "spans.at(0): the first span, {first, length, start, duration, status, depth}";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
         const k = position(args[0], "at", "a position", usage);
@@ -89,8 +89,8 @@ package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] arg
             return plainNull(context, run, self.spans.caveats);
         const span = all[k];
         auto found = context.newObject();
-        found["first"] = context.make(cast(double) span.records.first);
-        found["last"] = context.make(cast(double) span.records.last);
+        found["first"] = context.make(cast(double) span.first);
+        found["length"] = context.make(cast(double) span.length);
         if (span.time.known)
         {
             // Its start by the clock the run reads its log by (LogClock.valueTime): on the common
@@ -191,7 +191,7 @@ package Value durationsMethod(Context context, ref JsSpans self, scope Value[] a
 
     return guarded(context, "durations", (ref ScriptRun run) {
         enum op = "durations";
-        const usage = "spans.durations(): a table of the spans: log, first, last, start, duration in milliseconds, "
+        const usage = "spans.durations(): a table of the spans: log, first, length, start, duration in milliseconds, "
             ~ "status, depth, the fields of their key";
         if (args.length != 0)
             throw badArgument(op, "it takes no arguments", usage);
@@ -442,7 +442,7 @@ unittest
     enum blocks = `const s = logs(1).records().blocks(text(re("AA")), text(re("BB"))); `;
     assert(numberOf(runOver(logs, blocks ~ `return s.count();`)) == 3);
     assert(spansOf(runOver(logs, blocks ~ `return s.slice(1, 5);`)) == [Interval(1, 2), Interval(4, 4)]);
-    assert(numberOf(runOver(logs, blocks ~ `const b = s.at(1); return b.first == 1 && b.last == 2 `
+    assert(numberOf(runOver(logs, blocks ~ `const b = s.at(1); return b.first == 1 && b.length == 2 && b.last === undefined `
         ~ `&& b.duration == 1000 && b.status == "closed" && b.depth == 1 && b.start.valueOf() == 2000 ? 1 : 0;`)) == 1);
     assert(numberOf(runOver(logs, blocks ~ `return s.at(2).status == "orphanClose" && s.at(3) === null ? 1 : 0;`))
         == 1);

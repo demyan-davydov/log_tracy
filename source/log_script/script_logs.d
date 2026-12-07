@@ -1,5 +1,5 @@
 //! The logs of a program: logs(n) gives the log n (Log), not a set of its records. Its records
-//! are records() (or records(from, to): numbered from to), and its properties are its methods:
+//! are records() (or records(from, to): numbered [from, to)), and its properties are its methods:
 //! number, count, growing, firstRecordNumber, columns (as get_columns writes them), timeKind and
 //! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
 //! UTC; null: as the log says), timeZone() reads it. The host keeps a zone for the next programs
@@ -54,14 +54,15 @@ package DocumentId logOf(ref Value v, string op, string usage)
     throw badArgument(op, "a log is named by its number, from 1", usage);
 }
 
-// The records of a log: all of them, or those numbered from to
+// The records of a log: all of them, or those numbered [from, to)
 package Value logRecordsMethod(Context context, ref JsLog self, scope Value[] args)
 {
     import log_algebra.operations : all;
     import log_script.script_sets : numbered;
 
     return guarded(context, "records", (ref ScriptRun run) {
-        enum usage = "logs(1).records(): all its records; logs(1).records(100, 200): those numbered 100 to 200";
+        enum usage = "logs(1).records(): all its records; logs(1).records(100, 200): those numbered [100, 200), 200 "
+            ~ "excluded";
         auto whole = all(run.logs, self.id);
         return records(context, run, args.length == 0 ? whole : numbered(run, whole, args, usage));
     });
@@ -318,10 +319,10 @@ unittest
     assert(numberOf(run(code)) == setOnlyMethods.length);
 }
 
-@("records: of a log all its records, or those numbered from to; one argument a wrong argument")
+@("records: of a log all its records, or those numbered [from, to); one argument a wrong argument")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records(1, 2);`)) == [1, 2]);
+    assert(recordsOf(run(`return logs(1).records(1, 3);`)) == [1, 2]);
     assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).records();`)) == [2, 3],
         "of a set, none: the set itself");
     foreach (code; [`logs(1).records(1)`, `logs(1).records().records(1)`, `logs(1).records(1, 2, 3)`])

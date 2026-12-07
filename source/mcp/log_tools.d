@@ -8,6 +8,7 @@ module mcp.log_tools;
 import mcp.jobs : Jobs;
 import mcp.log_zones : LogZones;
 import mcp.logs : goesOn, goneText, LogInfo, SessionLogs, TabInfo, loadProgress, secondsLeft, secondsText;
+import mcp.record_range : rangesData;
 import log_core.log_format : ColumnInfo;
 import mcp.session : Tool, ToolResult;
 import std.json : JSONValue;
@@ -258,10 +259,7 @@ private JSONValue tabData(const ref TabInfo tab)
     const search = chipsQuery(tab.info.columns, tab.tab.search);
     if (!search.isNull)
         data["search"] = search;
-    JSONValue[] selected;
-    foreach (i; tab.tab.selected)
-        selected ~= JSONValue([JSONValue(cast(long) i.first), JSONValue(cast(long) i.last)]);
-    data["selected"] = selected;
+    data["selected"] = rangesData(tab.tab.selected);
     data["selectedCount"] = cast(long) tab.tab.selectedCount;
     return data;
 }
@@ -843,11 +841,11 @@ unittest
     assert(listed.text.canFind(`"exclude":[[{"check":"contains","column":"payload","ignore_case":true,"value":"crash"}]]`));
     assert(listed.text.canFind("\nMarker mark (#00ff00): "));
     assert(listed.text.canFind(`Search of the tab (give it to search as filter): {"include":[[{"check":"contains"`));
-    assert(listed.text.canFind("\nSelected: 1-2 (2 records)"), listed.text);
+    assert(listed.text.canFind("\nSelected: [1, 3) (2 records)"), listed.text);
     auto data = listed.structured["tabs"][0];
     assert(data["log"].integer == id && data["active"].boolean && data["records"].integer == 3);
     assert(data["filter"]["exclude"].array.length == 1 && data["markers"].array.length == 1);
-    assert(data["search"]["include"].array.length == 1 && data["selected"][0][1].integer == 2
+    assert(data["search"]["include"].array.length == 1 && data["selected"][0][1].integer == 3
         && data["selectedCount"].integer == 2);
     assert(listed.structured["logs"].array.length == 0, "listing doesn't take the tab");
 

@@ -152,8 +152,8 @@ final class ScriptLogs
                     result.structured["partial"] = true;
             }
             else if (goesOn(info) && records > 0)
-                addNote(result, format!"Log %s is a stream: its records up to #%s were read, more may have come"(
-                    info.id.toInt, records - 1));
+                addNote(result, format!"Log %s is a stream: its records before #%s were read, more may have come"(
+                    info.id.toInt, records));
         }
         if (answered)
             foreach (ref opened; _opened)
@@ -375,7 +375,7 @@ unittest
     logs.open(DocumentId(stream));
     auto result = ToolResult("answer", JSONValue(string[string].init));
     logs.mark(result, true);
-    assert(result.text.canFind("Log " ~ stream.to!string ~ " is a stream: its records up to #4 were read"),
+    assert(result.text.canFind("Log " ~ stream.to!string ~ " is a stream: its records before #5 were read"),
         result.text);
     assert("partial" !in result.structured.object, "a stream needs no partial");
 }

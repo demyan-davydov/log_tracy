@@ -1,6 +1,6 @@
 //! The methods of a record set of a program that give a set of the same log: first and last of a
 //! predicate; union, intersection and difference with another set; the records after or before a
-//! record, numbered from to, from a time to a time (timeRange, timeRangeBootMs); and the position
+//! record, numbered [from, to), from a time to a time (timeRange, timeRangeBootMs); and the position
 //! of a record in a set (rank). Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_sets;
 
@@ -100,26 +100,27 @@ private Value cut(alias side)(ref Context context, ref JsRecords self, scope Val
 package Value recordsMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     return guarded(context, "records", (ref ScriptRun run) {
-        enum usage = "set.records(100, 200): the records of the set numbered 100 to 200, both included; "
-            ~ "set.records(): the set itself";
+        enum usage = "set.records(100, 200): the records of the set numbered [100, 200), 200 excluded; "
+            ~ "set.records(n, n + 1): the record n; set.records(): the set itself";
         return records(context, run, args.length == 0 ? self.set : numbered(run, self.set, args, usage));
     });
 }
 
-//! @returns the records of `set` numbered from to, by the two arguments of records(from, to) of a
-//!   set or of a log (script_logs)
-//! @throws CoreException (badArgument) for other than two numbers or records of its log in order
+//! @returns the records of `set` numbered [from, to), to excluded, by the two arguments of
+//!   records(from, to) of a set or of a log (script_logs)
+//! @throws CoreException (badArgument) for other than two numbers or records of its log, `to`
+//!   not after `from`
 package Caveated!ComputedRecords numbered(ref ScriptRun run, const Caveated!ComputedRecords set, scope Value[] args,
     string usage)
 {
     import log_algebra.operations : numbers;
 
     if (args.length != 2)
-        throw badArgument("records", "it takes no arguments, or the numbers of the first and the last record", usage);
+        throw badArgument("records", "it takes no arguments, or from and to: [from, to), to excluded", usage);
     const from = recordOf(run, args[0], set.value, "records", usage);
-    const to = recordOf(run, args[1], set.value, "records", usage);
-    if (from.value > to.value)
-        throw badArgument("records", "the first record is after the last", usage);
+    const to = recordOf!ulong(run, args[1], set.value, "records", usage); // up to the end of the last record
+    if (to.value <= from.value)
+        throw badArgument("records", "to is not after from: [from, to), to excluded", usage);
     return withCaveats(numbers(set, from.value, to.value), from.caveats.join(to.caveats));
 }
 
@@ -199,16 +200,18 @@ package Value timeRangeBootMsMethod(Context context, ref JsRecords self, scope V
     });
 }
 
-// The number of a record of an argument: a record of the log of `set`, or a whole number from 0
-private Caveated!uint recordOf(ref ScriptRun run, ref Value v, const ComputedRecords set, string op, string usage)
+// The number of a record of an argument: a record of the log of `set`, or a whole number from 0;
+// as an end of records (ulong), the one past the last number too
+private Caveated!N recordOf(N = uint)(ref ScriptRun run, ref Value v, const ComputedRecords set, string op, string usage)
 {
     import std.math : floor;
 
+    enum double most = is(N == ulong) ? uint.max + 1.0 : uint.max;
     if (v.isNumber)
     {
         const number = v.to!double;
-        if (number >= 0 && number <= uint.max && number == floor(number))
-            return Caveated!uint(cast(uint) number, Caveats.init);
+        if (number >= 0 && number <= most && number == floor(number))
+            return Caveated!N(cast(N) number, Caveats.init);
     }
     else
     {
@@ -218,7 +221,7 @@ private Caveated!uint recordOf(ref ScriptRun run, ref Value v, const ComputedRec
             const record = found.get.record;
             if (record.value.log.log != set.reading.log.log)
                 throw badArgument(op, "the record is of another log than the set", usage);
-            return Caveated!uint(record.value.record, record.caveats);
+            return Caveated!N(record.value.record, record.caveats);
         }
     }
     throw badArgument(op, "a record is one of the log of the set (set.at(k)) or its number, a whole number from 0",
@@ -376,15 +379,17 @@ unittest
     assert(recordsOf(run(`return logs(1).records().before(4294967295);`)) == [0, 1, 2, 3]);
 }
 
-@("records: the records of a set numbered from to, both included, in order")
+@("records: the records of a set numbered [from, to), to excluded, in order")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records(1, 2);`)) == [1, 2]);
-    assert(recordsOf(run(`return logs(1).records(2, 2);`)) == [2]);
+    assert(recordsOf(run(`return logs(1).records(1, 3);`)) == [1, 2]);
+    assert(recordsOf(run(`return logs(1).records(2, 3);`)) == [2], "one record");
     assert(recordsOf(run(`return logs(1).records(logs(1).records().at(1), 9);`)) == [1, 2, 3], "a record as a bound");
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).records(0, 2);`)) == [2], "of a set");
+    assert(recordsOf(run(`return logs(1).records(0, logs(1).records().at(2));`)) == [0, 1], "a record as to: not in");
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).records(0, 3);`)) == [2], "of a set");
     assert(recordsOf(run(`return logs(1).records(7, 9);`)) == []);
-    foreach (args; [`1`, `1, 2, 3`, `2, 1`])
+    assert(recordsOf(run(`return logs(1).records(2, 4294967296);`)) == [2, 3], "to past the last number there is");
+    foreach (args; [`1`, `1, 2, 3`, `2, 1`, `2, 2`])
         refusedWithHint("return logs(1).records(" ~ args ~ ");", "records");
 }
 
@@ -415,7 +420,7 @@ unittest
     foreach (op; ["after", "before", "rank"])
         foreach (args; [``, `-1`, `1.5`, `"1"`, `1, 2`, `4294967296`, `null`, `col("tag").eq("Net")`, `logs(3).records().at(0)`])
             refusedWithHint("return logs(1).records()." ~ op ~ "(" ~ args ~ ");", op);
-    foreach (args; [`-1, 2`, `logs(3).records().at(0), 2`, `0, 4294967296`])
+    foreach (args; [`-1, 2`, `logs(3).records().at(0), 2`, `0, 4294967297`, `4294967296, 4294967297`])
         refusedWithHint("return logs(1).records(" ~ args ~ ");", "records");
 }
 

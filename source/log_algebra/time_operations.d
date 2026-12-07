@@ -519,7 +519,7 @@ unittest
     assert(notFollowedBy(t.evaluation, xs, ys, lasting(3), Verdict.undecided).value.numbers.array == [2]);
     import log_algebra.operations : numbers;
 
-    assert(!notFollowedBy(t.evaluation, numbers(xs, 0, 1), ys, lasting(3)).caveats.undecided,
+    assert(!notFollowedBy(t.evaluation, numbers(xs, 0, 2), ys, lasting(3)).caveats.undecided,
         "the windows of 10 and 20 passed");
 
     auto loaded = TestEvaluation([one: canStore([10, 20, 30]), two: canStore([8, 19, 25])]);

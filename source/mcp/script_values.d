@@ -659,7 +659,7 @@ unittest
         x.f.close();
     const log = x.f.openText(20).to!uint;
     const reading = LogReading(LogRef(DocumentId(log), x.f.logs.info(log).generation), 20);
-    const spans = SpanSet.of([Span(DocumentId(log), Interval(0, 4)), Span(DocumentId(log), Interval(7, 9))],
+    const spans = SpanSet.of([Span(DocumentId(log), 0, 5), Span(DocumentId(log), 7, 3)],
         [reading], Key.none);
     assert(x.values.keep("sessions", EngineValue(Datum(spans))).kept);
     const listed = x.call("list_values", `{}`);

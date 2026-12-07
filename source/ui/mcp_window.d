@@ -1193,7 +1193,7 @@ unittest
         ~ ` "arguments": {"path": "` ~ log ~ `"}}}`);
     assert(opened.canFind(`\"log\": 1`) || opened.canFind(`"log":1`), opened);
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "add_finding",`
-        ~ ` "arguments": {"log": 1, "records": "1-2", "comment": "here"}}}`).canFind("isError"));
+        ~ ` "arguments": {"log": 1, "records": "[1, 3)", "comment": "here"}}}`).canFind("isError"));
 
     const found = t.host.findings(1);
     assert(found.length == 1 && found[0].id == 1 && found[0].path == log && found[0].comment == "here"

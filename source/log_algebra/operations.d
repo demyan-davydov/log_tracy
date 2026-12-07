@@ -151,10 +151,10 @@ Caveated!ComputedRecords slice(const Caveated!ComputedRecords a, size_t offset, 
     return made(a.value.reading, numbers.cut(numbers.at(offset), ulong(numbers.at(end - 1)) + 1), a.caveats);
 }
 
-//! @returns the records of `a` numbered `from` to `to`, both included
-Caveated!ComputedRecords numbers(const Caveated!ComputedRecords a, uint from, uint to)
+//! @returns the records of `a` numbered [from, to), to excluded
+Caveated!ComputedRecords numbers(const Caveated!ComputedRecords a, uint from, ulong to)
 {
-    return made(a.value.reading, a.value.numbers.cut(from, ulong(to) + 1), a.caveats);
+    return made(a.value.reading, a.value.numbers.cut(from, to), a.caveats);
 }
 
 //! @returns the record of `a` at the position `k`; none past its end (the size of a set is of
@@ -242,7 +242,7 @@ Caveated!SpanSet rebound(LogSources logs, const Caveated!SpanSet stored, string 
         if (mayGrow(kept, now))
             caveats.undecided = true;
         foreach (ref span; stored.value.ofLog(kept.log.log).spans)
-            if (span.records.first < reading.first)
+            if (span.first < reading.first)
             {
                 caveats = caveats.join(Caveats(null, false, [kept.log.log]));
                 break;
@@ -342,16 +342,16 @@ unittest
 {
     const a = set(100, 1, 5, 6, 12, 20, 31, 70);
     const reading = LogReading(LogRef(DocumentId(1), 1), 40);
-    const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(5, 12)), Span(DocumentId(1), Interval(6, 7)),
-        Span(DocumentId(1), Interval(30, 35)), Span(DocumentId(2), Interval(0, 100))],
+    const spans = bare(SpanSet.of([Span(DocumentId(1), 5, 8), Span(DocumentId(1), 6, 2),
+        Span(DocumentId(1), 30, 6), Span(DocumentId(2), 0, 101)],
         [reading, LogReading(LogRef(DocumentId(2), 1), 200)], Key.none));
     const inside = within(a, spans);
     assert(inside.value.numbers.array == [5, 6, 12, 31]);
     assert(inside.value.reading.snapshot == 40, "the shorter snapshot");
-    const elsewhere = bare(SpanSet.of([Span(DocumentId(2), Interval(0, 100))],
+    const elsewhere = bare(SpanSet.of([Span(DocumentId(2), 0, 101)],
         [LogReading(LogRef(DocumentId(2), 1), 200)], Key.none));
     assert(within(a, elsewhere).value.numbers.empty, "no spans of its log");
-    const anew = bare(SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [LogReading(LogRef(DocumentId(1), 2), 40)],
+    const anew = bare(SpanSet.of([Span(DocumentId(1), 0, 10)], [LogReading(LogRef(DocumentId(1), 2), 40)],
         Key.none));
     assert(errorOf(within(a, anew)) == CoreErrorKind.logClosed);
 }
@@ -365,11 +365,11 @@ unittest
     const both = Caveats([DocumentId(2), DocumentId(3)], true);
     assert(unite(a, b).caveats == both && intersect(a, b).caveats == both && subtract(a, b).caveats == both);
     assert(complement(b, a).caveats == both);
-    foreach (cut; [below(a, 10), after(a, 1), before(a, 9), slice(a, 1, 2), numbers(a, 0, 5)])
+    foreach (cut; [below(a, 10), after(a, 1), before(a, 9), slice(a, 1, 2), numbers(a, 0, 6)])
         assert(cut.caveats == a.caveats);
     assert(at(a, 0).caveats == a.caveats && at(a, 9).caveats == a.caveats && rank(a, 7).caveats == a.caveats);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
-    const spans = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(0, 9))], [reading], Key.none),
+    const spans = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), 0, 10)], [reading], Key.none),
         Caveats([DocumentId(5)]));
     assert(within(a, spans).caveats == Caveats([DocumentId(2), DocumentId(5)]));
 }
@@ -382,7 +382,7 @@ unittest
 
     const a = set(100, 1, 5, 6);
     LogReading byOther = LogReading(LogRef(DocumentId(1), 1), 100, LogClock(TimeKind.Local, 5, true));
-    const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(5, 6))], [byOther], Key.none));
+    const spans = bare(SpanSet.of([Span(DocumentId(1), 5, 2)], [byOther], Key.none));
     const inside = within(a, spans);
     assert(inside.value.numbers.array == [5, 6] && inside.value.reading.clock == a.value.reading.clock);
 }
@@ -400,8 +400,9 @@ unittest
         assert(before(a, 10).value.numbers.array == [2, 3, 4] && before(a, 2).value.numbers.empty
             && after(a, 12).value.numbers.empty);
         assert(slice(a, 2, 2).value.numbers.array == [4, 10] && slice(a, 5, 9).value.numbers.array == [12]);
-        assert(numbers(a, 3, 10).value.numbers.array == [3, 4, 10]);
-        assert(numbers(a, 11, uint.max).value.numbers.array == [11, 12], "to the last number");
+        assert(numbers(a, 3, 11).value.numbers.array == [3, 4, 10]);
+        assert(numbers(a, 3, 10).value.numbers.array == [3, 4], "to excluded");
+        assert(numbers(a, 11, ulong(uint.max) + 1).value.numbers.array == [11, 12], "to the last number");
     }
 }
 
@@ -412,7 +413,7 @@ unittest
     const rest = complement(set(100, 5, 50), everything);
     assert(rest.value.numbers.byRuns && rest.value.numbers.length == 98);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
-    const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(10, 19)), Span(DocumentId(1), Interval(40, 44))],
+    const spans = bare(SpanSet.of([Span(DocumentId(1), 10, 10), Span(DocumentId(1), 40, 5)],
         [reading], Key.none));
     const inside = within(everything, spans);
     assert(inside.value.numbers.byRuns
@@ -427,8 +428,8 @@ unittest
     assert(slice(a, 4, 10).value.numbers.array == [21], "fewer at the end");
     assert(slice(a, 5, 1).value.numbers.empty && slice(a, 9, 1).value.numbers.empty);
     assert(slice(a, 1, 2).value.reading == a.value.reading);
-    assert(numbers(a, 5, 13).value.numbers.array == [5, 8, 13]);
-    assert(numbers(a, 6, 7).value.numbers.empty && numbers(a, 22, 30).value.numbers.empty);
+    assert(numbers(a, 5, 14).value.numbers.array == [5, 8, 13]);
+    assert(numbers(a, 6, 8).value.numbers.empty && numbers(a, 22, 31).value.numbers.empty);
     assert(at(a, 0).value.get == RecordRef(a.value.reading.log, 3) && at(a, 4).value.get.record == 21);
     assert(at(a, 5).value.isNull, "past its end: no value, no error (the size of a set is of the data)");
     assert(rank(a, 13).value.get == Number(3));
@@ -472,7 +473,7 @@ unittest
 
     auto t = TestEvaluation([DocumentId(1): storeOf(4 * scanBlockLength)]);
     const everyRecord = all(t.evaluation, DocumentId(1));
-    const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(100, 129)), Span(DocumentId(1), Interval(3000, 3009))],
+    const spans = bare(SpanSet.of([Span(DocumentId(1), 100, 30), Span(DocumentId(1), 3000, 10)],
         [everyRecord.value.reading], Key.none));
     const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
     const found = where(t.evaluation, within(everyRecord, spans), sevens);
@@ -568,7 +569,7 @@ unittest
 
     LogReading reading = LogReading(LogRef(DocumentId(1), 1), 100);
     reading.first = 10;
-    const spans = bare(SpanSet.of([Span(DocumentId(1), Interval(0, 15))], [reading], Key.none));
+    const spans = bare(SpanSet.of([Span(DocumentId(1), 0, 16)], [reading], Key.none));
     assert(within(old, spans).value.numbers.array == [12] && within(old, spans).caveats.trimmed == log);
     assert(below(now, 20).value.numbers.array == [12] && below(now, 20).value.reading.first == 10);
 }
@@ -588,7 +589,7 @@ unittest
     {
         auto early = TestEvaluation([one: store]);
         old = all(early.evaluation, one);
-        kept = numbers(old, 10, 20);
+        kept = numbers(old, 10, 21);
         assert(old.caveats.empty);
     }
     store.trim(store.records.offsetOf(10));
@@ -630,7 +631,7 @@ unittest
 
     auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
     const reading = early.evaluation.of(DocumentId(1), "x").reading;
-    const kept = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(2, 5)), Span(DocumentId(1), Interval(9, 9))],
+    const kept = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), 2, 4), Span(DocumentId(1), 9, 1)],
         [reading], Key.byColumns(["payload"])), Caveats.init);
     auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
     const again = rebound(later.evaluation, kept, "saved");
@@ -641,7 +642,7 @@ unittest
     assert(errorOf(rebound(anew.evaluation, kept, "saved")) == CoreErrorKind.logClosed, "read anew since");
     LogReading shorter = reading;
     shorter.snapshot = 10; // kept when the log had 10 records
-    const early10 = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(2, 5))], [shorter], Key.none),
+    const early10 = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), 2, 4)], [shorter], Key.none),
         Caveats.init);
     assert(rebound(later.evaluation, early10, "saved").caveats.undecided, "a log grown past them");
 }
@@ -659,7 +660,7 @@ unittest
     const now = later.evaluation.of(DocumentId(1), "x").reading;
     LogReading before = now;
     before.first = 0;
-    const kept = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), Interval(0, 3))], [before], Key.none),
+    const kept = Caveated!SpanSet(SpanSet.of([Span(DocumentId(1), 0, 4)], [before], Key.none),
         Caveats.init);
     assert(rebound(later.evaluation, kept, "saved").caveats.trimmed == [DocumentId(1)]);
 }

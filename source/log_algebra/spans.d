@@ -50,9 +50,23 @@ struct Block
 struct Span
 {
     DocumentId log;
-    Interval records; //!< first and last record, both included
+    size_t first; //!< its first record; of a span of none, where it stands
+    size_t length; //!< how many records it reaches over from its first: positions of its log, [first, first + length)
     SpanTime time;
     Block block;
+
+    //! @returns its last record, first + length - 1; of a span of none, the one before where it stands
+    size_t last() const pure nothrow @nogc @safe
+    {
+        return first + length - 1;
+    }
+
+    //! @returns its records as an interval, first and last both in; of a span of none, no interval:
+    //!   look at its length first
+    Interval records() const pure nothrow @nogc @safe
+    {
+        return Interval(first, last);
+    }
 }
 
 //! @brief Spans, ordered by their log, first record, and last record descending (a block
@@ -159,8 +173,7 @@ struct SpanSet
 
         auto sorted = spans.dup;
         sorted.sort!((a, b) => a.log.toInt != b.log.toInt ? a.log.toInt < b.log.toInt
-            : a.records.first != b.records.first ? a.records.first < b.records.first
-            : a.records.last > b.records.last, SwapStrategy.stable);
+            : a.first != b.first ? a.first < b.first : a.length > b.length, SwapStrategy.stable);
         return SpanSet(assumeUnique(sorted));
     }
 
@@ -207,10 +220,12 @@ struct SpanSet
         Interval[] merged;
         foreach (ref span; ofLog(log)._spans) // by their first record
         {
-            if (merged.length && (merged[$ - 1].last == size_t.max || span.records.first <= merged[$ - 1].last + 1))
+            if (span.length == 0)
+                continue; // no record
+            if (merged.length && (merged[$ - 1].last == size_t.max || span.first <= merged[$ - 1].last + 1))
             {
-                if (span.records.last > merged[$ - 1].last)
-                    merged[$ - 1].last = span.records.last;
+                if (span.last > merged[$ - 1].last)
+                    merged[$ - 1].last = span.last;
             }
             else
                 merged ~= span.records;
@@ -225,7 +240,8 @@ version (unittest)
     {
         Span s;
         s.log = DocumentId(log);
-        s.records = Interval(first, last);
+        s.first = first;
+        s.length = last - first + 1;
         s.block.status = status;
         return s;
     }
@@ -328,10 +344,19 @@ unittest
     assert(e !is null && e.error.kind == CoreErrorKind.internal);
 }
 
+@("SpanSet.mergedIntervals: a span of none adds no record, at the first record of the log too")
+unittest
+{
+    const none = Span(DocumentId(1), 0, 0), between = Span(DocumentId(1), 6, 0);
+    assert(setOf([none, span(1, 5, 5), between, span(1, 7, 8)]).mergedIntervals(DocumentId(1))
+        == [Interval(5, 5), Interval(7, 8)], "nothing joins over a span of none");
+    assert(setOf([none]).mergedIntervals(DocumentId(1)) == null);
+}
+
 @("SpanSet.mergedIntervals: a span up to the last number joins the ones in it")
 unittest
 {
-    assert(setOf([span(1, 0, size_t.max), span(1, 5, 6)]).mergedIntervals(DocumentId(1)) == [Interval(0, size_t.max)]);
+    assert(setOf([span(1, 1, size_t.max), span(1, 5, 6)]).mergedIntervals(DocumentId(1)) == [Interval(1, size_t.max)]);
 }
 
 @("SpanSet.of: the readings of its logs without their clocks: the times of spans are the logs' own")

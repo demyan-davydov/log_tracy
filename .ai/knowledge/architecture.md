@@ -155,8 +155,10 @@ ptable  ←  ptable_text  ←  ui
   `numbers` (`RecordNumbers`, sorted and each once, written out or as runs (`Run`, counted:
   `at` and `rank` by a binary search; every record of a log is one run); `NumberCursor.advance`
   leaps by an exponential search; `unite`, `intersect`, `subtract`, `complement` take either
-  form and give the lighter one; `cut`; a slice shares the array of its set), `spans` (`Span` of one log with its records as a `utils/interval_set`
-  `Interval`, and the parts its computation puts beside them: `SpanTime`, in the log's own time
+  form and give the lighter one; `cut`; a slice shares the array of its set), `spans` (`Span` of one log with its records as `first` and `length`,
+  [first, first + length), so that a span of none can be written; `last()` and `records()` (a
+  `utils/interval_set` `Interval`) are for a span with records, and the script's span has no `last`:
+  one way to say it; and the parts its computation puts beside them: `SpanTime`, in the log's own time
   (no clock: put on the axis when compared; `known`), `Block` (`SpanStatus`, `depth` of a nested
   block; `Block.init` for a run by gaps); no key: `SpanSet` keeps the `Key` it was made by, nested
   spans apart and the reading of each of its logs (`withSpans`: some of its spans, its readings
@@ -329,7 +331,14 @@ ptable  ←  ptable_text  ←  ui
   its own; `timeRangeBootMs` likewise, [from, to), both bounds up to whole units of the column),
   `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). Time slices given by
   two times (`timeRange`, `timeRangeBootMs`, `timeWindow`, the tool `time_range`) and the windows
-  of `around` are [from, to); the distance of `precededBy` and the like takes in its bound. A plain
+  of `around` are [from, to), and so are slices by record numbers (`records(from, to)`, `from` and
+  `to` of `search`, `count_by`, `top_messages` and of the answer of `time_range`): one rule in the
+  whole API. Lists of records, in and out (`read_records`, `add_finding`, `list_findings`, the ids
+  of `search`, "Selected:" of `list_logs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
+  interval is written half-open, inside it stays closed; the dash and `[a, b]` are refused with
+  the form to write). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
+  `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
+  `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
   `logs(n)` gives a log (`Log`, `JsLog`), not a set: the log is read at once (`LogSources.of`, a
   log not open stops the program there); its records are `log.records()` (or `records(from, to)`,
@@ -369,7 +378,7 @@ ptable  ←  ptable_text  ←  ui
   call is read by `script_api.flagOf`.
   `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
   `{key, group, column, maxSpanMs}`, `gapRuns`; the class `SpanSet` of `script_kinds`, `JsSpans`,
-  its spans counted in `valueBytes`: `count`, `at` (a span a plain object of JS: first, last,
+  its spans counted in `valueBytes`: `count`, `at` (a span a plain object of JS: first, length (no `last`),
   start a `Time` or milliseconds since boot, duration, status, depth), `slice`, `unclosed`,
   `orphans`, `overLimit`, `atDepth`, `starts` / `ends`, `durations` (refused above `tableRows`),
   `overlapping` / `containing` / `during`, `windows`), and `withinSpans`, the branch of `within`
@@ -411,7 +420,8 @@ ptable  ←  ptable_text  ←  ui
   (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
   logs it is of), with `list_values` (stale by `logsOf`: a set, a record or a table of sets of a log
   closed or read anew) and `forget_value`; it knows no log: a set or a record is judged when read); the records a scanning
-  tool selects, `mcp/record_range`, with its query compiled into the rules of the filters by
+  tool selects, `mcp/record_range` (`RecordQuery.last` is the `to` given less one; `recordsText`
+  writes a slice of records as `[#from, #to)`), with its query compiled into the rules of the filters by
   `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
   written and read back by `mcp/time_text` (a time of the axis as UTC for the answers of

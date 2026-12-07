@@ -1,6 +1,6 @@
 //! The tool time_range: the records of a log in a span of time, as a range of record numbers
 //! with the exact time of its first and last record ("what was there from 10:19 to 10:25" →
-//! records #120,455-#131,002), for search or read_records to take on. A time the model gives
+//! records [#120455, #131003)), for search or read_records to take on. A time the model gives
 //! is read by mcp/time_text. The records are found by their time through domain/time_search:
 //! when the time of the column is a moment (absolute or local) and goes in order (the time
 //! summary of the log tells, or a sample of it), the range is found by binary search, at once;
@@ -20,6 +20,7 @@ import log_core.log_message : LogMessage, TimeKind;
 import mcp.job_call : ToolWork;
 import mcp.jobs : JobWork, Jobs;
 import mcp.logs : LogInfo, SessionLogs;
+import mcp.record_range : recordsText;
 import mcp.session : CallContext, notedResult, Tool, ToolResult;
 import mcp.time_text : columnTimeText, givenTimeText, readColumnTime, secondsBefore, timeColumnOf;
 import std.datetime.timezone : TimeZone;
@@ -37,9 +38,9 @@ Tool timeRangeTool(SessionLogs logs, Jobs jobs, immutable TimeZone zone, Duratio
     Tool tool = {
         name: "time_range", title: "Records of a span of time",
         description: "The records of a log in a span of time, as a range of record numbers, with the exact time of "
-            ~ "its first and last record: pass the range to search or read_records (from, to). from_time and "
-            ~ "to_time ([from_time, to_time): to_time excluded, 10:19 to 10:20 is that minute; one may be left out; "
-            ~ "from and to of the answer are record numbers, both included) as read_records shows times: 2025-11-03T10:19:51.123 "
+            ~ "its first and last record: pass from and to of the answer (record numbers, [from, to): to excluded) "
+            ~ "to search, count_by or top_messages as they are, or to read_records as records [from, to). from_time "
+            ~ "and to_time ([from_time, to_time): to_time excluded, 10:19 to 10:20 is that minute; one may be left out) as read_records shows times: 2025-11-03T10:19:51.123 "
             ~ "with or without an offset (+01:00, Z; without: the local time), or the time of day only (10:19, "
             ~ "10:19:51.5: the date of the log); seconds for a time since boot and a duration column. column: the "
             ~ "time column (get_columns), the first one when omitted. A log whose time is not in order is scanned: "
@@ -504,10 +505,10 @@ private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpa
     else
     {
         const firstTime = timeAt(found.first), lastTime = timeAt(found.last);
-        text = format!"Log %s: records #%s-#%s, from %s to %s: %,d record%s from %s"(span.log, found.first, found.last,
-            firstTime, lastTime, found.count, found.count == 1 ? "" : "s", spanText);
+        text = format!"Log %s: records %s, the first at %s, the last at %s: %,d record%s from %s"(span.log,
+            recordsText(found.first, found.last + 1), firstTime, lastTime, found.count, found.count == 1 ? "" : "s", spanText);
         data["from"] = cast(long) found.first;
-        data["to"] = cast(long) found.last;
+        data["to"] = cast(long) found.last + 1; // [from, to)
         data["first_time"] = firstTime;
         data["last_time"] = lastTime;
         if (!result.inOrder)
@@ -539,7 +540,7 @@ private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpa
             result.looked * 100 / result.total, lookedText(result.ahead, result.looked, result.total));
     }
     if (goesOn(info) && ended)
-        text ~= format!"\nThe stream goes on: its records up to #%s were looked at"(records.length - 1);
+        text ~= format!"\nThe stream goes on: its records before #%s were looked at"(records.length);
     auto answer = notedResult(text, null, null, data); // no rows: all of the text is notes
     if (records.first > 0)
         markGone(answer, records.first);
@@ -613,23 +614,23 @@ unittest
         f.close();
     const id = f.openDlt(iota(0, 100).map!(i => moment + cast(uint) i * 10).array); // one every 10 s
     const result = f.call(`{"log": ` ~ id ~ `, "from_time": "2025-11-03T10:20:00Z", "to_time": "2025-11-03T10:21:05Z"}`);
-    assert(result.text == "Log " ~ id ~ ": records #6-#12, from 2025-11-03T10:20:00.000+00:00 to "
+    assert(result.text == "Log " ~ id ~ ": records [#6, #13), the first at 2025-11-03T10:20:00.000+00:00, the last at "
         ~ "2025-11-03T10:21:00.000+00:00: 7 records from 2025-11-03T10:20:00.000+00:00 to "
         ~ "2025-11-03T10:21:05.000+00:00", result.text);
     const data = result.structured;
-    assert(data["from"].integer == 6 && data["to"].integer == 12 && data["in_order"].boolean && data["complete"].boolean);
+    assert(data["from"].integer == 6 && data["to"].integer == 13 && data["in_order"].boolean && data["complete"].boolean);
     assert(f.jobs.length == 0, "no job: binary search");
 
     const day = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:01", "to_time": "10:20:31"}`);
-    assert(day.text.canFind(": records #7-#9,") && day.text.canFind("on the date of the log's first record"), day.text);
+    assert(day.text.canFind(": records [#7, #10),") && day.text.canFind("on the date of the log's first record"), day.text);
     const open = f.call(`{"log": ` ~ id ~ `, "from_time": "10:35"}`);
-    assert(open.text.canFind(": records #96-#99,") && open.text.canFind(" to the end"), open.text);
+    assert(open.text.canFind(": records [#96, #100),") && open.text.canFind(" to the end"), open.text);
     const before = f.call(`{"log": ` ~ id ~ `, "to_time": "10:18"}`);
     assert(before.text.canFind(": no records from the start to 2025-11-03T10:18:00.000+00:00"), before.text);
     const between = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:01", "to_time": "10:20:02"}`);
     assert(between.text.canFind(": no records from"), between.text);
     const minute = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20", "to_time": "10:21"}`);
-    assert(minute.text.canFind(": records #6-#11,"), "to_time excluded: " ~ minute.text);
+    assert(minute.text.canFind(": records [#6, #12),"), "to_time excluded: " ~ minute.text);
 }
 
 @("time_range: a log out of order is scanned exactly, and says what lies outside")
@@ -643,7 +644,7 @@ unittest
     // 10:19:00, :10, :20, then a jump back to :05, then :30, :40
     const id = f.openDlt([moment, moment + 10, moment + 20, moment + 5, moment + 30, moment + 40]);
     const result = f.call(`{"log": ` ~ id ~ `, "from_time": "10:19:08", "to_time": "10:19:35"}`);
-    assert(result.text.canFind(": records #1-#4, from 2025-11-03T10:19:10.000+00:00 to 2025-11-03T10:19:30.000+00:00: "
+    assert(result.text.canFind(": records [#1, #5), the first at 2025-11-03T10:19:10.000+00:00, the last at 2025-11-03T10:19:30.000+00:00: "
         ~ "3 records from"), result.text);
     assert(result.text.canFind("\n1 record between them is outside the span: the time of the log is not in order"),
         result.text);
@@ -662,7 +663,7 @@ unittest
     const id = f.openDlt([moment, moment + 10, moment + 5, moment + 20]);
     const result = f.call(`{"log": ` ~ id ~ `, "from_time": "10:19:08", "to_time": "10:19:15"}`);
     assert(!result.structured["in_order"].boolean, result.text);
-    assert(result.text.canFind(": records #1-#1,"), result.text);
+    assert(result.text.canFind(": records [#1, #2),"), result.text);
 }
 
 @("time_range: a log out of order scans the blocks of its summary that may hold the span, and the records after them")
@@ -720,12 +721,12 @@ unittest
     // scan (TimeSearch.crossing), it is scanned with them; block 0 is skipped
     assert(progress == [0, 2 * 4096 + 1], "blocks 1 and 2 and the record after the blocks");
     const inSecond = whole(second);
-    assert(inSecond.text.canFind(": records #4096-#4106,") && inSecond.structured["outside"].integer == 0,
+    assert(inSecond.text.canFind(": records [#4096, #4107),") && inSecond.structured["outside"].integer == 0,
         inSecond.text);
 
     // Block 0 and the record after the blocks: the blocks skipped between are outside
     const first = whole(`{"log": ` ~ id ~ `, "from_time": "10:19:00", "to_time": "10:19:06"}`);
-    assert(first.text.canFind(": records #0-#12288,") && first.text.canFind(": 7 records from"), first.text);
+    assert(first.text.canFind(": records [#0, #12289),") && first.text.canFind(": 7 records from"), first.text);
     assert(first.structured["outside"].integer == 4090 + 2 * 4096, first.text);
 }
 
@@ -753,7 +754,7 @@ unittest
             break;
         Thread.sleep(10.msecs);
     }
-    assert(whole.text.canFind(": records #0-#2,") && whole.text.canFind("\n1 record between them"), whole.text);
+    assert(whole.text.canFind(": records [#0, #3),") && whole.text.canFind("\n1 record between them"), whole.text);
     assert(f.jobs.length == 0);
 }
 
@@ -861,13 +862,13 @@ unittest
         past.text);
     assert(past.structured["loading"].boolean && !past.structured["complete"].boolean);
     const within = f.call(`{"log": ` ~ id ~ `, "from_time": "10:19:30", "to_time": "10:19:50"}`);
-    assert(within.text.canFind(": records #3-#4,") && "partial" !in within.structured.object, within.text);
+    assert(within.text.canFind(": records [#3, #5),") && "partial" !in within.structured.object, within.text);
     assert(!within.text.canFind("Only the"), "a span in order ending before the last record loaded is whole");
     const toLast = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:20", "to_time": "10:20:30"}`);
-    assert(toLast.text.canFind(": records #8-#8,"), "a span ending at the last record loaded, excluded, is whole: "
+    assert(toLast.text.canFind(": records [#8, #9),"), "a span ending at the last record loaded, excluded, is whole: "
         ~ toLast.text);
     const partial = f.call(`{"log": ` ~ id ~ `, "from_time": "10:19:30", "to_time": "10:30", "partial": true}`);
-    assert(partial.text.canFind(": records #3-#9,"), partial.text);
+    assert(partial.text.canFind(": records [#3, #10),"), partial.text);
     assert(partial.text.canFind("\nOnly the 10 records loaded so far were looked at: loading"), partial.text);
 }
 
@@ -884,9 +885,9 @@ unittest
     const id = f.open("boot.dmesg", cast(const(ubyte)[]) ("[    0.500000] one\n[    1.000000] two\n"
         ~ "[    2.250000] three\n[    3.000000] four\n")).to!string;
     const result = f.call(`{"log": ` ~ id ~ `, "from_time": 0.9, "to_time": "2.5"}`);
-    assert(result.text.canFind(": records #1-#2, from 1.000000 to 2.250000: 2 records from 0.900000 to 2.500000"),
+    assert(result.text.canFind(": records [#1, #3), the first at 1.000000, the last at 2.250000: 2 records from 0.900000 to 2.500000"),
         result.text);
-    assert(f.call(`{"log": ` ~ id ~ `, "from_time": 0.9, "to_time": 2.25}`).text.canFind(": records #1-#1,"),
+    assert(f.call(`{"log": ` ~ id ~ `, "from_time": 0.9, "to_time": 2.25}`).text.canFind(": records [#1, #2),"),
         "to_time excluded");
     const within = f.call(`{"log": ` ~ id ~ `, "from_time": "0.9999999991", "to_time": "0.9999999993"}`);
     assert(!within.isError && within.structured["records"].integer == 0,
@@ -934,7 +935,7 @@ unittest
         text ~= format!"11-03 10:20:%02d.000  1234  1250 I TAG: late %s\n"(i * 10, i);
     const id = f.open("gap.logcat", cast(const(ubyte)[]) text).to!string;
     const result = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:05", "to_time": "10:20:25"}`);
-    assert(result.text.canFind(": records #3006-#3007,"), result.text);
+    assert(result.text.canFind(": records [#3006, #3008),"), result.text);
     assert(result.structured["in_order"].boolean,
         "by binary search: the summary reads the times of a block without decoding (domain/time_search)");
 }
@@ -950,7 +951,7 @@ unittest
         f.close();
     const id = f.openDlt([moment, moment + 10, moment + 20]);
     const notes = notesOf(f.call(`{"log": ` ~ id ~ `, "from_time": "10:19:05", "to_time": "10:19:30"}`));
-    assert(notes.length == 2 && notes[0].startsWith("Log " ~ id ~ ": records #1-#2, from ")
+    assert(notes.length == 2 && notes[0].startsWith("Log " ~ id ~ ": records [#1, #3), the first at ")
         && notes[0].canFind("2 records from 2025-11-03T10:19:05.000+00:00 to 2025-11-03T10:19:30.000+00:00"), notes[0]);
     assert(notes[1] == "A time without its date or year is read on the date of the log's first record");
 }
@@ -984,10 +985,10 @@ unittest
         const r = f.call(`{"log": ` ~ id ~ `, "from_time": "1970-01-01T00:00:01Z", "to_time": "1970-01-01T00:00:05Z"}`);
         const data = r.structured;
         assert(data["in_order"].boolean == inOrder && data["complete"].boolean, r.text);
-        assert(data["from"].integer == 2 && data["to"].integer == (inOrder ? 3 : 4) && data["records"].integer == 2, r.text);
+        assert(data["from"].integer == 2 && data["to"].integer == (inOrder ? 4 : 5) && data["records"].integer == 2, r.text);
         assert(notesOf(r).canFind("Records before #2 are gone: the stream keeps only its latest ones"));
         assert(data["goneBefore"].integer == 2);
-        assert(r.text.canFind("The stream goes on: its records up to #5 were looked at"), r.text);
+        assert(r.text.canFind("The stream goes on: its records before #6 were looked at"), r.text);
     }
 }
 
@@ -1004,7 +1005,7 @@ unittest
             f.close();
         const id = openTrimmedStream(f, [1, day + 1, day + 2, day + 3], 1);
         const r = f.call(`{"log": ` ~ id ~ `, "from_time": "00:00:02", "to_time": "00:00:04"}`);
-        assert(r.structured["from"].integer == 2 && r.structured["to"].integer == 3, r.text);
+        assert(r.structured["from"].integer == 2 && r.structured["to"].integer == 4, r.text);
     }
     double[] late = [day + 5]; // no time in the first records left: a sample tells the date
     foreach (_; 0 .. dateRecords + 10)
