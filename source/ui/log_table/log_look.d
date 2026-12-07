@@ -171,7 +171,7 @@ struct LogSpacing
     double groupPadTop = 6, groupPadBottom = 0;
     double payloadPadLeft = 5.33; /// the room left of the Payload text and of its title (4pt), the other columns have the text column's own 3
     double payloadPadRight = 7; /// the room right of the Payload text and of its title (5.25pt), the other columns have the text column's own 3
-    double rowPad = 2; /// the room above and under the text of every cell (1.5pt), the same: the rows stand apart by it, not by stripes
+    double rowPadTop = 2, rowPadBottom = 3; /// the room above and under the text of every cell (1.5pt, 2.25pt): the rows stand apart by it, not by stripes
     double[string] minWidths; /// the least widths of the columns in dips, by the keys of `ui.log_table.column_widths`, times the scale of the text
     /// The room above the first row and under the last one, always there (none by default)
     double rowsMarginTop = 0, rowsMarginBottom = 0;

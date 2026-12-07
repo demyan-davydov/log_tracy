@@ -178,15 +178,16 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     The values of the auxiliary columns matter less than the Payload: they are in a smaller font
     (8pt) than the titles of the header (10pt) on purpose. Every title of the header is
     centered and every value is at the right of its cell, except the Payload: its title and its
-    text are at the left.
+    text are at the left. The value of every cell stands at the top of its row, beside the first
+    line of the Payload (in a row scrolled half out of sight, at the top of its seen part).
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
     painted whole: its anchor cell is filled with the color, solid, on a selected row too, and its
     Index cell shows it as a gradient from the left edge fading out at about a third of the cell;
     the rest of the row keeps its own background (the row's, the selection).
     The rows are not striped: every row has one background, the found ones theirs. With the colors
     of the rules and of the search the stripes only made the table motley; the rows stand apart
-    by the room above and under the text of every cell (`--row-pad`, the same above and under)
-    only: no line between two rows and no room for one.
+    only by the room above and under the text of every cell (`--row-pad-top`, `--row-pad-bottom`:
+    a dip more under than above): no line between two rows and no room for one.
     A row the search found, in both tables, has a background a bit darker than a row
     (lighter in the dark theme), slightly warm (more so in the dark theme); the text keeps its
     contrast (no layer over it), the selection stays above it, its matches are in the colors

@@ -15,8 +15,9 @@
     /* the room left and right of the text of the Payload column and of its title */
     --payload-pad-left: 4pt; /* 5.33dip */
     --payload-pad-right: 5.25pt; /* 7dip */
-    /* the room above and under the text of every cell, the same: the rows stand apart by it (no stripes) */
-    --row-pad: 1.5pt; /* 2dip */
+    /* the room above and under the text of every cell: the rows stand apart by it (no stripes) */
+    --row-pad-top: 1.5pt; /* 2dip */
+    --row-pad-bottom: 2.25pt; /* 3dip */
     /* the room around the rows, always there (0: none); left and right the same for the tables of a document (their column
        host's) */
     --rows-margin-top: 0;
