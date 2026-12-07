@@ -429,20 +429,22 @@ private struct AnswerRows
     }
 }
 
-// The answer of windows of time: how many, the first of them within the budget, each from to in UTC
+// The answer of windows of time: how many, the first of them within the budget, each [from, to) in UTC
 private ToolResult windowsAnswer(const imported!"log_algebra.time_windows".TimeWindows windows, in AnswerShape shape)
 {
     import std.format : format;
     import std.json : JSONValue;
 
     const all = windows.intervals;
-    const head = format!"%,d window%s of time (UTC)"(all.length, all.length == 1 ? "" : "s");
+    const head = format!"%,d window%s of time [from, to), to excluded (UTC)"(all.length, all.length == 1 ? "" : "s");
     auto rows = AnswerRows(shape);
     foreach (ref w; all)
     {
         if (rows.full)
             break;
-        const from = isoUtcText(w.from), to = isoUtcText(w.to);
+        import log_algebra.time_windows : TimeWindows;
+
+        const from = isoUtcText(w.from), to = isoUtcText(TimeWindows.endOf(w));
         if (!rows.add(from ~ " … " ~ to, JSONValue(["from": from, "to": to])))
             break;
     }
@@ -1005,10 +1007,9 @@ unittest
     assert(cut.text.canFind(`The rest of the table: saved("rows").slice(`), cut.text);
 }
 
-@("valueAnswer: windows of time: how many, each from a time to a time in UTC, within the rows; more told")
+@("valueAnswer: windows of time: how many, each [from, to) in UTC, within the rows; more told")
 unittest
 {
-    import domain.time_search : TimeInterval;
     import log_algebra.time_windows : TimeWindows;
 
     auto f = ToolFixture.make("script_answer_windows");
@@ -1016,12 +1017,12 @@ unittest
         f.close();
     auto logs = new ScriptLogs(f.logs, null, false);
     enum second = 1_000_000_000L;
-    const three = TimeWindows.of([TimeInterval(10 * second, 11 * second), TimeInterval(20 * second, 20 * second),
-        TimeInterval(30 * second, 31 * second + second / 2)]);
+    const three = TimeWindows.of([TimeWindows.upTo(10 * second, 11 * second), TimeWindows.through(20 * second, 20 * second),
+        TimeWindows.upTo(30 * second, 31 * second + second / 2)]);
     const answer = valueAnswer(EngineValue(Datum(three)), logs, clocksOf(logs), shape(2), stopNever);
-    assert(answer.text.startsWith("3 windows of time")
+    assert(answer.text.startsWith("3 windows of time [from, to)")
         && answer.text.canFind("\n1970-01-01T00:00:10.000+00:00 … 1970-01-01T00:00:11.000+00:00")
-        && answer.text.canFind("\n1970-01-01T00:00:20.000+00:00 … 1970-01-01T00:00:20.000+00:00")
+        && answer.text.canFind("\n1970-01-01T00:00:20.000+00:00 … 1970-01-01T00:00:20.000001+00:00")
         && !answer.text.canFind("00:00:30") && answer.text.canFind("1 more"), answer.text);
     assert(answer.structured["kind"].str == "windows" && answer.structured["count"].integer == 3
         && answer.structured["shown"].integer == 2 && answer.structured["more"].integer == 1);

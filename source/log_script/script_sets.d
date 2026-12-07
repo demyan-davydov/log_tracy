@@ -146,7 +146,7 @@ package Value timeRangeMethod(Context context, ref JsRecords self, scope Value[]
 
     return guarded(context, "timeRange", (ref ScriptRun run) {
         enum op = "timeRange", usage = `set.timeRange(new Date("2025-11-03T14:22:00Z"), t + 5000): the records of the `
-            ~ "set from one time to another, UTC, both included; a time is one of a set (set.firstTimeUtc()), "
+            ~ "set from one time to another, UTC, [from, to): to excluded; a time is one of a set (set.firstTimeUtc()), "
             ~ "milliseconds since 1970 UTC or a Date";
         if (args.length != 2)
             throw badArgument(op, "it takes two times", usage);
@@ -158,6 +158,9 @@ package Value timeRangeMethod(Context context, ref JsRecords self, scope Value[]
                 "set.timeRangeBootMs(1500, 2250): the records from 1500 to 2250 milliseconds since boot");
         const from = momentOf(run, args[0], op, usage);
         const to = momentOf(run, args[1], op, usage);
+        if (from.value.ns >= to.value.ns)
+            throw badArgument(op, "to is not after from: [from, to), to excluded",
+                "set.timeRange(t, +t + 0.001): the records of the time t, as far as a microsecond");
         return records(context, run, withCaveats(range(run.logs, self.set, from.value, to.value),
             from.caveats.join(to.caveats)));
     });
@@ -170,11 +173,14 @@ package Value timeRangeBootMsMethod(Context context, ref JsRecords self, scope V
 
     return guarded(context, "timeRangeBootMs", (ref ScriptRun run) {
         enum op = "timeRangeBootMs", usage = "set.timeRangeBootMs(1500, 2250): the records of the set from 1500 to "
-            ~ "2250 milliseconds since boot, both included";
+            ~ "2250 milliseconds since boot, [from, to): to excluded";
         if (args.length != 2)
             throw badArgument(op, "it takes two times, milliseconds since boot", usage);
         const from = bootNsOf(args[0], op, usage);
         const to = bootNsOf(args[1], op, usage);
+        if (from >= to) // here: the timestamp of DLT goes by its column, not by range
+            throw badArgument(op, "to is not after from: [from, to), to excluded",
+                "set.timeRangeBootMs(t, t + 0.001): the records of the time t, as far as a microsecond");
         const clock = clockNow(run, self.set);
         if (clock.reading != TimeKind.SinceBoot)
         {
@@ -413,13 +419,16 @@ unittest
         refusedWithHint("return logs(1).records(" ~ args ~ ");", "records");
 }
 
-@("timeRange: the records of a set from a time to a time UTC, both included")
+@("timeRange: the records of a set from a time to a time UTC, [from, to): to excluded")
 unittest
 {
     enum disk = `const disk = logs(1).records().where(col("tag").eq("Disk"));`;
-    assert(recordsOf(run(disk ~ `return logs(1).records().timeRange(disk.firstTimeUtc(), disk.lastTimeUtc());`)) == [2, 3]);
+    assert(recordsOf(run(disk ~ `return logs(1).records().timeRange(disk.firstTimeUtc(), disk.lastTimeUtc());`)) == [2]);
+    assert(recordsOf(run(disk ~ `return logs(1).records().timeRange(disk.firstTimeUtc(), +disk.lastTimeUtc() + 1);`))
+        == [2, 3]);
     enum t = `const t = +logs(1).records().firstTimeUtc();`; // record 0
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 1, t + 1);`)) == [1]);
+    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 1, t + 2);`)) == [1]);
+    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 1, t + 1.001);`)) == [1], "the records of a time");
     assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 7, t + 9);`)) == []);
     assert(recordsOf(run(t ~ `return logs(1).records().where(col("tag").eq("Net")).timeRange(t + 1, t + 9);`)) == [1], "of a set");
 }
@@ -428,9 +437,9 @@ unittest
 unittest
 {
     enum at = `new Date("2025-11-03T12:22:01Z")`; // 14:22:01 of the log at UTC+2
-    assert(recordsOf(run(`return logs(4).records().timeRange(` ~ at ~ `, ` ~ at ~ `);`)) == []);
-    assert(recordsOf(run(`const log = logs(4); log.setTimeZone(120); return log.records().timeRange(` ~ at ~ `, ` ~ at ~ `);`))
-        == [0]);
+    assert(recordsOf(run(`return logs(4).records().timeRange(` ~ at ~ `, +` ~ at ~ ` + 1);`)) == []);
+    assert(recordsOf(run(`const log = logs(4); log.setTimeZone(120); return log.records().timeRange(` ~ at ~ `, +` ~ at
+        ~ ` + 1);`)) == [0]);
 }
 
 @("timeRange: a log of a date and a time, two times in order")
@@ -442,14 +451,17 @@ unittest
     foreach (args; [``, `1`, `1, 2, 3`])
         refusedWithHint("return logs(1).records().timeRange(" ~ args ~ ");", "timeRange");
     refused("return logs(1).records().timeRange(2, 1);", "timeRange");
+    const same = errorOf(run(`return logs(1).records().timeRange(2, 2);`));
+    assert(same.kind == ScriptErrorKind.badArgument && same.where == "timeRange" && same.hint.canFind("+ 0.001"),
+        same.message ~ " | " ~ same.hint);
 }
 
 @("momentOf: a time of a set, milliseconds UTC or a Date, each bound as it likes")
 unittest
 {
     enum t = `const t = +logs(1).records().firstTimeUtc();`; // record 0
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 1, t + 2);`)) == [1, 2]);
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(logs(1).records().firstTimeUtc(), t + 1);`)) == [0, 1]);
+    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 1, t + 3);`)) == [1, 2]);
+    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(logs(1).records().firstTimeUtc(), t + 2);`)) == [0, 1]);
     assert(recordsOf(run(t ~ `return logs(1).records().timeRange(new Date(t + 2), t + 9);`)) == [2, 3]);
     assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 0.5, t + 1.5);`)) == [1], "fractions of milliseconds");
     assert(recordsOf(run(`return logs(2).records().timeRange(new Date("1970-01-01T00:00:02Z"), 2500);`)) == [2], "UTC");
@@ -463,23 +475,26 @@ unittest
 {
     const trimmed = run(`return logs(2).records().timeRange(0, 9000);`);
     assert(recordsOf(trimmed) == [2, 3] && trimmed.value.caveats.trimmed.length == 1);
-    const byTime = run(`const t = logs(2).records().firstTimeUtc(); return logs(1).records().timeRange(t, t);`);
+    const byTime = run(`const t = logs(2).records().firstTimeUtc(); return logs(1).records().timeRange(t, +t + 1);`);
     assert(byTime.ok && byTime.value.caveats.trimmed.length == 1, "the time is of a stream whose head is gone");
 }
 
-@("timeRangeBootMs: the records of a set from to milliseconds since boot, both included")
+@("timeRangeBootMs: the records of a set from to milliseconds since boot, [from, to)")
 unittest
 {
     assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500, 2000);`)) == [0]);
-    assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500, 2250);`)) == [0, 1]);
+    assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500, 2250);`)) == [0], "to excluded");
+    assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500, 2251);`)) == [0, 1]);
     assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500.5, 2249.5);`)) == []);
-    assert(recordsOf(run(`const t = logs(3).records().lastBootTimeMs(); return logs(3).records().timeRangeBootMs(t, t);`)) == [1]);
+    assert(recordsOf(run(`const t = logs(3).records().lastBootTimeMs(); return logs(3).records().timeRangeBootMs(t, t + 1);`))
+        == [1]);
 }
 
-@("timeRangeBootMs: of DLT, the records whose timestamp is in the range, both ends included")
+@("timeRangeBootMs: of DLT, the records whose timestamp is in the range, [from, to)")
 unittest
 {
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500, 2250);`)) == [1, 2]);
+    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500, 2250);`)) == [1], "to excluded");
+    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500, 2250.1);`)) == [1, 2]);
     assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1600, 3000);`)) == [2]);
     assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(0, 1000);`)).length == 0);
     assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(2000, 3000);`, false)) == [2], "no storage header");
@@ -488,9 +503,10 @@ unittest
 @("timeRangeBootMs: of DLT, a bound between two units of the timestamp takes in no record outside it")
 unittest
 {
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500.04, 2250);`)) == [2]);
+    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500.04, 2251);`)) == [2]);
     assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500, 2249.96);`)) == [1]);
     assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1499.96, 2250.04);`)) == [1, 2]);
+    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500.04, 1500.06);`)) == [], "within one unit");
 }
 
 @("timeRangeBootMs: a log of a time since boot, two numbers of milliseconds in order")
@@ -502,4 +518,11 @@ unittest
     foreach (args; [``, `1`, `"1", 2`, `NaN, 1`, `logs(1).records().firstTimeUtc(), 1`, `new Date(0), 1`, `1e300, 1`])
         refusedWithHint("return logs(3).records().timeRangeBootMs(" ~ args ~ ");", "timeRangeBootMs");
     refused("return logs(3).records().timeRangeBootMs(2, 1);", "timeRangeBootMs");
+    refused("return logs(3).records().timeRangeBootMs(2, 2);", "timeRangeBootMs");
+    foreach (args; [`2000, 1000`, `2000, 2000`])
+    {
+        const dlt = errorOf(runOnDlt(`return logs(1).records().timeRangeBootMs(` ~ args ~ `);`));
+        assert(dlt.kind == ScriptErrorKind.badArgument && dlt.where == "timeRangeBootMs" && dlt.hint.canFind("+ 0.001"),
+            args ~ ": " ~ dlt.message);
+    }
 }

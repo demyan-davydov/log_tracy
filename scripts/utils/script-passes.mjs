@@ -36,7 +36,7 @@ const scenarios = [
     { id: "A5", logs: 1, script: `return logs(1).records().slice(0, 900000).groupBy("payload").count();`,
         what: "groupBy of payload below the limit of groups" },
     { id: "K1", logs: 1, tool: ["count_by", { group_by: "payload" }], what: "count_by of payload (1M groups at most)" },
-    { id: "T1", logs: 1, script: `return logs(1).records().around(0, 0).count();`, what: "around" },
+    { id: "T1", logs: 1, script: `return logs(1).records().around(0, 1).count();`, what: "around" },
     { id: "T2", logs: 2, script: `return logs(2).records().within(logs(1).records().around(1000, 1000)).count();`, what: "within across logs" },
     { id: "T3", logs: 2, script: `return logs(1).records().notFollowedBy(logs(2).records(), 1000).count();`, what: "notFollowedBy" },
     { id: "T4", logs: 2, script: `return logs(1).records().clockOffsets(logs(2).records()).count();`, what: "clockOffsets" },

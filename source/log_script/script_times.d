@@ -25,6 +25,9 @@ package Value aroundMethod(Context context, ref JsRecords self, scope Value[] ar
         if (args.length != 2)
             throw badArgument(op, "it takes the milliseconds before and after each record", usage);
         const before = durationOf(args[0], op, usage), after = durationOf(args[1], op, usage);
+        if (before.ns == 0 && after.ns == 0)
+            throw badArgument(op, "a window of no time: [t - 0, t + 0)",
+                "set.around(0, 0.001): the records of the time of each, as far as a microsecond");
         return windows(context, run, around(run.logs, self.set, before, after));
     });
 }
@@ -35,12 +38,13 @@ package Value timeWindowFunction(Context context, Value, scope Value[] args)
 
     return guarded(context, "timeWindow", (ref ScriptRun run) {
         enum op = "timeWindow", usage = `timeWindow(new Date("2025-11-03T14:22:00Z"), t + 5000): a window of time `
-            ~ `from a time to a time (a Time, milliseconds UTC or a Date), both included`;
+            ~ `from a time to a time (a Time, milliseconds UTC or a Date), [from, to): to excluded`;
         if (args.length != 2)
             throw badArgument(op, "it takes a time from and a time to", usage);
         const from = momentOf(run, args[0], op, usage), to = momentOf(run, args[1], op, usage);
-        if (from.value.ns > to.value.ns)
-            throw badArgument(op, "from is after to", usage);
+        if (from.value.ns >= to.value.ns)
+            throw badArgument(op, "to is not after from: [from, to), to excluded",
+                "timeWindow(t, +t + 0.001): the window of the time t, as far as a microsecond");
         auto made = window(from.value, to.value);
         return windows(context, run, Caveated!(typeof(made.value))(made.value,
             made.caveats.join(from.caveats).join(to.caveats)));
@@ -151,8 +155,10 @@ package Value windowsCountMethod(Context context, ref JsWindows self, scope Valu
 
 package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[] args)
 {
+    import log_algebra.time_windows : TimeWindows;
+
     return guarded(context, "at", (ref ScriptRun run) {
-        enum usage = "windows.at(0): the first window of time, {from, to}";
+        enum usage = "windows.at(0): the first window of time, {from, to}: [from, to), to excluded";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
         const k = position(args[0], "at", "a position", usage);
@@ -162,7 +168,7 @@ package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[]
         auto window = context.newObject();
         window["from"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].from),
             self.windows.caveats)));
-        window["to"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].to),
+        window["to"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(TimeWindows.endOf(all[k])),
             self.windows.caveats)));
         return window;
     });
@@ -199,14 +205,14 @@ version (unittest)
         return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0, null), limits);
     }
 
-    // The windows the program returned, as pairs of ns
+    // The windows the program returned, as pairs of ns [from, end) as a program sees them
     long[2][] windowsOf(ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         long[2][] found;
         o.value.value.match!((const TimeWindows w) {
             foreach (i; w.intervals)
-                found ~= [i.from, i.to];
+                found ~= [i.from, TimeWindows.endOf(i)];
         }, (_) { assert(false, "no windows"); });
         return found;
     }
@@ -220,29 +226,32 @@ version (unittest)
     }
 }
 
-@("around: a window of time around each record of the set, those that overlap joined")
+@("around: a window of time [t - before, t + after) around each record of the set, those that overlap joined")
 unittest
 {
     assert(windowsOf(runOver(twoLogs, `return logs(1).records().around(2000, 1000);`))
         == [[8 * second, 11 * second], [18 * second, 21 * second], [28 * second, 31 * second]]);
-    assert(windowsOf(runOver(twoLogs, `return logs(1).records().around(6000, 5000);`)) == [[4 * second, 35 * second]], "joined");
+    assert(windowsOf(runOver(twoLogs, `return logs(1).records().around(6000, 5000);`)) == [[4 * second, 35 * second]],
+        "joined");
+    assert(windowsOf(runOver(twoLogs, `return logs(1).records().around(5000, 5000);`)) == [[5 * second, 35 * second]],
+        "windows that touch joined");
     assert(windowsOf(runOver(twoLogs, `return logs(1).records().slice(0, 0).around(1, 1);`)).length == 0, "an empty set");
 }
 
 @("around: milliseconds of 0 or more before and after")
 unittest
 {
-    foreach (args; [``, `1`, `"1", 1`, `1, null`, `1, 2, 3`, `-1, 0`, `0, -1`])
+    foreach (args; [``, `1`, `"1", 1`, `1, null`, `1, 2, 3`, `-1, 0`, `0, -1`, `0, 0`])
         refusedWithHint(twoLogs, `return logs(1).records().around(` ~ args ~ `);`, "around");
 }
 
-@("timeWindow: one window from a time to a time, both included; from after to a wrong argument")
+@("timeWindow: one window [from, to); to not after from a wrong argument")
 unittest
 {
     foreach (from; [`10000`, `new Date(10000)`, `logs(1).records().firstTimeUtc()`])
         assert(windowsOf(runOver(twoLogs, `return timeWindow(` ~ from ~ `, 12500);`))
             == [[10 * second, 12 * second + second / 2]], from);
-    foreach (args; [``, `1`, `"a", 2`, `2, 1`])
+    foreach (args; [``, `1`, `"a", 2`, `2, 1`, `2, 2`])
         refusedWithHint(twoLogs, `return timeWindow(` ~ args ~ `);`, "timeWindow");
 }
 
@@ -251,7 +260,12 @@ unittest
 {
     assert(recordsOf(runOver(twoLogs, `return logs(2).records().within(logs(1).records().around(2000, 0));`)) == [0, 1]);
     assert(recordsOf(runOver(twoLogs, `return logs(1).records().within(timeWindow(15000, 25000));`)) == [1]);
-    assert(recordsOf(runOver(twoLogs, `return logs(1).records().slice(1, 2).within(logs(2).records().around(0, 1000));`))
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().within(timeWindow(10000, 20000));`)) == [0], "to excluded");
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().within(logs(1).records().slice(0, 1).around(0, 10000));`))
+        == [0], "a record as far as after: past the window");
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().within(logs(1).records().slice(1, 1).around(10000, 1));`))
+        == [0, 1], "a record as far as before: in it");
+    assert(recordsOf(runOver(twoLogs, `return logs(1).records().slice(1, 2).within(logs(2).records().around(0, 2000));`))
         == [1]);
     foreach (args; [``, `1`, `logs(2).records()`, `logs(2).records().around(1, 1), 1`])
         refusedWithHint(twoLogs, `return logs(1).records().within(` ~ args ~ `);`, "within");
@@ -264,6 +278,15 @@ unittest
     assert(numberOf(runOver(twoLogs, w ~ `return w.count();`)) == 3);
     assert(scalarOf!Moment(runOver(twoLogs, w ~ `return w.at(1).from;`)) == Moment(18 * second));
     assert(numberOf(runOver(twoLogs, w ~ `return w.at(2).to - w.at(0).from;`)) == 23_000);
+    assert(numberOf(runOver(twoLogs, `return +timeWindow(10000, 12500).at(0).to;`)) == 12_500, "the end as given");
+    assert(recordsOf(runOver(twoLogs, w ~ `return logs(1).records().timeRange(w.at(0).from, w.at(0).to);`)) == [0],
+        "its ends given back take the same records");
+    assert(recordsOf(runOver(twoLogs, w ~ `return logs(1).records().timeRange(+w.at(0).from, +w.at(0).to);`)) == [0],
+        "as numbers too");
+    auto now = [DocumentId(1): canStore([1_700_000_000.123457, 1_700_000_000.123459])];
+    enum near = `const w = logs(1).records().slice(0, 1).around(0, 0.002); `;
+    assert(recordsOf(runOver(now, near ~ `return logs(1).records().timeRange(+w.at(0).from, +w.at(0).to);`)) == [0],
+        "a time of these years to the microsecond as a number");
     assert(isNone(runOver(twoLogs, w ~ `return w.at(3);`)));
     refusedWithHint(twoLogs, w ~ `return w.at(-1);`, "at");
 }
@@ -273,7 +296,7 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 1024;
-    const made = runOver(twoLogs, `for (let k = 0; k < 100; ++k) logs(1).records().around(0, 0); return 1;`, limits);
+    const made = runOver(twoLogs, `for (let k = 0; k < 100; ++k) logs(1).records().around(0, 1); return 1;`, limits);
     assert(!made.ok && made.error.kind == ScriptErrorKind.memory, "3 windows of 16 bytes, 100 times");
 }
 

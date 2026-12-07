@@ -25,51 +25,58 @@ enum Verdict
     undecided, //!< the records whose window of time a growing log hasn't passed yet, no neighbour found
 }
 
-//! @returns the records of `base` with a time in [from, to] of the common axis
-//! @throws CoreException: badArgument for `from` after `to` or a log without a time column;
+//! @returns the records of `base` with a time in [from, to) of the common axis
+//! @throws CoreException: badArgument for `to` not after `from` or a log without a time column;
 //!   logClosed; cancelled
 Caveated!ComputedRecords range(LogSources logs, const Caveated!ComputedRecords base, Moment from, Moment to)
 {
     import log_algebra.core_error : badArgument;
 
-    if (from.ns > to.ns)
-        throw badArgument("range", "from is after to", "give the earlier time first");
+    if (from.ns >= to.ns)
+        throw badArgument("range", "to is not after from: [from, to), to excluded", "give the earlier time first");
     auto source = logs.of(base.value.reading.log.log, "range");
     const clock = source.reading.clock;
-    return Caveated!ComputedRecords(source.inTimes(base.value, [TimeInterval(clock.ofAxis(from.ns),
-        clock.ofAxis(to.ns))], "range"), caveatsBy(base, source.reading));
+    const span = TimeWindows.upTo(from.ns, to.ns);
+    return Caveated!ComputedRecords(source.inTimes(base.value, [TimeInterval(clock.ofAxis(span.from),
+        clock.ofAxis(span.to))], "range"), caveatsBy(base, source.reading));
 }
 
-//! @returns the window of time [from, to] of the common axis
-//! @throws CoreException (badArgument) for `from` after `to`
+//! @returns the window of time [from, to) of the common axis
+//! @throws CoreException (badArgument) for `to` not after `from`
 Caveated!TimeWindows window(Moment from, Moment to)
 {
     import log_algebra.core_error : badArgument;
 
-    if (from.ns > to.ns)
-        throw badArgument("window", "from is after to", "give the earlier time first");
-    return Caveated!TimeWindows(TimeWindows.of([TimeInterval(from.ns, to.ns)]));
+    if (from.ns >= to.ns)
+        throw badArgument("window", "to is not after from: [from, to), to excluded", "give the earlier time first");
+    return Caveated!TimeWindows(TimeWindows.of([TimeWindows.upTo(from.ns, to.ns)]));
 }
 
-//! @returns the windows of time from `before` before to `after` after each record of `a` with a time
-//! @throws CoreException: badArgument for a negative duration or a log without a time
-//!   column; logClosed; cancelled
+//! @returns the windows of time [t - before, t + after) around the time t of each record of `a`
+//!   with one: a record as far as `before` before it in, as far as `after` after it not
+//! @throws CoreException: badArgument for a negative duration, both 0 (a window of no time) or a
+//!   log without a time column; logClosed; cancelled
 Caveated!TimeWindows around(LogSources logs, const Caveated!ComputedRecords a, Elapsed before, Elapsed after)
 {
     import log_algebra.core_error : badArgument;
 
     if (before.ns < 0 || after.ns < 0)
         throw badArgument("around", "a negative duration", "give durations of 0 or more");
+    if (before.ns == 0 && after.ns == 0)
+        throw badArgument("around", "a window of no time: [t - 0, t + 0)", "give a duration before or after above 0");
     auto source = logs.of(a.value.reading.log.log, "around");
     const clock = source.reading.clock;
     import log_algebra.clock : plus;
 
     const times = source.timesOf(a.value, "around");
-    auto windows = new TimeInterval[times.length];
-    foreach (i, timed; times)
+    TimeInterval[] windows;
+    windows.reserve(times.length);
+    foreach (timed; times)
     {
         const t = clock.onAxis(timed.ns);
-        windows[i] = TimeInterval(plus(t, -before.ns), plus(t, after.ns));
+        const from = plus(t, -before.ns), end = plus(t, after.ns);
+        if (from < end) // saturated both at an end of the axis: none
+            windows ~= TimeWindows.upTo(from, end);
     }
     return Caveated!TimeWindows(TimeWindows.of(windows, [source.reading]), // the clock they were made by
         caveatsBy(a, source.reading));
@@ -319,14 +326,18 @@ version (unittest)
     }
 }
 
-@("range: the records of a base with a time in the span, those without one left out")
+@("range: the records of a base with a time in [from, to), those without one left out")
 unittest
 {
     auto t = TestEvaluation([one: canStore([1, 2, noTime, 4, 4, 6, 7])]);
-    const found = range(t.evaluation, all(t.evaluation, one), at(2), at(4));
+    const found = range(t.evaluation, all(t.evaluation, one), at(2), at(5));
     assert(found.value.numbers.array == [1, 3, 4] && found.caveats.empty);
-    auto e = errorOf(range(t.evaluation, all(t.evaluation, one), at(4), at(2)));
-    assert(e.error.kind == CoreErrorKind.badArgument && e.error.where == "range");
+    assert(range(t.evaluation, all(t.evaluation, one), at(2), at(4)).value.numbers.array == [1], "to excluded");
+    foreach (to; [at(2), at(1)])
+    {
+        auto e = errorOf(range(t.evaluation, all(t.evaluation, one), at(2), to));
+        assert(e.error.kind == CoreErrorKind.badArgument && e.error.where == "range");
+    }
 }
 
 @("range: the span on the common axis, read in the log's own time by its clock")
@@ -334,7 +345,7 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([1, 2, 3, 4, 5])]);
     t.logs.clocks[one] = LogClock(TimeKind.None, 3600 * second, true);
-    assert(range(t.evaluation, all(t.evaluation, one), at(3602), at(3604)).value.numbers.array == [1, 2, 3]);
+    assert(range(t.evaluation, all(t.evaluation, one), at(3602), at(3605)).value.numbers.array == [1, 2, 3]);
 }
 
 @("range: a log without a time column is a wrong argument")
@@ -345,12 +356,30 @@ unittest
     assert(e.error.kind == CoreErrorKind.badArgument && e.error.where == "range");
 }
 
-@("window: one window of the common axis; from after to is a wrong argument")
+@("window: one window [from, to) of the common axis; to not after from is a wrong argument")
 unittest
 {
-    assert(window(at(1), at(2)).value.intervals == [TimeInterval(1 * second, 2 * second)]);
-    assert(window(at(1), at(2)).value.sources.length == 0);
+    const w = window(at(1), at(2)).value;
+    assert(w.intervals.length == 1 && w.intervals[0].from == 1 * second && TimeWindows.endOf(w.intervals[0]) == 2 * second);
+    assert(w.sources.length == 0);
     assert(errorOf(window(at(2), at(1))).error.kind == CoreErrorKind.badArgument);
+    assert(errorOf(window(at(2), at(2))).error.kind == CoreErrorKind.badArgument);
+}
+
+@("within: a window [from, to) takes in a record at from, not at to")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([1, 2, 3])]);
+    assert(within(t.evaluation, all(t.evaluation, one), window(at(1), at(3))).value.numbers.array == [0, 1]);
+}
+
+@("within: a window around a record is [t - before, t + after): a record as far as before in, as far as after not")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([1, 2, 3, 4, 5]), two: canStore([3])]);
+    const windows = around(t.evaluation, all(t.evaluation, two), lasting(2), lasting(2));
+    assert(within(t.evaluation, all(t.evaluation, one), windows).value.numbers.array == [0, 1, 2, 3]);
+    assert(TimeWindows.endOf(windows.value.intervals[0]) == 5 * second, "its end: the time after it");
 }
 
 @("around: a window around the time of each record with one; a negative duration is a wrong argument")
@@ -358,13 +387,17 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([10, 20, noTime, 30])]);
     const windows = around(t.evaluation, all(t.evaluation, one), lasting(1), lasting(2));
-    assert(windows.value.intervals == [TimeInterval(9 * second, 12 * second), TimeInterval(19 * second, 22 * second),
-        TimeInterval(29 * second, 32 * second)]);
+    assert(windows.value.intervals == [TimeWindows.upTo(9 * second, 12 * second),
+        TimeWindows.upTo(19 * second, 22 * second), TimeWindows.upTo(29 * second, 32 * second)]);
     assert(windows.value.sources.length == 1 && windows.value.sources[0].log.log == one);
     assert(errorOf(around(t.evaluation, all(t.evaluation, one), lasting(-1), lasting(1))).error.kind
         == CoreErrorKind.badArgument);
     assert(errorOf(around(t.evaluation, all(t.evaluation, one), lasting(1), lasting(-1))).error.kind
         == CoreErrorKind.badArgument);
+    assert(errorOf(around(t.evaluation, all(t.evaluation, one), lasting(0), lasting(0))).error.kind
+        == CoreErrorKind.badArgument, "an empty window");
+    assert(around(t.evaluation, all(t.evaluation, one), lasting(1), lasting(0)).value.intervals[0]
+        == TimeWindows.upTo(9 * second, 10 * second), "none after: up to the record, not it");
 }
 
 @("around: a window saturated at the end of the axis, not wrapped")
@@ -372,7 +405,8 @@ unittest
 {
     auto t = TestEvaluation([one: canStore([10])]);
     const windows = around(t.evaluation, all(t.evaluation, one), lasting(1), Elapsed(long.max));
-    assert(windows.value.intervals == [TimeInterval(9 * second, long.max)]);
+    assert(windows.value.intervals == [TimeWindows.upTo(9 * second, long.max)]);
+    assert(TimeWindows.endOf(windows.value.intervals[0]) == long.max);
 }
 
 @("within: the records of a log within the time around those of another")
@@ -381,7 +415,7 @@ unittest
     auto t = TestEvaluation([one: canStore([10, 20, noTime, 30]), two: canStore([8, 9, 11, 12, 19, 25, 31, 40])]);
     const windows = around(t.evaluation, all(t.evaluation, one), lasting(1), lasting(1));
     const found = within(t.evaluation, all(t.evaluation, two), windows);
-    assert(found.value.numbers.array == [1, 2, 4, 6] && found.caveats.empty, "both UTC: aligned");
+    assert(found.value.numbers.array == [1, 4] && found.caveats.empty, "both UTC: aligned; 11, 21, 31 past them");
     assert(within(t.evaluation, all(t.evaluation, one), window(at(15), at(35))).value.numbers.array == [1, 3]);
 }
 
@@ -392,7 +426,7 @@ unittest
     t.logs.clocks[two] = LogClock(TimeKind.Local, -3600 * second);
     const found = within(t.evaluation, all(t.evaluation, two), around(t.evaluation, all(t.evaluation, one), lasting(1),
         lasting(1)));
-    assert(found.value.numbers.array == [0, 1, 2]);
+    assert(found.value.numbers.array == [0, 2]);
     assert(found.caveats.unaligned == [one, two]);
 }
 
@@ -405,7 +439,7 @@ unittest
     later.logs.clocks[one] = LogClock(TimeKind.None, 3600 * second, true);
     auto e = errorOf(within(later.evaluation, all(later.evaluation, two), windows));
     assert(e.error.kind == CoreErrorKind.logClosed && e.error.where == "within");
-    assert(within(made.evaluation, all(made.evaluation, two), windows).value.numbers.array == [0, 1]);
+    assert(within(made.evaluation, all(made.evaluation, two), windows).value.numbers.array == [0]);
 }
 
 @("around: windows of a set found before its log was read by another clock are by the clock they were made by")
@@ -652,10 +686,10 @@ unittest
     const other = all(t.evaluation, two);
     static immutable log = [DocumentId(1)];
 
-    const inRange = range(t.evaluation, old, at(1), at(4));
+    const inRange = range(t.evaluation, old, at(1), at(5));
     assert(inRange.value.numbers.array == [2, 3] && inRange.caveats.trimmed == log);
-    assert(within(t.evaluation, old, window(at(1), at(4))).caveats.trimmed == log);
-    const windows = around(t.evaluation, old, lasting(0), lasting(0));
+    assert(within(t.evaluation, old, window(at(1), at(5))).caveats.trimmed == log);
+    const windows = around(t.evaluation, old, lasting(0), lasting(0.5));
     assert(windows.value.intervals.length == 3 && windows.caveats.trimmed == log);
     // The record of second 2 has no neighbour any more: the one it had is gone, the answer marked
     const preceded = precededBy(t.evaluation, other, old, lasting(0.5));
