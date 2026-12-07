@@ -45,7 +45,7 @@ final class McpServer
     private string[uint] _ids; // of the transport, of the sessions that go on, by number
     private LogSession[uint] _live; // the sessions that go on, by number
     private uint _next; // the number of the next session
-    private Thread[] _ending; // ending sessions the user ended, telling them of sharing: joined by stop()
+    private Thread[] _ending; // ending sessions the user ended: joined by stop()
 
     //! @brief Listens on the port of `settings` of 127.0.0.1
     //! @param server - the store, its thread, the documents, the agent scans of the sessions
@@ -153,35 +153,6 @@ final class McpServer
         }
         ending.start();
         return true;
-    }
-
-    //! @brief The user turned the sharing of the state of the app on or off: once off, every
-    //! session lets the logs of the tabs go, on a thread of its own (a session waits for the
-    //! store's thread, which may be the caller's): returns at once
-    void sharingChanged()
-    {
-        LogSession[] sessions;
-        synchronized (_registry)
-            sessions = _live.values;
-        if (sessions.length == 0)
-            return;
-        auto telling = new Thread({
-            foreach (session; sessions)
-            {
-                try
-                    session.sharingChanged();
-                catch (Exception e) // ended meanwhile: its logs went with it
-                {
-                }
-            }
-        });
-        synchronized (_lock)
-        {
-            if (_stopping)
-                return; // the sessions end with their logs
-            _ending ~= telling;
-        }
-        telling.start();
     }
 
     //! @brief Forgets the session `number` that ended: its summary goes
@@ -445,65 +416,6 @@ unittest
     assert(!t.server.forget(6), "one that goes on isn't forgotten");
     t.server.stop();
     assert(t.server.summaries[0].end == SessionEnd.server, "the server stopped: ended so");
-}
-
-@("McpServer: sharing turned off: every session lets the logs of the tabs go at once, on a thread of its own")
-unittest
-{
-    import core.thread : Thread;
-    import core.time : MonoTime;
-    import domain.document : Document;
-    import domain.document_store : DocumentStore;
-    import domain.log_document : LogDocument;
-    import log_core.log_format : FormatChoice;
-    import mcp.agent_scans : AgentScans;
-    import mcp.app_state : SharedTab, TestAppState;
-    import mcp.log_session : newLogServer;
-    import mcp.store_thread : DirectStoreThread;
-    import std.algorithm.searching : canFind;
-    import std.conv : to;
-    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
-    import std.path : buildPath;
-    import std.process : thisProcessID;
-
-    const folder = buildPath(tempDir, "mcp_server_sharing_" ~ thisProcessID.to!string);
-    mkdirRecurse(folder);
-    scope (exit)
-        rmdirRecurse(folder);
-    const path = buildPath(folder, "tab.log");
-    write(path, "one\ntwo\n");
-    auto store = new DocumentStore;
-    scope (exit)
-        store.closeAll();
-    const tab = store.add(new LogDocument(path, FormatChoice.init), path); // the window's tab
-    auto state = new TestAppState;
-    state.all = [SharedTab(tab.docId.toInt, path, true)];
-    state.share(true);
-
-    auto scans = new AgentScans(1);
-    scope (exit)
-        scans.finish();
-    auto logServer = newLogServer(store, new DirectStoreThread,
-        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), scans, "9.9.9");
-    logServer.state = state;
-    auto settings = McpServerSettings(0);
-    settings.token = TestServer.token;
-    auto server = new McpServer(logServer, settings);
-    scope (exit)
-        server.stop();
-    server.start();
-    const id = sessionOf(post(server.port, initialize));
-    const answer = post(server.port, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "get_columns",`
-        ~ ` "arguments": {"log": ` ~ tab.docId.toInt.to!string ~ `}}}`, id);
-    assert(!answer.canFind(`"isError"`), answer);
-    assert(store.holders(tab.docId) == 2 && server.summaries[0].logs.length == 1, "the session took the tab");
-
-    state.share(false);
-    server.sharingChanged();
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (store.holders(tab.docId) != 1 && MonoTime.currTime < deadline)
-        Thread.sleep(2.msecs);
-    assert(store.holders(tab.docId) == 1 && server.summaries[0].logs.length == 0, "let go without a call of the client");
 }
 
 @("McpServer: a session whose initialize was refused isn't kept to be seen")

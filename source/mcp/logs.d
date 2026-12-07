@@ -4,8 +4,9 @@
 //! a StoreThread (mcp/store_thread), and only holding and short reads run there; the files
 //! are resolved here. While the user shares the state of the app (mcp/app_state), the logs
 //! of the tabs of the window are the session's too, by the ids of their documents: the same
-//! documents, the same numbers; once the user stops sharing, the session lets them go, but not
-//! one that is a tab no more (moved to another format, closed): that one it holds on as its own.
+//! documents, the same numbers. A log once taken is the session's till it closes it: sharing
+//! tells the model what the user has open, not which documents it may keep, so sharing off lets
+//! nothing go (no more than a tab closed or moved to another format).
 //! And what every tool says of a log besides its own answer: how far it has loaded
 //! (loadStatus), that it was read anew (SessionLogs.markSaid), that it can't be read any more.
 module mcp.logs;
@@ -41,7 +42,6 @@ struct LogInfo
     bool renumbered; // read anew since an answer last said so (SessionLogs.noteOf): numbers of earlier answers may be wrong
     FormatChoice choice; // the format it was read in, to read it so again
     FileStamp stamp; // of its file when the session opened it: its numbers are of that file
-    bool tab; // the document of a tab of the user, shared: the numbers the user sees
 }
 
 //! A tab of the user with its log at one moment (SessionLogs.tabs)
@@ -51,7 +51,7 @@ struct TabInfo
     LogInfo info; // its log as the session would have it: `elapsed` is 0
 }
 
-//! A log the session doesn't have (none of that id, one it closed, a tab no longer shared),
+//! A log the session doesn't have (none of that id, one it closed, a tab no longer a tab),
 //! told apart by its type, not its text
 final class NoSuchLog : ToolError
 {
@@ -198,10 +198,11 @@ final class SessionLogs
     private OpenDocument _open;
     private MonoTime delegate() _now;
     private Entry[] _logs; // in the order they were opened
-    private uint[] _closed; // the ids of the logs the session closed
     private AppState _state; // null: no window, no tabs
-    private uint[] _unshared; // the ids of the tabs let go once the user stopped sharing
-    private string[uint] _listedTabs; // the paths of the tabs list_logs showed, by their ids
+    // Why an id the model may give is no log of the session: what happened to it last. Not bounded:
+    // ids are never used again (DocumentIdGenerator), one entry per document the session closed or
+    // list_logs showed as a tab
+    private Gone[uint] _gone;
 
     //! Told the logs of the session after each change, under its lock (to take a leaf lock
     //! only, mcp/session_status); null: none
@@ -214,7 +215,19 @@ final class SessionLogs
         MonoTime openedAt;
         uint generation; // of the document when the session last looked at it
         FileStamp stamp; // of the file when it was opened
-        bool tab; // a tab of the user: held while the user shares the state of the app
+    }
+
+    // What happened last to an id that is no log of the session (indexOf tells it so)
+    private static struct Gone
+    {
+        enum Reason
+        {
+            closed, // by the session (close_log, the session ending)
+            listedTab, // shown by list_logs as a tab of the user
+        }
+
+        Reason reason;
+        string path; // of the tab, for listedTab
     }
 
     //! @param state - of the app, with the tabs of the window; null: none
@@ -241,8 +254,8 @@ final class SessionLogs
 
     //! @brief Opens the log at `path`, or gives the one the session already has open there, or
     //! takes the document the store already has of the file (a tab of the window, shared or not;
-    //! not one done for). A log so given is held until close or closeAll: sharing off doesn't let
-    //! it go, and a tab of the session at that path becomes such a log
+    //! not one done for). A log so given is held until close or closeAll, as every log of the
+    //! session
     //! @param path - absolute and normalized: as a model's path is resolved
     //!   (mcp/arguments.resolvePath); a file, or a file of an archive by its path in it
     //!   (utils/archive/archive_path), never a stream
@@ -258,13 +271,9 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
         foreach (ref entry; _logs)
             if (entry.path == resolved)
-            {
-                entry.tab = false; // asked for by its path: the session holds it for good
                 return infoOf(entry);
-            }
         if (takeStored(resolved)) // the file is open already (a tab of the user, say): read once
             return infoOf(_logs[$ - 1]);
         if (!exists(diskFileOf(resolved))) // of a file in an archive, the archive; a stream is no file
@@ -310,7 +319,6 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
         return infoOf(_logs[indexOf(id)]);
     }
 
@@ -330,7 +338,6 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
         info = infoOf(_logs[indexOf(id)], (Document doc) { lease = doc.leaseRecords(); });
         return lease;
     }
@@ -346,7 +353,6 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared(cancelled);
         info = infoOf(_logs[indexOf(id)], (Document doc) {
             doc.wantTimeSummary();
             lease = doc.leaseRecords();
@@ -366,7 +372,6 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
         info = infoOf(_logs[indexOf(id)], (Document doc) {
             carries = cast(const TransferringFormat) doc.format() !is null;
             list = doc.attachments();
@@ -393,7 +398,6 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
         infoOf(_logs[indexOf(id)], (Document doc) {
             foreach (i, file; files)
             {
@@ -414,7 +418,6 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
         foreach (ref entry; _logs)
             infos ~= infoOf(entry);
         return infos;
@@ -430,12 +433,11 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
         const index = indexOf(id);
         const hold = _logs[index].hold;
         onStore({ _store.release(hold); });
         _logs = _logs.remove(index);
-        _closed ~= id;
+        _gone[id] = Gone(Gone.Reason.closed);
         tellChanged();
     }
 
@@ -446,7 +448,6 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        letTabsGoUnlessShared();
         if (_state is null || !_state.sharing)
             return false;
         TabInfo[] found;
@@ -458,9 +459,8 @@ final class SessionLogs
                 auto info = LogInfo(id, tab.path, doc.formatInfo, doc.columns, doc.state);
                 info.generation = _store.generation(id);
                 info.choice = doc.formatChoice;
-                info.tab = true;
                 found ~= TabInfo(tab, info);
-                _listedTabs[tab.log] = tab.path;
+                _gone[tab.log] = Gone(Gone.Reason.listedTab, tab.path);
             }
         });
         all = found;
@@ -471,84 +471,6 @@ final class SessionLogs
     bool canShare() const pure nothrow @nogc
     {
         return _state !is null;
-    }
-
-    //! @brief The user turned the sharing of the state of the app on or off: once off, the
-    //! logs of the tabs are let go now. Any thread but the store's
-    void sharingChanged()
-    {
-        _lock.lock();
-        scope (exit)
-            _lock.unlock();
-        letTabsGoUnlessShared();
-    }
-
-    // Under the lock: the logs of the tabs let go if the user doesn't share them any more;
-    // `cancelled`: of the call, stops a wait for the store's thread (letGo)
-    private void letTabsGoUnlessShared(scope bool delegate() cancelled = null)
-    {
-        import std.algorithm.iteration : filter;
-        import std.algorithm.searching : any;
-        import std.array : array;
-
-        if (_state is null || _state.sharing || !_logs.any!(e => e.tab))
-            return;
-        keepFormerTabs(cancelled);
-        foreach (ref entry; _logs)
-            if (entry.tab)
-            {
-                letGo(entry.hold, cancelled);
-                _unshared ~= entry.hold.docId.toInt;
-            }
-        _logs = _logs.filter!(e => !e.tab).array;
-        tellChanged();
-    }
-
-    // Under the lock: the logs of tabs that are tabs no more (the tab moved to another document, in
-    // another format, or closed) are the session's own from now on, held till close: the model
-    // works with them still, whether the user shares the tabs or not. A store that doesn't answer
-    // (busy, the call cancelled) leaves them as they are: a log is found so at each look at it
-    // too (infoOf), and the call doesn't wait for this
-    private void keepFormerTabs(scope bool delegate() cancelled = null)
-    {
-        TabOfWindow[] tabs;
-        try
-            onStore({ tabs = tabsOfWindow(); }, cancelled);
-        catch (StoreRefused)
-            return;
-        foreach (ref entry; _logs)
-            keepIfNoTab(entry, tabs);
-    }
-
-    // A tab of the window by its log and file: what tells a tab moved to another document
-    private static struct TabOfWindow
-    {
-        uint log;
-        string path;
-    }
-
-    // On the store's thread: the tabs of the window now, shared or not: only their logs and files,
-    // compared to tell a log that is a tab from one that is a tab no more (no state of the user is read)
-    private TabOfWindow[] tabsOfWindow()
-    {
-        TabOfWindow[] all;
-        foreach (tab; _state.tabs(false))
-            all ~= TabOfWindow(tab.log, tab.path);
-        return all;
-    }
-
-    // Under the lock: the log of `entry`, a tab of the user, is the session's own from now on if its
-    // tab moved to another document (a tab of its file with another log: reopened in another
-    // format, keepFormerTabs). One closed is a tab of the user still: let go when sharing stops
-    private void keepIfNoTab(ref Entry entry, const(TabOfWindow)[] tabs)
-    {
-        import std.algorithm.searching : any;
-
-        const log = entry.hold.docId.toInt;
-        if (!entry.tab || tabs.any!(t => t.log == log) || !tabs.any!(t => t.path == entry.path))
-            return;
-        entry.tab = false;
-        tellChanged();
     }
 
     // Under the lock: holds the document the store has of the file `path` (a tab of the window
@@ -597,7 +519,7 @@ final class SessionLogs
         DocumentHold hold;
         uint generation;
         onStore({
-            foreach (tab; _state.tabs(false)) // found by its log or path: no rows selected read
+            foreach (tab; _state.tabs(false)) // found by its log: no rows selected read
                 if (which(tab))
                 {
                     hold = _store.hold(DocumentId(tab.log));
@@ -611,7 +533,7 @@ final class SessionLogs
         });
         if (!taken)
             return false;
-        _logs ~= Entry(hold, found.path, _now(), generation, sourceStamp(found.path), true);
+        _logs ~= Entry(hold, found.path, _now(), generation, sourceStamp(found.path));
         tellChanged();
         return true;
     }
@@ -625,22 +547,21 @@ final class SessionLogs
         foreach (ref entry; _logs)
         {
             letGo(entry.hold);
-            _closed ~= entry.hold.docId.toInt;
+            _gone[entry.hold.docId.toInt] = Gone(Gone.Reason.closed);
         }
         _logs = null;
         tellChanged();
     }
 
     // Lets `hold` go for good: the session has it no more. Now, if the store's thread takes it
-    // in time; else (a modal loop of the window, a server that restarts, the session ending, the
-    // call `cancelled`) once it has the time
-    private void letGo(DocumentHold hold, scope bool delegate() cancelled = null)
+    // in time; else (a modal loop of the window, a server that restarts, the session ending) once
+    // it has the time
+    private void letGo(DocumentHold hold)
     {
         import core.atomic : atomicLoad;
 
         try
-            _thread.run({ _store.release(hold); },
-                () => atomicLoad(_refused) || (cancelled !is null && cancelled()));
+            _thread.run({ _store.release(hold); }, () => atomicLoad(_refused));
         catch (StoreUnavailable)
             _thread.later(() nothrow {
                 try
@@ -665,7 +586,6 @@ final class SessionLogs
     private size_t indexOf(uint id)
     {
         import std.algorithm.iteration : map;
-        import std.algorithm.searching : canFind;
         import std.format : format;
 
         foreach (i, ref entry; _logs)
@@ -674,18 +594,19 @@ final class SessionLogs
         if (takeTab((ref const SharedTab t) => t.log == id)) // a tab of the user, shared
             return _logs.length - 1;
 
-        if (_unshared.canFind(id))
-        {
-            import mcp.app_state : notSharedText;
-
-            throw new NoSuchLog(id, format!"log %s is a tab of the user who no longer shares it; "(id) ~ notSharedText);
-        }
-        if (_closed.canFind(id))
-            throw new NoSuchLog(id, format!"log %s was closed; open it again with open_log"(id));
-        // Shown by list_logs, a tab no more (takeTab found none): reopened in another format, or closed
-        if (auto path = id in _listedTabs)
-            if (_state.sharing)
-                throw new NoSuchLog(id, format!"log %s was the user's tab of %s, no longer a tab: see list_logs"(id, *path));
+        if (auto gone = id in _gone)
+            final switch (gone.reason)
+            {
+            case Gone.Reason.closed:
+                throw new NoSuchLog(id, format!"log %s was closed; open it again with open_log"(id));
+            case Gone.Reason.listedTab:
+                // Shown by list_logs, a tab no more (takeTab found none): reopened in another format, or
+                // closed. Said while shared only: nothing of the tabs is told otherwise
+                if (_state.sharing)
+                    throw new NoSuchLog(id, format!"log %s was the user's tab of %s, no longer a tab: see list_logs"(
+                        id, gone.path));
+                break;
+            }
         if (_logs.length == 0)
             throw new NoSuchLog(id, format!"no log with id %s; no logs are open: open one with open_log"(id));
         throw new NoSuchLog(id, format!"no log with id %s; open logs: %-(%s, %)"(id, _logs.map!(e => e.hold.docId.toInt)));
@@ -736,11 +657,7 @@ final class SessionLogs
         scope bool delegate() cancelled = null)
     {
         auto info = LogInfo(entry.hold.docId, entry.path);
-        const askTabs = entry.tab && _state !is null;
-        TabOfWindow[] tabs; // of the window, if the log is a tab: is it one still (keepIfNoTab)
         onStore({
-            if (askTabs)
-                tabs = tabsOfWindow();
             auto doc = _store.doc(entry.hold.docId);
             if (alsoThere !is null)
                 alsoThere(doc); // first: the state then counts what it took
@@ -750,10 +667,7 @@ final class SessionLogs
             info.state = doc.state;
             info.generation = _store.generation(entry.hold.docId);
         }, cancelled);
-        if (askTabs)
-            keepIfNoTab(entry, tabs);
         info.stamp = entry.stamp;
-        info.tab = entry.tab;
         info.elapsed = _now() - entry.openedAt;
         info.renumbered = info.generation != entry.generation;
         return info;
@@ -1251,59 +1165,6 @@ unittest
     logs.closeAll();
 }
 
-@("SessionLogs.leaseForTime: a tab no longer shared is let go later, not waited for, by a call cancelled")
-unittest
-{
-    import core.atomic : atomicLoad, atomicStore;
-    import core.thread : Thread;
-    import core.time : msecs, seconds;
-    import mcp.app_state : TestAppState;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-
-    auto store = new DocumentStore;
-    scope (exit)
-        store.closeAll();
-    const path = writeTextLog("tab-cancelled.log", 3);
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
-    auto state = new TestAppState;
-    state.all = [SharedTab(tab.docId.toInt, path)];
-    state.share(true);
-    auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
-    auto logs = new SessionLogs(store, queue,
-        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
-    logs.info(tab.docId.toInt);
-    const other = writeTextLog("other.log", 3); // in the folder of the first
-    const id = logs.open(other).id.toInt;
-    assert(store.holders(tab.docId) == 2);
-
-    state.share(false);
-    shared bool cancel, done;
-    StoreRefusal why = StoreRefusal.busy;
-    auto call = new Thread({
-        LogInfo info;
-        try
-            logs.leaseForTime(id, info, () => atomicLoad(cancel));
-        catch (StoreRefused e)
-            why = e.why;
-        atomicStore(done, true);
-    });
-    call.start();
-    Thread.sleep(20.msecs); // waits for the store thread, which doesn't pump
-    atomicStore(cancel, true);
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (!atomicLoad(done) && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
-    assert(atomicLoad(done), "the tab not waited for");
-    call.join();
-    assert(why == StoreRefusal.cancelled);
-    queue.pump();
-    assert(store.holders(tab.docId) == 1, "let go once the store has the time");
-    logs.closeAll();
-}
-
 @("SessionLogs.closeAll: a busy store, a stopping one too, lets the logs go once it has the time")
 unittest
 {
@@ -1332,36 +1193,6 @@ unittest
     assert(logs.list.length == 0);
     thread.runLater(); // the store goes on though its thread refused (the server restarted)
     assert(!store.isOpen(again));
-}
-
-@("SessionLogs: a tab no longer shared is let go though the app is busy then: once it has the time")
-unittest
-{
-    import mcp.app_state : TestAppState;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-
-    auto store = new DocumentStore;
-    scope (exit)
-        store.closeAll();
-    const path = writeTextLog("tab3.log", 3);
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
-    auto state = new TestAppState;
-    state.all = [SharedTab(tab.docId.toInt, path)];
-    state.share(true);
-    auto thread = new RefusingStoreThread;
-    auto logs = new SessionLogs(store, thread,
-        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
-    logs.info(tab.docId.toInt);
-    assert(store.holders(tab.docId) == 2);
-
-    state.share(false);
-    thread.busyTimes = 1;
-    logs.sharingChanged();
-    thread.runLater();
-    assert(store.holders(tab.docId) == 1 && logs.list.length == 0);
 }
 
 @("SessionLogs: a tab of the user is a log of the session by its id while shared: the same document")
@@ -1393,15 +1224,12 @@ unittest
 
     state.share(true);
     const info = logs.info(id);
-    assert(info.id == tab.docId && info.path == path && info.tab, "the tab's own document");
-    assert(store.holders(tab.docId) == 2 && logs.list.length == 1 && logs.list[0].tab);
+    assert(info.id == tab.docId && info.path == path, "the tab's own document");
+    assert(store.holders(tab.docId) == 2 && logs.list.length == 1);
     assert(state.asked.length && !state.asked.canFind(true), "a tab found without the records selected");
     assert(logs.tabs(listed) && state.asked[$ - 1], "listed with the records selected");
     assert(listed.length == 1 && listed[0].tab.active && listed[0].info.id == tab.docId && listed[0].info.columns.length);
 
-    state.share(false);
-    assert(errorOf({ logs.info(id); }).canFind("no longer shares it"), "let go once not shared");
-    assert(store.holders(tab.docId) == 1 && logs.list.length == 0, "the tab keeps its own hold");
 }
 
 @("SessionLogs.open: a file open in a tab is read once: the session takes its document by the path, shared or not")
@@ -1426,46 +1254,14 @@ unittest
 
     const opened = logs.open(path);
     assert(opened.id == tab.docId, "the tab's document, not another reading of the file");
-    assert(!opened.tab && store.holders(tab.docId) == 2);
-    assert(logs.list.length == 1 && !logs.list[0].tab, "a log of the session, no tab of the user");
+    assert(store.holders(tab.docId) == 2 && logs.list.length == 1);
     assert(state.asked.length == 0, "the state of the app is not looked at");
 
     state.share(true);
     assert(logs.open(path).id == tab.docId && store.holders(tab.docId) == 2, "shared: the same");
-    state.share(false);
-    logs.sharingChanged();
-    assert(logs.list.length == 1 && store.holders(tab.docId) == 2, "it is no tab: not let go with the sharing");
 
     logs.close(opened.id.toInt);
     assert(store.isOpen(tab.docId) && store.holders(tab.docId) == 1, "the tab keeps its own hold");
-}
-
-@("SessionLogs.open: a tab taken by its id is the log's of the session for good once opened by its path")
-unittest
-{
-    import mcp.app_state : TestAppState;
-    import domain.log_document : LogDocument;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-
-    auto store = new DocumentStore;
-    scope (exit)
-        store.closeAll();
-    const path = writeTextLog("tab_then_path.log", 10);
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
-    auto state = new TestAppState;
-    state.all = [SharedTab(tab.docId.toInt, path)];
-    state.share(true);
-    auto logs = new SessionLogs(store, new DirectStoreThread,
-        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
-
-    assert(logs.info(tab.docId.toInt).tab, "taken as a tab");
-    assert(logs.open(path).id == tab.docId && !logs.info(tab.docId.toInt).tab, "asked for by its path: held for good");
-    state.share(false);
-    logs.sharingChanged();
-    assert(logs.list.length == 1 && store.holders(tab.docId) == 2, "not let go with the sharing");
 }
 
 @("SessionLogs.open: a document done for is not taken: the file is read anew; a stream is no file")
@@ -1537,10 +1333,10 @@ unittest
         (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
 
     const info = logs.info(tab.docId.toInt);
-    assert(info.tab && info.stamp == fileStamp(zip) && info.stamp.exists);
+    assert(info.stamp == fileStamp(zip) && info.stamp.exists);
 }
 
-@("SessionLogs: sharingChanged lets the tabs go at once; a tab closed by the session is taken again while shared")
+@("SessionLogs: a tab closed by the session is taken again while shared")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1569,10 +1365,7 @@ unittest
     assert(store.holders(tab.docId) == 1);
     logs.info(id); // taken again
     assert(store.holders(tab.docId) == 2 && told.length == 1);
-
-    state.share(false);
-    logs.sharingChanged();
-    assert(store.holders(tab.docId) == 1 && told.length == 0, "let go now, told");
+    logs.closeAll();
 }
 
 @("SessionLogs.lease: a lease holds the ring of a stream from its first record, let go it cuts on")
@@ -1600,7 +1393,7 @@ unittest
     assert(later.records.first == 3 && f.logs.info(id.to!uint).state.firstRecord == 3, "from its own first record");
 }
 
-@("SessionLogs: a shared tab that moved to another format is the session's log still, no tab, not let go when sharing stops")
+@("SessionLogs: a shared tab that moved to another format is the session's log still, numbered as before")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1621,7 +1414,6 @@ unittest
         (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
     const id = tab.docId.toInt;
     const generation = logs.info(id).generation;
-    assert(logs.info(id).tab);
 
     // The user reopens the tab in another format: the window's tab moves to another document
     const moved = store.add(new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked), path);
@@ -1629,13 +1421,11 @@ unittest
     store.release(tab);
 
     const info = logs.info(id);
-    assert(!info.tab && info.generation == generation && !info.renumbered, "its own log now, numbered as before");
-    assert(!logs.list[0].tab);
+    assert(info.generation == generation && !info.renumbered, "its own log still, numbered as before");
     TabInfo[] listed;
     assert(logs.tabs(listed) && listed.length == 1 && listed[0].info.id == moved.docId, "the tab by its new id");
-    state.share(false);
-    logs.sharingChanged();
     assert(store.isOpen(tab.docId) && logs.list.length == 1 && logs.info(id).id == tab.docId, "held on");
+    logs.closeAll();
 }
 
 @("SessionLogs: a tab only listed that is a tab no more (reopened in another format, closed) is no log: the answer says so")
@@ -1703,67 +1493,6 @@ unittest
     logs.closeAll();
 }
 
-@("SessionLogs.sharingChanged: a tab that moved to another format, not looked at since, is held on when sharing stops")
-unittest
-{
-    import mcp.app_state : TestAppState;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-
-    auto store = new DocumentStore;
-    scope (exit)
-        store.closeAll();
-    const path = writeTextLog("tab_moved_unseen.log", 10);
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
-    auto state = new TestAppState;
-    state.all = [SharedTab(tab.docId.toInt, path, true)];
-    state.share(true);
-    auto logs = new SessionLogs(store, new DirectStoreThread,
-        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
-    const id = tab.docId.toInt;
-    assert(logs.info(id).tab);
-
-    const moved = store.add(new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked), path);
-    state.all = [SharedTab(moved.docId.toInt, path, true)];
-    store.release(tab);
-    state.share(false);
-    logs.sharingChanged(); // the first look at the logs since the tab moved
-    assert(store.isOpen(tab.docId) && store.holders(tab.docId) == 1, "held on by the session");
-    assert(logs.info(id).id == tab.docId && !logs.info(id).tab);
-}
-
-@("SessionLogs.sharingChanged: a shared tab the user closed, no tab of its file left, is let go as before")
-unittest
-{
-    import mcp.app_state : TestAppState;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-
-    auto store = new DocumentStore;
-    scope (exit)
-        store.closeAll();
-    const path = writeTextLog("tab_closed.log", 10);
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
-    auto state = new TestAppState;
-    state.all = [SharedTab(tab.docId.toInt, path, true)];
-    state.share(true);
-    auto logs = new SessionLogs(store, new DirectStoreThread,
-        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
-    const id = tab.docId.toInt;
-    assert(logs.info(id).tab);
-
-    state.all = null; // the user closed the tab
-    store.release(tab);
-    assert(logs.info(id).tab, "a tab of the user still: closed, not moved to another format");
-    state.share(false);
-    logs.sharingChanged();
-    assert(!store.isOpen(tab.docId) && logs.list.length == 0, "let go with the sharing");
-}
-
 @("SessionLogs: a listed tab the session took and closed itself is answered as closed, not as a tab no more")
 unittest
 {
@@ -1792,4 +1521,70 @@ unittest
     state.all = null; // then the user closed the tab
     store.release(tab);
     assert(errorOf({ logs.info(id); }).canFind("was closed; open it again"), errorOf({ logs.info(id); }));
+}
+
+@("SessionLogs: a tab taken while shared is the session's log once sharing stops: the same document, not let go")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_kept.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    const id = tab.docId.toInt;
+    const generation = logs.info(id).generation;
+
+    // Sharing tells the model what the user has open, not which documents the session may keep
+    state.share(false);
+    const info = logs.info(id);
+    assert(info.id == tab.docId && info.generation == generation && !info.renumbered, "the same document, its numbers");
+    assert(store.holders(tab.docId) == 2 && logs.list.length == 1, "held by the session still");
+
+    state.all = null; // the user closes the tab: the session's log lives on
+    store.release(tab);
+    assert(store.isOpen(tab.docId) && logs.info(id).id == tab.docId);
+    logs.closeAll();
+}
+
+@("SessionLogs: a log the session closed, then listed as a tab again, is answered as a tab no more once the tab goes")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse;
+    import std.format : format;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_closed_listed.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    const id = tab.docId.toInt;
+    logs.info(id);
+    logs.close(id);
+    TabInfo[] listed;
+    assert(logs.tabs(listed) && listed[0].info.id == tab.docId, "a tab of the user still: the model saw it so last");
+
+    state.all = null; // then the user closed the tab
+    store.release(tab);
+    assert(errorOf({ logs.info(id); }) == format!"log %s was the user's tab of %s, no longer a tab: see list_logs"(id, path),
+        "what happened last is told");
 }

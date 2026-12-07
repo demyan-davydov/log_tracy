@@ -407,13 +407,12 @@ ptable  ←  ptable_text  ←  ui
   absolute time of `timeText` is written by `utils/iso_time` as well: one writer, so the model reads one time one way; the rules and the search of a tab of the user
   written as such a query: `rulesQuery`, `markersQuery`, `chipsQuery`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
-  records selected, given by the window, read on the store's thread only while shared (but the
-  ids and files of the tabs, compared only, and `rememberedLog`, which are no state of the user): a tab's
-  id is a log of `SessionLogs`, the same document; sharing off lets them go, `McpServer.sharingChanged`
-  tells every session on a thread of its own, but not a tab the model opened by its path too: that
-  is a log of the session like any other, nor one that is a tab no more (moved to another format, a tab
-  of its file has another id: `SessionLogs.keepFormerTabs`, and at each look at it, `infoOf`), which the session holds on as its own; an id
-  `list_logs` showed that is a tab no more is `NoSuchLog` that says so; of several
+  records selected, given by the window, read on the store's thread only while shared (but
+  `rememberedLog`, which is no state of the user): a tab's id is a log of `SessionLogs`, the same
+  document, taken while shared and then the session's till it closes it. Sharing tells the model
+  what the user has open, not which documents it may keep: sharing off, a tab closed or moved to
+  another format lets no log of a session go. Why an id is no log (closed by the session, or a tab
+  `list_logs` showed that is a tab no more) is what happened to it last, and `NoSuchLog` says so; of several
   documents of a file `open_log` takes the one in the format remembered for it,
   `AppState.rememberedLog`, given by `AppSession.rememberedDocument`); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
@@ -471,7 +470,7 @@ ptable  ←  ptable_text  ←  ui
   builds the commands that connect a client (`connectCommands`), shares the tabs as the user
   allows (`share`: its `AppState` over `McpTabs` of the session, `AppSession.sharedTabs`; the
   records selected asked of the log tables, `LogTables.pickedIn`, of the first 1000 rows of each,
-  only for `list_logs`: a tab found by its log or path takes `tabs(false)`, no table asked), writes the endpoint file of a
+  only for `list_logs`: a tab found by its log takes `tabs(false)`, no table asked), writes the endpoint file of a
   server turned off (`Endpoint.off`: `--mcp` says so). Its `stop` is the session's exit hook
   (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
   endpoint file, then the tabs and the store close.
@@ -673,7 +672,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `open_log(path)` takes the document
   the store has of that file (a tab's too, shared or not: a file is no state of the app;
   `SessionLogs.takeStored`), never one done for (`DocumentState.doneFor`), and holds it until it
-  closes it; a tab taken by its id while the user shares the tabs is let go when sharing goes off.
+  closes it, as a tab taken by its id while the user shares the tabs.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its
   calls over to it. Its events are pumped by the window's idle loop

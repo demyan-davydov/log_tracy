@@ -205,9 +205,7 @@ final class WindowMcpHost : McpControl
 
         if (atomicExchange(&_state.on, on) == on)
             return;
-        if (!on && _server !is null)
-            _server.sharingChanged(); // the logs of the tabs go now, not at the next call
-        markChanged();
+        markChanged(); // sharing tells the model what the user has open: no log of a session goes
     }
 
     void shareFrom(McpTabs tabs)
@@ -479,12 +477,6 @@ final class WindowMcp
     bool end(uint number)
     {
         return _server.end(number);
-    }
-
-    //! @brief The user turned sharing the state of the app off: the sessions let the tabs go
-    void sharingChanged()
-    {
-        _server.sharingChanged();
     }
 
     //! @brief Forgets the session `number` that ended
@@ -1246,7 +1238,7 @@ unittest
     assert(!t.host.forgetSession(2), "it goes on");
 }
 
-@("WindowMcpHost: the user shares the tabs: list_logs shows them, their ids are logs; turned off, they go at once")
+@("WindowMcpHost: the user shares the tabs: list_logs shows them, their ids are logs; turned off, the tabs aren't told, a log taken stays")
 unittest
 {
     import domain.document : Document;
@@ -1314,7 +1306,7 @@ unittest
     assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the session holds the tab");
 
     t.host.share(false);
-    waitFor(() => parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 0);
-    assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 0, "let go without a call of the client");
     assert(!t.state()["sharing"].boolean);
+    assert(post(port, id, list).canFind("not shared with you"), "the tabs aren't told");
+    assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the log taken is the session's still");
 }

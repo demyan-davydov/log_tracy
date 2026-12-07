@@ -499,3 +499,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     is the action it takes ("Turn On", "Copy", "Load Filter"), not a state or a noun. A switch
     says what clicking it does now: "Turn Off" while on, "Turn On" while off; its look (the
     knob, the color) shows the state.
+66. **Sharing with AI decides what it is told, not what it may keep.** The switch "share the state
+    of the app with AI clients" governs what the model learns of the user's state: which tabs
+    are open, their filters, search, anchors and selection. A document the user and an AI
+    session can safely share (a file, its index, its numbers) is shared either way: turning
+    sharing off, closing a tab or reopening it in another format lets no log an AI session
+    holds go (user, 2026-12-07).

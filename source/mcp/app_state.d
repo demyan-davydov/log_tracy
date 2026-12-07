@@ -2,9 +2,9 @@
 //! программы — по разрешению пользователя», «Этап 11»): the tabs of the window, the filters
 //! and the search of each, the records selected. The window gives it (ui/mcp_window); the core
 //! reads what the user shares only while the user shares it: without a window there is none.
-//! Two answers are no state of the user and are read whether shared or not: the ids of the tabs
-//! (tabs(false), compared only, to tell a log that is a tab no more: mcp/logs keepFormerTabs),
-//! and the document of the format remembered for a file (rememberedLog).
+//! One answer is no state of the user and is read whether shared or not: the document of the
+//! format remembered for a file (rememberedLog). Sharing decides what the model is told, not which
+//! documents a session keeps: a log taken from a tab stays the session's once sharing is off.
 module mcp.app_state;
 
 import log_core.rule_filter : FilterSet;
@@ -13,9 +13,6 @@ import utils.interval_set : Interval;
 
 //! What the model is to ask the user for the state of the app
 enum string askToShare = "ask them to turn on sharing on the MCP Server page of Log Tracy";
-
-//! What a tool answers while the user doesn't share the state of the app
-enum string notSharedText = "the user hasn't shared the state of the app with you: " ~ askToShare;
 
 //! A tab of the window, as the user shares it
 struct SharedTab
@@ -38,7 +35,6 @@ interface AppState
     //! @returns the tabs of the window, in their order. On the store's thread, short
     //! @param selection - with the records selected in each (SharedTab.selected): the window
     //!   asks its script and reads rows for them; false: without, to find a tab by its log
-    //!   or path
     SharedTab[] tabs(bool selection);
 
     //! @returns the log (the id of a document) of the file at `path` in the format the user chose for
