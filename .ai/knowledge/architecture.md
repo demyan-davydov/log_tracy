@@ -962,8 +962,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `FormatRequest.pick`, `joinTab`'s `filterJoined`: the filters of the tab, no anchors of the file
   added), else one opened now (`openAnew`: over the capture of a stream or of a file still
   unpacked, `reopenedOver`, which works beside a document still held). The tab before is let go
-  by the code of closing it (`letTabGo`: its UI side, its hold, the window told the id closed, what
-  it filtered and searched cancelled on a document that lives on); a save of a file sent in the
+  by the code of closing it (`letTabGo`: its UI side, its hold, the window told the id closed; on a
+  document that lives on, what it filtered and searched goes, `Document.filterAnew(null, null)`,
+  amid a load and on a stream too, where `requestCancel` leaves a filter running with the load); a save of a file sent in the
   log goes on for the new id (`AttachmentSaves.moved`). It answers the id the tab shows then
   (`ReopenResult`); the script moves the panel to it (`ui.md`, Document Panels).
   The user may pick a format (`AppSession.reopenAs`, `openFileAs(path, formatId)`, an empty id
