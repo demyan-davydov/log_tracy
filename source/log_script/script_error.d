@@ -49,6 +49,9 @@ ScriptError stoppedError(const ScriptStop stop, string where = null)
                 stop.passGroups), growth.where, hint);
         return ScriptError(ScriptErrorKind.memory, format!"one pass took more than %,d MB: the engine stopped it"(
             stop.passBytes >> 20), growth.where, hint);
+    case StopReason.roomNeeded:
+        return ScriptError(ScriptErrorKind.roomNeeded, "a stream the program read needed the room of its records",
+            where, "run the program again: the earlier records of the stream are going");
     case StopReason.cancelled:
     case StopReason.none:
         return ScriptError(ScriptErrorKind.cancelled, "the program was cancelled", where);
@@ -89,7 +92,8 @@ struct ScriptFaults
 }
 
 //! @returns the error of a run that `error` of the engine ended, the run stopped by `stop` or
-//!   not: a cancel of a run out of its time is a timeout, of one stopped for memory that error
+//!   not: a cancel of a run out of its time is a timeout, of one stopped for memory or for the
+//!   room of its logs that error
 ScriptError scriptErrorOf(const CoreError error, const ScriptStop stop)
 {
     static ScriptErrorKind kindOf(CoreErrorKind kind) pure nothrow @nogc
@@ -110,20 +114,25 @@ ScriptError scriptErrorOf(const CoreError error, const ScriptStop stop)
     }
 
     if (error.kind == CoreErrorKind.cancelled && (stop.reason == StopReason.timeout
-            || stop.reason == StopReason.memory))
+            || stop.reason == StopReason.memory || stop.reason == StopReason.roomNeeded))
         return stoppedError(stop, error.where);
     return ScriptError(kindOf(error.kind), error.message, error.where, error.hint);
 }
 
 version (unittest)
 {
+    import std.algorithm.searching : canFind;
+
     // A stop of a run come for `reason` (none: not stopped)
     private ScriptStop stopFor(StopReason reason)
     {
         import core.time : Duration, hours;
 
+        import log_script.script_limits : ScriptLimits;
+
         auto stop = reason == StopReason.timeout ? new ScriptStop(Duration.zero)
-            : new ScriptStop(1.hours, () => reason == StopReason.cancelled);
+            : new ScriptStop(1.hours, () => reason == StopReason.cancelled, null, ScriptLimits.init,
+                () => reason == StopReason.roomNeeded);
         assert(stop.requested == (reason != StopReason.none) && stop.reason == reason);
         return stop;
     }
@@ -149,6 +158,17 @@ unittest
         == ScriptErrorKind.cancelled);
     assert(scriptErrorOf(CoreError(CoreErrorKind.cancelled, "count", "x"), stopFor(StopReason.timeout)).kind
         == ScriptErrorKind.timeout);
+}
+
+@("scriptErrorOf: a cancel of the engine in a run stopped for the room of its logs is roomNeeded, to run again")
+unittest
+{
+    const error = scriptErrorOf(CoreError(CoreErrorKind.cancelled, "count", "cancelled"),
+        stopFor(StopReason.roomNeeded));
+    assert(error.kind == ScriptErrorKind.roomNeeded && error.where == "count");
+    assert(error.hint.canFind("run the program again"), error.hint);
+    const stopped = stoppedError(stopFor(StopReason.roomNeeded));
+    assert(stopped.kind == ScriptErrorKind.roomNeeded && stopped.where is null);
 }
 
 version (unittest)

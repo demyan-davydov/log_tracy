@@ -3,7 +3,8 @@
 //! with a lease of its own beside the evaluation's, for the answer to read; a log still loading
 //! stops the program unless the call reads what is loaded (partial); and what the answer says of
 //! the logs read (mark); each read by the zone given to its file (mcp/log_zones), and a zone a
-//! program gives kept there (giveZone). Its errors are of the engine (CoreException), told from the types of
+//! program gives kept there (giveZone); whether the ring of a stream read needs its room back
+//! (yields, asked by the stop of the run from any thread). Its errors are of the engine (CoreException), told from the types of
 //! SessionLogs, never from their text. Used by the thread of the script while it runs, by the
 //! thread of the call after it; closed on every path (docs/stories/scripts.md, stage 2).
 module mcp.script_logs;
@@ -23,15 +24,24 @@ struct ScriptLog
     RecordsLease lease;
 }
 
-//! @brief The logs of one run. Not thread-safe: the thread of the script opens them, the thread
-//! of the call reads them once the script's has ended
+//! @brief The logs of one run. Not thread-safe but yields(): the thread of the script opens them,
+//! the thread of the call reads them once the script's has ended
 final class ScriptLogs
 {
+    // The records of the logs opened, for yields(): replaced whole as a log opens, never changed
+    private static final class Watched
+    {
+        import domain.index.record_store : Records;
+
+        const(Records)[] records;
+    }
+
     private SessionLogs _logs;
     private LogZones _zones;
     private bool _partial;
     private bool delegate() _cancelled;
     private ScriptLog[] _opened; // in the order they were opened
+    private shared Watched _watched; // the records of _opened, for yields() alone: read without a lock; null: none
     private Nullable!LogInfo _loading; // the log whose load stopped the program
 
     //! @param zones - given to the files of logs: each is read by its own; null: none is
@@ -73,6 +83,7 @@ final class ScriptLogs
             throw new CoreException(CoreError(CoreErrorKind.cancelled, where, "log " ~ log.toString ~ " is loading"));
         }
         _opened ~= ScriptLog(info, lease);
+        watch();
         return OpenedLog(LogRef(log, info.generation), lease, clockOf(info.path));
     }
 
@@ -149,9 +160,38 @@ final class ScriptLogs
                 _logs.markSaid(result, opened.info);
     }
 
+    //! @returns whether the ring of a stream read needs the room of its records back
+    //!   (Records.yields): the run has to stop. On any thread, without a lock
+    bool yields() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        auto watched = cast(const Watched) atomicLoad(_watched);
+        if (watched is null)
+            return false;
+        foreach (ref records; watched.records)
+            if (records.yields)
+                return true;
+        return false;
+    }
+
+    // Publishes the records of the logs opened for yields()
+    private void watch()
+    {
+        import core.atomic : atomicStore;
+
+        auto watched = new Watched;
+        foreach (ref opened; _opened)
+            watched.records ~= opened.lease.records;
+        atomicStore(_watched, cast(shared) watched);
+    }
+
     //! @brief Lets its leases go; again: nothing
     void close()
     {
+        import core.atomic : atomicStore;
+
+        atomicStore(_watched, cast(shared Watched) null);
         foreach (ref opened; _opened)
             destroy(opened.lease);
         _opened = null;
@@ -204,6 +244,27 @@ unittest
     logs.open(DocumentId(stream.to!uint));
     logs.close();
     assert(f.trimStream(stream, 5) == 5, "no lease holds them");
+}
+
+@("ScriptLogs.yields: once the ring of a stream it read needs the room; never for a file, nor once closed")
+unittest
+{
+    auto f = ToolFixture.make("script_logs_yields");
+    scope (exit)
+        f.close();
+    const text = f.openText(10).to!uint;
+    const stream = f.openStream(10);
+    auto logs = new ScriptLogs(f.logs, null, false);
+    scope (exit)
+        logs.close();
+    assert(!logs.yields, "nothing read");
+    logs.open(DocumentId(text));
+    logs.open(DocumentId(stream.to!uint));
+    assert(!logs.yields);
+    f.askStreamRoom(stream, 5);
+    assert(logs.yields, "the stream, the second log read");
+    logs.close();
+    assert(!logs.yields, "its leases let go");
 }
 
 @("ScriptLogs.open: a log the session hasn't is closed for the engine, with the session's words and a hint")

@@ -314,8 +314,11 @@ package final class ScriptRunner
 
         // Its time from now: the turn is taken
         // The limits of the passes are the stop's: null as `grown` below lifts them (the engine keeps none)
-        auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing, null, _settings.limits);
-        auto scriptLogs = new ScriptLogs(_logs, _session.zones, partial, () => stop.requested);
+        // Each asks the other: the stop whether the logs need their room, the logs whether to stop a wait
+        ScriptLogs scriptLogs;
+        auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing, null, _settings.limits,
+            () => scriptLogs !is null && scriptLogs.yields);
+        scriptLogs = new ScriptLogs(_logs, _session.zones, partial, () => stop.requested);
         scope (exit)
             scriptLogs.close();
         // No counter of the records read: nothing tells the progress of a program
@@ -505,6 +508,73 @@ unittest
         () => MonoTime.currTime - started > 50.msecs);
     assert(result.isError && result.structured["error"]["kind"].str == "cancelled", result.text);
     assert(f.trimStream(stream, 5) == 5, "its leases let go");
+}
+
+version (unittest)
+{
+    // The answer of `program`, run on another thread, the ring of the stream `stream` asking the
+    // room of its records before 5 once the program has given the stream a zone; the ring cut
+    // after the call. The store of the fixture works on the thread that asks it
+    // (DirectStoreThread), and this one asks the room: `program` opens all its logs (logs(id))
+    // before it gives the zone, which touches no store, so that the two never touch it at once.
+    // The zone is seen in the zones of the session, under their lock
+    // A stream of 10 records with a time a zone may be given to (candump)
+    private string timedStream(ref Fixture f)
+    {
+        import domain.index.test_store : canLines;
+        import formats.can.candump : CandumpFormat;
+
+        return f.openStream(cast(const(ubyte)[]) canLines([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), 10, new CandumpFormat());
+    }
+
+    private ToolResult roomAsked(ref Fixture f, string program, string stream)
+    {
+        import core.thread : Thread;
+
+        f.settings.time = 10.seconds; // a timeout without the room asked
+        const path = f.logs.info(stream.to!uint).path;
+        ToolResult result;
+        auto call = new Thread({ result = f.call(program); });
+        call.start();
+        while (f.zones.of(path).isNull && call.isRunning)
+            Thread.sleep(1.msecs);
+        if (f.zones.of(path).isNull)
+        {
+            call.join();
+            assert(false, "the program ended before it gave the stream a zone: " ~ result.text);
+        }
+        f.askStreamRoom(stream, 5, false); // the program lets the stream go at once
+        call.join();
+        assert(f.trimStream(stream, 5) == 5, "its leases let go");
+        return result;
+    }
+}
+
+@("run_script: a program busy in JS stops once the ring of a stream it read needs the room: roomNeeded")
+unittest
+{
+    auto f = Fixture.make("room_spin");
+    scope (exit)
+        f.close();
+    const stream = timedStream(f);
+    const program = "const s = logs(" ~ stream ~ "); s.count(); s.setTimeZone(0); for (;;);";
+    const result = roomAsked(f, Fixture.program(program), stream);
+    assert(result.isError && result.structured["error"]["kind"].str == "roomNeeded", result.text);
+    assert(result.text.canFind("run the program again"), result.text);
+}
+
+@("run_script: a program scanning another log stops once the ring of a stream it read needs the room")
+unittest
+{
+    auto f = Fixture.make("room_scan");
+    scope (exit)
+        f.close();
+    const text = f.openText(2000);
+    const stream = timedStream(f);
+    const program = "const t = logs(" ~ text ~ "), s = logs(" ~ stream ~ "); s.count(); s.setTimeZone(0); "
+        ~ `for (;;) t.records().where(text(re("line"))).count();`;
+    const result = roomAsked(f, Fixture.program(program), stream);
+    assert(result.isError && result.structured["error"]["kind"].str == "roomNeeded", result.text);
 }
 
 @("run_script: a program the server stops is an error of the call, not of the program")

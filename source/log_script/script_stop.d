@@ -3,8 +3,10 @@
 //! One of them is given to the run and, by its caller, to the scans of the evaluation
 //! (ScanResources.cancelled and grown), so that an operation of the engine stops as the script
 //! does. The limits of the passes are only here: the engine tells the growth and keeps none.
-//! A reason of the caller's own (the ring of a stream needs its room) is only a cancel here:
-//! run_script has to tell them apart itself (docs/stories/scripts.md, stage 2).
+//! The caller may tell one more: its logs need their room back (the ring of a stream, roomWanted),
+//! told apart from a cancel so that the error says to run the program again. Once the program has
+//! ended (endProgram) only a cancel stops what still reads for its answer: a log of the answer
+//! gives up by its own ring (docs/stories/scripts.md, «Место кольца»).
 module log_script.script_stop;
 
 import core.time : Duration, MonoTime;
@@ -18,28 +20,33 @@ enum StopReason
     cancelled, //!< its caller cancelled it
     timeout, //!< its time is over
     memory, //!< a pass of the engine grew past its limits (ScriptStop.overgrowth)
+    roomNeeded, //!< a log it read needs the room of its records back (the ring of a stream)
 }
 
 //! @brief The stop of one run, its time counted from when it is made. Thread-safe
 final class ScriptStop
 {
     private bool delegate() _cancelled; // called from many threads
+    private bool delegate() _roomWanted; // ditto
     private MonoTime delegate() _now; // ditto
     private MonoTime _deadline;
     private shared int _reason;
-    private shared bool _noDeadline;
+    private shared bool _ended; // the program: its time and the room of its logs stop it no more
     private immutable size_t _passGroups, _passBytes;
     private PassGrowth _overgrowth; // written before the reason, read on the thread of the run after it
 
     //! @param cancelled - whether the caller cancelled; null: never
     //! @param now - the clock; null: MonoTime.currTime. Both called from many threads
     //! @param limits - of the run: those of its passes are taken (passGroups, passBytes)
+    //! @param roomWanted - whether a log the run read needs the room of its records back; null:
+    //!   never. Called from many threads, asked after the cancel, before the time
     this(Duration limit, bool delegate() cancelled = null, MonoTime delegate() now = null,
-        in ScriptLimits limits = ScriptLimits.init)
+        in ScriptLimits limits = ScriptLimits.init, bool delegate() roomWanted = null)
     {
         _passGroups = limits.passGroups;
         _passBytes = limits.passBytes;
         _cancelled = cancelled;
+        _roomWanted = roomWanted;
         _now = now !is null ? now : () => MonoTime.currTime;
         _deadline = _now() + limit;
     }
@@ -52,9 +59,12 @@ final class ScriptStop
         if (reason != StopReason.none)
             return true;
         StopReason found;
+        const ended = atomicLoad(_ended);
         if (_cancelled !is null && _cancelled())
             found = StopReason.cancelled;
-        else if (!atomicLoad(_noDeadline) && _now() >= _deadline)
+        else if (!ended && _roomWanted !is null && _roomWanted())
+            found = StopReason.roomNeeded;
+        else if (!ended && _now() >= _deadline)
             found = StopReason.timeout;
         else
             return false;
@@ -62,13 +72,14 @@ final class ScriptStop
         return true;
     }
 
-    //! @brief The time was of the program and it has ended: from now on only the caller stops
-    //! what still reads the logs for it (the output of its answer)
-    void endDeadline()
+    //! @brief The program has ended: its time and the room of its logs were its own. From now on
+    //! only the caller stops what still reads the logs for it (the output of its answer); a log
+    //! read for the answer gives up by its own ring (Records.givesUp)
+    void endProgram()
     {
         import core.atomic : atomicStore;
 
-        atomicStore(_noDeadline, true);
+        atomicStore(_ended, true);
     }
 
     //! @brief Weighs the growth of a pass of the engine (ScanResources.grown): past the groups or
@@ -131,19 +142,49 @@ unittest
     assert(stop.requested, "it stays");
 }
 
-@("ScriptStop.endDeadline: after it only a cancel stops")
+@("ScriptStop.endProgram: after it neither the time nor the room of the logs stops, a cancel does")
 unittest
 {
     import core.time : seconds;
 
-    bool cancel;
+    bool cancel, room;
     MonoTime at = MonoTime.currTime;
-    auto stop = new ScriptStop(5.seconds, () => cancel, () => at);
-    stop.endDeadline();
+    auto stop = new ScriptStop(5.seconds, () => cancel, () => at, ScriptLimits.init, () => room);
+    stop.endProgram();
     at += 10.seconds;
+    room = true;
     assert(!stop.requested);
     cancel = true;
     assert(stop.requested && stop.reason == StopReason.cancelled);
+}
+
+@("ScriptStop: asked to stop once its logs need their room, and the reason stays")
+unittest
+{
+    import core.time : seconds;
+
+    bool cancel, room;
+    MonoTime at = MonoTime.currTime;
+    auto stop = new ScriptStop(5.seconds, () => cancel, () => at, ScriptLimits.init, () => room);
+    assert(!stop.requested);
+    room = true;
+    assert(stop.requested && stop.reason == StopReason.roomNeeded);
+    cancel = true;
+    at += 10.seconds;
+    assert(stop.requested && stop.reason == StopReason.roomNeeded, "the first one stays");
+}
+
+@("ScriptStop: a cancel is found before the room of the logs, the room before the time")
+unittest
+{
+    import core.time : seconds;
+
+    MonoTime at = MonoTime.currTime;
+    auto cancelled = new ScriptStop(5.seconds, () => true, null, ScriptLimits.init, () => true);
+    assert(cancelled.requested && cancelled.reason == StopReason.cancelled);
+    auto room = new ScriptStop(5.seconds, null, () => at, ScriptLimits.init, () => true);
+    at += 10.seconds;
+    assert(room.requested && room.reason == StopReason.roomNeeded);
 }
 
 @("ScriptStop: asked to stop when its caller cancels, the first reason kept")
