@@ -25,7 +25,7 @@
 - **Шрифты**:
   - Основной UI: `system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif` (после `system-ui` шрифты Windows и Linux; имя из нескольких слов в кавычках, иначе Sciter делит его на два)
   - Меню и открытые списки `select`: шрифт текста `10pt` (не `font: system`, он давал 9pt), `font-rendering-mode: classic`; отступы пункта в dip (`4dip 12dip`, одинаково сверху и снизу), чтобы пункты всех меню были одной высоты
-  - Тонкий моноширинный (ячейки и шапка таблицы, образец темы): `'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace` (на Linux Courier New обычно нет, у Liberation Mono те же метрики)
+  - Тонкий моноширинный (ячейки и шапка таблицы, моноширинный Payload, образец темы): `'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace` (на Linux Courier New обычно нет, у Liberation Mono те же метрики)
   - Код / диапазоны / регулярные выражения, уровни: `Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace` (как `levelFamily` в `source/ui/log_table/log_look.d`)
 
 | Уровень / Назначение | Размер | Жирность | Цвет | Селекторы |

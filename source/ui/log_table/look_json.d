@@ -326,18 +326,18 @@ unittest
     assert(look.fonts[LogFont.level].family == logFonts[LogFont.level].family);
 }
 
-@("scaledTextLook: the Payload is in the body font, or in the monospace one of the levels at 10pt, scaled as the others")
+@("scaledTextLook: the Payload is in the body font, or in the monospace one of the other columns at 10pt, scaled as the others")
 unittest
 {
     const plain = scaledTextLook(1);
     assert(plain.fonts[LogFont.payload].family == bodyFamily && !plain.fonts[LogFont.payload].monospace);
     const mono = scaledTextLook(1.25, true);
-    assert(mono.fonts[LogFont.payload].family == mono.fonts[LogFont.level].family && mono.fonts[LogFont.payload].monospace);
+    assert(mono.fonts[LogFont.payload].family == mono.fonts[LogFont.aux].family && mono.fonts[LogFont.payload].monospace);
     assert(mono.fonts[LogFont.payload].sizePt == 12.5 && !mono.fonts[LogFont.payload].bold);
     assert(mono.fonts[LogFont.level] == scaledTextLook(1.25).fonts[LogFont.level], "the levels are as they were");
 }
 
-@("logFonts: the levels are always monospace, in a family of their own and the Payload's, the louder ones bold")
+@("logFonts: the levels are always monospace, in a family of their own, the louder ones bold")
 unittest
 {
     assert(logFonts[LogFont.level].monospace && logFonts[LogFont.levelBold].monospace && logFonts[LogFont.levelBold].bold);

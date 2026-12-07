@@ -20,9 +20,9 @@ enum LogFont : FontId
     payload, /// the Payload: 10pt, the system's font, or `monospacePayloadFont` when the settings ask for it
 }
 
-/// The families of the fonts: the system's (the Payload, the sign), the thin monospace one of the other columns, and the
-/// monospace one of the levels and of the monospace Payload, of thicker strokes, the first a system has (the Settings dialog sets
-/// the word of the monospace Payload in it too, resources/settings.htm `.monospace-word`)
+/// The families of the fonts: the system's (the Payload, the sign), the thin monospace one of the other columns and of the
+/// monospace Payload, and the monospace one of the levels, of thicker strokes, the first a system has (the Settings dialog sets
+/// the word of the monospace Payload in the Payload's, resources/settings.htm `.monospace-word`)
 /// After each, the names Windows and Linux have: Linux mostly has no Courier New, and Liberation Mono has its metrics (the widths
 /// of the columns are in its em); resources/style.css and table.css name the same
 enum wstring bodyFamily = "system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif"w,
@@ -40,8 +40,8 @@ immutable(FontSpec)[] logFonts = [
     FontSpec(bodyFamily, 10, false, false),
 ];
 
-/// The font of the Payload when the settings ask for a monospace one: the family of the levels at the size of the Payload
-immutable FontSpec monospacePayloadFont = FontSpec(levelFamily, 10, false, true);
+/// The font of the Payload when the settings ask for a monospace one: the family of the other columns at the size of the Payload
+immutable FontSpec monospacePayloadFont = FontSpec(monospaceFamily, 10, false, true);
 
 enum Color textInk = Color(0x33, 0x33, 0x33);
 
