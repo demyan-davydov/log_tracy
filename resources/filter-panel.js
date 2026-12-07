@@ -245,8 +245,8 @@ export class FilterPanel {
         return true;
     }
 
+    // The id of the document is read at each event: the panel may move to another one (DocumentPane.retarget)
     bind() {
-        const docId = this.docId;
         const on = (event, selector, handler) => this.root.on(event, selector, handler);
         const setOf = (element) => parseInt(element.getAttribute("set-index"));
         const ruleOf = (element) => parseInt(element.getAttribute("rule-index"));
@@ -255,17 +255,17 @@ export class FilterPanel {
         // file of Log Tracy for any log, a .dlf for a DLT one.
         on("click", ".btn-dlf", () => {
             const fn = platform.chooseFileToOpen(fileFilter(filterFilesToLoad(this.filters.canDlf)));
-            if (fn) this.showResult(backend.loadFilterFile(docId, fn));
+            if (fn) this.showResult(backend.loadFilterFile(this.docId, fn));
         });
 
         // An empty set, kept with the log like a loaded one; its first rule is
         // asked for right away, then its name
         on("click", ".btn-new-dlf", () => {
-            this.showResult(backend.newFilterSet(docId));
+            this.showResult(backend.newFilterSet(this.docId));
             if (this.message) return;
             const set = 0; // the new set is on top
             // No first rule: no set either, so cancelled tries don't pile up
-            if (!this.editRule(set, -1)) this.showResult(backend.removeFilterSet(docId, set));
+            if (!this.editRule(set, -1)) this.showResult(backend.removeFilterSet(this.docId, set));
             else this.startRename(set);
         });
 
@@ -295,7 +295,7 @@ export class FilterPanel {
             // <name>.<format>.logfilter, see filterExportDialog
             const { types, ...dialog } = filterExportDialog(this.filters.canDlf, this.filters.sets[set]?.fileName || "");
             const fn = platform.chooseFileToSave({ ...dialog, filter: fileFilter(types) });
-            if (fn) this.showResult(backend.exportFilterSet(docId, set, fn));
+            if (fn) this.showResult(backend.exportFilterSet(this.docId, set, fn));
             return true;
         });
 
@@ -313,21 +313,21 @@ export class FilterPanel {
 
         on("click", ".filter-rule-remove", (evt, button) => {
             const row = button.closest(".filter-chip");
-            this.showResult(backend.removeFilterRule(docId, setOf(row), ruleOf(row)));
+            this.showResult(backend.removeFilterRule(this.docId, setOf(row), ruleOf(row)));
             return true;
         });
 
         on("change", ".filter-set-switch", (evt, input) => {
-            this.showResult(backend.enableFilterSet(docId, setOf(input.parentElement), input.value));
+            this.showResult(backend.enableFilterSet(this.docId, setOf(input.parentElement), input.value));
         });
 
         on("change", ".filter-rule-switch", (evt, input) => {
             const row = input.parentElement;
-            this.showResult(backend.enableFilterRule(docId, setOf(row), ruleOf(row), input.value));
+            this.showResult(backend.enableFilterRule(this.docId, setOf(row), ruleOf(row), input.value));
         });
 
         on("click", ".filter-remove", (evt, button) => {
-            this.showResult(backend.removeFilterSet(docId, setOf(button.parentElement)));
+            this.showResult(backend.removeFilterSet(this.docId, setOf(button.parentElement)));
             return true;
         });
     }

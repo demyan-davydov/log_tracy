@@ -4,7 +4,8 @@
 //! a StoreThread (mcp/store_thread), and only holding and short reads run there; the files
 //! are resolved here. While the user shares the state of the app (mcp/app_state), the logs
 //! of the tabs of the window are the session's too, by the ids of their documents: the same
-//! documents, the same numbers; once the user stops sharing, the session lets them go.
+//! documents, the same numbers; once the user stops sharing, the session lets them go, but not
+//! one that is a tab no more (moved to another format, closed): that one it holds on as its own.
 //! And what every tool says of a log besides its own answer: how far it has loaded
 //! (loadStatus), that it was read anew (SessionLogs.markSaid), that it can't be read any more.
 module mcp.logs;
@@ -200,6 +201,7 @@ final class SessionLogs
     private uint[] _closed; // the ids of the logs the session closed
     private AppState _state; // null: no window, no tabs
     private uint[] _unshared; // the ids of the tabs let go once the user stopped sharing
+    private string[uint] _listedTabs; // the paths of the tabs list_logs showed, by their ids
 
     //! Told the logs of the session after each change, under its lock (to take a leaf lock
     //! only, mcp/session_status); null: none
@@ -458,6 +460,7 @@ final class SessionLogs
                 info.choice = doc.formatChoice;
                 info.tab = true;
                 found ~= TabInfo(tab, info);
+                _listedTabs[tab.log] = tab.path;
             }
         });
         all = found;
@@ -490,6 +493,7 @@ final class SessionLogs
 
         if (_state is null || _state.sharing || !_logs.any!(e => e.tab))
             return;
+        keepFormerTabs(cancelled);
         foreach (ref entry; _logs)
             if (entry.tab)
             {
@@ -497,6 +501,53 @@ final class SessionLogs
                 _unshared ~= entry.hold.docId.toInt;
             }
         _logs = _logs.filter!(e => !e.tab).array;
+        tellChanged();
+    }
+
+    // Under the lock: the logs of tabs that are tabs no more (the tab moved to another document, in
+    // another format, or closed) are the session's own from now on, held till close: the model
+    // works with them still, whether the user shares the tabs or not. A store that doesn't answer
+    // (busy, the call cancelled) leaves them as they are: a log is found so at each look at it
+    // too (infoOf), and the call doesn't wait for this
+    private void keepFormerTabs(scope bool delegate() cancelled = null)
+    {
+        TabOfWindow[] tabs;
+        try
+            onStore({ tabs = tabsOfWindow(); }, cancelled);
+        catch (StoreRefused)
+            return;
+        foreach (ref entry; _logs)
+            keepIfNoTab(entry, tabs);
+    }
+
+    // A tab of the window by its log and file: what tells a tab moved to another document
+    private static struct TabOfWindow
+    {
+        uint log;
+        string path;
+    }
+
+    // On the store's thread: the tabs of the window now, shared or not: only their logs and files,
+    // compared to tell a log that is a tab from one that is a tab no more (no state of the user is read)
+    private TabOfWindow[] tabsOfWindow()
+    {
+        TabOfWindow[] all;
+        foreach (tab; _state.tabs(false))
+            all ~= TabOfWindow(tab.log, tab.path);
+        return all;
+    }
+
+    // Under the lock: the log of `entry`, a tab of the user, is the session's own from now on if its
+    // tab moved to another document (a tab of its file with another log: reopened in another
+    // format, keepFormerTabs). One closed is a tab of the user still: let go when sharing stops
+    private void keepIfNoTab(ref Entry entry, const(TabOfWindow)[] tabs)
+    {
+        import std.algorithm.searching : any;
+
+        const log = entry.hold.docId.toInt;
+        if (!entry.tab || tabs.any!(t => t.log == log) || !tabs.any!(t => t.path == entry.path))
+            return;
+        entry.tab = false;
         tellChanged();
     }
 
@@ -515,7 +566,11 @@ final class SessionLogs
         DocumentHold hold;
         uint generation;
         onStore({
-            const id = _store.findBySourcePath(path, (DocumentId found) => !_store.doc(found).state.doneFor);
+            // Of several documents of the file (a tab moved to another format while another session held
+            // the one before), the one in the format the user chose last
+            DocumentId id = _state is null ? DocumentId.init : DocumentId(_state.rememberedLog(path));
+            if (!_store.isOpen(id) || _store.doc(id).state.doneFor)
+                id = _store.findBySourcePath(path, (DocumentId found) => !_store.doc(found).state.doneFor);
             if (!id.isValid)
                 return;
             hold = _store.hold(id);
@@ -618,6 +673,7 @@ final class SessionLogs
                 return i;
         if (takeTab((ref const SharedTab t) => t.log == id)) // a tab of the user, shared
             return _logs.length - 1;
+
         if (_unshared.canFind(id))
         {
             import mcp.app_state : notSharedText;
@@ -626,6 +682,10 @@ final class SessionLogs
         }
         if (_closed.canFind(id))
             throw new NoSuchLog(id, format!"log %s was closed; open it again with open_log"(id));
+        // Shown by list_logs, a tab no more (takeTab found none): reopened in another format, or closed
+        if (auto path = id in _listedTabs)
+            if (_state.sharing)
+                throw new NoSuchLog(id, format!"log %s was the user's tab of %s, no longer a tab: see list_logs"(id, *path));
         if (_logs.length == 0)
             throw new NoSuchLog(id, format!"no log with id %s; no logs are open: open one with open_log"(id));
         throw new NoSuchLog(id, format!"no log with id %s; open logs: %-(%s, %)"(id, _logs.map!(e => e.hold.docId.toInt)));
@@ -676,7 +736,11 @@ final class SessionLogs
         scope bool delegate() cancelled = null)
     {
         auto info = LogInfo(entry.hold.docId, entry.path);
+        const askTabs = entry.tab && _state !is null;
+        TabOfWindow[] tabs; // of the window, if the log is a tab: is it one still (keepIfNoTab)
         onStore({
+            if (askTabs)
+                tabs = tabsOfWindow();
             auto doc = _store.doc(entry.hold.docId);
             if (alsoThere !is null)
                 alsoThere(doc); // first: the state then counts what it took
@@ -686,6 +750,8 @@ final class SessionLogs
             info.state = doc.state;
             info.generation = _store.generation(entry.hold.docId);
         }, cancelled);
+        if (askTabs)
+            keepIfNoTab(entry, tabs);
         info.stamp = entry.stamp;
         info.tab = entry.tab;
         info.elapsed = _now() - entry.openedAt;
@@ -697,6 +763,7 @@ final class SessionLogs
 version (unittest)
 {
     import domain.log_document : LogDocument;
+    import log_core.log_format : ChoiceOrigin;
     import mcp.store_thread : DirectStoreThread, QueueStoreThread;
 
     // A text log of `lines` lines in a folder of its own, removed by the caller
@@ -1531,4 +1598,198 @@ unittest
     auto later = f.logs.lease(id.to!uint);
     f.askStreamRoom(id, 7);
     assert(later.records.first == 3 && f.logs.info(id.to!uint).state.firstRecord == 3, "from its own first record");
+}
+
+@("SessionLogs: a shared tab that moved to another format is the session's log still, no tab, not let go when sharing stops")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_moved.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    const id = tab.docId.toInt;
+    const generation = logs.info(id).generation;
+    assert(logs.info(id).tab);
+
+    // The user reopens the tab in another format: the window's tab moves to another document
+    const moved = store.add(new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked), path);
+    state.all = [SharedTab(moved.docId.toInt, path, true)];
+    store.release(tab);
+
+    const info = logs.info(id);
+    assert(!info.tab && info.generation == generation && !info.renumbered, "its own log now, numbered as before");
+    assert(!logs.list[0].tab);
+    TabInfo[] listed;
+    assert(logs.tabs(listed) && listed.length == 1 && listed[0].info.id == moved.docId, "the tab by its new id");
+    state.share(false);
+    logs.sharingChanged();
+    assert(store.isOpen(tab.docId) && logs.list.length == 1 && logs.info(id).id == tab.docId, "held on");
+}
+
+@("SessionLogs: a tab only listed that is a tab no more (reopened in another format, closed) is no log: the answer says so")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_listed.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    TabInfo[] listed;
+    assert(logs.tabs(listed) && listed[0].info.id == tab.docId);
+    const id = tab.docId.toInt;
+
+    const moved = store.add(new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked), path);
+    state.all = [SharedTab(moved.docId.toInt, path, true)];
+    store.release(tab); // nobody else held it: closed
+
+    import std.format : format;
+
+    const told = format!"log %s was the user's tab of %s, no longer a tab: see list_logs"(id, path);
+    assert(errorOf({ logs.info(id); }) == told);
+    state.all = null; // closed instead: no longer a tab either
+    assert(errorOf({ logs.info(id); }) == told);
+    state.share(false);
+    assert(errorOf({ logs.info(id); }).canFind("no log with id"), "not shared: nothing of the tabs is said");
+}
+
+@("SessionLogs.open: of several documents of the file, the one in the format remembered for it, else any")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("remembered.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const before = store.add(new LogDocument(path, FormatChoice.init), path); // another session's, in the format before
+    const chosen = store.add(new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked), path); // the tab's now
+    auto state = new TestAppState;
+    state.remembered[path] = chosen.docId.toInt;
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    assert(logs.open(path).id == chosen.docId, "the format the user chose last");
+
+    auto other = testLogs(store); // no window: no format remembered
+    assert(other.open(path).id == before.docId, "any, the first");
+    other.closeAll();
+    logs.closeAll();
+}
+
+@("SessionLogs.sharingChanged: a tab that moved to another format, not looked at since, is held on when sharing stops")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_moved_unseen.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    const id = tab.docId.toInt;
+    assert(logs.info(id).tab);
+
+    const moved = store.add(new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked), path);
+    state.all = [SharedTab(moved.docId.toInt, path, true)];
+    store.release(tab);
+    state.share(false);
+    logs.sharingChanged(); // the first look at the logs since the tab moved
+    assert(store.isOpen(tab.docId) && store.holders(tab.docId) == 1, "held on by the session");
+    assert(logs.info(id).id == tab.docId && !logs.info(id).tab);
+}
+
+@("SessionLogs.sharingChanged: a shared tab the user closed, no tab of its file left, is let go as before")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_closed.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    const id = tab.docId.toInt;
+    assert(logs.info(id).tab);
+
+    state.all = null; // the user closed the tab
+    store.release(tab);
+    assert(logs.info(id).tab, "a tab of the user still: closed, not moved to another format");
+    state.share(false);
+    logs.sharingChanged();
+    assert(!store.isOpen(tab.docId) && logs.list.length == 0, "let go with the sharing");
+}
+
+@("SessionLogs: a listed tab the session took and closed itself is answered as closed, not as a tab no more")
+unittest
+{
+    import mcp.app_state : TestAppState;
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    const path = writeTextLog("tab_closed_by_session.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = store.add(new LogDocument(path, FormatChoice.init), path);
+    auto state = new TestAppState;
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
+    state.share(true);
+    auto logs = new SessionLogs(store, new DirectStoreThread,
+        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), null, state);
+    TabInfo[] listed;
+    assert(logs.tabs(listed));
+    const id = tab.docId.toInt;
+    logs.info(id);
+    logs.close(id);
+    state.all = null; // then the user closed the tab
+    store.release(tab);
+    assert(errorOf({ logs.info(id); }).canFind("was closed; open it again"), errorOf({ logs.info(id); }));
 }

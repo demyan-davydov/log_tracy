@@ -1,7 +1,10 @@
 //! The state of the app the user shares with AI clients (docs/stories/mcp.md, «Состояние
 //! программы — по разрешению пользователя», «Этап 11»): the tabs of the window, the filters
 //! and the search of each, the records selected. The window gives it (ui/mcp_window); the core
-//! only reads it, and only while the user shares it: without a window there is none.
+//! reads what the user shares only while the user shares it: without a window there is none.
+//! Two answers are no state of the user and are read whether shared or not: the ids of the tabs
+//! (tabs(false), compared only, to tell a log that is a tab no more: mcp/logs keepFormerTabs),
+//! and the document of the format remembered for a file (rememberedLog).
 module mcp.app_state;
 
 import log_core.rule_filter : FilterSet;
@@ -37,6 +40,12 @@ interface AppState
     //!   asks its script and reads rows for them; false: without, to find a tab by its log
     //!   or path
     SharedTab[] tabs(bool selection);
+
+    //! @returns the log (the id of a document) of the file at `path` in the format the user chose for
+    //!   it last (the window remembers it), 0 if no document reads it so: of several documents of
+    //!   the file, the one to take (a tab moved to another format, an AI session holds the one
+    //!   before). Not the state the user shares: the format is the file's. On the store's thread
+    uint rememberedLog(string path);
 }
 
 version (unittest)
@@ -59,6 +68,13 @@ version (unittest)
         {
             asked ~= selection;
             return all;
+        }
+
+        uint[string] remembered; /// what rememberedLog() tells, by path
+
+        uint rememberedLog(string path)
+        {
+            return remembered.get(path, 0);
         }
 
         void share(bool on)

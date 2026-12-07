@@ -83,6 +83,14 @@ final class AttachmentSaves
             format(`{"id":%s,"packets":%s,"written":%s}`, _id, progress.packets, progress.written))];
     }
 
+    //! The save of the document `from` is of the document `to` from now on (its tab moved to it):
+    //! its news go there
+    void moved(DocumentId from, DocumentId to)
+    {
+        if (_save !is null && _docId == from)
+            _docId = to;
+    }
+
     //! The application ends: the save running is cancelled and waited for (no ".part" is left)
     void stop()
     {
@@ -155,6 +163,8 @@ unittest
     auto saves = new AttachmentSaves;
     auto bytes = new FakeBytes;
     atomicStore(bytes.gate, false);
+    scope (exit)
+        atomicStore(bytes.gate, true); // a failed check leaves no thread waiting at it
     saves.start(DocumentId(1), 0, buildPath(dir, "a.bin"), bytes);
     bytes.waitAtGate();
     const first = saves.take((UiText t) => english(t));
@@ -200,4 +210,23 @@ unittest
     bytes.waitAtGate();
     saves.stop(); // the gate stays shut: its cancel ends it
     assert(!saves.busy && !exists(buildPath(dir, "a.bin")) && atomicLoad(bytes.closed));
+}
+
+@("AttachmentSaves.moved: the news of the save go to the document its tab moved to, not of another")
+unittest
+{
+    import ui.attachment_job : FakeBytes;
+
+    const dir = testDir("saves_moved");
+    scope (exit)
+        rmdirRecurse(dir);
+    auto saves = new AttachmentSaves;
+    auto bytes = new FakeBytes;
+    atomicStore(bytes.gate, false);
+    saves.start(DocumentId(1), 0, buildPath(dir, "a.bin"), bytes);
+    saves.moved(DocumentId(2), DocumentId(3));
+    saves.moved(DocumentId(1), DocumentId(4));
+    atomicStore(bytes.gate, true);
+    const news = newsTillEnd(saves);
+    assert(news.length && news[$ - 1].name == "onAttachmentSaved" && news[$ - 1].docId == DocumentId(4));
 }

@@ -50,6 +50,16 @@ export class ViewTable {
         throw new Error("ViewTable.cancel: of a subclass");
     }
 
+    // The tab shows another document, `docId` (its format changed to one of other records): a log
+    // table of it in the place of the one of the document before, whose element D bound to that
+    // one (its attribute `doc`); reset() follows
+    retarget(docId) {
+        this.docId = docId;
+        const search = this.logTable.search;
+        this.logTable.destroy();
+        this.logTable = new LogTableView(docId, search, this.table);
+    }
+
     // A new document under the same id (Retry of a lost file): the table shows
     // none of its rows yet, the next update() starts it from the top
     reset() {

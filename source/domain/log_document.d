@@ -2602,6 +2602,80 @@ unittest
     anew.destroy();
 }
 
+@("LogDocument.reopenedOver: a stream read beside the document still held, both take what comes after")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
+    scope (exit)
+        doc.destroy();
+    auto client = server.accept();
+    scope (exit)
+        client.close();
+    send(client, "one\ntwo\n");
+    dispatchUntil(doc, () => doc.messageCount == 2);
+
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
+    assert(anew !is null);
+    scope (exit)
+        anew.destroy();
+    dispatchUntil(anew, () => anew.messageCount == 2);
+    assert(anew.messageCount == 2, "the capture so far: " ~ anew.messageCount.to!string);
+
+    send(client, "three\n");
+    dispatchUntil(doc, () => doc.messageCount == 3);
+    dispatchUntil(anew, () => anew.messageCount == 3);
+    assert(doc.messageCount == 3, "the one before goes on: " ~ doc.messageCount.to!string);
+    assert(anew.messageCount == 3, "the one beside it too: " ~ anew.messageCount.to!string);
+    DocumentItem item;
+    waitIdle(doc);
+    waitIdle(anew);
+    assert(doc.mainView.fetchItem(2, item) && item.message.payloadText.to!string == "three");
+    assert(anew.mainView.fetchItem(2, item) && item.message.payloadText.to!string == "three");
+}
+
+@("LogDocument.reopenedOver: a file of an archive still unpacking, read beside the document still held, both whole")
+unittest
+{
+    import std.conv : to;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : textOf, zipOf;
+
+    const folder = testFolder("log_document_archive_beside");
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    const text = textOf(8 << 20);
+    size_t lines;
+    foreach (b; text)
+        lines += b == '\n';
+    write(zip, zipOf("a.log", text));
+    auto doc = new LogDocument(archiveMemberPath(zip, "a.log"));
+    scope (exit)
+        doc.destroy();
+    assert(doc._shared.state.filling, "still unpacking: a bigger file");
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
+    assert(anew !is null, "the bytes unpacked are kept for it");
+    scope (exit)
+        anew.destroy();
+    const whole = lines + 1; // the last line has no end
+    foreach (_; 0 .. 5)
+    {
+        dispatchUntil(doc, () => doc.messageCount == whole);
+        dispatchUntil(anew, () => anew.messageCount == whole);
+    }
+    assert(doc.messageCount == whole, "the one before: " ~ doc.messageCount.to!string ~ " of " ~ whole.to!string);
+    assert(anew.messageCount == whole, "the one beside it: " ~ anew.messageCount.to!string ~ " of " ~ whole.to!string);
+}
+
 @("LogDocument: a gz is detected by the name of its log")
 unittest
 {

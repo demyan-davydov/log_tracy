@@ -100,7 +100,14 @@ behaviour: `.ai/knowledge/sciter.md`.
   table) and their filling; the tables bind the Cancel of the strip, the panel the
   buttons of the lost file (Retry, Close). Only the panel of the active tab is shown, the others
   are `display: none` and keep their rows, scroll, selection and draft as they are; a hidden
-  panel renders what changed when it is shown.
+  panel renders what changed when it is shown. A tab whose format changes to one of other
+  records shows another document (`backend.reopenAs` answers its `docId`): the panel is not made
+  anew but moves to it (`DocumentPane.retarget`: the id in the panel and its parts, which read
+  `this.docId` at each event, never keep it in a closure bound once (a modal dialog may: no tab
+  moves under it); the two log tables made anew, as D binds each by its element to its document,
+  `ViewTable.retarget`, the keys given to the new one if the old had them; the history of Go to
+  Message goes; `host.moved` moves it in `panes` of `script.js` and updates the MCP Server page),
+  then `reopened()` and `refreshTabs()`, which finds it in place; its page and layout stay.
 - The tab strip (rendering, pressing, dragging, tooltips) is `resources/tabs.js`; what a tab
   does is decided by `script.js`.
 - The focus a panel asks for when shown goes through its host (`host.focus(take)`): given at

@@ -303,8 +303,13 @@ class MainWindow : SciterWindow
             _session.cancelArchive(pathOfFileUrl(param!string(0)));
             return true;
         case "reopenAs":
-            // reopenAs(docId, formatId) -> error message, "" if the file was reopened in the format
-            answer(_session.reopenAs(param!int(0), param!string(1)));
+            // reopenAs(docId, formatId) -> the id of the document the tab shows now (another one for
+            // other records), or why it can't be (a string)
+            const reopened = _session.reopenAs(param!int(0), param!string(1));
+            if (reopened.docId.isValid)
+                resultView = cast(int) reopened.docId.toInt();
+            else
+                answer(reopened.error);
             return true;
         case "getFormats":
             answer(_session.formatsJson());

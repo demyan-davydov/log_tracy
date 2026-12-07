@@ -540,6 +540,11 @@ private final class WindowAppState : AppState
             all ~= SharedTab(t.id, t.path, t.active, t.filters, t.search, t.selected, t.selectedCount);
         return all;
     }
+
+    uint rememberedLog(string path)
+    {
+        return source is null ? 0 : source.rememberedLog(path);
+    }
 }
 
 //! @brief The window's thread as the store's thread of the MCP core: made on it
@@ -1260,6 +1265,11 @@ unittest
         McpTab[] tabs(bool selection)
         {
             return all;
+        }
+
+        uint rememberedLog(string path)
+        {
+            return 0;
         }
     }
 

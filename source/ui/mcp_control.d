@@ -46,6 +46,10 @@ interface McpTabs
     //! @returns the tabs, in their order. On the window's thread, short
     //! @param selection - with the records selected in each (McpTab.selected); false: without
     McpTab[] tabs(bool selection);
+
+    //! @returns the document of the file at `path` in the format remembered for it (AppState.rememberedLog),
+    //!   0 if none. On the window's thread
+    uint rememberedLog(string path);
 }
 
 //! @brief The MCP server of the window as the session sees it. On the window's thread
