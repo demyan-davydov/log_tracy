@@ -142,13 +142,6 @@ final class LogSession
         _session.receive(message);
     }
 
-    //! @brief The user turned the sharing of the state of the app on or off: once off, the
-    //! logs of the tabs are let go now. Any thread but the store's: it waits for it
-    void sharingChanged()
-    {
-        _logs.sharingChanged();
-    }
-
     // The calls of the session to its status: the text of the arguments is made on the
     // thread of the call
     private static final class StatusCalls : CallObserver
