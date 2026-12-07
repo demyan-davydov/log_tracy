@@ -191,6 +191,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     (lighter in the dark theme), slightly warm (more so in the dark theme); the text keeps its
     contrast (no layer over it), the selection stays above it, its matches are in the colors
     of their chips.
+    The row under the mouse is marked, in the table the mouse is over, a selected or a found one
+    too: a translucent layer over its background (`--bg-row-hover`), darkening in the light theme,
+    lightening in the dark one, at once (no fade); the text and the badges keep their colors.
     The level cell keeps the color of its level on a selected row too, and a Fatal one its
     badge (a rounded plate behind the text).
 28. **The other table follows the selected row.** A row selected in the main or the search

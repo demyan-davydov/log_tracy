@@ -73,6 +73,8 @@
     --bg-row: #ffffff; /* every row: no stripes */
     /* The rows the search found, in both tables: the row a bit darker and warmer (morph: sepia) */
     --bg-row-found: morph(var(--bg-row), darken:12%, sepia:20%);
+    /* The row under the mouse: a translucent layer over its background, whatever it is; it darkens */
+    --bg-row-hover: rgba(0, 0, 0, 0.05);
     /* Text selected in the cells of a log table (the log table, ptable/selection), on any row */
     --bg-text-selected: #7fdc94;
     /* Selected rows of a log table, their text; the frame of the current row */

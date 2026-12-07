@@ -42,6 +42,11 @@ test("an empty value, a missing one and a failing read leave the color out", () 
     assert.equal(look.scale, 1);
 });
 
+test("the layer over the row under the mouse comes from the theme, with its transparency", () => {
+    const look = collectLook(name => name === "bg-row-hover" ? "rgba(0, 0, 0, 0.05)" : undefined);
+    assert.equal(look.hover, "rgba(0, 0, 0, 0.05)");
+});
+
 test("the colors of a group of rows come from variables of their own", () => {
     assert.equal(paletteVariables.groupBand, "bg-group");
     assert.equal(paletteVariables.groupPlate, "bg-group-plate");

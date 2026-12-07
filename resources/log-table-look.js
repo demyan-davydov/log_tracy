@@ -14,6 +14,7 @@ export const paletteVariables = {
     row: "bg-row",
     selected: "bg-row-selected",
     found: "bg-row-found",
+    hover: "bg-row-hover",
     currentRow: "border-row-current",
     currentRowInactive: "border-row-current-inactive",
     header: "bg-table-header",

@@ -205,9 +205,13 @@ class LogPainter : Painter
         canvas.fillRect(area, _palette.header);
     }
 
+    // The row under the mouse has a translucent layer of the theme over its background, darker or lighter than whatever it is (a selected,
+    // a found one); under the cells, so their texts and badges keep their colors
     override void paintRow(Canvas canvas, ref const RowContext row, bool tableHasFocus)
     {
         canvas.fillRect(row.area, backOf(row));
+        if (row.state.hover)
+            canvas.fillRect(row.area, _palette.hover);
     }
 
     // The background of a row: one color for every row, odd or even (no stripes and no lines between the rows, they stand apart by the
@@ -499,6 +503,53 @@ unittest
     assert(painter.geometry().columnBorder == 1 && painter.geometry().rowBorder == 0, "a line between the columns, no room for one between the rows");
 }
 
+@("LogPainter: the row under the mouse has the layer of the theme over its background, a selected or a found one too, and nothing over its cells")
+unittest
+{
+    static final class Fills : Canvas
+    {
+        Rect[] areas;
+        Color[] colors;
+        void fillRect(Rect area, Color color) { areas ~= area; colors ~= color; }
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
+    }
+
+    LogPalette palette;
+    palette.hover = Color(1, 2, 3, 20);
+    auto painter = new LogPainter(new LogLook(defaultLogLook().text, palette));
+    RowData data;
+    RowContext row;
+    row.data = &data;
+    row.area = Rect(0, 100, 300, 16);
+    Color[] fillsOf()
+    {
+        auto canvas = new Fills;
+        painter.paintRow(canvas, row, true);
+        foreach (area; canvas.areas)
+            assert(area == row.area, "all across the row");
+        return canvas.colors;
+    }
+
+    assert(fillsOf() == [palette.row], "no mouse: the background alone");
+    row.state.hover = true;
+    assert(fillsOf() == [palette.row, palette.hover]);
+    LogMarks found;
+    found.found = true;
+    data.extra = packMarks(found);
+    assert(fillsOf() == [palette.found, palette.hover]);
+    row.state.selected = true;
+    assert(fillsOf() == [palette.selected, palette.hover]);
+    auto over = new Fills;
+    painter.paintRowOver(over, row, true);
+    assert(over.areas.length == 0, "the layer is under the cells: their texts and badges keep their colors");
+}
+
 @("LogPainter: the background, the header, the rows (one color, odd or even: no stripes), selected and the text selected are its own colors")
 unittest
 {
@@ -636,7 +687,7 @@ unittest
     assert(canvas.calls == ["text:7"] && canvas.colors[0] == Color(0, 0, 0), "no background over a selected row, its ink");
 }
 
-@("LogPainter: the row the keys move from has a frame over its cells in the color of the current row, its bottom on the line between it and the row under it")
+@("LogPainter: the row the keys move from has a frame over its cells in the color of the current row, inside the row")
 unittest
 {
     static final class Fills : Canvas

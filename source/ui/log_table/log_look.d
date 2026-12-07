@@ -64,6 +64,7 @@ struct LogPalette
     Color row = Color(255, 255, 255), selected = Color(0xb0, 0xd2, 0xf8); // every row one color: no stripes (ux.md 27)
     Color found = Color(0xee, 0xe6, 0xd4), header = Color(0xff, 0xe4, 0xc4);
     Color border = Color(0xd0, 0xd0, 0xd0), textSelected = Color(0x7f, 0xdc, 0x94);
+    Color hover = Color(0, 0, 0, 13); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
     Color currentRow = Color(0x3b, 0x82, 0xd6); // the frame of the row the keys move from (--border-row-current)
     Color currentRowInactive = Color(0x8a, 0xa4, 0xc2); // the same while the table has not the focus (--border-row-current-inactive)
     Color fatalBg = Color(0xc2, 0x12, 0x3a), fatalText = Color(255, 255, 255), error = Color(255, 0, 0);
