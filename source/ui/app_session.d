@@ -2082,18 +2082,16 @@ final class AppSession
     /// What the tab of the document `docId`, gone (closed, or showing another document), had of it
     /// goes: its UI side, its hold (the last holder closes the document), its tables (the window
     /// told). On a document that lives on (another holder holds it) what the tab filtered and
-    /// searched is cancelled: nobody watches it
+    /// searched goes, with its indexes: nobody watches it. Not cancelled (Document.requestCancel
+    /// leaves a filter that runs with the load), but asked for no filter and no search. A document
+    /// whose source is lost or whose load failed ignores it: its indexes stay till it is let go
     private void letTabGo(DocumentId docId)
     {
         _documentUis.remove(docId);
         _loadStarted.remove(docId);
         releaseTabHold(docId);
         if (_documents.isOpen(docId))
-        {
-            auto doc = _documents.doc(docId);
-            doc.requestCancel(Document.Operation.BuildFilterIndex);
-            doc.requestCancel(Document.Operation.BuildSearchIndex);
-        }
+            _documents.doc(docId).filterAnew(null, null);
         tellDocumentClosed(docId);
     }
 
@@ -2208,7 +2206,6 @@ version (unittest)
         FakeView view;
         LogFilter!wchar[] searches;
         LogFilter!wchar current; // the search searchFilter() tells
-        bool cancelAsked;
         size_t records; // what messageCount() tells
         ulong bytes; // what byteSize() tells
         PlainTextFormat plainText; // filters need the columns of a format
@@ -2252,7 +2249,7 @@ version (unittest)
         size_t[] exportAnchors() const pure { return anchored.dup; }
         size_t imports; // importAnchors was called
         void importAnchors(const(size_t[]) anchors) { anchored ~= anchors; ++imports; }
-        bool requestCancel(Operation operation) { cancelAsked = true; current = null; return true; }
+        bool requestCancel(Operation operation) { current = null; return true; }
         bool lost;
         bool sourceLost() { return lost; }
         FormatChoice choice = FormatChoice("plain-text", 0); // what formatChoice() tells
@@ -3157,7 +3154,7 @@ unittest
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"), "the script moves its panel itself");
 }
 
-@("AppSession.reopenAs: the old document another holds lives on, its id, generation and document as they were, the passes of the tab cancelled")
+@("AppSession.reopenAs: the old document another holds lives on, its id, generation and document as they were, unfiltered and unsearched")
 unittest
 {
     auto f = Fixture.make();
@@ -3174,10 +3171,11 @@ unittest
     assert(f.store.isOpen(id) && f.store.doc(id) is old && f.store.generation(id) == generation,
         "the agent's as it was");
     assert(f.store.holders(id) == 1, "the tab let it go");
-    assert(old.cancelAsked, "what the tab filtered and searched is watched by nobody");
+    assert(old.filteredAnew == [null] && old.anchored.length == 0,
+        "what the tab filtered and searched goes, its load too: nobody watches it");
 }
 
-@("AppSession.closeTab: what the tab filtered and searched is cancelled on a document another holds still")
+@("AppSession.closeTab: what the tab filtered and searched goes from a document another holds still")
 unittest
 {
     auto f = Fixture.make();
@@ -3188,7 +3186,8 @@ unittest
         f.store.release(agent);
 
     f.session.closeTab(cast(int) id.toInt());
-    assert(f.store.isOpen(id) && f.docOf(path).cancelAsked, "nobody watches its passes");
+    assert(f.store.isOpen(id) && f.docOf(path).filteredAnew == [null],
+        "unfiltered and unsearched, a load going on too: nobody watches it");
 }
 
 @("AppSession.reopenAs: a format whose document another holds already: the tab takes it, none is opened anew")
@@ -3238,7 +3237,8 @@ unittest
     const back = f.session.reopenAs(cast(int) moved.toInt(), "plain-text").docId;
     assert(back == id && f.store.doc(id) is first, "the document of before, not opened anew");
     assert(!f.store.isOpen(moved), "the one in between nobody holds");
-    assert(first.filteredAnew.length == 1 && first.anchored == [3, 5], "its own anchors, none of the file added");
+    assert(first.filteredAnew.length == 2, "unfiltered once the tab went, filtered as the tab shows it once back");
+    assert(first.anchored == [3, 5], "its own anchors, none of the file added");
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0);
 }
 

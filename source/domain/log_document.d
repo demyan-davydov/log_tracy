@@ -1913,6 +1913,35 @@ unittest
     assert(views.search == Views.State.NotReady && doc.searchFilter is null, "the search alone was cancelled");
 }
 
+@("LogDocument.filterAnew: no filter asked while the file loads drops the filter and the search, the load goes on")
+unittest
+{
+    import std.file : remove;
+
+    enum messageCount = 400_000;
+    auto path = writeTestDlt("dlt_document_unfilter_with_load.dlt", messageCount);
+    scope (exit)
+        remove(path);
+
+    auto doc = new LogDocument(path);
+    auto views = new Views(doc);
+    auto started = recordStarted(doc);
+    auto filter = new GateFilter(1000); // held in the first part of the file
+    scope (exit)
+        filter.open();
+    doc.applyViewFilter(filter);
+    doc.applySearchFilter(new ConstFilter(true));
+    dispatchUntil(doc, () => started.operations.length == 3);
+
+    // What a tab that went filtered and searched, while another holder keeps the document
+    assert(doc.filterAnew(null, null), "the main view is built anew");
+    filter.open();
+    dispatchUntil(doc, () => views.mainReady && !doc._loading);
+    waitIdle(doc);
+    assert(doc._viewFilter is null && doc.searchFilter is null, "no filter, no search left");
+    assert(doc.mainView.itemsCount == messageCount, "the load went on");
+}
+
 @("LogDocument: a search cancelled while a filter runs leaves the filter running")
 unittest
 {

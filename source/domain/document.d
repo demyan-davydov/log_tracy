@@ -340,8 +340,11 @@ interface Document
     //! Both views anew, in one request: the main one filtered by `viewFilter` (null: none),
     //! nothing searched, `anchors` added to those it has. A tab that begins with a document open
     //! for long takes it so: what a tab before filtered and searched goes, its search not seen run
-    //! again nor cancelled. What has no filter nor search already, and no view a cancel or a
-    //! failure left stopped, is not built again (new anchors are listed, no operation told)
+    //! again nor cancelled. A tab that lets go of a document another holds asks it for none,
+    //! `(null, null)`: unlike requestCancel, this stops a filter that runs with the load too, and
+    //! the indexes of the filter and the search go. What has no filter nor search already, and no
+    //! view a cancel or a failure left stopped, is not built again (new anchors are listed, no
+    //! operation told). Ignored by a document whose source is lost or whose load failed
     //! @return whether the main view is built anew (a filter pass is asked for)
     bool filterAnew(LogFilter!wchar viewFilter, const(size_t)[] anchors);
 
