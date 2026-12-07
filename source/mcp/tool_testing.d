@@ -237,7 +237,10 @@ version (unittest)
 
         //! @brief Has the ring of the stream `id` need the room of the records before `first`
         //! while a lease holds some: the leases are asked for it, and what they hold stays
-        void askStreamRoom(string id, size_t first)
+        //! @param held - checked after: a lease still holds them. False when another thread lets its
+        //!   leases go as soon as they are asked: the ring may have cut them by then. Either way
+        //!   the leases were asked
+        void askStreamRoom(string id, size_t first, bool held = true)
         {
             import std.conv : to;
 
@@ -249,13 +252,14 @@ version (unittest)
                 return lease.records.first >= first || lease.records.yields;
             }
 
-            limitStream(id, first, &asked);
-            assert(asked() && logs.info(id.to!uint).state.firstRecord < first, "asked, held by a lease");
+            assert(limitStream(id, first, &asked), "not asked: no lease held the records");
+            if (held)
+                assert(asked() && logs.info(id.to!uint).state.firstRecord < first, "asked, held by a lease");
         }
 
         // The stream `id` keeps the bytes from its record `first` on (its number of records: a byte)
-        // until `done()`, then every byte again
-        private void limitStream(string id, size_t first, scope bool delegate() done)
+        // until `done()`, then every byte again. Returns whether `done()` came before its time
+        private bool limitStream(string id, size_t first, scope bool delegate() done)
         {
             import core.atomic : atomicStore;
             import core.thread : Thread;
@@ -275,11 +279,14 @@ version (unittest)
                 atomicStore(ring.ringLimit, 0);
             // Between passes: a pass that runs ends first
             const deadline = MonoTime.currTime + 3000.msecs;
-            while (!done() && MonoTime.currTime < deadline)
+            while (MonoTime.currTime < deadline)
             {
+                if (done())
+                    return true;
                 store.dispatchEvents();
                 Thread.sleep(1.msecs);
             }
+            return done();
         }
 
         //! @returns the id, as text, of a stream of one record, gone: none is left

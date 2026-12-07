@@ -93,7 +93,7 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
         return failed(run.faults.fault);
     if (host.stop.reason != StopReason.none) // ditto: a promise rejects with the interrupt
         return failed(stoppedError(host.stop));
-    host.stop.endDeadline();
+    host.stop.endProgram();
     return answer(result, run);
 }
 

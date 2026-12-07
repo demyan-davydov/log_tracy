@@ -299,10 +299,12 @@ ptable  ←  ptable_text  ←  ui
   run past every catch; the place of an error of an operation is moved to its call, `aimAtCall`:
   QuickJS places it on the last call among its arguments), `script_kinds` (the time, the record and the table of a program and the
   calls that give them, through the same `guarded`; `toJSON` of its classes: a time as UTC text, a
-  record as `{log, record}`, a value of many records a wrong argument), `script_stop` (`ScriptStop`: the time and the cancel of a run, and the limits of
+  record as `{log, record}`, a value of many records a wrong argument), `script_stop` (`ScriptStop`: the time and the cancel of a run, the room its logs
+  need back (`roomWanted`, asked after the cancel: `ScriptLogs.yields` of `mcp/script_logs`, any lease of the
+  run whose ring of a stream asks its room, read without a lock from a snapshot), and the limits of
   the passes of the engine (`passGroups`, `passBytes` of `ScriptLimits`): `grown` past them stops
-  the run for memory and keeps the growth for the error; for the scans of the evaluation too; `endDeadline` when the program has ended: what renders its answer
-  is stopped by a cancel only), `script_limits`, `script_error`. A stop is kept: the handler of
+  the run for memory and keeps the growth for the error; for the scans of the evaluation too; `endProgram` when the program has ended: what renders its answer
+  is stopped by a cancel only, a log of the answer by its own ring), `script_limits`, `script_error`. A stop is kept: the handler of
   the interrupt and `halted` ask for the next check (`JS_RequestInterruptPoll`), because a
   promise turns an interrupt into a rejection; the stop is looked at after the program too. A
   string of a program is measured before it is copied to D (`stringBytes`) and counted in
@@ -386,7 +388,9 @@ ptable  ←  ptable_text  ←  ui
   its time counted from that turn; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
   the `LogOpener` of its evaluation over `SessionLogs.leaseForTime`, the errors of the session told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
-  for the answer; a log still loading stops the program unless `partial`; each log read by the
+  for the answer; `yields`: the ring of a stream read needs its room back, asked by the stop of
+  the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
+  a log still loading stops the program unless `partial`; each log read by the
   zone given to its file in the session, `mcp/log_zones` (`LogZones`, one per session, by path;
   nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
   app); `open_log` and `list_logs` tell it) and `mcp/script_answer`
