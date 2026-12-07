@@ -175,9 +175,10 @@ Caveated!SpanSet slice(const Caveated!SpanSet s, size_t offset, size_t limit)
     return Caveated!SpanSet(s.value.withSpans(all[from .. end]), s.caveats);
 }
 
-//! @returns the windows of time of the spans of `s` with a time (log_algebra/time_windows), on
-//!   the common axis by the clocks of the evaluation and made by them (within refuses them once
-//!   a clock is set anew); those that overlap joined. The caveats of `s`
+//! @returns the windows of time of the spans of `s` with a time (log_algebra/time_windows), each
+//!   a microsecond past the last record of its span (TimeWindows.through), on the common axis by
+//!   the clocks of the evaluation and made by them (within refuses them once a clock is set anew);
+//!   those that overlap joined. The caveats of `s`
 //! @throws CoreException: logClosed, cancelled (LogSources.of)
 Caveated!TimeWindows spanWindows(LogSources logs, const Caveated!SpanSet s)
 {
@@ -190,7 +191,10 @@ Caveated!TimeWindows spanWindows(LogSources logs, const Caveated!SpanSet s)
     foreach (ref span; s.value.spans)
         foreach (ref source; sources)
             if (source.log.log == span.log && span.time.known)
-                intervals ~= axisTime(span, source.clock);
+            {
+                const time = axisTime(span, source.clock);
+                intervals ~= TimeWindows.through(time.from, time.to); // its last record in, seen by the model
+            }
     return Caveated!TimeWindows(TimeWindows.of(intervals, sources), s.caveats);
 }
 
@@ -746,6 +750,16 @@ unittest
     assert(recordsOf(found) == [Interval(0, 1)] && found.caveats.unaligned == [one, two]);
 }
 
+@("overlapping: a span from its first time to its last, its window's microsecond past it not its own")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["10 can0 AA", "20 can0 BB"]), two: frames(["20 can0 AA", "30 can0 BB"])]);
+    t.logs.clocks[two] = LogClock(TimeKind.None, 500, true); // half a microsecond after the end of the span of one
+    const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
+    const u = blocks(t.evaluation, all(t.evaluation, two), data("AA"), data("BB"));
+    assert(recordsOf(overlapping(t.evaluation, s, u)).length == 0);
+}
+
 @("blocks: on a growing log, a block still open is undecided, whatever the base")
 unittest
 {
@@ -1052,7 +1066,8 @@ unittest
     t.logs.clocks[one] = LogClock(TimeKind.None, 100 * second, true);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
     const w = spanWindows(t.evaluation, s);
-    assert(w.value.intervals == [TimeInterval(110 * second, 130 * second), TimeInterval(140 * second, 141 * second),
-        TimeInterval(150 * second, 150 * second)], "overlapping ones joined; a closing alone a point");
+    assert(w.value.intervals == [TimeWindows.through(110 * second, 130 * second),
+        TimeWindows.through(140 * second, 141 * second), TimeWindows.through(150 * second, 150 * second)],
+        "overlapping ones joined; a closing alone its time");
     assert(w.value.sources.length == 1 && w.value.sources[0].clock.offset == 100 * second, "the clock they are made by");
 }

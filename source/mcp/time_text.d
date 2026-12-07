@@ -105,23 +105,8 @@ long readColumnTime(in TimeColumn column, const JSONValue value, string name, im
 {
     import log_core.log_format : ColumnKind;
     import mcp.session : ToolError;
-    import std.conv : to;
-    import std.json : JSONType;
 
-    string text;
-    switch (value.type)
-    {
-    case JSONType.string:
-        text = value.str;
-        break;
-    case JSONType.integer:
-    case JSONType.uinteger:
-    case JSONType.float_:
-        text = value.toString;
-        break;
-    default:
-        throw new ToolError(`"` ~ name ~ `" is a time as a text, or seconds as a number`);
-    }
+    const text = givenTimeText(value, name);
     if (column.moment)
     {
         const read = readTime(text, column.info.timeKind, zone, day);
@@ -132,6 +117,35 @@ long readColumnTime(in TimeColumn column, const JSONValue value, string name, im
         return readSeconds(text, column.info.kind == ColumnKind.Time ? 1_000_000_000 : column.info.unitsPerSecond);
     catch (ToolError e)
         throw new ToolError(`"` ~ name ~ `": ` ~ e.msg ~ ": the column " ~ column.info.id ~ " counts seconds");
+}
+
+//! @returns the text of a time the model gave: a text, or seconds as a number
+//! @throws ToolError for another kind of value
+string givenTimeText(const JSONValue value, string name)
+{
+    import mcp.session : ToolError;
+    import std.json : JSONType;
+
+    switch (value.type)
+    {
+    case JSONType.string:
+        return value.str;
+    case JSONType.integer:
+    case JSONType.uinteger:
+    case JSONType.float_:
+        return value.toString;
+    default:
+        throw new ToolError(`"` ~ name ~ `" is a time as a text, or seconds as a number`);
+    }
+}
+
+//! @returns whether the seconds `from` the model gave are fewer than `to`, as given: before they
+//!   are rounded up to the units of a column (readSeconds), where two of one unit become the same
+bool secondsBefore(const JSONValue from, const JSONValue to)
+{
+    import std.conv : convert = to;
+
+    return givenTimeText(from, "from_time").convert!double < givenTimeText(to, "to_time").convert!double;
 }
 
 //! A time the model gave, read
@@ -320,7 +334,9 @@ private struct TextReader
 }
 
 //! @returns seconds the model gave (`12.5`) in 1/unitsPerSecond of a second: a time since
-//!   boot (unitsPerSecond 10⁹: nanoseconds) or a duration column
+//!   boot (unitsPerSecond 10⁹: nanoseconds) or a duration column. Up to a whole unit: a bound of
+//!   [from, to) between two units takes in no record outside it. A whole unit written exactly
+//!   (0.3 s in tenths), which a double may hold a hair above, stays itself
 //! @throws ToolError if it is no number of seconds
 long readSeconds(string text, long unitsPerSecond)
 {
@@ -336,7 +352,13 @@ long readSeconds(string text, long unitsPerSecond)
         throw new ToolError(`"` ~ text ~ `" is no number of seconds`);
     if (!isFinite(value))
         throw new ToolError(`"` ~ text ~ `" is no number of seconds`);
-    return saturatedRound(value * (unitsPerSecond > 0 ? unitsPerSecond : 1));
+    import std.math : abs, ceil, round;
+
+    const units = value * (unitsPerSecond > 0 ? unitsPerSecond : 1);
+    const whole = round(units);
+    // the error of the text read and multiplied: a few steps of a double at the size of `units`
+    const error = 4 * double.epsilon * (abs(units) > 1 ? abs(units) : 1);
+    return saturatedRound(abs(units - whole) <= error ? whole : ceil(units));
 }
 
 version (unittest)
@@ -448,14 +470,20 @@ unittest
     assert(errorOf(() { readTime("2025-11-03T10:19+01:00", TimeKind.Local, UTC(), 0); }).canFind("offset"));
 }
 
-@("readSeconds: seconds in the units of a column")
+@("readSeconds: seconds in the units of a column, up to a whole unit")
 unittest
 {
     import mcp.tool_testing : errorOf;
 
     assert(readSeconds("12.5", 1_000_000_000) == 12_500_000_000);
     assert(readSeconds("1.2345", 10_000) == 12_345);
+    assert(readSeconds("1.23454", 10_000) == 12_346, "up to a whole unit");
+    assert(readSeconds("1.23451", 10_000) == 12_346);
+    assert(readSeconds("0.3", 10) == 3, "a whole unit written exactly: none above it");
     assert(readSeconds("-0.5", 1000) == -500);
+    assert(readSeconds("-0.0005", 1000) == 0);
+    assert(readSeconds("1000.00041", 10_000) == 10_000_005, "up, of a large value too");
+    assert(readSeconds("100000.3", 10) == 1_000_003, "a whole unit of a large value: itself");
     assert(readSeconds("7", 1) == 7);
     assert(readSeconds("1e12", 1_000_000_000) == long.max && readSeconds("-1e12", 1_000_000_000) == long.min);
     assert(errorOf(() { readSeconds("soon", 1000); }).length);

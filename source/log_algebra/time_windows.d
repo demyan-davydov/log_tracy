@@ -3,11 +3,16 @@
 //! a log, they are the records of it whose time by its clock falls in them (within). They
 //! remember the logs whose times made them, with their clocks, to mark what relates them to
 //! a log of a clock not aligned (log_algebra/caveats).
+//! A window is [from, end) to a program and to the model: its end is the first time past it. It is
+//! kept with both of its times in (TimeInterval [from, end - 1], as domain/time_search searches);
+//! upTo makes one of what is given, endOf tells its end. A window around a record is [t - before,
+//! t + after) too; a window of a span holds its last record: it ends a microsecond past it
+//! (through), a time the model sees to the microsecond and gives back as it is.
 module log_algebra.time_windows;
 
 import log_algebra.log_ref : LogReading;
 
-import domain.time_search : TimeInterval; // a window: from, to, both included, ns
+import domain.time_search : TimeInterval; // a window kept: from, to, both included, ns
 
 //! @brief Windows of time on the common axis, in order and apart (those that overlapped are
 //! joined), with the readings of the logs whose times made them. Immutable: copies share the arrays
@@ -16,8 +21,8 @@ struct TimeWindows
     private immutable(TimeInterval)[] _intervals;
     private immutable(LogReading)[] _sources;
 
-    //! @returns the windows `intervals`, in any order, ordered and joined where they overlap;
-    //!   made of the times of the logs `sources` (none: given)
+    //! @returns the windows `intervals`, in any order, ordered and joined where they overlap or
+    //!   touch (one ends where the next begins); made of the times of the logs `sources` (none: given)
     static TimeWindows of(const(TimeInterval)[] intervals, const(LogReading)[] sources = null) pure nothrow
     {
         import std.algorithm.sorting : sort;
@@ -28,8 +33,10 @@ struct TimeWindows
         TimeInterval[] joined;
         foreach (interval; sorted)
         {
+            import utils.saturated : saturatedAdd;
+
             assert(interval.from <= interval.to);
-            if (joined.length && interval.from <= joined[$ - 1].to)
+            if (joined.length && interval.from <= saturatedAdd(joined[$ - 1].to, 1))
             {
                 if (interval.to > joined[$ - 1].to)
                     joined[$ - 1].to = interval.to;
@@ -49,6 +56,32 @@ struct TimeWindows
         return _intervals;
     }
 
+    //! @returns the window [from, end) as it is kept, both of its times in (from < end)
+    static TimeInterval upTo(long from, long end) pure nothrow @nogc @safe
+    {
+        assert(from < end);
+        return TimeInterval(from, end - 1);
+    }
+
+    //! @returns the window from `from` through the time `last`, `last` in it: its end a microsecond
+    //!   past it, a time the model sees (in text, to the microsecond) and gives back as it is
+    static TimeInterval through(long from, long last) pure nothrow @nogc @safe
+    {
+        import utils.saturated : saturatedAdd;
+
+        assert(from <= last);
+        return upTo(from, saturatedAdd(last, 1000));
+    }
+
+    //! @returns the end of the window `window` kept: the first time past it; long.max at the end of
+    //!   the axis
+    static long endOf(in TimeInterval window) pure nothrow @nogc @safe
+    {
+        import utils.saturated : saturatedAdd;
+
+        return saturatedAdd(window.to, 1);
+    }
+
     //! @returns the readings of the logs whose times made them, with their clocks
     immutable(LogReading)[] sources() const pure nothrow @nogc
     {
@@ -57,13 +90,32 @@ struct TimeWindows
 
 }
 
-@("TimeWindows.of: the windows in order, those that overlap joined")
+@("TimeWindows.of: the windows in order, those that overlap or touch joined")
 unittest
 {
     const w = TimeWindows.of([TimeInterval(10, 20), TimeInterval(0, 5), TimeInterval(15, 30), TimeInterval(30, 31),
-        TimeInterval(40, 40)]);
-    assert(w.intervals == [TimeInterval(0, 5), TimeInterval(10, 31), TimeInterval(40, 40)]);
+        TimeInterval(32, 33), TimeInterval(40, 40)]);
+    assert(w.intervals == [TimeInterval(0, 5), TimeInterval(10, 33), TimeInterval(40, 40)]);
+    assert(TimeWindows.of([TimeInterval(0, long.max), TimeInterval(long.max, long.max)]).intervals
+        == [TimeInterval(0, long.max)], "at the end of the axis");
     assert(TimeWindows.of(null).intervals.length == 0);
+}
+
+@("TimeWindows: a window [from, end) as the outside gives and sees it, kept with both of its times in")
+unittest
+{
+    assert(TimeWindows.upTo(10, 20) == TimeInterval(10, 19));
+    assert(TimeWindows.endOf(TimeInterval(10, 19)) == 20);
+    assert(TimeWindows.endOf(TimeInterval(10, 10)) == 11, "a window of one time");
+    assert(TimeWindows.endOf(TimeInterval(10, long.max)) == long.max, "saturated");
+}
+
+@("TimeWindows.through: a window through its last time, its end a microsecond past it")
+unittest
+{
+    assert(TimeWindows.endOf(TimeWindows.through(10, 20)) == 1020);
+    assert(TimeWindows.through(10, 10) == TimeInterval(10, 1009), "a point: the microsecond from it");
+    assert(TimeWindows.endOf(TimeWindows.through(10, long.max - 5)) == long.max, "saturated");
 }
 
 @("TimeWindows.of: the readings of the logs that made them, kept")

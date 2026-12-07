@@ -118,12 +118,13 @@ private string description(Duration time, size_t tableRows)
         ~ "(set.at(k)) or its number in the log\n"
         ~ "  set.records(from, to)      the records of a set numbered from to to, both included\n"
         ~ "  set.rank(r)                the position of the record r in a set, or null if it is not in it\n"
-        ~ "  set.timeRange(from, to)    the records of a set with a time from to to, UTC, both included (a record on "
-        ~ "the bound of two ranges in a row is in both); a time is one of a set (firstTimeUtc()), milliseconds since "
-        ~ "1970 UTC or a Date, each bound as you like: timeRange(new Date(\"2025-11-03T14:22:00Z\"), t + 5000). "
+        ~ "  set.timeRange(from, to)    the records of a set with a time from to to, UTC, [from, to): to excluded (a "
+        ~ "record on the bound of two ranges in a row is in the second; the records of the time t: timeRange(t, +t + "
+        ~ "0.001)); a time is one of a set (firstTimeUtc()), milliseconds since 1970 UTC or a Date, each bound as you "
+        ~ "like: timeRange(new Date(\"2025-11-03T14:22:00Z\"), t + 5000). "
         ~ "Write the zone of a Date of a string (Z or +02:00): one without is read in the zone of the machine\n"
-        ~ "  set.timeRangeBootMs(from, to) the same in milliseconds since boot, of a log whose time is since boot "
-        ~ "(dmesg) or that has one (the timestamp of DLT)\n"
+        ~ "  set.timeRangeBootMs(from, to) the same in milliseconds since boot, [from, to), of a log whose time is "
+        ~ "since boot (dmesg) or that has one (the timestamp of DLT)\n"
         ~ "  saved(\"name\")             the value an earlier program kept under that name (see `name`)\n"
         ~ "  set.at(k)                  the record at the position k of a set, or null\n"
         ~ "  set.materialize([\"id\", …]) a table of the record and the values of these columns of each record "
@@ -163,12 +164,14 @@ private string description(Duration time, size_t tableRows)
         ~ "log always; of two, only if both are UTC: written in UTC or given a zone (else their clocks may differ by "
         ~ "hours: ask the user the zone of each)\n"
         ~ "  set.around(beforeMs, afterMs) windows of time from beforeMs before to afterMs after each record of the "
-        ~ "set with a time, those that overlap joined\n"
-        ~ "  timeWindow(from, to)       one window of time, both included; a time as in timeRange\n"
+        ~ "set with a time, [t - beforeMs, t + afterMs): a record afterMs after not in, around(5000, 0) not the "
+        ~ "time t itself; those that overlap or touch joined\n"
+        ~ "  timeWindow(from, to)       one window of time, [from, to): to excluded; a time as in timeRange\n"
         ~ "  set.within(windows)        the records of a set (of any log) with a time in the windows, by the clock of "
         ~ "its log: logs(2).records().within(logs(1).records().where(text(re(\"restart\"))).around(5000, 5000)) "
         ~ "the records of log 2 within 5 s of a restart in log 1\n"
-        ~ "  windows.count(), windows.at(k) how many windows; the window k, {from, to} of times, or null\n"
+        ~ "  windows.count(), windows.at(k) how many windows; the window k, {from, to} of times ([from, to): to "
+        ~ "excluded), or null\n"
         ~ "  x.precededBy(y, dtMs), x.followedBy(y, dtMs) the records of x with a record of y (a set of any log) at "
         ~ "most dtMs before / after them; x.notPrecededBy(y, dtMs), x.notFollowedBy(y, dtMs) those with none: "
         ~ "requests.notFollowedBy(answers, 2000) the requests with no answer in 2 s. Of a log still written, a "
@@ -197,9 +200,9 @@ private string description(Duration time, size_t tableRows)
         ~ "  s.overlapping(t), s.containing(t), s.during(t) the spans of s that share a time with a span of t, "
         ~ "contain one, lie within one (t of any log)\n"
         ~ "  set.within(spans)          the records of a set within spans of its log, by their numbers\n"
-        ~ "  spans.windows()            their windows of time, those that overlap joined: logs(2).records().within("
-        ~ "sessions.windows()) the records of log 2 during any of the sessions (during each: walk sessions.at(k) "
-        ~ "and timeWindow(start, start + duration)). Of a log whose clock goes back, within(spans) and "
+        ~ "  spans.windows()            their windows of time, the last record of each in, those that overlap or touch "
+        ~ "joined: logs(2).records().within(sessions.windows()) the records of log 2 during any of the sessions "
+        ~ "(during each: walk sessions.at(k) and timeWindow(start, +start + duration + 0.001)). Of a log whose clock goes back, within(spans) and "
         ~ "within(spans.windows()) of it differ\n"
         ~ "Of a log still written an unclosed block may close and a run go on: the answer says so.\n"
         ~ "Times of two logs are related as isTimeComparable says; if they can't be, the answer says so.\n"
@@ -830,7 +833,7 @@ unittest
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
     foreach (word; [".first(", ".last(", ".union(", ".intersection(", ".difference(", ".after(", ".before(",
-            ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "both included"])
+            ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "both included", "to excluded"])
         assert(tool.description.canFind(word), word);
 }
 

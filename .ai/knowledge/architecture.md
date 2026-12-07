@@ -134,7 +134,8 @@ ptable  ←  ptable_text  ←  ui
   or past a time, the runs of records that may hold a span, `RecordRun`; on the axis, the first
   Time column, `axis`: `edgeTime` (of the first or the last record with a time of a run, `Edge`:
   its whole blocks by the summary, the records around them by `timeOf`), and `spanRuns`,
-  the runs holding windows of time (`TimeInterval`), found by search only by a summary of
+  the runs holding windows of time (`TimeInterval`, both of its times in: a window [from, end) is
+  kept [from, end - 1]), found by search only by a summary of
   records in order, `TimeRun.sure` where every record has a time; out of order the blocks that
   cross a window; without a summary all to check: no sample trusted), over the time summary
   of the records when it is of the column asked (`Records.timeBlocks`, the times by
@@ -202,7 +203,11 @@ ptable  ←  ptable_text  ←  ui
   time a value gives is on the axis of dates or since boot (a log whose time is since boot, no boot
   of its device given): `histogram`, `durations`, the start of a span in `spans.at(k)` and in the
   answer of MCP, `firstTimeUtc` and `timeRange` of a program; `time_windows`
-  (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined, with the
+  (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined where they
+  overlap or touch; a program and the model see each as [from, end), `upTo` and `endOf` turn one
+  into the other, a window of `around` [t - before, t + after), one of a span ending a microsecond
+  past its last record (`through`: a time the model sees and gives back as it is, on the grid of
+  microseconds; the relations of spans keep a span from its first time to its last), with the
   readings of the logs that made them, by the clock they were made by: `within` refuses them,
   `logClosed`, once the clock of such a log changed: times found before a zone is given stay as
   they were); `time_join` (`nearestOf`: the nearest records of a set at or before and at
@@ -321,7 +326,10 @@ ptable  ←  ptable_text  ←  ui
   since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
   since boot, or by its column of a time since boot: `log_core/column_lookup.bootDurationColumn`, the
   timestamp of DLT, read by `where`/`first`/`last` and one cell of `materialize`, no operation of
-  its own; `timeRangeBootMs` likewise, its bounds rounded inward to whole units of the column), `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). A plain
+  its own; `timeRangeBootMs` likewise, [from, to), both bounds up to whole units of the column),
+  `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). Time slices given by
+  two times (`timeRange`, `timeRangeBootMs`, `timeWindow`, the tool `time_range`) and the windows
+  of `around` are [from, to); the distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
   `logs(n)` gives a log (`Log`, `JsLog`), not a set: the log is read at once (`LogSources.of`, a
   log not open stops the program there); its records are `log.records()` (or `records(from, to)`,

@@ -21,7 +21,7 @@ import mcp.job_call : ToolWork;
 import mcp.jobs : JobWork, Jobs;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.session : CallContext, notedResult, Tool, ToolResult;
-import mcp.time_text : columnTimeText, readColumnTime, timeColumnOf;
+import mcp.time_text : columnTimeText, givenTimeText, readColumnTime, secondsBefore, timeColumnOf;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 import std.parallelism : TaskPool;
@@ -38,7 +38,8 @@ Tool timeRangeTool(SessionLogs logs, Jobs jobs, immutable TimeZone zone, Duratio
         name: "time_range", title: "Records of a span of time",
         description: "The records of a log in a span of time, as a range of record numbers, with the exact time of "
             ~ "its first and last record: pass the range to search or read_records (from, to). from_time and "
-            ~ "to_time (both included; one may be left out) as read_records shows times: 2025-11-03T10:19:51.123 "
+            ~ "to_time ([from_time, to_time): to_time excluded, 10:19 to 10:20 is that minute; one may be left out; "
+            ~ "from and to of the answer are record numbers, both included) as read_records shows times: 2025-11-03T10:19:51.123 "
             ~ "with or without an offset (+01:00, Z; without: the local time), or the time of day only (10:19, "
             ~ "10:19:51.5: the date of the log); seconds for a time since boot and a duration column. column: the "
             ~ "time column (get_columns), the first one when omitted. A log whose time is not in order is scanned: "
@@ -46,7 +47,7 @@ Tool timeRangeTool(SessionLogs logs, Jobs jobs, immutable TimeZone zone, Duratio
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "log": {"type": "integer", "description": "Id of the log"},
             "from_time": {"type": ["string", "number"], "description": "Start of the span"},
-            "to_time": {"type": ["string", "number"], "description": "End of the span, included"},
+            "to_time": {"type": ["string", "number"], "description": "End of the span, excluded"},
             "column": {"type": "string", "description": "Id of the time column; the first one when omitted"},
             "partial": {"type": "boolean", "default": false,
                 "description": "While the log loads: look in the records loaded so far"}},
@@ -73,9 +74,18 @@ struct TimeSpan
 {
     uint log;
     TimeColumn column;
-    long from = long.min, to = long.max; // in the column's terms, both included
+    long from = long.min, to = long.max; // in the column's terms, [from, to): to excluded; long.max: no end
     bool dateOfLog; // a time of day was given: the date is the log's
     bool partial;
+
+    //! @returns the last time in the span, in the column's terms: the one before `to`, the end
+    //!   itself for no end; long.min for an end there (no time is before it: answered at once)
+    long last() const pure nothrow @nogc @safe
+    {
+        import utils.saturated : saturatedAdd;
+
+        return to == long.max ? long.max : saturatedAdd(to, -1);
+    }
 
     //! @returns the key of a job scanning the span
     //! @param end - the records it reads: more of them are a scan of its own. 0 for a stream going
@@ -209,7 +219,7 @@ final class SpanScan : ToolWork
                 (ref SpanFound acc, size_t record, ref const(LogMessage!wchar) msg) {
                     long time;
                     if (span.column.timeOf(msg, time))
-                        acc.add(record, time >= span.from && time <= span.to);
+                        acc.add(record, time >= span.from && time <= span.last);
                 },
                 cancelled,
                 (size_t done, ref SpanFound block) {
@@ -364,9 +374,11 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
         span.from = span.column.readColumnTime(arguments["from_time"], "from_time", zone, day, span.dateOfLog);
     if (args.has("to_time"))
         span.to = span.column.readColumnTime(arguments["to_time"], "to_time", zone, day, span.dateOfLog);
-    if (span.to < span.from)
-        throw new ToolError(format!"from_time %s is after to_time %s"(span.column.columnTimeText(span.from, zone),
-            span.column.columnTimeText(span.to, zone)));
+    if (args.has("from_time") && args.has("to_time")
+        && !(span.column.moment ? span.from < span.to : secondsBefore(arguments["from_time"], arguments["to_time"])))
+        throw new ToolError(format!"from_time %s is not before to_time %s: to_time is excluded"(
+            span.column.moment ? span.column.columnTimeText(span.from, zone) : givenTimeText(arguments["from_time"], ""),
+            span.column.moment ? span.column.columnTimeText(span.to, zone) : givenTimeText(arguments["to_time"], "")));
 
     JSONValue data = ["log": cast(long) span.log];
     if (count == 0)
@@ -378,6 +390,14 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
             null, data);
         if (left > 0)
             markGone(none, left);
+        return none;
+    }
+
+    // A span no time is in: both bounds up to one unit of the column, or its end before any time
+    if (span.to == long.min || span.last < span.from)
+    {
+        auto none = spanAnswer(records, info, span, zone, SpanResult(SpanFound.init, true, count, count));
+        logs.markSaid(none, info);
         return none;
     }
 
@@ -394,7 +414,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
                 sampled();
                 known = span.column.timeAt(records, --record, msg, lastTime);
             }
-        if (!known || span.to > lastTime || !span.column.moment)
+        if (!known || span.last > lastTime || !span.column.moment)
         {
             data["records"] = 0L;
             data["complete"] = false;
@@ -406,7 +426,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     size_t first, end;
     if (span.column.moment && search.inOrder(samples, &sampled)
         && search.firstReaching(span.from, false, first, &sampled)
-        && search.firstReaching(span.to, true, end, &sampled))
+        && search.firstReaching(span.last, true, end, &sampled))
     {
         SpanFound found;
         if (first < end)
@@ -424,7 +444,7 @@ package ToolResult timeRange(SessionLogs logs, Jobs jobs, immutable TimeZone zon
     return callJob(jobs, call, context, &fits,
         (out ToolResult early) {
             jobs.cancelUnheld((string key) => TimeSpan.isKey(key), "another span was asked for");
-            return cast(ToolWork) new SpanScan(lease, info, span, search.crossing(span.from, span.to));
+            return cast(ToolWork) new SpanScan(lease, info, span, search.crossing(span.from, span.last));
         },
         (ToolWork work, bool ended, out Answered answered) {
             auto scan = cast(SpanScan) work;
@@ -471,8 +491,9 @@ private ToolResult spanAnswer(const Records records, in LogInfo info, in TimeSpa
 
     const found = result.found;
     const ended = result.looked == result.total;
-    const spanText = (span.from == long.min ? "the start" : span.column.columnTimeText(span.from, zone)) ~ " to "
-        ~ (span.to == long.max ? "the end" : span.column.columnTimeText(span.to, zone));
+    string edgeText(long time) => time == long.min ? "the start" : time == long.max ? "the end"
+        : span.column.columnTimeText(time, zone);
+    const spanText = edgeText(span.from) ~ " to " ~ edgeText(span.to);
     JSONValue data = ["log": cast(long) span.log];
     data["records"] = cast(long) found.count;
     data["complete"] = ended;
@@ -599,7 +620,7 @@ unittest
     assert(data["from"].integer == 6 && data["to"].integer == 12 && data["in_order"].boolean && data["complete"].boolean);
     assert(f.jobs.length == 0, "no job: binary search");
 
-    const day = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:01", "to_time": "10:20:30"}`);
+    const day = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:01", "to_time": "10:20:31"}`);
     assert(day.text.canFind(": records #7-#9,") && day.text.canFind("on the date of the log's first record"), day.text);
     const open = f.call(`{"log": ` ~ id ~ `, "from_time": "10:35"}`);
     assert(open.text.canFind(": records #96-#99,") && open.text.canFind(" to the end"), open.text);
@@ -607,6 +628,8 @@ unittest
     assert(before.text.canFind(": no records from the start to 2025-11-03T10:18:00.000+00:00"), before.text);
     const between = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:01", "to_time": "10:20:02"}`);
     assert(between.text.canFind(": no records from"), between.text);
+    const minute = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20", "to_time": "10:21"}`);
+    assert(minute.text.canFind(": records #6-#11,"), "to_time excluded: " ~ minute.text);
 }
 
 @("time_range: a log out of order is scanned exactly, and says what lies outside")
@@ -673,7 +696,7 @@ unittest
         return result;
     }
 
-    const second = `{"log": ` ~ id ~ `, "from_time": "13:05:40", "to_time": "13:05:50"}`; // block 1
+    const second = `{"log": ` ~ id ~ `, "from_time": "13:05:40", "to_time": "13:05:51"}`; // block 1
     // The first call asks for the summary of the log: a pass of the document builds it
     whole(second);
     const deadline = MonoTime.currTime + 10.seconds;
@@ -701,7 +724,7 @@ unittest
         inSecond.text);
 
     // Block 0 and the record after the blocks: the blocks skipped between are outside
-    const first = whole(`{"log": ` ~ id ~ `, "from_time": "10:19:00", "to_time": "10:19:05"}`);
+    const first = whole(`{"log": ` ~ id ~ `, "from_time": "10:19:00", "to_time": "10:19:06"}`);
     assert(first.text.canFind(": records #0-#12288,") && first.text.canFind(": 7 records from"), first.text);
     assert(first.structured["outside"].integer == 4090 + 2 * 4096, first.text);
 }
@@ -811,7 +834,9 @@ unittest
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `}`); }) == "give from_time, to_time or both");
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "from_time": "soon"}`); }).canFind("is no time"));
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "from_time": "10:20", "to_time": "10:19"}`); })
-        .canFind("is after to_time"));
+        .canFind("is not before to_time"));
+    assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "from_time": "10:20", "to_time": "10:20"}`); })
+        .canFind("is not before to_time"), "to_time is excluded: an empty span");
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "from_time": 1, "column": "ecu"}`); }).canFind("is no time"));
     const text = f.open("plain.log", cast(const(ubyte)[]) "one\ntwo\n").to!string;
     assert(errorOf(() { f.call(`{"log": ` ~ text ~ `, "from_time": "10:19"}`); }) == "log " ~ text
@@ -836,8 +861,11 @@ unittest
         past.text);
     assert(past.structured["loading"].boolean && !past.structured["complete"].boolean);
     const within = f.call(`{"log": ` ~ id ~ `, "from_time": "10:19:30", "to_time": "10:19:50"}`);
-    assert(within.text.canFind(": records #3-#5,") && "partial" !in within.structured.object, within.text);
+    assert(within.text.canFind(": records #3-#4,") && "partial" !in within.structured.object, within.text);
     assert(!within.text.canFind("Only the"), "a span in order ending before the last record loaded is whole");
+    const toLast = f.call(`{"log": ` ~ id ~ `, "from_time": "10:20:20", "to_time": "10:20:30"}`);
+    assert(toLast.text.canFind(": records #8-#8,"), "a span ending at the last record loaded, excluded, is whole: "
+        ~ toLast.text);
     const partial = f.call(`{"log": ` ~ id ~ `, "from_time": "10:19:30", "to_time": "10:30", "partial": true}`);
     assert(partial.text.canFind(": records #3-#9,"), partial.text);
     assert(partial.text.canFind("\nOnly the 10 records loaded so far were looked at: loading"), partial.text);
@@ -858,8 +886,33 @@ unittest
     const result = f.call(`{"log": ` ~ id ~ `, "from_time": 0.9, "to_time": "2.5"}`);
     assert(result.text.canFind(": records #1-#2, from 1.000000 to 2.250000: 2 records from 0.900000 to 2.500000"),
         result.text);
+    assert(f.call(`{"log": ` ~ id ~ `, "from_time": 0.9, "to_time": 2.25}`).text.canFind(": records #1-#1,"),
+        "to_time excluded");
+    const within = f.call(`{"log": ` ~ id ~ `, "from_time": "0.9999999991", "to_time": "0.9999999993"}`);
+    assert(!within.isError && within.structured["records"].integer == 0,
+        "both bounds up to the same nanosecond: no record, not a wrong call");
+    assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "from_time": "0.9999999993", "to_time": "0.9999999991"}`); })
+        .canFind("is not before to_time"), "the bounds compared as given");
     assert(!result.structured["in_order"].boolean && result.structured["outside"].integer == 0);
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "from_time": "10:19"}`); }).canFind("counts seconds"));
+}
+
+@("time_range: a span no record can be in answers none at once, without a scan")
+unittest
+{
+    import std.conv : to;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.close();
+    const id = f.open("boot.dmesg", cast(const(ubyte)[]) "[    0.500000] one\n[    1.000000] two\n").to!string;
+    foreach (bounds; [`"from_time": "0.9999999991", "to_time": "0.9999999993"`, `"to_time": -1e12`,
+        `"from_time": -2e12, "to_time": -1e12`])
+    {
+        const none = f.call(`{"log": ` ~ id ~ `, ` ~ bounds ~ `}`);
+        assert(!none.isError && none.structured["records"].integer == 0, bounds ~ ": " ~ none.text);
+        assert(f.jobs.length == 0, bounds ~ ": no scan");
+    }
 }
 
 @("time_range: a long run of records without a time is searched by the summary, without decoding")
@@ -928,7 +981,7 @@ unittest
         scope (exit)
             f.close();
         const id = openTrimmedStream(f, inOrder ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 5, 4, 6], 2);
-        const r = f.call(`{"log": ` ~ id ~ `, "from_time": "1970-01-01T00:00:01Z", "to_time": "1970-01-01T00:00:04Z"}`);
+        const r = f.call(`{"log": ` ~ id ~ `, "from_time": "1970-01-01T00:00:01Z", "to_time": "1970-01-01T00:00:05Z"}`);
         const data = r.structured;
         assert(data["in_order"].boolean == inOrder && data["complete"].boolean, r.text);
         assert(data["from"].integer == 2 && data["to"].integer == (inOrder ? 3 : 4) && data["records"].integer == 2, r.text);
@@ -950,7 +1003,7 @@ unittest
         scope (exit)
             f.close();
         const id = openTrimmedStream(f, [1, day + 1, day + 2, day + 3], 1);
-        const r = f.call(`{"log": ` ~ id ~ `, "from_time": "00:00:02", "to_time": "00:00:03"}`);
+        const r = f.call(`{"log": ` ~ id ~ `, "from_time": "00:00:02", "to_time": "00:00:04"}`);
         assert(r.structured["from"].integer == 2 && r.structured["to"].integer == 3, r.text);
     }
     double[] late = [day + 5]; // no time in the first records left: a sample tells the date

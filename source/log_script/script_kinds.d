@@ -140,9 +140,9 @@ package string bootColumnOf(ref ScriptRun run, const Caveated!ComputedRecords se
     return at >= 0 ? columns[at].id : null;
 }
 
-// The records of `set` whose time since boot in the column `column` is from `fromNs` to `toNs`
-// nanoseconds, both included: those without one left out. The bounds go to whole units of the column
-// inward (from up, to down), so a bound between two units takes in no record outside it
+// The records of `set` whose time since boot in the column `column` is in [fromNs, toNs)
+// nanoseconds: those without one left out. Both bounds go up to whole units of the column, so a
+// bound between two units takes in no record outside it
 package Caveated!ComputedRecords bootRange(ref ScriptRun run, const Caveated!ComputedRecords set, string column,
     long fromNs, long toNs, size_t limit, bool backward, string op)
 {
@@ -163,9 +163,15 @@ package Caveated!ComputedRecords bootRange(ref ScriptRun run, const Caveated!Com
         const ns = units * unitNs, size = ns < 0 ? -ns : ns;
         return format!"%s%d.%09d"(ns < 0 ? "-" : "", size / 1_000_000_000, size % 1_000_000_000);
     }
-    const fromUnits = fromNs / unitNs + (fromNs % unitNs > 0 ? 1 : 0);
-    const toUnits = toNs / unitNs - (toNs % unitNs < 0 ? 1 : 0);
-    const p = Predicate.range(column, ModelValue(seconds(fromUnits, unitNs)), ModelValue(seconds(toUnits, unitNs)));
+    static long upToUnit(long ns, long unitNs) => ns / unitNs + (ns % unitNs > 0 ? 1 : 0);
+    const fromUnits = upToUnit(fromNs, unitNs), lastUnits = upToUnit(toNs, unitNs) - 1;
+    if (lastUnits < fromUnits) // both within one unit: no record is
+    {
+        import log_algebra.operations : subtract;
+
+        return subtract(set, set);
+    }
+    const p = Predicate.range(column, ModelValue(seconds(fromUnits, unitNs)), ModelValue(seconds(lastUnits, unitNs)));
     return where(run.logs, set, p, limit, backward ? Direction.backward : Direction.forward);
 }
 
@@ -221,16 +227,33 @@ package long bootNsOf(ref Value v, string op, string usage)
     throw badArgument(op, "a time since boot is a number of milliseconds (set.firstBootTimeMs())", usage);
 }
 
-// `ms` milliseconds in nanoseconds, the fraction kept
+// `ms` milliseconds in nanoseconds, the fraction kept. A double holds a time of these years in
+// milliseconds to ~0.24 µs only: the microsecond nearer than half its step is the one it stands
+// for (a time of a log given back as a number: `+w.at(0).to`), a small number stays exact
 package long nsOf(double ms, string op, string usage)
 {
-    import std.math : floor, isFinite, round;
+    import std.math : abs, floor, isFinite, nextUp, round;
 
     enum limit = double(long.max / 1_000_000 - 1);
     if (!isFinite(ms) || ms > limit || ms < -limit)
         throw badArgument(op, "a time is a finite number of milliseconds, within 292 years of its zero", usage);
     const whole = floor(ms);
-    return cast(long) whole * 1_000_000 + cast(long) round((ms - whole) * 1e6);
+    const ns = cast(long) whole * 1_000_000 + cast(long) round((ms - whole) * 1e6);
+    const stepNs = (nextUp(abs(ms)) - abs(ms)) * 1e6;
+    const micro = ns - ns % 1000 + (abs(ns % 1000) >= 500 ? (ns < 0 ? -1000 : 1000) : 0);
+    return abs(ns - micro) <= stepNs / 2 + 0.5 ? micro : ns; // + the half of the nanosecond rounded
+}
+
+@("nsOf: milliseconds in nanoseconds; a time of these years to the microsecond its double stands for")
+unittest
+{
+    foreach (k; 0 .. 2000)
+    {
+        const us = 1_700_000_000_123_000L + k * 7;
+        assert(nsOf(us / 1000.0, "t", "u") == us * 1000, "a time of microseconds given back as a number");
+    }
+    assert(nsOf(0.000001, "t", "u") == 1, "a small number: to the nanosecond");
+    assert(nsOf(1.5, "t", "u") == 1_500_000 && nsOf(-1.5, "t", "u") == -1_500_000);
 }
 
 // A time written out by JSON.stringify: ISO 8601 UTC, as an answer writes it (utils/iso_time); its
@@ -483,7 +506,7 @@ unittest
 @("toJSON: a set, windows, spans or a table is a wrong argument")
 unittest
 {
-    foreach (value; [`logs(1).records()`, `logs(1).records().around(0, 0)`, `logs(1).records().gapRuns(0)`, `logs(1).records().groupBy("tag")`])
+    foreach (value; [`logs(1).records()`, `logs(1).records().around(0, 1)`, `logs(1).records().gapRuns(0)`, `logs(1).records().groupBy("tag")`])
     {
         const error = errorOf(run(`JSON.stringify(` ~ value ~ `); return 1;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "toJSON" && error.hint.length > 0,

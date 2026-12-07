@@ -641,7 +641,7 @@ unittest
 
     ScriptLimits bytes;
     bytes.passBytes = 16;
-    const times = errorOf(run(`return logs(2).records().around(0, 0);`, bytes));
+    const times = errorOf(run(`return logs(2).records().around(0, 1);`, bytes));
     assert(times.kind == ScriptErrorKind.memory && times.where == "around", times.message);
     assert(times.message.startsWith("one pass took more than "), times.message);
 }
@@ -650,7 +650,7 @@ unittest
 unittest
 {
     assert(run(`return logs(1).records().groupBy("tag");`).ok && run(`return logs(2).records().histogram(1);`).ok);
-    assert(run(`return logs(2).records().around(0, 0);`).ok);
+    assert(run(`return logs(2).records().around(0, 1);`).ok);
 }
 
 @("runScript: a recursion without end is an error of the program, on a thread of enough stack")
