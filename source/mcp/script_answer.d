@@ -12,6 +12,7 @@ import log_script.script_error : ScriptError;
 import log_script.script_stop : ScriptStop;
 import mcp.log_tools : realText;
 import mcp.logs : LogInfo;
+import mcp.record_range : recordsText;
 import mcp.record_text : answerBudget;
 import mcp.script_logs : ScriptLogs;
 import mcp.script_values : Keeping;
@@ -484,10 +485,10 @@ private ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
     {
         if (rows.full)
             break;
-        const records = span.records.first == span.records.last ? format!"#%s"(span.records.first)
-            : format!"#%s … #%s"(span.records.first, span.records.last);
-        JSONValue item = ["first": JSONValue(cast(long) span.records.first),
-            "last": JSONValue(cast(long) span.records.last), "status": JSONValue(span.block.status.to!string),
+        const records = span.length == 1 ? format!"#%s"(span.first)
+            : recordsText(span.first, span.first + span.length);
+        JSONValue item = ["first": JSONValue(cast(long) span.first),
+            "length": JSONValue(cast(long) span.length), "status": JSONValue(span.block.status.to!string),
             "depth": JSONValue(cast(long) span.block.depth)];
         string time = "no time";
         if (span.time.known)
@@ -1049,18 +1050,18 @@ unittest
         logs.close();
     const log = logs.find(DocumentId(id));
     const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
-    const spans = SpanSet.of([Span(DocumentId(id), Interval(0, 1), SpanTime(1 * second, 4 * second + second / 2)),
-        Span(DocumentId(id), Interval(2, 2), SpanTime.init, Block(SpanStatus.orphanClose)),
-        Span(DocumentId(id), Interval(1, 1), SpanTime(4 * second, 4 * second))], [reading], Key.none);
+    const spans = SpanSet.of([Span(DocumentId(id), 0, 2, SpanTime(1 * second, 4 * second + second / 2)),
+        Span(DocumentId(id), 2, 1, SpanTime.init, Block(SpanStatus.orphanClose)),
+        Span(DocumentId(id), 1, 1, SpanTime(4 * second, 4 * second))], [reading], Key.none);
     const answer = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape(2), stopNever);
     assert(answer.text.startsWith("3 spans of log " ~ id.to!string ~ " (UTC)"), answer.text);
-    assert(answer.text.canFind("\n#0 … #1 | 1970-01-01T00:00:01.000+00:00 | 3500 ms | closed | 0"), answer.text);
+    assert(answer.text.canFind("\n[#0, #2) | 1970-01-01T00:00:01.000+00:00 | 3500 ms | closed | 0"), answer.text);
     assert(answer.text.canFind("\n#1 | 1970-01-01T00:00:04.000+00:00 | 0 ms | closed | 0")
         && !answer.text.canFind("orphanClose") && answer.text.canFind("1 more"), answer.text);
     const data = answer.structured;
     assert(data["kind"].str == "spans" && data["log"].integer == id && data["count"].integer == 3
         && data["shown"].integer == 2 && data["more"].integer == 1, data.toString);
-    assert(data["spans"][0]["first"].integer == 0 && data["spans"][0]["last"].integer == 1
+    assert(data["spans"][0]["first"].integer == 0 && data["spans"][0]["length"].integer == 2
         && data["spans"][0]["start"].str == "1970-01-01T00:00:01.000+00:00"
         && data["spans"][0]["duration"].floating == 3500 && data["spans"][0]["status"].str == "closed", data.toString);
     const orphan = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape, stopNever);
@@ -1083,12 +1084,16 @@ unittest
         logs.close();
     const log = logs.find(DocumentId(id));
     const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
-    const spans = SpanSet.of([Span(DocumentId(id), Interval(0, 1), SpanTime(500_000_000, 1_000_000_000))], [reading],
+    const spans = SpanSet.of([Span(DocumentId(id), 0, 2, SpanTime(500_000_000, 1_000_000_000))], [reading],
         Key.none);
     const answer = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text.startsWith("1 span of log " ~ id.to!string ~ " (starts in ms since boot)")
-        && answer.text.canFind("\n#0 … #1 | 500 ms | 500 ms | closed | 0"), answer.text);
+        && answer.text.canFind("\n[#0, #2) | 500 ms | 500 ms | closed | 0"), answer.text);
     assert(answer.structured["spans"][0]["start"].floating == 500, answer.structured.toString);
+    const none = valueAnswer(EngineValue(Datum(SpanSet.of([Span(DocumentId(id), 1, 0)], [reading], Key.none))), logs,
+        clocksOf(logs), shape, stopNever);
+    assert(none.text.canFind("\n[#1, #1) | no time") && none.structured["spans"][0]["length"].integer == 0,
+        "a span of none: where it stands, empty: " ~ none.text);
 }
 
 @("valueAnswer: no spans still name their log")

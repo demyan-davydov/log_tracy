@@ -203,7 +203,7 @@ async function main(options) {
         console.log(`run_script, a zone: UTC-1 moves the first time by ${Math.round(zoned.data.value)} ms, null gives back ${reset.text}`);
         const chain = await client.call("run_script", { script: `const all = logs(${id}).records();
             return all.timeRange(all.firstTimeUtc(), +all.lastTimeUtc() + 0.001).after(0).first(col("level").eq("error"), 2)
-                .union(all.records(0, 0));`, limit: 3 });
+                .union(all.records(0, 1));`, limit: 3 });
         if (chain.data.kind !== "records") throw new Error(`run_script answered no record set of a chain: ${chain.text}`);
         console.log(`run_script, sets of one log: ${chain.text.split("\n")[0]}`);
         const groups = await client.call("run_script", { script: `const t = logs(${id}).records().groupBy("level").sortBy("count", {descending: true});

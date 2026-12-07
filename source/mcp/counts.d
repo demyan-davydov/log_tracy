@@ -17,7 +17,7 @@ import log_core.log_message : LogMessage, TimeKind;
 import mcp.job_call : lookedText, ToolWork;
 import mcp.jobs : JobWork, Jobs;
 import mcp.logs : LogInfo, SessionLogs;
-import mcp.record_range : PreparedRange, RecordQuery;
+import mcp.record_range : PreparedRange, RecordQuery, recordsText;
 import mcp.session : CallContext, notedResult, Tool, ToolResult;
 import mcp.time_text : columnTimeText, timeColumnOf;
 import std.datetime.timezone : TimeZone;
@@ -46,7 +46,7 @@ Tool countByTool(SessionLogs logs, Jobs jobs, CountStates states, immutable Time
             ~ "time:1h, time:1d; the first time column). Gives each group with its count and its first and last "
             ~ "record (read them with read_records); groups of a column the most first, time steps in order (only "
             ~ "those with records). Counts the records that match regex and filter (as search takes them) in "
-            ~ "from..to. A long count answers what it counted so far: call again with the same arguments for more. "
+            ~ "[from, to), to excluded. A long count answers what it counted so far: call again with the same arguments for more. "
             ~ "Called again once more of a loading log is loaded, it counts only the records loaded since.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "log": {"type": "integer", "description": "Id of the log"},
@@ -56,7 +56,7 @@ Tool countByTool(SessionLogs logs, Jobs jobs, CountStates states, immutable Time
             "column": {"type": "string", "description": "Column the regex is looked for in; the text of the record when omitted"},
             "filter": {"type": "object", "description": "Conditions on the columns, as search takes them"},
             "from": {"type": "integer", "minimum": 0, "description": "First record counted"},
-            "to": {"type": "integer", "minimum": 0, "description": "Last record counted"},
+            "to": {"type": "integer", "minimum": 1, "description": "End of the records counted, excluded: the last is to - 1"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 20, "description": "The most groups shown"},
             "partial": {"type": "boolean", "default": false,
                 "description": "While the log loads: count the records loaded so far"}},
@@ -83,7 +83,7 @@ Tool topMessagesTool(SessionLogs logs, Jobs jobs, CountStates states, immutable 
             ~ "# (\"Retry 3 of 5 for id=48716\" is \"Retry # of # for id=#\"). per: ids of the columns of the sender "
             ~ "(e.g. ecu, app, ctx; or tag): a template is counted apart for each sender. Gives each template with "
             ~ "its count, its first and last record and its first record in full. Counts the records that match "
-            ~ "regex and filter (as search takes them) in from..to. A long count answers what it counted so far: "
+            ~ "regex and filter (as search takes them) in [from, to), to excluded. A long count answers what it counted so far: "
             ~ "call again with the same arguments for more.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "log": {"type": "integer", "description": "Id of the log"},
@@ -94,7 +94,7 @@ Tool topMessagesTool(SessionLogs logs, Jobs jobs, CountStates states, immutable 
             "column": {"type": "string", "description": "Column the regex is looked for in; the text of the record when omitted"},
             "filter": {"type": "object", "description": "Conditions on the columns, as search takes them"},
             "from": {"type": "integer", "minimum": 0, "description": "First record counted"},
-            "to": {"type": "integer", "minimum": 0, "description": "Last record counted"},
+            "to": {"type": "integer", "minimum": 1, "description": "End of the records counted, excluded: the last is to - 1"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 20, "description": "The most templates shown"},
             "max_chars": {"type": "integer", "minimum": 1, "maximum": 20000, "default": 300},
             "partial": {"type": "boolean", "default": false,
@@ -207,7 +207,7 @@ struct CountQuery
 
     private string keyOf(bool withPartial) const
     {
-        JSONValue key = ["from": JSONValue(from), "to": JSONValue(to)];
+        JSONValue key = ["from": JSONValue(from), "last": JSONValue(last)];
         range.keyInto(key);
         if (!withPartial)
             key.object.remove("partial");
@@ -665,8 +665,8 @@ final class PreparedCount : ToolWork
         synchronized (_lock)
         {
             if (_scan == Scan.tooMany)
-                throw new ToolError(format!("more than %,d different %s in records #%s-#%s: narrow the filter or the "
-                    ~ "range")(_maxGroups, query.counted == Counted.messages ? "messages" : "values", first, last));
+                throw new ToolError(format!("more than %,d different %s in records %s: narrow the filter or the "
+                    ~ "range")(_maxGroups, query.counted == Counted.messages ? "messages" : "values", recordsText(first, last + 1)));
             chosen = _groups.select(query.limit, orderOf(query));
             items = _groups.items;
             groups = _groups.length;
@@ -694,11 +694,11 @@ final class PreparedCount : ToolWork
             query.counted == Counted.messages ? (groups == 1 ? "template" : "templates") : (groups == 1 ? "group"
             : "groups"), query.groupsName).stripRight;
         if (ended)
-            text ~= format!", records #%s-#%s (all of them)"(first, last);
+            text ~= format!", records %s (all of them)"(recordsText(first, last + 1));
         else if (scanned == 0)
-            text ~= format!" so far: records #%s-#%s are being counted"(first, last);
+            text ~= format!" so far: records %s are being counted"(recordsText(first, last + 1));
         else
-            text ~= format!" so far, in records #%s-#%s of #%s-#%s"(first, first + scanned - 1, first, last);
+            text ~= format!" so far, in records %s of %s"(recordsText(first, first + scanned), recordsText(first, last + 1));
         if (stopped)
             text ~= ", stopped: the stream needed the room of its records";
         if (query.counted == Counted.messages)
@@ -735,7 +735,7 @@ final class PreparedCount : ToolWork
             data["looked_at"] = cast(long) looked;
         }
         data["from"] = cast(long) first;
-        data["to"] = cast(long)(stopped ? first + scanned - 1 : last);
+        data["to"] = cast(long)(stopped ? first + scanned : last + 1); // [from, to)
         if (_range.cutByLoad)
             data["partial"] = true;
         data["items"] = shown.items;
@@ -1022,7 +1022,7 @@ unittest
     const id = f.openLogcat();
     const result = f.countBy(`{"log": ` ~ id ~ `, "group_by": "tag"}`);
     assert(!result.isError);
-    assert(result.text == "Log " ~ id ~ ": 60 records in 3 groups by tag, records #0-#59 (all of them)\n"
+    assert(result.text == "Log " ~ id ~ ": 60 records in 3 groups by tag, records [#0, #60) (all of them)\n"
         ~ "PLAY  20  (first #0, last #57)\n"
         ~ "TICC  20  (first #1, last #58)\n"
         ~ "NAV   20  (first #2, last #59)", result.text);
@@ -1049,8 +1049,8 @@ unittest
     assert(errors.text.canFind(": 6 records in 3 groups by tag"), errors.text);
     assert(errors.text.canFind("\nPLAY  2  (first #0, last #30)"), errors.text);
 
-    const ranged = f.countBy(`{"log": ` ~ id ~ `, "group_by": "tag", "regex": "frame", "from": 10, "to": 19}`);
-    assert(ranged.text.canFind(": 7 records in 2 groups by tag, records #10-#19 (all of them)"), ranged.text);
+    const ranged = f.countBy(`{"log": ` ~ id ~ `, "group_by": "tag", "regex": "frame", "from": 10, "to": 20}`);
+    assert(ranged.text.canFind(": 7 records in 2 groups by tag, records [#10, #20) (all of them)"), ranged.text);
 }
 
 @("count_by: by time in steps, in order, a step aligned to the clock")
@@ -1063,7 +1063,7 @@ unittest
         f.close();
     const id = f.openLogcat();
     const result = f.countBy(`{"log": ` ~ id ~ `, "group_by": "time:20s", "from": 5}`);
-    assert(result.text == "Log " ~ id ~ ": 55 records in 3 groups by time in steps of 20 s, records #5-#59 (all of them)\n"
+    assert(result.text == "Log " ~ id ~ ": 55 records in 3 groups by time in steps of 20 s, records [#5, #60) (all of them)\n"
         ~ "11-03 10:19:00.000  15  (first #5, last #19)\n"
         ~ "11-03 10:19:20.000  20  (first #20, last #39)\n"
         ~ "11-03 10:19:40.000  20  (first #40, last #59)", result.text);
@@ -1099,7 +1099,7 @@ unittest
         f.close();
     const id = f.openLogcat();
     const most = f.top(`{"log": ` ~ id ~ `}`);
-    assert(most.text == "Log " ~ id ~ ": 60 records in 3 templates, records #0-#59 (all of them), "
+    assert(most.text == "Log " ~ id ~ ": 60 records in 3 templates, records [#0, #60) (all of them), "
         ~ "the most frequent first\n"
         ~ "39  (first #1, last #58)  frame # done\n"
         ~ "    e.g. #1: frame 1 done\n"
@@ -1129,7 +1129,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openLogcat();
-    assert(errorOf(() { f.top(`{"log": ` ~ id ~ `}`); }) == "more than 2 different messages in records #0-#59: "
+    assert(errorOf(() { f.top(`{"log": ` ~ id ~ `}`); }) == "more than 2 different messages in records [#0, #60): "
         ~ "narrow the filter or the range");
     assert(f.jobs.length == 0, "the job of the error goes");
     const cut = f.top(`{"log": ` ~ id ~ `, "regex": "Retry", "max_chars": 8}`);
@@ -1147,7 +1147,7 @@ unittest
     const id = f.openLogcat();
     auto turn = new TurnHeld(f.scans);
     const first = f.countBy(`{"log": ` ~ id ~ `, "group_by": "tag"}`);
-    assert(first.text == "Log " ~ id ~ ": 0 records in 0 groups by tag so far: records #0-#59 are being counted\n"
+    assert(first.text == "Log " ~ id ~ ": 0 records in 0 groups by tag so far: records [#0, #60) are being counted\n"
         ~ "Partial, 0% scanned: call again with the same arguments for the full count", first.text);
     assert(first.structured["counting"].boolean && !first.structured["complete"].boolean);
     assert(f.jobs.length == 1);
@@ -1242,7 +1242,7 @@ unittest
     f.grow(id, 50, 60);
     f.endLoad(id);
     const whole = f.top(`{"log": ` ~ id ~ `}`); // loaded: without partial now
-    assert(whole.text.canFind(": 60 records in 1 template, records #0-#59 (all of them)"), whole.text);
+    assert(whole.text.canFind(": 60 records in 1 template, records [#0, #60) (all of them)"), whole.text);
     assert(whole.text.canFind("\nCounted 10 records more since the last call"), whole.text);
     assert(!whole.text.canFind("Only the"), "not cut by the load any more");
     assert((cast(PreparedCount) f.jobs.onlyWork)._looked.positions == 10);
@@ -1386,7 +1386,7 @@ unittest
         data ~= buildDltMessage("ECU1", second, 0, 0, cast(ubyte) i, [0xAA]);
     const id = f.open("zone.dlt", data).to!string;
     const result = f.countBy(`{"log": ` ~ id ~ `, "group_by": "time:1h"}`);
-    assert(result.text == "Log " ~ id ~ ": 3 records in 2 groups by time in steps of 1 h, records #0-#2 (all of them)\n"
+    assert(result.text == "Log " ~ id ~ ": 3 records in 2 groups by time in steps of 1 h, records [#0, #3) (all of them)\n"
         ~ "2025-11-03T14:00:00.000+05:30  1  (first #0, last #0)\n"
         ~ "2025-11-03T15:00:00.000+05:30  2  (first #1, last #2)", result.text);
 }
@@ -1401,7 +1401,7 @@ unittest
         f.close();
     const id = f.openLogcat();
     assert(notesOf(f.countBy(`{"log": ` ~ id ~ `, "group_by": "level", "limit": 1}`)) == ["Log " ~ id
-        ~ ": 60 records in 2 groups by level, records #0-#59 (all of them)"]);
+        ~ ": 60 records in 2 groups by level, records [#0, #60) (all of them)"]);
     assert(notesOf(f.countBy(`{"log": ` ~ id ~ `, "group_by": "tag", "from": 500}`)) == ["Log " ~ id
         ~ ": no records from #500: the log has 60 records"]);
 }
@@ -1426,7 +1426,7 @@ unittest
     r = f.top(`{"log": ` ~ id ~ `}`);
     assert(r.structured["records"].integer == 20 && r.text.canFind("Counted 5 records more since the last call"), r.text);
 
-    r = f.top(`{"log": ` ~ id ~ `, "from": 1, "to": 3}`);
+    r = f.top(`{"log": ` ~ id ~ `, "from": 1, "to": 4}`);
     assert(r.structured["records"].integer == 0 && r.text.canFind("Records before #5 are gone"), r.text);
 }
 
@@ -1476,7 +1476,7 @@ unittest
     const result = count.answer(query, UTC());
     const data = result.structured;
     assert("counting" !in data && !data["complete"].boolean && data["stopped"].boolean);
-    assert(data["records"].integer == scanned && data["from"].integer == 0 && data["to"].integer == scanned - 1);
+    assert(data["records"].integer == scanned && data["from"].integer == 0 && data["to"].integer == scanned);
     assert(result.text.canFind("stopped: the stream needed the room") && !result.text.canFind("for the full count"),
         result.text);
 

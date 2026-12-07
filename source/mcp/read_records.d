@@ -1,6 +1,6 @@
 //! The tool read_records: records of a log by their numbers, one line each (mcp/record_text).
 //! A piece of the log (start, limit), the records around one (around, before, after) or
-//! those named (records: `1200-1210, 1300`, as search gives them). It reads what is loaded;
+//! those named (records: `[1200, 1211), 1300`, intervals [from, to) as search gives them). It reads what is loaded;
 //! of the rest it says how far the load has got, or that the log ends there. Of a stream whose
 //! head went it reads the records left, a piece from the first of them.
 module mcp.read_records;
@@ -22,7 +22,7 @@ Tool readRecordsTool(SessionLogs logs, immutable TimeZone zone)
         description: "Read records of a log by their numbers, one line each: `#number | value | value`, the "
             ~ "values in the order of the columns (get_columns describes them). Give one of: start (a piece "
             ~ "of the log from this record, up to limit records), around (the records before and after one), "
-            ~ "records (numbers and ranges, `1200-1210, 1300`, as search gives them). Long texts are cut at "
+            ~ "records (numbers and intervals [from, to), to excluded: `[1200, 1211), 1300`, as search gives them). Long texts are cut at "
             ~ "max_chars; read one record with a larger max_chars to see all of it. Record numbers are the "
             ~ "same whatever is filtered in the window.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
@@ -33,7 +33,7 @@ Tool readRecordsTool(SessionLogs logs, immutable TimeZone zone)
                 "description": "With around: records before it"},
             "after": {"type": "integer", "minimum": 0, "maximum": 100, "default": 10,
                 "description": "With around: records after it"},
-            "records": {"type": "string", "description": "Records and ranges, both ends included: 1200-1210, 1300"},
+            "records": {"type": "string", "description": "Records and intervals [from, to), to excluded: [1200, 1211), 1300"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50,
                 "description": "The most records to read"},
             "columns": {"type": "array", "items": {"type": "string"},
@@ -353,7 +353,7 @@ unittest
     const id = f.openText(100);
     const result = f.call(`{"log": ` ~ id.to!string ~ `, "start": 10, "limit": 3}`);
     assert(!result.isError);
-    assert(result.text == "Log " ~ id.to!string ~ ", records 10-12 of 100\n"
+    assert(result.text == "Log " ~ id.to!string ~ ", records [10, 13) of 100\n"
         ~ "# | payload\n"
         ~ "#10 | line 10 of the test log\n"
         ~ "#11 | line 11 of the test log\n"
@@ -378,16 +378,16 @@ unittest
         f.close();
     const id = f.openText(100).to!string;
     const around = f.call(`{"log": ` ~ id ~ `, "around": 50, "before": 2, "after": 1}`);
-    assert(around.text.canFind(", records 48-51 of 100\n") && around.text.canFind("\n#48 | ")
+    assert(around.text.canFind(", records [48, 52) of 100\n") && around.text.canFind("\n#48 | ")
         && around.text.canFind("\n#51 | ") && !around.text.canFind("#52"));
     const edge = f.call(`{"log": ` ~ id ~ `, "around": 1, "before": 5, "after": 0}`);
-    assert(edge.text.canFind(", records 0-1 of 100\n"));
+    assert(edge.text.canFind(", records [0, 2) of 100\n"));
 
-    const named = f.call(`{"log": ` ~ id ~ `, "records": "#7-8, 3"}`);
-    assert(named.text.canFind(", records 3, 7-8 of 100\n#") && named.structured["records"].array.length == 3);
+    const named = f.call(`{"log": ` ~ id ~ `, "records": "[#7, 9), 3"}`);
+    assert(named.text.canFind(", records 3, [7, 9) of 100\n#") && named.structured["records"].array.length == 3);
     assert(!named.text.canFind("More:"));
-    const cut = f.call(`{"log": ` ~ id ~ `, "records": "0-99", "limit": 2}`);
-    assert(cut.text.canFind(", records 0-1 of 100\n") && cut.text.canFind("\nShown 2 of 100 records asked; the rest from #2"));
+    const cut = f.call(`{"log": ` ~ id ~ `, "records": "[0, 100)", "limit": 2}`);
+    assert(cut.text.canFind(", records [0, 2) of 100\n") && cut.text.canFind("\nShown 2 of 100 records asked; the rest from #2"));
     assert(cut.structured["rest"].integer == 2 && "next" !in cut.structured.object);
 }
 
@@ -402,7 +402,7 @@ unittest
         f.close();
     const id = f.openText(100).to!string;
     const tail = f.call(`{"log": ` ~ id ~ `, "start": 98, "limit": 5}`);
-    assert(tail.text.canFind(", records 98-99 of 100\n") && tail.text.endsWith("\nEnd of the log: it has 100 records"));
+    assert(tail.text.canFind(", records [98, 100) of 100\n") && tail.text.endsWith("\nEnd of the log: it has 100 records"));
     assert("next" !in tail.structured.object);
     const past = f.call(`{"log": ` ~ id ~ `, "start": 500}`);
     assert(past.text == "Log " ~ id ~ ", no records from #500\nEnd of the log: it has 100 records", past.text);
@@ -434,7 +434,7 @@ unittest
         f.close();
     const id = f.openText(10).to!string;
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "start": 1, "around": 5}`); }).canFind("one of start, around, records"));
-    assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "records": "5-3"}`); }).canFind("reversed"));
+    assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "records": "[5, 4)"}`); }).canFind("reversed"));
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "limit": 0}`); }).canFind("1 or more"));
     assert(errorOf(() { f.call(`{"log": 999}`); }).canFind("no log with id 999"));
 }
@@ -483,7 +483,7 @@ unittest
     assert(piece.text.canFind("\nMore: start=" ~ shown.to!string ~ " (the answer reached its size limit)"), piece.text);
     assert(piece.structured["next"].integer == shown);
 
-    const named = readRecords(f.logs, UTC(), parseJSON(`{"log": ` ~ id ~ `, "records": "0-49"}`), 100);
+    const named = readRecords(f.logs, UTC(), parseJSON(`{"log": ` ~ id ~ `, "records": "[0, 50)"}`), 100);
     assert(named.text.canFind("records asked; the rest from #"), named.text);
 }
 
@@ -500,7 +500,7 @@ unittest
     const many = f.call(`{"log": ` ~ id ~ `, "start": 0, "limit": 5000, "max_chars": 100000, "columns": ["payload"]}`);
     assert(many.structured["records"].array.length == 500 && many.text.canFind("\nMore: start=500"), many.text);
     const around = f.call(`{"log": ` ~ id ~ `, "around": 500, "before": 1000, "after": 1000, "limit": 500}`);
-    assert(around.text.canFind(", records 400-600 of 1,000\n"), around.text);
+    assert(around.text.canFind(", records [400, 601) of 1,000\n"), around.text);
     assert(around.text.canFind("\nbefore and after are at most 100: read further with start"), around.text);
 }
 
@@ -563,9 +563,9 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100).to!string;
-    assert(notesOf(f.call(`{"log": ` ~ id ~ `, "start": 10, "limit": 3}`)) == ["Log " ~ id ~ ", records 10-12 of 100",
+    assert(notesOf(f.call(`{"log": ` ~ id ~ `, "start": 10, "limit": 3}`)) == ["Log " ~ id ~ ", records [10, 13) of 100",
         "More: start=13"]);
-    assert(notesOf(f.call(`{"log": ` ~ id ~ `, "start": 98}`)) == ["Log " ~ id ~ ", records 98-99 of 100",
+    assert(notesOf(f.call(`{"log": ` ~ id ~ `, "start": 98}`)) == ["Log " ~ id ~ ", records [98, 100) of 100",
         "End of the log: it has 100 records"]);
 }
 
@@ -594,11 +594,11 @@ unittest
     assert(numbers(r) == [8, 9, 10] && !notesOf(r).canFind(gone), "nothing asked is gone");
     r = read(`, "around": 4, "before": 2, "after": 2`);
     assert(numbers(r) == [5, 6] && notesOf(r).canFind(gone));
-    r = read(`, "records": "0-2, 4-6, 9"`);
+    r = read(`, "records": "[0, 3), [4, 7), 9"`);
     assert(numbers(r) == [5, 6, 9] && notesOf(r).canFind(gone));
-    r = read(`, "records": "0-6, 9", "limit": 2`);
+    r = read(`, "records": "[0, 7), 9", "limit": 2`);
     assert(notesOf(r).canFind("Shown 2 of 3 records asked; the rest from #9"), "of those left");
-    r = read(`, "records": "1-3"`);
+    r = read(`, "records": "[1, 4)"`);
     assert(numbers(r) == [] && notesOf(r).canFind(gone));
     r = read(`, "start": 18`);
     assert(numbers(r) == [18, 19] && r.text.canFind("The stream has 20 records so far"), r.text);

@@ -96,7 +96,7 @@ private string description(Duration time, size_t tableRows)
         ~ "synchronous, no await; no files, network or console. "
         ~ format!"It runs for %s at most, one at a time with the searches of all agents.\n"(timeText(time))
         ~ "  logs(n)                    the log n (the id open_log and list_logs give): not a set; its records are "
-        ~ "log.records(), all of them (log.records(from, to): those numbered from to to). Its properties: "
+        ~ "log.records(), all of them (log.records(from, to): those numbered [from, to), to excluded). Its properties: "
         ~ "number(), count() (how many records it has), growing() (more may come: a stream, a file written on "
         ~ "or not read whole), firstRecordNumber() (of a stream, those before it are gone), columns() (as "
         ~ "get_columns writes them: id, title, kind, time), timeKind() (absolute, local, localnoyear, sinceboot, "
@@ -116,7 +116,8 @@ private string description(Duration time, size_t tableRows)
         ~ "one log (relate logs by time)\n"
         ~ "  set.after(r), set.before(r) the records of a set after / before the record r (not it): a record "
         ~ "(set.at(k)) or its number in the log\n"
-        ~ "  set.records(from, to)      the records of a set numbered from to to, both included\n"
+        ~ "  set.records(from, to)      the records of a set numbered [from, to), to excluded: set.records(n, n + 1) the "
+        ~ "record n\n"
         ~ "  set.rank(r)                the position of the record r in a set, or null if it is not in it\n"
         ~ "  set.timeRange(from, to)    the records of a set with a time from to to, UTC, [from, to): to excluded (a "
         ~ "record on the bound of two ranges in a row is in the second; the records of the time t: timeRange(t, +t + "
@@ -187,14 +188,14 @@ private string description(Duration time, size_t tableRows)
         ~ "maxSpanMs: 2000}).overLimit() the requests answered after 2 s\n"
         ~ "  set.gapRuns(gapMs, {key, group, column}) spans: the runs of records of a set with at most gapMs between "
         ~ "neighbours (with a key, of each value apart)\n"
-        ~ "  spans.count(), spans.at(k), spans.slice(offset, limit) how many; the span k, {first, last, start, "
-        ~ "duration, status, depth} (record numbers, a time or milliseconds since boot, milliseconds, closed / "
+        ~ "  spans.count(), spans.at(k), spans.slice(offset, limit) how many; the span k, {first, length, start, "
+        ~ "duration, status, depth} (its first record and how many it reaches over: [first, first + length), a time or milliseconds since boot, milliseconds, closed / "
         ~ "unclosed / orphanClose / overLimit, how deep it is nested), or null; a part of them\n"
         ~ "  spans.unclosed(), spans.orphans(), spans.overLimit() the blocks not closed to the end of the log; the "
         ~ "closings with no opening; the blocks longer than maxSpanMs\n"
         ~ "  spans.atDepth(min, max)    the spans nested min to max deep (0: in none)\n"
         ~ "  spans.starts(), spans.ends() a record set of their first / last records\n"
-        ~ format!("  spans.durations()          a table of the spans: log, first, last, start, duration, status, depth, "
+        ~ format!("  spans.durations()          a table of the spans: log, first, length, start, duration, status, depth, "
             ~ "the fields of their key; %s spans at most: slice() more. With a key it reads the first record of each "
             ~ "span: keep it in a variable, not durations() in a loop\n")(tableRows)
         ~ "  s.overlapping(t), s.containing(t), s.during(t) the spans of s that share a time with a span of t, "
@@ -645,7 +646,7 @@ unittest
         f.close();
     const id = f.openStream(5);
     const result = f.call(Fixture.program(`return logs(` ~ id ~ `).count();`));
-    assert(result.text == "5\nLog " ~ id ~ " is a stream: its records up to #4 were read, more may have come",
+    assert(result.text == "5\nLog " ~ id ~ " is a stream: its records before #5 were read, more may have come",
         result.text);
 }
 
@@ -833,7 +834,7 @@ unittest
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
     foreach (word; [".first(", ".last(", ".union(", ".intersection(", ".difference(", ".after(", ".before(",
-            ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "both included", "to excluded"])
+            ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "[from, to)", "to excluded"])
         assert(tool.description.canFind(word), word);
 }
 
@@ -1076,12 +1077,12 @@ unittest
     const blocks = f.call(Fixture.program(`return logs(` ~ a ~ `).records().blocks(text(re("AA")), text(re("BB")));`,
         `"name": "b"`));
     assert(!blocks.isError && blocks.text.startsWith("2 spans of log " ~ a ~ " (UTC)")
-        && blocks.text.canFind("#0 … #1 | 2023-11-14T22:13:20.000+00:00 | 2500 ms | closed | 0")
+        && blocks.text.canFind("[#0, #2) | 2023-11-14T22:13:20.000+00:00 | 2500 ms | closed | 0")
         && blocks.text.canFind("Kept as \"b\""), blocks.text);
     assert(blocks.structured["kind"].str == "spans" && blocks.structured["saved"].str == "b");
     const zoned = f.call(Fixture.program(`logs(` ~ a ~ `).setTimeZone(120); return logs(` ~ a
         ~ `).records().blocks(text(re("AA")), text(re("BB")));`));
-    assert(!zoned.isError && zoned.text.canFind("#0 … #1 | 2023-11-14T20:13:20.000+00:00"), "by the zone given: "
+    assert(!zoned.isError && zoned.text.canFind("[#0, #2) | 2023-11-14T20:13:20.000+00:00"), "by the zone given: "
         ~ zoned.text);
     f.call(Fixture.program(`logs(` ~ a ~ `).setTimeZone(null); return 0;`));
     const again = f.call(Fixture.program(`return saved("b").orphans().starts();`));

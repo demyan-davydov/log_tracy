@@ -109,7 +109,7 @@ private ToolResult listAttachments(SessionLogs logs, const JSONValue arguments, 
         const end = min(last, from + limit);
         text = format!"Log %s: %s attachment%s"(id, total, total == 1 ? "" : "s");
         if (from > first || end < last)
-            text ~= from < end ? format!", shown #%s-#%s"(from, end - 1) : format!", none from #%s"(from);
+            text ~= from < end ? format!", shown [#%s, #%s)"(from, end) : format!", none from #%s"(from);
         // Their first bytes tell their kind: each opened, read and closed in turn
         size_t[] ids;
         foreach (i; from .. end)
@@ -274,8 +274,8 @@ package ToolResult saveAttachment(SessionLogs logs, string home, const JSONValue
         throw new ToolError(format!"log %s has no attachments: format %s doesn't carry files"(log, info.format.name));
     const first = list.length ? list[0].id : 0;
     if (id < first || id - first >= list.length)
-        throw new ToolError(list.length ? format!"log %s has no attachment %s; its attachments: %s-%s"(log, id,
-            first, first + list.length - 1) : format!"log %s has no attachments"(log));
+        throw new ToolError(list.length ? format!"log %s has no attachment %s; its attachments: [%s, %s)"(log, id,
+            first, first + list.length) : format!"log %s has no attachments"(log));
     const a = list[id - first];
     if (a.state == AttachmentState.sending)
         throw new ToolError(sendingText(a, info));
@@ -336,7 +336,7 @@ package ToolResult saveAttachment(SessionLogs logs, string home, const JSONValue
         text ~= a.size ? format!"%,d of %,d bytes: the file is incomplete"(written, a.size)
             : format!"%,d bytes: the file is incomplete"(written);
         if (a.packets > a.inTurn)
-            text ~= format!", packets %s-%s are not in the log"(a.inTurn + 1, a.packets);
+            text ~= format!", packets [%s, %s) are not in the log"(a.inTurn + 1, a.packets + 1);
         if (a.state == AttachmentState.failed)
             text ~= format!" (the sender reported error %s)"(a.error);
     }
@@ -555,7 +555,7 @@ unittest
     assert(errorOf({ x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 0, "path": "`
         ~ buildPath(x.f.folder, "no", "such", "a.bin") ~ `"}`); }).canFind("doesn't exist"));
     assert(errorOf({ x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 4, "path": "` ~ target ~ `"}`); })
-        .canFind("log " ~ log ~ " has no attachment 4; its attachments: 0-3"));
+        .canFind("log " ~ log ~ " has no attachment 4; its attachments: [0, 4)"));
 }
 
 @("save_attachment: an incomplete file up to its first missing packet; nothing of a file without its start")
@@ -573,7 +573,7 @@ unittest
     const part = buildPath(x.f.folder, "part.bin");
     const r = x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 3, "path": "` ~ part ~ `"}`);
     assert(cast(const(ubyte)[]) read(part) == [1, 2, 3, 4, 5, 6]);
-    assert(r.text.canFind("6 of 9 bytes: the file is incomplete, packets 3-3 are not in the log"), r.text);
+    assert(r.text.canFind("6 of 9 bytes: the file is incomplete, packets [3, 4) are not in the log"), r.text);
     assert(!r.structured["whole"].boolean && r.structured["size"].integer == 9);
 
     const none = buildPath(x.f.folder, "none.bin");
@@ -700,8 +700,8 @@ unittest
         x.f.close();
     const log = x.f.openComplete("a.dlt", attachmentsLog()).to!string;
     assert(notesOf(x.call("list_attachments", `{"log": ` ~ log ~ `, "start": 1, "limit": 2}`)) == ["Log " ~ log
-        ~ ": 4 attachments, shown #1-#2", "More: start=3"]);
+        ~ ": 4 attachments, shown [#1, #3)", "More: start=3"]);
     const saved = notesOf(x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 3, "path": "`
         ~ buildPath(x.f.folder, "part.bin") ~ `"}`));
-    assert(saved.length == 1 && saved[0].canFind("the file is incomplete, packets 3-3 are not in the log"), saved[0]);
+    assert(saved.length == 1 && saved[0].canFind("the file is incomplete, packets [3, 4) are not in the log"), saved[0]);
 }

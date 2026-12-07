@@ -410,10 +410,10 @@ unittest
     import utils.interval_set : Interval;
 
     auto t = TestEvaluation([one: storeOf(30)]);
-    auto a = numbers(all(t.evaluation, one), 3, 9);
+    auto a = numbers(all(t.evaluation, one), 3, 10);
     a.caveats = Caveats(null, true);
     assert(count(a).value == Number(7) && count(a).caveats == a.caveats);
-    const spans = Caveated!SpanSet(SpanSet.of([Span(one, Interval(0, 1)), Span(one, Interval(4, 9))],
+    const spans = Caveated!SpanSet(SpanSet.of([Span(one, 0, 2), Span(one, 4, 6)],
         [LogReading(LogRef(one, 1), 30)], Key.none));
     assert(count(spans).value == Number(2));
 }
@@ -441,7 +441,7 @@ unittest
     assert(fieldNames(table) == ["value", "count", "records"]);
     assert(column(table, "value") == ["seven", "-"] && column(table, "count") == ["5", "25"]);
     assert(column(table, "records")[0] == "[0, 7, 14, 21, 28]");
-    assert(groupBy(t.evaluation, numbers(all(t.evaluation, one), 7, 7), Grouping.byExtract(
+    assert(groupBy(t.evaluation, numbers(all(t.evaluation, one), 7, 8), Grouping.byExtract(
         PortableRegex.parse(`(seven)`), 1)).value.rowCount == 1, "no row of no key without such records");
 }
 

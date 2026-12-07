@@ -16,7 +16,8 @@ import log_core.log_message : LogMessage;
 import core.time : Duration, seconds;
 import mcp.job_call : ToolWork;
 import mcp.jobs : JobWork, Jobs, Release;
-import mcp.record_range : Nothing, PreparedRange, RecordQuery;
+import mcp.record_range : Nothing, PreparedRange, RecordQuery, rangesData, recordsText;
+import utils.interval_set : Interval, intervalsText;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.record_text : RecordLine, answerBudget;
 import mcp.session : CallContext, notedResult, Tool, ToolResult;
@@ -45,7 +46,7 @@ Tool searchTool(SessionLogs logs, Jobs jobs, immutable TimeZone zone, Duration w
             ~ "levels by name (fatal ... verbose), durations in seconds, as read_records shows them. "
             ~ "mode records (the default) gives the records, a long text shown around the match; ids only "
             ~ "their numbers as ranges (cheaper: read them later with read_records records); count only how "
-            ~ "many. Searches from..to (record numbers, both included), backward with reverse (the last error "
+            ~ "many. Searches [from, to) (record numbers, to excluded), backward with reverse (the last error "
             ~ "before a record: to and reverse). It stops at limit and says where to go on. A long search "
             ~ "answers what it found so far and goes on in the background: the call it says to make next picks "
             ~ "it up. Several regexes in one query are slow.",
@@ -58,8 +59,8 @@ Tool searchTool(SessionLogs logs, Jobs jobs, immutable TimeZone zone, Duration w
                 "include": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/condition"}}},
                 "exclude": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/condition"}}}}},
             "from": {"type": "integer", "minimum": 0, "description": "First record searched"},
-            "to": {"type": "integer", "minimum": 0, "description": "Last record searched"},
-            "reverse": {"type": "boolean", "default": false, "description": "Search from to back to from"},
+            "to": {"type": "integer", "minimum": 1, "description": "End of the records searched, excluded: the last is to - 1"},
+            "reverse": {"type": "boolean", "default": false, "description": "Search from the record before to back to from"},
             "mode": {"type": "string", "enum": ["records", "ids", "count"], "default": "records"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50,
                 "description": "The most records (ids: ranges) to give"},
@@ -133,11 +134,11 @@ struct SearchQuery
         return query;
     }
 
-    //! @returns the record the scan starts from: `from`, or `to` backward. A search going on
-    //!   answers a query that starts further on (its continuation) from its matches
+    //! @returns the record the scan starts from: `from`, or the last one (before `to`) backward. A
+    //!   search going on answers a query that starts further on (its continuation) from its matches
     size_t start() const pure nothrow @nogc
     {
-        return reverse ? to : from;
+        return reverse ? last : from;
     }
 
     //! @returns what the scan of the query is, as a key of its job: everything it finds by,
@@ -145,7 +146,7 @@ struct SearchQuery
     //!   count keeps its start: a count continued by a range would be summed by the model
     string scanKey() const
     {
-        JSONValue key = ["end": JSONValue(reverse ? from : to)];
+        JSONValue key = ["end": JSONValue(reverse ? from : last)];
         range.keyInto(key);
         key["reverse"] = reverse;
         key["mode"] = cast(int) mode;
@@ -442,7 +443,7 @@ final class PreparedSearch : ToolWork
         if (_answered)
             return false;
         synchronized (_lock)
-            return _reverse ? (_scan.finished || !_range.openEnd) && query.to > _range.last && _range.last + 1 < available
+            return _reverse ? (_scan.finished || !_range.openEnd) && query.last > _range.last && _range.last + 1 < available
                 : _scan.wentThrough && _range.behind(available);
     }
 
@@ -589,7 +590,7 @@ final class PreparedSearch : ToolWork
         if (stopped)
             data["stopped"] = true;
         data["from"] = cast(long)(nothingYet ? answerFirst : searchedFirst);
-        data["to"] = cast(long)(nothingYet ? answerLast : searchedLast);
+        data["to"] = cast(long)(nothingYet ? answerLast : searchedLast) + 1; // [from, to)
         if (reverse)
             data["reverse"] = true;
         if (_range.cutByLoad)
@@ -598,19 +599,19 @@ final class PreparedSearch : ToolWork
         const stopText = byBudget ? " (the answer reached its size limit)" : byLimit ? " (the limit)" : "";
         auto text = format!"Log %s: %,d %s"(query.log, matches, matches == 1 ? "match" : "matches");
         if (mode == SearchMode.ids)
-            text ~= format!" in %s range%s"(ranges, ranges == 1 ? "" : "s") ~ stopText ~ " (ends included)";
+            text ~= format!" in %s range%s"(ranges, ranges == 1 ? "" : "s") ~ stopText;
         else
             text ~= stopText;
         if (nothingYet)
-            text ~= format!" so far: records #%s-#%s are being searched"(answerFirst, answerLast);
+            text ~= format!" so far: records %s are being searched"(recordsText(answerFirst, answerLast + 1));
         else
-            text ~= format!" in records #%s-#%s"(searchedFirst, searchedLast);
+            text ~= " in records " ~ recordsText(searchedFirst, searchedLast + 1);
         if (reverse)
             text ~= ", searched backward";
         if (searching && !nothingYet)
-            text ~= format!" so far, of #%s-#%s; still searching"(answerFirst, answerLast);
+            text ~= format!" so far, of %s; still searching"(recordsText(answerFirst, answerLast + 1));
         if (stopped)
-            text ~= format!", of #%s-#%s; stopped: the stream needed the room of its records"(answerFirst, answerLast);
+            text ~= format!", of %s; stopped: the stream needed the room of its records"(recordsText(answerFirst, answerLast + 1));
         // Later blocks scanned while an earlier one is not (a thread slowed down): the search
         // isn't idle, though it goes on from where it searched in order
         if (searching && looked > found.scanned)
@@ -638,11 +639,12 @@ final class PreparedSearch : ToolWork
                     r = [r[1], r[0]];
                 shown.reverse;
             }
-            const list = format!"%-(%s, %)"(shown.map!(r => r[0] == r[1] ? format!"%s"(r[0]) : format!"%s-%s"(r[0], r[1])));
+            const intervals = shown.map!(r => Interval(r[0], r[1])).array;
+            const list = intervalsText(intervals);
             if (list.length)
                 rows = "\n" ~ list;
             data["ids"] = list;
-            data["ranges"] = shown.map!(r => JSONValue([cast(long) r[0], cast(long) r[1]])).array;
+            data["ranges"] = rangesData(intervals);
             break;
         case SearchMode.count:
             break;
@@ -653,7 +655,8 @@ final class PreparedSearch : ToolWork
             // same search going on in the background answers it
             import std.algorithm.comparison : min;
 
-            const next = recordAt(min(cut ? lastShown + 1 : nothingYet ? p : found.scanned, n - 1));
+            // Backward the next record searched is the last of the next call: its to is the one after it
+            const next = recordAt(min(cut ? lastShown + 1 : nothingYet ? p : found.scanned, n - 1)) + (reverse ? 1 : 0);
             tail ~= format!"\nMore: %s=%s"(reverse ? "to" : "from", next);
             data["next"] = cast(long) next;
             if (searching)
@@ -678,9 +681,9 @@ final class PreparedSearch : ToolWork
     {
         if (_reverse)
         {
-            if (query.to < _range.first)
+            if (query.last < _range.first)
                 return false;
-            p = query.to >= _range.last ? 0 : _range.last - query.to;
+            p = query.last >= _range.last ? 0 : _range.last - query.last;
         }
         else
         {
@@ -788,14 +791,14 @@ unittest
     const id = f.openText(100);
     const result = f.call(`{"log": ` ~ id ~ `, "regex": "line 1[0-2] "}`);
     assert(!result.isError);
-    assert(result.text == "Log " ~ id ~ ": 3 matches in records #0-#99 (all of them)\n"
+    assert(result.text == "Log " ~ id ~ ": 3 matches in records [#0, #100) (all of them)\n"
         ~ "# | payload\n"
         ~ "#10 | line 10 of the test log\n"
         ~ "#11 | line 11 of the test log\n"
         ~ "#12 | line 12 of the test log", result.text);
     auto data = result.structured;
     assert(data["log"].integer == id.to!long && data["matches"].integer == 3 && data["complete"].boolean);
-    assert(data["from"].integer == 0 && data["to"].integer == 99 && "next" !in data.object);
+    assert(data["from"].integer == 0 && data["to"].integer == 100 && "next" !in data.object, "[from, to)");
     assert(data["records"].array.length == 3 && data["records"][0]["record"].integer == 10);
 }
 
@@ -810,18 +813,20 @@ unittest
         f.close();
     const id = f.openText(100);
     const first = f.call(`{"log": ` ~ id ~ `, "regex": "line 1[0-9] ", "limit": 3}`);
-    assert(first.text.canFind(": 3 matches (the limit) in records #0-#12\n"), first.text);
+    assert(first.text.canFind(": 3 matches (the limit) in records [#0, #13)\n"), first.text);
     assert(first.text.canFind("\nMore: from=13"), first.text);
     assert(first.structured["next"].integer == 13 && !first.structured["complete"].boolean);
 
-    const back = f.call(`{"log": ` ~ id ~ `, "regex": "line", "to": 50, "reverse": true, "limit": 2}`);
-    assert(back.text.canFind(": 2 matches (the limit) in records #49-#50, searched backward\n"), back.text);
+    const back = f.call(`{"log": ` ~ id ~ `, "regex": "line", "to": 51, "reverse": true, "limit": 2}`);
+    assert(back.text.canFind(": 2 matches (the limit) in records [#49, #51), searched backward\n"), back.text);
     assert(back.text.canFind("\n#50 | line 50") && back.text.canFind("\n#49 | line 49"));
-    assert(back.text.canFind("\nMore: to=48"), back.text);
-    assert(back.structured["next"].integer == 48);
+    assert(back.text.canFind("\nMore: to=49"), back.text);
+    assert(back.structured["next"].integer == 49, "the next record searched backward, 48, before it: to excluded");
+    const on = f.call(`{"log": ` ~ id ~ `, "regex": "line", "to": 49, "reverse": true, "limit": 2}`);
+    assert(on.text.canFind("\n#48 | line 48") && on.text.canFind("\n#47 | line 47") && !on.text.canFind("#49 |"), on.text);
 
-    const rest = f.call(`{"log": ` ~ id ~ `, "regex": "line 1[0-9] ", "from": 13, "to": 15}`);
-    assert(rest.text.canFind(": 3 matches in records #13-#15 (all of them)"), rest.text);
+    const rest = f.call(`{"log": ` ~ id ~ `, "regex": "line 1[0-9] ", "from": 13, "to": 16}`);
+    assert(rest.text.canFind(": 3 matches in records [#13, #16) (all of them)"), rest.text);
 }
 
 @("search: ids gives the numbers as ranges, count only how many")
@@ -834,17 +839,17 @@ unittest
         f.close();
     const id = f.openText(100);
     const ids = f.call(`{"log": ` ~ id ~ `, "regex": "line (1[0-4]|3[01]|50) ", "mode": "ids"}`);
-    assert(ids.text == "Log " ~ id ~ ": 8 matches in 3 ranges (ends included) in records #0-#99 (all of them)\n"
-        ~ "10-14, 30-31, 50", ids.text);
-    assert(ids.structured["ids"].str == "10-14, 30-31, 50" && ids.structured["ranges"].array.length == 3);
-    assert(ids.structured["ranges"][0][0].integer == 10 && ids.structured["ranges"][0][1].integer == 14);
+    assert(ids.text == "Log " ~ id ~ ": 8 matches in 3 ranges in records [#0, #100) (all of them)\n"
+        ~ "[10, 15), [30, 32), 50", ids.text);
+    assert(ids.structured["ids"].str == "[10, 15), [30, 32), 50" && ids.structured["ranges"].array.length == 3);
+    assert(ids.structured["ranges"][0][0].integer == 10 && ids.structured["ranges"][0][1].integer == 15);
 
     const cut = f.call(`{"log": ` ~ id ~ `, "regex": "line (1[0-4]|3[01]|50) ", "mode": "ids", "limit": 2}`);
     assert(cut.text.canFind(": 7 matches in 2 ranges (the limit)"), cut.text);
-    assert(cut.text.canFind("\n10-14, 30-31\nMore: from=32"), cut.text);
+    assert(cut.text.canFind("\n[10, 15), [30, 32)\nMore: from=32"), cut.text);
 
     const count = f.call(`{"log": ` ~ id ~ `, "regex": "7", "mode": "count"}`);
-    assert(count.text == "Log " ~ id ~ ": 19 matches in records #0-#99 (all of them)", count.text);
+    assert(count.text == "Log " ~ id ~ ": 19 matches in records [#0, #100) (all of them)", count.text);
     assert(count.structured["matches"].integer == 19 && "records" !in count.structured.object);
 }
 
@@ -875,7 +880,8 @@ unittest
         f.close();
     const id = f.openText(10);
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `}`); }) == "give a regex, a filter or both");
-    assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "regex": "a", "from": 5, "to": 2}`); }).canFind("from 5 is after to 2"));
+    assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "regex": "a", "from": 5, "to": 3}`); }).canFind("to 3 is not after from 5"));
+    assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "regex": "a", "from": 5, "to": 5}`); }).canFind("to excluded"));
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "regex": "a", "mode": "all"}`); }).canFind("records, ids, count"));
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "regex": "a", "column": "ecu"}`); }).canFind(`no column "ecu"`));
     assert(errorOf(() { f.call(`{"log": ` ~ id ~ `, "regex": "(a"}`); }).length);
@@ -893,8 +899,8 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(10);
-    const result = f.call(`{"log": ` ~ id ~ `, "regex": "line 9 ", "from": 5, "to": 500}`);
-    assert(result.text.canFind(": 1 match in records #5-#9 (all of them)"), result.text);
+    const result = f.call(`{"log": ` ~ id ~ `, "regex": "line 9 ", "from": 5, "to": 501}`);
+    assert(result.text.canFind(": 1 match in records [#5, #10) (all of them)"), result.text);
     const past = f.call(`{"log": ` ~ id ~ `, "regex": "line", "from": 50}`);
     assert(past.text == "Log " ~ id ~ ": no records from #50: the log has 10 records", past.text);
 }
@@ -934,11 +940,11 @@ unittest
     assert(waiting.text.startsWith("Log " ~ id ~ " is loading ") && waiting.text.canFind("partial: true"), waiting.text);
     assert(waiting.structured["loading"].boolean && !waiting.structured["complete"].boolean);
 
-    const within = f.call(`{"log": ` ~ id ~ `, "regex": "line 1", "to": 15, "mode": "count"}`);
-    assert(within.text == "Log " ~ id ~ ": 7 matches in records #0-#15 (all of them)", within.text);
+    const within = f.call(`{"log": ` ~ id ~ `, "regex": "line 1", "to": 16, "mode": "count"}`);
+    assert(within.text == "Log " ~ id ~ ": 7 matches in records [#0, #16) (all of them)", within.text);
 
     const partial = f.call(`{"log": ` ~ id ~ `, "regex": "line 1", "partial": true, "mode": "count"}`);
-    assert(partial.text.canFind(": 11 matches in records #0-#19 (all of them)\nOnly the 20 records loaded so far "
+    assert(partial.text.canFind(": 11 matches in records [#0, #20) (all of them)\nOnly the 20 records loaded so far "
         ~ "were searched: loading "), partial.text);
     assert(partial.structured["partial"].boolean);
 
@@ -959,7 +965,7 @@ unittest
     const result = f.callWithBudget(`{"log": ` ~ id ~ `, "regex": "line"}`, 100);
     const taken = result.structured["records"].array.length;
     assert(taken > 0 && taken < 10, result.text);
-    assert(result.text.canFind("matches (the answer reached its size limit) in records #0-#"), result.text);
+    assert(result.text.canFind("matches (the answer reached its size limit) in records [#0, #"), result.text);
     assert(result.structured["next"].integer == taken && !result.structured["complete"].boolean);
 }
 
@@ -972,11 +978,11 @@ unittest
     const id = f.openText(100);
     const query = `{"log": ` ~ id ~ `, "regex": "line ([0-3]?[0-9]|[6-8][0-9]) ", "mode": "ids"`;
     const forward = f.call(query ~ `}`);
-    assert(forward.structured["ids"].str == "0-39, 60-89", forward.text);
+    assert(forward.structured["ids"].str == "[0, 40), [60, 90)", forward.text);
     const backward = f.call(query ~ `, "reverse": true}`);
-    assert(backward.structured["ids"].str == "0-39, 60-89", backward.text);
+    assert(backward.structured["ids"].str == "[0, 40), [60, 90)", backward.text);
     const one = f.call(query ~ `, "reverse": true, "limit": 1}`);
-    assert(one.structured["ids"].str == "60-89" && one.structured["next"].integer == 59, one.text);
+    assert(one.structured["ids"].str == "[60, 90)" && one.structured["next"].integer == 60, one.text);
 }
 
 version (unittest)
@@ -1055,12 +1061,12 @@ unittest
     }
     bool cut;
     const fromTwo = search.answer(continued, 1000, UTC(), cut);
-    assert(cut && fromTwo.text.canFind(": 3 matches (the limit) in records #2-#4\n"), fromTwo.text);
+    assert(cut && fromTwo.text.canFind(": 3 matches (the limit) in records [#2, #5)\n"), fromTwo.text);
     assert(fromTwo.text.canFind("\nMore: from=5"), fromTwo.text);
     const first = SearchQuery.parse(parseJSON(base ~ `}`));
     assert(search.adopt(first), "the first call asked again fits");
     const fromZero = search.answer(first, 1000, UTC(), cut);
-    assert(cut && fromZero.text.canFind(": 3 matches (the limit) in records #0-#2\n"), fromZero.text);
+    assert(cut && fromZero.text.canFind(": 3 matches (the limit) in records [#0, #3)\n"), fromZero.text);
     assert(fromZero.structured["next"].integer == 3);
     assert(!search.adopt(SearchQuery.parse(parseJSON(base ~ `, "from": 6}`))), "past its last match");
 }
@@ -1084,7 +1090,7 @@ unittest
     assert(!search.finished, "cancelled before its first block");
     bool cut;
     const answer = search.answer(query, 1000, UTC(), cut);
-    assert(answer.text.canFind("records #0-#99 are being searched") && answer.text.canFind("More: from=0"), answer.text);
+    assert(answer.text.canFind("records [#0, #100) are being searched") && answer.text.canFind("More: from=0"), answer.text);
 
     const asked = f.call(`{"log": ` ~ id ~ `, "regex": "line", "from": 500}`);
     assert(asked.text.canFind("no records from #500"), "answered without a scan");
@@ -1137,7 +1143,7 @@ unittest
     auto turn = new TurnHeld(f.scans);
     const call = `{"log": ` ~ id ~ `, "regex": "line 1[0-2] "}`;
     const waited = f.call(call);
-    assert(waited.text == "Log " ~ id ~ ": 0 matches so far: records #0-#99 are being searched\n"
+    assert(waited.text == "Log " ~ id ~ ": 0 matches so far: records [#0, #100) are being searched\n"
         ~ "More: from=0 (the search goes on: that call picks it up)", waited.text);
     assert(waited.structured["searching"].boolean && waited.structured["next"].integer == 0);
     assert(f.jobs.length == 1);
@@ -1148,7 +1154,7 @@ unittest
     turn.release();
     f.tool = searchTool(f.logs, f.jobs, UTC(), 5.seconds); // waits long enough now
     const all = f.call(call);
-    assert(all.text.canFind(": 3 matches in records #0-#99 (all of them)"), all.text);
+    assert(all.text.canFind(": 3 matches in records [#0, #100) (all of them)"), all.text);
     assert(f.jobs.length == 0, "answered for good: the job goes");
 }
 
@@ -1168,17 +1174,17 @@ unittest
     const call = `{"log": ` ~ id ~ `, "regex": "line", "limit": 5`;
     f.call(call ~ `}`);
     auto going = searchGoingOn(f, call ~ `}`);
-    synchronized (going._lock) // as if it had scanned #0-#29 and found #10 and #20
+    synchronized (going._lock) // as if it had scanned [#0, #30) and found #10 and #20
     {
         going._scan.take(10);
         going._scan.take(20);
         going._scan.scannedTo(30);
     }
     const first = f.call(call ~ `}`);
-    assert(first.text.canFind(": 2 matches in records #0-#29 so far, of #0-#99; still searching"), first.text);
+    assert(first.text.canFind(": 2 matches in records [#0, #30) so far, of [#0, #100); still searching"), first.text);
     assert(first.text.canFind("\nMore: from=30 (the search goes on"), first.text);
     const next = f.call(call ~ `, "from": 30}`);
-    assert(next.text == "Log " ~ id ~ ": 0 matches so far: records #30-#99 are being searched\n"
+    assert(next.text == "Log " ~ id ~ ": 0 matches so far: records [#30, #100) are being searched\n"
         ~ "More: from=30 (the search goes on: that call picks it up)", next.text);
     assert(f.jobs.length == 1 && searchGoingOn(f, call ~ `}`) is going, "the same job");
     f.call(call ~ `, "from": 50}`);
@@ -1211,7 +1217,7 @@ unittest
     auto going = searchGoingOn(f, call ~ `}`);
     going._looked.add(60); // later blocks scanned while the first one is not
     const first = f.call(call ~ `}`);
-    assert(first.text.canFind(": 0 matches so far: records #0-#99 are being searched, 60 of 100 looked at\n"),
+    assert(first.text.canFind(": 0 matches so far: records [#0, #100) are being searched, 60 of 100 looked at\n"),
         first.text);
     assert(first.structured["next"].integer == 0 && first.structured["looked_at"].integer == 60,
         "on from what was searched in order: nothing is skipped");
@@ -1223,7 +1229,7 @@ unittest
         going._scan.scannedTo(30);
     }
     const more = f.call(call ~ `}`);
-    assert(more.text.canFind(": 1 match in records #0-#29 so far, of #0-#99; still searching, 60 of 100 looked at"),
+    assert(more.text.canFind(": 1 match in records [#0, #30) so far, of [#0, #100); still searching, 60 of 100 looked at"),
         more.text);
     going._looked.add(30);
     synchronized (going._lock)
@@ -1278,9 +1284,9 @@ unittest
         f.close();
     const id = f.openText(100);
     assert(notesOf(f.call(`{"log": ` ~ id ~ `, "regex": "line 1[0-9] ", "limit": 3}`)) == ["Log " ~ id
-        ~ ": 3 matches (the limit) in records #0-#12", "More: from=13"]);
-    assert(notesOf(f.call(`{"log": ` ~ id ~ `, "regex": "line 1", "mode": "ids", "to": 12}`)) == ["Log " ~ id
-        ~ ": 4 matches in 2 ranges (ends included) in records #0-#12 (all of them)"]);
+        ~ ": 3 matches (the limit) in records [#0, #13)", "More: from=13"]);
+    assert(notesOf(f.call(`{"log": ` ~ id ~ `, "regex": "line 1", "mode": "ids", "to": 13}`)) == ["Log " ~ id
+        ~ ": 4 matches in 2 ranges in records [#0, #13) (all of them)"]);
     assert(notesOf(f.call(`{"log": ` ~ id ~ `, "regex": "line", "from": 500}`)) == ["Log " ~ id
         ~ ": no records from #500: the log has 100 records"]);
 }
@@ -1302,13 +1308,13 @@ unittest
     enum gone = "Records before #5 are gone: the stream keeps only its latest ones";
 
     auto r = ask("");
-    assert(r.structured["ids"].str == "5-19" && r.structured["from"].integer == 5, r.text);
+    assert(r.structured["ids"].str == "[5, 20)" && r.structured["from"].integer == 5, r.text);
     assert(notesOf(r).canFind(gone) && r.structured["goneBefore"].integer == 5);
-    assert(ask(`, "reverse": true`).structured["ids"].str == "5-19");
+    assert(ask(`, "reverse": true`).structured["ids"].str == "[5, 20)");
     assert(!notesOf(ask(`, "from": 5`)).canFind(gone));
-    r = ask(`, "from": 1, "to": 3`);
+    r = ask(`, "from": 1, "to": 4`);
     assert(r.structured["matches"].integer == 0 && r.structured["complete"].boolean && notesOf(r).canFind(gone), r.text);
-    assert(ask(`, "from": 3, "to": 6`).structured["ids"].str == "5-6");
+    assert(ask(`, "from": 3, "to": 7`).structured["ids"].str == "[5, 7)");
     r = ask(`, "from": 30`);
     assert(r.text.canFind("no records from #30 yet: the stream has 20 records so far"), r.text);
 }
@@ -1356,9 +1362,9 @@ unittest
     auto work = f.jobs.onlyWork;
     assert(found("") == 19 && f.jobs.onlyWork is work, "nothing came: the same search");
     f.growStream(id, 20, 25);
-    assert(found(`, "to": 19`) == 19 && f.jobs.onlyWork is work, "asked up to where it looked: the same search");
+    assert(found(`, "to": 20`) == 19 && f.jobs.onlyWork is work, "asked up to where it looked: the same search");
     assert(found("") == 24);
-    assert(found(`, "to": 10`) == 10);
+    assert(found(`, "to": 11`) == 10);
 }
 
 @("search: backward from a record, still searching, then from the end: not picked up from the search of the first")
@@ -1378,7 +1384,7 @@ unittest
     ToolResult ask(string more) => search(f.logs, f.jobs, UTC(), 1.msecs, 10_000,
         parseJSON(`{"log": ` ~ id ~ `, "regex": "line", "reverse": true` ~ more ~ `}`), CallContext.init);
 
-    assert(ask(`, "to": 10`).structured["searching"].boolean);
+    assert(ask(`, "to": 11`).structured["searching"].boolean);
     auto first = f.jobs.onlyWork;
     ask("");
     auto second = f.jobs.onlyWork;
@@ -1402,7 +1408,7 @@ unittest
         parseJSON(`{"log": ` ~ id ~ `, "regex": "line", "limit": 1, "reverse": true` ~ more ~ `}`), CallContext.init)
         .structured["records"].array[0]["record"].integer;
 
-    assert(found(`, "to": 10`) == 10);
+    assert(found(`, "to": 11`) == 10);
     assert(found("") == 19);
 }
 
@@ -1425,7 +1431,7 @@ unittest
     import std.conv : to;
 
     const last = ask(`, "from": ` ~ next.to!string, 10_000).structured;
-    assert(last["complete"].boolean && last["to"].integer == 24 && last["records"].array[$ - 1]["record"].integer == 24);
+    assert(last["complete"].boolean && last["to"].integer == 25 && last["records"].array[$ - 1]["record"].integer == 24);
 }
 
 @("search: of a stream with no record left, nothing to search, and said")
@@ -1483,7 +1489,7 @@ unittest
     const result = search.answer(query, 10_000, UTC(), cut);
     const data = result.structured;
     assert("searching" !in data && !data["complete"].boolean && data["stopped"].boolean);
-    assert(data["next"].integer == scanned && data["to"].integer == scanned - 1 && data["matches"].integer == scanned);
+    assert(data["next"].integer == scanned && data["to"].integer == scanned && data["matches"].integer == scanned);
     assert(result.text.canFind("\nMore: from=" ~ scanned.to!string) && !result.text.canFind("goes on")
         && !result.text.canFind("still searching"), result.text);
     assert(result.text.canFind("stopped: the stream needed the room"), result.text);

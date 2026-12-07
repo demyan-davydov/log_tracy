@@ -256,8 +256,8 @@ version (unittest)
         import log_algebra.spans : Span;
         import utils.interval_set : Interval;
 
-        const all = SpanSet.of([Span(DocumentId(3), Interval(0, 4)), Span(DocumentId(3), Interval(6, 9)),
-            Span(DocumentId(3), Interval(12, 12))], [LogReading(LogRef(DocumentId(3), 2), 100)], Key.none);
+        const all = SpanSet.of([Span(DocumentId(3), 0, 5), Span(DocumentId(3), 6, 4),
+            Span(DocumentId(3), 12, 1)], [LogReading(LogRef(DocumentId(3), 2), 100)], Key.none);
         return TestSpans(all, all.withSpans(all.spans[0 .. 2]));
     }
 }

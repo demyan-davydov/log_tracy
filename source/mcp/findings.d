@@ -7,6 +7,7 @@
 module mcp.findings;
 
 import mcp.logs : SessionLogs;
+import mcp.record_range : rangesData, recordsText;
 import mcp.session : notedResult, Tool, ToolError, ToolResult;
 import log_core.log_format : FormatChoice;
 import std.json : JSONValue;
@@ -147,7 +148,7 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "log": {"type": "integer", "description": "Id of the log"},
             "records": {"type": ["string", "integer"],
-                "description": "A record number, or records and ranges, both ends included: 1200-1210, 1300"},
+                "description": "A record number, or records and intervals [from, to), to excluded: [1200, 1211), 1300"},
             "comment": {"type": "string", "maxLength": 4000,
                 "description": "What the records show, in the language of your conversation with the user"}},
             "required": ["log", "records", "comment"]}`),
@@ -221,7 +222,7 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
             throw new ToolError(`argument "records": ` ~ e.msg);
     }
     if (records.empty)
-        throw new ToolError(`argument "records" names no records: give numbers or ranges, like 1200-1210, 1300`);
+        throw new ToolError(`argument "records" names no records: give numbers or intervals [from, to), to excluded, like [1200, 1211), 1300`);
 
     const info = logs.info(log);
     const available = info.state.records;
@@ -232,8 +233,8 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
         if (!info.state.loaded)
             throw new ToolError(format!"log %s has %,d records loaded so far (%s): #%s is not loaded yet"(log,
                 available, loadStatus(info), last));
-        throw new ToolError(available > left ? format!"log %s has %,d records: #%s-#%s"(log, available - left, left,
-            available - 1) : format!"log %s has no records"(log));
+        throw new ToolError(available > left ? format!"log %s has %,d records: %s"(log, available - left, recordsText(left,
+            available)) : format!"log %s has no records"(log));
     }
     const goneAsked = records.intervals[0].first < left;
     if (goneAsked)
@@ -245,7 +246,7 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
     const intervals = cast(immutable(Interval)[]) records.intervals;
     const finding = findings.add(FindingLog(log, info.generation, info.path, info.choice, info.stamp), intervals,
         comment);
-    auto text = format!"Finding %s: log %s, %s"(finding.id, log, recordsText(finding));
+    auto text = format!"Finding %s: log %s, %s"(finding.id, log, findingRecordsText(finding));
     auto result = ToolResult(text, JSONValue(["id": JSONValue(cast(long) finding.id), "log": JSONValue(cast(long) log),
         "records": rangesData(finding.records), "count": JSONValue(cast(long) finding.count)]));
     if (goneAsked)
@@ -291,7 +292,7 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
     {
         const generation = f.log.id in generations;
         const closed = generation is null, renumbered = !closed && *generation != f.log.generation;
-        auto line = format!"Finding %s: log %s, %s"(f.id, f.log.id, recordsText(f));
+        auto line = format!"Finding %s: log %s, %s"(f.id, f.log.id, findingRecordsText(f));
         if (closed)
             line ~= format!" (log %s is closed)"(f.log.id);
         else if (renumbered)
@@ -334,23 +335,14 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
     return notedResult(text, rows, tail, data);
 }
 
-// The records of a finding as text: `record 19`, `records 3-5, 12 (4 records)`
-private string recordsText(in Finding f)
+// The records of a finding as text: `record 19`, `records [3, 6), 12 (4 records)`
+private string findingRecordsText(in Finding f)
 {
     import std.format : format;
     import utils.interval_set : intervalsText;
 
     const list = intervalsText(f.records);
     return f.count == 1 ? "record " ~ list : format!"records %s (%,d records)"(list, f.count);
-}
-
-// Intervals as the data of an answer: [[first, last], ...], as search gives them
-private JSONValue rangesData(in Interval[] records)
-{
-    JSONValue[] ranges;
-    foreach (i; records)
-        ranges ~= JSONValue([JSONValue(cast(long) i.first), JSONValue(cast(long) i.last)]);
-    return JSONValue(ranges);
 }
 
 version (unittest)
@@ -441,8 +433,8 @@ unittest
     scope (exit)
         x.f.close();
     const log = x.f.openText(20);
-    const r = x.call("add_finding", `{"log": ` ~ log ~ `, "records": "#12, 3-5", "comment": "Сбой здесь"}`);
-    assert(r.text == "Finding 1: log " ~ log ~ ", records 3-5, 12 (4 records)", r.text);
+    const r = x.call("add_finding", `{"log": ` ~ log ~ `, "records": "#12, [3, 6)", "comment": "Сбой здесь"}`);
+    assert(r.text == "Finding 1: log " ~ log ~ ", records [3, 6), 12 (4 records)", r.text);
     assert(r.structured["id"].integer == 1 && r.structured["count"].integer == 4);
     assert(x.findings.list[0].comment == "Сбой здесь");
     {
@@ -458,12 +450,15 @@ unittest
     const n = x.call("add_finding", `{"log": ` ~ log ~ `, "records": 19, "comment": "last"}`);
     assert(n.text == "Finding 2: log " ~ log ~ ", record 19", n.text);
 
-    assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "18-20", "comment": "x"}`); })
-        == "log " ~ log ~ " has 20 records: #0-#19");
+    assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "[18, 21)", "comment": "x"}`); })
+        == "log " ~ log ~ " has 20 records: [#0, #20)");
     assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "a", "comment": "x"}`); })
         .canFind(`argument "records"`));
     assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "", "comment": "x"}`); })
         .canFind("no records"));
+    const empty = errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "[5, 5)", "comment": "x"}`); });
+    assert(empty.canFind("names no records") && empty.canFind("[1200, 1211), 1300"),
+        "an empty interval names none; the hint is in the form the tool reads: " ~ empty);
     assert(errorOf({ x.call("add_finding", `{"log": 99, "records": "1", "comment": "x"}`); })
         .canFind("no log with id 99"));
     assert(x.findings.list.length == 2, "nothing added by the errors");
@@ -493,13 +488,13 @@ unittest
         x.f.close();
     assert(x.call("list_findings", `{}`).text == "No findings yet: add_finding adds one");
     const first = x.f.openText(20), second = x.f.open("second.log", cast(const(ubyte)[]) "a\nb\n").to!string;
-    x.call("add_finding", `{"log": ` ~ first ~ `, "records": "1-2", "comment": "one\ntwo"}`);
+    x.call("add_finding", `{"log": ` ~ first ~ `, "records": "[1, 3)", "comment": "one\ntwo"}`);
     x.call("add_finding", `{"log": ` ~ second ~ `, "records": "0", "comment": "other"}`);
     const all = x.call("list_findings", `{}`);
-    assert(all.text == "2 findings\nFinding 1: log " ~ first ~ ", records 1-2 (2 records): one\ntwo\n"
+    assert(all.text == "2 findings\nFinding 1: log " ~ first ~ ", records [1, 3) (2 records): one\ntwo\n"
         ~ "Finding 2: log " ~ second ~ ", record 0: other", all.text);
     assert(all.structured["findings"].array.length == 2);
-    assert(all.structured["findings"][0]["records"].array[0].array[1].integer == 2);
+    assert(all.structured["findings"][0]["records"].array[0].array[1].integer == 3, "[from, to): to excluded");
     const ofSecond = x.call("list_findings", `{"log": ` ~ second ~ `}`);
     assert(ofSecond.structured["findings"].array.length == 1 && ofSecond.text.canFind("Finding 2"));
 
@@ -603,21 +598,21 @@ unittest
         x.f.close();
     const id = x.f.openStream(20);
     string add(string records) => `{"log": ` ~ id ~ `, "records": "` ~ records ~ `", "comment": "c"}`;
-    x.call("add_finding", add("2-3"));
-    x.call("add_finding", add("4-8"));
+    x.call("add_finding", add("[2, 4)"));
+    x.call("add_finding", add("[4, 9)"));
     x.call("add_finding", add("10"));
     assert(x.f.trimStream(id, 5) == 5);
 
     auto listed = x.call("list_findings", "{}");
-    assert(listed.text.canFind("record") && listed.text.canFind("2-3 (2 records) (gone: the stream keeps only its latest records)"),
+    assert(listed.text.canFind("record") && listed.text.canFind("[2, 4) (2 records) (gone: the stream keeps only its latest records)"),
         listed.text);
-    assert(listed.text.canFind("4-8 (5 records) (those before #5 are gone)"), listed.text);
+    assert(listed.text.canFind("[4, 9) (5 records) (those before #5 are gone)"), listed.text);
     const items = listed.structured["findings"].array;
     assert(items[0]["goneBefore"].integer == 5 && items[1]["goneBefore"].integer == 5 && "goneBefore" !in items[2].object);
 
-    const added = x.call("add_finding", add("3-6"));
-    assert(added.structured["count"].integer == 2 && added.text.canFind("records 5-6"), added.text);
+    const added = x.call("add_finding", add("[3, 7)"));
+    assert(added.structured["count"].integer == 2 && added.text.canFind("records [5, 7)"), added.text);
     assert(added.text.canFind("Records before #5 are gone"));
-    assert(errorOf({ x.call("add_finding", add("1-3")); }).canFind("Records before #5 are gone"));
-    assert(errorOf({ x.call("add_finding", add("30")); }).canFind("#5-#19"));
+    assert(errorOf({ x.call("add_finding", add("[1, 4)")); }).canFind("Records before #5 are gone"));
+    assert(errorOf({ x.call("add_finding", add("30")); }).canFind("[#5, #20)"));
 }

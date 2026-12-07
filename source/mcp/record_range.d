@@ -24,7 +24,7 @@ struct RecordQuery
     string column; // the column of the regex; empty: the text of the record (ColumnKind.Payload)
     JSONValue filter; // `{include, exclude}` as given; null: none
     size_t from;
-    size_t to = size_t.max; // the last record read; size_t.max: to the end
+    size_t last = size_t.max; // the last record read, the one before `to` given ([from, to)); size_t.max: to the end
     bool partial; // while the log loads, the records loaded only
 
     //! @returns the selection of the arguments of a call, read by `args` (made with names)
@@ -43,10 +43,13 @@ struct RecordQuery
             query.filter = *filter;
         query.from = cast(size_t) args.integer("from", 0, 0, long.max);
         if (args.has("to"))
-            query.to = cast(size_t) args.integer("to", 0, long.max);
+        {
+            const to = cast(size_t) args.integer("to", 0, long.max);
+            if (to <= query.from)
+                throw new ToolError(format!"to %s is not after from %s: [from, to), to excluded"(to, query.from));
+            query.last = to - 1;
+        }
         query.partial = args.flag("partial", false);
-        if (query.to < query.from)
-            throw new ToolError(format!"from %s is after to %s"(query.from, query.to));
         return query;
     }
 
@@ -79,6 +82,24 @@ string loadingText(in LogInfo info, size_t available, string what)
 
     return format!("Log %s is %s. %s again once it is loaded, give a range within the %,d records loaded (to), "
         ~ "or pass partial: true to %s them now")(info.id.toInt, loadStatus(info), what.asCapitalized, available, what);
+}
+
+//! @returns the records [from, to) as an answer says them: `[#10, #20)`, to excluded
+string recordsText(size_t from, size_t to)
+{
+    import std.format : format;
+
+    return format!"[#%s, #%s)"(from, to);
+}
+
+//! @returns intervals of records as the data of an answer: [[from, to], ...], to excluded, as
+//!   the answers give them all
+JSONValue rangesData(R)(R intervals)
+{
+    JSONValue[] ranges;
+    foreach (i; intervals)
+        ranges ~= JSONValue([JSONValue(cast(long) i.first), JSONValue(cast(long) i.last + 1)]);
+    return JSONValue(ranges);
 }
 
 //! Why a selection has nothing to scan
@@ -134,7 +155,7 @@ struct PreparedRange
 
         const available = lease.records.length;
         const loaded = info.state.loaded;
-        if (query.from >= available || query.to >= available)
+        if (query.from >= available || query.last >= available)
         {
             if (!loaded && !query.partial)
                 return cast(void)(nothing = Nothing.loading);
@@ -142,11 +163,11 @@ struct PreparedRange
                 return cast(void)(nothing = Nothing.pastEnd);
         }
         const left = lease.records.first;
-        if (left == available || query.to < left)
+        if (left == available || query.last < left)
             return cast(void)(nothing = Nothing.gone);
         first = query.from < left ? left : query.from;
-        last = query.to < available ? query.to : available - 1;
-        openEnd = (!loaded || goesOn(info)) && query.to >= available;
+        last = query.last < available ? query.last : available - 1;
+        openEnd = (!loaded || goesOn(info)) && query.last >= available;
     }
 
     //! @returns true if the range asked went past the records loaded (partial)

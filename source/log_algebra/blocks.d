@@ -26,13 +26,13 @@ Span[] pairBlocks(DocumentId log, const(MarkedRecord)[] rows, BlockRules rules, 
 {
     import log_algebra.clock : minus;
     import log_algebra.spans : noTime, SpanStatus;
-    import utils.interval_set : Interval;
 
     Span spanOf(in MarkedRecord first, uint last, SpanStatus status, uint depth)
     {
         Span span;
         span.log = log;
-        span.records = Interval(first.record, last);
+        span.first = first.record;
+        span.length = size_t(last) - first.record + 1; // in size_t: of [0, uint.max] too
         span.time.start = first.timed ? first.ns : noTime;
         span.block.status = status;
         span.block.depth = depth;
@@ -121,7 +121,7 @@ version (unittest)
         import std.algorithm.sorting : sort;
 
         auto spans = pairBlocks(DocumentId(1), rows, BlockRules(open, close, maxSpan), lastRecord);
-        spans.sort!((a, b) => a.records.first < b.records.first);
+        spans.sort!((a, b) => a.first < b.first);
         return spans;
     }
 }

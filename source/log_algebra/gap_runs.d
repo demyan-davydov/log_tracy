@@ -21,7 +21,6 @@ Span[] gapRunsOf(Point)(DocumentId log, const(Point)[] points, long gap, bool ke
 in (keyed ? is(typeof(Point.init.key)) : true, "a run by a key of points without one")
 {
     import log_algebra.clock : minus;
-    import utils.interval_set : Interval;
 
     // The run going of each key, by its number (0 without one): grown as keys come
     static struct Going
@@ -47,7 +46,7 @@ in (keyed ? is(typeof(Point.init.key)) : true, "a run by a key of points without
             // record after one far back
             if (minus(point.ns, run.time.end) <= gap)
             {
-                run.records.last = point.record;
+                run.length = point.record - run.first + 1;
                 if (point.ns < run.time.start)
                     run.time.start = point.ns;
                 if (point.ns > run.time.end)
@@ -58,7 +57,8 @@ in (keyed ? is(typeof(Point.init.key)) : true, "a run by a key of points without
         }
         Span span;
         span.log = log;
-        span.records = Interval(point.record, point.record);
+        span.first = point.record;
+        span.length = 1;
         span.time = SpanTime(point.ns, point.ns);
         going[key] = Going(true, span);
     }
@@ -77,7 +77,7 @@ version (unittest)
         import std.algorithm.sorting : sort;
 
         auto spans = gapRunsOf(DocumentId(1), points, gap, keyed);
-        spans.sort!((a, b) => a.records.first < b.records.first);
+        spans.sort!((a, b) => a.first < b.first);
         return spans;
     }
 }
