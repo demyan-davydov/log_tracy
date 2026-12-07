@@ -139,8 +139,13 @@ export const cancelArchive = path => { xcall("cancelArchive", path); };
 // Reopens a lost file in the same tab: why it can't be, "" if it was reopened
 export const retryDocument = docId => message(xcall("retryDocument", docId));
 // Opens the file of a document anew in its tab in the format `formatId` (formats()), detected
-// again if "": why it can't be, "" if it was (the tab is then reset: DocumentPane.reopened)
-export const reopenAs = (docId, formatId) => message(xcall("reopenAs", docId, formatId));
+// again if "": { docId } the tab shows then (another one if the records are others: the panel moves
+// to it, DocumentPane.retarget; the tab is reset either way: DocumentPane.reopened), or { error }:
+// why it can't be
+export const reopenAs = (docId, formatId) => {
+    const result = xcall("reopenAs", docId, formatId);
+    return typeof result === "number" ? { docId: result } : { error: message(result) };
+};
 // The formats a log can be opened as by hand: [{ id, name, shortName }]
 export const formats = () => parsed(xcall("getFormats"), []);
 // Takes the documents on while a modal dialog holds the loop of the window (modal-processing.js):

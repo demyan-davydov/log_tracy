@@ -200,7 +200,8 @@ export class DocumentPane {
     // @param splitters - { rows } the splitter starts with; collapsed: the bottom
     //   panel starts collapsed, expanding to searchPanelHeight (panel-sizes.js)
     // @param host - what the panel asks of the window:
-    //   closeTab(docId), refreshTabs(), theme() -> "light" | "dark",
+    //   closeTab(docId), refreshTabs(), moved(from, to): the panel shows the document `to` now
+    //   (retarget), theme() -> "light" | "dark",
     //   tableFontSize() -> % of the normal font of the tables,
     //   shortcutText(command) -> the text of the shortcut of a menu command ("⌘J"),
     //   bottomPanelChanged(shown) - the bottom panel was collapsed or expanded,
@@ -232,9 +233,8 @@ export class DocumentPane {
             cancelled: () => this.filterPanel.showResult("") });
         this.search = new SearchViewTable(docId, { table: $(".log-table-slot.search-view"), status: $(".search-status"),
             progress: $(".search-progress"), isStream: () => this.stream !== null });
-        // A row the user selects in one table is shown in the other (followSelection): D tells the row chosen (`logTableRowChosen`)
         this.follower = new SelectionFollower(table => this.followSelection(table));
-        for (const table of this.tables) table.logTable.rowChosen = (id, delayed) => this.rowChosen(table, delayed);
+        this.hearRowsChosen();
 
         this.filterPanel = new FilterPanel(this.root.$(".filter-page"), docId, {
             theme: () => host.theme(),
@@ -251,6 +251,33 @@ export class DocumentPane {
 
     get tables() {
         return [this.main, this.search];
+    }
+
+    // A row the user selects in one table is shown in the other (followSelection): D tells the row chosen (`logTableRowChosen`)
+    hearRowsChosen() {
+        for (const table of this.tables) table.logTable.rowChosen = (id, delayed) => this.rowChosen(table, delayed);
+    }
+
+    // The tab shows another document, `docId` (its format changed to one of other records,
+    // backend.reopenAs): the panel stays, with its page and its layout, and works with that one from
+    // now on; the window moves it to the id in its panels (host.moved). Its log tables are made
+    // anew: D binds each by its element to its document; the one that had the keys gives them to its
+    // new table. The history of Go to Message goes: its numbers are of the records before. reopened() follows
+    retarget(docId) {
+        const from = this.docId;
+        this.docId = docId;
+        this.follower.cancel();
+        this.jumps = [];
+        const focused = document.$(":focus");
+        const keys = this.tables.find(table => isInside(focused, table.logTable.element)) ?? null;
+        for (const table of this.tables) table.retarget(docId);
+        if (keys) keys.logTable.element.state.focus = true; // a status view over it takes them on its update
+        this.hearRowsChosen();
+        this.hostSearchTable(); // a new table attaches as its page is shown or not
+        this.filterPanel.docId = docId;
+        this.searchBar.docId = docId;
+        this.attachments.docId = docId;
+        this.host.moved(from, docId);
     }
 
     // The machines of the document show other views (a snapshot of the
@@ -586,9 +613,10 @@ export class DocumentPane {
     // Opens the file of the log anew in this tab in the format `formatId` ("": detected again);
     // refused: why, next to `near`
     reopenAs(formatId, near = this.root) {
-        const error = backend.reopenAs(this.docId, formatId);
-        if (error) showNotice(near, error);
-        else this.reopened();
+        const result = backend.reopenAs(this.docId, formatId);
+        if (result.error) return showNotice(near, result.error);
+        if (result.docId !== this.docId) this.retarget(result.docId);
+        this.reopened();
     }
 
     // The FIBEX of the head (fileInfoHeader `fibex`, null for a log that takes none) in `cell`, on the line
@@ -774,7 +802,8 @@ export class DocumentPane {
     }
 
     // The file was opened anew in this tab (Retry, a file truncated by a rotation, a log of
-    // another format told by its first bytes): a new document with the same id. Its first rows
+    // another format told by its first bytes, Reopen as): a new document, with the same id or
+    // another one the panel moved to (retarget). Its first rows
     // start at the top, its filters are restored (no message of a command before), it has no
     // search yet unless `sameLog` (the same bytes read another way): the query runs again
     reopened(sameLog = false) {

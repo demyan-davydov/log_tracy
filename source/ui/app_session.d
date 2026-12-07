@@ -80,6 +80,14 @@ struct OpenResult
     string archive; // the path it is listed by (its first volume, whichever was opened), when listing
 }
 
+/// The result of opening the file of a tab anew in another format (AppSession.reopenAs): the
+/// document the tab shows then, or why it can't be
+struct ReopenResult
+{
+    DocumentId docId; // invalid on failure
+    string error; // for the user; "" on success
+}
+
 /// What the script is told of why a file could not be opened: "system" (no file, no right, ...: no
 /// format to choose), "unrecognized" (no format knows the data) or "unreadable" (the format asked
 /// for does not read it): told by the exception, the registry throws "unrecognized" for detection and
@@ -520,7 +528,7 @@ final class AppSession
         // A document another holder (an AI session) holds without a tab: the tab is given to it,
         // if it reads the records asked for and isn't done for; a stream is not connected again
         const saved = savedFormat(_settings.recentFiles, path);
-        const held = heldToJoin(path, request, saved);
+        const held = heldToJoin(path, request);
         if (held.isValid)
         {
             joinTab(held, path);
@@ -651,21 +659,100 @@ final class AppSession
         return true;
     }
 
-    /// Opens the file of a document anew in its tab, in the format picked by hand (its id; the
-    /// variant and the encoding are those the file has for it), or detected again if `formatId`
-    /// is empty. Like Retry the script resets the tab when it is told "".
-    /// Returns: why it can't be, "" if the document was replaced by a freshly opened one
-    string reopenAs(int id, string formatId)
+    /// Opens the file of the tab `id` anew, in the format picked by hand (its id; the variant and
+    /// the encoding are those the file has for it), or detected again if `formatId` is empty; its
+    /// anchors dropped, its filters kept. The same records (FormatChange.decoding) are read anew
+    /// into the same document, as Retry. Other records are another document, under another id,
+    /// in the place of the tab: one another holder holds already (an AI session) if it reads them
+    /// (heldToJoin), else one opened now (over the capture of a stream or of a file being
+    /// unpacked). The document the tab had is let go as by closing it (closeDocument): another
+    /// holder keeps it as it is, its id, its records and their numbers.
+    /// Returns: the document of the tab then (the script moves its panel to it if it is another
+    /// one, and resets it), or why it can't be (the tab as it was)
+    ReopenResult reopenAs(int id, string formatId)
     {
+        import std.stdio : writeln;
+
         const docId = findDocument(id);
         if (!docId.isValid)
-            return _catalog.translate(uiText("the document is not open"));
-        const had = _documents.doc(docId).formatChoice;
+            return ReopenResult(DocumentId.init, _catalog.translate(uiText("the document is not open")));
+        const path = sourcePathOf(docId);
+        auto current = _documents.doc(docId);
+        const had = current.formatChoice;
         auto choice = FormatChoice(formatId);
         if (had.id == formatId)
             choice.descriptions = had.descriptions; // the same format still decodes by them
-        return reopen(docId, choice, formatId.length ? ChoiceOrigin.picked : ChoiceOrigin.given, true,
-            AnchorsOnReopen.dropped);
+        const origin = formatId.length ? ChoiceOrigin.picked : ChoiceOrigin.given;
+
+        // A document of the records asked another holds without a tab: the tab moves to it, nothing
+        // is read anew. Not for the format the tab has picked again: that asks to read the file anew
+        // (`pick` matches by the id alone: one decoded without the descriptions of the tab would do)
+        const held = formatId == had.id ? DocumentId.init : heldToJoin(path, FormatRequest.pick(formatId));
+        if (held.isValid)
+        {
+            const filters = savedFiltersOf(docId);
+            replaceTab(docId, _documents.hold(held), DocumentUi.joined(_documents, held));
+            filterJoined(held, filters, null);
+            formatChanged(path, held);
+            writeln("Reopened document ", idOf(docId), " as document ", idOf(held), " held already: ", path);
+            return ReopenResult(held);
+        }
+
+        const openStart = MonoTime.currTime;
+        Document fresh;
+        try
+            fresh = openAnew(docId, choice, origin, true);
+        catch (Exception e)
+        {
+            writeln("Reopening failed for ", path, ": ", e.msg);
+            return ReopenResult(DocumentId.init, _catalog.translate(uiTextOf(e)));
+        }
+        if (formatChangeOf(had, fresh.formatChoice) != FormatChange.records)
+        {
+            const error = replaceDocument(docId, fresh, openStart, AnchorsOnReopen.dropped);
+            return error.length ? ReopenResult(DocumentId.init, error) : ReopenResult(docId);
+        }
+
+        // Other records: another document in the place of the tab
+        const filters = savedFiltersOf(docId);
+        const hold = _documents.add(fresh, path);
+        _loadStarted[hold.docId] = openStart; // its load goes on (BuildOffsetIndex)
+        replaceTab(docId, hold, new DocumentUi(_documents, hold.docId));
+        _documentUis[hold.docId].filters.restore(filters);
+        formatChanged(path, hold.docId);
+        writeln("Reopened document ", idOf(docId), " as document ", idOf(hold.docId), ": ", path, " (open: ",
+            MonoTime.currTime - openStart, ")");
+        return ReopenResult(hold.docId);
+    }
+
+    /// The filters the tab of `docId` has, as saved for its file; none if it has no UI side
+    private SavedFilter[] savedFiltersOf(DocumentId docId)
+    {
+        auto ui = _documentUis.get(docId, null);
+        return ui is null ? null : ui.filters.saved();
+    }
+
+    /// The file at `path` is shown in another format, by the document `docId`: the anchors of the file
+    /// go (they name records of the format before), the format is remembered for the file
+    private void formatChanged(string path, DocumentId docId)
+    {
+        bool toSave = forgetAnchors(path);
+        toSave = rememberFormat(path, rememberedChoice(_documents.doc(docId))) || toSave;
+        if (toSave)
+            settingsChanged();
+    }
+
+    /// The tab of `old` shows the document held by `hold` from now on, with the UI side `ui`: in
+    /// its place, active if it was; a save of a file sent in the log goes on for it. The document
+    /// before is let go as by closing its tab (letTabGo)
+    private void replaceTab(DocumentId old, DocumentHold hold, DocumentUi ui)
+    {
+        const replaced = _tabs.replace(old, hold.docId);
+        assert(replaced, "a tab of `old`, none of the new one");
+        _tabHolds[hold.docId] = hold;
+        _documentUis[hold.docId] = ui; // its machines start showing at once: their first views are queued
+        _saves.moved(old, hold.docId);
+        letTabGo(old);
     }
 
     /// Whether a document opened anew gets the anchors its file had
@@ -701,18 +788,44 @@ final class AppSession
     {
         import std.stdio : writeln;
 
+        const openStart = MonoTime.currTime;
+        Document fresh;
+        try
+            fresh = openAnew(docId, choice, origin, keepCapture);
+        catch (Exception e)
+        {
+            writeln("Reopening failed for ", sourcePathOf(docId), ": ", e.msg);
+            return _catalog.translate(uiTextOf(e));
+        }
+        return replaceDocument(docId, fresh, openStart, anchors);
+    }
+
+    /// The file of the document `docId` opened anew in the format `choice` (`origin`: where it
+    /// comes from), not yet in the store
+    /// @param keepCapture - over the same bytes where they can't be had again (a stream,
+    /// Document.reopenedOver), unless they are lost
+    /// @throws Exception if it can't be
+    private Document openAnew(DocumentId docId, FormatChoice choice, ChoiceOrigin origin, bool keepCapture)
+    {
+        // Runs on the UI thread and may block on a disk that has just been reconnected or removed
+        auto current = _documents.doc(docId);
+        auto fresh = keepCapture && !current.sourceLost ? current.reopenedOver(choice, origin) : null;
+        return fresh !is null ? fresh : _open(sourcePathOf(docId), choice, origin);
+    }
+
+    /// Puts `fresh`, the file of the document `docId` opened anew at `openStart`, in its place under
+    /// the same id (DocumentStore.replace), its filters restored, its anchors as `anchors` tells.
+    /// Returns: an error message for the UI, "" if it was replaced
+    private string replaceDocument(DocumentId docId, Document fresh, MonoTime openStart, AnchorsOnReopen anchors)
+    {
+        import std.stdio : writeln;
+
         const id = idOf(docId);
         const path = sourcePathOf(docId);
         const had = _documents.doc(docId).formatChoice;
+        bool taken; // fresh is the store's: it closes it
         try
         {
-            // Timings: both steps run on the UI thread and may block on a disk
-            // that has just been reconnected or removed
-            const openStart = MonoTime.currTime;
-            auto current = _documents.doc(docId);
-            auto fresh = keepCapture && !current.sourceLost ? current.reopenedOver(choice, origin) : null;
-            if (fresh is null)
-                fresh = _open(path, choice, origin);
             const openTime = MonoTime.currTime - openStart;
             _loadStarted[docId] = openStart; // its load starts anew
 
@@ -721,6 +834,7 @@ final class AppSession
             auto oldUi = _documentUis.get(docId, null);
             const filters = oldUi is null ? null : oldUi.filters.saved();
             auto old = _documents.replace(docId, fresh);
+            taken = true;
             // The files of the new log are numbered anew: a read of a text of the old one is no one's, and
             // would hold the old log till its end
             _textReads.giveUp(docId);
@@ -764,6 +878,8 @@ final class AppSession
         catch (Exception e)
         {
             writeln("Reopening failed for ", path, ": ", e.msg);
+            if (!taken)
+                fresh.destroy(); // nobody else would close it, nor join its indexing
             return _catalog.translate(uiTextOf(e));
         }
     }
@@ -1519,6 +1635,20 @@ final class AppSession
         {
             return _session.sharedTabs(selection);
         }
+
+        uint rememberedLog(string path)
+        {
+            return idOf(_session.rememberedDocument(path));
+        }
+    }
+
+    /// The document of the file at `path` that reads it in the format remembered for it (as an open
+    /// of the file asks, FormatRequest.remembered), with a tab or not, not one done for; invalid if
+    /// none. An AI session that opens the file takes it: of several documents of the file (a tab
+    /// moved to another format while a session held the one before), the one the user chose last
+    DocumentId rememberedDocument(string path)
+    {
+        return documentReading(path, FormatRequest.remembered, Tabbed.too);
     }
 
     /// The MCP section of the Settings dialog: the settings as in their file, "enabled" as it
@@ -1862,20 +1992,27 @@ final class AppSession
     /// filtered and searched goes
     private void joinTab(DocumentId docId, string path)
     {
+        putTab(_documents.hold(docId), DocumentUi.joined(_documents, docId));
+        // The anchors of a stream are its document's (saveAnchors)
+        filterJoined(docId, savedFilters(_settings.recentFiles, path),
+            isStreamAddress(path) ? null : savedAnchors(_settings.recentFiles, path));
+    }
+
+    /// The views of the document `docId` a tab has just joined, as of a log just opened, in one
+    /// request (Document.filterAnew): filtered by `saved`, `anchors` added to those it has, no search
+    private void filterJoined(DocumentId docId, const(SavedFilter)[] saved, const(size_t)[] anchors)
+    {
         import std.stdio : writeln;
 
-        putTab(_documents.hold(docId), DocumentUi.joined(_documents, docId));
         auto filters = _documentUis[docId].filters;
-        filters.take(savedFilters(_settings.recentFiles, path));
+        filters.take(saved);
         auto doc = _documents.doc(docId);
-        // The anchors of a stream are its document's (saveAnchors)
-        const anchors = isStreamAddress(path) ? null : savedAnchors(_settings.recentFiles, path);
         bool rebuilt;
         try
             rebuilt = doc.filterAnew(filters.viewFilter, anchors);
         catch (Exception e)
         {
-            writeln("Anchors of ", path, " not restored: ", e.msg);
+            writeln("Anchors of ", sourcePathOf(docId), " not restored: ", e.msg);
             rebuilt = doc.filterAnew(filters.viewFilter, null);
         }
         // The main view is complete as it is: the boxes are what it shows, a later filter cancelled
@@ -1885,15 +2022,31 @@ final class AppSession
     }
 
     /// A document of the log at `path` another holder holds without a tab, which a tab may be
-    /// given to for an open that asks `request` (`saved`: the choice the file is remembered
-    /// with): it isn't done for (DocumentState.doneFor: its tab could only be closed, and opening
+    /// given to for an open that asks `request` (documentReading): it isn't done for (DocumentState.doneFor: its tab could only be closed, and opening
     /// the log again would give it back) and reads the log as asked (FormatRequest.readBy). A
     /// lost one may: its tab retries it. Invalid if none
-    private DocumentId heldToJoin(string path, FormatRequest request, FormatChoice saved)
+    private DocumentId heldToJoin(string path, FormatRequest request)
     {
+        return documentReading(path, request, Tabbed.not);
+    }
+
+    /// Whether a document with a tab is taken by documentReading
+    private enum Tabbed : bool
+    {
+        not,
+        too,
+    }
+
+    /// The one rule of which open document of a file reads it as asked: a document of the log at
+    /// `path`, with no tab unless `tabbed` says, not done for, that reads it as `request` asks
+    /// (FormatRequest.readBy, by the choice the file is remembered with); invalid if none
+    private DocumentId documentReading(string path, FormatRequest request, Tabbed tabbed)
+    {
+        const saved = savedFormat(_settings.recentFiles, path);
         return _documents.findBySourcePath(path, (DocumentId id) {
             auto doc = _documents.doc(id);
-            return !_tabs.has(id) && !doc.state.doneFor && request.readBy(doc.formatChoice, doc.formatDetected, saved);
+            return (tabbed == Tabbed.too || !_tabs.has(id)) && !doc.state.doneFor
+                && request.readBy(doc.formatChoice, doc.formatDetected, saved);
         });
     }
 
@@ -1917,16 +2070,31 @@ final class AppSession
     private void closeDocument(DocumentId docId)
     {
         const path = sourcePathOf(docId);
-        _documentUis.remove(docId);
-        _loadStarted.remove(docId);
-        if (_tabs.remove(docId))
-            releaseTabHold(docId);
-        tellDocumentClosed(docId);
+        _tabs.remove(docId);
+        letTabGo(docId);
         if (path.length)
         {
             _settings.recentFiles = withFilesUsed(_settings.recentFiles, [path], nowMs());
             settingsChanged();
         }
+    }
+
+    /// What the tab of the document `docId`, gone (closed, or showing another document), had of it
+    /// goes: its UI side, its hold (the last holder closes the document), its tables (the window
+    /// told). On a document that lives on (another holder holds it) what the tab filtered and
+    /// searched is cancelled: nobody watches it
+    private void letTabGo(DocumentId docId)
+    {
+        _documentUis.remove(docId);
+        _loadStarted.remove(docId);
+        releaseTabHold(docId);
+        if (_documents.isOpen(docId))
+        {
+            auto doc = _documents.doc(docId);
+            doc.requestCancel(Document.Operation.BuildFilterIndex);
+            doc.requestCancel(Document.Operation.BuildSearchIndex);
+        }
+        tellDocumentClosed(docId);
     }
 
     /// The tab of the document `docId` lets it go
@@ -2459,7 +2627,7 @@ unittest
     assert(columns == 1 && heard.length == n);
 }
 
-@("AppSession: the tables are told the columns changed when a log is reopened in a format of other records, not otherwise")
+@("AppSession: the tables are not told the columns changed by a Retry, nor by a format of other records: its tab has another document")
 unittest
 {
     auto f = Fixture.make();
@@ -2472,11 +2640,9 @@ unittest
 
     assert(f.session.retryDocument(cast(int) id.toInt()) == "");
     assert(columns == 0, "the same format: the same columns");
-    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat") == "");
-    assert(columns == 1, "the columns of the tables are those of another format now");
-    assert(otherColumns == 0, "the tables of another document keep their rows and their text selected");
-    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat") == "");
-    assert(columns == 1, "the same records again");
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat");
+    assert(moved.error == "" && moved.docId != id, "another document: its tables are made anew");
+    assert(columns == 0 && otherColumns == 0, "the tables of the old id are gone, those of another document keep their rows");
 }
 
 @("AppSession: a file that can't be opened is listed with the reason, the script is told nothing")
@@ -2532,7 +2698,7 @@ unittest
     assert(f.session.retryDocument(cast(int) id.toInt()) == "");
     assert(!f.session.settingsDue, "nothing to write");
 
-    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat") == "");
+    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat").error == "");
     assert(f.session.settingsDue, "the format of the file is to be saved");
 }
 
@@ -2711,13 +2877,19 @@ unittest
     auto first = f.docOf(address);
     auto over = new FakeDocument;
     first.offered = over;
-    assert(f.session.reopenAs(cast(int) id.toInt(), "plain-text") == "");
+    assert(f.session.reopenAs(cast(int) id.toInt(), "plain-text").error == "");
     assert(f.session.doc(id) is over && over.anchored.length == 0, "the same capture, numbered anew: no marks");
 
     over.offered = new FakeDocument;
     over.lost = true;
-    assert(f.session.reopenAs(cast(int) id.toInt(), "plain-text") == "");
+    assert(f.session.reopenAs(cast(int) id.toInt(), "plain-text").error == "");
     assert(f.session.doc(id) is f.docOf(address), "lost bytes are not read again: a new capture");
+
+    auto beside = new FakeDocument;
+    beside.choice = FormatChoice("logcat", 0);
+    f.docOf(address).offered = beside;
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
+    assert(moved != id && f.session.doc(moved) is beside, "other records over the same capture, under another id");
 }
 
 @("AppSession: a document opened anew with a guessed format leaves the remembered one")
@@ -2732,7 +2904,7 @@ unittest
     over.tentative = true;
     over.choice = FormatChoice("logcat", 0);
     f.docOf(path).offered = over;
-    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat") == "");
+    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat").error == "");
     assert(savedFormat(f.session.settings.recentFiles, path) == had);
 }
 
@@ -2887,9 +3059,9 @@ unittest
     const id = f.session.openFile(path).docId;
     auto old = f.docOf(path);
 
-    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat") == "");
-    assert(f.docOf(path) !is old, "opened anew");
-    assert(f.store.doc(id) is f.docOf(path), "in the place of the old one, with its id");
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat");
+    assert(moved.error == "" && f.docOf(path) !is old, "opened anew");
+    assert(f.store.doc(moved.docId) is f.docOf(path) && moved.docId != id, "other records: another document of the tab");
     assert(f.records.lastChoice.id == "logcat" && f.records.lastByHand);
     assert(savedFormat(f.session.settings.recentFiles, path).id == "logcat", "the next open is in it");
 }
@@ -2901,7 +3073,7 @@ unittest
     const path = testPath("/logs/a.log");
     const id = f.session.openFile(path).docId;
 
-    assert(f.session.reopenAs(cast(int) id.toInt(), "") == "");
+    assert(f.session.reopenAs(cast(int) id.toInt(), "").error == "");
     assert(!f.records.lastChoice.isSet && !f.records.lastByHand, "detected");
 }
 
@@ -2915,10 +3087,10 @@ unittest
     const before = savedFormat(f.session.settings.recentFiles, path);
 
     f.records.refuseOpen = true;
-    assert(f.session.reopenAs(cast(int) id.toInt(), "dlt") == "no such file");
+    assert(f.session.reopenAs(cast(int) id.toInt(), "dlt").error == "no such file");
     assert(f.store.doc(id) is old, "not replaced");
     assert(savedFormat(f.session.settings.recentFiles, path) == before);
-    assert(f.session.reopenAs(12345, "dlt") != "", "a tab that is not open");
+    assert(f.session.reopenAs(12345, "dlt").error != "", "a tab that is not open");
 }
 
 @("AppSession: the anchors of a file are not carried to other records, the filters are")
@@ -2934,10 +3106,10 @@ unittest
     const id = f.session.openFile(path).docId;
     assert(f.docOf(path).anchored == [3, 5], "restored as the file was opened");
 
-    f.session.reopenAs(cast(int) id.toInt(), "logcat");
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
     assert(f.docOf(path).anchored.length == 0, "the messages are others now");
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
-    assert(f.session.filters(id).saved().length == 1 && f.session.filters(id).saved()[0].name == "kept");
+    assert(f.session.filters(moved).saved().length == 1 && f.session.filters(moved).saved()[0].name == "kept");
 }
 
 @("AppSession: reopenAs drops the anchors of the file even in a format of the same records, the filters stay")
@@ -2953,11 +3125,200 @@ unittest
     const id = f.session.openFile(path).docId;
     assert(f.docOf(path).anchored == [3, 5], "restored as the file was opened");
 
-    assert(f.session.reopenAs(cast(int) id.toInt(), "plain-text") == "");
+    assert(f.session.reopenAs(cast(int) id.toInt(), "plain-text").error == "");
     assert(f.docOf(path).anchored.length == 0, "the file may hold other messages now");
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
     assert(f.session.settingsDue);
     assert(f.session.filters(id).saved().length == 1 && f.session.filters(id).saved()[0].name == "kept");
+}
+
+@("AppSession.reopenAs: other records move the tab to another document in its place, active; the old one closed, the window told")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    const other = f.session.openFile(testPath("/logs/b.log")).docId;
+    f.session.switchTab(cast(int) id.toInt());
+    DocumentId[] gone;
+    f.session.subscribeDocumentClosed((DocumentId docId) { gone ~= docId; });
+    f.session.takeScriptCalls();
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat");
+    assert(moved.error == "" && moved.docId.isValid && moved.docId != id, "another document");
+    const docs = parseJSON(f.session.workspaceInfoJson()).array;
+    assert(docs.length == 2 && docs[0]["id"].integer == moved.docId.toInt && docs[1]["id"].integer == other.toInt,
+        "in the place of the old tab");
+    assert(docs[0]["active"].boolean, "active as it was");
+    assert(!f.store.isOpen(id), "nobody else held the old one: closed");
+    assert(gone == [id], "the tables of the old id go");
+    assert(f.store.doc(moved.docId) is f.docOf(path) && f.session.filters(moved.docId) !is null);
+    assert(f.session.filters(id) is null && !f.session.findDocument(cast(int) id.toInt()).isValid);
+    assert(!namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"), "the script moves its panel itself");
+}
+
+@("AppSession.reopenAs: the old document another holds lives on, its id, generation and document as they were, the passes of the tab cancelled")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto old = f.docOf(path);
+    const agent = f.store.hold(id); // an AI session, say
+    scope (exit)
+        f.store.release(agent);
+    const generation = f.store.generation(id);
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
+    assert(moved != id && f.store.doc(moved) is f.docOf(path));
+    assert(f.store.isOpen(id) && f.store.doc(id) is old && f.store.generation(id) == generation,
+        "the agent's as it was");
+    assert(f.store.holders(id) == 1, "the tab let it go");
+    assert(old.cancelAsked, "what the tab filtered and searched is watched by nobody");
+}
+
+@("AppSession.closeTab: what the tab filtered and searched is cancelled on a document another holds still")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    const agent = f.store.hold(id); // an AI session, say
+    scope (exit)
+        f.store.release(agent);
+
+    f.session.closeTab(cast(int) id.toInt());
+    assert(f.store.isOpen(id) && f.docOf(path).cancelAsked, "nobody watches its passes");
+}
+
+@("AppSession.reopenAs: a format whose document another holds already: the tab takes it, none is opened anew")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    auto held = new FakeDocument; // opened by an AI session in logcat
+    held.choice = FormatChoice("logcat", 1);
+    held.detected = false;
+    held.shownState.loaded = true;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+    const id = f.session.openFile(path).docId;
+    assert(id != agent.docId, "the file remembered nothing: detected, not the one chosen by the agent");
+    auto first = f.docOf(path);
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
+    assert(moved == agent.docId, "its variant is the file's: the same records");
+    assert(f.docOf(path) is first, "nothing opened anew");
+    assert(held.filteredAnew.length == 1, "its views as a tab shows them, in one request");
+    assert(f.store.holders(agent.docId) == 2 && !f.store.isOpen(id));
+    assert(savedFormat(f.session.settings.recentFiles, path).id == "logcat", "the next open is in it");
+}
+
+@("AppSession.reopenAs: back to the format before, the tab returns to the document another held all along, no anchors of the file added")
+unittest
+{
+    auto settings = AppSettings.init;
+    auto file = RecentFile(testPath("/logs/a.log"), FormatChoice("plain-text", 0), 1);
+    file.anchors = [3, 5];
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto first = f.docOf(path);
+    first.detected = false;
+    first.shownState.loaded = true;
+    assert(first.anchored == [3, 5]);
+    const agent = f.store.hold(id);
+    scope (exit)
+        f.store.release(agent);
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
+    f.session.setAnchor(moved, 7, true);
+    const back = f.session.reopenAs(cast(int) moved.toInt(), "plain-text").docId;
+    assert(back == id && f.store.doc(id) is first, "the document of before, not opened anew");
+    assert(!f.store.isOpen(moved), "the one in between nobody holds");
+    assert(first.filteredAnew.length == 1 && first.anchored == [3, 5], "its own anchors, none of the file added");
+    assert(savedAnchors(f.session.settings.recentFiles, path).length == 0);
+}
+
+@("AppSession.reopenAs: a save of a file sent in the log, begun before, ends told by the new id")
+unittest
+{
+    import core.atomic : atomicStore;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+
+    const dir = buildPath(tempDir(), "dlt_session_attachments_moved");
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    doc.gateClosed = true;
+    assert(f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin")) == "");
+    auto bytes = doc.opened;
+    scope (exit)
+        atomicStore(bytes.gate, true); // a failed check leaves no thread waiting at it
+    bytes.waitAtGate();
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
+    assert(moved != id);
+    atomicStore(bytes.gate, true);
+    const calls = saveCalls(f.session);
+    assert(calls.length && calls[$ - 1].name == "onAttachmentSaved" && calls[$ - 1].docId == cast(int) moved.toInt(),
+        "to the panel of the tab, now of the new id");
+}
+
+@("AppSession.rememberedDocument: of the documents of a file, the one of the format remembered for it, tab or not")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    assert(!f.session.rememberedDocument(path).isValid, "none open");
+    const id = f.session.openFile(path).docId;
+    f.docOf(path).detected = false;
+    const agent = f.store.hold(id);
+    scope (exit)
+        f.store.release(agent);
+    assert(f.session.rememberedDocument(path) == id);
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
+    assert(f.store.isOpen(id) && moved != id);
+    assert(f.session.rememberedDocument(path) == moved, "the format the user chose last, not the one before");
+    f.session.closeTab(cast(int) moved.toInt());
+    assert(!f.session.rememberedDocument(path).isValid, "the agent's reads it in a format the user left");
+    assert(!f.session.rememberedDocument(testPath("/logs/b.log")).isValid);
+}
+
+@("AppSession.reopenAs: the format the tab has picked again reads the file anew, not a document of it another holds")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFileAs(path, "plain-text").docId;
+    auto held = new FakeDocument; // an AI session's, of the same format, decoded without the tab's FIBEX
+    held.shownState.loaded = true;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+    const generation = f.store.generation(id);
+
+    const again = f.session.reopenAs(cast(int) id.toInt(), "plain-text");
+    assert(again.error == "" && again.docId == id, "the same tab's document, read anew");
+    assert(f.store.generation(id) == generation + 1 && held.filteredAnew.length == 0);
+}
+
+@("AppSession.reopenAs: a format that reads the same records keeps the document's id, a new generation")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    const generation = f.store.generation(id);
+    const again = f.session.reopenAs(cast(int) id.toInt(), "plain-text");
+    assert(again.error == "" && again.docId == id && f.store.generation(id) == generation + 1);
 }
 
 @("AppSession: a document that can't be opened anew is shown lost, to be retried")
@@ -4940,8 +5301,8 @@ unittest
 {
     auto f = Fixture.make();
     const path = testPath("/logs/a.log");
-    const id = f.session.openFile(path).docId;
-    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat") == "");
+    const opened = f.session.openFile(path).docId;
+    const id = f.session.reopenAs(cast(int) opened.toInt(), "logcat").docId;
     f.session.setAnchor(id, 4, true);
 
     // not by hand: the factory opens it as plain text, other records than logcat's

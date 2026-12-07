@@ -133,8 +133,10 @@ test("a message of the backend is \"\" when there is none", () => {
 });
 
 test("reopenAs and openFile with a format: the format is sent, the failure names the one picked", () => {
-    assert.deepEqual(callOf(() => backend.reopenAs(3, "dlt"), "").call, ["reopenAs", 3, "dlt"]);
-    assert.equal(callOf(() => backend.reopenAs(3, ""), "gone").value, "gone", "why it can't be");
+    assert.deepEqual(callOf(() => backend.reopenAs(3, "dlt"), 3).call, ["reopenAs", 3, "dlt"]);
+    assert.deepEqual(callOf(() => backend.reopenAs(3, "dlt"), 3).value, { docId: 3 }, "the same document");
+    assert.deepEqual(callOf(() => backend.reopenAs(3, "dlt"), 8).value, { docId: 8 }, "another one: the panel moves to it");
+    assert.deepEqual(callOf(() => backend.reopenAs(3, ""), "gone").value, { error: "gone" }, "why it can't be");
     assert.deepEqual(callOf(() => backend.openFileAs("/a.log", "dlt"), 4).call, ["openFileAs", "/a.log", "dlt"]);
     assert.deepEqual(callOf(() => backend.openFileAs("/a.log", ""), 4).call, ["openFileAs", "/a.log", ""],
         "detected again is its own call, not 'as it was last time'");

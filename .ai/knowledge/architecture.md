@@ -407,10 +407,15 @@ ptable  ←  ptable_text  ←  ui
   absolute time of `timeText` is written by `utils/iso_time` as well: one writer, so the model reads one time one way; the rules and the search of a tab of the user
   written as such a query: `rulesQuery`, `markersQuery`, `chipsQuery`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
-  records selected, given by the window, read on the store's thread only while shared: a tab's
+  records selected, given by the window, read on the store's thread only while shared (but the
+  ids and files of the tabs, compared only, and `rememberedLog`, which are no state of the user): a tab's
   id is a log of `SessionLogs`, the same document; sharing off lets them go, `McpServer.sharingChanged`
   tells every session on a thread of its own, but not a tab the model opened by its path too: that
-  is a log of the session like any other); what their tests
+  is a log of the session like any other, nor one that is a tab no more (moved to another format, a tab
+  of its file has another id: `SessionLogs.keepFormerTabs`, and at each look at it, `infoOf`), which the session holds on as its own; an id
+  `list_logs` showed that is a tab no more is `NoSuchLog` that says so; of several
+  documents of a file `open_log` takes the one in the format remembered for it,
+  `AppState.rememberedLog`, given by `AppSession.rememberedDocument`); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
@@ -645,7 +650,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   order and the active one), an AI session (`mcp/logs.SessionLogs`). A hold is a token (`DocumentHold`), released
   once: a holder releasing its own twice doesn't take another's. The last `release` closes it;
   closing a tab doesn't close a document another still holds. Ids are the store's, the tabs
-  know only theirs.
+  know only theirs, and a tab's may change: a document is a file and the format of its records
+  (`FormatChange.records`), so a tab that changes that moves to another document under another
+  id (`AppSession.reopenAs`, below), while every other holder keeps the one it has.
   The views, filters, search and anchors of a document are its tab's: another holder only holds
   it, reads records (`Document.leaseRecords`) and the files sent in it
   (`Document.attachments`, `Document.openAttachment`) and asks how far its load has got (`Document.state`: the
@@ -948,6 +955,17 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (`FormatInfo.readsHead`: pcap, its interfaces) they publish `ReopenWanted` with the same choice
   instead, so the format is made by the head and its descriptions are read the usual way (a format
   swapped under a FIBEX still being read would lose the head when the FIBEX comes).
+  `AppSession.reopenAs` (Reopen as of a tab): a format of the same records (`FormatChange.decoding`)
+  is read anew into the same document (`reopen` over `DocumentStore.replace`, as Retry); other
+  records are another document, in the place of the tab (`DocumentTabs.replace`: its place and
+  whether it is active): one another holder holds already if it reads them (`heldToJoin` with
+  `FormatRequest.pick`, `joinTab`'s `filterJoined`: the filters of the tab, no anchors of the file
+  added), else one opened now (`openAnew`: over the capture of a stream or of a file still
+  unpacked, `reopenedOver`, which works beside a document still held). The tab before is let go
+  by the code of closing it (`letTabGo`: its UI side, its hold, the window told the id closed, what
+  it filtered and searched cancelled on a document that lives on); a save of a file sent in the
+  log goes on for the new id (`AttachmentSaves.moved`). It answers the id the tab shows then
+  (`ReopenResult`); the script moves the panel to it (`ui.md`, Document Panels).
   The user may pick a format (`AppSession.reopenAs`, `openFileAs(path, formatId)`, an empty id
   detects the format again, `openFile(path)` opens as it was last time: the factory
   gets `ChoiceOrigin.picked` (`detected` when the document a reopen replaces was detected, its first bytes telling the format or not; the variant they tell of a chosen one stays chosen; `Document.formatDetected`), `LogDocument` takes the variant and encoding of `registry.choiceFor` and no
@@ -961,8 +979,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `ReopenWanted` drops the saved ones at once, so a reopen that fails and a Retry after it
   don't bring them back.
   A document is never given a format of other records in place: its holders keep the
-  columns of the format they opened it with (`DocumentFilters`). But the id of a tab outlives
-  its document: `DocumentStore.replace` may put a document with other columns under it, and
+  columns of the format they opened it with (`DocumentFilters`). But an id outlives its
+  document when the file is read anew as it is (Retry, `ReopenWanted`: a file truncated, or told
+  its format by its first bytes): `DocumentStore.replace` may put a document with other columns under it, and
   whoever keeps state by that id (the rows and the column set of its tables) is told by
   `AppSession.reopen` (`ViewListeners.columnsChanged(docId)`, for the records changed only):
   a holder added later is told by it too, or paints the new rows by the old columns (a crash

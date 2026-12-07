@@ -89,6 +89,12 @@ test("panels are created for new documents and removed for closed ones", () => {
     assert.deepEqual(paneChanges([1, 2], [2, 1]), { create: [], remove: [] }, "a new order changes nothing");
 });
 
+test("a panel moved to the new document of its tab (Reopen as) is kept: nothing to make or remove", () => {
+    // The window moves the panel to the new id before it asks the tabs (DocumentPane.retarget, host.moved)
+    assert.deepEqual(paneChanges([1, 7], [1, 7]), { create: [], remove: [] });
+    assert.deepEqual(paneChanges([1, 2], [1, 7]), { create: [7], remove: [2] }, "not moved: made anew");
+});
+
 test("a tab shows the progress of loading its file, nothing otherwise", async () => {
     const { tabProgress } = await import("../../resources/pane-state.js");
     assert.equal(tabProgress({ status: "loadingFile", progress: 0.25 }), 0.25);

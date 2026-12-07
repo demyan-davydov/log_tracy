@@ -896,6 +896,11 @@ unittest
         {
             return null;
         }
+
+        uint rememberedLog(string path)
+        {
+            return 0;
+        }
     }
 
     auto state = new Flipping;

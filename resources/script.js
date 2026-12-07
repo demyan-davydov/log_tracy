@@ -697,6 +697,15 @@ const paneHost = {
     closeTab: (docId) => closeTab(docId),
     focus: (take) => pressFocus.request(take),
     refreshTabs: () => refreshTabs(),
+    // The panel shows another document of its tab (DocumentPane.retarget): found by that one's id
+    // from now on, so refreshTabs() keeps it
+    moved: (from, to) => {
+        const pane = panes.get(from);
+        panes.delete(from);
+        panes.set(to, pane);
+        if (pendingJump?.docId === from) pendingJump = null; // its record is of the document before
+        if (pane === shownPane) mcpPage.update(); // where the findings lead depends on the format of the tab
+    },
     theme: () => currentTheme,
     tableFontSize: () => tableFontSize,
     singleLineRows: () => singleLineRows,
