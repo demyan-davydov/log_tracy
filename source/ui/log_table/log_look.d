@@ -61,7 +61,7 @@ LogLook defaultLogLook()
 struct LogPalette
 {
     Color ink = Color(0x33, 0x33, 0x33), selectedInk = Color(0, 0, 0); // the text, and the text of a selected row
-    Color row = Color(255, 255, 255), selected = Color(0xb0, 0xd2, 0xf8); // every row one color: no stripes (ux.md 27)
+    Color row = Color(255, 255, 255), selected = Color(0xc4, 0xdd, 0xfa); // every row one color: no stripes (ux.md 27)
     Color found = Color(0xee, 0xe6, 0xd4), header = Color(0xff, 0xe4, 0xc4);
     Color border = Color(0xd0, 0xd0, 0xd0), textSelected = Color(0x7f, 0xdc, 0x94);
     Color hover = Color(0, 0, 0, 13); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
