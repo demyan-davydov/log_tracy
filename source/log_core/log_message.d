@@ -1,5 +1,6 @@
 //! LogMessage: one decoded record (its fields, time, level and payload) in one reused
 //! buffer, and the limits of a record. A payload that does not fit the buffer ends with `…`.
+//! A format joining a record of parts may lay their bytes out in a second buffer (scratch).
 module log_core.log_message;
 
 import std.traits;
@@ -47,6 +48,10 @@ struct LogMessage(Char) if (isSomeChar!Char)
     enum capacity = maxRecordLength + 1024;
 
     private LinearAllocator!Char _allocator;
+    private ByteScratch _scratch;
+
+    //! The most bytes scratch() gives: a datagram of IP and room for its headers
+    enum size_t maxScratch = 0x1_0000 + 64;
 
     long timeNs; // see timeKind
     TimeKind timeKind;
@@ -58,6 +63,14 @@ struct LogMessage(Char) if (isSomeChar!Char)
     static assert(maxFields <= 8 * _fieldsSet.sizeof);
     private Char[] _payloadText;
     debug private bool _payloadStarted;
+
+    //! @returns `size` bytes (maxScratch at most) a format may build a record in before it
+    //! decodes it, valid until the next call; no field or payload points into them. Allocated
+    //! once, at the first call; empty if it can't be.
+    ubyte[] scratch(size_t size) nothrow @nogc
+    {
+        return _scratch.get(size < maxScratch ? size : maxScratch, maxScratch);
+    }
 
     const(Char)[] payloadText() const pure nothrow @nogc @property
     {
@@ -137,6 +150,32 @@ struct LogMessage(Char) if (isSomeChar!Char)
         _fieldsSet = 0;
         _payloadText = null;
         debug _payloadStarted = false;
+    }
+}
+
+//! The bytes of LogMessage.scratch
+private struct ByteScratch
+{
+    private ubyte[] _buffer;
+
+    @disable this(this);
+
+    ~this()
+    {
+        if (_buffer.ptr)
+            free(_buffer.ptr);
+    }
+
+    ubyte[] get(size_t size, size_t capacity) nothrow @nogc
+    {
+        if (!_buffer.ptr)
+        {
+            auto ptr = cast(ubyte*) malloc(capacity);
+            if (ptr is null)
+                return null;
+            _buffer = ptr[0 .. capacity];
+        }
+        return _buffer[0 .. size];
     }
 }
 
@@ -1585,6 +1624,17 @@ unittest
     check!char(3, (ref b) => b.append(123_456), "an integer");
     check!char(0, (ref b) => b.appendBool(true), "a bool, not even its separator");
     check!dchar(4, (ref b) => b.append(1.5), "a float");
+}
+
+@("LogMessage.scratch: the same bytes again, cut to the most it holds")
+unittest
+{
+    LogMessage!wchar msg;
+    auto a = msg.scratch(100);
+    assert(a.length == 100);
+    a[0] = 7;
+    assert(msg.scratch(10).ptr is a.ptr && msg.scratch(10)[0] == 7);
+    assert(msg.scratch(msg.maxScratch + 5).length == msg.maxScratch);
 }
 
 @("PayloadBuilder: a new payloadBuilder starts without the mark of the one before")

@@ -16,7 +16,7 @@ version (LogGeneratorCode):
 import formats.generator.content : GenFormat, GenOptions, RecordContent, Rng;
 import formats.net.testing_utils : be16, be32, ethernet, etherIpv4, ipv4, protoTcp, protoUdp, tcp, udp;
 import formats.pcap.testing_utils : enhancedPacket, interfaceDescription, pcapHeader, pcapRecord, sectionHeader;
-import formats.someip.testing_utils : someipMessage;
+import formats.someip.testing_utils : someipMessage, tpSegment;
 import log_core.log_level : LogLevel;
 
 //! What a capture writer sent, besides its messages
@@ -29,6 +29,8 @@ struct CaptureCounts
     ulong retransmitted; // TCP segments sent again
     ulong reordered; // frames overtaken by later ones
     ulong acks; // TCP segments without payload
+    ulong dropped; // fragments and TP segments lost
+    ulong other; // datagrams that are not SOME/IP
 }
 
 //! @returns the bytes a capture of `format` begins with: the header of pcap, or the section of
@@ -76,6 +78,36 @@ struct CaptureWriter
             sendStream(rng, host, messages, timeUs, sink);
         else
             sendDatagrams(rng, host, messages, timeUs, sink);
+        if (rng.chance(_options.otherUdp))
+            sendOther(rng, host, timeUs, sink);
+    }
+
+    // A datagram of random bytes between two ports that are not SOME/IP's
+    private void sendOther(ref Rng rng, uint host, long timeUs, scope Sink sink)
+    {
+        auto bytes = new ubyte[rng.between(8, 200)];
+        foreach (ref b; bytes)
+            b = cast(ubyte) rng.below(256);
+        counts.other++;
+        frameOut(rng, ethernet(etherIpv4, ipv4(protoUdp, ipOf(host), ipOf(peerOf(host)),
+            udp(5000, 5001, bytes), 0, _hosts[host].nextIpId())), timeUs, false, sink);
+    }
+
+    // A fragment or a TP segment, the `index`th of its message: lost, or `spread` frames after
+    // the one before it, or written as any frame that may be overtaken
+    private void partOut(ref Rng rng, const(ubyte)[] frame, size_t index, long timeUs, scope Sink sink)
+    {
+        if (rng.chance(_options.drop))
+        {
+            counts.dropped++;
+            return;
+        }
+        if (_options.spread && index != 0)
+        {
+            _overtaken.add(frame, timeUs, cast(uint)(index * _options.spread));
+            return;
+        }
+        frameOut(rng, frame, timeUs, true, sink);
     }
 
     //! Writes the frames still overtaken: the capture ends
@@ -129,38 +161,41 @@ struct CaptureWriter
     {
         const payload = message[16 .. $];
         const most = (_options.mtu - 20 - 8 - 16 - 4) / 16 * 16; // all but the last are of 16 bytes
-        for (size_t at = 0; at < payload.length; at += most)
+        size_t index = 0;
+        for (size_t at = 0; at < payload.length; at += most, ++index)
         {
-            const piece = payload[at .. at + most < payload.length ? at + most : $];
-            const more = at + most < payload.length;
-            const segment = message[0 .. 4] ~ be32(cast(uint)(8 + 4 + piece.length)) ~ message[8 .. 14]
-                ~ cast(const(ubyte)[])[cast(ubyte)(message[14] | 0x20), message[15]] ~ be32(cast(uint) at | (more ? 1 : 0)) ~ piece;
+            const segment = tpSegment(message, at, most);
             counts.tpSegments++;
-            sendUdp(rng, host, segment, timeUs, true, sink);
+            sendUdp(rng, host, segment, timeUs, true, sink, index);
         }
     }
 
     // A datagram in a packet, or in fragments of the MTU if it is longer
+    // `segment`: the index of a TP segment in its message
     private void sendUdp(ref Rng rng, uint host, const(ubyte)[] payload, long timeUs, bool mayOvertake,
-        scope Sink sink)
+        scope Sink sink, size_t segment = size_t.max)
     {
         const datagram = udp(someipPort, someipPort, payload);
         const id = _hosts[host].nextIpId();
         if (20 + datagram.length <= _options.mtu)
         {
             const frame = ethernet(etherIpv4, ipv4(protoUdp, ipOf(host), ipOf(peerOf(host)), datagram, 0, id));
-            frameOut(rng, frame, timeUs, mayOvertake, sink);
+            if (segment != size_t.max)
+                partOut(rng, frame, segment, timeUs, sink);
+            else
+                frameOut(rng, frame, timeUs, mayOvertake, sink);
             return;
         }
         const most = (_options.mtu - 20) / 8 * 8;
-        for (size_t at = 0; at < datagram.length; at += most)
+        size_t index = 0;
+        for (size_t at = 0; at < datagram.length; at += most, ++index)
         {
             const more = at + most < datagram.length;
             const flags = cast(ushort)(at / 8 | (more ? 0x2000 : 0));
             const piece = datagram[at .. more ? at + most : $];
             counts.fragments++;
-            frameOut(rng, ethernet(etherIpv4, ipv4(protoUdp, ipOf(host), ipOf(peerOf(host)), piece, flags, id)),
-                timeUs, true, sink);
+            partOut(rng, ethernet(etherIpv4, ipv4(protoUdp, ipOf(host), ipOf(peerOf(host)), piece, flags, id)),
+                index, timeUs, sink);
         }
     }
 
@@ -721,6 +756,34 @@ unittest
         acks++;
     }
     assert(acks > 1000);
+}
+
+@("generateLog: parts spread apart come after other frames, some lost, other datagrams between")
+unittest
+{
+    auto o = optionsOf(GenFormat.pcap, 500);
+    o.payloadMin = 2000;
+    o.payloadMax = 4000;
+    o.spread = 5;
+    o.otherUdp = 0.5;
+    GenStats stats;
+    auto data = generated(o, stats);
+    assert(stats.fragments > 0 && stats.other > 0 && stats.dropped == 0);
+    // some fragments of one packet have another frame between them
+    ushort[] ids;
+    foreach (frame; framesOf(data))
+    {
+        const f = readTestFrame(frame);
+        ids ~= f.fragment ? f.ipId : 0;
+    }
+    bool apart;
+    foreach (i; 1 .. ids.length - 1)
+        apart |= ids[i] != 0 && ids[i - 1] != ids[i] && ids[i + 1] != ids[i];
+    assert(apart);
+
+    o.drop = 0.1;
+    data = generated(o, stats);
+    assert(stats.dropped > 0 && framesOf(data).length == stats.frames);
 }
 
 @("generateLog: a capture has no corruptions")

@@ -26,6 +26,7 @@ import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThr
 import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
 static import formats.registry;
 import domain.first_bytes : FirstBytes;
+import domain.held_wait : HeldWait;
 import domain.detected_stream_format : DetectedStreamFormat;
 import domain.ring_trim : RingCut, ringCut;
 import domain.stream_report : StreamReport;
@@ -127,6 +128,7 @@ class LogDocument : Document
     private MonoTime function() nothrow @nogc @safe _clock = &currentTime; // tests move it
     private MonoTime _polledAt; // the last poll of the source
     private FirstBytes _firstBytes; // of a source empty when opened: what its first bytes tell
+    private HeldWait _heldWait; // when a message of ranges has held the rows too long
     private string _path; // the "path" the document was opened by
     private bool _guess; // the format was told by no byte (formatTentative)
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
@@ -547,9 +549,14 @@ class LogDocument : Document
         _polledAt = now;
         _index.poll();
         if (_index.sourceTruncated)
+        {
             wantReopen(ReopenWanted.Why.truncated);
-        else
-            detectAnew(now);
+            return;
+        }
+        detectAnew(now);
+        const held = _index.rangesHeldFrom;
+        if (held != size_t.max && _heldWait.due(held, now))
+            _index.closeRanges(held);
     }
 
     //! @brief The format of a file empty when opened, by its first bytes, before a pass
@@ -2030,6 +2037,78 @@ unittest
         "the line is a record once it is whole");
     assert(grown >= 1, "the views are told to count their rows");
     assert(views.mainReady, "no operation: the view stays ready");
+}
+
+version (unittest)
+{
+    //! A record of a capture, `n` its microsecond and the identification of its datagram: a
+    //! datagram whole, or the first fragment of one whose rest never comes
+    private ubyte[] datagramRecord(uint n, bool lone = false)
+    {
+        import formats.net.testing_utils : ethernet, etherIpv4, ipv4, protoUdp, udp;
+        import formats.pcap.testing_utils : pcapRecord;
+
+        const datagram = udp(5000, 5001, new ubyte[64]);
+        return pcapRecord(ethernet(etherIpv4, ipv4(protoUdp, [10, 0, 0, 1], [10, 0, 0, 2],
+            lone ? datagram[0 .. 32] : datagram, lone ? 0x2000 : 0, cast(ushort) n)), 1000, n);
+    }
+
+    //! A capture of 5 records at `name` of the temporary folder, the second a lone fragment
+    private string captureWithLoneFragment(string name)
+    {
+        import formats.pcap.testing_utils : pcapHeader;
+        import std.file : tempDir, write;
+        import std.path : buildPath;
+
+        ubyte[] data = pcapHeader();
+        foreach (n; 0 .. 5)
+            data ~= datagramRecord(n, n == 1);
+        const path = buildPath(tempDir(), name);
+        write(path, data);
+        return path;
+    }
+}
+
+@("LogDocument: a message of ranges holding the rows for a second is given up, the rows after it show")
+unittest
+{
+    import core.time : msecs;
+    import std.file : remove;
+
+    const path = captureWithLoneFragment("log_document_lone_fragment.pcap");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    auto views = new Views(doc);
+    waitIdle(doc);
+    assert(doc.messageCount == 1, "the fragment waits for the rest of its datagram");
+
+    pollAfter(doc, 300.msecs);
+    pollAfter(doc, 400.msecs);
+    assert(doc.messageCount == 1, "not waited long enough");
+    pollAfter(doc, 700.msecs);
+    assert(doc.messageCount == 5 && realIndexes(doc.mainView) == [0, 1, 2, 3, 4]);
+    assert(views.mainReady, "no operation: the view stays ready");
+}
+
+@("LogDocument: a capture that keeps growing gives up a message of ranges after a second too")
+unittest
+{
+    import core.time : msecs;
+    import std.file : remove;
+
+    const path = captureWithLoneFragment("log_document_growing_capture.pcap");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    auto views = new Views(doc);
+    waitIdle(doc);
+    foreach (n; 5 .. 11) // new bytes at every poll
+    {
+        appendTo(path, cast(string) datagramRecord(n));
+        pollAfter(doc, 300.msecs);
+    }
+    assert(doc.messageCount == 11);
 }
 
 @("LogDocument: a tcp stream is a document: its lines are records, a cut one waits, the end lets it out")

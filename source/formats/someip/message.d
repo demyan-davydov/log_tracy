@@ -5,7 +5,8 @@
 //! in columns, with the text of the rest (`SomeipText.body`). Allocates nothing: the text goes
 //! into the payload builder of a record. With the descriptions of the services (FIBEX), a
 //! method is named and its payload decoded (formats/someip/payload); network order, as SOME/IP
-//! sends it.
+//! sends it. And the segments of SOME/IP-TP: one told, its place in its message, the header of
+//! the message joined of them.
 module formats.someip.message;
 
 import log_core.log_level : LogLevel;
@@ -15,6 +16,68 @@ import utils.short_line : ShortLine;
 
 //! The size of the header of every SOME/IP message
 enum someipHeaderSize = 16;
+
+//! The bit of the message type of a segment of SOME/IP-TP
+enum ubyte someipTpFlag = 0x20;
+
+//! The header of a segment: that of its message, then 4 bytes of TP (the offset, more to come)
+enum someipSegmentHeaderSize = someipHeaderSize + 4;
+
+//! @returns whether `message`, the payload of a datagram of `told` bytes as far as it was
+//! captured, is exactly one segment of SOME/IP-TP, as strictly as its header tells: any other
+//! payload whose type byte has the TP bit must not be taken for one
+bool isSomeipSegment(const(ubyte)[] message, size_t told) pure nothrow @nogc
+{
+    if (message.length < someipSegmentHeaderSize || message[12] != 1)
+        return false;
+    switch (message[14])
+    {
+    case 0x20, 0x21, 0x22, 0xA0, 0xA1:
+        return be32At(message, 4) == told - 8;
+    default:
+        return false;
+    }
+}
+
+//! A segment of SOME/IP-TP: a piece of the payload of a message too long for a datagram
+struct SomeipSegment
+{
+    uint at; // where its bytes are in the payload of the message
+    bool last; // nothing follows it
+    size_t wireLength; // of its bytes as sent
+    const(ubyte)[] bytes; // as far as captured
+    // What the segments of one message share: the Message ID, the Request ID, the interface
+    // version and the type
+    ubyte[10] identity;
+}
+
+//! @returns the segment `message` is (isSomeipSegment)
+SomeipSegment someipSegmentOf(const(ubyte)[] message) pure nothrow @nogc
+{
+    const tp = be32At(message, someipHeaderSize);
+    SomeipSegment s;
+    s.at = tp & ~0xFu;
+    s.last = (tp & 1) == 0;
+    s.wireLength = be32At(message, 4) - (someipSegmentHeaderSize - 8);
+    s.bytes = message[someipSegmentHeaderSize .. $];
+    s.identity[0 .. 4] = message[0 .. 4];
+    s.identity[4 .. 8] = message[8 .. 12];
+    s.identity[8 .. 10] = message[13 .. 15];
+    return s;
+}
+
+//! Writes into `header` (someipHeaderSize bytes) that of the message joined of segments, the
+//! one of `segment` among them: without the TP flag, with `payload` bytes of payload
+void joinedSomeipHeader(const(ubyte)[] segment, size_t payload, ubyte[] header) pure nothrow @nogc
+{
+    header[0 .. someipHeaderSize] = segment[0 .. someipHeaderSize];
+    const length = cast(uint)(payload + 8);
+    header[4] = cast(ubyte)(length >> 24);
+    header[5] = cast(ubyte)(length >> 16);
+    header[6] = cast(ubyte)(length >> 8);
+    header[7] = cast(ubyte) length;
+    header[14] &= ~someipTpFlag;
+}
 
 //! @returns whether `data` starts with a whole SOME/IP message: a header of protocol
 //! version 1 whose length fits in `data`
@@ -61,14 +124,14 @@ struct SomeipHeader
     {
         if (kind != SomeipKind.rpc)
             return LogLevel.None;
-        return (type & ~tpFlag) == 0x81 || returnCode != 0 ? LogLevel.Error : LogLevel.None;
+        return (type & ~someipTpFlag) == 0x81 || returnCode != 0 ? LogLevel.Error : LogLevel.None;
     }
 
     //! Whether the return code is to be shown: always for a response or an error, for another
     //! message when it is not E_OK
     bool showsReturnCode() const pure nothrow @nogc
     {
-        const response = (type & ~tpFlag) == 0x80 || (type & ~tpFlag) == 0x81;
+        const response = (type & ~someipTpFlag) == 0x80 || (type & ~someipTpFlag) == 0x81;
         return kind == SomeipKind.rpc && (response || returnCode != 0);
     }
 
@@ -208,8 +271,6 @@ bool appendSomeip(Builder)(ref Builder builder, const(ubyte)[] data, SomeipText 
 }
 
 private:
-
-enum ubyte tpFlag = 0x20; // a segment of SOME/IP-TP
 
 ushort be16At(const(ubyte)[] data, size_t at) pure nothrow @nogc
 {
@@ -757,4 +818,26 @@ unittest
     auto builder = Counting(20);
     assert(appendSomeip(builder, data));
     assert(builder.appends < 30, "no entry is written once the line is full");
+}
+
+@("isSomeipSegment: one TP segment of its datagram, its place, the header of the joined message")
+unittest
+{
+    import formats.someip.testing_utils : someipMessage, tpSegment;
+
+    const message = someipMessage(0x1234, 0x0001, 0x0010, 0x0002, 0x02, 0, new ubyte[48]);
+    const segment = tpSegment(message, 16, 16);
+    assert(isSomeipSegment(segment, segment.length));
+    assert(!isSomeipSegment(message, message.length), "not a TP type");
+    assert(!isSomeipSegment(segment, segment.length + 1), "more in the datagram");
+    assert(isSomeipSegment(segment[0 .. 24], segment.length), "cut short by the capture");
+
+    const s = someipSegmentOf(segment);
+    assert(s.at == 16 && !s.last && s.wireLength == 16 && s.bytes.length == 16);
+    assert(s.identity == someipSegmentOf(tpSegment(message, 32, 16)).identity);
+    assert(someipSegmentOf(tpSegment(message, 32, 16)).last);
+
+    ubyte[someipHeaderSize] header;
+    joinedSomeipHeader(segment, 48, header[]);
+    assert(header[] == message[0 .. someipHeaderSize]);
 }

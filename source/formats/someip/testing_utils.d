@@ -23,6 +23,20 @@ ubyte[] someipMessage(ushort service, ushort method, ushort client, ushort sessi
         ~ be16(client) ~ be16(session) ~ [protocol, interfaceVersion, type, returnCode] ~ payload;
 }
 
+//! The segment of SOME/IP-TP of `message` (its header and payload): `length` bytes of payload
+//! from `at` at most
+ubyte[] tpSegment(const(ubyte)[] message, size_t at, size_t length)
+{
+    import formats.net.testing_utils : be32;
+
+    const payload = message[16 .. $];
+    const more = at + length < payload.length;
+    const piece = payload[at .. more ? at + length : $];
+    return message[0 .. 4] ~ be32(cast(uint)(8 + 4 + piece.length)) ~ message[8 .. 14]
+        ~ cast(const(ubyte)[])[cast(ubyte)(message[14] | 0x20), message[15]]
+        ~ be32(cast(uint) at | (more ? 1 : 0)) ~ piece;
+}
+
 //! A FIBEX of `interfaces`, `datatypes` and `codings`
 string someipFibex(string interfaces, string datatypes = "", string codings = "")
 {

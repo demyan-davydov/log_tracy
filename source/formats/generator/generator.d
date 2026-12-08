@@ -31,6 +31,8 @@ struct GenStats
     ulong retransmitted; // TCP segments sent again
     ulong reordered; // frames overtaken by later ones
     ulong acks; // TCP segments without payload
+    ulong dropped; // fragments and TP segments lost
+    ulong other; // datagrams that are not SOME/IP
 
     ulong totalCorrupted() const pure nothrow @nogc @safe
     {
@@ -177,6 +179,8 @@ private GenStats generateCapture(in GenOptions options, scope void delegate(cons
     stats.retransmitted = c.retransmitted;
     stats.reordered = c.reordered;
     stats.acks = c.acks;
+    stats.dropped = c.dropped;
+    stats.other = c.other;
     return stats;
 }
 

@@ -51,6 +51,9 @@ payload of a message, fatal and error an Error message
   --retransmit P      TCP segments sent again
   --reorder P         segments, fragments and TP segments overtaken by later frames
   --acks P            TCP segments answered by an ACK without payload
+  --spread N          frames between the fragments (or TP segments) of one datagram or message (0)
+  --drop P            fragments and TP segments lost
+  --other-udp P       messages followed by a UDP datagram that is not SOME/IP (random bytes)
 Broken on purpose:
   --corrupt P         records broken by the kinds of the format
   --corruptions K,... only these kinds: garbage, bad-header, bad-length, time-backwards (DLT);
@@ -81,7 +84,7 @@ GenCommand parseGenCommand(string[] args)
         return command;
     }
     string formatName, size, levels, payload, start, corruptions, batch;
-    string multiline, cyrillic, invalidUtf8, nonVerbose, corrupt, tcp, someipTp, retransmit, reorder, acks;
+    string multiline, cyrillic, invalidUtf8, nonVerbose, corrupt, tcp, someipTp, retransmit, reorder, acks, drop, otherUdp;
     auto o = &command.options;
     getopt(args, config.passThrough,
         "format", &formatName, "count", &o.count, "size", &size, "seed", &o.seed,
@@ -90,7 +93,7 @@ GenCommand parseGenCommand(string[] args)
         "invalid-utf8", &invalidUtf8, "non-verbose", &nonVerbose, "start", &start,
         "step-us", &o.stepMicroseconds, "corrupt", &corrupt, "corruptions", &corruptions,
         "truncate", &o.truncate, "tcp", &tcp, "mss", &o.mss, "batch", &batch, "mtu", &o.mtu,
-        "someip-tp", &someipTp, "retransmit", &retransmit, "reorder", &reorder, "acks", &acks);
+        "spread", &o.spread, "drop", &drop, "other-udp", &otherUdp, "someip-tp", &someipTp, "retransmit", &retransmit, "reorder", &reorder, "acks", &acks);
 
     foreach (arg; args[1 .. $])
         enforce(arg.length == 0 || arg[0] != '-', format("unknown option %s", arg));
@@ -124,6 +127,8 @@ GenCommand parseGenCommand(string[] args)
     share(retransmit, o.retransmit);
     share(reorder, o.reorder);
     share(acks, o.acks);
+    share(drop, o.drop);
+    share(otherUdp, o.otherUdp);
     if (batch.length)
         parseRange(batch, o.batchMin, o.batchMax);
     if (corruptions.length)
@@ -238,6 +243,11 @@ unittest
 
     assertThrown(parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--mtu", "100"]));
     assertThrown(parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--batch", "3..2"]));
+    assertThrown(parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--spread", "10001"]));
+
+    const apart = parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--spread", "100",
+        "--drop", "1%", "--other-udp", "50%"]).options;
+    assert(apart.spread == 100 && apart.drop.isClose(0.01) && apart.otherUdp == 0.5);
 }
 
 @("parseGenCommand: what is not understood is refused, --help is asked anywhere")

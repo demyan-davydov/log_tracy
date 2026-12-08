@@ -107,6 +107,9 @@ struct LogIndex
     //! for its rest where it is; size_t.max if not. Written by the worker under the mutex
     private size_t _tailWaitedAt = size_t.max;
     private bool _loaded; // a pass reached the end of the source once: the load is over
+    //! The first record held by the messages of ranges the next pass gives up (closeRanges),
+    //! size_t.max: none asked. Of the UI thread while no pass runs, of the worker of a pass
+    private size_t _closeRangesFrom = size_t.max;
     private Anchors _anchors; // as they were when last told: the worker reads them
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
     private size_t _toldAttachments; // attachmentsState() AttachmentsChanged last told: of the worker
@@ -237,6 +240,24 @@ struct LogIndex
         _store.poll();
     }
 
+    //! @returns the first record of a file held back while messages of byte ranges are open
+    //! (a file never says that no more bytes come), size_t.max if none is. While no pass runs
+    size_t rangesHeldFrom()
+    {
+        assert(!busy, "a pass is running");
+        const waits = _store.state.flow == ByteSource.Flow.idle && _store.holdsRanges;
+        return waits ? _store.length : size_t.max;
+    }
+
+    //! @brief Asks the next pass to close the open messages of ranges if records are still
+    //! held from `head` (rangesHeldFrom): their records are shown with what they got. While no
+    //! pass runs
+    void closeRanges(size_t head)
+    {
+        assert(!busy, "a pass is running");
+        _closeRangesFrom = head;
+    }
+
     //! The source got shorter than what was read of it (PolledSource.truncated)
     bool sourceTruncated() const nothrow @nogc
     {
@@ -293,7 +314,7 @@ struct LogIndex
         const state = _store.state;
         if (state.unreadable)
             return false;
-        if (state.tail != _seenBytes)
+        if (state.tail != _seenBytes || _closeRangesFrom != size_t.max)
             return true;
         // A source may tell its end without more bytes: the records held for the parts of a
         // message, and a record cut by the end of the data, are let out
@@ -737,6 +758,19 @@ struct LogIndex
                     return false;
                 worked = true;
                 _grown.records |= bytes.grows && _store.length != before;
+            }
+            // The messages of ranges the document gives up, once the new bytes are split: they
+            // may have closed the one waited for
+            if (_closeRangesFrom != size_t.max && !offsetsBehind(bytes))
+            {
+                if (_store.holdsRanges && _store.length == _closeRangesFrom)
+                {
+                    synchronized (mutex)
+                        _store.closeRanges();
+                    worked = true;
+                    _grown.records |= bytes.grows && _store.length != _closeRangesFrom;
+                }
+                _closeRangesFrom = size_t.max;
             }
             // The load is over, whatever follows it: told at once
             if (bytes.loading && !bytes.filling

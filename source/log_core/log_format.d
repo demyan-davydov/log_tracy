@@ -121,8 +121,8 @@ enum PieceKind : ubyte
 }
 
 //! What a record is as a part of a message its writer cut: into numbered parts ("1/2: ...",
-//! "2/2: ..."), or into pieces at a limit of its text (PieceKind), as PartedFormat.partOf
-//! tells it
+//! "2/2: ..."), into pieces at a limit of its text (PieceKind), or into ranges of its bytes, as
+//! PartedFormat.partOf tells it
 struct RecordPart
 {
     enum long noTime = long.min;
@@ -133,10 +133,22 @@ struct RecordPart
     uint counter; // the writer's message counter of the record (0 without one)
     uint nextCounter; // the counter the next part has: they follow one by one
     PieceKind piece; // what it is to a message cut at a limit
-    long time = noTime; // a piece: when its writer wrote it, in ns of the writer's clock
+    // a piece: when its writer wrote it; a format with ranges: when the record was captured,
+    // a range or not. In ns of that clock
+    long time = noTime;
     uint room; // a cut piece: the bytes its writer left under the limit not to cut a character
     uint firstCharLength; // a piece of text: the bytes of its first character
     LogLevel level; // a piece: the level of the record (the pieces of a message have one)
+    // A range: bytes of a message cut into ranges of its data (a fragment of an IP packet, a
+    // segment of SOME/IP-TP), which come in any order; `sender` the key its ranges share,
+    // `time` when it was captured
+    bool isRange;
+    bool rangeLast; // nothing follows it in the message
+    // The sender's next message may have the same key (SOME/IP-TP without session handling): a
+    // second range at the start then begins a new message
+    bool rangeKeyRepeats;
+    uint rangeAt; // where its bytes are in the message
+    uint rangeLength; // of them, as captured
 
     //! @returns true if the record is a numbered part of a message
     bool isPart() const pure nothrow @nogc @safe
@@ -150,7 +162,7 @@ struct RecordPart
 enum RecordMark : ubyte
 {
     none = 0,
-    part = 1, // a part of a message, numbered or a piece cut at a limit: PartedFormat.partOf tells
+    part = 1, // a part of a message (numbered, a piece, a range): PartedFormat.partOf tells
     transfer = 2, // a message of a file sent in the log: TransferringFormat.transferOf tells
 }
 
@@ -168,22 +180,27 @@ interface MarkedFormat
     ubyte marksOf(const(ubyte)[] data, size_t offset) const nothrow @nogc;
 }
 
-//! A LogFormat whose writers may cut a long message into numbered parts or into pieces at
-//! a limit of its text, written as records of their own: the index joins them into one
-//! record (domain/index/part_joiner). It marks the records that may be numbered parts or
-//! cut pieces (MarkedFormat). Asked of a format by a cast; immutable like the LogFormat
-//! it is.
+//! The most parts the index joins into one record: what PartedFormat.decodeParts gets at most
+enum uint maxJoinedParts = 64;
+
+//! A LogFormat whose writers may cut a long message into numbered parts, into pieces at a
+//! limit of its text or into ranges of its bytes, written as records of their own: the index
+//! joins them into one record (domain/index/part_joiner). It marks the records that may be
+//! such parts (MarkedFormat). Asked of a format by a cast; immutable like the LogFormat it is.
 interface PartedFormat : MarkedFormat
 {
     //! @returns what the record at `offset` of the data (as scanRecords found it) is as
-    //! a part: a numbered one, or what it is to a piece cut at a limit (RecordPart.piece,
-    //! with its sender); RecordPart.init if whose it is is not known. Asked of the records
-    //! marked RecordMark.part, and of every record while a cut piece waits for the next
-    //! (PartJoiner.followsPieces): what goes on with it has no mark
+    //! a part: a numbered one, a range (RecordPart.isRange), or what it is to a piece cut at a
+    //! limit (RecordPart.piece, with its sender); RecordPart.init if whose it is is not known.
+    //! Asked of the records marked RecordMark.part, of every record while a cut piece waits for
+    //! the next (PartJoiner.followsPieces: what goes on with it has no mark), and of some while
+    //! a message of ranges is open: a format with ranges gives the time of any record then
     RecordPart partOf(const(ubyte)[] data, size_t offset) const nothrow @nogc;
 
-    //! @brief Decodes the parts of one message (as recordAt gives them, in order, the
-    //! first one first) into one record: the fields of the first, the texts of all
+    //! @brief Decodes the parts of one message (as recordAt gives them, maxJoinedParts at most,
+    //! in the order of the file, the head first) into one record: of numbered parts and pieces
+    //! the fields of the first and the texts of all; ranges came in any order, the format lays
+    //! them out by their places
     //! @returns false if the first part is not a valid record
     bool decodeParts(ref LogMessage!wchar msg, const(ubyte[])[] parts) const nothrow @nogc;
 }

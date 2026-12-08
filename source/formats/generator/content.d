@@ -120,6 +120,9 @@ struct GenOptions
     double retransmit = 0; // TCP segments sent again
     double reorder = 0; // segments, fragments and TP segments overtaken by later frames
     double acks = 0; // TCP segments answered by an ACK without payload
+    uint spread = 0; // frames between the fragments (or TP segments) of one datagram or message
+    double drop = 0; // fragments and TP segments lost
+    double otherUdp = 0; // messages followed by a datagram that is not SOME/IP: random bytes
 
     //! @throws Exception for options that make no log
     void validate() const
@@ -139,9 +142,10 @@ struct GenOptions
         check(payloadMin <= payloadMax && payloadMax <= maxPayload,
             "the payload length: min no more than max, max no more than 60000");
         foreach (share; [multiline, cyrillic, invalidUtf8, nonVerbose, corrupt, tcp, someipTp, retransmit,
-                reorder, acks])
+                reorder, acks, drop, otherUdp])
             check(share >= 0 && share <= 1, "a share is from 0 to 1 (0% to 100%)");
         check(mss >= minMss && mss <= maxMss, "the MSS: 64 to 65495");
+        check(spread <= maxSpread, "the spread: up to 10000 frames");
         check(mtu >= minMtu && mtu <= maxMtu, "the MTU: 576 to 9000");
         check(batchMin >= 1 && batchMin <= batchMax && batchMax <= maxBatch,
             "the batch: 1 to 64 messages, min no more than max");
@@ -176,7 +180,7 @@ enum uint maxPayload = 60_000;
 
 //! The limits of the options of captures: a TCP segment fits an IP packet of 65535 bytes, an
 //! MTU from the least IPv4 takes to a jumbo frame, a batch fits a datagram
-enum uint minMss = 64, maxMss = 65_495, minMtu = 576, maxMtu = 9000, maxBatch = 64;
+enum uint minMss = 64, maxMss = 65_495, minMtu = 576, maxMtu = 9000, maxBatch = 64, maxSpread = 10_000;
 
 //! SplitMix64: a few lines, the same numbers everywhere (Phobos' generators and `uniform`
 //! may change between versions)

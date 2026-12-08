@@ -60,7 +60,8 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   - up to 8 fields by index, each a text or a number, with `hasField` telling whether the
     record has it.
 - All texts live in one reused buffer whose size is derived from `maxRecordLength`, so
-  decoding allocates nothing.
+  decoding allocates nothing. A format joining the parts of a record may lay their bytes out in
+  `LogMessage.scratch`, a second buffer allocated once, at its first use.
 - A payload that does not fit the buffer (a hex dump of a large frame, SOME/IP values) ends
   with `…` (`PayloadBuilder.cutMark`): its room is kept from the start, `full()` counts it as
   taken, every append that loses bytes sets the mark, `storePayload` writes it once. Filters
@@ -172,8 +173,22 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   checks only the latter: the type is known once the byte order is; `recordOrBlock` the former.
 - A record is a frame: several SOME/IP messages of one datagram or segment are one record (the
   first error, else the first that is not a magic cookie, in the columns; all in the payload in
-  their order); no TCP or IP fragment reassembly (a format is
+  their order); no TCP reassembly (a format is
   immutable; the index keeps one offset per record).
+- Reassembly: `PcapFormat` is a `PartedFormat` through `formats/pcap/reassembly`. A fragment of
+  IP and a SOME/IP-TP segment (one segment in its datagram, header checked:
+  `formats/someip/message`, `isSomeipSegment`, `someipSegmentOf`, `joinedSomeipHeader`) are byte
+  ranges of a message (`RecordPart.isRange`; a key of 128 bits with the interface and VLAN): the
+  first to come is the head, the others hidden. `PartJoiner` hands the ranges to `RangeJoiner`
+  (`domain/index/range_joiner`, up to `RangeJoiner.maxOpen` messages open), which closes a message
+  when its bytes came, or by `maxJoinedParts`, `RangeJoiner.maxWait` records, `RangeJoiner.maxGap`
+  (capture time from the head), and, for a key that repeats (`RecordPart.rangeKeyRepeats`: TP), a
+  second range at the start. A file never tells its end: a message holding its rows for a second the
+  document gives up (`domain/held_wait`). `decodeParts` lays the ranges out in
+  `LogMessage.scratch` and says what is missing (`[48 bytes, end missing]`, `[64 of 88 bytes]`). A
+  lone head shows as its frame. TCP is not joined. `marksOf` is asked of every frame: it reads
+  headers only (`frameAt`, `plainlyWhole`, `readIpLayer`); the first two repeat what the full
+  reading does, kept the same by tests.
 - Captures for the unittests: `formats/pcap/testing_utils` (headers, records, blocks),
   `formats/net/testing_utils` (Ethernet, IPv4/IPv6, UDP/TCP).
 

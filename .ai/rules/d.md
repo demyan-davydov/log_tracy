@@ -32,8 +32,9 @@ and leaks the buffer on every decode.
 
 ## Red Flag: Allocation or Mutable State in Decoding
 
-Decoding a record allocates nothing (one reused buffer per `LogMessage`). A format instance is
-immutable after creation: the UI thread and the indexing threads call it concurrently.
+Decoding a record allocates nothing (one reused buffer per `LogMessage`; a format that joins the
+parts of a record may lay their bytes out in `LogMessage.scratch`, a second buffer allocated once).
+A format instance is immutable after creation: the UI thread and the indexing threads call it concurrently.
 
 ## Red Flag: Matching User-Facing Text
 
