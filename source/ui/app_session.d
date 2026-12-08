@@ -201,7 +201,9 @@ final class AppSession
             AnchorsOnReopen.dropped);
         if (error.length == 0)
         {
-            // Told by its first bytes: the same log read another way, the script runs its search again
+            // Told by its first bytes: the same log read another way, the tables follow on as they did, the script runs its search again
+            if (told.isSet)
+                _viewListeners.reread(docId);
             _scriptCalls ~= ScriptCall("onDocumentReopened", idOf(docId), told.isSet ? "true" : null);
             return;
         }
@@ -3038,6 +3040,54 @@ unittest
     later.subscribe((const ModelChange c) {});
     assert(later.count == 6, "a table made after the trim begins where the view does");
     rows.unsubscribe(handle);
+}
+
+@("DocumentRows: the same log opened anew by the format its first bytes tell is its rows read anew: following the end goes on")
+unittest
+{
+    import std.algorithm : all, filter;
+
+    auto heard = reopenHeard(ReopenWanted(ReopenWanted.Why.formatTold, FormatChoice("logcat", 0)));
+    auto lists = heard.filter!(c => c.kind == ModelChange.Kind.everything);
+    assert(!lists.empty && lists.all!(c => c.keepsFollowing));
+}
+
+@("DocumentRows: a log truncated and opened anew is another list")
+unittest
+{
+    import std.algorithm : all, filter;
+
+    auto heard = reopenHeard(ReopenWanted(ReopenWanted.Why.truncated));
+    auto lists = heard.filter!(c => c.kind == ModelChange.Kind.everything);
+    assert(!lists.empty && lists.all!(c => !c.keepsFollowing));
+}
+
+version (unittest)
+{
+    import ptable.model : ModelChange;
+
+    // The changes the rows of the main view of a log hear when `wanted` opens it anew
+    private ModelChange[] reopenHeard(ReopenWanted wanted)
+    {
+        import ui.log_table.document_model : DocumentRows;
+
+        auto f = Fixture.make();
+        const path = testPath("/logs/a.log");
+        const id = f.session.openFile(path).docId;
+        f.session.dispatchEvents();
+        f.session.takeScriptCalls();
+        auto rows = new DocumentRows(f.session, id, false);
+        ModelChange[] heard;
+        const handle = rows.subscribe((const ModelChange c) { heard ~= c; });
+        scope (exit)
+            rows.unsubscribe(handle);
+        if (wanted.why == ReopenWanted.Why.formatTold)
+            f.docOf(path).offered = new FakeDocument;
+        f.docOf(path).bus.publish(wanted);
+        f.session.dispatchEvents();
+        f.session.takeScriptCalls();
+        return heard;
+    }
 }
 
 version (unittest)

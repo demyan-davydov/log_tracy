@@ -231,7 +231,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     away from the end (the wheel, the bar, the keys, a jump) ends it too. Reaching the end by
     scrolling (End, the wheel, the bar) does not turn it on, and a new list (another filter or search,
     a file opened anew), however short, starts at its top and not following: a load never starts it
-    by chance. The selection has nothing to do with it. The other table doesn't follow these moves. A
+    by chance. The same log read anew (a file opened empty, opened again once its first bytes tell
+    its format) is no new list: a table that followed its end follows on. The selection has nothing to do with it. The other table doesn't follow these moves. A
     file emptied by a rotation is opened anew in its tab.
 
 ## Search

@@ -47,6 +47,9 @@ struct ViewListener
     /// the ring of a stream let the head of the log go (HeadTrimmed): each view begins at its first now (DocumentView.firstPosition),
     /// the rows before it went from its top. Told at once, before the views shown of the round
     void delegate() headTrimmed;
+    /// the same log was opened anew in its tab, read another way (the format its first bytes tell): the views shown next are its
+    /// rows read anew, not another list. Told before them
+    void delegate() reread;
 }
 
 /// The listeners to the views, each of one document: a view shown is told to those of its document, a change of the columns to all.
@@ -98,6 +101,15 @@ struct ViewListeners
         tell((ref Entry e) {
             if (e.doc == doc && e.listener.headTrimmed !is null)
                 e.listener.headTrimmed();
+        });
+    }
+
+    /// The same log of `doc` was opened anew, read another way
+    void reread(DocumentId doc)
+    {
+        tell((ref Entry e) {
+            if (e.doc == doc && e.listener.reread !is null)
+                e.listener.reread();
         });
     }
 
@@ -197,6 +209,21 @@ unittest
     listeners.subscribe(DocumentId(2), b);
     listeners.subscribe(DocumentId(1), ViewListener.init);
     listeners.headTrimmed(DocumentId(1));
+    assert(heard == ["a"]);
+}
+
+@("ViewListeners: the same log opened anew is heard by the listeners of its document")
+unittest
+{
+    ViewListeners listeners;
+    string[] heard;
+    ViewListener a, b;
+    a.reread = () { heard ~= "a"; };
+    b.reread = () { heard ~= "b"; };
+    listeners.subscribe(DocumentId(1), a);
+    listeners.subscribe(DocumentId(2), b);
+    listeners.subscribe(DocumentId(1), ViewListener.init);
+    listeners.reread(DocumentId(1));
     assert(heard == ["a"]);
 }
 
