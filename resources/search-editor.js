@@ -195,10 +195,12 @@ export class SearchEditor {
             markEdgeSpaces(el.$(".chip-text"), chip.text);
         });
         const range = selection(this.state);
-        // whole chips selected: no text stays selected inside a chip
-        if (range)
-            for (const edit of this.root.$$(".chip-text"))
-                if (edit.edit.selectionStart !== edit.edit.selectionEnd) edit.edit.selectRange();
+        // text stays selected only in the chip edited: leaving it (for a gap, another
+        // chip, out of the editor) or selecting whole chips lets it go
+        this.root.$$(".chip-text").forEach((edit, i) => {
+            if (pos.gap === undefined && pos.chip === i) return;
+            if (edit.edit.selectionStart !== edit.edit.selectionEnd) edit.edit.selectRange();
+        });
         this.root.$$(".chip").forEach((el, i) =>
             el.classList.toggle("selected", !!range && i >= range.from && i < range.to));
         const caretShown = focused && !range && pos.gap !== undefined;
