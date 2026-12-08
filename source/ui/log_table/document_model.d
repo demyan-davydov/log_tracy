@@ -182,6 +182,7 @@ final class DocumentRows : RowSource!LogRow
     private Listeners!ModelChange _listeners;
     private size_t _sessionHandle;
     private bool _hearing;
+    private bool _reread; // the same log opened anew: the views shown till one has content are its rows read anew
 
     this(AppSession session, DocumentId docId, bool search)
     {
@@ -247,6 +248,7 @@ final class DocumentRows : RowSource!LogRow
             ears.columnsChanged = &columnsChanged;
             ears.rulesChanged = &rulesChanged;
             ears.headTrimmed = &headTrimmed;
+            ears.reread = () { _reread = true; };
             _sessionHandle = _session.subscribeViews(_docId, ears);
         }
         return _listeners.add(listener);
@@ -270,7 +272,13 @@ final class DocumentRows : RowSource!LogRow
         if (search == _search)
         {
             if (_tracker.next(shown, view().itemsCount(), view().firstPosition(), change))
+            {
+                // The same log read anew is no other list: following the end goes on (rule 30 of .ai/rules/ux.md)
+                change.keepsFollowing = _reread && change.kind == ModelChange.Kind.everything;
                 tell(change);
+            }
+            if (shown.has)
+                _reread = false;
         }
         else if (search)
             tell(ModelChange(ModelChange.Kind.looks));

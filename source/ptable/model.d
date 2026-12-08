@@ -67,6 +67,8 @@ struct ModelChange
 
     Kind kind;
     size_t first, last;
+    /// of `everything`: the same rows read anew (a log opened again), not another list: following the end goes on
+    bool keepsFollowing;
 }
 
 alias ModelListener = void delegate(const ModelChange change);

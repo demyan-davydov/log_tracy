@@ -366,7 +366,10 @@ final class Table
             _viewport.forgetPlace(); // the place kept would be a row of the old list
             _viewport.dropPending();
             _viewport.scrollToRow(0, 0);
-            _newList = true;
+            if (change.keepsFollowing && _follow.following)
+                _placed = _viewport.state; // the same rows read anew: no list of another's, nor a move; the next paint puts the end in view
+            else
+                _newList = true;
             forgetPicks(); // the same numbers are other rows now: nothing stays picked (the host hears only a press cancelled, a leave of the mouse)
         }
         invalidate();
@@ -598,7 +601,8 @@ final class Table
     }
 
     /// The table may follow the end of its rows (as `tail -f`, or a terminal, does): `setFollowingEnd` turns it on, a move away from the end
-    /// (the wheel, a bar, the keys, a jump) or a new list turns it off. Off by default
+    /// (the wheel, a bar, the keys, a jump) or a new list turns it off (not the same rows read anew: `ModelChange.keepsFollowing`). Off
+    /// by default
     void followEnd(bool able)
     {
         _followEndAble = able;
@@ -2603,6 +2607,25 @@ unittest
     f.model.dropHead(5);
     f.table.paint(f.canvas);
     assert(!f.table.hasTextSelected, "both ends went");
+}
+
+@("Table: the same rows read anew (a log opened again) keep following the end; another new list ends it")
+unittest
+{
+    auto f = make(30, 100, 121);
+    f.table.followEnd(true);
+    f.table.setFollowingEnd(true);
+    f.table.paint(f.canvas);
+    f.model.count = 5;
+    f.model.tell(ModelChange(ModelChange.Kind.everything, 0, 0, true));
+    f.table.paint(f.canvas);
+    assert(f.table.isFollowingEnd, "the same log: following goes on");
+    f.model.append(40);
+    f.table.paint(f.canvas);
+    assert(f.table.isFollowingEnd && f.table.lastVisible.row == 44, "the end of the rows that came after");
+    f.model.tell(ModelChange(ModelChange.Kind.everything));
+    f.table.paint(f.canvas);
+    assert(!f.table.isFollowingEnd, "another list: following ends");
 }
 
 @("Table: rows gone from the top while the end is followed: it is followed on")

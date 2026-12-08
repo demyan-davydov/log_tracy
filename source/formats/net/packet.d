@@ -222,16 +222,9 @@ void readTransport(ref Packet p, const(ubyte)[] data) pure nothrow @nogc
 void putIp(ref ShortLine t, ref const Packet p, const(ubyte)[] address) pure nothrow @nogc
 {
     if (p.ipVersion == 4)
-    {
-        foreach (i, b; address[0 .. 4])
-        {
-            if (i)
-                t.put(".");
-            t.dec(b);
-        }
-        return;
-    }
-    t.ipv6(address);
+        t.ipv4(address);
+    else
+        t.ipv6(address);
 }
 
 void putMac(ref ShortLine t, const(ubyte)[] mac) pure nothrow @nogc

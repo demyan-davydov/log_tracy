@@ -49,10 +49,10 @@ LogFormat withServices(const(LogFormat) format, immutable SomeipServices service
 
 final class PcapFormat : LogFormat
 {
-    private CaptureSettings _settings;
+    private immutable CaptureSettings _settings; // read concurrently: never changed
     private immutable SomeipServices _services; // read concurrently: never changed
     // Of the head it was created with (readInterfaces): a frame of one is read by it; empty with no head
-    private immutable(InterfaceInfo)[] _interfaces;
+    private immutable InterfaceInfo[] _interfaces; // likewise
 
     this(CaptureSettings settings, immutable SomeipServices services = null,
         immutable(InterfaceInfo)[] interfaces = null) pure nothrow @nogc @safe
@@ -130,7 +130,8 @@ final class PcapFormat : LogFormat
                 t.put("interface ").dec(captured.interfaceId).put(":");
                 builder.appendAscii(t.text);
             }
-            appendBytes(builder, captured.frame, captured);
+            appendCut(builder, captured);
+            appendBytes(builder, captured.frame);
             return true;
         }
 
@@ -166,15 +167,22 @@ final class PcapFormat : LogFormat
         }
 
         auto builder = msg.payloadBuilder();
+        appendCut(builder, captured); // first: the hex of a long frame may fill the line
         if (!someip)
         {
-            appendBytes(builder, packet.payload, captured);
+            appendBytes(builder, packet.payload);
             return true;
         }
-        // The messages in their order: the one of the columns without what they show, the others whole
+        // The messages in their order: the one of the columns without what they show, the others whole;
+        // a full line shows no more: the messages of a long segment are not walked for nothing
         bool written;
         for (size_t at; at < packet.payload.length;)
         {
+            if (builder.full)
+            {
+                builder.appendAscii("|"); // doesn't fit: the line is marked cut
+                break;
+            }
             const message = packet.payload[at .. $];
             const size = someipSize(message);
             const inColumns = at == shownAt;
@@ -189,7 +197,6 @@ final class PcapFormat : LogFormat
             }
             at += size;
         }
-        appendCut(builder, captured);
         return true;
     }
 
@@ -231,20 +238,19 @@ private bool readMessages(const(ubyte)[] payload, out SomeipHeader shown, out si
     return true;
 }
 
-//! Appends `bytes` as "[count] hex", and how much of the frame was captured if not all of it
-private void appendBytes(Builder)(ref Builder builder, const(ubyte)[] bytes, ref const CapturedFrame captured) nothrow @nogc
+//! Appends `bytes` as "[count] hex"
+private void appendBytes(Builder)(ref Builder builder, const(ubyte)[] bytes) nothrow @nogc
 {
-    if (bytes.length)
-    {
-        ShortLine count;
-        count.put("[").dec(bytes.length).put("]");
-        builder.appendAscii(count.text);
-        builder.appendHex(cast(const(char)[]) bytes);
-    }
-    appendCut(builder, captured);
+    if (!bytes.length)
+        return;
+    ShortLine count;
+    count.put("[").dec(bytes.length).put("]");
+    builder.appendAscii(count.text);
+    builder.appendHex(cast(const(char)[]) bytes);
 }
 
-//! Appends "(45 of 1514 bytes captured)" for a frame captured shorter than it was on the wire
+//! Appends "(45 of 1514 bytes captured)" for a frame captured shorter than it was on the wire:
+//! before the bytes, whose hex may fill the line
 private void appendCut(Builder)(ref Builder builder, ref const CapturedFrame captured) nothrow @nogc
 {
     if (captured.frame.length >= captured.wireLength)
@@ -505,7 +511,11 @@ unittest
     LogMessage!wchar msg;
     const frame = udpFrame([1, 2, 3]);
     decodeFirst(pcapHeader() ~ pcapRecord(frame[0 .. $ - 1], 1, 0, false, cast(int) frame.length), msg);
-    assert(msg.payloadText == "[2] 0102 (44 of 45 bytes captured)"w);
+    assert(msg.payloadText == "(44 of 45 bytes captured) [2] 0102"w);
+    // A frame whose hex fills the line still tells it was captured short
+    const big = udpFrame(new ubyte[40_000]);
+    decodeFirst(pcapHeader() ~ pcapRecord(big[0 .. $ - 1], 1, 0, false, cast(int) big.length), msg);
+    assert(msg.payloadText[0 .. 30] == "(40041 of 40042 bytes captured"w, "before the hex the line can't hold");
 }
 
 @("PcapFormat: each interface of pcapng read by its own link and unit of time")

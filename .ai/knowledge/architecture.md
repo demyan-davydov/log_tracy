@@ -637,7 +637,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   the events published in its first dispatch come a round earlier, after it); where each view begins now is read of it (`DocumentView.firstPosition`: a view
   built anew begins at its own first, 0 after a filter or a search, the first record left with
   no filter). The session tells the tables at once (`ViewListener.headTrimmed`, before the views
-  shown of the round); a table's rows are the positions of its view less the first it was told
+  shown of the round). The same log opened anew in its tab by the format its first bytes tell is
+  told likewise (`ViewListener.reread`, before its views): `DocumentRows` marks the new lists till
+  a view has content `ModelChange.keepsFollowing`, so a table that followed its end follows on
+  (rule 30 of `.ai/rules/ux.md`); a table's rows are the positions of its view less the first it was told
   (`ViewChangeTracker`), and the rows gone reach `ptable` as `ModelChange.Kind.headGone`: the
   window, the rows picked, the text selected and a press stay with the rows left. So a row of a
   table is valid only at the moment it is told: the script keeps messages, never rows, and asks
