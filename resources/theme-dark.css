@@ -69,8 +69,8 @@
     --group-line-color: var(--border-color);
     --text-group-plate: var(--text-main);
     --bg-row: #1d1d1d; /* every row: no stripes */
-    /* The rows the search found, in both tables: the row a bit lighter and warmer (morph: sepia) */
-    --bg-row-found: morph(var(--bg-row), lighten:12%, sepia:35%);
+    /* The rows the search found, in both tables: a dim warm sand, close to the row's own background */
+    --bg-row-found: #292319;
     /* The row under the mouse: a translucent layer over its background, whatever it is; it lightens */
     --bg-row-hover: rgba(255, 255, 255, 0.10);
     /* Text selected in the cells of a log table (the log table, ptable/selection), on any row */

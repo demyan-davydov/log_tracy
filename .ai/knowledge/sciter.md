@@ -592,7 +592,7 @@ was removed with the move to 6.0.5.7.
   drawn by runs is as wide as its runs rounded up each: the wrap measures the runs, not the glyphs.
 - No `contrast-color()` and no CSS function of one's own: `morph()` only shifts a color
   (`darken`, `lighten`, `sepia`, `mix`...; Sciter's name for the old `tint()`). It takes a
-  `var()` as its base, in a variable too: the found rows derive from the row this way. A
+  `var()` as its base, in a variable too. A
   text on a color set by the script takes its color from the script too (`contrastText`
   of `resources/rule-colors.js`, the chips of the Filters page).
 - A grey of a theme color is `morph(var(--x), saturation:0%)` (the mark of the Filters tab):
