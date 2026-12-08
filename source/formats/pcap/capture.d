@@ -1,0 +1,716 @@
+//! The containers of packet captures, pcap and pcapng: what a capture is by its first bytes (its
+//! settings, which make the variant of the format), its records (a packet of pcap; an enhanced,
+//! simple or old packet block of pcapng; the other blocks are not records) and the frame and time
+//! of one, and the numbers of link types (LINKTYPE_*). Allocates nothing. The byte order of a block
+//! of pcapng is guessed by its length and trailer, then its type (a section header tells its own), so sections of
+//! either order follow one another; the interfaces are those of the first bytes only, of the first
+//! section: a frame of another section is read by them.
+module formats.pcap.capture;
+
+import formats.net.packet : LinkType;
+import log_core.log_format : ScanResult;
+
+//! Which container a capture is
+enum CaptureKind : ubyte
+{
+    pcap,
+    pcapng,
+}
+
+//! What the records of a capture need to be split and read, from its first bytes: all of it is in
+//! the variant of the format (`variant`, `settingsOf`), so that a format created before the first
+//! bytes came is told apart from one of them
+struct CaptureSettings
+{
+    CaptureKind kind;
+    LinkType link = LinkType.ethernet; // pcap: of the file; pcapng: of interface 0
+    bool bigEndian; // pcap: the byte order of the file; pcapng: each block tells its own
+    bool binaryResolution; // a time unit of 2^-exponent of a second instead of 10^-exponent
+    ubyte exponent = 6; // of the time unit: pcap 6 or 9; pcapng the if_tsresol of interface 0
+    bool sharedInterfaces = true; // pcapng: the other interfaces of the first bytes have interface 0's link
+                                  // and unit; if not, a frame of any interface but 0 is not read
+
+    //! The variant of the format these settings make
+    int variant() const pure nothrow @nogc
+    {
+        // bit 0 the kind, bits 1..4 the link; pcap: bit 5 big-endian, bit 6 nanoseconds;
+        // pcapng: bit 5 a binary unit, bits 6..11 its exponent, bit 12 interfaces unlike interface 0
+        int v = kind | link << 1;
+        if (kind == CaptureKind.pcap)
+            return v | (bigEndian ? 1 << 5 : 0) | (exponent == 9 ? 1 << 6 : 0);
+        return v | (binaryResolution ? 1 << 5 : 0) | exponent << 6 | (sharedInterfaces ? 0 : 1 << 12);
+    }
+}
+
+//! @returns the settings of `variant`, false if no settings make it
+bool settingsOf(int variant, out CaptureSettings settings) pure nothrow @nogc
+{
+    static assert(LinkType.max < 16, "the link has 4 bits of the variant");
+    if (variant < 0 || ((variant >> 1) & 15) > LinkType.max)
+        return false;
+    settings.kind = cast(CaptureKind)(variant & 1);
+    settings.link = cast(LinkType)((variant >> 1) & 15);
+    if (settings.kind == CaptureKind.pcap)
+    {
+        if (variant >> 7)
+            return false;
+        settings.bigEndian = (variant & 1 << 5) != 0;
+        settings.exponent = variant & 1 << 6 ? 9 : 6;
+        return true;
+    }
+    if (variant >> 13)
+        return false;
+    settings.binaryResolution = (variant & 1 << 5) != 0;
+    settings.exponent = cast(ubyte)((variant >> 6) & 63);
+    settings.sharedInterfaces = (variant & 1 << 12) == 0;
+    return settings.binaryResolution || settings.exponent <= maxDecimalExponent;
+}
+
+//! The finest decimal time unit of pcapng read: 10^-18 of a second
+private enum maxDecimalExponent = 18;
+
+//! Every variant the settings of a capture can make; built anew on each call (PcapDetector keeps
+//! them, made at compile time)
+const(int)[] allVariants() pure nothrow
+{
+    int[] variants;
+    foreach (link; LinkType.min .. LinkType.max + 1)
+    {
+        foreach (bigEndian; [false, true])
+            foreach (nanoseconds; [false, true])
+                variants ~= CaptureSettings(CaptureKind.pcap, cast(LinkType) link, bigEndian, false,
+                    nanoseconds ? 9 : 6).variant;
+        foreach (binary; [false, true])
+            foreach (exponent; 0 .. (binary ? 64 : maxDecimalExponent + 1))
+                foreach (shared_; [true, false])
+                    variants ~= CaptureSettings(CaptureKind.pcapng, cast(LinkType) link, false, binary,
+                        cast(ubyte) exponent, shared_).variant;
+    }
+    return variants;
+}
+
+//! @returns the link layer of a link type number of pcap and pcapng (LINKTYPE_*)
+LinkType linkTypeOf(uint number) pure nothrow @nogc
+{
+    switch (number)
+    {
+    case 1: return LinkType.ethernet;
+    case 113: return LinkType.linuxSll;
+    case 276: return LinkType.linuxSll2;
+    case 12, 14, 101, 228, 229: return LinkType.rawIp;
+    case 0: return LinkType.nullLoopback;
+    case 108: return LinkType.loopLoopback;
+    default: return LinkType.unknown;
+    }
+}
+
+//! Reads the settings of the capture `head` starts with.
+//! @returns false if it starts with no capture
+bool readSettings(const(ubyte)[] head, out CaptureSettings settings) pure nothrow @nogc
+{
+    if (head.length >= pcapHeaderSize)
+    {
+        const little = u32(head, 0, false);
+        const big = u32(head, 0, true);
+        foreach (bigEndian; [false, true])
+        {
+            const magic = bigEndian ? big : little;
+            if (magic != pcapMicroseconds && magic != pcapNanoseconds)
+                continue;
+            settings.kind = CaptureKind.pcap;
+            settings.bigEndian = bigEndian;
+            settings.exponent = magic == pcapNanoseconds ? 9 : 6;
+            settings.link = linkTypeOf(u32(head, 20, bigEndian) & 0xFFFF); // the upper bits tell the FCS
+            return true;
+        }
+    }
+
+    BlockHead section;
+    if (!readBlockHead(head, 0, section) || section.type != sectionHeaderType)
+        return false;
+    settings.kind = CaptureKind.pcapng;
+    // The interfaces of the first section, as far as the head goes
+    bool first = true;
+    for (size_t at = section.length; at < head.length;)
+    {
+        BlockHead b;
+        if (!readBlockHead(head, at, b) || b.type == sectionHeaderType || at + b.length > head.length)
+            break;
+        if (b.type == interfaceType && b.length >= 20)
+        {
+            const block = head[at .. at + b.length];
+            const link = linkTypeOf(u16(block, 8, b.bigEndian));
+            ubyte resolution = 6;
+            // The options: a code, a length, the value padded to 4 bytes; if_tsresol is 9
+            for (size_t o = 16; o + 4 <= block.length - 4;)
+            {
+                const code = u16(block, o, b.bigEndian);
+                const length = u16(block, o + 2, b.bigEndian);
+                if (code == 0 || o + 4 + length > block.length - 4)
+                    break;
+                if (code == 9 && length >= 1)
+                    resolution = block[o + 4];
+                o += 4 + (length + 3) / 4 * 4;
+            }
+            const binary = (resolution & 0x80) != 0;
+            const exponent = cast(ubyte)(resolution & 0x7F);
+            if (first)
+            {
+                if (!binary && exponent > maxDecimalExponent || binary && exponent > 63)
+                    return false;
+                settings.link = link;
+                settings.binaryResolution = binary;
+                settings.exponent = exponent;
+                first = false;
+            }
+            else if (link != settings.link || binary != settings.binaryResolution || exponent != settings.exponent)
+                settings.sharedInterfaces = false;
+        }
+        at += b.length;
+    }
+    return true;
+}
+
+private:
+
+enum size_t pcapHeaderSize = 24;
+enum size_t pcapRecordHeaderSize = 16;
+enum uint pcapMicroseconds = 0xA1B2_C3D4;
+enum uint pcapNanoseconds = 0xA1B2_3C4D;
+enum uint sectionHeaderType = 0x0A0D_0D0A;
+enum uint byteOrderMagic = 0x1A2B_3C4D;
+enum uint interfaceType = 1;
+enum uint oldPacketType = 2;
+enum uint simplePacketType = 3;
+enum uint enhancedPacketType = 6;
+
+uint u32(const(ubyte)[] data, size_t at, bool bigEndian) pure nothrow @nogc
+{
+    return bigEndian ? cast(uint) data[at] << 24 | data[at + 1] << 16 | data[at + 2] << 8 | data[at + 3]
+        : cast(uint) data[at + 3] << 24 | data[at + 2] << 16 | data[at + 1] << 8 | data[at];
+}
+
+ushort u16(const(ubyte)[] data, size_t at, bool bigEndian) pure nothrow @nogc
+{
+    return cast(ushort)(bigEndian ? data[at] << 8 | data[at + 1] : data[at + 1] << 8 | data[at]);
+}
+
+//! The type and total length of a block of pcapng, in its byte order
+struct BlockHead
+{
+    uint type;
+    size_t length;
+    bool bigEndian;
+}
+
+//! Reads the head of the block at `at`: a section header tells its byte order by its magic,
+//! another block by its length and the trailer that repeats it, then by its type (see below).
+//! @returns false if `data` ends before the head does or the length is impossible
+bool readBlockHead(const(ubyte)[] data, size_t at, out BlockHead head) pure nothrow @nogc
+{
+    if (at > data.length || data.length - at < 8)
+        return false;
+    bool plausible(size_t length)
+    {
+        return length >= 12 && length % 4 == 0 && length <= maxRecordSize;
+    }
+
+    if (u32(data, at, false) == sectionHeaderType)
+    {
+        if (data.length - at < 12)
+            return false;
+        if (u32(data, at + 8, false) == byteOrderMagic)
+            head.bigEndian = false;
+        else if (u32(data, at + 8, true) == byteOrderMagic)
+            head.bigEndian = true;
+        else
+            return false;
+        head.type = sectionHeaderType;
+        head.length = u32(data, at + 4, head.bigEndian);
+        return plausible(head.length);
+    }
+
+    const littleType = u32(data, at, false), bigType = u32(data, at, true);
+    const littleLength = u32(data, at + 4, false), bigLength = u32(data, at + 4, true);
+    const little = plausible(littleLength), big = plausible(bigLength);
+    if (!little && !big)
+        return false;
+    if (little && big)
+    {
+        // Both may make sense: the one whose trailer repeats its length, if the bytes are there;
+        // else the one of the smaller type, the bit of a local type left out (types are small numbers)
+        const littleEnds = data.length - at >= littleLength && u32(data, at + littleLength - 4, false) == littleLength;
+        const bigEnds = data.length - at >= bigLength && u32(data, at + bigLength - 4, true) == bigLength;
+        if (littleEnds != bigEnds)
+            head.bigEndian = bigEnds;
+        else
+            head.bigEndian = (bigType & 0x7FFF_FFFF) < (littleType & 0x7FFF_FFFF);
+    }
+    else
+        head.bigEndian = big;
+    head.type = head.bigEndian ? bigType : littleType;
+    head.length = head.bigEndian ? bigLength : littleLength;
+    return true;
+}
+
+bool isPacketBlock(uint type) pure nothrow @nogc
+{
+    return type == enhancedPacketType || type == simplePacketType || type == oldPacketType;
+}
+
+//! What is at a position of a capture
+enum Found : ubyte
+{
+    record, // a record whole, `length` long
+    skipped, // a block that is no record, `length` long
+    cut, // the data ends before it does
+    broken, // its length is impossible
+}
+
+Found recordOrBlock(ref const CaptureSettings settings, const(ubyte)[] data, size_t at, out size_t length) pure nothrow @nogc
+{
+    if (settings.kind == CaptureKind.pcap)
+    {
+        if (data.length - at < pcapRecordHeaderSize)
+            return Found.cut;
+        const captured = u32(data, at + 8, settings.bigEndian);
+        if (captured > maxRecordSize)
+            return Found.broken;
+        length = pcapRecordHeaderSize + captured;
+        return data.length - at < length ? Found.cut : Found.record;
+    }
+    BlockHead b;
+    if (!readBlockHead(data, at, b))
+        return data.length - at < 12 ? Found.cut : Found.broken;
+    length = b.length;
+    if (data.length - at < length)
+        return Found.cut;
+    if (u32(data, at + length - 4, b.bigEndian) != length)
+        return Found.broken;
+    return isPacketBlock(b.type) ? Found.record : Found.skipped;
+}
+
+//! @returns the time of `ticks` of 10^-exponent (2^-exponent) of a second in nanoseconds
+long ticksToNs(ulong ticks, bool binary, uint exponent) pure nothrow @nogc
+{
+    if (!binary)
+    {
+        ulong scale = 1;
+        foreach (_; 0 .. exponent <= 9 ? 9 - exponent : exponent - 9)
+            scale *= 10;
+        return cast(long)(exponent <= 9 ? ticks * scale : ticks / scale);
+    }
+    if (exponent == 0)
+        return cast(long)(ticks * 1_000_000_000);
+    const seconds = ticks >> exponent;
+    ulong fraction = ticks & ((1UL << exponent) - 1);
+    uint shift = exponent;
+    if (shift > 34) // keep fraction * 10^9 inside 64 bits
+    {
+        fraction >>= shift - 34;
+        shift = 34;
+    }
+    return cast(long)(seconds * 1_000_000_000 + ((fraction * 1_000_000_000) >> shift));
+}
+
+public:
+
+//! The most bytes of a record a capture is trusted to have: a longer one is broken
+enum size_t maxRecordSize = 16 * 1024 * 1024;
+
+//! The bytes of blocks that are no records scanCapture passes in one call, at most (and the
+//! block it is in): then it gives control back, as LogFormat.scanRecords asks
+private enum size_t maxSkipped = 1024 * 1024;
+
+//! Finds the records of `data` from `from`, as LogFormat.scanRecords. A record whose length is
+//! impossible ends the capture: nothing tells where the next one starts. With `final_` the
+//! rest is let go (`next` is the end), else scanning waits at it
+ScanResult scanCapture(ref const CaptureSettings settings, const(ubyte)[] data, size_t from,
+    size_t[] offsets, bool final_) pure nothrow @nogc
+{
+    size_t pos = from;
+    if (settings.kind == CaptureKind.pcap && pos < pcapHeaderSize)
+    {
+        if (data.length < pcapHeaderSize)
+            return ScanResult(0, final_ ? data.length : pos);
+        pos = pcapHeaderSize;
+    }
+    size_t count, skipped;
+    while (count < offsets.length && pos < data.length)
+    {
+        size_t length;
+        final switch (recordOrBlock(settings, data, pos, length))
+        {
+        case Found.record:
+            offsets[count++] = pos;
+            pos += length;
+            break;
+        case Found.skipped:
+            pos += length;
+            skipped += length;
+            if (skipped >= maxSkipped)
+                return ScanResult(count, pos);
+            break;
+        case Found.cut:
+        case Found.broken:
+            return ScanResult(count, final_ ? data.length : pos);
+        }
+    }
+    return ScanResult(count, pos);
+}
+
+//! @returns the record at `offset`, as scanCapture found it; empty if there is none
+const(ubyte)[] captureRecordAt(ref const CaptureSettings settings, const(ubyte)[] data, size_t offset) pure nothrow @nogc
+{
+    if (offset >= data.length)
+        return null;
+    size_t length;
+    if (recordOrBlock(settings, data, offset, length) != Found.record)
+        return null;
+    return data[offset .. offset + length];
+}
+
+//! A packet of a record: its time, its frame as captured
+struct CapturedFrame
+{
+    bool hasTime; // a simple packet block has none
+    long timeNs; // since the epoch
+    LinkType link; // unknown for an interface the first bytes don't tell
+    uint interfaceId; // pcapng: the interface it was captured on
+    uint wireLength; // the length of the frame on the wire; the frame may be shorter
+    const(ubyte)[] frame;
+}
+
+//! Reads the packet of `record` (captureRecordAt).
+//! @returns false if the record is no packet
+bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out CapturedFrame frame) pure nothrow @nogc
+{
+    size_t length;
+    if (recordOrBlock(settings, record, 0, length) != Found.record)
+        return false;
+    record = record[0 .. length];
+
+    if (settings.kind == CaptureKind.pcap)
+    {
+        const big = settings.bigEndian;
+        frame.hasTime = true;
+        frame.timeNs = cast(long) u32(record, 0, big) * 1_000_000_000
+            + cast(long) u32(record, 4, big) * (settings.exponent == 9 ? 1 : 1000);
+        frame.wireLength = u32(record, 12, big);
+        frame.frame = record[pcapRecordHeaderSize .. $];
+        frame.link = settings.link;
+        return true;
+    }
+
+    BlockHead b;
+    readBlockHead(record, 0, b);
+    const big = b.bigEndian;
+    const body = record[8 .. $ - 4];
+    uint interfaceId;
+    size_t captured, dataAt;
+    switch (b.type)
+    {
+    case enhancedPacketType:
+    case oldPacketType:
+        if (body.length < 20)
+            return false;
+        const old = b.type == oldPacketType;
+        interfaceId = old ? u16(body, 0, big) : u32(body, 0, big);
+        const ticks = cast(ulong) u32(body, 4, big) << 32 | u32(body, 8, big);
+        frame.hasTime = true;
+        frame.timeNs = ticksToNs(ticks, settings.binaryResolution, settings.exponent);
+        captured = u32(body, 12, big);
+        frame.wireLength = u32(body, 16, big);
+        dataAt = 20;
+        break;
+    case simplePacketType:
+        if (body.length < 4)
+            return false;
+        frame.wireLength = u32(body, 0, big);
+        captured = frame.wireLength; // the block may hold fewer bytes: the snapshot length
+        dataAt = 4;
+        break;
+    default:
+        return false;
+    }
+    const data = body[dataAt .. $];
+    frame.frame = data[0 .. captured < data.length ? captured : $];
+    frame.interfaceId = interfaceId;
+    if (interfaceId != 0 && !settings.sharedInterfaces)
+    {
+        // An interface the settings don't tell: its link and its unit of time are not known
+        frame.link = LinkType.unknown;
+        frame.hasTime = false;
+    }
+    else
+        frame.link = settings.link;
+    return true;
+}
+
+// ─── Tests ────────────────────────────────────────────────────────────────────
+
+version (unittest)
+{
+    import formats.pcap.testing_utils;
+
+private:
+    CaptureSettings settingsOfHead(const(ubyte)[] head)
+    {
+        CaptureSettings s;
+        assert(readSettings(head, s), "not read as a capture");
+        return s;
+    }
+
+    size_t[] scanAll(ref const CaptureSettings s, const(ubyte)[] data, bool final_, out size_t next)
+    {
+        size_t[] all;
+        size_t[3] offsets; // a few at a time: the scan is resumed
+        size_t from = 0;
+        for (;;)
+        {
+            const r = scanCapture(s, data, from, offsets[], final_);
+            all ~= offsets[0 .. r.count];
+            if (r.count == 0 && r.next == from)
+                break;
+            from = r.next;
+        }
+        next = from;
+        return all;
+    }
+
+    immutable ubyte[] frameA = [1, 2, 3, 4, 5];
+    immutable ubyte[] frameB = [6, 7];
+}
+
+@("readSettings: pcap in either byte order, in microseconds or nanoseconds, its link type")
+unittest
+{
+    auto s = settingsOfHead(pcapHeader(1));
+    assert(s.kind == CaptureKind.pcap && !s.bigEndian && s.exponent == 6 && s.link == LinkType.ethernet);
+    s = settingsOfHead(pcapHeader(113, true, true));
+    assert(s.bigEndian && s.exponent == 9 && s.link == LinkType.linuxSll);
+    s = settingsOfHead(pcapHeader(147));
+    assert(s.link == LinkType.unknown);
+
+    CaptureSettings none;
+    assert(!readSettings(pcapHeader()[0 .. 23], none), "a header cut short");
+    assert(!readSettings(cast(const(ubyte)[]) "DLT\x01 and so on, a text", none));
+    assert(!readSettings(null, none));
+}
+
+@("readSettings: pcapng, the link and time unit of interface 0, whether the other interfaces are like it")
+unittest
+{
+    auto s = settingsOfHead(sectionHeader() ~ interfaceDescription(113, 9) ~ interfaceDescription(113, 9));
+    assert(s.kind == CaptureKind.pcapng && s.link == LinkType.linuxSll && s.exponent == 9 && !s.binaryResolution);
+    assert(s.sharedInterfaces);
+    s = settingsOfHead(sectionHeader(true) ~ interfaceDescription(1, 0x80 | 10, true));
+    assert(s.link == LinkType.ethernet && s.binaryResolution && s.exponent == 10, "big-endian, 2^-10 s");
+    s = settingsOfHead(sectionHeader() ~ interfaceDescription(1) ~ interfaceDescription(113));
+    assert(s.exponent == 6 && !s.sharedInterfaces, "another link on interface 1");
+    s = settingsOfHead(sectionHeader() ~ interfaceDescription(1) ~ interfaceDescription(1, 9));
+    assert(!s.sharedInterfaces, "another time unit on interface 1");
+    s = settingsOfHead(sectionHeader());
+    assert(s.link == LinkType.ethernet && s.exponent == 6, "no interface yet: the defaults");
+
+    CaptureSettings none;
+    auto badOrder = sectionHeader();
+    badOrder[8 .. 12] = [1, 2, 3, 4];
+    assert(!readSettings(badOrder, none), "no byte-order magic");
+}
+
+@("CaptureSettings.variant: every variant made of the settings it came from, the variants all different")
+unittest
+{
+    const variants = allVariants();
+    assert(variants.length > 0);
+    bool[int] seen;
+    foreach (variant; variants)
+    {
+        CaptureSettings s;
+        assert(settingsOf(variant, s), "a variant of the list");
+        assert(s.variant == variant);
+        assert(variant !in seen);
+        seen[variant] = true;
+    }
+    foreach (head; [pcapHeader(1), pcapHeader(276, true, true), sectionHeader() ~ interfaceDescription(0, 0x80 | 20),
+            sectionHeader() ~ interfaceDescription(101, 9) ~ interfaceDescription(1)])
+    {
+        const variant = settingsOfHead(head).variant;
+        assert(variant in seen, "the settings of a head are among the variants");
+    }
+    CaptureSettings s;
+    assert(!settingsOf(-1, s) && !settingsOf(int.max, s));
+}
+
+@("scanCapture: the records of pcap after its header, resumed; one cut short waits, or is let go at the end")
+unittest
+{
+    const header = pcapHeader();
+    const data = header ~ pcapRecord(frameA, 1, 0) ~ pcapRecord(frameB, 2, 0) ~ pcapRecord(frameA, 3, 0)
+        ~ pcapRecord(frameB, 4, 0);
+    const s = settingsOfHead(data);
+    size_t next;
+    assert(scanAll(s, data, false, next) == [24, 24 + 21, 24 + 21 + 18, 24 + 21 + 18 + 21]);
+    assert(next == data.length);
+
+    const cut = data[0 .. $ - 1];
+    assert(scanAll(s, cut, false, next) == [24, 45, 63] && next == 84, "the last waits for its rest");
+    assert(scanAll(s, cut, true, next) == [24, 45, 63] && next == cut.length, "the last let go at the end");
+    assert(scanAll(s, data[0 .. 10], false, next) == [] && next == 0, "the header still coming");
+    assert(scanAll(s, data[0 .. 10], true, next) == [] && next == 10);
+
+    assert(captureRecordAt(s, data, 45) == data[45 .. 63]);
+    assert(captureRecordAt(s, data, data.length - 1).length == 0, "less than a record header left");
+    assert(captureRecordAt(s, data, data.length).length == 0);
+}
+
+@("scanCapture: a record of pcap with an impossible length ends the capture")
+unittest
+{
+    auto data = pcapHeader() ~ pcapRecord(frameA, 1, 0) ~ pcapRecord(frameB, 2, 0) ~ new ubyte[100];
+    data[45 + 8 .. 45 + 12] = bytes32(0x7FFF_FFFF, false);
+    const s = settingsOfHead(data);
+    size_t next;
+    assert(scanAll(s, data, false, next) == [24] && next == 45, "waits at it");
+    assert(scanAll(s, data, true, next) == [24] && next == data.length, "the rest let go at the end");
+}
+
+@("scanCapture: the packet blocks of pcapng, the other blocks skipped, sections of either byte order")
+unittest
+{
+    const data = sectionHeader() ~ interfaceDescription() ~ enhancedPacket(frameA, 1) ~ block(5, [0, 0, 0, 0])
+        ~ simplePacket(frameB) ~ sectionHeader(true) ~ interfaceDescription(1, -1, true)
+        ~ enhancedPacket(frameB, 2, 0, true);
+    const s = settingsOfHead(data);
+    size_t next;
+    const offsets = scanAll(s, data, false, next);
+    assert(offsets.length == 3 && next == data.length);
+    CapturedFrame f;
+    assert(readFrame(s, captureRecordAt(s, data, offsets[0]), f) && f.frame == frameA);
+    assert(readFrame(s, captureRecordAt(s, data, offsets[1]), f) && f.frame == frameB && !f.hasTime);
+    assert(readFrame(s, captureRecordAt(s, data, offsets[2]), f) && f.frame == frameB, "a big-endian section");
+
+    const cut = data[0 .. $ - 3];
+    assert(scanAll(s, cut, false, next).length == 2 && next == offsets[2], "a block cut short waits");
+    assert(scanAll(s, cut, true, next).length == 2 && next == cut.length);
+
+    auto broken = data.dup;
+    broken[offsets[1] + 4 .. offsets[1] + 8] = bytes32(13, false); // not a multiple of 4
+    assert(scanAll(s, broken, true, next).length == 1 && next == broken.length, "an impossible length");
+}
+
+@("readFrame: the time of pcap in micro- or nanoseconds, the lengths captured and on the wire")
+unittest
+{
+    auto s = settingsOfHead(pcapHeader());
+    CapturedFrame f;
+    assert(readFrame(s, pcapRecord(frameA, 1_700_000_000, 123_456, false, 60), f));
+    assert(f.hasTime && f.timeNs == 1_700_000_000_123_456_000 && f.frame == frameA && f.wireLength == 60);
+    assert(f.link == LinkType.ethernet);
+    s = settingsOfHead(pcapHeader(1, true, true));
+    assert(readFrame(s, pcapRecord(frameB, 1_700_000_000, 123_456_789, true), f));
+    assert(f.timeNs == 1_700_000_000_123_456_789 && f.frame == frameB);
+    assert(!readFrame(s, pcapRecord(frameB, 1, 0, true)[0 .. $ - 1], f), "cut short");
+}
+
+@("readFrame: the time of pcapng in the unit of interface 0, the link of the other interfaces")
+unittest
+{
+    CapturedFrame f;
+    auto s = settingsOfHead(sectionHeader() ~ interfaceDescription());
+    assert(readFrame(s, enhancedPacket(frameA, 1_700_000_000_123_456), f) && f.timeNs == 1_700_000_000_123_456_000);
+    s = settingsOfHead(sectionHeader() ~ interfaceDescription(1, 9));
+    assert(readFrame(s, enhancedPacket(frameA, 1_700_000_000_123_456_789), f) && f.timeNs == 1_700_000_000_123_456_789);
+    s = settingsOfHead(sectionHeader() ~ interfaceDescription(1, 0x80 | 10));
+    assert(readFrame(s, enhancedPacket(frameA, 1024 * 5 + 512), f) && f.timeNs == 5_500_000_000, "2^-10 s");
+    s = settingsOfHead(sectionHeader() ~ interfaceDescription(1, 0));
+    assert(readFrame(s, enhancedPacket(frameA, 7), f) && f.timeNs == 7_000_000_000, "seconds");
+
+    s = settingsOfHead(sectionHeader() ~ interfaceDescription(113) ~ interfaceDescription(113));
+    assert(readFrame(s, enhancedPacket(frameA, 1, 1), f) && f.link == LinkType.linuxSll, "interface 1 like 0");
+    s = settingsOfHead(sectionHeader() ~ interfaceDescription(113) ~ interfaceDescription(1));
+    assert(readFrame(s, enhancedPacket(frameA, 1, 1), f) && f.link == LinkType.unknown, "interface 1 unlike 0");
+    assert(f.interfaceId == 1 && !f.hasTime, "its time is in a unit not known");
+    assert(readFrame(s, enhancedPacket(frameA, 1, 0), f) && f.link == LinkType.linuxSll && f.hasTime);
+    assert(!readFrame(s, interfaceDescription(), f), "no packet");
+}
+
+@("scanCapture: a long run of blocks that are no records gives control back, the scan goes on past it")
+unittest
+{
+    auto data = sectionHeader() ~ interfaceDescription();
+    const s = settingsOfHead(data);
+    const filler = block(5, null);
+    foreach (_; 0 .. maxSkipped / filler.length + 2)
+        data ~= filler;
+    data ~= enhancedPacket(frameA, 1);
+    size_t[4] offsets;
+    const r = scanCapture(s, data, 0, offsets[], true);
+    assert(r.count == 0 && r.next > 0 && r.next < data.length, "control back before the end");
+    size_t next;
+    assert(scanAll(s, data, true, next).length == 1 && next == data.length);
+}
+
+@("linkTypeOf: the link type numbers of pcap and pcapng")
+unittest
+{
+    assert(linkTypeOf(1) == LinkType.ethernet);
+    assert(linkTypeOf(113) == LinkType.linuxSll);
+    assert(linkTypeOf(276) == LinkType.linuxSll2);
+    foreach (raw; [12, 14, 101, 228, 229])
+        assert(linkTypeOf(raw) == LinkType.rawIp);
+    assert(linkTypeOf(0) == LinkType.nullLoopback);
+    assert(linkTypeOf(108) == LinkType.loopLoopback);
+    assert(linkTypeOf(147) == LinkType.unknown, "a type of the user's own");
+}
+
+@("readSettings: a decimal time unit finer than 10^-18 s is no capture read")
+unittest
+{
+    CaptureSettings none;
+    assert(!readSettings(sectionHeader() ~ interfaceDescription(1, 19), none));
+    assert(readSettings(sectionHeader() ~ interfaceDescription(1, 18), none));
+}
+
+@("readFrame: pcapng in units finer than a nanosecond, decimal and binary")
+unittest
+{
+    CapturedFrame f;
+    auto s = settingsOfHead(sectionHeader() ~ interfaceDescription(1, 12));
+    assert(readFrame(s, enhancedPacket(frameA, 5_123_456_789_000), f) && f.timeNs == 5_123_456_789, "picoseconds");
+    s = settingsOfHead(sectionHeader() ~ interfaceDescription(1, 0x80 | 40));
+    assert(readFrame(s, enhancedPacket(frameA, 3UL << 40 | 1UL << 39), f) && f.timeNs == 3_500_000_000, "2^-40 s");
+}
+
+@("scanCapture, readFrame: the old packet block of pcapng, its interface in 16 bits")
+unittest
+{
+    const data = sectionHeader() ~ interfaceDescription(113) ~ interfaceDescription(113)
+        ~ oldPacket(frameA, 1_700_000_000_123_456, 1);
+    const s = settingsOfHead(data);
+    size_t next;
+    const offsets = scanAll(s, data, true, next);
+    assert(offsets.length == 1);
+    CapturedFrame f;
+    assert(readFrame(s, captureRecordAt(s, data, offsets[0]), f));
+    assert(f.frame == frameA && f.interfaceId == 1 && f.link == LinkType.linuxSll);
+    assert(f.hasTime && f.timeNs == 1_700_000_000_123_456_000);
+}
+
+@("scanCapture: a block of a local type whose length reads well both ways is read in its section's order")
+unittest
+{
+    foreach (bigEndian; [false, true])
+    {
+        const local = block(0x8000_0001, new ubyte[244], bigEndian); // 256 bytes: 65536 the other way
+        assert(local.length == 256);
+        const data = sectionHeader(bigEndian) ~ interfaceDescription(1, -1, bigEndian) ~ local
+            ~ enhancedPacket(frameA, 1, 0, bigEndian) ~ new ubyte[70_000];
+        const s = settingsOfHead(data);
+        size_t[4] offsets;
+        const r = scanCapture(s, data[0 .. $ - 70_000], 0, offsets[], true);
+        assert(r.count == 1, bigEndian ? "big-endian" : "little-endian");
+        assert(scanCapture(s, data, 0, offsets[], false).count == 1, "the bytes after it don't change it");
+    }
+}

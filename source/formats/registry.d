@@ -16,6 +16,7 @@ import formats.logcat : LogcatDetector;
 import formats.plain_text : PlainTextDetector;
 import formats.syslog.syslog : SyslogDetector;
 import formats.can.vector_asc : AscDetector;
+import formats.pcap.format : PcapDetector;
 
 import std.algorithm : canFind, countUntil, filter, map, min;
 import std.array : array;
@@ -280,6 +281,7 @@ private const(FormatDetector)[] detectors()
     all ~= new AccessLogDetector();
     all ~= new CandumpDetector();
     all ~= new AscDetector();
+    all ~= new PcapDetector();
     all ~= new PlainTextDetector();
     return all;
 }
@@ -779,4 +781,21 @@ unittest
         remove(path);
     assert(withDescriptions(new DltFormat(), path, () => true) is null);
     assert(withDescriptions(new DltFormat(), path, () => false) !is null);
+}
+
+@("detectFormat, createFormat: pcap and pcapng are packet captures, other logs are not")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import formats.pcap.format : PcapFormat, pcapFormatInfo;
+    import formats.pcap.testing_utils : interfaceDescription, pcapHeader, sectionHeader;
+
+    foreach (data; [pcapHeader(), pcapHeader(113, true, true), sectionHeader() ~ interfaceDescription()])
+    {
+        FormatChoice choice;
+        assert(cast(PcapFormat) detectFormat("capture", data, choice) !is null);
+        assert(choice.id == pcapFormatInfo.id && cast(PcapFormat) createFormat(choice, data) !is null);
+    }
+    assert(detectedFormatId("x.pcap", buildDltMessage()) != pcapFormatInfo.id);
+    assert(detectedFormatId("x.pcap", cast(const(ubyte)[]) "notes\n") != pcapFormatInfo.id);
 }

@@ -13,6 +13,7 @@ import log_core.log_message;
 import log_core.text_encoding : asciiLength, isUtf8, utf8CutTail;
 import formats.dlt.fields;
 import formats.dlt.fibex : Fibex, FibexMessage, FibexValue;
+import formats.dlt.network_trace : decodeNetworkTrace;
 
 //! @brief DLT Message structure (protocol version 1, see header_v2 for version 2):
 //! [ Storage Header ]        (in files: 16 bytes in version 1, 14 + ECU ID in version 2)
@@ -213,7 +214,13 @@ bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasSt
 
     // ── Payload ─────────────────────────────────────────────────────────────
     if (headers.extended && headers.extended.messageInfo.isVerbose())
-        decodeArguments(builder, headers.payload, headers.extended.numberOfArguments, msbf);
+    {
+        // A SOME/IP message in a network trace as one line, else the arguments as they are
+        if (msgType != MessageType.NwTrace || !decodeNetworkTrace(builder,
+                headers.extended.messageInfo.messageTypeInfo(), headers.payload,
+                headers.extended.numberOfArguments, msbf))
+            decodeArguments(builder, headers.payload, headers.extended.numberOfArguments, msbf);
+    }
     else if (described !is null) // before the type: the FIBEX may say control
         decodeByFibex(builder, *described, headers.payload, msbf);
     else if (headers.extended && msgType == MessageType.Control)
@@ -291,7 +298,9 @@ private bool decodeV2(Char)(ref LogMessage!Char msg, ref const StorageInfo stora
     final switch (h.content)
     {
     case ContentInfo.Verbose:
-        decodeArguments(builder, payload, h.numberOfArguments, msbf);
+        if (!h.hasMessageInfo || h.messageInfo.messageType() != MessageType.NwTrace
+            || !decodeNetworkTrace(builder, h.messageInfo.messageTypeInfo(), payload, h.numberOfArguments, msbf))
+            decodeArguments(builder, payload, h.numberOfArguments, msbf);
         break;
     case ContentInfo.NonVerbose:
         if (described !is null)

@@ -97,6 +97,15 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 - DLT records for unittests are built by `formats/dlt/testing_utils` (`BuildV1`, `BuildV2`,
   `buildDltMessage`, `VerboseArgs` for the arguments of a verbose record), also for the
   tests of other packages.
+- A verbose network trace of kind SOME/IP or IPC whose two raw arguments are a prefix (IPv4
+  address, port, protocol, direction, instance) and a SOME/IP message is one line
+  `SOME/IP >> 10.0.0.1:30501 UDP inst 0x0001 Notification 0x007B.0x8005 ...`:
+  `formats/dlt/network_trace` (`decodeNetworkTrace`, asked by `parser` for every verbose
+  `NwTrace` of version 1 and 2 before its arguments; false, nothing appended, leaves them in
+  hex: a prefix of another size or a message that doesn't fill its argument, so that no byte
+  of a record is hidden). The SOME/IP message itself (RPC header, Service Discovery, magic cookies) is
+  `formats/someip/message` (`appendSomeip`, `isSomeip`, `readSomeipHeader`), which knows
+  nothing of DLT: the pcap format reuses it (`docs/stories/someip-in-dlt.md`).
 - `.dlf` filter files: `formats/dlt/dlf`. FIBEX (non-verbose): `formats/dlt/fibex`
   reads the descriptions (`loadFibex`, `Fibex.find`); a `DltFormat` created with a `Fibex`
   decodes non-verbose messages by it (`parser.decodeByFibex`); a `Fibex` is `immutable`
@@ -105,6 +114,32 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   FIBEX and filter files (its README says what each is): a fresh clone has none. Tests build
   their records instead; a whole log (big, broken on purpose) is written by the generator
   (below).
+
+## Packet Captures (pcap, pcapng)
+
+- Three layers: `formats/pcap/capture` (the containers: the settings of a head, the numbers of
+  link types `linkTypeOf`, `scanCapture`, `captureRecordAt`, `readFrame` with the time in ns),
+  `formats/net/packet` (a frame read layer by layer: link, VLAN, IPv4/IPv6, UDP/TCP;
+  `putEndpoint`, `putProtocol`), `formats/someip/message`. `capture` knows only `LinkType` of
+  `formats/net/packet`; `formats/net/packet` knows no container; `someip` knows neither. `formats/pcap/format`
+  (`PcapFormat`, `PcapDetector`) puts them together. Text pieces go through
+  `utils/short_line` (`ShortLine`, on the stack).
+- Everything the head of a file tells (pcap or pcapng, byte order of pcap, the unit of time,
+  the link type, whether the other interfaces of pcapng are like interface 0) is in the variant
+  (`CaptureSettings.variant`, `settingsOf`, `allVariants`; the link has 4 bits): the format
+  holds no head. pcapng guesses the byte order of each block by its length and trailer, then its type
+  (the bit of a local type left out), so a second section of another order is read; its interfaces are not: those of the head and the first
+  section are, a frame of a later section is read by them. If one of them is unlike interface 0,
+  the frames of every interface but 0 have no time and are shown in hex (`interface 1:`).
+  `create` refuses a head of another variant (a file written anew) and works with an empty one
+  (a stream); a reopened ring whose head is gone is refused too (`docs/backlog.md`).
+- `scanCapture` gives control back after 1 MB of blocks that are no records (`maxSkipped`).
+- A record is a frame: several SOME/IP messages of one datagram or segment are one record (the
+  first error, else the first that is not a magic cookie, in the columns; all in the payload in
+  their order); no TCP or IP fragment reassembly (a format is
+  immutable; the index keeps one offset per record).
+- Captures for the unittests: `formats/pcap/testing_utils` (headers, records, blocks),
+  `formats/net/testing_utils` (Ethernet, IPv4/IPv6, UDP/TCP).
 
 ## The Log Generator
 

@@ -219,11 +219,15 @@ enum AppTraceType : ubyte
     Vfb = 0x05, //< tracing of virtual function bus
 }
 
+//! The kinds of a network trace; 7..15 are the user's own
 enum NwTraceType : ubyte
 {
-    ToDo1 = 0x01, //< tracing of data
-    ToDo2 = 0x02, //< tracing of control
-    // todo: add more types
+    Ipc = 0x01, //< inter-process communication
+    Can = 0x02, //< CAN bus
+    Flexray = 0x03, //< FlexRay bus
+    Most = 0x04, //< MOST bus
+    Ethernet = 0x05, //< Ethernet
+    Someip = 0x06, //< SOME/IP
 }
 
 enum ControlType : ubyte
@@ -305,16 +309,6 @@ align(1) struct MessageInfo
         }
 
         return AppTraceType.Variable;
-    }
-
-    NwTraceType nwTraceType() const pure nothrow @nogc @property
-    {
-        if (isVerbose() && messageType() == MessageType.NwTrace)
-        {
-            return cast(NwTraceType)(messageTypeInfo());
-        }
-
-        return NwTraceType.ToDo1;
     }
 
     ControlType controlType() const pure nothrow @nogc @property
