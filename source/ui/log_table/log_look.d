@@ -15,12 +15,12 @@ enum LogFont : FontId
     aux, /// the other cells: 8pt `monospaceFamily`
     header, /// the titles: 10pt `monospaceFamily`
     levelBold, /// the louder levels: the level font made bold
-    sign, /// the sign of a refusal pressed on: the system's font made big (19pt)
+    sign, /// the sign of a refusal pressed on: `monospaceFamily` made big (19pt), the small sign grown
     groupHead, /// the head of a group of rows (the date) on its plate: the header font made bold
     payload, /// the Payload: 10pt, the system's font, or `monospacePayloadFont` when the settings ask for it
 }
 
-/// The families of the fonts: the system's (the Payload, the sign), the thin monospace one of the other columns and of the
+/// The families of the fonts: the system's (the Payload), the thin monospace one of the other columns, of the sign and of the
 /// monospace Payload, and the monospace one of the levels, of thicker strokes (the Settings dialog sets the word of the
 /// monospace Payload in the Payload's, resources/settings.htm `.monospace-word`)
 /// The first of each monospace list is built into the program (resources/table.css, `@font-face`): JetBrains Mono, Light for
@@ -36,7 +36,7 @@ immutable(FontSpec)[] logFonts = [
     FontSpec(monospaceFamily, 8, false, true),
     FontSpec(monospaceFamily, 10, false, true),
     FontSpec(levelFamily, 8, true, true),
-    FontSpec(bodyFamily, 19, false, false),
+    FontSpec(monospaceFamily, 19, false, true),
     FontSpec(monospaceFamily, 10, true, true),
     FontSpec(bodyFamily, 10, false, false),
 ];

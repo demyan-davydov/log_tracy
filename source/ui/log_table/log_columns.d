@@ -60,16 +60,8 @@ final class AnchorColumn : TextColumn
         const anchored = marks.anchored;
         const full = !anchored && (state.hover || state.pressed) && _anchorsFull !is null && _anchorsFull();
         double widthOf(FontId font, const(wchar)[] text) { return measurer !is null ? measurer.width(font, text) : 0; }
-        if (full && state.pressed)
-        {
-            const mark = "⊘"w;
-            const body = cellMetrics, sign = measurer !is null ? measurer.metrics(LogFont.sign) : body;
-            const middle = spot.baseline + (body.descent - body.ascent) / 2; // of the line of the cell
-            const x = alignedAcross(widthOf(LogFont.sign, mark), area, state.clip);
-            canvas.drawText(LogFont.sign, mark, x, middle + (sign.ascent - sign.descent) / 2, palette.anchorRefused);
-            return;
-        }
-        if (!anchored && !state.hover)
+        const big = full && state.pressed; // the sign of a refusal pressed on
+        if (!anchored && !state.hover && !big)
             return;
         // The width of the glyph is read off a run of it: the host rounds the width of a text up to a whole pixel (Sciter), which put the
         // glyph up to a pixel left of the middle. The mark stands with its middle in the middle of the cell (of its circle), moved as the mark
@@ -79,6 +71,15 @@ final class AnchorColumn : TextColumn
         const moved = alignedAcross(markWidth, area, state.clip) - alignedX(style.halign, area.x, area.w, markWidth, style.left(sidePad),
             style.right(sidePad));
         const middle = area.x + area.w / 2 + moved;
+        if (big)
+        {
+            // the small sign grown about its center: the same glyph of the same family, so the middles of the two lines are one
+            const body = cellMetrics, sign = measurer !is null ? measurer.metrics(LogFont.sign) : body;
+            const line = spot.baseline + (body.descent - body.ascent) / 2; // the middle of the line of the cell
+            canvas.drawText(LogFont.sign, mark, middle - widthOf(LogFont.sign, refusedRun) / markRun / 2,
+                line + (sign.ascent - sign.descent) / 2, palette.anchorRefused);
+            return;
+        }
         if (anchored)
         {
             const metrics = cellMetrics;
@@ -175,3 +176,75 @@ final class LevelInkColumn : TextColumn
     }
 }
 
+@("AnchorColumn: the big sign of a refusal pressed on is the small one grown about its own center")
+unittest
+{
+    import ptable.model : CellData;
+    import ptable.ports : LineStyle;
+    import ptable_text.measurer : FontMetrics;
+    import ui.log_table.log_look : defaultLogLook, logFonts;
+    import std.math : ceil, isClose;
+
+    assert(logFonts[LogFont.sign].family == logFonts[LogFont.aux].family, "one glyph in two sizes: it stands in its line the same");
+
+    // as Sciter: the width of a text is rounded up to a whole pixel
+    static final class Rounding : TextMeasurer
+    {
+        static double advance(FontId font) { return font == LogFont.sign ? 11.4 : 4.8; }
+        FontMetrics metrics(FontId font) { return font == LogFont.sign ? FontMetrics(24, 7, 31) : FontMetrics(10, 3, 13); }
+        double width(FontId font, const(wchar)[] text) { return ceil(text.length * advance(font)); }
+        int wrappedLines(FontId font, const(wchar)[] text, double width) { return -1; }
+    }
+
+    static final class Drawn : Canvas
+    {
+        FontId font;
+        double x = 0, baseline = 0;
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color)
+        {
+            this.font = font;
+            this.x = x;
+            this.baseline = baseline;
+        }
+        void fillRect(Rect area, Color color) {}
+        void fillLine(Rect area, Color color, LineStyle style) {}
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+    }
+
+    auto ruler = new Rounding;
+    auto column = new AnchorColumn(ColumnDef("anchor", "⚓", 24, false, false), defaultLogLook(), () => true, null, ruler);
+    column.style.cell.halign = Halign.center;
+    column.style.cell.font = LogFont.aux;
+    column.lookChanged();
+    const data = CellData(""w);
+    CellInput cell;
+    cell.data = &data;
+    DrawState state;
+    state.area = state.clip = Rect(0, 0, 24, 16);
+    state.hover = true;
+
+    // the middle of the glyph across, and of its line down
+    static void centerOf(Drawn drawn, Rounding ruler, out double x, out double y)
+    {
+        const metrics = ruler.metrics(drawn.font);
+        x = drawn.x + Rounding.advance(drawn.font) / 2;
+        y = drawn.baseline + (metrics.descent - metrics.ascent) / 2;
+    }
+
+    auto small = new Drawn;
+    column.draw(small, cell, state);
+    state.pressed = true;
+    auto big = new Drawn;
+    column.draw(big, cell, state);
+    assert(small.font == LogFont.aux && big.font == LogFont.sign);
+
+    double smallX, smallY, bigX, bigY;
+    centerOf(small, ruler, smallX, smallY);
+    centerOf(big, ruler, bigX, bigY);
+    // across, within what is left of the rounding of a run of eight
+    assert(isClose(bigX, smallX, 0.0, 0.1) && isClose(bigY, smallY, 0.0, 0.1), "one center");
+}
