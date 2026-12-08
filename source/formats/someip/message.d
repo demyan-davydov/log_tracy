@@ -1,9 +1,13 @@
 //! A SOME/IP message as a line of text: the header of a call, a response or an event (service,
 //! method, client, session, interface version, type, return code) and its payload in hex; a
-//! message of Service Discovery as its entries with their endpoints; the magic cookies of TCP.
-//! Allocates nothing: the text goes into the payload builder of a record. A message without
+//! message of Service Discovery as its entries with their endpoints; the magic cookies of TCP. And
+//! the header alone (`readSomeipHeader`: its level, type, return code) for a format that shows it
+//! in columns, with the text of the rest (`SomeipText.body`). Allocates nothing: the text goes into the payload builder of a record. A message without
 //! its description (FIBEX) is all this module knows; network order, as SOME/IP sends it.
 module formats.someip.message;
+
+import log_core.log_level : LogLevel;
+import utils.short_line : ShortLine;
 
 //! The size of the header of every SOME/IP message
 enum someipHeaderSize = 16;
@@ -27,48 +31,137 @@ size_t someipSize(const(ubyte)[] data) pure nothrow @nogc
     return 8 + length;
 }
 
-//! Appends the SOME/IP message at the start of `data` as text, and the bytes after it in hex.
-//! @returns false, appending nothing, if `data` is not a SOME/IP message (`isSomeip`)
-bool appendSomeip(Builder)(ref Builder builder, const(ubyte)[] data) nothrow @nogc
+//! What a SOME/IP message is, by its message ID
+enum SomeipKind : ubyte
 {
-    const size = someipSize(data);
-    if (size == 0)
-        return false;
+    rpc, // a call, a response, an event
+    serviceDiscovery, // 0xFFFF.0x8100
+    magicCookie, // 0xFFFF.0x0000 (client) or 0xFFFF.0x8000 (server), a header only
+}
 
-    const service = be16At(data, 0);
-    const method = be16At(data, 2);
-    const session = be16At(data, 10);
-    const payload = data[someipHeaderSize .. size];
+//! The header of a SOME/IP message, as `readSomeipHeader` reads it
+struct SomeipHeader
+{
+    ushort service;
+    ushort method;
+    ushort client;
+    ushort session;
+    ubyte interfaceVersion;
+    ubyte type; // of the message: Request, Notification, Response...
+    ubyte returnCode;
+    size_t size; // of the whole message, header and payload
+    SomeipKind kind;
 
-    // A magic cookie is only its header: an ID of a cookie with a payload is shown as a message
-    if (service == 0xFFFF && (method == 0x0000 || method == 0x8000) && size == someipHeaderSize)
-        builder.appendAscii(method == 0 ? "Magic cookie client" : "Magic cookie server");
-    else if (service == 0xFFFF && method == 0x8100)
-        appendServiceDiscovery(builder, session, payload);
-    else
+    //! Error for an error message or a return code other than E_OK, else none
+    LogLevel level() const pure nothrow @nogc
     {
-        const client = be16At(data, 8);
-        const interfaceVersion = data[13];
-        const type = data[14];
-        const returnCode = data[15];
+        if (kind != SomeipKind.rpc)
+            return LogLevel.None;
+        return (type & ~tpFlag) == 0x81 || returnCode != 0 ? LogLevel.Error : LogLevel.None;
+    }
 
-        ShortLine t;
+    //! Whether the return code is to be shown: always for a response or an error, for another
+    //! message when it is not E_OK
+    bool showsReturnCode() const pure nothrow @nogc
+    {
+        const response = (type & ~tpFlag) == 0x80 || (type & ~tpFlag) == 0x81;
+        return kind == SomeipKind.rpc && (response || returnCode != 0);
+    }
+
+    //! Puts the type of the message: its name (`Notification`), `type 0x55` for one of no name,
+    //! `Magic cookie client` or `server` for a cookie
+    void putType(ref ShortLine t) const pure nothrow @nogc
+    {
+        if (kind == SomeipKind.magicCookie)
+        {
+            t.put(method == 0 ? "Magic cookie client" : "Magic cookie server");
+            return;
+        }
         const name = typeName(type);
         if (name.length)
             t.put(name);
         else
             t.put("type ").hex(type, 2);
-        t.put(" ").hex(service, 4).put(".").hex(method, 4);
-        t.put(" v").dec(interfaceVersion);
-        t.put(" client ").hex(client, 4).put(" session ").hex(session, 4);
-        const response = (type & ~tpFlag) == 0x80 || (type & ~tpFlag) == 0x81;
-        if (response || returnCode != 0)
+    }
+
+    //! Puts the return code: its name (`E_OK`), else in hex
+    void putReturnCode(ref ShortLine t) const pure nothrow @nogc
+    {
+        const code = returnCodeName(returnCode);
+        if (code.length)
+            t.put(code);
+        else
+            t.hex(returnCode, 2);
+    }
+}
+
+//! Reads the header of the SOME/IP message at the start of `data`.
+//! @returns false if there is none (`isSomeip`)
+bool readSomeipHeader(const(ubyte)[] data, out SomeipHeader header) pure nothrow @nogc
+{
+    const size = someipSize(data);
+    if (size == 0)
+        return false;
+    header.service = be16At(data, 0);
+    header.method = be16At(data, 2);
+    header.client = be16At(data, 8);
+    header.session = be16At(data, 10);
+    header.interfaceVersion = data[13];
+    header.type = data[14];
+    header.returnCode = data[15];
+    header.size = size;
+    // A magic cookie is only its header: an ID of a cookie with a payload is shown as a message
+    if (header.service == 0xFFFF && (header.method == 0x0000 || header.method == 0x8000)
+        && size == someipHeaderSize)
+        header.kind = SomeipKind.magicCookie;
+    else if (header.service == 0xFFFF && header.method == 0x8100)
+        header.kind = SomeipKind.serviceDiscovery;
+    return true;
+}
+
+//! How much of a message `appendSomeip` writes
+enum SomeipText : ubyte
+{
+    full, // the whole message
+    body, // without what columns of its own show: the type, the service and method, the return code
+}
+
+//! Appends the SOME/IP message at the start of `data` as text, and the bytes after it in hex.
+//! @returns false, appending nothing, if `data` is not a SOME/IP message (`isSomeip`)
+bool appendSomeip(Builder)(ref Builder builder, const(ubyte)[] data, SomeipText text = SomeipText.full) nothrow @nogc
+{
+    SomeipHeader h;
+    if (!readSomeipHeader(data, h))
+        return false;
+    const payload = data[someipHeaderSize .. h.size];
+    const full = text == SomeipText.full;
+
+    final switch (h.kind)
+    {
+    case SomeipKind.magicCookie:
+        if (full)
         {
-            const code = returnCodeName(returnCode);
-            if (code.length)
-                t.put(" ").put(code);
-            else
-                t.put(" ").hex(returnCode, 2);
+            ShortLine t;
+            h.putType(t);
+            builder.appendAscii(t.text);
+        }
+        break;
+    case SomeipKind.serviceDiscovery:
+        appendServiceDiscovery(builder, h.session, payload, full);
+        break;
+    case SomeipKind.rpc:
+        ShortLine t;
+        if (full)
+        {
+            h.putType(t);
+            t.put(" ").hex(h.service, 4).put(".").hex(h.method, 4).put(" ");
+        }
+        t.put("v").dec(h.interfaceVersion);
+        t.put(" client ").hex(h.client, 4).put(" session ").hex(h.session, 4);
+        if (full && h.showsReturnCode)
+        {
+            t.put(" ");
+            h.putReturnCode(t);
         }
         builder.appendAscii(t.text);
         if (payload.length)
@@ -78,12 +171,13 @@ bool appendSomeip(Builder)(ref Builder builder, const(ubyte)[] data) nothrow @no
             builder.appendAscii(count.text);
             builder.appendHex(cast(const(char)[]) payload);
         }
+        break;
     }
 
-    if (size < data.length)
+    if (h.size < data.length)
     {
         builder.appendAscii("+");
-        builder.appendHex(cast(const(char)[]) data[size .. $]);
+        builder.appendHex(cast(const(char)[]) data[h.size .. $]);
     }
     return true;
 }
@@ -188,10 +282,12 @@ bool readSdParts(const(ubyte)[] payload, out SdParts parts) pure nothrow @nogc
     return true;
 }
 
-void appendServiceDiscovery(Builder)(ref Builder builder, ushort session, const(ubyte)[] payload) nothrow @nogc
+void appendServiceDiscovery(Builder)(ref Builder builder, ushort session, const(ubyte)[] payload, bool full) nothrow @nogc
 {
     ShortLine head;
-    head.put("SD session ").hex(session, 4);
+    if (full)
+        head.put("SD ");
+    head.put("session ").hex(session, 4);
     if (payload.length)
         head.put(" flags ").hex(payload[0], 2);
     head.put(":");
@@ -307,85 +403,11 @@ void appendSdOption(Builder)(ref Builder builder, ref const SdParts parts, size_
     else
     {
         t.put("[");
-        foreach (i; 0 .. 8)
-        {
-            if (i)
-                t.put(":");
-            t.hexLower(be16At(address, i * 2));
-        }
+        t.ipv6(address);
         t.put("]");
     }
     t.put(":").dec(port);
     builder.appendAscii(t.text);
-}
-
-// ─── Text ─────────────────────────────────────────────────────────────────────
-
-public:
-
-//! A short text made on the stack, for a piece of the line of a message (also the prefix of a
-//! network trace of DLT); what doesn't fit is dropped
-struct ShortLine
-{
-    private char[128] _chars;
-    private size_t _length;
-
-    const(char)[] text() const pure nothrow @nogc return
-    {
-        return _chars[0 .. _length];
-    }
-
-    ref ShortLine put(const(char)[] s) pure nothrow @nogc return
-    {
-        foreach (c; s)
-            if (_length < _chars.length)
-                _chars[_length++] = c;
-        return this;
-    }
-
-    //! `0x` and `digits` uppercase hex digits
-    ref ShortLine hex(ulong value, uint digits) pure nothrow @nogc return
-    {
-        put("0x");
-        foreach_reverse (i; 0 .. digits)
-        {
-            const nibble = (value >> (i * 4)) & 0xF;
-            const char c = cast(char)(nibble < 10 ? '0' + nibble : 'A' + nibble - 10);
-            put((&c)[0 .. 1]);
-        }
-        return this;
-    }
-
-    //! Lowercase hex without leading zeros, as a group of an IPv6 address
-    ref ShortLine hexLower(uint value) pure nothrow @nogc return
-    {
-        bool started;
-        foreach_reverse (i; 0 .. 4)
-        {
-            const nibble = (value >> (i * 4)) & 0xF;
-            if (nibble == 0 && !started && i != 0)
-                continue;
-            started = true;
-            const char c = cast(char)(nibble < 10 ? '0' + nibble : 'a' + nibble - 10);
-            put((&c)[0 .. 1]);
-        }
-        return this;
-    }
-
-    ref ShortLine dec(ulong value) pure nothrow @nogc return
-    {
-        char[20] digits;
-        size_t count;
-        do
-        {
-            digits[count++] = cast(char)('0' + value % 10);
-            value /= 10;
-        }
-        while (value);
-        foreach_reverse (i; 0 .. count)
-            put(digits[i .. i + 1]);
-        return this;
-    }
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -445,12 +467,12 @@ private:
     }
 
     // The text `appendSomeip` makes of `data`, null if it refuses it (and appends nothing)
-    string textOf(const(ubyte)[] data)
+    string textOf(const(ubyte)[] data, SomeipText text = SomeipText.full)
     {
         LogMessage!char msg;
         msg.beginRecord();
         auto builder = msg.payloadBuilder();
-        const taken = appendSomeip(builder, data);
+        const taken = appendSomeip(builder, data, text);
         builder.storePayload();
         assert(taken || msg.payloadText.length == 0, "refused, yet appended: " ~ msg.payloadText);
         return taken ? msg.payloadText.idup : null;
@@ -554,7 +576,7 @@ unittest
         ~ serviceEntry(0x05, 0x007B, 0x0001, 1, 3, 0);
     const text = textOf(sdMessage(0x0001, 0x80, entries, options));
     assert(text == "SD session 0x0001 flags 0x80:"
-        ~ " Offer 0x007B v1.0 inst 0x0001 ttl 3 UDP [fd00:0:0:0:0:0:0:1234]:30501 option 0x02 no option 5,"
+        ~ " Offer 0x007B v1.0 inst 0x0001 ttl 3 UDP [fd00::1234]:30501 option 0x02 no option 5,"
         ~ " entry 0x05 0x007B inst 0x0001", text);
 }
 
@@ -589,4 +611,51 @@ unittest
     assert(textOf(data) == "SD session 0x0001 flags 0x80: [malformed] 80000000 00000020 01000000 007B0001"
         ~ " 01000003 00000000 00000000", textOf(data));
     assert(textOf(message(0xFFFF, 0x8100, 0, 1, 0x02, 0, [0x80])) == "SD session 0x0001 flags 0x80: [malformed] 80");
+}
+
+@("readSomeipHeader: the fields, the kind by the message ID, the level, the type and return code as text")
+unittest
+{
+    SomeipHeader h;
+    assert(readSomeipHeader(message(0x1234, 0x8001, 0x0010, 0x0002, 0x81, 0x04, [1, 2], 3), h));
+    assert(h.service == 0x1234 && h.method == 0x8001 && h.client == 0x0010 && h.session == 0x0002);
+    assert(h.interfaceVersion == 3 && h.type == 0x81 && h.returnCode == 0x04 && h.size == 18);
+    assert(h.kind == SomeipKind.rpc && h.level == LogLevel.Error && h.showsReturnCode);
+    ShortLine t;
+    h.putType(t);
+    t.put(" ");
+    h.putReturnCode(t);
+    assert(t.text == "Error E_NOT_READY", t.text);
+
+    assert(readSomeipHeader(message(0x1234, 0x0001, 0x0010, 0x0002, 0x00, 0x00, []), h));
+    assert(h.level == LogLevel.None && !h.showsReturnCode, "a request with E_OK");
+    assert(readSomeipHeader(message(0x1234, 0x0001, 0x0010, 0x0002, 0x80, 0x01, []), h));
+    assert(h.level == LogLevel.Error && h.showsReturnCode, "a response with E_NOT_OK");
+    assert(readSomeipHeader(message(0x1234, 0x0001, 0x0010, 0x0002, 0xA1, 0x00, []), h));
+    assert(h.level == LogLevel.Error, "a segment of an error");
+    assert(readSomeipHeader(message(0x1234, 0x0001, 0x0010, 0x0002, 0x80, 0x40, []), h));
+    ShortLine code;
+    h.putReturnCode(code);
+    assert(code.text == "0x40");
+
+    assert(readSomeipHeader(sdMessage(1, 0x80, [], []), h) && h.kind == SomeipKind.serviceDiscovery);
+    assert(h.level == LogLevel.None);
+    assert(readSomeipHeader(message(0xFFFF, 0x8000, 0xDEAD, 0xBEEF, 0x02, 0x00, [], 1, 1, 8), h));
+    assert(h.kind == SomeipKind.magicCookie && h.level == LogLevel.None);
+    ShortLine cookie;
+    h.putType(cookie);
+    assert(cookie.text == "Magic cookie server");
+
+    assert(!readSomeipHeader(message(0x1234, 0x0001, 0x0010, 0x0002, 0x00, 0x00, [], 1, 2), h), "protocol 2");
+}
+
+@("appendSomeip: the body, without the type, service, method and return code that columns show")
+unittest
+{
+    assert(textOf(message(0x1234, 0x0001, 0x0010, 0x0001, 0x80, 0x04, [0xAA]), SomeipText.body)
+        == "v1 client 0x0010 session 0x0001 [1] AA");
+    const sd = sdMessage(0x0005, 0xC0, serviceEntry(0x01, 0x007B, 0x0001, 1, 3, 0), []);
+    assert(textOf(sd, SomeipText.body) == "session 0x0005 flags 0xC0: Offer 0x007B v1.0 inst 0x0001 ttl 3",
+        textOf(sd, SomeipText.body));
+    assert(textOf(message(0xFFFF, 0x0000, 0xDEAD, 0xBEEF, 0x01, 0x00, [], 1, 1, 8), SomeipText.body) == "");
 }

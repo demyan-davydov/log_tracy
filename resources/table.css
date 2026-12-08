@@ -87,6 +87,16 @@
     --column-min-width-vector-asc-dir: 2.5em; /* 40dip */
     --column-min-width-vector-asc-dlc: 2.5em; /* 40dip */
     --column-min-width-vector-asc-type: 3em; /* 50dip */
+    /* Packet captures (pcap, pcapng) */
+    --column-min-width-pcap-time: 5em;
+    --column-min-width-pcap-src: 4.75em; /* 80dip */
+    --column-min-width-pcap-dst: 4.75em; /* 80dip */
+    --column-min-width-pcap-proto: 3em; /* 50dip */
+    --column-min-width-pcap-service: 2.5em; /* 40dip */
+    --column-min-width-pcap-method: 2.5em; /* 40dip */
+    --column-min-width-pcap-type: 3.5em; /* 60dip */
+    --column-min-width-pcap-rc: 2.5em; /* 40dip */
+    --column-min-width-pcap-level: 2.75em;
     display: block;
     width: *;
     height: *;

@@ -77,7 +77,8 @@ ptable  ←  ptable_text  ←  ui
   whatever the system) and their codes of macOS (`utils/mac_keys`), Objective-C calls
   (`utils/objc`), the boundary of callbacks of foreign code (`utils/foreign_callback`), the
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
-  (`utils/file_url`), standard streams a program started without
+  (`utils/file_url`), a short text made on the stack with numbers in decimal and hex
+  and IPv6 addresses (`utils/short_line`), standard streams a program started without
   (`utils/std_streams`), a serial port read with a timeout (`utils/serial_port`: 8N1 raw,
   a tty or a COM port), the serial ports there are now (`utils/serial_port_list`: `cu.*` of
   macOS without the system's own, the ttys of Linux with a device, the COM ports of the
@@ -91,7 +92,9 @@ ptable  ←  ptable_text  ←  ui
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
   (`formats/dlt/`, `formats/can/`, `formats/syslog/`). `formats/registry.d` lists them.
-  `formats/someip/` is not a format yet: SOME/IP messages as text, for the network traces of DLT.
+  `formats/someip/` is not a format: SOME/IP messages as text, for the network traces of DLT
+  and the pcap format; `formats/net/` neither: a captured frame read layer by layer, for
+  `formats/pcap/` (`.ai/knowledge/formats.md`, Packet Captures).
   `formats/generator/` is not a format: the test log generator, compiled only for the
   unittests and the `gen_log` tool (`.ai/knowledge/formats.md`, The Log Generator).
 - `domain/`: documents, indexes, anchors, the files of an archive a log can be opened of

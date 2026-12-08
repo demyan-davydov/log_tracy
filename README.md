@@ -66,7 +66,7 @@ Log Tracy gets you from a huge capture to the messages that explain the failure.
 ## Logs and Sources
 
 - **Formats.** DLT, Android logcat, kernel log (dmesg), syslog, web server access logs, CAN
-  traces (candump, Vector ASC) and plain text. The format is detected by the content; see
+  traces (candump, Vector ASC), packet captures (pcap, pcapng, with SOME/IP) and plain text. The format is detected by the content; see
   [docs/formats.md](docs/formats.md).
 - **Logs in archives.** Open a log straight from a zip, tar, tar.gz or gz archive, with no
   unpacking by hand: an archive opens like a folder. A single log opens at once; with several,

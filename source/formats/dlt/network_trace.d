@@ -8,7 +8,8 @@ module formats.dlt.network_trace;
 
 import formats.dlt.parser : ArgumentKind, VerboseArgument, readArgument;
 import formats.dlt.protocol : NwTraceType;
-import formats.someip.message : ShortLine, appendSomeip, someipSize;
+import formats.someip.message : appendSomeip, someipSize;
+import utils.short_line : ShortLine;
 
 //! Appends a network trace of kind `traceType` whose verbose arguments are `payload`.
 //! @returns false, appending nothing, if it is not a SOME/IP message in a trace: a prefix of
