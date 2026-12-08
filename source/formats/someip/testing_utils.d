@@ -129,6 +129,9 @@ string dataId(uint id)
     return `<fx:DATA-ID>` ~ id.to!string ~ `</fx:DATA-ID>`;
 }
 
+//! A member or parameter not mandatory: of a tagged structure, it may be left out (TLV)
+enum notMandatory = `<fx:MANDATORY>false</fx:MANDATORY>`;
+
 //! An array declaration of one dimension; -1 for no minimum or maximum
 string array(int minimum, int maximum)
 {

@@ -3,8 +3,8 @@
 //! the types of those, referred to by their index. Checked once built: a type that contains
 //! itself is not decoded, nor an array of values that may take no bytes (the payload would never
 //! end it); the members of a tagged structure (TLV) and tagged parameters are sorted by their
-//! Data ID. Never changed once built: the threads of a document's format look it up
-//! concurrently (formats/someip/payload).
+//! Data ID, and tell whether they may be left out. Never changed once built: the threads of a
+//! document's format look it up concurrently (formats/someip/payload).
 module formats.someip.services;
 
 //! What a type is
@@ -78,6 +78,8 @@ struct SomeipValue
     enum uint noType = uint.max;
     //! `dataId` of a value sent without a tag
     enum ushort noDataId = ushort.max;
+    //! The highest Data ID: of 12 bits
+    enum ushort maxDataId = 0xFFF;
 
     string name;
     uint type = noType; //< its index in the types of the services
@@ -88,6 +90,7 @@ struct SomeipValue
     ushort dataId = noDataId; //< of its tag (12 bits): a member of a tagged structure, a parameter
     //< of a method whose parameters are all tagged (sent as one tagged structure, by Data ID once
     //< built)
+    bool optional; //< a tagged one that may be left out; a mandatory one left out is marked
     SomeipDimension[] dimensions; //< an array of them, the outermost first
 }
 

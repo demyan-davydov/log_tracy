@@ -125,7 +125,9 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   message carries; `appendSomeipValues`: `{Name: value, ...}`, `@nogc`, cut by
   `maxSomeipDepth`, `maxSomeipValues` and a full line (`full` of the payload builder), what
   isn't decoded `?` and the rest after `+`; a tagged structure or tagged parameters (TLV) by
-  `Decoder.tagged`, a member of a length told by its tag by `Decoder.delimited`). The
+  `Decoder.tagged`, which also marks a member sent again `(repeated)` and a mandatory one not
+  sent `(missing)` (`SomeipValue.optional`), a member of a length told by its tag by
+  `Decoder.delimited`). The
   services are a parameter down to `appendSomeip`, never state; columns don't change with
   them (a name goes in the payload).
 - `.dlf` filter files: `formats/dlt/dlf`. FIBEX (non-verbose): `formats/dlt/fibex`
