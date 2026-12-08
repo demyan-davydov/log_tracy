@@ -1,5 +1,5 @@
 //! LogMessage: one decoded record (its fields, time, level and payload) in one reused
-//! buffer, and the limits of a record.
+//! buffer, and the limits of a record. A payload that does not fit the buffer ends with `…`.
 module log_core.log_message;
 
 import std.traits;
@@ -100,7 +100,7 @@ struct LogMessage(Char) if (isSomeChar!Char)
         debug assert(!_payloadStarted, "fields must be set before the payload");
 
         Char[] allocatorTail = _allocator.tail;
-        const auto newBuf = copyUtf8to(utf8, allocatorTail);
+        const auto newBuf = copyUtf8to(utf8, allocatorTail); // a field is cut without a mark
         const auto len = allocatorTail.length - newBuf.length;
         _allocator.spend(len);
 
@@ -242,19 +242,27 @@ private struct LinearAllocator(Char) if (isSomeChar!Char)
     }
 }
 
+//! Writes the payload of a LogMessage into the rest of its buffer. What does not fit is lost,
+//! and the payload then ends with cutMark: the room for it is kept at the end of the buffer
+//! from the start, so the mark always fits. Filters see the mark as part of the payload.
 private struct PayloadBuilder(Char) if (isSomeChar!Char)
 {
-    //private LogMessage!Char* _message;
+    //! Ends a payload that lost what did not fit
+    enum immutable(Char)[] cutMark = "…";
+
     private Char[]* _payloadText; // to save result
     private Char* _bufferBegin;
-    private Char[] _tail;
+    private Char[] _tail; // the room left, without the room of the mark
+    private size_t _markRoom; // after _tail
+    private bool _cut; // something appended was lost
     private bool _isFirstArg = true;
     private enum separator = " ";
 
     this(Char[] bufferTail, Char[]* payloadText) pure nothrow @nogc
     {
         _bufferBegin = bufferTail.ptr;
-        _tail = bufferTail;
+        _markRoom = min(cutMark.length, bufferTail.length);
+        _tail = bufferTail[0 .. $ - _markRoom];
         _payloadText = payloadText;
     }
 
@@ -263,14 +271,29 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
         storePayload();
     }
 
-    //! Whether the buffer is full: what is appended now is lost, so a decoder may stop
+    //! Whether the buffer is full: what is appended now is lost, so a decoder may stop. The
+    //! room of the mark counts as taken
     bool full() const pure nothrow @nogc
     {
         return _tail.length == 0;
     }
 
+    //! Saves the payload into the message, with the mark if something was lost. May be called
+    //! again (the destructor does): the mark is written once, nothing is appended after it
     void storePayload() pure nothrow @nogc
     {
+        if (_cut && _markRoom == cutMark.length)
+        {
+            // The mark right after the text: the room of the mark follows the room left
+            Char* at = _tail.ptr;
+            const rest = _tail.length; // room after the mark
+            at[0 .. cutMark.length] = cutMark[];
+            if (rest != 0)
+                at[cutMark.length] = '\0';
+            _tail = at[cutMark.length .. cutMark.length]; // nothing appended after the mark
+            _markRoom = 0;
+        }
+
         // append null terminator if possible
         if (_tail.length != 0)
         {
@@ -278,6 +301,14 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
         }
 
         *_payloadText = sliceToStore();
+    }
+
+    //! Copies `text` into the room left, marking a loss
+    private void put(Source)(const(Source)[] text) pure nothrow @nogc
+    {
+        if (text.length > _tail.length)
+            _cut = true;
+        _tail = copyAsMuchAsPossible(text, _tail);
     }
 
     //! @returns current slice to be saved in _payloadText
@@ -295,6 +326,7 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
         }
         else
         {
+            // A lost separator alone is no loss: the text after it marks one, if it has any
             _tail = copyAsMuchAsPossible(separator, _tail);
         }
     }
@@ -306,7 +338,7 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
             appendSeparatorIfNeeded();
         else
             _isFirstArg = false;
-        _tail = copyAsMuchAsPossible(text, _tail);
+        put(text);
     }
 
     //! `separated`: false joins the text to the previous argument
@@ -316,13 +348,13 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
             appendSeparatorIfNeeded();
         else
             _isFirstArg = false;
-        _tail = copyUtf8to(utf8, _tail);
+        _tail = copyUtf8to(utf8, _tail, _cut);
     }
 
     void appendBool(bool value) pure nothrow @nogc
     {
         appendSeparatorIfNeeded();
-        _tail = copyAsMuchAsPossible(value ? "true" : "false", _tail);
+        put(value ? "true" : "false");
     }
 
     /*
@@ -414,7 +446,7 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
         size_t length = 0;
         foreach (c; toChars(value))
             digits[length++] = c;
-        _tail = copyAsMuchAsPossible(digits[0 .. length], _tail);
+        put(digits[0 .. length]);
     }
 
     void append(T)(T value) nothrow @nogc if (isFloatingPoint!T)
@@ -426,7 +458,7 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
         int written = snprintf(numBuf.ptr, numBuf.length, "%.8f", cast(double) value);
         if (written > 0 && written < numBuf.length)
         {
-            _tail = copyAsMuchAsPossible(numBuf[0 .. written], _tail);
+            put(numBuf[0 .. written]);
         }
     }
 
@@ -436,14 +468,20 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
     {
         appendSeparatorIfNeeded();
         if (_tail.length == 0)
+        {
+            _cut = true;
             return;
+        }
         _tail[0] = '|';
         _tail = _tail[1 .. $];
 
         foreach (c; bytes)
         {
             if (_tail.length == 0)
+            {
+                _cut = true;
                 break;
+            }
             _tail[0] = c >= 0x20 && c < 0x7F ? c : '.';
             _tail = _tail[1 .. $];
         }
@@ -467,14 +505,20 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
             if (i != 0 && i % groupSize == 0)
             {
                 if (_tail.length == 0)
+                {
+                    _cut = true;
                     break;
+                }
                 _tail[0] = delimiter;
                 _tail = _tail[1 .. $];
             }
 
             // Need at least 2 chars for the two hex digits
             if (_tail.length < 2)
+            {
+                _cut = true;
                 break;
+            }
 
             const uint b = cast(ubyte) c;
             _tail[0] = toHexChar(b >> 4); // high nibble first
@@ -534,12 +578,22 @@ body
     }
 }
 
-//! @brief copy as mach symbols as possible from Source range to Target range
-//! @returns least size of Target range
+//! copyUtf8to, whatever did not fit
 private Char[] copyUtf8to(Char)(const(char)[] utf8, Char[] dst) pure nothrow @nogc
+{
+    bool cut;
+    return copyUtf8to(utf8, dst, cut);
+}
+
+//! @brief copy as mach symbols as possible from Source range to Target range
+//! @param cut - set if some of `utf8` did not fit
+//! @returns least size of Target range
+private Char[] copyUtf8to(Char)(const(char)[] utf8, Char[] dst, ref bool cut) pure nothrow @nogc
 {
     static if (is(Char == char))
     {
+        if (utf8.length > dst.length)
+            cut = true;
         return copyAsMuchAsPossible(utf8, dst);
     }
     else
@@ -597,7 +651,10 @@ private Char[] copyUtf8to(Char)(const(char)[] utf8, Char[] dst) pure nothrow @no
                 {
                     // Surrogate pair
                     if (dst.length < 2)
+                    {
+                        cut = true;
                         break;
+                    }
                     dst[0] = cast(wchar)(((cp - 0x10000) >> 10) + 0xD800);
                     dst[1] = cast(wchar)(((cp - 0x10000) & 0x3FF) + 0xDC00);
                     dst = dst[2 .. $];
@@ -609,6 +666,8 @@ private Char[] copyUtf8to(Char)(const(char)[] utf8, Char[] dst) pure nothrow @no
                 dst = dst[1 .. $];
             }
         }
+        if (i < utf8.length)
+            cut = true;
 
         return dst;
     }
@@ -1260,12 +1319,14 @@ unittest
             builder.appendUtf8("tail");
             builder.appendAsciiDump("dump");
         }
-        assert(msg.payloadText.length == room, "the payload fills its buffer, no more");
-        assert(msg.payloadText.all!(c => c == 'x'));
+        assert(msg.payloadText.length == room + "…"d.length * (Char.sizeof == 1 ? 3 : 1),
+            "the payload fills its buffer and the mark, no more");
+        assert(msg.payloadText[0 .. room].all!(c => c == 'x') && msg.payloadText[room .. $] == "…");
     }
 
     fill!char();
     fill!wchar();
+    fill!dchar();
 }
 
 @("PayloadBuilder: a float of any size is written whole")
@@ -1301,8 +1362,8 @@ unittest
         builder.appendAscii("x".replicate(room - 4)); // separator + 3 digits fit
         builder.append(123_456);
     }
-    assert(msg.payloadText.length == room);
-    assert(msg.payloadText[$ - 4 .. $] == " 123"w);
+    assert(msg.payloadText.length == room + 1);
+    assert(msg.payloadText[$ - 5 .. $] == " 123…"w);
 }
 
 @("PayloadBuilder: destructor auto-store")
@@ -1447,4 +1508,139 @@ unittest
         builder.appendAscii("second");
     }
     assert(msg.payloadText == "second"w && msg.text(0) == "field"w);
+}
+
+@("PayloadBuilder: a payload cut short ends with …, once, in each kind of character")
+unittest
+{
+    import std.array : replicate;
+    import std.algorithm : all;
+
+    static void check(Char)()
+    {
+        LogMessage!Char msg;
+        msg.beginRecord();
+        size_t room;
+        {
+            auto builder = msg.payloadBuilder();
+            room = builder._tail.length;
+            builder.appendAscii("x".replicate(room + 1));
+            assert(builder.full);
+            builder.storePayload();
+            builder.storePayload(); // and once more by the destructor
+        }
+        const text = msg.payloadText;
+        assert(text[0 .. room].all!(c => c == 'x') && text[room .. $] == "…", Char.stringof);
+    }
+
+    check!char();
+    check!wchar();
+    check!dchar();
+}
+
+@("PayloadBuilder: a payload that fills its buffer whole has no mark; full() counts the room of the mark as taken")
+unittest
+{
+    import std.array : replicate;
+
+    LogMessage!char msg;
+    msg.beginRecord();
+    size_t room;
+    {
+        auto builder = msg.payloadBuilder();
+        room = builder._tail.length;
+        builder.appendAscii("x".replicate(room));
+        assert(builder.full, "nothing more can be appended");
+    }
+    assert(msg.payloadText == "x".replicate(room), "nothing lost, no mark");
+}
+
+@("PayloadBuilder: every way of appending marks what it loses")
+unittest
+{
+    import std.array : replicate;
+    import std.algorithm : endsWith;
+
+    // `left` characters of room after the filler, then `append`
+    static void check(Char)(size_t left, void delegate(ref PayloadBuilder!Char) append, string what)
+    {
+        LogMessage!Char msg;
+        msg.beginRecord();
+        {
+            auto builder = msg.payloadBuilder();
+            builder.appendAscii("x".replicate(builder._tail.length - left));
+            append(builder);
+        }
+        assert(msg.payloadText.endsWith("…"), what);
+    }
+
+    char[3] bytes = [1, 2, 3];
+    check!char(4, (ref b) => b.appendHex(bytes[]), "hex: separator and one byte fit");
+    check!wchar(2, (ref b) => b.appendHex(bytes[]), "hex: no room for a byte after the separator");
+    check!char(3, (ref b) => b.appendAsciiDump("dump"), "ascii dump");
+    check!char(0, (ref b) => b.appendAsciiDump(""), "ascii dump: not even its bar");
+    check!wchar(3, (ref b) => b.appendUtf8("Grüße"), "UTF-8 to wchar");
+    check!wchar(2, (ref b) => b.appendUtf8("a😀", false), "a surrogate pair without room for both halves");
+    check!char(3, (ref b) => b.appendUtf8("Grüße"), "UTF-8 to char");
+    check!char(3, (ref b) => b.append(123_456), "an integer");
+    check!char(0, (ref b) => b.appendBool(true), "a bool, not even its separator");
+    check!dchar(4, (ref b) => b.append(1.5), "a float");
+}
+
+@("PayloadBuilder: a new payloadBuilder starts without the mark of the one before")
+unittest
+{
+    import std.array : replicate;
+
+    LogMessage!char msg;
+    msg.beginRecord();
+    {
+        auto builder = msg.payloadBuilder();
+        builder.appendAscii("x".replicate(builder._tail.length + 1));
+    }
+    {
+        auto builder = msg.payloadBuilder();
+        builder.appendAscii("second");
+    }
+    assert(msg.payloadText == "second");
+}
+
+@("PayloadBuilder: an empty append to a full buffer loses nothing, so no mark")
+unittest
+{
+    import std.array : replicate;
+
+    LogMessage!char msg;
+    msg.beginRecord();
+    size_t room;
+    {
+        auto builder = msg.payloadBuilder();
+        room = builder._tail.length;
+        builder.appendAscii("x".replicate(room));
+        builder.appendAscii("");
+        builder.appendUtf8("");
+    }
+    assert(msg.payloadText == "x".replicate(room), "only a separator did not fit");
+}
+
+@("PayloadBuilder: the mark is followed by a NUL when room is left after it")
+unittest
+{
+    import std.array : replicate;
+    import std.algorithm : endsWith;
+
+    LogMessage!wchar msg;
+    msg.beginRecord();
+    {
+        auto builder = msg.payloadBuilder();
+        builder.appendAscii("x".replicate(builder._tail.length + 1)); // the buffer not zero any more
+    }
+    {
+        auto builder = msg.payloadBuilder();
+        builder.appendAscii("x".replicate(builder._tail.length - 2));
+        char[3] bytes = [1, 2, 3];
+        builder.appendHex(bytes[]); // the separator fits, a byte does not: one unit left
+    }
+    const text = msg.payloadText;
+    assert(text.endsWith("…"w) && text.ptr[text.length] == '\0');
 }

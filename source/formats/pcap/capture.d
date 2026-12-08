@@ -205,6 +205,8 @@ struct BlockHead
 
 //! Reads the head of the block at `at`: a section header tells its byte order by its magic,
 //! another block by its length and the trailer that repeats it, then by its type (see below).
+//! The length is checked only for what any block may be (maxBlockSize): the type, which may
+//! limit it more (recordOrBlock), is known only once the byte order is.
 //! @returns false if `data` ends before the head does or the length is impossible
 bool readBlockHead(const(ubyte)[] data, size_t at, out BlockHead head) pure nothrow @nogc
 {
@@ -212,7 +214,7 @@ bool readBlockHead(const(ubyte)[] data, size_t at, out BlockHead head) pure noth
         return false;
     bool plausible(size_t length)
     {
-        return length >= 12 && length % 4 == 0 && length <= maxRecordSize;
+        return length >= 12 && length % 4 == 0 && length <= maxBlockSize;
     }
 
     if (u32(data, at, false) == sectionHeaderType)
@@ -282,6 +284,8 @@ Found recordOrBlock(ref const CaptureSettings settings, const(ubyte)[] data, siz
     BlockHead b;
     if (!readBlockHead(data, at, b))
         return data.length - at < 12 ? Found.cut : Found.broken;
+    if (isPacketBlock(b.type) && b.length > maxRecordSize)
+        return Found.broken;
     length = b.length;
     if (data.length - at < length)
         return Found.cut;
@@ -317,6 +321,11 @@ public:
 
 //! The most bytes of a record a capture is trusted to have: a longer one is broken
 enum size_t maxRecordSize = 16 * 1024 * 1024;
+
+//! The most bytes of a block of pcapng that is no record (statistics, names, blocks of a
+//! local type): a longer one is broken. Large, as such a block is only skipped; not more, as
+//! the byte order of a block is guessed by which way its length is plausible
+enum size_t maxBlockSize = 1024 * 1024 * 1024;
 
 //! The bytes of blocks that are no records scanCapture passes in one call, at most (and the
 //! block it is in): then it gives control back, as LogFormat.scanRecords asks
@@ -712,5 +721,48 @@ unittest
         const r = scanCapture(s, data[0 .. $ - 70_000], 0, offsets[], true);
         assert(r.count == 1, bigEndian ? "big-endian" : "little-endian");
         assert(scanCapture(s, data, 0, offsets[], false).count == 1, "the bytes after it don't change it");
+    }
+}
+
+@("scanCapture: a block that is no record, longer than a record may be, is skipped")
+unittest
+{
+    const data = sectionHeader() ~ interfaceDescription() ~ block(5, new ubyte[maxRecordSize + 4])
+        ~ enhancedPacket(frameA, 1);
+    const s = settingsOfHead(data);
+    size_t next;
+    const offsets = scanAll(s, data, true, next);
+    assert(offsets.length == 1 && next == data.length, "the packet after it is found");
+    CapturedFrame f;
+    assert(readFrame(s, captureRecordAt(s, data, offsets[0]), f) && f.frame == frameA);
+}
+
+@("scanCapture: a packet block longer than a record may be ends the capture, whole or cut short")
+unittest
+{
+    const head = sectionHeader() ~ interfaceDescription() ~ enhancedPacket(frameA, 1);
+    const data = head ~ enhancedPacket(new ubyte[maxRecordSize], 2) ~ enhancedPacket(frameB, 3);
+    const s = settingsOfHead(data);
+    size_t next;
+    assert(scanAll(s, data, false, next).length == 1 && next == head.length, "waits at it");
+    assert(scanAll(s, data, true, next).length == 1 && next == data.length, "the rest let go at the end");
+    const cut = data[0 .. head.length + 64];
+    assert(scanAll(s, cut, true, next).length == 1 && next == cut.length, "broken before its end comes");
+}
+
+@("scanCapture: a packet block cut short, whose length is long the other way round, waits in its order")
+unittest
+{
+    foreach (bigEndian; [false, true])
+    {
+        const head = sectionHeader(bigEndian) ~ interfaceDescription(1, -1, bigEndian);
+        const packet = enhancedPacket([1, 2, 3, 4], 1, 0, bigEndian);
+        assert(packet.length == 36); // 0x2400_0000, about 600 MB, the other way
+        const data = head ~ packet;
+        const s = settingsOfHead(data);
+        size_t next;
+        const order = bigEndian ? "big-endian" : "little-endian";
+        assert(scanAll(s, data[0 .. $ - 8], false, next).length == 0 && next == head.length, order);
+        assert(scanAll(s, data, false, next).length == 1 && next == data.length, order);
     }
 }

@@ -468,6 +468,16 @@ unittest
     assert(msg.payloadText.length == 0, "a segment with no data");
 }
 
+@("PcapFormat: the hex of a frame too long for a row ends with a mark")
+unittest
+{
+    import std.algorithm : endsWith, startsWith;
+
+    LogMessage!wchar msg;
+    decodeFirst(pcapOf(udpFrame(new ubyte[40_000])), msg);
+    assert(msg.payloadText.startsWith("[40000] 00000000"w) && msg.payloadText.endsWith("…"w));
+}
+
 @("PcapFormat: a frame of no IP, its MAC addresses")
 unittest
 {

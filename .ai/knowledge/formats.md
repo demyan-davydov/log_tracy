@@ -61,6 +61,11 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
     record has it.
 - All texts live in one reused buffer whose size is derived from `maxRecordLength`, so
   decoding allocates nothing.
+- A payload that does not fit the buffer (a hex dump of a large frame, SOME/IP values) ends
+  with `…` (`PayloadBuilder.cutMark`): its room is kept from the start, `full()` counts it as
+  taken, every append that loses bytes sets the mark, `storePayload` writes it once. Filters
+  see it: a rule ending in `$` does not match a cut payload. Fields are cut without a mark;
+  text formats never reach the end of the buffer.
 - Pass a `LogMessage` by `ref`, never `out` (see `.ai/rules/d.md`).
 
 ## DLT
@@ -158,6 +163,9 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   `create` refuses a head of another variant (a file written anew) and works with an empty one
   (a stream); a reopened ring whose head is gone is refused too (`docs/backlog.md`).
 - `scanCapture` gives control back after 1 MB of blocks that are no records (`maxSkipped`).
+- Limits of length: a record (a pcap record, a packet block) at most `maxRecordSize` (16 MB),
+  any other block of pcapng at most `maxBlockSize` (1 GB; it is only skipped). `readBlockHead`
+  checks only the latter: the type is known once the byte order is; `recordOrBlock` the former.
 - A record is a frame: several SOME/IP messages of one datagram or segment are one record (the
   first error, else the first that is not a magic cookie, in the columns; all in the payload in
   their order); no TCP or IP fragment reassembly (a format is
