@@ -178,8 +178,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     The values of the auxiliary columns matter less than the Payload: they are in a smaller font
     (8pt) than the titles of the header (10pt) on purpose. Every title of the header is
     centered and every value is at the right of its cell, except the Payload: its title and its
-    text are at the left. The value of every cell stands at the top of its row, beside the first
-    line of the Payload (in a row scrolled half out of sight, at the top of its seen part).
+    text are at the left. The value of every cell stands in the middle of its row's height (a row
+    scrolled half out of sight: rule 45).
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
     painted whole: its anchor cell is filled with the color, solid, on a selected row too, and its
     Index cell shows it as a gradient from the left edge fading out at about a third of the cell;

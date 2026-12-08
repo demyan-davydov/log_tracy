@@ -90,8 +90,7 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
     anchor.style.header.halign = index.style.header.halign = Halign.center;
     anchor.style.cell.font = index.style.cell.font = LogFont.aux;
     anchor.style.cell.keepInViewY = index.style.cell.keepInViewY = true; // in a row the Payload makes tall, they stay in the part seen
-    // at the top of the row: in a tall one every value is beside the first line of the Payload
-    anchor.style.cell.valign = index.style.cell.valign = Valign.top;
+    anchor.style.cell.valign = index.style.cell.valign = Valign.middle;
     // the room above and under the text, the same in every cell: the rows stand apart by it, not by stripes
     anchor.style.cell.padTop = index.style.cell.padTop = look.rowPadTop;
     anchor.style.cell.padBottom = index.style.cell.padBottom = look.rowPadBottom;
@@ -108,7 +107,7 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
         column.style.cell.font = c.kind == ColumnKind.Level ? LogFont.level : LogFont.aux;
         column.style.header.halign = Halign.center;
         column.style.cell.keepInViewY = !def.flex; // the Payload makes the row tall, the others stay in the part of it seen
-        column.style.cell.valign = Valign.top;
+        column.style.cell.valign = Valign.middle;
         column.style.cell.padTop = look.rowPadTop;
         column.style.cell.padBottom = look.rowPadBottom;
         if (def.flex)
@@ -589,7 +588,7 @@ unittest
         "the Payload text ends where the style says, the other columns leave it to the geometry");
 }
 
-@("logColumns: the cells of every column stand at the top of their row, with the room above and under the text the look says; none: the geometry's")
+@("logColumns: the cells of every column stand in the middle of their row, with the room above and under the text the look says; none: the geometry's")
 unittest
 {
     const ColumnInfo[] infos = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("level", "Level", ColumnKind.Level),
@@ -601,8 +600,8 @@ unittest
     {
         assert(styleOf(column).cell.padTop == 2 && styleOf(column).cell.padBottom == 3 && styleOf(column).header.padTop < 0,
             "every cell, the anchor and the Index too; the header keeps its own");
-        assert(styleOf(column).cell.valign == Valign.top && styleOf(column).header.valign == Valign.inherit,
-            "in a tall row every value is beside the first line of the Payload; the titles stay in the middle of the header");
+        assert(styleOf(column).cell.valign == Valign.middle && styleOf(column).header.valign == Valign.inherit,
+            "in a tall row every value is in its middle; the titles stay in the middle of the header");
     }
     foreach (column; logColumns(infos))
         assert(styleOf(column).cell.padTop < 0 && styleOf(column).cell.padBottom < 0);
