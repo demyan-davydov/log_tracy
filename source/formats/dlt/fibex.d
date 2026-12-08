@@ -8,7 +8,8 @@ module formats.dlt.fibex;
 
 import formats.dlt.protocol : MessageType;
 import log_core.log_level : LogLevel;
-import utils.ui_text : uiText, uiTextOf, UiTextException;
+import formats.fibex_xml : attribute, fibexEntities, localName, numberOf, StopCheck, textOf;
+import utils.ui_text : UiTextException;
 
 //! What a value part of a message is in the payload
 enum FibexValue : ubyte
@@ -106,71 +107,43 @@ final class Fibex
     }
 }
 
-//! @brief Reads the FIBEX file at `path`, or every `*.xml` of the folder at `path`
-//! @param stop - asked before each file and while one is read: true gives the read up
-//! @returns null if `stop` gave it up
-//! @throws Exception if a file can't be read or isn't FIBEX
-immutable(Fibex) loadFibex(string path, scope bool delegate() nothrow stop = null)
+//! Reads FIBEX files one after another into one Fibex: the frames of all of them are looked up
+//! together, a PDU is referred to only from its own file
+final class FibexReader
 {
-    import std.algorithm : filter, map, sort;
-    import std.array : array;
-    import std.file : dirEntries, isDir, readText, SpanMode;
-    import std.path : extension;
-    import std.uni : toLower;
+    private Fibex _fibex;
 
-    string[] files = [path];
-    bool folder;
-    try
-        folder = isDir(path);
-    catch (Exception e)
-        throw new UiTextException(uiText("can't read the FIBEX file {file}: {reason}",
-                "file", path, "reason", uiTextOf(e)));
-    if (folder)
+    this()
     {
-        try
-            files = dirEntries(path, SpanMode.shallow)
-                .filter!(e => e.isFile && e.name.extension.toLower == ".xml")
-                .map!(e => e.name)
-                .array;
-        catch (Exception e)
-            throw new UiTextException(uiText("can't read the FIBEX folder {folder}: {reason}",
-                    "folder", path, "reason", uiTextOf(e)));
-        sort(files);
-        if (!files.length)
-            throw new UiTextException(uiText("no FIBEX files (*.xml) in {folder}", "folder", path));
+        _fibex = new Fibex;
     }
-    auto fibex = new Fibex;
-    foreach (file; files)
+
+    //! @brief Adds the messages of the FIBEX `text`
+    //! @param stop - asked while it is read: true gives the read up
+    //! @returns false if `stop` gave it up
+    //! @throws Exception if it isn't FIBEX
+    bool read(string text, scope bool delegate() nothrow stop = null)
     {
-        if (stop !is null && stop())
-            return null;
-        bool read;
-        try
-            read = readInto(fibex, readText(file), stop);
-        catch (Exception e)
-            throw new UiTextException(uiText("can't read the FIBEX file {file}: {reason}",
-                    "file", file, "reason", uiTextOf(e)));
-        if (!read)
-            return null;
+        return readInto(_fibex, text, stop);
     }
-    return frozen(fibex);
+
+    //! The messages read, never changed again: the reader is done with
+    immutable(Fibex) finish() @trusted
+    {
+        auto fibex = _fibex;
+        _fibex = null;
+        return cast(immutable) fibex; // nothing else refers to it
+    }
 }
 
-//! @brief Reads FIBEX files from their texts; a PDU is referred to only from its own file, the
-//! frames of all of them are looked up together
+//! @brief Reads FIBEX files from their texts (FibexReader)
 //! @throws Exception if one isn't FIBEX
 immutable(Fibex) parseFibex(scope const(string)[] texts...)
 {
-    auto fibex = new Fibex;
+    auto reader = new FibexReader;
     foreach (text; texts)
-        readInto(fibex, text);
-    return frozen(fibex);
-}
-
-// `fibex` once read, never changed again: nothing else refers to it
-private immutable(Fibex) frozen(Fibex fibex) pure nothrow @nogc @trusted
-{
-    return cast(immutable) fibex;
+        reader.read(text);
+    return reader.finish();
 }
 
 // A PDU as it is read, before a frame refers to it
@@ -195,36 +168,23 @@ private struct FrameDraft
     string[] pduRefs;
 }
 
-// How many XML entities are read between two questions to `stop` (readInto)
-private enum size_t stopCheckEntities = 4096;
-
 // Adds the messages of the FIBEX `text` to `fibex`, false if `stop` gave it up. An element is
 // taken by its name wherever it is, inside the PDU or the FRAME being read
 private bool readInto(Fibex fibex, string text, scope bool delegate() nothrow stop = null)
 {
-    import dxml.parser : EntityType, parseXML, simpleXML;
+    import dxml.parser : EntityType;
 
-    if (text.length >= 3 && text[0 .. 3] == "\uFEFF")
-        text = text[3 .. $];
-    auto entities = parseXML!simpleXML(text); // throws XMLParsingException
-    if (localName(entities.front.name) != "FIBEX")
-        throw new UiTextException(uiText("its root element is <{root}>, not <FIBEX>",
-                "root", entities.front.name));
-
+    auto entities = fibexEntities(text);
     PduDraft[string] pdus;
     FrameDraft[] frames;
     PduDraft pdu;
     bool inPdu;
     FrameDraft* frame;
-    size_t untilStopCheck = stopCheckEntities;
+    auto check = StopCheck(stop);
     for (; !entities.empty; entities.popFront())
     {
-        if (stop !is null && --untilStopCheck == 0)
-        {
-            if (stop())
-                return false;
-            untilStopCheck = stopCheckEntities;
-        }
+        if (check.stopped())
+            return false;
         const type = entities.front.type;
         if (type != EntityType.elementStart && type != EntityType.elementEnd)
             continue;
@@ -320,74 +280,6 @@ private bool readInto(Fibex fibex, string text, scope bool delegate() nothrow st
                 f.sourceFile, f.line, parts.idup), f.id);
     }
     return true;
-}
-
-// The name of an element without its namespace prefix
-private string localName(string name) pure nothrow @nogc @safe
-{
-    foreach_reverse (i, c; name)
-        if (c == ':')
-            return name[i + 1 .. $];
-    return name;
-}
-
-// The value of attribute `name` of the element `entity`, decoded; empty if it has none
-private string attribute(Entity)(Entity entity, string name)
-{
-    import dxml.util : decodeXML;
-
-    foreach (a; entity.attributes)
-        if (localName(a.name) == name)
-            return decodeXML(a.value);
-    return null;
-}
-
-// The text of the element at the front of `entities`, decoded and stripped, the range left at
-// its end; the texts of the elements inside it are left out
-private string textOf(Entities)(ref Entities entities)
-{
-    import dxml.parser : EntityType;
-    import dxml.util : decodeXML;
-    import std.string : strip;
-
-    string text;
-    size_t depth = 0;
-    for (entities.popFront(); !entities.empty; entities.popFront())
-    {
-        final switch (entities.front.type)
-        {
-        case EntityType.elementStart:
-            depth++;
-            break;
-        case EntityType.elementEnd:
-            if (depth == 0)
-                return strip(text);
-            depth--;
-            break;
-        case EntityType.text:
-            if (depth == 0)
-                text ~= decodeXML(entities.front.text);
-            break;
-        case EntityType.cdata:
-            if (depth == 0)
-                text ~= entities.front.text;
-            break;
-        case EntityType.comment, EntityType.pi, EntityType.elementEmpty:
-            break;
-        }
-    }
-    return strip(text);
-}
-
-// `text` as a number, 0 if it isn't one
-private uint numberOf(string text) pure @safe
-{
-    import std.conv : ConvException, to;
-
-    try
-        return text.to!uint;
-    catch (ConvException)
-        return 0;
 }
 
 // The message ID of the frame `frameId` ("ID_<decimal>")
@@ -488,8 +380,6 @@ private LogLevel levelOf(string name) pure nothrow @nogc @safe
 
 version (unittest)
 {
-    import std.conv : octal;
-
     // A FIBEX of the usual layout: `pdus` and `frames` inside; also for the tests of the decoding,
     // the registry and the documents
     string fibexOf(string pdus, string frames)
@@ -723,16 +613,6 @@ unittest
     assert(m.parts[0].byteLength == 2 && m.parts[1].byteLength == 8 && m.parts[2].byteLength == 1);
 }
 
-@("loadFibex: a path that isn't there is refused with a text for the user")
-unittest
-{
-    import std.exception : assertThrown;
-    import std.file : tempDir;
-    import std.path : buildPath;
-
-    assertThrown!UiTextException(loadFibex(buildPath(tempDir(), "log_tracy_no_such_fibex")));
-}
-
 @("parseFibex: the name of a duplicate is a copy, not a slice of the text it was read from")
 unittest
 {
@@ -744,103 +624,16 @@ unittest
         "a slice would keep the whole text alive as long as the Fibex");
 }
 
-@("loadFibex: a folder with no *.xml, a file that isn't FIBEX: a text for the user naming it")
-unittest
-{
-    import std.algorithm : canFind;
-    import std.exception : collectException;
-    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
-    import std.path : buildPath;
-
-    const folder = buildPath(tempDir(), "log_tracy_fibex_errors_test");
-    mkdirRecurse(folder);
-    scope (exit)
-        rmdirRecurse(folder);
-    write(buildPath(folder, "notes.txt"), "not FIBEX");
-    auto none = cast(UiTextException) collectException(loadFibex(folder));
-    assert(none !is null && none.msg == "no FIBEX files (*.xml) in " ~ folder, none.msg);
-
-    const filter = buildPath(folder, "filter.xml");
-    write(filter, "<dltfilter><filter/></dltfilter>");
-    auto wrong = cast(UiTextException) collectException(loadFibex(filter));
-    assert(wrong !is null && wrong.msg == "can't read the FIBEX file " ~ filter
-        ~ ": its root element is <dltfilter>, not <FIBEX>", wrong.msg);
-}
-
-@("loadFibex: stopped, it gives up without an error: before a file, inside a long one")
+@("FibexReader: stopped inside a long file, it gives up; not stopped, it reads")
 unittest
 {
     import std.array : replicate;
-    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
-    import std.path : buildPath;
 
-    const folder = buildPath(tempDir(), "log_tracy_fibex_stop_test");
-    mkdirRecurse(folder);
-    scope (exit)
-        rmdirRecurse(folder);
-    const frames = replicate(logFrame("ID_1", "APP1", "CON1", "P_T"), 5000);
-    write(buildPath(folder, "a.xml"), fibexOf(textPdu("P_T", "x"), frames));
-    write(buildPath(folder, "b.xml"), fibexOf(textPdu("P_T", "x"), frames));
-
-    assert(loadFibex(folder, () => true) is null, "stopped before the first file");
+    const text = fibexOf(textPdu("P_T", "x"), replicate(logFrame("ID_1", "APP1", "CON1", "P_T"), 5000));
     size_t asked;
-    assert(loadFibex(folder, () => ++asked > 1) is null, "stopped inside the first file");
+    assert(!new FibexReader().read(text, () => ++asked > 1));
     assert(asked == 2, "asked again while the file is read");
-    assert(loadFibex(folder, () => false) !is null, "not stopped: read");
-    assert(loadFibex(folder) !is null);
-}
-
-@("loadFibex: a folder that can't be listed: a text for the user naming it")
-unittest
-{
-    version (Posix)
-    {
-        import core.sys.posix.sys.stat : chmod;
-        import std.algorithm : canFind;
-        import std.exception : collectException;
-        import std.file : mkdirRecurse, rmdirRecurse, tempDir;
-        import std.path : buildPath;
-        import std.string : toStringz;
-
-        const folder = buildPath(tempDir(), "log_tracy_fibex_unlisted_test");
-        mkdirRecurse(folder);
-        scope (exit)
-        {
-            chmod(folder.toStringz, octal!755);
-            rmdirRecurse(folder);
-        }
-        import core.sys.posix.unistd : geteuid;
-
-        if (geteuid() == 0)
-            return; // the superuser lists a folder of no permissions: nothing to check
-        chmod(folder.toStringz, 0);
-        auto e = cast(UiTextException) collectException(loadFibex(folder));
-        assert(e !is null && e.text.text == "can't read the FIBEX folder {folder}: {reason}",
-            e is null ? "listed: run as a user the permissions stop" : e.msg);
-        assert(e.msg.canFind(folder));
-    }
-}
-
-@("loadFibex: a file, or every *.xml of a folder")
-unittest
-{
-    import std.exception : assertThrown;
-    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
-    import std.path : buildPath;
-
-    const folder = buildPath(tempDir(), "log_tracy_fibex_test");
-    mkdirRecurse(folder);
-    scope (exit)
-        rmdirRecurse(folder);
-    const one = buildPath(folder, "one.xml");
-    write(one, fibexOf(textPdu("PDU_1", "one"), logFrame("ID_1", "APP1", "CON1", "PDU_1")));
-    write(buildPath(folder, "two.XML"),
-        fibexOf(textPdu("PDU_2", "two"), logFrame("ID_2", "APP1", "CON1", "PDU_2")));
-    write(buildPath(folder, "notes.txt"), "not FIBEX");
-
-    assert(loadFibex(one).length == 1);
-    const all = loadFibex(folder);
-    assert(all.length == 2);
-    assert(all.find(2, "APP1", "CON1").parts[0].text == "two");
-    assertThrown!Exception(loadFibex(buildPath(folder, "none.xml")));
+    auto reader = new FibexReader;
+    assert(reader.read(text, () => false));
+    assert(reader.finish().length == 1);
 }

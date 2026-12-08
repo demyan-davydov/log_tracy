@@ -263,6 +263,12 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
         storePayload();
     }
 
+    //! Whether the buffer is full: what is appended now is lost, so a decoder may stop
+    bool full() const pure nothrow @nogc
+    {
+        return _tail.length == 0;
+    }
+
     void storePayload() pure nothrow @nogc
     {
         // append null terminator if possible

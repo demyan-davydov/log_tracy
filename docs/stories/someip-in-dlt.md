@@ -51,5 +51,5 @@ ECU может писать в DLT копию сетевого сообщени�
 - Формат pcap/pcapng: запись — сообщение SOME/IP из UDP или TCP, колонки заголовка. Сделан
   (`docs/stories/pcap.md`): запись — кадр, сообщения одного кадра — одна строка.
 - Разбор параметров по FIBEX сервисов (`SERVICE-INTERFACE`): имена сервиса, метода и значения
-  аргументов, здесь и в pcap.
+  аргументов, здесь и в pcap. Сделан (`docs/stories/someip-services.md`).
 - Non-verbose network trace.

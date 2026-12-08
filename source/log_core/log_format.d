@@ -266,7 +266,7 @@ struct FormatChoice
     int variant;
     TextEncoding encoding; // of a text format; utf8 for a binary one
     // The file (or folder) of the descriptions the records are decoded by, empty for none:
-    // a FIBEX for DLT (formats/registry: withDescriptions)
+    // a FIBEX for DLT or a packet capture (formats/registry: withDescriptions)
     string descriptions;
 
     bool isSet() const pure nothrow @nogc @safe

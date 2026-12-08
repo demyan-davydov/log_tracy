@@ -265,6 +265,8 @@
     "made for {format} logs: the rules on columns this log doesn't have aren't applied": "сделан для журналов {format}: правила на колонки, которых нет в этом журнале, не применяются",
     "no FIBEX files (*.xml) in {folder}": "в папке {folder} нет файлов FIBEX (*.xml)",
     "no column \"{column}\" in this log": "в этом журнале нет колонки «{column}»",
+    "no descriptions of DLT messages or SOME/IP services in {path}": "в {path} нет описаний сообщений DLT и сервисов SOME/IP",
+    "no descriptions of SOME/IP services in {path}": "в {path} нет описаний сервисов SOME/IP",
     "no such file in the log": "в журнале нет такого файла",
     "no such filter": "такого фильтра нет",
     "not a dlt-viewer filter file: no <dltfilter>": "это не файл фильтра dlt-viewer: нет <dltfilter>",

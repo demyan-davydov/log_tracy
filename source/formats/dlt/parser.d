@@ -13,6 +13,7 @@ import log_core.log_message;
 import log_core.text_encoding : asciiLength, isUtf8, utf8CutTail;
 import formats.dlt.fields;
 import formats.dlt.fibex : Fibex, FibexMessage, FibexValue;
+import formats.someip.services : SomeipServices;
 import formats.dlt.network_trace : decodeNetworkTrace;
 
 //! @brief DLT Message structure (protocol version 1, see header_v2 for version 2):
@@ -118,7 +119,7 @@ const(char)[] ecuIdOf(ref const HeaderV2 header, ref const StorageInfo storage) 
 //! @note `msg` is `ref`, not `out`: `out` resets it to .init without its
 //! destructor, which leaks the buffer and allocates a new one on every call.
 bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasStorageHeader = true,
-    const Fibex fibex = null) nothrow @nogc
+    const Fibex fibex = null, const SomeipServices services = null) nothrow @nogc
         if (isSomeChar!Char)
 {
     StorageInfo storage;
@@ -136,7 +137,7 @@ bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasSt
 
     const ubyte version_ = protocolVersion(message);
     if (version_ == 2)
-        return decodeV2(msg, storage, message, fibex);
+        return decodeV2(msg, storage, message, fibex, services);
 
     const LogItemHeaders headers = findHeaders(message);
     if (headers.standard is null)
@@ -218,7 +219,7 @@ bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasSt
         // A SOME/IP message in a network trace as one line, else the arguments as they are
         if (msgType != MessageType.NwTrace || !decodeNetworkTrace(builder,
                 headers.extended.messageInfo.messageTypeInfo(), headers.payload,
-                headers.extended.numberOfArguments, msbf))
+                headers.extended.numberOfArguments, msbf, services))
             decodeArguments(builder, headers.payload, headers.extended.numberOfArguments, msbf);
     }
     else if (described !is null) // before the type: the FIBEX may say control
@@ -236,7 +237,7 @@ bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasSt
 //! Decodes a message of protocol version 2 (no storage header in `message`).
 //! Its payload is little-endian: DLT viewers commonly read it so, the protocol doesn't say.
 private bool decodeV2(Char)(ref LogMessage!Char msg, ref const StorageInfo storage,
-    const(ubyte)[] message, const Fibex fibex) nothrow @nogc
+    const(ubyte)[] message, const Fibex fibex, const SomeipServices services) nothrow @nogc
 {
     HeaderV2 h;
     if (readHeaderV2(message, h) != HeaderV2Status.ok)
@@ -299,7 +300,8 @@ private bool decodeV2(Char)(ref LogMessage!Char msg, ref const StorageInfo stora
     {
     case ContentInfo.Verbose:
         if (!h.hasMessageInfo || h.messageInfo.messageType() != MessageType.NwTrace
-            || !decodeNetworkTrace(builder, h.messageInfo.messageTypeInfo(), payload, h.numberOfArguments, msbf))
+            || !decodeNetworkTrace(builder, h.messageInfo.messageTypeInfo(), payload, h.numberOfArguments, msbf,
+                services))
             decodeArguments(builder, payload, h.numberOfArguments, msbf);
         break;
     case ContentInfo.NonVerbose:

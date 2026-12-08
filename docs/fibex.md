@@ -51,6 +51,6 @@ FIBEX привязан к **версии прошивки**: после пере
 
 ## Текущее состояние кода
 
-- `source/formats/dlt/fibex.d` читает описания сообщений (`loadFibex`, `Fibex.find`); `DltFormat`, созданный с `Fibex`, декодирует по ним non-verbose сообщения.
+- `source/formats/dlt/fibex.d` читает описания сообщений (`FibexReader`, `Fibex.find`); `DltFormat`, созданный с `Fibex`, декодирует по ним non-verbose сообщения. Тот же файл дает сервисы SOME/IP для network trace (`docs/stories/someip-services.md`); файл или папку обходит `formats/descriptions`.
 - Документ читает FIBEX в фоне (`Document.loadDescriptions`), лог открывается сразу; путь хранится в выборе формата (`FormatChoice.descriptions`) и в записи списка недавних.
-- UI: строка FIBEX на странице «О файле» DLT-лога — путь (файл или папка), чтение или причина ошибки, «Загрузить файл…», «Загрузить папку…», «Выгрузить».
+- UI: строка FIBEX на странице «О файле» DLT-лога и захвата pcap/pcapng — путь (файл или папка), чтение или причина ошибки, «Загрузить файл…», «Загрузить папку…», «Выгрузить».

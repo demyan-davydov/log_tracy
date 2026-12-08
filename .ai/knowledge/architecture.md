@@ -92,9 +92,12 @@ ptable  ←  ptable_text  ←  ui
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
   (`formats/dlt/`, `formats/can/`, `formats/syslog/`). `formats/registry.d` lists them.
-  `formats/someip/` is not a format: SOME/IP messages as text, for the network traces of DLT
-  and the pcap format; `formats/net/` neither: a captured frame read layer by layer, for
+  `formats/someip/` is not a format: SOME/IP messages as text and their payloads by the
+  service descriptions of a FIBEX, for the network traces of DLT and the pcap format; `formats/net/` neither: a captured frame read layer by layer, for
   `formats/pcap/` (`.ai/knowledge/formats.md`, Packet Captures).
+  `formats/descriptions.d` and `formats/fibex_xml.d` are not formats either: the walk over the
+  files of descriptions a format decodes by and what its FIBEX readers share
+  (`.ai/knowledge/formats.md`).
   `formats/generator/` is not a format: the test log generator, compiled only for the
   unittests and the `gen_log` tool (`.ai/knowledge/formats.md`, The Log Generator).
 - `domain/`: documents, indexes, anchors, the files of an archive a log can be opened of

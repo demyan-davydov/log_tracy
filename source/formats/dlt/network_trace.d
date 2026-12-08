@@ -2,20 +2,22 @@
 //! raw arguments, a prefix of where it went (address, port, TCP or UDP, direction, instance)
 //! and the message itself, shown as one line `SOME/IP >> 10.0.0.1:30501 UDP inst 0x0001 ...`
 //! (formats/someip/message). Any other network trace is left to the arguments of a verbose
-//! message, in hex, and so is a trace whose prefix or message doesn't fit. No FIBEX of
-//! services yet.
+//! message, in hex, and so is a trace whose prefix or message doesn't fit. The payload of a
+//! message is decoded by the services of the format's FIBEX, if it has them
+//! (formats/someip/payload).
 module formats.dlt.network_trace;
 
 import formats.dlt.parser : ArgumentKind, VerboseArgument, readArgument;
 import formats.dlt.protocol : NwTraceType;
-import formats.someip.message : appendSomeip, someipSize;
+import formats.someip.message : appendSomeip, someipSize, SomeipText;
+import formats.someip.services : SomeipServices;
 import utils.short_line : ShortLine;
 
 //! Appends a network trace of kind `traceType` whose verbose arguments are `payload`.
 //! @returns false, appending nothing, if it is not a SOME/IP message in a trace: a prefix of
 //! a size it knows and a message that fills its argument, so no byte of the record is hidden
 bool decodeNetworkTrace(Builder)(ref Builder builder, ubyte traceType, const(ubyte)[] payload,
-    uint count, bool msbf) nothrow @nogc
+    uint count, bool msbf, const SomeipServices services = null) nothrow @nogc
 {
     if (count != 2 || (traceType != NwTraceType.Someip && traceType != NwTraceType.Ipc))
         return false;
@@ -27,7 +29,7 @@ bool decodeNetworkTrace(Builder)(ref Builder builder, ubyte traceType, const(uby
 
     builder.appendAscii("SOME/IP");
     appendPrefix(builder, prefix.value);
-    appendSomeip(builder, message.value);
+    appendSomeip(builder, message.value, SomeipText.full, services);
     return true;
 }
 
@@ -97,10 +99,10 @@ private:
         return r.bytes();
     }
 
-    string payloadOf(const(ubyte)[] record)
+    string payloadOf(const(ubyte)[] record, const SomeipServices services = null)
     {
         LogMessage!char msg;
-        assert(parseDltItem(msg, record));
+        assert(parseDltItem(msg, record, true, null, services));
         return msg.payloadText.idup;
     }
 
@@ -172,3 +174,38 @@ unittest
 }
 
 version (unittest) private enum notificationHex = "007B8005 00000010 0000E38C 01010200 00000188 01C3C41D";
+
+@("decodeNetworkTrace: the payload decoded by the services of the format's FIBEX")
+unittest
+{
+    import formats.someip.services_fibex : SomeipServicesReader;
+    import formats.someip.testing_utils;
+
+    auto reader = new SomeipServicesReader;
+    reader.read(someipFibex(serviceInterface("TestService", 123, 1, events(event("TimeEvent", 32_773,
+            input("Timestamp", "/CommonDatatype_INT64", 0)))), commonTypes("INT64")));
+    const ubyte[] udpOut = [10, 0, 0, 1, 0x77, 0x25, 2, 1, 0x00, 0x02];
+    assert(payloadOf(trace(NwTraceType.Someip, VerboseArgs(true).raw(udpOut).raw(notification)), reader.finish())
+        == "SOME/IP >> 10.0.0.1:30501 UDP inst 0x0002 Notification 0x007B.0x8005 TestService.TimeEvent v1"
+        ~ " client 0x0000 session 0xE38C {Timestamp: 1683656786973}");
+}
+
+@("decodeNetworkTrace: a trace of version 2 decoded by the services too")
+unittest
+{
+    import formats.someip.services_fibex : SomeipServicesReader;
+    import formats.someip.testing_utils;
+
+    auto reader = new SomeipServicesReader;
+    reader.read(someipFibex(serviceInterface("TestService", 123, 1, events(event("TimeEvent", 32_773,
+            input("Timestamp", "/CommonDatatype_INT64", 0)))), commonTypes("INT64")));
+    BuildV2 h;
+    h.messageInfo = 0x01 | MessageType.NwTrace << 1 | NwTraceType.Someip << 4;
+    h.numberOfArguments = 2;
+    const ubyte[] prefix = [10, 0, 0, 1, 0x77, 0x25, 2, 1, 0x00, 0x02];
+    h.payload = VerboseArgs(false).raw(prefix).raw(notification).bytes;
+    LogMessage!char msg;
+    assert(parseDltItem(msg, storageV2("STOR", 1, 0) ~ h.bytes(), true, null, reader.finish()));
+    assert(msg.payloadText == "SOME/IP >> 10.0.0.1:30501 UDP inst 0x0002 Notification 0x007B.0x8005"
+        ~ " TestService.TimeEvent v1 client 0x0000 session 0xE38C {Timestamp: 1683656786973}", msg.payloadText);
+}
