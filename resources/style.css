@@ -1417,7 +1417,7 @@ input[type=text].filter-name-edit {
     padding: 4dip; /* the frame of the picture's size (.preview-frame) */
     border: 1dip solid var(--border-color);
     border-radius: 4dip;
-    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; /* the levels' (log_look.d, levelFamily) */
+    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
     white-space: pre-wrap;
     overflow-wrap: break-word; /* a long line wraps instead of a scrollbar */
     behavior: selectable;

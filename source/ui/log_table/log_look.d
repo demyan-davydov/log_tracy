@@ -12,8 +12,8 @@ import ui.look : FontSpec, Look, TextLook;
 enum LogFont : FontId
 {
     level, /// the levels: 8pt as the other columns, `levelFamily`, always monospace
-    aux, /// the other cells: 8pt Courier New
-    header, /// the titles: 10pt Courier New
+    aux, /// the other cells: 8pt `monospaceFamily`
+    header, /// the titles: 10pt `monospaceFamily`
     levelBold, /// the louder levels: the level font made bold
     sign, /// the sign of a refusal pressed on: the system's font made big (19pt)
     groupHead, /// the head of a group of rows (the date) on its plate: the header font made bold
@@ -21,13 +21,14 @@ enum LogFont : FontId
 }
 
 /// The families of the fonts: the system's (the Payload, the sign), the thin monospace one of the other columns and of the
-/// monospace Payload, and the monospace one of the levels, of thicker strokes, the first a system has (the Settings dialog sets
-/// the word of the monospace Payload in the Payload's, resources/settings.htm `.monospace-word`)
-/// After each, the names Windows and Linux have: Linux mostly has no Courier New, and Liberation Mono has its metrics (the widths
-/// of the columns are in its em); resources/style.css and table.css name the same
+/// monospace Payload, and the monospace one of the levels, of thicker strokes (the Settings dialog sets the word of the
+/// monospace Payload in the Payload's, resources/settings.htm `.monospace-word`)
+/// The first of each monospace list is built into the program (resources/table.css, `@font-face`): JetBrains Mono, Light for
+/// the columns and Medium for the levels, Bold for both. After it, what the systems have; resources/table.css and
+/// settings.htm name the same
 enum wstring bodyFamily = "system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif"w,
-    monospaceFamily = "'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace"w,
-    levelFamily = "Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace"w;
+    monospaceFamily = "'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace"w,
+    levelFamily = "'LogTracy Mono Medium', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace"w;
 
 /// The fonts by `LogFont`
 immutable(FontSpec)[] logFonts = [

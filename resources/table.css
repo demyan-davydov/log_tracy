@@ -105,11 +105,18 @@
     behavior: log-table;
 }
 
+/* The fonts of the log tables, built into the program (resources/fonts/, ui/log_table/log_look.d): JetBrains Mono without
+   ligatures, so `->` and `!=` of a log stay as written. The names are our own: an installed JetBrains Mono does not take over */
+@font-face { font-family: 'LogTracy Mono'; font-weight: normal; src: url(fonts/JetBrainsMonoNL-Light.ttf); }
+@font-face { font-family: 'LogTracy Mono'; font-weight: bold; src: url(fonts/JetBrainsMonoNL-Bold.ttf); }
+@font-face { font-family: 'LogTracy Mono Medium'; font-weight: normal; src: url(fonts/JetBrainsMonoNL-Medium.ttf); }
+@font-face { font-family: 'LogTracy Mono Medium'; font-weight: bold; src: url(fonts/JetBrainsMonoNL-Bold.ttf); }
+
 /* The columns of Settings imitate the header of the log table: .column-header-row and .column-header give them its look (the log table draws its
    own header, source/ui/log_table/painter.d) */
 .column-header-row {
     cursor: default;
-    font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
     background-color: var(--bg-table-header);
 }
 
@@ -117,7 +124,7 @@
     cursor: default;
     padding: 2dip 3dip;
     white-space: nowrap;
-    font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
     border-right: 1dip solid var(--border-color);
 }
 
@@ -148,7 +155,7 @@ popup.notice.right {
 popup.column-tip {
     background-color: var(--bg-table-header);
     color: var(--text-main);
-    font-family: 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace;
     border: 1dip solid var(--border-color);
     border-radius: 0 4.5pt 4.5pt 4.5pt;
     padding: 2pt 6pt;

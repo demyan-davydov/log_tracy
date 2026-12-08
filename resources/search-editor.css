@@ -106,7 +106,7 @@
 }
 
 .chip-editor .chip.regex > .chip-text {
-    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; /* the levels' (log_look.d, levelFamily) */
+    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
 }
 
 /* Spaces at the edges of a chip are significant: they are shaded, the same on
@@ -237,7 +237,7 @@ popup.search-history .history-flag {
 }
 
 popup.search-history .history-text.regex {
-    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; /* the levels' (log_look.d, levelFamily) */
+    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
 }
 
 .chip-search-message {
