@@ -123,6 +123,12 @@ string utilization(bool bigEndian = true, int lengthField = -1, int arrayLengthF
         ~ `</fx:UTILIZATION>`;
 }
 
+//! The Data ID of a member or parameter (TLV)
+string dataId(uint id)
+{
+    return `<fx:DATA-ID>` ~ id.to!string ~ `</fx:DATA-ID>`;
+}
+
 //! An array declaration of one dimension; -1 for no minimum or maximum
 string array(int minimum, int maximum)
 {

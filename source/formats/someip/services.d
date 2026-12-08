@@ -2,7 +2,8 @@
 //! them: the methods, events and accessors of fields of each service with their parameters, and
 //! the types of those, referred to by their index. Checked once built: a type that contains
 //! itself is not decoded, nor an array of values that may take no bytes (the payload would never
-//! end it). Never changed once built: the threads of a document's format look it up
+//! end it); the members of a tagged structure (TLV) and tagged parameters are sorted by their
+//! Data ID. Never changed once built: the threads of a document's format look it up
 //! concurrently (formats/someip/payload).
 module formats.someip.services;
 
@@ -54,6 +55,8 @@ struct SomeipType
     bool terminated; //< a text ends with a zero
     bool byteOrderMark; //< a text starts with one
     bool fixedLength; //< a text of a fixed length (SomeipValue.length), perhaps after a length field
+    bool tagged; //< a structure whose members are sent as tag, length, value (TLV): in any order,
+    //< any of them left out; its members by their Data ID once built
     uint length; //< bytes of a text of fixed length its coding tells, 0 if it doesn't
     SomeipValue[] members; //< of a structure, a union (by position), a typedef (one)
     SomeipEnumElement[] elements; //< of an enumeration, by their value (as ulong) once built
@@ -73,6 +76,8 @@ struct SomeipValue
 {
     //! `type` of a value that can't be decoded
     enum uint noType = uint.max;
+    //! `dataId` of a value sent without a tag
+    enum ushort noDataId = ushort.max;
 
     string name;
     uint type = noType; //< its index in the types of the services
@@ -80,6 +85,9 @@ struct SomeipValue
     ubyte lengthField; //< bytes of the length before a text (a fixed one: if told), a structure, a union
     ubyte typeField; //< bytes of the type before the member of a union
     uint length; //< bytes of a text of fixed length, 0 if unknown
+    ushort dataId = noDataId; //< of its tag (12 bits): a member of a tagged structure, a parameter
+    //< of a method whose parameters are all tagged (sent as one tagged structure, by Data ID once
+    //< built)
     SomeipDimension[] dimensions; //< an array of them, the outermost first
 }
 
@@ -188,10 +196,17 @@ struct SomeipServicesBuilder
         _types = null;
         _methods = null;
         const order = markCycles(services._types);
-        // By value, for a binary search; of one value, the first of the file stays first
+        // By value, by Data ID, for a binary search; of one, the first of the file stays first
         foreach (ref t; services._types)
             if (t.kind == SomeipTypeKind.enumeration)
                 sort!((a, b) => a.value < b.value, SwapStrategy.stable)(t.elements);
+            else if (t.tagged)
+                sortByDataId(t.members);
+        foreach (ref m; services._methods)
+        {
+            sortByDataId(m.input);
+            sortByDataId(m.output);
+        }
         const sizes = minimumSizes(services._types, order);
         foreach (ref t; services._types)
             foreach (ref v; t.members)
@@ -316,6 +331,8 @@ private ulong[] minimumSizes(const(SomeipType)[] types, const(size_t)[] order) p
             size = t.size;
             break;
         case SomeipTypeKind.structure, SomeipTypeKind.typedef_:
+            if (t.tagged)
+                break; // any member left out
             foreach (ref m; t.members)
                 size = saturated(size + valueSize(m, types, sizes));
             break;
@@ -370,6 +387,15 @@ private void checkArray(ref SomeipValue v, const(SomeipType)[] types, const(ulon
         }
         element = d.lengthField ? d.lengthField : saturated(element * d.maximum);
     }
+}
+
+// Sorts tagged `values` (a tagged structure's members, tagged parameters) by Data ID
+private void sortByDataId(SomeipValue[] values) pure @safe
+{
+    import std.algorithm : sort, SwapStrategy;
+
+    if (values.length && values[0].dataId != SomeipValue.noDataId)
+        sort!((a, b) => a.dataId < b.dataId, SwapStrategy.stable)(values);
 }
 
 private ulong saturated(ulong value) pure nothrow @nogc @safe
