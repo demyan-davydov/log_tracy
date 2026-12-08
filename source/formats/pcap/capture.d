@@ -3,8 +3,9 @@
 //! simple or old packet block of pcapng; the other blocks are not records) and the frame and time
 //! of one, and the numbers of link types (LINKTYPE_*). Allocates nothing. The byte order of a block
 //! of pcapng is guessed by its length and trailer, then its type (a section header tells its own), so sections of
-//! either order follow one another; the interfaces are those of the first bytes only, of the first
-//! section: a frame of another section is read by them.
+//! either order follow one another. The interfaces (readInterfaces: the link, unit of time, offset
+//! and snap length of each) are those of the first bytes only, of the first section: a frame of
+//! another section is read by them; one of an interface they don't tell, by the settings.
 module formats.pcap.capture;
 
 import formats.net.packet : LinkType;
@@ -19,7 +20,9 @@ enum CaptureKind : ubyte
 
 //! What the records of a capture need to be split and read, from its first bytes: all of it is in
 //! the variant of the format (`variant`, `settingsOf`), so that a format created before the first
-//! bytes came is told apart from one of them
+//! bytes came is told apart from one of them. The interfaces of a head (readInterfaces) read a
+//! frame better; `sharedInterfaces` still tells heads apart, and reads a frame of an interface
+//! they don't tell (a format with no head, an interface past the table)
 struct CaptureSettings
 {
     CaptureKind kind;
@@ -104,6 +107,45 @@ LinkType linkTypeOf(uint number) pure nothrow @nogc
     }
 }
 
+//! What the frames of an interface are read by: of an interface description block of pcapng, of
+//! the header of pcap
+struct InterfaceInfo
+{
+    LinkType link;
+    uint linkNumber; // LINKTYPE_* as written: link is unknown for one not read
+    bool timeKnown = true; // false: a unit of time not read (finer than 10^-18 s)
+    bool binaryResolution;
+    ubyte exponent = 6;
+    long offsetSeconds; // if_tsoffset: added to every time
+    uint snapLength; // the most bytes of a frame captured; 0: no limit
+}
+
+//! The most interfaces a table of readInterfaces holds: the frames of the others are read as a
+//! format without a head reads them
+enum size_t maxInterfaces = 256;
+
+//! @brief The interfaces of the capture `head` starts with, by their numbers: of pcapng those of the
+//! first section, as far as the head goes (maxInterfaces at most); of pcap the one of its header.
+//! @returns null if `head` starts with no capture
+immutable(InterfaceInfo)[] readInterfaces(const(ubyte)[] head) pure nothrow
+{
+    CaptureSettings settings;
+    if (!readSettings(head, settings))
+        return null;
+    if (settings.kind == CaptureKind.pcap)
+    {
+        const number = u32(head, 20, settings.bigEndian) & 0xFFFF;
+        return [InterfaceInfo(linkTypeOf(number), number, true, false, settings.exponent, 0,
+            u32(head, 16, settings.bigEndian))];
+    }
+    InterfaceInfo[] table;
+    auto blocks = FirstInterfaces(head);
+    InterfaceInfo info;
+    while (table.length < maxInterfaces && blocks.next(info))
+        table ~= info;
+    return cast(immutable) table; // made here, held by no one else
+}
+
 //! Reads the settings of the capture `head` starts with.
 //! @returns false if it starts with no capture
 bool readSettings(const(ubyte)[] head, out CaptureSettings settings) pure nothrow @nogc
@@ -129,44 +171,21 @@ bool readSettings(const(ubyte)[] head, out CaptureSettings settings) pure nothro
     if (!readBlockHead(head, 0, section) || section.type != sectionHeaderType)
         return false;
     settings.kind = CaptureKind.pcapng;
-    // The interfaces of the first section, as far as the head goes
-    bool first = true;
-    for (size_t at = section.length; at < head.length;)
+    auto blocks = FirstInterfaces(head);
+    InterfaceInfo info;
+    for (bool first = true; blocks.next(info); first = false)
     {
-        BlockHead b;
-        if (!readBlockHead(head, at, b) || b.type == sectionHeaderType || at + b.length > head.length)
-            break;
-        if (b.type == interfaceType && b.length >= 20)
+        if (first)
         {
-            const block = head[at .. at + b.length];
-            const link = linkTypeOf(u16(block, 8, b.bigEndian));
-            ubyte resolution = 6;
-            // The options: a code, a length, the value padded to 4 bytes; if_tsresol is 9
-            for (size_t o = 16; o + 4 <= block.length - 4;)
-            {
-                const code = u16(block, o, b.bigEndian);
-                const length = u16(block, o + 2, b.bigEndian);
-                if (code == 0 || o + 4 + length > block.length - 4)
-                    break;
-                if (code == 9 && length >= 1)
-                    resolution = block[o + 4];
-                o += 4 + (length + 3) / 4 * 4;
-            }
-            const binary = (resolution & 0x80) != 0;
-            const exponent = cast(ubyte)(resolution & 0x7F);
-            if (first)
-            {
-                if (!binary && exponent > maxDecimalExponent || binary && exponent > 63)
-                    return false;
-                settings.link = link;
-                settings.binaryResolution = binary;
-                settings.exponent = exponent;
-                first = false;
-            }
-            else if (link != settings.link || binary != settings.binaryResolution || exponent != settings.exponent)
-                settings.sharedInterfaces = false;
+            if (!info.timeKnown)
+                return false;
+            settings.link = info.link;
+            settings.binaryResolution = info.binaryResolution;
+            settings.exponent = info.exponent;
         }
-        at += b.length;
+        else if (info.link != settings.link || !info.timeKnown || info.binaryResolution != settings.binaryResolution
+            || info.exponent != settings.exponent)
+            settings.sharedInterfaces = false;
     }
     return true;
 }
@@ -183,6 +202,71 @@ enum uint interfaceType = 1;
 enum uint oldPacketType = 2;
 enum uint simplePacketType = 3;
 enum uint enhancedPacketType = 6;
+
+//! The interface description blocks of the first section of a pcapng head, one by one
+struct FirstInterfaces
+{
+    private const(ubyte)[] _head;
+    private size_t _at; // the next block
+
+    //! `head` starts with a section header
+    this(const(ubyte)[] head) pure nothrow @nogc
+    {
+        BlockHead section;
+        readBlockHead(head, 0, section);
+        _head = head;
+        _at = section.length;
+    }
+
+    //! Reads the next interface into `info`.
+    //! @returns false past the last whole one of the first section in the head
+    bool next(out InterfaceInfo info) pure nothrow @nogc
+    {
+        while (_at < _head.length)
+        {
+            BlockHead b;
+            if (!readBlockHead(_head, _at, b) || b.type == sectionHeaderType || _at + b.length > _head.length)
+                break;
+            const block = _head[_at .. _at + b.length];
+            _at += b.length;
+            if (b.type == interfaceType && b.length >= 20)
+            {
+                readInterface(block, b.bigEndian, info);
+                return true;
+            }
+        }
+        _at = _head.length;
+        return false;
+    }
+}
+
+//! Reads the interface description block `block` (whole) in its byte order
+void readInterface(const(ubyte)[] block, bool big, out InterfaceInfo info) pure nothrow @nogc
+{
+    info.linkNumber = u16(block, 8, big);
+    info.link = linkTypeOf(info.linkNumber);
+    info.snapLength = u32(block, 12, big);
+    ubyte resolution = 6;
+    // The options: a code, a length, the value padded to 4 bytes; if_tsresol is 9, if_tsoffset 14
+    for (size_t o = 16; o + 4 <= block.length - 4;)
+    {
+        const code = u16(block, o, big);
+        const length = u16(block, o + 2, big);
+        if (code == 0 || o + 4 + length > block.length - 4)
+            break;
+        if (code == 9 && length >= 1)
+            resolution = block[o + 4];
+        else if (code == 14 && length == 8)
+        {
+            const high = u32(block, o + 4, big), low = u32(block, o + 8, big);
+            info.offsetSeconds = cast(long)(big ? cast(ulong) high << 32 | low : cast(ulong) low << 32 | high);
+        }
+        o += 4 + (length + 3) / 4 * 4;
+    }
+    info.binaryResolution = (resolution & 0x80) != 0;
+    info.exponent = cast(ubyte)(resolution & 0x7F);
+    info.timeKnown = info.binaryResolution ? info.exponent <= 63 : info.exponent <= maxDecimalExponent;
+}
 
 uint u32(const(ubyte)[] data, size_t at, bool bigEndian) pure nothrow @nogc
 {
@@ -387,12 +471,15 @@ struct CapturedFrame
     LinkType link; // unknown for an interface the first bytes don't tell
     uint interfaceId; // pcapng: the interface it was captured on
     uint wireLength; // the length of the frame on the wire; the frame may be shorter
+    int linkNumber = -1; // LINKTYPE_* as written; -1 if not known (no head, an interface past it)
     const(ubyte)[] frame;
 }
 
-//! Reads the packet of `record` (captureRecordAt).
+//! Reads the packet of `record` (captureRecordAt): of an interface of `interfaces` (readInterfaces)
+//! by it, of another as `settings` tell (interface 0's link and unit, if the others share them)
 //! @returns false if the record is no packet
-bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out CapturedFrame frame) pure nothrow @nogc
+bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out CapturedFrame frame,
+    const(InterfaceInfo)[] interfaces = null) pure nothrow @nogc
 {
     size_t length;
     if (recordOrBlock(settings, record, 0, length) != Found.record)
@@ -408,6 +495,8 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
         frame.wireLength = u32(record, 12, big);
         frame.frame = record[pcapRecordHeaderSize .. $];
         frame.link = settings.link;
+        if (interfaces.length)
+            frame.linkNumber = interfaces[0].linkNumber;
         return true;
     }
 
@@ -416,6 +505,7 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
     const big = b.bigEndian;
     const body = record[8 .. $ - 4];
     uint interfaceId;
+    ulong ticks;
     size_t captured, dataAt;
     switch (b.type)
     {
@@ -425,9 +515,8 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
             return false;
         const old = b.type == oldPacketType;
         interfaceId = old ? u16(body, 0, big) : u32(body, 0, big);
-        const ticks = cast(ulong) u32(body, 4, big) << 32 | u32(body, 8, big);
+        ticks = cast(ulong) u32(body, 4, big) << 32 | u32(body, 8, big);
         frame.hasTime = true;
-        frame.timeNs = ticksToNs(ticks, settings.binaryResolution, settings.exponent);
         captured = u32(body, 12, big);
         frame.wireLength = u32(body, 16, big);
         dataAt = 20;
@@ -436,7 +525,9 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
         if (body.length < 4)
             return false;
         frame.wireLength = u32(body, 0, big);
-        captured = frame.wireLength; // the block may hold fewer bytes: the snapshot length
+        // Of interface 0: the block holds no more than its snap length, then the padding
+        const snap = interfaces.length ? interfaces[0].snapLength : 0;
+        captured = snap != 0 && snap < frame.wireLength ? snap : frame.wireLength;
         dataAt = 4;
         break;
     default:
@@ -445,7 +536,22 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
     const data = body[dataAt .. $];
     frame.frame = data[0 .. captured < data.length ? captured : $];
     frame.interfaceId = interfaceId;
-    if (interfaceId != 0 && !settings.sharedInterfaces)
+
+    // The unit of time and the link: of the interface in the table, else as the settings tell
+    bool binary = settings.binaryResolution;
+    ubyte exponent = settings.exponent;
+    long offsetSeconds;
+    if (interfaceId < interfaces.length)
+    {
+        const i = interfaces[interfaceId];
+        frame.link = i.link;
+        frame.linkNumber = i.linkNumber;
+        frame.hasTime &= i.timeKnown;
+        binary = i.binaryResolution;
+        exponent = i.exponent;
+        offsetSeconds = i.offsetSeconds;
+    }
+    else if (interfaceId != 0 && !settings.sharedInterfaces)
     {
         // An interface the settings don't tell: its link and its unit of time are not known
         frame.link = LinkType.unknown;
@@ -453,6 +559,15 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
     }
     else
         frame.link = settings.link;
+    if (frame.hasTime)
+    {
+        import core.checkedint : adds, muls;
+
+        // An offset too large for nanoseconds (a broken option) gives no time rather than a wrong one
+        bool overflow;
+        frame.timeNs = adds(ticksToNs(ticks, binary, exponent), muls(offsetSeconds, 1_000_000_000L, overflow), overflow);
+        frame.hasTime = !overflow;
+    }
     return true;
 }
 
@@ -764,5 +879,100 @@ unittest
         const order = bigEndian ? "big-endian" : "little-endian";
         assert(scanAll(s, data[0 .. $ - 8], false, next).length == 0 && next == head.length, order);
         assert(scanAll(s, data, false, next).length == 1 && next == data.length, order);
+    }
+}
+
+@("readInterfaces: of pcapng those of the first section, their link, unit, offset and snap length; of pcap its header's")
+unittest
+{
+    const head = sectionHeader() ~ interfaceDescription(1, 9) ~ block(5, [0, 0, 0, 0])
+        ~ interfaceDescription(147, 0x80 | 20, false, 128, -3600) ~ sectionHeader() ~ interfaceDescription(113);
+    const table = readInterfaces(head);
+    assert(table.length == 2, "the first section only");
+    assert(table[0].link == LinkType.ethernet && table[0].linkNumber == 1 && table[0].exponent == 9
+        && !table[0].binaryResolution && table[0].offsetSeconds == 0 && table[0].snapLength == 0 && table[0].timeKnown);
+    assert(table[1].link == LinkType.unknown && table[1].linkNumber == 147 && table[1].binaryResolution
+        && table[1].exponent == 20 && table[1].offsetSeconds == -3600 && table[1].snapLength == 128);
+    assert(readInterfaces(sectionHeader(true) ~ interfaceDescription(276, 6, true, 64, 5)) == [
+        InterfaceInfo(LinkType.linuxSll2, 276, true, false, 6, 5, 64)], "big-endian");
+    assert(!readInterfaces(sectionHeader() ~ interfaceDescription(1) ~ interfaceDescription(1, 30))[1].timeKnown,
+        "a unit finer than 10^-18 s");
+
+    const pcap = readInterfaces(pcapHeader(147, true, true));
+    assert(pcap.length == 1 && pcap[0].linkNumber == 147 && pcap[0].link == LinkType.unknown && pcap[0].exponent == 9);
+    assert(readInterfaces(null) is null && readInterfaces(cast(const(ubyte)[]) "text\n") is null);
+    assert(readInterfaces(sectionHeader()).length == 0, "no interface yet");
+}
+
+@("readInterfaces: no more than maxInterfaces")
+unittest
+{
+    auto head = sectionHeader();
+    foreach (_; 0 .. maxInterfaces + 1)
+        head ~= interfaceDescription();
+    assert(readInterfaces(head).length == maxInterfaces);
+}
+
+@("readFrame: each interface of the table by its link, unit and offset; one past it as the variant tells")
+unittest
+{
+    const head = sectionHeader() ~ interfaceDescription(113) ~ interfaceDescription(1, 9, false, 0, 100);
+    const s = settingsOfHead(head);
+    const table = readInterfaces(head);
+    CapturedFrame f;
+    assert(readFrame(s, enhancedPacket(frameA, 1_700_000_000_123_456_789, 1), f, table));
+    assert(f.link == LinkType.ethernet && f.linkNumber == 1 && f.hasTime);
+    assert(f.timeNs == 1_700_000_100_123_456_789, "in nanoseconds, 100 s later");
+    assert(readFrame(s, enhancedPacket(frameA, 1_700_000_000_123_456, 0), f, table));
+    assert(f.link == LinkType.linuxSll && f.linkNumber == 113 && f.timeNs == 1_700_000_000_123_456_000);
+
+    assert(readFrame(s, enhancedPacket(frameA, 1, 2), f, table), "past the table");
+    assert(f.link == LinkType.unknown && !f.hasTime && f.linkNumber == -1, "interfaces unlike 0: not known");
+    const shared_ = sectionHeader() ~ interfaceDescription(113);
+    const sharedSettings = settingsOfHead(shared_);
+    assert(readFrame(sharedSettings, enhancedPacket(frameA, 1, 2), f, readInterfaces(shared_)));
+    assert(f.link == LinkType.linuxSll && f.hasTime, "past the table, all alike: as interface 0");
+    assert(readFrame(s, enhancedPacket(frameA, 1, 1), f), "no table: by the variant");
+    assert(f.link == LinkType.unknown && !f.hasTime && f.linkNumber == -1);
+
+    const odd = sectionHeader() ~ interfaceDescription(1) ~ interfaceDescription(1, 30);
+    const oddSettings = settingsOfHead(odd);
+    assert(readFrame(oddSettings, enhancedPacket(frameA, 5, 1), f, readInterfaces(odd)));
+    assert(f.link == LinkType.ethernet && !f.hasTime, "its unit not read: no time");
+}
+
+@("readFrame: the link number of pcap from its header")
+unittest
+{
+    const head = pcapHeader(147);
+    const s = settingsOfHead(head);
+    CapturedFrame f;
+    assert(readFrame(s, pcapRecord(frameA, 1, 0), f, readInterfaces(head)));
+    assert(f.link == LinkType.unknown && f.linkNumber == 147 && f.hasTime);
+    assert(readFrame(s, pcapRecord(frameA, 1, 0), f) && f.linkNumber == -1, "no head");
+}
+
+@("readFrame: a simple packet block cut by the snap length of interface 0, without its padding")
+unittest
+{
+    const head = sectionHeader() ~ interfaceDescription(1, -1, false, 5);
+    const spb = block(3, bytes32(7, false) ~ frameA); // 7 on the wire, 5 captured, 3 bytes of padding
+    const s = settingsOfHead(head);
+    CapturedFrame f;
+    assert(readFrame(s, spb, f, readInterfaces(head)));
+    assert(f.frame == frameA && f.wireLength == 7 && f.linkNumber == 1);
+    assert(readFrame(s, spb, f) && f.frame.length == 7, "no table: the padding too");
+}
+
+@("readFrame: an offset whose time does not fit in nanoseconds gives no time")
+unittest
+{
+    foreach (offset; [long.max, long.min, 9_300_000_000L])
+    {
+        const head = sectionHeader() ~ interfaceDescription(1, -1, false, 0, offset);
+        const s = settingsOfHead(head);
+        CapturedFrame f;
+        assert(readFrame(s, enhancedPacket(frameA, 1_700_000_000_000_000), f, readInterfaces(head)));
+        assert(!f.hasTime && f.frame == frameA);
     }
 }

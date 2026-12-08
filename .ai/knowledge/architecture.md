@@ -483,7 +483,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   `ReopenWanted` (with the format the bytes tell) and builds nothing more, going on as it is, so
   that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its
   capture, above; the script's `onDocumentReopened`). First bytes that confirm the guess publish
-  `FormatReplaced`, so the format is remembered.
+  `FormatReplaced`, so the format is remembered; of a format whose creation reads the head
+  (`FormatInfo.readsHead`: pcap, its interfaces) they publish `ReopenWanted` with the same choice
+  instead, so the format is made by the head and its descriptions are read the usual way (a format
+  swapped under a FIBEX still being read would lose the head when the FIBEX comes).
   The user may pick a format (`AppSession.reopenAs`, `openFileAs(path, formatId)`, an empty id
   detects the format again, `openFile(path)` opens as it was last time: the factory
   gets `byHand`, `LogDocument` takes the variant and encoding of `registry.choiceFor` and no

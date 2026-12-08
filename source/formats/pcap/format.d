@@ -1,7 +1,8 @@
 //! Captures of network traffic, pcap and pcapng: a frame per record, its time, endpoints and
 //! protocol in columns; SOME/IP over UDP or TCP read message by message (service, method, type,
 //! return code in columns, the rest in the payload), any other payload in hex. The settings the
-//! head of a file tells (CaptureSettings: byte order, unit of time, link type) are the variant.
+//! head of a file tells (CaptureSettings: byte order, unit of time, link type) are the variant;
+//! its interfaces (InterfaceInfo: the link and unit of each) the format holds, if it had the head.
 //! The payloads of SOME/IP are decoded by the services of a FIBEX, if the format has them
 //! (withServices, formats/someip/payload).
 module formats.pcap.format;
@@ -17,7 +18,7 @@ import utils.short_line : ShortLine;
 import utils.ui_text : uiText;
 
 //! How the user and the settings know PcapFormat
-enum FormatInfo pcapFormatInfo = FormatInfo("pcap", "Packet capture (pcap, pcapng)", "PCP");
+enum FormatInfo pcapFormatInfo = FormatInfo("pcap", "Packet capture (pcap, pcapng)", "PCP", readsHead: true);
 
 //! The fields of a record of PcapFormat
 enum PcapField
@@ -43,18 +44,22 @@ bool takesServices(const(LogFormat) format) pure nothrow @nogc
 LogFormat withServices(const(LogFormat) format, immutable SomeipServices services) pure nothrow
 {
     const pcap = cast(const(PcapFormat)) format;
-    return pcap is null ? null : new PcapFormat(pcap._settings, services);
+    return pcap is null ? null : new PcapFormat(pcap._settings, services, pcap._interfaces);
 }
 
 final class PcapFormat : LogFormat
 {
     private CaptureSettings _settings;
     private immutable SomeipServices _services; // read concurrently: never changed
+    // Of the head it was created with (readInterfaces): a frame of one is read by it; empty with no head
+    private immutable(InterfaceInfo)[] _interfaces;
 
-    this(CaptureSettings settings, immutable SomeipServices services = null) pure nothrow @nogc @safe
+    this(CaptureSettings settings, immutable SomeipServices services = null,
+        immutable(InterfaceInfo)[] interfaces = null) pure nothrow @nogc @safe
     {
         _settings = settings;
         _services = services;
+        _interfaces = interfaces;
     }
 
     //! The SOME/IP services payloads are decoded by, null if none
@@ -101,7 +106,7 @@ final class PcapFormat : LogFormat
     {
         msg.beginRecord();
         CapturedFrame captured;
-        if (!readFrame(_settings, record, captured))
+        if (!readFrame(_settings, record, captured, _interfaces))
             return false;
         if (captured.hasTime)
         {
@@ -109,11 +114,17 @@ final class PcapFormat : LogFormat
             msg.timeKind = TimeKind.Absolute;
         }
 
-        // An interface the head didn't tell (pcapng), or a link not read: the frame as it is
+        // A link not read, named by its number; an interface the head didn't tell (pcapng): the frame as it is
         if (captured.link == LinkType.unknown)
         {
+            if (captured.linkNumber >= 0)
+            {
+                ShortLine t;
+                t.put("link ").dec(captured.linkNumber);
+                setText(msg, PcapField.Protocol, t);
+            }
             auto builder = msg.payloadBuilder();
-            if (_settings.kind == CaptureKind.pcapng)
+            if (_settings.kind == CaptureKind.pcapng && captured.linkNumber < 0)
             {
                 ShortLine t;
                 t.put("interface ").dec(captured.interfaceId).put(":");
@@ -270,7 +281,7 @@ final class PcapDetector : FormatDetector
         CaptureSettings settings, ofHead;
         if (!settingsOf(variant, settings) || head.length && (!readSettings(head, ofHead) || ofHead.variant != variant))
             throw new FormatException(FormatException.Kind.unreadable, uiText("not a log of a format Log Tracy can read"));
-        return new PcapFormat(settings);
+        return new PcapFormat(settings, null, readInterfaces(head));
     }
 }
 
@@ -497,18 +508,40 @@ unittest
     assert(msg.payloadText == "[2] 0102 (44 of 45 bytes captured)"w);
 }
 
-@("PcapFormat: a frame of an interface of another link is shown whole in hex")
+@("PcapFormat: each interface of pcapng read by its own link and unit of time")
 unittest
 {
     LogMessage!wchar msg;
     const frame = udpFrame([1]);
-    const data = sectionHeader() ~ interfaceDescription(1) ~ interfaceDescription(113) ~ enhancedPacket(frame, 0, 1);
+    const data = sectionHeader() ~ interfaceDescription(113) ~ interfaceDescription(1, 9) ~ enhancedPacket(frame, 5, 1);
     decodeFirst(data, msg);
+    assert(msg.text(PcapField.Protocol) == "UDP"w && msg.payloadText == "[1] 01"w);
+    assert(msg.timeKind == TimeKind.Absolute && msg.timeNs == 5);
+}
+
+@("PcapFormat: with no head, a frame of an interface unlike interface 0 is shown whole in hex")
+unittest
+{
+    LogMessage!wchar msg;
+    const frame = udpFrame([1]);
+    const head = sectionHeader() ~ interfaceDescription(1) ~ interfaceDescription(113);
+    auto format = new PcapDetector().create(new PcapDetector().detect("x.pcap", head).variant, null);
+    assert(format.decode(msg, enhancedPacket(frame, 0, 1)));
     assert(!msg.hasField(PcapField.Protocol) && !msg.hasField(PcapField.Source));
     import std.conv : to;
 
     assert(msg.payloadText[0 .. 17] == "interface 1: [43]"w, msg.payloadText.to!string);
     assert(msg.timeKind == TimeKind.None, "its unit of time is not known");
+}
+
+@("PcapFormat: a link not read is named by its number in Proto, its frame in hex")
+unittest
+{
+    LogMessage!wchar msg;
+    decodeFirst(pcapHeader(147) ~ pcapRecord([1, 2], 1, 0), msg);
+    assert(msg.text(PcapField.Protocol) == "link 147"w && msg.payloadText == "[2] 0102"w);
+    decodeFirst(sectionHeader() ~ interfaceDescription(147) ~ enhancedPacket([1, 2], 1), msg);
+    assert(msg.text(PcapField.Protocol) == "link 147"w && msg.payloadText == "[2] 0102"w);
 }
 
 @("PcapFormat: a record that is not a frame is not decoded")
@@ -547,4 +580,16 @@ unittest
     auto plain = cast(PcapFormat) withServices(described, null);
     assert(plain.services is null && plain.decode(msg, plain.recordAt(data, offsets[0])));
     assert(msg.payloadText == "v1 client 0x0010 session 0x0001 [2] 02FB"w);
+}
+
+@("withServices: the interfaces of the head kept")
+unittest
+{
+    const data = sectionHeader() ~ interfaceDescription(113) ~ interfaceDescription(1) ~ enhancedPacket(udpFrame([1]), 5, 1);
+    auto described = withServices(formatOf(data), null);
+    size_t[1] offsets;
+    described.scanRecords(data, 0, offsets[], true);
+    LogMessage!wchar msg;
+    assert(described.decode(msg, described.recordAt(data, offsets[0])));
+    assert(msg.text(PcapField.Protocol) == "UDP"w, "interface 1 by its own link");
 }
