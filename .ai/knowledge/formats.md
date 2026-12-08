@@ -61,6 +61,11 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
     record has it.
 - All texts live in one reused buffer whose size is derived from `maxRecordLength`, so
   decoding allocates nothing.
+- A payload that does not fit the buffer (a hex dump of a large frame, SOME/IP values) ends
+  with `…` (`PayloadBuilder.cutMark`): its room is kept from the start, `full()` counts it as
+  taken, every append that loses bytes sets the mark, `storePayload` writes it once. Filters
+  see it: a rule ending in `$` does not match a cut payload. Fields are cut without a mark;
+  text formats never reach the end of the buffer.
 - Pass a `LogMessage` by `ref`, never `out` (see `.ai/rules/d.md`).
 
 ## DLT
