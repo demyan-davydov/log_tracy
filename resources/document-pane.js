@@ -739,17 +739,13 @@ export class DocumentPane {
 
         on("click", ".btn-lost-retry", () => {
             // Reopens the file in the same tab; fails while the disk is still missing
-            const retryStart = Date.now();
             const error = backend.retryDocument(this.docId);
-            const retryTime = Date.now() - retryStart;
             if (error) {
-                console.log(`Retry failed after ${retryTime} ms: ${error}`);
+                console.log(`Retry failed: ${error}`);
                 this.main.lostError(tr("Still unavailable: {error}", { error }));
                 return;
             }
-            const refreshStart = Date.now();
             this.reopened();
-            console.log(`Retry: xcall ${retryTime} ms, views refresh ${Date.now() - refreshStart} ms`);
         });
     }
 

@@ -316,7 +316,6 @@ function showListingLater(archive) {
 // of more, those the user checks, in the order of the tree: the last one's tab is shown
 globalThis.onArchiveListed = function (_, json) {
     const told = JSON.parse(json);
-    console.log("Native: onArchiveListed", told.archive, told.files?.length ?? (told.cancelled ? "cancelled" : "failed"));
     const next = archiveOpenings.ended(told);
     const open = path => next.formatId === null ? openFile(path) : openFileAs(path, next.formatId);
     switch (next.kind) {
@@ -361,7 +360,6 @@ function showTheme(theme) {
     currentTheme = theme;
     // the table drawn by D reads the colors of the theme once its styles are applied
     setTimeout(() => logTableLookChanged(), 0);
-    console.log("Theme set to:", theme);
 }
 
 // The language of the settings, apart from the rest of them: whatever fails
@@ -384,7 +382,6 @@ function setLanguage(setting) {
     const catalog = backend.useLanguage(locale); // the menu of the backend too
     currentLanguage = setting;
     setCatalog(locale === pseudoLocale ? { locale, messages: {} } : catalog);
-    console.log("Language set to:", setting || "system", "->", currentCatalog()?.locale ?? "en");
     translateTree(document); // what is built once: the markup, the skeletons of the panels
     if (!menuSetUp) return; // starting: the rest is rendered in this language anyway
     // Rendered already: anew, in this language
@@ -401,7 +398,6 @@ function setTableFontSize(percent) {
     tableFontSize = percent;
     globalThis.logTableFontSize = percent; // for a table that starts later
     setTimeout(() => logTableLookChanged(), 0);
-    console.log("Table font size set to:", percent);
 }
 
 // Makes every row of the log tables one line high (the payload cut at the
@@ -485,10 +481,7 @@ function openStreamAction() {
 
 function openFileAction() {
     const fn = platform.chooseFileToOpen(logFileFilter(platform.isMac()));
-    if (fn) {
-        console.log("File selected:", fn);
-        openFile(fn);
-    }
+    if (fn) openFile(fn);
 }
 
 // Called from the main menu (source/ui/app_menu.d): the native one on macOS
@@ -697,7 +690,6 @@ function refreshTabsSoon() {
 
 function switchTab(docId) {
     const id = parseInt(docId);
-    console.log("Requesting switch to doc (int):", id);
     backend.switchTab(id);
     refreshTabs(); // reloads the table of the other document if it is ready
 }
@@ -756,8 +748,6 @@ globalThis.onSearchViewChanged = function (docId, json) {
     if (!pane) return; // tab not rendered yet: refreshTabs() will take the snapshot
 
     const vm = JSON.parse(json);
-    if (vm.status !== "searching")
-        console.log("Native: onSearchViewChanged", docId, json);
     pane.setViews({ searchView: vm });
     showTabStatus(docId, pane);
 };
@@ -770,8 +760,6 @@ globalThis.onMainViewChanged = function (docId, json) {
     if (!pane) return; // tab not rendered yet: refreshTabs() will take the snapshot
 
     const vm = JSON.parse(json);
-    if (vm.status !== "loadingFile" && vm.status !== "filtering")
-        console.log("Native: onMainViewChanged", docId, json);
     pane.setViews({ mainView: vm });
     showTabStatus(docId, pane);
 };
@@ -834,14 +822,12 @@ globalThis.onAnchorApplied = function (docId, json) {
 // rotation by copying it and emptying it), or its first bytes told another format (json "true":
 // the same log read another way)
 globalThis.onDocumentReopened = function (docId, json) {
-    console.log("Native: onDocumentReopened", docId, json);
     panes.get(docId)?.reopened(json === "true");
 };
 
 // Native: a file was opened, in a new document or in the one that had it open
 // already (then that one is the current document again)
 globalThis.onDocumentOpened = function (docId) {
-    console.log("Native: onDocumentOpened (int)", docId);
     win = documentOpened(win); // opened from the New Tab: takes its place
     refreshTabs(); // the table reloads when the file is loaded
 };

@@ -233,7 +233,6 @@ export class TabStrip {
         const marker = $("#tab-drop-marker");
         if (marker) marker.remove();
         if (moved) {
-            console.log("Tab", d.tab.id, "moved from", d.from, "to", d.to);
             this.host.moveTab(parseInt(d.tab.id), d.to); // renders the tabs in the new order
             if (released) this.host.released();
             return;
