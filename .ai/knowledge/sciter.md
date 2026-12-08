@@ -224,6 +224,11 @@ was removed with the move to 6.0.5.7.
   it arrives only `<html>` is restyled, its descendants keep the stale style until something
   restyles them (a click). A theme swapped so left the text of a dialog black. Load every
   stylesheet statically and switch by an attribute (`resources/theme.js` `applyTheme`).
+- The appearance of the system is `Window.this.mediaVar("system-ambience")`, "light" or "dark",
+  as it was **when the app started** (6.0.5.7, macOS; Windows and Linux not tried): a switch of
+  the system while the app runs changes neither the variable nor, reliably, sends
+  "mediachange"; setting `Window.this.ambience` again does not refresh it. A process reading
+  the AppleInterfaceStyle key of the user defaults of macOS does see the switch.
 - No built-in input groups the digits of a number as it is typed (6.0.5.5): `input` of type
   `integer`, `number`, `decimal` and even `<output type="integer">` show `1234567`;
   `type="masked"` has a fixed number of groups (a card, an IP), wrong for a number of any

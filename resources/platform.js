@@ -90,6 +90,13 @@ export const minimizeWindow = () => { Window.this.state = Window.WINDOW_MINIMIZE
 // `@media name == value`
 export const setMediaVar = (name, value) => Window.this.mediaVar(name, value);
 
+// "light" | "dark": the appearance of the system (a media variable of the engine's)
+export const systemTheme = () => Window.this.mediaVar("system-ambience");
+
+// Calls `handler` when a media variable of the window changes, the appearance of the system among them; more than once
+// a change
+export const onMediaChange = handler => Window.this.on("mediachange", handler);
+
 // The window is about to close: the last moment the script and the DOM are
 // fully alive (not the BEHAVIOR_DETACH of the backend, see main_window.d)
 export const onWindowCloseRequest = handler => Window.this.on("closerequest", handler);

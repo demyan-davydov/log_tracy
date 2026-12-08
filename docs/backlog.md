@@ -2021,3 +2021,36 @@ SOME/IP (автомобильный Ethernet, AUTOSAR; RPC, events, fields по 
 - Системный порядок берется у ОС при старте и после окна настроек; смену языка системы на ходу приложение не замечает.
   Windows и Linux вживую не проверены (только компиляция модуля `utils/date_order`).
 - Подсказка есть только над датой у заголовка; она берется при входе мыши и не меняется, пока мышь не уйдет.
+
+## Системная тема: macOS не переключается на ходу (Sciter 6.0.5.7, 2026-12-08)
+
+- На macOS тема системы берётся только при запуске: `system-ambience` у Sciter при смене оформления не меняется, а `mediachange`
+  приходил лишь на первую смену и со старым значением (`.ai/knowledge/sciter.md`). Решено пока оставить так и просить исправить в
+  Sciter; сообщение автору ещё не отправлено. После обновления Sciter проверить: приложение уже слушает `mediachange`.
+- Если ждать не захочется: на macOS читать `AppleInterfaceStyle` из `NSUserDefaults` в D и опрашивать раз в секунду, пока выбрана
+  системная тема (запущенный процесс смену там видит).
+- Windows и Linux не проверены: ни тема при запуске, ни смена на ходу.
+- Не проверено, какую тему берёт окно настроек, открытое после смены темы на ходу: оно спрашивает Sciter само.
+
+Сообщение автору Sciter:
+
+```text
+macOS: system-ambience is not updated when the system appearance changes
+
+Sciter.JS 6.0.5.7, macOS 27.2, arm64.
+
+Window.this.mediaVar("system-ambience") is correct at startup. When I switch
+the system appearance (Light <-> Dark) while my app is running, it keeps the
+old value. "mediachange" arrived on the first switch only, still with the old
+value, and not on the next ones. Window.this.ambience is "auto"; assigning it
+again does not refresh the variable.
+
+Steps:
+1. Start the app with the Light appearance.
+2. Window.this.on("mediachange",
+       () => console.log(Window.this.mediaVar("system-ambience")));
+3. Switch macOS to Dark.
+
+Expected: "mediachange", and the variable is "dark".
+Actual: the variable stays "light".
+```

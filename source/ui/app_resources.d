@@ -113,6 +113,7 @@ private enum string[] builtIn = [
     "tabs.js",
     "theme-dark.css",
     "theme-light.css",
+    "theme-choice.js",
     "theme.js",
     "throttle.js",
     "view-table.js",

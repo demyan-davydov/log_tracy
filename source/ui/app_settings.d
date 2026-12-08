@@ -403,7 +403,7 @@ static AppSettings loadSettings(string path = defaultSettingsPath())
     // Default values
     // None: the markup sizes the window and the script restores a saved frame
     settings.windowRect = WindowRect.init;
-    settings.theme = "light";
+    settings.theme = "system"; // as the system looks (resources/theme-choice.js)
 
     writeln("Loading settings from: ", path);
     if (!exists(path))
@@ -902,6 +902,22 @@ unittest
         return;
     }
     assert(false, "DLT is listed");
+}
+
+@("loadSettings: with no file, or no theme in it, the theme follows the system")
+unittest
+{
+    import std.file : exists, remove, tempDir;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_tracy_settings_theme_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    assert(loadSettings(path).theme == "system", "a new installation");
+    std.file.write(path, `{"tableFontSize": 120}`);
+    assert(loadSettings(path).theme == "system");
+    std.file.write(path, `{"theme": "light"}`);
+    assert(loadSettings(path).theme == "light", "a theme saved stays");
 }
 
 @("mergeAppStateFromScript: the window, theme and font size come from the script")

@@ -19,6 +19,7 @@ import * as backend from "backend.js";
 import * as platform from "platform.js";
 import { menuOpensByMouse, watchMenuInput } from "menu-gate.js";
 import { applyTheme } from "theme.js";
+import { effectiveTheme, themeSetting } from "theme-choice.js";
 import { showMainMenu } from "main-menu.js";
 import { shortcutTextOf } from "menu-shortcuts.js";
 import { currentCatalog, pseudoLocale, setCatalog, tr, trc, trParts } from "i18n/i18n.js";
@@ -33,7 +34,8 @@ import { archiveRows } from "archive-tree.js";
 import { ArchiveOpenings, listingDialogDelay } from "archive-open.js";
 
 
-let currentTheme = "light";
+let chosenTheme = "system"; // the setting: "system", "light" or "dark"
+let currentTheme = "light"; // what the windows are shown in
 let currentLanguage = ""; // the setting: a BCP 47 tag, "": the language of the system
 // Font size of the log tables, % of the normal one (Settings)
 let tableFontSize = 100;
@@ -122,10 +124,8 @@ function bottomPanelChanged(shown) {
 // The theme and the font size of the settings as saved (null: none)
 function restoreSettings(settings) {
     try {
+        setTheme(settings?.theme); // with no settings too: the system's
         if (settings) {
-            if (settings.theme) {
-                setTheme(settings.theme);
-            }
             if (settings.tableFontSize) setTableFontSize(settings.tableFontSize);
             setSingleLineRows(settings.singleLineRows === true);
             setMonospacePayload(settings.monospacePayload === true);
@@ -344,7 +344,19 @@ function showOpenFailure(path, { failure }) {
     refreshTabsSoon();
 }
 
-function setTheme(theme) {
+// The setting of the theme, shown at once
+function setTheme(setting) {
+    chosenTheme = themeSetting(setting);
+    showTheme(effectiveTheme(chosenTheme, platform.systemTheme()));
+}
+
+// The appearance of the system may have changed: followed if the setting says so
+function followSystemTheme() {
+    const theme = effectiveTheme(chosenTheme, platform.systemTheme());
+    if (theme !== currentTheme) showTheme(theme);
+}
+
+function showTheme(theme) {
     applyTheme(theme);
     currentTheme = theme;
     // the table drawn by D reads the colors of the theme once its styles are applied
@@ -418,7 +430,7 @@ function setMonospacePayload(on) {
 // all its sections at once
 function openSettingsAction(section = "appearance") {
     const result = platform.showModal("settings.htm", {
-        section, theme: currentTheme, tableFontSize, singleLineRows, monospacePayload,
+        section, theme: chosenTheme, tableFontSize, singleLineRows, monospacePayload,
         dateOrder, systemDateOrder: backend.systemDateOrder(),
         language: currentLanguage, languages: backend.languages(), catalog: currentCatalog(),
         columns: backend.columnSettings()
@@ -515,6 +527,7 @@ globalThis.onMenuCommand = function (id) {
 };
 
 function setupEvents() {
+    platform.onMediaChange(followSystemTheme);
     document.on("click", "#btn-placeholder-open", openFileAction);
     document.on("click", "#btn-placeholder-stream", openStreamAction);
 
@@ -843,7 +856,7 @@ globalThis.getAppState = function () {
     const sizes = savedSizesOf(splitters, shownPane, measured);
     return JSON.stringify({
         windowRect,
-        theme: currentTheme,
+        theme: chosenTheme,
         tableFontSize,
         singleLineRows,
         monospacePayload,

@@ -311,7 +311,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 39. **Settings has sections.** The dialog lists its sections on the left like vertical tabs
     (Appearance: language, theme; Table: the font size first, then single-line rows, the
     monospace payload, then the columns); one
-    Save/Cancel for all. The font size is a slider drawn like a switch, by steps of 5% from
+    Save/Cancel for all. The theme is the system's (the one of a new installation), light or
+    dark; the system's is followed as soon as the system changes (on macOS, with Sciter 6.0.5.7,
+    only at the next start: `.ai/knowledge/sciter.md`), and its sample is one table, half light
+    and half dark. The font size is a slider drawn like a switch, by steps of 5% from
     80% to 200%: a tick under every step, longer every 10%, a label every 20% (100% stronger;
     the size the dialog opened with in italics, its tick accented); no snapping to the marks.
     The column strip keeps the normal font: grown with the font size it got too big. The
