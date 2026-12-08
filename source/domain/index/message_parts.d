@@ -62,6 +62,9 @@ struct MessageParts
     //! The most parts a message is joined of
     enum uint maxParts = PartJoiner.maxParts;
 
+    //! How often the time of a record is asked while a message of ranges is open
+    private enum size_t rangeTickEvery = 32;
+
     //! @returns true if a record of these RecordMark bits is a record of its own, add() not asked:
     //! it is marked no part, and no message is open. Asked of every record of a PartedFormat, so
     //! inlined into the store, whose loop this is
@@ -104,7 +107,10 @@ struct MessageParts
             return Placement.record; // the usual record
         // A record that goes on with a piece cut at a limit has no mark: while one is open,
         // whose every record is is told (seldom, and for a record or two)
-        const ask = (marks & RecordMark.part) != 0 || _joiner.followsPieces;
+        // While a message of ranges is open, the time of a record now and then closes one that
+        // waits too long (RangeJoiner.maxGap)
+        const ask = (marks & RecordMark.part) != 0 || _joiner.followsPieces
+            || _joiner.followsRanges && (record & (rangeTickEvery - 1)) == 0;
         const step = _joiner.add(ask ? format.partOf(data, offset) : RecordPart.init, record,
             _joins.length, _fragments.length);
         final switch (step.kind)
@@ -131,6 +137,18 @@ struct MessageParts
             _joins[step.join] = join;
             return Placement.fragment;
         }
+    }
+
+    //! @returns true if a message of ranges is open
+    bool holdsRanges() const pure nothrow @nogc
+    {
+        return _joiner.followsRanges;
+    }
+
+    //! The messages of ranges close with what they got, PartJoiner.closeRanges
+    void closeRanges() pure nothrow @nogc
+    {
+        _joiner.closeRanges();
     }
 
     //! The data is over, or no more is taken: every message closes with the parts it got

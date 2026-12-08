@@ -6,24 +6,12 @@
 //! keeps the open messages only, not their records; the tables are domain/index/message_parts.
 module domain.index.part_joiner;
 
-import log_core.log_format : PieceKind, RecordPart;
+import domain.index.join_step : noIndex;
+import domain.index.range_joiner : RangeJoiner;
+import log_core.log_format : maxJoinedParts, PieceKind, RecordPart;
 import log_core.log_level : LogLevel;
 
-//! Where a record goes
-enum StepKind : ubyte
-{
-    record, // to the offset index, a record of its own
-    head, // to the offset index, the first part of a message: it gets the join given
-    fragment, // to the fragments of the message `join`, after the fragment `previous`
-}
-
-//! What PartJoiner.add says of a record
-struct Step
-{
-    StepKind kind;
-    size_t join; // fragment: the join of its message (PartJoiner.add's `join` of its head)
-    size_t previous; // fragment: the one before it in its message, PartJoiner.none: none
-}
+public import domain.index.join_step : Step, StepKind;
 
 //! Follows the open messages, record by record in the order of the file.
 //!
@@ -37,13 +25,16 @@ struct Step
 //! A message cut into pieces at a limit has no numbers: it grows while the next record of
 //! its sender goes on with its last piece (piecesGoOn) and that piece was cut, and closes
 //! at a piece not cut, at any other record of the sender, past maxParts pieces.
+//!
+//! The messages cut into byte ranges (RecordPart.isRange) have rules and limits of their
+//! own: RangeJoiner follows them.
 struct PartJoiner
 {
     //! No such index
-    enum size_t none = size_t.max;
+    enum size_t none = noIndex;
 
     //! The most parts a message is joined of: one of more is left as it is
-    enum uint maxParts = 64;
+    enum uint maxParts = maxJoinedParts;
 
     //! The most messages open at once: past them the oldest one closes
     enum size_t maxOpen = 64;
@@ -61,10 +52,13 @@ struct PartJoiner
     //! @param fragment - the index it gets if it is a fragment
     Step add(in RecordPart part, size_t record, size_t join, size_t fragment) pure nothrow @nogc
     {
-        // Messages whose head is maxWait records back won't get their next part
+        // Messages that waited long enough won't get their next part
         while (_open != 0 && record - _chains[0].record >= maxWait)
             close(0);
+        _ranges.expire(part.time, record);
 
+        if (part.isRange)
+            return _ranges.add(part, record, join, fragment);
         if (!part.isPart)
             return addPiece(part, record, join, fragment);
         const joinable = part.count >= 2 && part.count <= maxParts && part.number <= part.count;
@@ -162,35 +156,54 @@ struct PartJoiner
         return _cutOpen != 0;
     }
 
+    //! @returns true if a message of ranges is open: the time of the records is to be told now
+    //! and then (RecordPart.time), a message that waits too long closes by it
+    pragma(inline, true) bool followsRanges() const pure nothrow @nogc
+    {
+        return _ranges.holding;
+    }
+
+    //! The messages of ranges are given up: they held the rows too long (domain/held_wait).
+    //! Those of parts wait on
+    void closeRanges() pure nothrow @nogc
+    {
+        _ranges.flush();
+    }
+
     //! The data is over: every open message closes
     void flush() pure nothrow @nogc
     {
         _open = 0;
         _cutOpen = 0;
+        _ranges.flush();
     }
 
     //! @returns true if a message is open: the records from its head on wait for it
     pragma(inline, true) bool holding() const pure nothrow @nogc
     {
-        return _open != 0;
+        return _open != 0 || _ranges.holding;
     }
 
     //! The record of the oldest open message's head, none if no message is open: the
     //! records from it on are not to be read yet
     size_t firstOpenRecord() const pure nothrow @nogc
     {
-        return _open != 0 ? _chains[0].record : none;
+        const parted = _open != 0 ? _chains[0].record : none;
+        const ranged = _ranges.firstOpenRecord;
+        return parted < ranged ? parted : ranged; // none is the greatest
     }
 
     //! The join of the oldest open message, none if no message is open: the joins from
     //! it on are not to be read yet
     size_t firstOpenJoin() const pure nothrow @nogc
     {
-        return _open != 0 ? _chains[0].join : none;
+        const parted = _open != 0 ? _chains[0].join : none;
+        const ranged = _ranges.firstOpenJoin;
+        return parted < ranged ? parted : ranged;
     }
 
 private:
-    //! An open message
+    //! An open message of numbered parts or of pieces
     struct Chain
     {
         ubyte[16] sender;
@@ -210,6 +223,7 @@ private:
     Chain[maxOpen] _chains;
     size_t _open;
     size_t _cutOpen; // of them, messages of pieces
+    RangeJoiner _ranges; // the messages of byte ranges
 
     //! @returns the open message of the sender, none if none
     size_t openOf(const ref ubyte[16] sender) const pure nothrow @nogc
@@ -233,6 +247,28 @@ private:
 
 version (unittest)
 {
+    //! A range of the message of the key `sender`, `ms` when it was captured
+    private RecordPart range(char sender, uint at, uint length, bool last, long ms = 0)
+    {
+        RecordPart p;
+        p.sender[0] = sender;
+        p.isRange = true;
+        p.rangeAt = at;
+        p.rangeLength = length;
+        p.rangeLast = last;
+        p.time = ms * 1_000_000;
+        return p;
+    }
+
+    //! A range of 8 bytes of the message `n`
+    private RecordPart numberedRange(size_t n, uint at, bool last)
+    {
+        auto p = range(0, at, 8, last);
+        p.sender[0] = cast(ubyte) n;
+        p.sender[1] = cast(ubyte)(n >> 8);
+        return p;
+    }
+
     private RecordPart part(char sender, uint number, uint count, uint counter)
     {
         RecordPart p;
@@ -465,4 +501,168 @@ unittest
     foreach (i; 1 .. PartJoiner.maxParts)
         assert(joiner.add(piece('B', K.cut, i, 100), 10 + i, 3, i).kind == StepKind.fragment);
     assert(!joiner.holding, "maxParts pieces: closed");
+}
+
+@("PartJoiner: the ranges of a message close it when all their bytes came, in any order")
+unittest
+{
+    PartJoiner j;
+    // in order
+    assert(j.add(range('a', 0, 8, false), 0, 0, 0).kind == StepKind.head);
+    assert(j.add(range('a', 8, 8, false), 1, 1, 0).kind == StepKind.fragment);
+    assert(j.holding);
+    const last = j.add(range('a', 16, 4, true), 1, 1, 1);
+    assert(last.kind == StepKind.fragment && last.join == 0 && last.previous == 0);
+    assert(!j.holding);
+
+    // the last range first, another message between
+    assert(j.add(range('b', 16, 4, true), 1, 1, 2).kind == StepKind.head);
+    assert(j.add(range('c', 0, 8, false), 2, 2, 2).kind == StepKind.head);
+    assert(j.add(range('b', 0, 8, false), 3, 3, 2).kind == StepKind.fragment);
+    assert(j.add(range('b', 8, 8, false), 3, 3, 3).kind == StepKind.fragment);
+    assert(j.firstOpenRecord == 2, "b closed, c waits");
+}
+
+@("PartJoiner: ranges never follow pieces, and a range of another key opens its own message")
+unittest
+{
+    PartJoiner j;
+    assert(j.add(range('a', 0, 8, false), 0, 0, 0).kind == StepKind.head);
+    assert(!j.followsPieces && j.followsRanges);
+    assert(j.add(range('b', 8, 8, false), 1, 1, 0).kind == StepKind.head);
+    assert(j.add(RecordPart.init, 2, 2, 0).kind == StepKind.record, "an unmarked record is its own");
+}
+
+@("PartJoiner: a message of ranges closes after maxGap by the time of the captures")
+unittest
+{
+    PartJoiner j;
+    j.add(range('a', 0, 8, false, 0), 0, 0, 0);
+    assert(j.add(range('a', 8, 8, false, 100), 1, 1, 0).kind == StepKind.fragment);
+    // 101 ms after its head
+    assert(j.add(range('b', 0, 8, false, 101), 1, 1, 1).kind == StepKind.head);
+    assert(j.firstOpenRecord == 1, "a closed by its age");
+
+    // a record of its own with a time closes it too
+    RecordPart tick;
+    tick.time = 500_000_000;
+    assert(j.add(tick, 2, 2, 1).kind == StepKind.record);
+    assert(!j.holding);
+}
+
+@("PartJoiner: a message of ranges waits maxWait records at most, maxParts ranges, maxOpen messages")
+unittest
+{
+    PartJoiner j;
+    j.add(range('a', 0, 8, false), 0, 0, 0);
+    j.add(RecordPart.init, RangeJoiner.maxWait - 1, 1, 0);
+    assert(j.holding, "past maxWait of numbered parts, still waiting");
+    j.add(RecordPart.init, RangeJoiner.maxWait, 1, 0);
+    assert(!j.holding);
+
+    j.add(range('a', 0, 8, false), 0, 0, 0);
+    foreach (uint i; 1 .. PartJoiner.maxParts)
+        assert(j.add(range('a', i * 8, 8, false), 1, 1, i).kind == StepKind.fragment);
+    assert(!j.holding, "full");
+
+    foreach (i; 0 .. RangeJoiner.maxOpen + 1)
+        j.add(numberedRange(i, 0, false), i, i, 0);
+    assert(j.firstOpenRecord == 1 && j.firstOpenJoin == 1, "the oldest closed for the newest");
+}
+
+@("PartJoiner: many messages of ranges open at once each take their own range")
+unittest
+{
+    PartJoiner j;
+    enum count = 500;
+    foreach (i; 0 .. count)
+        assert(j.add(numberedRange(i, 0, false), i, i, 0).kind == StepKind.head);
+    foreach (n; 0 .. count) // their last ranges, in another order
+    {
+        const i = n * 7 % count;
+        const step = j.add(numberedRange(i, 8, true), count, count, n);
+        assert(step.kind == StepKind.fragment && step.join == i, "the message of its key");
+    }
+    assert(!j.holding && !j.followsRanges);
+}
+
+@("PartJoiner: messages of ranges close in any order, the oldest one left is waited for")
+unittest
+{
+    PartJoiner j;
+    enum rounds = 3 * RangeJoiner.maxOpen; // the room of the closed ones is taken again
+    foreach (i; 0 .. rounds)
+    {
+        assert(j.add(numberedRange(i, 0, false), i, i, 0).kind == StepKind.head);
+        if (i >= 2) // the one before the last opened: not the oldest, not the newest
+            assert(j.add(numberedRange(i - 1, 8, true), i, i, 0).join == i - 1);
+        assert(j.firstOpenRecord == 0 && j.firstOpenJoin == 0);
+    }
+    assert(j.add(numberedRange(0, 8, true), rounds, rounds, 0).join == 0);
+    assert(j.firstOpenRecord == rounds - 1, "the last one opened is left");
+}
+
+@("PartJoiner: after a flush the ranges of a key open a new message")
+unittest
+{
+    PartJoiner j;
+    j.add(range('a', 0, 8, false), 0, 0, 0);
+    j.flush();
+    assert(!j.holding && !j.followsRanges && j.firstOpenRecord == none);
+    assert(j.add(range('a', 8, 8, false), 1, 1, 0).kind == StepKind.head);
+    j = PartJoiner.init;
+    assert(!j.holding);
+    assert(j.add(range('a', 8, 8, false), 2, 2, 0).kind == StepKind.head);
+}
+
+@("PartJoiner: a second range at the start of a key that repeats begins a new message")
+unittest
+{
+    static RecordPart repeating(uint at, bool last)
+    {
+        auto p = range('a', at, 8, last);
+        p.rangeKeyRepeats = true;
+        return p;
+    }
+
+    PartJoiner j;
+    j.add(repeating(0, false), 0, 0, 0);
+    j.add(repeating(8, false), 1, 1, 0); // the last one of this message is lost
+    assert(j.add(repeating(0, false), 1, 1, 1).kind == StepKind.head, "the next message");
+    assert(j.firstOpenRecord == 1 && j.firstOpenJoin == 1, "the one before it is closed");
+    assert(j.add(repeating(8, false), 2, 2, 1) == fragment(1, none));
+    assert(j.add(repeating(16, true), 2, 2, 2) == fragment(1, 1));
+    assert(!j.holding);
+
+    // its first range may be the one overtaken
+    assert(j.add(repeating(8, true), 3, 2, 3).kind == StepKind.head);
+    assert(j.add(repeating(0, false), 4, 3, 3).kind == StepKind.fragment);
+    assert(!j.holding);
+
+    // a key of its own each message (fragments of IP): a range repeated is the same message's
+    j.add(range('b', 0, 8, false), 5, 3, 4);
+    assert(j.add(range('b', 0, 8, false), 6, 4, 4).kind == StepKind.fragment);
+}
+
+@("PartJoiner: giving the ranges up leaves the messages of parts open")
+unittest
+{
+    PartJoiner j;
+    j.add(part('A', 1, 2, 1), 0, 0, 0);
+    j.add(range('r', 0, 8, false), 1, 1, 0);
+    j.closeRanges();
+    assert(j.holding && !j.followsRanges && j.firstOpenRecord == 0);
+    assert(j.add(part('A', 2, 2, 2), 2, 2, 0) == fragment(0, none));
+    assert(!j.holding);
+}
+
+@("PartJoiner: of messages of parts and of ranges the oldest one is waited for")
+unittest
+{
+    PartJoiner j;
+    j.add(range('r', 0, 8, false), 3, 1, 0);
+    j.add(part('A', 1, 2, 1), 4, 2, 0);
+    assert(j.firstOpenRecord == 3 && j.firstOpenJoin == 1);
+    j.add(range('r', 8, 8, true), 5, 3, 0);
+    assert(j.firstOpenRecord == 4 && j.firstOpenJoin == 2);
 }

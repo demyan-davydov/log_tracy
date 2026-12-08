@@ -12,16 +12,27 @@ else version (LogGenerator)
 version (LogGeneratorCode):
 
 public import formats.generator.content : Corruption, GenFormat, GenOptions, corruptionNames,
-    corruptionsOf, genFormatNames, parseCorruption, parseGenFormat;
+    corruptionsOf, genFormatNames, isCapture, parseCorruption, parseGenFormat;
 import formats.generator.content : Rng;
 
 //! What was written
 struct GenStats
 {
-    ulong records; // whole or broken (a junk line of text stands for a record)
+    ulong records; // whole or broken (a junk line of text stands for a record); of a capture its messages
     ulong bytes;
     ulong[Corruption.max + 1] corrupted; // records broken, by the way
-    bool truncated; // the last record is cut
+    bool truncated; // the last record is cut (of a capture its last frame)
+
+    // A capture (isCapture)
+    ulong frames; // all of them: what its reader finds as records
+    ulong split; // messages over more than one TCP segment
+    ulong fragments; // frames of a fragment of an IP packet
+    ulong tpSegments; // frames of a SOME/IP-TP segment
+    ulong retransmitted; // TCP segments sent again
+    ulong reordered; // frames overtaken by later ones
+    ulong acks; // TCP segments without payload
+    ulong dropped; // fragments and TP segments lost
+    ulong other; // datagrams that are not SOME/IP
 
     ulong totalCorrupted() const pure nothrow @nogc @safe
     {
@@ -43,6 +54,8 @@ GenStats generateLog(in GenOptions options, scope void delegate(const(ubyte)[] b
     import log_core.text.text_format : TextFormat;
 
     options.validate();
+    if (options.format.isCapture)
+        return generateCapture(options, sink);
     const isText = options.format == GenFormat.text;
     const v2 = options.format == GenFormat.dltV2;
     auto content = ContentSource(options, !isText); // a plain text record is one line
@@ -110,6 +123,67 @@ GenStats generateLog(in GenOptions options, scope void delegate(const(ubyte)[] b
     return stats;
 }
 
+// A capture: its head, then the frames of the messages (formats/generator/pcap), the last one
+// held back since it may be cut
+private GenStats generateCapture(in GenOptions options, scope void delegate(const(ubyte)[] bytes) sink)
+{
+    import formats.generator.content : ContentSource, RecordContent, maxBatch;
+    import formats.generator.pcap : CaptureWriter, captureHead;
+
+    auto content = ContentSource(options, false);
+    auto writer = CaptureWriter(options);
+    GenStats stats;
+    const head = captureHead(options.format);
+    sink(head);
+    stats.bytes = head.length;
+    const(ubyte)[] pending;
+
+    void frame(const(ubyte)[] record)
+    {
+        if (pending !is null)
+            sink(pending);
+        pending = record;
+        stats.bytes += record.length;
+    }
+
+    auto batch = new RecordContent[maxBatch]; // each with a text of its own
+    while (options.count ? stats.records < options.count : stats.bytes < options.size)
+    {
+        auto n = content.rng.between(options.batchMin, options.batchMax);
+        if (options.count && n > options.count - stats.records)
+            n = options.count - stats.records;
+        foreach (ref r; batch[0 .. n])
+        {
+            content.next(r);
+            r.ecu = batch[0].ecu; // one sender
+        }
+        writer.send(content.rng, batch[0 .. n], &frame);
+        stats.records += n;
+    }
+    writer.flush(&frame);
+    if (pending !is null)
+    {
+        if (options.truncate)
+        {
+            stats.bytes -= pending.length - pending.length / 2;
+            pending = pending[0 .. pending.length / 2];
+            stats.truncated = true;
+        }
+        sink(pending);
+    }
+    const c = writer.counts;
+    stats.frames = c.frames;
+    stats.split = c.split;
+    stats.fragments = c.fragments;
+    stats.tpSegments = c.tpSegments;
+    stats.retransmitted = c.retransmitted;
+    stats.reordered = c.reordered;
+    stats.acks = c.acks;
+    stats.dropped = c.dropped;
+    stats.other = c.other;
+    return stats;
+}
+
 //! @returns 1 to 64 bytes that hold no storage header: no 'D' starts one
 private ubyte[] dltGarbage(ref Rng rng)
 {
@@ -131,20 +205,20 @@ version (unittest)
     import log_core.log_format : FormatChoice;
     import log_core.log_message : LogMessage;
 
-    private ubyte[] generated(in GenOptions options, out GenStats stats)
+    package ubyte[] generated(in GenOptions options, out GenStats stats)
     {
         ubyte[] all;
         stats = generateLog(options, (const(ubyte)[] bytes) { all ~= bytes; });
         return all;
     }
 
-    private ubyte[] generated(in GenOptions options)
+    package ubyte[] generated(in GenOptions options)
     {
         GenStats stats;
         return generated(options, stats);
     }
 
-    private GenOptions optionsOf(GenFormat format, ulong count)
+    package GenOptions optionsOf(GenFormat format, ulong count)
     {
         GenOptions o;
         o.format = format;
@@ -153,18 +227,19 @@ version (unittest)
     }
 
     //! What the program finds in a log, as its index reads a file
-    private struct Read
+    package struct Read
     {
         string formatId;
         size_t records; // found by the scan
         size_t decoded; // of them, decoded
     }
 
-    private Read readAll(const(ubyte)[] data, GenFormat format)
+    package Read readAll(const(ubyte)[] data, GenFormat format)
     {
         FormatChoice choice;
-        auto logFormat = detectFormat(format == GenFormat.text ? "generated.log" : "generated.dlt",
-            data, choice);
+        static immutable names = ["generated.dlt", "generated.dlt", "generated.log", "generated.pcap",
+            "generated.pcapng"];
+        auto logFormat = detectFormat(names[format], data, choice);
         Read read;
         read.formatId = choice.id;
         LogMessage!wchar msg;
@@ -183,7 +258,7 @@ version (unittest)
         return read;
     }
 
-    private immutable string[] formatIds = ["dlt", "dlt", "text"]; // of GenFormat in the program
+    package immutable string[] formatIds = ["dlt", "dlt", "text", "pcap", "pcap"]; // of GenFormat in the program
 }
 
 @("generateLog: the same seed gives the same bytes, another seed others")

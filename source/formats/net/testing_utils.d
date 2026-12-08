@@ -1,9 +1,15 @@
 //! Builders of network frames for the unittests of the packet decoders (formats/net) and of
-//! the formats of captures (formats/pcap): Ethernet with VLAN tags, IPv4 and IPv6, UDP and TCP.
-//! Not in the program: only in unittests.
+//! the formats of captures (formats/pcap), and for the log generator (formats/generator): Ethernet
+//! with VLAN tags, IPv4 and IPv6, UDP and TCP. Not in the program: only in unittests and with
+//! -d-version=LogGenerator.
 module formats.net.testing_utils;
 
-version (unittest):
+version (unittest)
+    version = NetBuilders;
+else version (LogGenerator)
+    version = NetBuilders;
+
+version (NetBuilders):
 
 //! `value` in network order
 ubyte[] be16(uint value)
@@ -30,10 +36,12 @@ ubyte[] ethernet(ushort etherType, const(ubyte)[] payload, const(ushort)[] vlans
 }
 
 //! An IPv4 packet of `protocol` from `src` to `dst`: a header of 20 bytes, no options;
-//! `flagsAndOffset` the flags (more fragments 0x2000) and the fragment offset in 8 bytes
-ubyte[] ipv4(ubyte protocol, ubyte[4] src, ubyte[4] dst, const(ubyte)[] payload, ushort flagsAndOffset = 0)
+//! `flagsAndOffset` the flags (more fragments 0x2000) and the fragment offset in 8 bytes, `id`
+//! the identification the fragments of one packet share
+ubyte[] ipv4(ubyte protocol, ubyte[4] src, ubyte[4] dst, const(ubyte)[] payload, ushort flagsAndOffset = 0,
+    ushort id = 1)
 {
-    return [cast(ubyte) 0x45, cast(ubyte) 0] ~ be16(cast(uint)(20 + payload.length)) ~ be16(1) ~ be16(flagsAndOffset)
+    return [cast(ubyte) 0x45, cast(ubyte) 0] ~ be16(cast(uint)(20 + payload.length)) ~ be16(id) ~ be16(flagsAndOffset)
         ~ [cast(ubyte) 64, protocol] ~ be16(0) ~ src[] ~ dst[] ~ payload;
 }
 
@@ -49,10 +57,12 @@ ubyte[] udp(ushort srcPort, ushort dstPort, const(ubyte)[] payload)
     return be16(srcPort) ~ be16(dstPort) ~ be16(cast(uint)(8 + payload.length)) ~ be16(0) ~ payload;
 }
 
-//! A TCP segment with a header of 20 bytes, no options
-ubyte[] tcp(ushort srcPort, ushort dstPort, const(ubyte)[] payload)
+//! A TCP segment with a header of 20 bytes, no options: its sequence number, acknowledgment
+//! number and flags (PSH|ACK by default; ACK 0x10)
+ubyte[] tcp(ushort srcPort, ushort dstPort, const(ubyte)[] payload, uint seq = 1000, uint ack = 0,
+    ubyte flags = 0x18)
 {
-    return be16(srcPort) ~ be16(dstPort) ~ be32(1000) ~ be32(0) ~ [cast(ubyte) 0x50, cast(ubyte) 0x18]
+    return be16(srcPort) ~ be16(dstPort) ~ be32(seq) ~ be32(ack) ~ [cast(ubyte) 0x50, flags]
         ~ be16(0xFFFF) ~ be16(0) ~ be16(0) ~ payload;
 }
 

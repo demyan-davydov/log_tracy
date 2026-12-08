@@ -57,7 +57,7 @@ node scripts/utils/i18n-extract.mjs             # brings the translation catalog
 node scripts/utils/stream-server.mjs [log]      # a TCP server sending a log line by line, to try streams by hand (--help)
 node scripts/utils/screenshot.mjs --open <log>  # the app's window with a log → build/screenshot.png (--help)
 node scripts/utils/app.mjs start --open <log>   # a running copy (debug; --release too) to drive: eval, wait, shot, run, stop (--help)
-node scripts/build.mjs gen-log <file> --format dlt|dlt-v2|text --size 1G  # a test log, same bytes per seed (--help)
+node scripts/build.mjs gen-log <file> --format dlt|dlt-v2|text|pcap|pcapng --size 1G  # a test log, same bytes per seed (--help)
 node scripts/build.mjs pack-libs                # the Sciter libraries of libs/ into their archives of LFS, after an update
 node scripts/build.mjs bench [log] [words] --against master  # bench_rows.d (--bench index) of both sides, a table (--help)
 node scripts/utils/check-ai-context.mjs         # names in backquotes of .ai/, AGENTS.md, .claude/ the code no longer has

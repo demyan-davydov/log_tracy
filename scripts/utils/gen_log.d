@@ -32,6 +32,11 @@ int main(string[] args)
         foreach (kind, n; stats.corrupted)
             if (n > 0)
                 writefln("  broken by %s: %s", corruptionNames[kind], n);
+        if (command.options.format.isCapture)
+            writefln("  %s frames: %s messages split over TCP segments, %s IP fragments, %s TP segments, "
+                ~ "%s retransmitted, %s overtaken, %s ACKs, %s lost, %s not SOME/IP", stats.frames, stats.split,
+                stats.fragments, stats.tpSegments, stats.retransmitted, stats.reordered, stats.acks, stats.dropped,
+                stats.other);
         if (stats.truncated)
             writefln("  the last record cut");
         return 0;

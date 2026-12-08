@@ -475,23 +475,82 @@ struct CapturedFrame
     const(ubyte)[] frame;
 }
 
-//! Reads the packet of `record` (captureRecordAt): of an interface of `interfaces` (readInterfaces)
-//! by it, of another as `settings` tell (interface 0's link and unit, if the others share them)
-//! @returns false if the record is no packet
-bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out CapturedFrame frame,
+//! The frame of a record and where its time is, without reading the time: what a capture of
+//! every frame asks (readFrame reads the whole)
+struct RawFrame
+{
+    const(ubyte)[] frame;
+    LinkType link; // unknown for an interface the first bytes don't tell
+    uint interfaceId; // pcapng: the interface it was captured on
+    uint wireLength;
+    int linkNumber = -1;
+    bool hasTicks; // a simple packet block has none
+    ulong ticks; // pcapng: in the unit of its interface
+    uint seconds; // pcap
+    uint fraction; // pcap
+    bool binaryResolution;
+    ubyte exponent;
+    long offsetSeconds;
+    bool timeKnown = true;
+}
+
+//! @brief The frame and link alone of a record scanCapture found at `at` of `data`: asked of
+//! every frame as the index is built, so the block of the usual case (pcap, an enhanced packet
+//! block) is read without checking it again
+//! @returns false if the record holds no frame
+bool frameAt(ref const CaptureSettings settings, const(ubyte)[] data, size_t at, const(InterfaceInfo)[] interfaces,
+    out const(ubyte)[] frame, out LinkType link) pure nothrow @nogc
+{
+    if (settings.kind == CaptureKind.pcap && at + pcapRecordHeaderSize <= data.length)
+    {
+        const length = u32(data, at + 8, settings.bigEndian);
+        if (length <= data.length - at - pcapRecordHeaderSize)
+        {
+            frame = data[at + pcapRecordHeaderSize .. at + pcapRecordHeaderSize + length];
+            link = settings.link;
+            return true;
+        }
+    }
+    else if (settings.kind == CaptureKind.pcapng && at + 28 <= data.length)
+    {
+        // An enhanced packet block in either order: its type is 6, the others are read in full
+        const big = data[at] == 0;
+        if (u32(data, at, big) == enhancedPacketType)
+        {
+            const id = u32(data, at + 8, big);
+            const length = u32(data, at + 20, big);
+            if (length <= data.length - at - 28 && (id < interfaces.length || id == 0 || settings.sharedInterfaces))
+            {
+                frame = data[at + 28 .. at + 28 + length];
+                link = id < interfaces.length ? interfaces[id].link : settings.link;
+                return true;
+            }
+        }
+    }
+    RawFrame raw;
+    if (!rawFrameAt(settings, data, at, raw, interfaces))
+        return false;
+    frame = raw.frame;
+    link = raw.link;
+    return true;
+}
+
+//! @returns false if the record at `at` of `data` is no packet
+bool rawFrameAt(ref const CaptureSettings settings, const(ubyte)[] data, size_t at, out RawFrame frame,
     const(InterfaceInfo)[] interfaces = null) pure nothrow @nogc
 {
     size_t length;
-    if (recordOrBlock(settings, record, 0, length) != Found.record)
+    if (at > data.length || recordOrBlock(settings, data, at, length) != Found.record)
         return false;
-    record = record[0 .. length];
+    const record = data[at .. at + length];
 
     if (settings.kind == CaptureKind.pcap)
     {
         const big = settings.bigEndian;
-        frame.hasTime = true;
-        frame.timeNs = cast(long) u32(record, 0, big) * 1_000_000_000
-            + cast(long) u32(record, 4, big) * (settings.exponent == 9 ? 1 : 1000);
+        frame.hasTicks = true;
+        frame.seconds = u32(record, 0, big);
+        frame.fraction = u32(record, 4, big);
+        frame.exponent = settings.exponent;
         frame.wireLength = u32(record, 12, big);
         frame.frame = record[pcapRecordHeaderSize .. $];
         frame.link = settings.link;
@@ -505,7 +564,6 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
     const big = b.bigEndian;
     const body = record[8 .. $ - 4];
     uint interfaceId;
-    ulong ticks;
     size_t captured, dataAt;
     switch (b.type)
     {
@@ -515,8 +573,8 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
             return false;
         const old = b.type == oldPacketType;
         interfaceId = old ? u16(body, 0, big) : u32(body, 0, big);
-        ticks = cast(ulong) u32(body, 4, big) << 32 | u32(body, 8, big);
-        frame.hasTime = true;
+        frame.ticks = cast(ulong) u32(body, 4, big) << 32 | u32(body, 8, big);
+        frame.hasTicks = true;
         captured = u32(body, 12, big);
         frame.wireLength = u32(body, 16, big);
         dataAt = 20;
@@ -533,41 +591,64 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
     default:
         return false;
     }
-    const data = body[dataAt .. $];
-    frame.frame = data[0 .. captured < data.length ? captured : $];
+    const bytes = body[dataAt .. $];
+    frame.frame = bytes[0 .. captured < bytes.length ? captured : $];
     frame.interfaceId = interfaceId;
 
     // The unit of time and the link: of the interface in the table, else as the settings tell
-    bool binary = settings.binaryResolution;
-    ubyte exponent = settings.exponent;
-    long offsetSeconds;
+    frame.binaryResolution = settings.binaryResolution;
+    frame.exponent = settings.exponent;
     if (interfaceId < interfaces.length)
     {
         const i = interfaces[interfaceId];
         frame.link = i.link;
         frame.linkNumber = i.linkNumber;
-        frame.hasTime &= i.timeKnown;
-        binary = i.binaryResolution;
-        exponent = i.exponent;
-        offsetSeconds = i.offsetSeconds;
+        frame.timeKnown = i.timeKnown;
+        frame.binaryResolution = i.binaryResolution;
+        frame.exponent = i.exponent;
+        frame.offsetSeconds = i.offsetSeconds;
     }
     else if (interfaceId != 0 && !settings.sharedInterfaces)
     {
         // An interface the settings don't tell: its link and its unit of time are not known
         frame.link = LinkType.unknown;
-        frame.hasTime = false;
+        frame.timeKnown = false;
     }
     else
         frame.link = settings.link;
-    if (frame.hasTime)
-    {
-        import core.checkedint : adds, muls;
+    return true;
+}
 
-        // An offset too large for nanoseconds (a broken option) gives no time rather than a wrong one
-        bool overflow;
-        frame.timeNs = adds(ticksToNs(ticks, binary, exponent), muls(offsetSeconds, 1_000_000_000L, overflow), overflow);
-        frame.hasTime = !overflow;
+//! Reads the packet of `record` (captureRecordAt): of an interface of `interfaces` (readInterfaces)
+//! by it, of another as `settings` tell (interface 0's link and unit, if the others share them)
+//! @returns false if the record is no packet
+bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out CapturedFrame frame,
+    const(InterfaceInfo)[] interfaces = null) pure nothrow @nogc
+{
+    RawFrame raw;
+    if (!rawFrameAt(settings, record, 0, raw, interfaces))
+        return false;
+    frame.frame = raw.frame;
+    frame.link = raw.link;
+    frame.interfaceId = raw.interfaceId;
+    frame.wireLength = raw.wireLength;
+    frame.linkNumber = raw.linkNumber;
+    frame.hasTime = raw.hasTicks && raw.timeKnown;
+    if (!frame.hasTime)
+        return true;
+    if (settings.kind == CaptureKind.pcap)
+    {
+        frame.timeNs = cast(long) raw.seconds * 1_000_000_000
+            + cast(long) raw.fraction * (raw.exponent == 9 ? 1 : 1000);
+        return true;
     }
+    import core.checkedint : adds, muls;
+
+    // An offset too large for nanoseconds (a broken option) gives no time rather than a wrong one
+    bool overflow;
+    frame.timeNs = adds(ticksToNs(raw.ticks, raw.binaryResolution, raw.exponent),
+        muls(raw.offsetSeconds, 1_000_000_000L, overflow), overflow);
+    frame.hasTime = !overflow;
     return true;
 }
 
@@ -974,5 +1055,37 @@ unittest
         CapturedFrame f;
         assert(readFrame(s, enhancedPacket(frameA, 1_700_000_000_000_000), f, readInterfaces(head)));
         assert(!f.hasTime && f.frame == frameA);
+    }
+}
+
+@("frameAt: the frame and link the full read gives: pcap and every packet block, either byte order, any interface")
+unittest
+{
+    foreach (big; [false, true])
+    {
+        const pcap = pcapHeader(113, big) ~ pcapRecord(frameA, 1, 2, big);
+        const interfaces = sectionHeader(big) ~ interfaceDescription(113, -1, big) ~ interfaceDescription(1, -1, big);
+        const(ubyte)[][] captures = [
+            pcap,
+            interfaces ~ enhancedPacket(frameA, 5, 0, big),
+            interfaces ~ enhancedPacket(frameA, 5, 1, big),
+            interfaces ~ enhancedPacket(frameA, 5, 7, big), // not told: its link unknown
+            interfaces ~ simplePacket(frameA, big),
+            interfaces ~ oldPacket(frameA, 5, 1, big),
+        ];
+        foreach (data; captures)
+        {
+            const s = settingsOfHead(data);
+            const table = readInterfaces(data);
+            size_t next;
+            const offsets = scanAll(s, data, true, next);
+            assert(offsets.length == 1);
+            const(ubyte)[] frame;
+            LinkType link;
+            RawFrame whole;
+            assert(frameAt(s, data, offsets[0], table, frame, link));
+            assert(rawFrameAt(s, data, offsets[0], whole, table));
+            assert(frame == whole.frame && link == whole.link && frame == frameA);
+        }
     }
 }

@@ -1,6 +1,8 @@
 //! Captures of network traffic, pcap and pcapng: a frame per record, its time, endpoints and
 //! protocol in columns; SOME/IP over UDP or TCP read message by message (service, method, type,
-//! return code in columns, the rest in the payload), any other payload in hex. The settings the
+//! return code in columns, the rest in the payload), any other payload in hex. The fragments of
+//! an IP packet and the segments of a SOME/IP-TP message are one record, joined as the index
+//! finds them (PartedFormat, formats/pcap/reassembly). The settings the
 //! head of a file tells (CaptureSettings: byte order, unit of time, link type) are the variant;
 //! its interfaces (InterfaceInfo: the link and unit of each) the format holds, if it had the head.
 //! The payloads of SOME/IP are decoded by the services of a FIBEX, if the format has them
@@ -9,6 +11,7 @@ module formats.pcap.format;
 
 import formats.net.packet;
 import formats.pcap.capture;
+import formats.pcap.reassembly;
 import formats.someip.message;
 import formats.someip.services : SomeipServices;
 import log_core.log_format;
@@ -47,7 +50,7 @@ LogFormat withServices(const(LogFormat) format, immutable SomeipServices service
     return pcap is null ? null : new PcapFormat(pcap._settings, services, pcap._interfaces);
 }
 
-final class PcapFormat : LogFormat
+final class PcapFormat : LogFormat, PartedFormat
 {
     private immutable CaptureSettings _settings; // read concurrently: never changed
     private immutable SomeipServices _services; // read concurrently: never changed
@@ -102,6 +105,49 @@ final class PcapFormat : LogFormat
         return captureRecordAt(_settings, data, offset);
     }
 
+    override ubyte marksOf(const(ubyte)[] data, size_t offset) const nothrow @nogc
+    {
+        const(ubyte)[] frame;
+        LinkType link;
+        if (!frameAt(_settings, data, offset, _interfaces, frame, link))
+            return RecordMark.none;
+        return isRange(frame, link) ? RecordMark.part : RecordMark.none;
+    }
+
+    override RecordPart partOf(const(ubyte)[] data, size_t offset) const nothrow @nogc
+    {
+        CapturedFrame captured;
+        const record = recordAt(data, offset);
+        if (!readFrame(_settings, record, captured, _interfaces))
+            return RecordPart.init;
+        return rangeOf(captured);
+    }
+
+    override bool decodeParts(ref LogMessage!wchar msg, const(ubyte[])[] parts) const nothrow @nogc
+    {
+        msg.beginRecord();
+        CapturedFrame[maxJoinedParts] frames = void;
+        size_t count;
+        foreach (part; parts[0 .. parts.length < maxJoinedParts ? $ : maxJoinedParts])
+            if (readFrame(_settings, part, frames[count], _interfaces))
+                ++count;
+        if (count == 0)
+            return false;
+        auto head = frames[0]; // the first to come
+        if (head.hasTime)
+        {
+            msg.timeNs = head.timeNs;
+            msg.timeKind = TimeKind.Absolute;
+        }
+        Packet packet;
+        ShortLine mark;
+        if (!joinRanges(msg, frames[0 .. count], packet, mark))
+            return false;
+        head.wireLength = cast(uint) head.frame.length; // a frame cut is told by the mark
+        show(msg, packet, head, mark.text);
+        return true;
+    }
+
     override bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc
     {
         msg.beginRecord();
@@ -136,6 +182,14 @@ final class PcapFormat : LogFormat
         }
 
         const packet = readPacket(captured.frame, captured.link);
+        show(msg, packet, captured, null);
+        return true;
+    }
+
+    //! The columns and payload of `packet`, `mark` before its bytes
+    private void show(ref LogMessage!wchar msg, ref const Packet packet, ref const CapturedFrame captured,
+        const(char)[] mark) const nothrow @nogc
+    {
         ShortLine t;
         putEndpoint(t, packet, true);
         setText(msg, PcapField.Source, t);
@@ -167,11 +221,13 @@ final class PcapFormat : LogFormat
         }
 
         auto builder = msg.payloadBuilder();
+        if (mark.length)
+            builder.appendAscii(mark);
         appendCut(builder, captured); // first: the hex of a long frame may fill the line
         if (!someip)
         {
             appendBytes(builder, packet.payload);
-            return true;
+            return;
         }
         // The messages in their order: the one of the columns without what they show, the others whole;
         // a full line shows no more: the messages of a long segment are not walked for nothing
@@ -197,7 +253,6 @@ final class PcapFormat : LogFormat
             }
             at += size;
         }
-        return true;
     }
 
     //! Sets a text field to `t`, if not empty, and empties `t`
@@ -301,13 +356,9 @@ version (unittest)
     import std.exception : assertThrown;
 
 private:
-    // A SOME/IP message: its header, then `payload`
-    ubyte[] someip(ushort service, ushort method, ushort client, ushort session, ubyte type,
-        ubyte returnCode, const(ubyte)[] payload)
-    {
-        return be16(service) ~ be16(method) ~ be32(cast(uint)(8 + payload.length)) ~ be16(client) ~ be16(session)
-            ~ [cast(ubyte) 1, cast(ubyte) 1, type, returnCode] ~ payload;
-    }
+    import formats.someip.testing_utils : someipMessage;
+
+    alias someip = someipMessage;
 
     enum ubyte[4] hostA = [10, 0, 0, 1];
     enum ubyte[4] hostB = [10, 0, 0, 2];
@@ -330,6 +381,65 @@ private:
     PcapFormat formatOf(const(ubyte)[] head)
     {
         return cast(PcapFormat) new PcapDetector().create(new PcapDetector().detect("x.pcap", head).variant, head);
+    }
+
+    // The records of `data` (a pcap file), as bytes
+    const(ubyte)[][] recordsOf(const(ubyte)[] data)
+    {
+        auto format = formatOf(data);
+        size_t[64] offsets;
+        const scanned = format.scanRecords(data, 0, offsets[], true);
+        const(ubyte)[][] records;
+        foreach (offset; offsets[0 .. scanned.count])
+            records ~= format.recordAt(data, offset);
+        return records;
+    }
+
+    // The frames of a UDP datagram of `message` cut into IP fragments of `piece` bytes of the
+    // datagram, `id` the identification
+    ubyte[][] fragmentFrames(const(ubyte)[] message, size_t piece, ushort id = 7)
+    {
+        const datagram = udp(30_501, 30_502, message);
+        ubyte[][] frames;
+        for (size_t at; at < datagram.length; at += piece)
+        {
+            const more = at + piece < datagram.length;
+            frames ~= ethernet(etherIpv4, ipv4(protoUdp, hostA, hostB, datagram[at .. more ? at + piece : $],
+                cast(ushort)(at / 8 | (more ? 0x2000 : 0)), id));
+        }
+        return frames;
+    }
+
+    // The SOME/IP-TP segments of `message` (its header and payload), `piece` bytes of payload each
+    ubyte[][] tpFrames(const(ubyte)[] message, size_t piece)
+    {
+        import formats.someip.testing_utils : tpSegment;
+
+        ubyte[][] frames;
+        for (size_t at; at < message.length - 16; at += piece)
+            frames ~= udpFrame(tpSegment(message, at, piece));
+        return frames;
+    }
+
+    // What a row shows: its columns and payload, as one text
+    string rowOf(ref LogMessage!wchar msg)
+    {
+        import std.conv : to;
+        import std.format : format;
+
+        string row;
+        foreach (field; 0 .. PcapField.max + 1)
+            row ~= msg.hasField(field) ? (msg.text(field).length ? msg.text(field).to!string
+                : format("%x", msg.number(field))) ~ " / " : "- / ";
+        return row ~ msg.payloadText.to!string;
+    }
+
+    ubyte[] bytesOf(size_t n)
+    {
+        auto b = new ubyte[n];
+        foreach (i, ref x; b)
+            x = cast(ubyte) i;
+        return b;
     }
 
     // Decodes the first record of `data`
@@ -602,4 +712,197 @@ unittest
     LogMessage!wchar msg;
     assert(described.decode(msg, described.recordAt(data, offsets[0])));
     assert(msg.text(PcapField.Protocol) == "UDP"w, "interface 1 by its own link");
+}
+
+@("PcapFormat.marksOf: a fragment of IP and a TP segment are parts, other frames are not")
+unittest
+{
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(64));
+    const fragments = fragmentFrames(message, 40);
+    const segments = tpFrames(message, 32);
+    // DNS-like bytes whose 15th byte has the TP bit, and a TP type of another protocol version
+    ubyte[] noise = bytesOf(40);
+    noise[14] = 0x20;
+    ubyte[] badVersion = segments[0].dup;
+    badVersion[14 + 20 + 8 + 12] = 9;
+    auto frames = [fragments[0], fragments[1], segments[0], udpFrame(message), udpFrame(noise), badVersion];
+    const data = pcapOf(cast(const(ubyte)[][]) frames);
+    auto format = formatOf(data);
+    size_t[16] offsets;
+    const scanned = format.scanRecords(data, 0, offsets[], true);
+    assert(scanned.count == frames.length);
+    ubyte[] marks;
+    foreach (offset; offsets[0 .. scanned.count])
+        marks ~= format.marksOf(data, offset);
+    assert(marks == [1, 1, 1, 0, 0, 0]);
+}
+
+@("PcapFormat.partOf: the ranges of one datagram share a key, of another datagram not")
+unittest
+{
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(64));
+    const a = fragmentFrames(message, 48, 7), b = fragmentFrames(message, 48, 8);
+    const data = pcapOf(a[0], a[1], b[0]);
+    auto format = formatOf(data);
+    size_t[4] offsets;
+    format.scanRecords(data, 0, offsets[], true);
+    const first = format.partOf(data, offsets[0]), second = format.partOf(data, offsets[1]),
+        other = format.partOf(data, offsets[2]);
+    assert(first.isRange && first.rangeAt == 0 && first.rangeLength == 48 && !first.rangeLast);
+    assert(second.rangeAt == 48 && second.rangeLast && second.rangeLength == 8 + 16 + 64 - 48);
+    assert(first.sender == second.sender && first.sender != other.sender);
+    assert(second.time - first.time == 1_000_000_000);
+}
+
+@("PcapFormat.decodeParts: fragments in any order show as the whole datagram")
+unittest
+{
+    import std.algorithm : reverse;
+
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(64));
+    LogMessage!wchar msg;
+    decodeFirst(pcapOf(udpFrame(message)), msg);
+    const whole = rowOf(msg);
+
+    auto frames = fragmentFrames(message, 24);
+    assert(frames.length == 4);
+    reverse(frames);
+    const data = pcapOf(cast(const(ubyte)[][]) frames);
+    assert(formatOf(data).decodeParts(msg, recordsOf(data)));
+    assert(rowOf(msg) == whole, rowOf(msg));
+}
+
+@("PcapFormat.decodeParts: a datagram not whole says how many bytes came")
+unittest
+{
+    import std.algorithm : startsWith;
+    import std.conv : to;
+
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(64));
+    auto frames = fragmentFrames(message, 24);
+    LogMessage!wchar msg;
+
+    // the second one lost; repeated bytes count once
+    auto data = pcapOf(frames[0], frames[2], frames[2], frames[3]);
+    assert(formatOf(data).decodeParts(msg, recordsOf(data)));
+    assert(msg.payloadText.to!string.startsWith("[64 of 88 bytes] "), msg.payloadText.to!string);
+
+    // the last one lost
+    data = pcapOf(frames[0], frames[1]);
+    assert(formatOf(data).decodeParts(msg, recordsOf(data)));
+    assert(msg.payloadText.to!string.startsWith("[48 bytes, end missing] "), msg.payloadText.to!string);
+}
+
+@("PcapFormat.decodeParts: SOME/IP-TP segments show as the message they were cut from")
+unittest
+{
+    import std.algorithm : reverse, startsWith;
+    import std.conv : to;
+
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(64));
+    LogMessage!wchar msg;
+    decodeFirst(pcapOf(udpFrame(message)), msg);
+    const whole = rowOf(msg);
+
+    auto frames = tpFrames(message, 32);
+    reverse(frames);
+    auto data = pcapOf(cast(const(ubyte)[][]) frames);
+    assert(formatOf(data).decodeParts(msg, recordsOf(data)));
+    assert(rowOf(msg) == whole, rowOf(msg));
+
+    // two segments of four, not the last one
+    data = pcapOf(tpFrames(message, 16)[0], tpFrames(message, 16)[2]);
+    assert(formatOf(data).decodeParts(msg, recordsOf(data)));
+    assert(msg.payloadText.to!string.startsWith("[32 bytes, end missing] "), msg.payloadText.to!string);
+}
+
+@("PcapFormat.partOf: ranges of another VLAN have another key")
+unittest
+{
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(64));
+    // the same frames, tagged by VLAN 5 and 6
+    static ubyte[] tagged(const(ubyte)[] frame, ushort vlan)
+    {
+        return frame[0 .. 12].dup ~ cast(ubyte[])[0x81, 0x00, 0x00, cast(ubyte) vlan] ~ frame[12 .. $];
+    }
+
+    foreach (frame; [fragmentFrames(message, 48)[0], tpFrames(message, 32)[0]])
+    {
+        const data = pcapOf(tagged(frame, 5), tagged(frame, 5), tagged(frame, 6));
+        auto format = formatOf(data);
+        size_t[4] offsets;
+        format.scanRecords(data, 0, offsets[], true);
+        const first = format.partOf(data, offsets[0]);
+        assert(first.isRange && first.sender == format.partOf(data, offsets[1]).sender);
+        assert(first.sender != format.partOf(data, offsets[2]).sender);
+    }
+}
+
+@("PcapFormat.partOf: the key of TP segments repeats, of fragments of IP not")
+unittest
+{
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0000, 0x02, 0, bytesOf(64));
+    const data = pcapOf(tpFrames(message, 32)[0], fragmentFrames(message, 48)[0]);
+    auto format = formatOf(data);
+    size_t[4] offsets;
+    format.scanRecords(data, 0, offsets[], true);
+    assert(format.partOf(data, offsets[0]).rangeKeyRepeats);
+    assert(!format.partOf(data, offsets[1]).rangeKeyRepeats);
+}
+
+@("PcapFormat.decodeParts: fragments of IPv6 with an extension header show as the whole datagram")
+unittest
+{
+    import formats.net.testing_utils : etherIpv6, ipv6;
+
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(64));
+    ubyte[16] a, b;
+    a[15] = 1;
+    b[15] = 2;
+    const datagram = udp(30_501, 30_502, message);
+    LogMessage!wchar msg;
+    decodeFirst(pcapOf(ethernet(etherIpv6, ipv6(protoUdp, a, b, datagram))), msg);
+    const whole = rowOf(msg);
+
+    // what is cut: destination options (8 bytes), then the datagram
+    const cut = cast(const(ubyte)[])[protoUdp, 0, 1, 4, 0, 0, 0, 0] ~ datagram;
+    ubyte[][] frames;
+    for (size_t at; at < cut.length; at += 40)
+    {
+        const more = at + 40 < cut.length;
+        const header = cast(const(ubyte)[])[60, 0] ~ be16(cast(uint)(at | (more ? 1 : 0))) ~ be32(7);
+        frames ~= ethernet(etherIpv6, ipv6(44, a, b, header ~ cut[at .. more ? at + 40 : $]));
+    }
+    const data = pcapOf(cast(const(ubyte)[][]) frames);
+    assert(formatOf(data).decodeParts(msg, recordsOf(data)));
+    assert(rowOf(msg) == whole, rowOf(msg));
+}
+
+@("PcapFormat.decodeParts: a fragment cut by the capture leaves the datagram told not whole")
+unittest
+{
+    import std.algorithm : canFind, startsWith;
+    import std.conv : to;
+
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(64));
+    const frames = fragmentFrames(message, 48);
+    const data = pcapOf(frames[0], frames[1][0 .. $ - 8]);
+    LogMessage!wchar msg;
+    assert(formatOf(data).decodeParts(msg, recordsOf(data)));
+    const payload = msg.payloadText.to!string;
+    assert(payload.startsWith("[80 of 88 bytes] ") && !payload.canFind("captured"), payload);
+}
+
+@("PcapFormat.decodeParts: a message longer than the room of a record says it is cut")
+unittest
+{
+    import std.algorithm : startsWith;
+    import std.conv : to;
+
+    const message = someip(0x1234, 0x0001, 0x0010, 0x0001, 0x02, 0, bytesOf(50 * 1392));
+    const data = pcapOf(cast(const(ubyte)[][]) tpFrames(message, 1392));
+    LogMessage!wchar msg;
+    assert(formatOf(data).decodeParts(msg, recordsOf(data)));
+    const payload = msg.payloadText.to!string;
+    assert(payload.startsWith("[cut to 65600 bytes] "), payload[0 .. 60]);
 }

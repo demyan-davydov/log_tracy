@@ -317,11 +317,14 @@ the same file byte for byte for the same options and seed on every machine:
 node scripts/build.mjs gen-log build/big.dlt --format dlt --size 1G
 node scripts/build.mjs gen-log build/v2.dlt --format dlt-v2 --count 100000 --non-verbose 10% --corrupt 0.1%
 node scripts/build.mjs gen-log build/text.log --format text --count 50000 --cyrillic 30% --invalid-utf8 1%
+node scripts/build.mjs gen-log build/someip.pcapng --format pcapng --size 256M --tcp 50% --payload 10..4000 --mss 536
 node scripts/build.mjs gen-log --help
 ```
 
-The formats are `dlt` (protocol and storage header of version 1), `dlt-v2` and `text` (plain
-text); the other text formats come later. The options set how many ECUs, apps and contexts there are,
+The formats are `dlt` (protocol and storage header of version 1), `dlt-v2`, `text` (plain
+text), and `pcap` and `pcapng`: SOME/IP messages of hosts over UDP and TCP, with the options of
+how they go over the network (TCP and its segment size, messages sent at once, the MTU and IP
+fragments, SOME/IP-TP, retransmissions, frames overtaken, ACKs); the other text formats come later. The options set how many ECUs, apps and contexts there are,
 the weights of the levels, the length of the texts, the shares of multiline texts, Cyrillic
 words, bytes that are not UTF-8 and non-verbose messages, and records broken on purpose: junk
 between records, a broken header or length, a time going back, a line too long for a record,

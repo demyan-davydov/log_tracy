@@ -19,10 +19,19 @@ enum GenFormat : ubyte
     dlt, // protocol and storage header of version 1
     dltV2, // protocol and storage header of version 2
     text, // plain text, a record per line
+    pcap, // a capture of SOME/IP over UDP and TCP, a SOME/IP message per record (formats/generator/pcap)
+    pcapng, // the same in pcapng
 }
 
 //! The names of GenFormat on the command line, in its order
-immutable string[] genFormatNames = ["dlt", "dlt-v2", "text"];
+immutable string[] genFormatNames = ["dlt", "dlt-v2", "text", "pcap", "pcapng"];
+
+//! @returns true for the formats of captures: a record of the generator is a SOME/IP message,
+//! sent in one frame or more
+bool isCapture(GenFormat format) pure nothrow @nogc @safe
+{
+    return format == GenFormat.pcap || format == GenFormat.pcapng;
+}
 
 //! @throws Exception for a name that is not of a format
 GenFormat parseGenFormat(string name)
@@ -70,6 +79,8 @@ immutable(Corruption)[] corruptionsOf(GenFormat format) pure nothrow @nogc @safe
     static immutable dlt = [Corruption.garbage, Corruption.badHeader, Corruption.badLength,
         Corruption.timeBackwards];
     static immutable text = [Corruption.garbage, Corruption.longLine];
+    if (format.isCapture)
+        return null; // a capture has no marks to find its records again: junk breaks all after it
     return format == GenFormat.text ? text : dlt;
 }
 
@@ -99,6 +110,20 @@ struct GenOptions
     long startSeconds = 1_767_225_600; // the time of the first record: 2026-01-01 00:00 UTC
     uint stepMicroseconds = 1000; // the mean time between records
 
+    // Captures (isCapture): how the messages go over the network (formats/generator/pcap)
+    double tcp = 0; // messages sent over TCP, the others over UDP
+    uint mss = 1460; // the most payload bytes of a TCP segment
+    uint batchMin = 1; // messages of one sender written at once: one datagram, one write to a stream
+    uint batchMax = 1;
+    uint mtu = 1500; // the most bytes of an IP packet: a longer UDP datagram is cut into fragments
+    double someipTp = 0; // UDP messages longer than a packet holds sent as SOME/IP-TP segments
+    double retransmit = 0; // TCP segments sent again
+    double reorder = 0; // segments, fragments and TP segments overtaken by later frames
+    double acks = 0; // TCP segments answered by an ACK without payload
+    uint spread = 0; // frames between the fragments (or TP segments) of one datagram or message
+    double drop = 0; // fragments and TP segments lost
+    double otherUdp = 0; // messages followed by a datagram that is not SOME/IP: random bytes
+
     //! @throws Exception for options that make no log
     void validate() const
     {
@@ -116,12 +141,19 @@ struct GenOptions
         check(levelWeights[].sum > 0, "at least one level must have a weight");
         check(payloadMin <= payloadMax && payloadMax <= maxPayload,
             "the payload length: min no more than max, max no more than 60000");
-        foreach (share; [multiline, cyrillic, invalidUtf8, nonVerbose, corrupt])
+        foreach (share; [multiline, cyrillic, invalidUtf8, nonVerbose, corrupt, tcp, someipTp, retransmit,
+                reorder, acks, drop, otherUdp])
             check(share >= 0 && share <= 1, "a share is from 0 to 1 (0% to 100%)");
+        check(mss >= minMss && mss <= maxMss, "the MSS: 64 to 65495");
+        check(spread <= maxSpread, "the spread: up to 10000 frames");
+        check(mtu >= minMtu && mtu <= maxMtu, "the MTU: 576 to 9000");
+        check(batchMin >= 1 && batchMin <= batchMax && batchMax <= maxBatch,
+            "the batch: 1 to 64 messages, min no more than max");
         // a DLT storage header of version 1 holds the seconds in 32 bits (up to 2106): years
         // are left for the records after the start
         check(startSeconds >= 0 && startSeconds < latestStart, "the start time: from 1970 to 2099");
-        check(corruptionKinds().length > 0, "no corruption asked is of this format");
+        check(corruptionKinds().length > 0 || (corrupt == 0 && corruptions.length == 0),
+            "no corruption asked is of this format");
     }
 
     //! @returns the kinds records are broken by: those asked that the format has
@@ -145,6 +177,10 @@ enum uint maxIds = 999;
 
 //! The longest text of a record: a DLT message of version 1 holds 65535 bytes in all
 enum uint maxPayload = 60_000;
+
+//! The limits of the options of captures: a TCP segment fits an IP packet of 65535 bytes, an
+//! MTU from the least IPv4 takes to a jumbo frame, a batch fits a datagram
+enum uint minMss = 64, maxMss = 65_495, minMtu = 576, maxMtu = 9000, maxBatch = 64, maxSpread = 10_000;
 
 //! SplitMix64: a few lines, the same numbers everywhere (Phobos' generators and `uniform`
 //! may change between versions)

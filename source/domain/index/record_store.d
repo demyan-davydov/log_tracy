@@ -307,6 +307,19 @@ final class RecordStore
         return open == MessageParts.none ? _offsets.length : open;
     }
 
+    //! @returns true if records found wait for the byte ranges of a message
+    bool holdsRanges() const pure nothrow @nogc
+    {
+        return _parts.holdsRanges;
+    }
+
+    //! The messages of ranges close with what they got: they held the rows too long (domain/held_wait).
+    //! By the holder, as append()
+    void closeRanges() pure nothrow @nogc
+    {
+        _parts.closeRanges();
+    }
+
     //! @returns true if records found can't be read yet: they wait for the parts of a
     //! message, see append()
     bool holding() const pure nothrow @nogc
@@ -846,6 +859,55 @@ version (unittest)
         assert(records.decode(record, msg));
         return msg.payloadText.to!string;
     }
+}
+
+@("RecordStore: the fragments and TP segments of a capture are one record, with their message whole")
+unittest
+{
+    import formats.generator.generator : GenFormat, GenOptions, generateLog;
+    import formats.registry : detectFormat;
+    import std.algorithm : canFind;
+    import std.conv : to;
+
+    foreach (format; [GenFormat.pcap, GenFormat.pcapng])
+    {
+        GenOptions o;
+        o.format = format;
+        o.count = 300;
+        o.payloadMin = 10;
+        o.payloadMax = 4000;
+        o.someipTp = 0.5;
+        o.reorder = 0.2;
+        ubyte[] data;
+        const stats = generateLog(o, (const(ubyte)[] bytes) { data ~= bytes; });
+        assert(stats.fragments > 0 && stats.tpSegments > 0 && stats.reordered > 0);
+        auto store = new RecordStore(new TextSource(cast(string) data, data.length), detectFormat("x.pcap", data));
+        scanAll(store, true);
+        assert(store.length == 300, store.length.to!string ~ " rows of " ~ stats.frames.to!string ~ " frames");
+        foreach (record; 0 .. store.length)
+        {
+            const row = payloadOf(store.records, record);
+            assert(!row.canFind(" bytes] ") && !row.canFind("end missing"), row);
+        }
+    }
+}
+
+@("RecordStore: a message of ranges is given up by the time of records that are no ranges")
+unittest
+{
+    import formats.net.testing_utils : ethernet, etherIpv4, ipv4, protoUdp, udp;
+    import formats.pcap.testing_utils : pcapHeader, pcapRecord;
+    import formats.registry : detectFormat;
+
+    // a lone first fragment, then whole datagrams a second apart
+    const datagram = udp(5000, 5001, new ubyte[64]);
+    ubyte[] data = pcapHeader();
+    foreach (n; 0 .. 40)
+        data ~= pcapRecord(ethernet(etherIpv4, ipv4(protoUdp, [10, 0, 0, 1], [10, 0, 0, 2],
+            n == 0 ? datagram[0 .. 32] : datagram, n == 0 ? 0x2000 : 0, cast(ushort) n)), 1000 + n, 0);
+    auto store = new RecordStore(new TextSource(cast(string) data, data.length), detectFormat("x.pcap", data));
+    scanAll(store, false); // no end of the data: only the records after it can close it
+    assert(store.length == 40);
 }
 
 @("RecordStore: records are found in bunches and read by their number")

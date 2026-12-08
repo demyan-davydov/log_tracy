@@ -60,7 +60,8 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   - up to 8 fields by index, each a text or a number, with `hasField` telling whether the
     record has it.
 - All texts live in one reused buffer whose size is derived from `maxRecordLength`, so
-  decoding allocates nothing.
+  decoding allocates nothing. A format joining the parts of a record may lay their bytes out in
+  `LogMessage.scratch`, a second buffer allocated once, at its first use.
 - A payload that does not fit the buffer (a hex dump of a large frame, SOME/IP values) ends
   with `…` (`PayloadBuilder.cutMark`): its room is kept from the start, `full()` counts it as
   taken, every append that loses bytes sets the mark, `storePayload` writes it once. Filters
@@ -172,22 +173,40 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   checks only the latter: the type is known once the byte order is; `recordOrBlock` the former.
 - A record is a frame: several SOME/IP messages of one datagram or segment are one record (the
   first error, else the first that is not a magic cookie, in the columns; all in the payload in
-  their order); no TCP or IP fragment reassembly (a format is
+  their order); no TCP reassembly (a format is
   immutable; the index keeps one offset per record).
+- Reassembly: `PcapFormat` is a `PartedFormat` through `formats/pcap/reassembly`. A fragment of
+  IP and a SOME/IP-TP segment (one segment in its datagram, header checked:
+  `formats/someip/message`, `isSomeipSegment`, `someipSegmentOf`, `joinedSomeipHeader`) are byte
+  ranges of a message (`RecordPart.isRange`; a key of 128 bits with the interface and VLAN): the
+  first to come is the head, the others hidden. `PartJoiner` hands the ranges to `RangeJoiner`
+  (`domain/index/range_joiner`, up to `RangeJoiner.maxOpen` messages open), which closes a message
+  when its bytes came, or by `maxJoinedParts`, `RangeJoiner.maxWait` records, `RangeJoiner.maxGap`
+  (capture time from the head), and, for a key that repeats (`RecordPart.rangeKeyRepeats`: TP), a
+  second range at the start. A file never tells its end: a message holding its rows for a second the
+  document gives up (`domain/held_wait`). `decodeParts` lays the ranges out in
+  `LogMessage.scratch` and says what is missing (`[48 bytes, end missing]`, `[64 of 88 bytes]`). A
+  lone head shows as its frame. TCP is not joined. `marksOf` is asked of every frame: it reads
+  headers only (`frameAt`, `plainlyWhole`, `readIpLayer`); the first two repeat what the full
+  reading does, kept the same by tests.
 - Captures for the unittests: `formats/pcap/testing_utils` (headers, records, blocks),
   `formats/net/testing_utils` (Ethernet, IPv4/IPv6, UDP/TCP).
 
 ## The Log Generator
 
-- `formats/generator/`: writes a log of a format (`dlt`, `dlt-v2`, `text`), size and content,
+- `formats/generator/`: writes a log of a format (`dlt`, `dlt-v2`, `text`, `pcap`, `pcapng`), size and content,
   the same bytes for a seed (its own SplitMix64 `Rng`, not Phobos'). `content` gives the content
   of a record whatever the format and the options (`GenOptions`, the kinds of `Corruption`),
-  `dlt` and `text` write it, `generator.generateLog` drives them and breaks records,
+  `dlt` and `text` write it, `pcap` (`CaptureWriter`) sends it as SOME/IP messages of hosts over
+  UDP and TCP (a record of the generator is a message, `GenStats.frames` the records of the capture;
+  IP fragments, SOME/IP-TP segments, segments of the MSS, retransmissions, frames overtaken and
+  ACKs as the options ask; no corruptions), `generator.generateLog` drives them and breaks records,
   `command_line` is the tool's options. The tool: `scripts/utils/gen_log.d`, built and run by
   `node scripts/build.mjs gen-log`.
-- Its modules and `formats/dlt/testing_utils` are under `version (unittest)` or
+- Its modules and the builders they use (`formats/dlt/testing_utils`, `formats/net/testing_utils`,
+  `formats/pcap/testing_utils`, `formats/someip/testing_utils`) are under `version (unittest)` or
   `-d-version=LogGenerator`: not in the program. DLT records are built by the same `BuildV1`/`BuildV2`
-  as the tests.
+  as the tests, frames and SOME/IP messages by the same builders as theirs.
 - A new format of the generator: a writer module, its `GenFormat` and name, its corruptions in
   `corruptionsOf`, and the cases of the tests of `generator` (detected as its format, every
   record read).
