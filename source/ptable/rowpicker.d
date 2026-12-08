@@ -177,15 +177,15 @@ final class RowPicker
     }
 
     /// A plain click on the row `index`: it alone is picked, and shown (`timestampMs`: the clock of the host's frames, for the
-    /// glide to the row)
+    /// glide to the row). The host is told always, the row picked before too: a click asks to go to the row (the other table
+    /// goes back to it), unlike a key that stays on the same row
     void click(size_t index, double timestampMs = double.nan)
     {
         if (_ports.isVirtual(index))
             return;
-        const changed = _picks.click(index, false); // a click on a picked row picks only it: letting go of all of them is for later
+        _picks.click(index, false); // a click on a picked row picks only it: letting go of all of them is for later
         _ports.show(index, timestampMs);
-        if (changed)
-            told(false);
+        told(false);
         _ports.invalidate();
     }
 
@@ -287,7 +287,7 @@ unittest
     assert(!picker.rowDrag && picker.count == 0, "the row under it is a separator");
 }
 
-@("RowPicker: a click picks the row alone and shows it, on a picked row too; a virtual row is not clicked")
+@("RowPicker: a click picks the row alone, shows it and tells it, on a picked row too; a virtual row is not clicked")
 unittest
 {
     auto fake = new Fake;
@@ -297,7 +297,8 @@ unittest
     assert(picker.ranges == [RowRange(5, 5)] && fake.calls == ["show", "told", "invalidate"]);
     fake.calls = null;
     picker.click(5);
-    assert(picker.ranges == [RowRange(5, 5)] && fake.calls == ["show", "invalidate"], "a click on the picked row: it stays, not told again");
+    assert(picker.ranges == [RowRange(5, 5)] && fake.calls == ["show", "told", "invalidate"],
+        "a click on the picked row: it stays, and is told again (the other table goes back to it)");
     fake.calls = null;
     picker.click(9);
     assert(fake.calls.length == 0 && picker.ranges == [RowRange(5, 5)]);
