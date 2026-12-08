@@ -97,6 +97,15 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 - DLT records for unittests are built by `formats/dlt/testing_utils` (`BuildV1`, `BuildV2`,
   `buildDltMessage`, `VerboseArgs` for the arguments of a verbose record), also for the
   tests of other packages.
+- A verbose network trace of kind SOME/IP or IPC whose two raw arguments are a prefix (IPv4
+  address, port, protocol, direction, instance) and a SOME/IP message is one line
+  `SOME/IP >> 10.0.0.1:30501 UDP inst 0x0001 Notification 0x007B.0x8005 ...`:
+  `formats/dlt/network_trace` (`decodeNetworkTrace`, asked by `parser` for every verbose
+  `NwTrace` of version 1 and 2 before its arguments; false, nothing appended, leaves them in
+  hex: a prefix of another size or a message that doesn't fill its argument, so that no byte
+  of a record is hidden). The SOME/IP message itself (RPC header, Service Discovery, magic cookies) is
+  `formats/someip/message` (`appendSomeip`, `isSomeip`), which knows nothing of DLT: a pcap
+  format would reuse it (`docs/stories/someip-in-dlt.md`).
 - `.dlf` filter files: `formats/dlt/dlf`. FIBEX (non-verbose): `formats/dlt/fibex`
   reads the descriptions (`loadFibex`, `Fibex.find`); a `DltFormat` created with a `Fibex`
   decodes non-verbose messages by it (`parser.decodeByFibex`); a `Fibex` is `immutable`

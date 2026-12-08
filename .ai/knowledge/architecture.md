@@ -91,6 +91,7 @@ ptable  ←  ptable_text  ←  ui
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
   (`formats/dlt/`, `formats/can/`, `formats/syslog/`). `formats/registry.d` lists them.
+  `formats/someip/` is not a format yet: SOME/IP messages as text, for the network traces of DLT.
   `formats/generator/` is not a format: the test log generator, compiled only for the
   unittests and the `gen_log` tool (`.ai/knowledge/formats.md`, The Log Generator).
 - `domain/`: documents, indexes, anchors, the files of an archive a log can be opened of
