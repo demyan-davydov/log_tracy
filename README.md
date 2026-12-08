@@ -30,8 +30,8 @@ text logs of many gigabytes on macOS, Linux and Windows.
   whatever you search for. Select one there, and the log scrolls to it with the messages
   around it.
 - **Open logs straight from archives.** Zip, tar, tar.gz and gz open like a folder, with no
-  unpacking by hand. Pick the logs you need from the archive's tree; the rows appear while the
-  file is still being unpacked.
+  unpacking by hand, even when split into volumes. Pick the logs you need from the archive's
+  tree; the rows appear while the file is still being unpacked.
 - **See the files sent in a DLT log.** Files carried by the DLT File Transfer service are
   collected in a list: view a picture or the whole text of a file, then Copy or Save it, with
   the window staying responsive.
@@ -85,7 +85,8 @@ Log Tracy gets you from a huge capture to the messages that explain the failure.
   traces (candump, Vector ASC), packet captures (pcap, pcapng, with SOME/IP) and plain text. The format is detected by the content; see
   [docs/formats.md](docs/formats.md).
 - **Logs in archives.** Open a log straight from a zip, tar, tar.gz or gz archive, with no
-  unpacking by hand: an archive opens like a folder. A single log opens at once; with several,
+  unpacking by hand: an archive opens like a folder. An archive split into volumes (`x.z01`… `x.zip`,
+  `.001`…, `.aa`…) opens whole from any of them. A single log opens at once; with several,
   pick the ones you need from the archive's tree. The rows appear while the file is still
   being unpacked.
 - **Live logs.** A log that is still being written grows on screen.

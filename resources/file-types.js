@@ -18,8 +18,10 @@ export const allFiles = () => [tr("All Files"), "*.*"];
 // (the dialog of a FIBEX keeps its filter: it is XML)
 export function logFileFilter(mac) {
     if (mac) return "";
-    // The captures of packets and the logs in archives too: a zip, a tar, a tar.gz is listed, a gz is its log
-    const archives = "*.zip;*.gz;*.tgz;*.tar";
+    // The captures of packets and the logs in archives too: a zip, a tar, a tar.gz is listed, a gz is its log.
+    // Of an archive of volumes the first (any opens them all): `.001` of one cut, `.z01` of a zip of
+    // volumes (its last, `.zip`, is there already); `.aa` is not: such patterns would only crowd the list
+    const archives = "*.zip;*.gz;*.tgz;*.tar;*.001;*.z01";
     return fileFilter([[tr("Log Files"), "*.dlt;*.log;*.txt;*.pcap;*.pcapng;" + archives], [tr("DLT Files"), "*.dlt"],
         [tr("Text Logs"), "*.log;*.txt"], [tr("Archives"), archives], allFiles()]);
 }

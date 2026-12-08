@@ -113,6 +113,19 @@ struct MappedFile
         return file;
     }
 
+    //! @brief Maps the whole file `path` as it is now: it doesn't grow (no room reserved for it, and on
+    //! Posix no descriptor kept open: the mapping is enough). What many files mapped at once are
+    //! mapped with: the volumes of an archive
+    //! @throws Exception if the file can't be opened or mapped
+    static MappedFile fixed(string path)
+    {
+        MappedFile file;
+        file.mapFile(path, false);
+        if (file._length > 0 || file._reserved > 0)
+            file._slot = registerRange(file._ptr, file.guardedLength);
+        return file;
+    }
+
     //! @brief Maps the whole file `path` for reading.
     //! @throws Exception if the file can't be opened or mapped
     this(string path)
@@ -276,7 +289,8 @@ struct MappedFile
 
     version (Posix)
     {
-        private void mapFile(string path)
+        //! @param grows - room is reserved for it to grow into (fixed(): none)
+        private void mapFile(string path, bool grows = true)
         {
             import core.sys.posix.fcntl : open, O_RDONLY;
             import std.exception : errnoEnforce;
@@ -284,12 +298,12 @@ struct MappedFile
 
             const fd = open(path.toStringz, O_RDONLY);
             errnoEnforce(fd != -1, "Can't open " ~ path);
-            mapDescriptor(fd, path);
+            mapDescriptor(fd, path, 0, grows);
         }
 
         //! Maps the file of `fd`, which it owns from now on: closed unless the file may grow
-        //! (`what` names it in an error; `room`: see of())
-        private void mapDescriptor(int fd, string what, size_t room = 0)
+        //! (`what` names it in an error; `room`: see of(); `grows`: see mapFile)
+        private void mapDescriptor(int fd, string what, size_t room = 0, bool grows = true)
         {
             import core.sys.posix.sys.mman : mmap, munmap, MAP_ANON, MAP_FAILED, MAP_FIXED, MAP_PRIVATE,
                 MAP_SHARED, PROT_NONE, PROT_READ;
@@ -309,9 +323,9 @@ struct MappedFile
 
             // Room to grow into: addresses only, nothing is committed. The room asked for, else
             // the usual one (an address space limit may take one and not the other)
-            size_t reserve = roomAsked(room, size);
+            size_t reserve = grows ? roomAsked(room, size) : 0;
             void* base = reserve ? mmap(null, reserve, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
-            if (base == MAP_FAILED && reserve != roomFor(size))
+            if (grows && base == MAP_FAILED && reserve != roomFor(size))
             {
                 reserve = roomFor(size);
                 base = reserve ? mmap(null, reserve, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
@@ -332,7 +346,7 @@ struct MappedFile
                 return;
             }
 
-            // No room (an address space limit): mapped as it is, it doesn't grow
+            // No room (not asked, or an address space limit): mapped as it is, it doesn't grow
             if (size == 0)
                 return; // nothing to map
             void* ptr = mmap(null, size, PROT_READ, MAP_SHARED, fd, 0);
@@ -358,7 +372,8 @@ struct MappedFile
     }
     else version (Windows)
     {
-        private void mapFile(string path)
+        //! @param grows - room is reserved for it to grow into (fixed(): none)
+        private void mapFile(string path, bool grows = true)
         {
             import core.sys.windows.windows;
             import std.exception : enforce;
@@ -369,12 +384,12 @@ struct MappedFile
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null,
                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, null);
             enforce(_file != INVALID_HANDLE_VALUE, "Can't open " ~ path ~ ": " ~ sysErrorString(GetLastError()));
-            mapOpened(path);
+            mapOpened(path, 0, grows);
         }
 
         //! Maps the file of `_file` (open, which it owns from now on); `path` names it in an error,
-        //! `room`: see of()
-        private void mapOpened(string path, size_t room = 0)
+        //! `room`: see of(), `grows`: see mapFile
+        private void mapOpened(string path, size_t room = 0, bool grows = true)
         {
             import core.sys.windows.windows;
             import std.exception : enforce;
@@ -387,8 +402,8 @@ struct MappedFile
 
             LARGE_INTEGER size;
             enforce(GetFileSizeEx(_file, &size), error("Can't get the size of"));
-            if (mapToGrow(cast(size_t) size.QuadPart, roomAsked(room, cast(size_t) size.QuadPart))
-                || mapToGrow(cast(size_t) size.QuadPart, roomFor(cast(size_t) size.QuadPart)))
+            if (grows && (mapToGrow(cast(size_t) size.QuadPart, roomAsked(room, cast(size_t) size.QuadPart))
+                || mapToGrow(cast(size_t) size.QuadPart, roomFor(cast(size_t) size.QuadPart))))
             {
                 enforce(!_readFailed, error("Can't read"));
                 return;
@@ -650,7 +665,8 @@ private size_t pageCeil(size_t length) nothrow @nogc
 // locks and no allocations there, only atomics on a fixed table.
 
 private enum size_t noSlot = size_t.max;
-private enum size_t maxSlots = 64; // open documents at a time
+// Open logs, and the volumes of the archives being read, at a time (utils.archive.mapped_volumes)
+private enum size_t maxSlots = 1024;
 
 private enum SlotState : int
 {
@@ -671,6 +687,7 @@ private struct Slot
 private __gshared Slot[maxSlots] g_slots;
 private __gshared size_t g_pageSize;
 
+//! @throws UiTextException if every slot is taken
 private size_t registerRange(const(void)* begin, size_t length)
 {
     installFaultHandler();
@@ -684,7 +701,10 @@ private size_t registerRange(const(void)* begin, size_t length)
         atomicStore!(MemoryOrder.rel)(slot.state, cast(int) SlotState.active);
         return i;
     }
-    throw new Exception("Too many mapped files");
+    // Rare (it takes hundreds of logs, or of volumes of archives), but the user can do something
+    import utils.ui_text : UiTextException, uiText;
+
+    throw new UiTextException(uiText("too many files are open at once: close some of the logs"));
 }
 
 //! The range of slot `i` ends at `end` now: a file grown in place
@@ -892,6 +912,62 @@ unittest
             const room = roomFor(size);
             assert(room % 65_536 == 0 && room >= size + (64UL << 30));
         }
+}
+
+@("MappedFile.fixed: the whole file as it is, no room to grow into: grow takes nothing more")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    auto path = buildPath(tempDir(), "mapped_file_fixed.bin");
+    write(path, "hello");
+    scope (exit)
+        remove(path);
+    auto file = MappedFile.fixed(path);
+    scope (exit)
+        file.close();
+    assert(cast(const(char)[]) file.data == "hello");
+    assert(file.room == 0, "no room reserved");
+    append(path, " world");
+    assert(file.grow() == Growth.none && cast(const(char)[]) file.data == "hello");
+}
+
+version (Posix)
+@("MappedFile.fixed: no descriptor kept open, the mapping is enough")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    auto path = buildPath(tempDir(), "mapped_file_fixed_fd.bin");
+    write(path, "hello");
+    scope (exit)
+        remove(path);
+    auto file = MappedFile.fixed(path);
+    scope (exit)
+        file.close();
+    assert(file._fd == -1);
+    assert(cast(const(char)[]) file.data == "hello");
+}
+
+@("MappedFile.fixed: hundreds of files mapped at once, as the volumes of an archive are")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    auto path = buildPath(tempDir(), "mapped_file_fixed_many.bin");
+    write(path, "hello");
+    scope (exit)
+        remove(path);
+    auto files = new MappedFile[300];
+    scope (exit)
+        foreach (ref file; files)
+            file.close();
+    foreach (ref file; files)
+        file = MappedFile.fixed(path);
+    assert(cast(const(char)[]) files[$ - 1].data == "hello");
 }
 
 @("MappedFile.grow: takes the bytes written since, the bytes of before at the same place")
@@ -1138,4 +1214,34 @@ unittest
         file.close();
     static if (size_t.sizeof >= 8)
         assert(file.room >= 4 + (64UL << 30), "room to grow for a file that is written");
+}
+
+@("MappedFile: no slot left in the table of the guard, an error for the user, the other files mapped still read")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import utils.ui_text : UiTextException, uiText;
+
+    auto path = buildPath(tempDir(), "mapped_file_no_slot.bin");
+    write(path, "hello");
+    scope (exit)
+        remove(path);
+    auto files = new MappedFile[maxSlots + 1];
+    scope (exit)
+        foreach (ref file; files)
+            file.close();
+    UiTextException e;
+    foreach (ref file; files)
+    {
+        try
+            file = MappedFile.fixed(path);
+        catch (UiTextException caught)
+            e = caught;
+        if (e !is null)
+            break;
+    }
+    assert(e !is null && e.text == uiText("too many files are open at once: close some of the logs"),
+        e is null ? "none" : e.msg);
+    assert(cast(const(char)[]) files[0].data == "hello");
 }

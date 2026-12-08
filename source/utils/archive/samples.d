@@ -83,3 +83,64 @@ ubyte[] tarMember(string name, const(ubyte)[] content, char type = '0', bool ust
 
 //! The end blocks of a tar
 ubyte[] tarEnd() => new ubyte[1024];
+
+//! `bytes` cut at the offsets `at` (in their order), as a file is cut into volumes of one size
+const(ubyte)[][] cutAt(const(ubyte)[] bytes, const size_t[] at)
+{
+    const(ubyte)[][] pieces;
+    size_t from;
+    foreach (to; at)
+    {
+        pieces ~= bytes[from .. to];
+        from = to;
+    }
+    return pieces ~ bytes[from .. $];
+}
+
+//! `bytes` cut into volumes of `size` bytes, the last one shorter
+const(ubyte)[][] cutEvery(const(ubyte)[] bytes, size_t size)
+{
+    const(ubyte)[][] pieces;
+    for (size_t from; from < bytes.length; from += size)
+        pieces ~= bytes[from .. from + size < bytes.length ? from + size : bytes.length];
+    return pieces;
+}
+
+//! @brief A zip of volumes (a spanned zip): `PK\x07\x08` first, the members deflated, every
+//! offset (of a local header, of the central directory) in its volume with the number of the volume,
+//! the number of the last volume in the end record; cut every `volumeSize` bytes, wherever that is
+//! (`x.z01`, `x.z02`… `x.zip`)
+const(ubyte)[][] spannedZipOf(const string[] names, const(ubyte[][]) contents, size_t volumeSize)
+{
+    import std.bitmanip : nativeToLittleEndian;
+    import std.zlib : crc32;
+
+    ubyte[] le(T)(T v) => nativeToLittleEndian(v).dup;
+    ushort disk(ulong at) => cast(ushort) (at / volumeSize);
+    uint inDisk(ulong at) => cast(uint) (at % volumeSize);
+
+    ubyte[] all = le!uint(0x08074b50);
+    ulong[] local;
+    ubyte[][] packed;
+    uint[] crcs;
+    foreach (i, name; names)
+    {
+        packed ~= deflated(contents[i]);
+        crcs ~= crc32(0, contents[i]);
+        local ~= all.length;
+        all ~= le!uint(0x04034b50) ~ le!ushort(20) ~ le!ushort(0) ~ le!ushort(8) ~ le!uint(0) ~ le!uint(crcs[i])
+            ~ le!uint(cast(uint) packed[i].length) ~ le!uint(cast(uint) contents[i].length)
+            ~ le!ushort(cast(ushort) name.length) ~ le!ushort(0) ~ cast(const(ubyte)[]) name ~ packed[i];
+    }
+    const cdStart = all.length;
+    foreach (i, name; names)
+        all ~= le!uint(0x02014b50) ~ le!ushort(20) ~ le!ushort(20) ~ le!ushort(0) ~ le!ushort(8) ~ le!uint(0)
+            ~ le!uint(crcs[i]) ~ le!uint(cast(uint) packed[i].length) ~ le!uint(cast(uint) contents[i].length)
+            ~ le!ushort(cast(ushort) name.length) ~ le!ushort(0) ~ le!ushort(0) ~ le!ushort(disk(local[i]))
+            ~ le!ushort(0) ~ le!uint(0) ~ le!uint(inDisk(local[i])) ~ cast(const(ubyte)[]) name;
+    const cdSize = all.length - cdStart;
+    const lastDisk = disk(all.length + 22 - 1);
+    all ~= le!uint(0x06054b50) ~ le!ushort(lastDisk) ~ le!ushort(disk(cdStart)) ~ le!ushort(cast(ushort) names.length)
+        ~ le!ushort(cast(ushort) names.length) ~ le!uint(cast(uint) cdSize) ~ le!uint(inDisk(cdStart)) ~ le!ushort(0);
+    return cutEvery(all, volumeSize);
+}

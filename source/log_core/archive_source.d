@@ -7,6 +7,7 @@ import core.thread : Thread;
 import log_core.byte_source : ByteSource, PolledSource;
 import utils.anon_file : AnonFile, AnonFileException;
 import utils.archive.archive : ArchiveKind, archiveGone, archiveKindOf, ArchiveStopped, memberStream;
+import utils.archive.mapped_volumes : MappedVolumes;
 import utils.mapped_file : MappedFile;
 import utils.ui_text : UiText, UiTextException, uiText;
 
@@ -31,7 +32,7 @@ final class ArchiveSource : ByteSource, PolledSource
 {
     override bool isStream() const pure nothrow @nogc => false;
 
-    //! @param archive - the path of the archive file
+    //! @param archive - the path of the archive file, of any of its volumes
     //! @param inner - of the file in it ('/' between folders); any for a gz, which has one
     //! @param folder - where the temporary file is made; none: that of the temporary files of sources
     //! (log_core.temp_folder)
@@ -180,10 +181,10 @@ private final class Unpacking
     {
         import log_core.temp_folder : sourceTempFolder;
 
-        _archive = MappedFile(archive);
+        _archive = MappedVolumes(archive);
         scope (failure)
             _archive.close();
-        if (archiveKindOf(_archive.data) == ArchiveKind.none)
+        if (archiveKindOf(_archive.first) == ArchiveKind.none)
             throw new UiTextException(uiText("{path} is not an archive", "path", archive));
         _inner = inner;
         try
@@ -257,7 +258,7 @@ private final class Unpacking
         UiText failure; // written before `done`
     }
 
-    private MappedFile _archive; // read by the thread while it runs
+    private MappedVolumes _archive; // read by the thread while it runs, closed by it at its end
     private string _inner;
     private AnonFile _file; // written by the thread only
     private Thread _thread;
@@ -269,8 +270,8 @@ private final class Unpacking
         try
         {
             ulong size;
-            const kind = archiveKindOf(_archive.data);
-            auto stream = memberStream(_archive.data, kind, _inner, size, () => atomicLoad(_stop));
+            const kind = archiveKindOf(_archive.first);
+            auto stream = memberStream(_archive.set, kind, _inner, size, () => atomicLoad(_stop));
             scope (exit)
                 stream.close();
             presize(size);
@@ -301,6 +302,10 @@ private final class Unpacking
         // Whatever it ended with, zeros read from the archive told it: why it ended is the disk
         if (_archive.lost)
             _told.failure = archiveGone();
+        // Nothing reads the archive any more: its volumes are let go now, not when the source is
+        // closed (each takes a range of the guard against a disk gone, which all logs share).
+        // stop() closes it after the thread is joined: never at once
+        _archive.close();
         atomicStore!(MemoryOrder.rel)(_told.done, true);
     }
 
@@ -368,6 +373,29 @@ unittest
     assert(!last.filling && last.ended && last.failure.empty);
     assert(last.tail == content.length && last.expected == content.length);
     assert(source.data == content);
+}
+
+@("ArchiveSource: a file of a tar.gz of volumes, whichever volume is named")
+unittest
+{
+    import std.format : format;
+    import utils.archive.samples : cutEvery, gzipped, tarEnd, tarMember;
+
+    const folder = testFolder("archive_source_volumes");
+    scope (exit)
+        rmdirRecurse(folder);
+    const content = textOf(300_000);
+    const parts = cutEvery(gzipped(tarMember("a.log", content) ~ tarEnd()), 2000);
+    assert(parts.length > 2);
+    foreach (i, part; parts)
+        write(buildPath(folder, "a.tar.gz." ~ format("%03d", i + 1)), part);
+    auto source = new ArchiveSource(buildPath(folder, "a.tar.gz.002"), "a.log", folder);
+    scope (exit)
+        source.close();
+    pollToEnd(source);
+    assert(source.state.failure.empty, source.state.failure.text);
+    assert(source.data == content);
+    assert(source._unpacking._archive.set.count == 0, "the volumes let go once unpacked, not when closed");
 }
 
 @("ArchiveSource: no bytes till polled, then the whole file mapped at once, sized as told in whole 64K pieces")

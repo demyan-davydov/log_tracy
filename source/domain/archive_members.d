@@ -5,7 +5,8 @@ module domain.archive_members;
 import utils.archive.archive : ArchiveKind;
 import utils.ui_text : UiTextException, uiText;
 
-//! @brief The paths in the archive at `archive` of its files a log can be opened of, in its order
+//! @brief The paths in the archive at `archive` (any of its volumes) of its files a log can be opened
+//! of, in its order
 //! @param progress - told the bytes of the archive read and their total, now and then: false stops
 //! @param stopped - set if `progress` stopped it: no paths then
 //! @throws UiTextException if it can't be read, is damaged, or has no such file (with the problem of
@@ -15,19 +16,19 @@ string[] openableMembers(string archive, scope bool delegate(ulong done, ulong t
     import formats.registry : detectFormat, detectionHeadSize;
     import log_core.log_format : FormatException;
     import utils.archive.archive : ArchiveMember, archiveGone, archiveKindOf, eachMember;
-    import utils.mapped_file : MappedFile;
+    import utils.archive.mapped_volumes : MappedVolumes;
     import utils.ui_text : UiText;
 
-    auto file = MappedFile(archive);
+    auto volumes = MappedVolumes(archive);
     scope (exit)
-        file.close();
-    const bytes = file.data;
-    const kind = archiveKindOf(bytes);
+        volumes.close();
+    const kind = archiveKindOf(volumes.first);
     if (kind == ArchiveKind.none)
         throw new UiTextException(uiText("{path} is not an archive", "path", archive));
     string[] members;
     UiText problem; // of the first file that could not be read
-    const done = eachMember(bytes, kind, archive, detectionHeadSize, (in ArchiveMember m, const(ubyte)[] head) {
+    const total = volumes.set.length;
+    const done = eachMember(volumes.set, kind, archive, detectionHeadSize, (in ArchiveMember m, const(ubyte)[] head) {
         if (!m.problem.empty)
         {
             if (problem.empty)
@@ -45,8 +46,8 @@ string[] openableMembers(string archive, scope bool delegate(ulong done, ulong t
         {
             // Not a log: a picture, a binary
         }
-    }, progress is null ? null : (ulong read) => progress(read, bytes.length));
-    if (file.lost)
+    }, progress is null ? null : (ulong read) => progress(read, total));
+    if (volumes.lost)
         throw new UiTextException(archiveGone()); // what was read of it was zeros
     if (!done)
     {
@@ -84,6 +85,29 @@ unittest
     auto members = openableMembers(path, null, stopped);
     assert(!stopped);
     assert(members.sort.release == ["a.log", "dir/trace.dlt"]);
+}
+
+@("openableMembers: the logs of a zip of volumes, whichever is named; a volume missing, an error naming it")
+unittest
+{
+    import std.algorithm : sort;
+    import std.exception : collectException;
+    import std.file : remove;
+    import std.format : format;
+    import utils.archive.samples : cutEvery, textOf;
+
+    const folder = testFolder("archive_members_volumes");
+    scope (exit)
+        rmdirRecurse(folder);
+    const parts = cutEvery(zipOf(["a.log", "b.log"], [textOf(30_000), cast(const(ubyte)[]) "two\n"]), 1000);
+    assert(parts.length > 2);
+    foreach (i, part; parts)
+        write(buildPath(folder, "a.zip." ~ format("%03d", i + 1)), part);
+    bool stopped;
+    assert(openableMembers(buildPath(folder, "a.zip.002"), null, stopped).sort.release == ["a.log", "b.log"]);
+    remove(buildPath(folder, "a.zip.002"));
+    auto e = collectException!UiTextException(openableMembers(buildPath(folder, "a.zip.001"), null, stopped));
+    assert(e !is null && e.text == uiText("the volume {name} of the archive is missing", "name", "a.zip.002"));
 }
 
 @("openableMembers: progress told, false stops it")
