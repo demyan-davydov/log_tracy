@@ -255,6 +255,10 @@ struct FormatInfo
     string id; // stable, saved in the settings: never change it
     string name; // shown to the user, e.g. "Android logcat"
     string shortName; // three capital letters, e.g. "ADB": the badge of a file
+    // FormatDetector.create reads more of the head than the variant tells (the interfaces of a
+    // capture): a format created with no head decodes less, so a document opened empty is opened
+    // anew once its first bytes confirm the choice (domain/log_document)
+    bool readsHead;
 }
 
 //! The format a file was opened with, to open it the same way again:
@@ -306,7 +310,9 @@ interface FormatDetector
     //! @param head - the first bytes of the data
     Detection detect(string path, const(ubyte)[] head) const;
 
-    //! Creates the format for a detected variant
+    //! @brief Creates the format for a detected variant. `head` (empty for a log that has no bytes
+    //! yet) may change how records are decoded (FormatInfo.readsHead), never how the data is split
+    //! into records: a format created with no head splits the data as one created with it
     LogFormat create(int variant, const(ubyte)[] head) const;
 
     //! Every variant create() takes: the columns of a format are those of

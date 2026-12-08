@@ -24,6 +24,7 @@ import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
 import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
+static import formats.registry;
 import domain.first_bytes : FirstBytes;
 import domain.detected_stream_format : DetectedStreamFormat;
 import domain.ring_trim : RingCut, ringCut;
@@ -554,7 +555,8 @@ class LogDocument : Document
     //! @brief The format of a file empty when opened, by its first bytes, before a pass
     //! splits them: once enough came, or they came slower than detectWait. Another format than
     //! its name told opens it anew by that format (ReopenWanted): its holders know the columns
-    //! of the format they opened it with
+    //! of the format they opened it with. So does the same one if its creation reads the head
+    //! (FormatInfo.readsHead): opened anew, its descriptions are read the usual way
     private void detectAnew(MonoTime now)
     {
         if (!_firstBytes.active)
@@ -567,7 +569,9 @@ class LogDocument : Document
             return; // more may tell, or nothing does: the format it was opened with stays
         // The descriptions are no part of what the bytes tell: those of the user stay
         choice.descriptions = _formatChoice.descriptions;
-        if (choice == _formatChoice)
+        // A format whose creation reads the head (FormatInfo.readsHead) is made anew by it: the
+        // one this document has was made with none
+        if (choice == _formatChoice && !formats.registry.formatInfo(choice.id).readsHead)
         {
             // The guess was right: told by the bytes now, to be remembered
             _guess = false;
@@ -2736,6 +2740,54 @@ unittest
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
     assert(told == FormatChoice("dlt", DltDetector.Variant.noStorageHeader));
+}
+
+@("LogDocument: a format whose creation reads the head is opened anew by first bytes that confirm it, its descriptions kept")
+unittest
+{
+    import formats.net.testing_utils : ethernet, etherIpv4, ipv4, protoUdp, udp;
+    import formats.pcap.format : PcapDetector, PcapField;
+    import formats.pcap.testing_utils : enhancedPacket, interfaceDescription, sectionHeader;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty_pcapng.pcapng");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    const fibexPath = writeTestFibex("log_document_empty_pcapng.xml");
+    scope (exit)
+        remove(fibexPath);
+    // Interface 1 of another link than interface 0: its frames are read only by the table of the head
+    const frame = ethernet(etherIpv4, ipv4(protoUdp, [10, 0, 0, 1], [10, 0, 0, 2], udp(30_501, 30_502, [1])));
+    const head = sectionHeader() ~ interfaceDescription(113) ~ interfaceDescription(1) ~ enhancedPacket(frame, 1, 1);
+    auto chosen = FormatChoice("pcap", new PcapDetector().detect(path, head).variant);
+    chosen.descriptions = fibexPath; // still read while the first bytes come
+    auto doc = openWithTestClock(path, chosen);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+
+    FormatChoice told;
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) {
+        assert(e.why == ReopenWanted.Why.formatTold);
+        told = e.told;
+        ++wanted;
+    });
+    appendTo(path, cast(string) head);
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 1 && told == chosen, "the same choice, its descriptions too");
+
+    auto reopened = new LogDocument(path, told);
+    scope (exit)
+        reopened.destroy();
+    waitIdle(reopened);
+    DocumentItem item;
+    assert(reopened.mainView.fetchItem(0, item) && item._message.text(PcapField.Protocol) == "UDP"w,
+        "interface 1 by its own link");
 }
 
 @("LogDocument: a format remembered with its variant stays so when its first bytes are of another format")

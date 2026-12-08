@@ -46,13 +46,23 @@ ubyte[] sectionHeader(bool bigEndian = false)
         ~ bytes32(0xFFFF_FFFF, bigEndian) ~ bytes32(0xFFFF_FFFF, bigEndian), bigEndian);
 }
 
-//! An interface description block; `tsresol` the option if_tsresol, -1 for none (microseconds)
-ubyte[] interfaceDescription(ushort linkType = 1, int tsresol = -1, bool bigEndian = false)
+//! An interface description block; `tsresol` the option if_tsresol, -1 for none (microseconds);
+//! `snapLength` 0 for none; `tsoffset` the option if_tsoffset in seconds, 0 for none
+ubyte[] interfaceDescription(ushort linkType = 1, int tsresol = -1, bool bigEndian = false, uint snapLength = 0,
+    long tsoffset = 0)
 {
-    ubyte[] body = bytes16(linkType, bigEndian) ~ bytes16(0, bigEndian) ~ bytes32(0, bigEndian);
+    ubyte[] body = bytes16(linkType, bigEndian) ~ bytes16(0, bigEndian) ~ bytes32(snapLength, bigEndian);
     if (tsresol >= 0)
-        body ~= bytes16(9, bigEndian) ~ bytes16(1, bigEndian) ~ cast(ubyte) tsresol ~ cast(const(ubyte)[]) [0, 0, 0]
-            ~ bytes16(0, bigEndian) ~ bytes16(0, bigEndian);
+        body ~= bytes16(9, bigEndian) ~ bytes16(1, bigEndian) ~ cast(ubyte) tsresol ~ cast(const(ubyte)[]) [0, 0, 0];
+    if (tsoffset != 0)
+    {
+        const offset = cast(ulong) tsoffset;
+        body ~= bytes16(14, bigEndian) ~ bytes16(8, bigEndian);
+        body ~= bigEndian ? bytes32(cast(uint)(offset >> 32), true) ~ bytes32(cast(uint) offset, true)
+            : bytes32(cast(uint) offset, false) ~ bytes32(cast(uint)(offset >> 32), false);
+    }
+    if (tsresol >= 0 || tsoffset != 0)
+        body ~= bytes16(0, bigEndian) ~ bytes16(0, bigEndian); // opt_endofopt
     return block(1, body, bigEndian);
 }
 

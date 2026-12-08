@@ -153,13 +153,17 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   `formats/net/packet`; `formats/net/packet` knows no container; `someip` knows neither. `formats/pcap/format`
   (`PcapFormat`, `PcapDetector`) puts them together. Text pieces go through
   `utils/short_line` (`ShortLine`, on the stack).
-- Everything the head of a file tells (pcap or pcapng, byte order of pcap, the unit of time,
-  the link type, whether the other interfaces of pcapng are like interface 0) is in the variant
-  (`CaptureSettings.variant`, `settingsOf`, `allVariants`; the link has 4 bits): the format
-  holds no head. pcapng guesses the byte order of each block by its length and trailer, then its type
-  (the bit of a local type left out), so a second section of another order is read; its interfaces are not: those of the head and the first
-  section are, a frame of a later section is read by them. If one of them is unlike interface 0,
-  the frames of every interface but 0 have no time and are shown in hex (`interface 1:`).
+- What the head of a file tells that splits it (pcap or pcapng, byte order of pcap, the unit of
+  time, the link type, whether the other interfaces of pcapng are like interface 0) is in the
+  variant (`CaptureSettings.variant`, `settingsOf`, `allVariants`; the link has 4 bits). The
+  interfaces of the head (`readInterfaces`, `InterfaceInfo`: link and its number, unit, `if_tsoffset`,
+  snap length; of the first section, `maxInterfaces` at most) are held by `PcapFormat`, built
+  in `create` (`FormatInfo.readsHead`): a frame of an interface in the table is read by it, of
+  another as the variant tells (interface 0's link and unit if all are alike, else hex with
+  `interface 1:` and no time). A link not read is named `link 147` in Proto. pcapng guesses
+  the byte order of each block by its length and trailer, then its type (the bit of a local
+  type left out), so a second section of another order is read; its interfaces are not: a frame
+  of a later section is read by those of the first.
   `create` refuses a head of another variant (a file written anew) and works with an empty one
   (a stream); a reopened ring whose head is gone is refused too (`docs/backlog.md`).
 - `scanCapture` gives control back after 1 MB of blocks that are no records (`maxSkipped`).
