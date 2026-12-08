@@ -117,13 +117,15 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   `formats/someip/services` (the model: types by index, `SomeipServices.find` by service, major
   version and method, else of any version; `SomeipServicesBuilder.finish` marks a type that
   contains itself unsupported (Tarjan's components, linear) and an array of values that may take
-  no bytes of no type, and sorts the elements of an enumeration by value for a binary search),
+  no bytes of no type, and sorts the elements of an enumeration by value, the members of a
+  tagged structure and tagged parameters by Data ID, for a binary search),
   `formats/someip/services_fibex` (the FIBEX reader: XML into drafts),
   `formats/someip/services_drafts` (drafts into the model, references across the files of a
   folder resolved at `finish`), `formats/someip/payload` (`describedValues`: which parameters a
   message carries; `appendSomeipValues`: `{Name: value, ...}`, `@nogc`, cut by
   `maxSomeipDepth`, `maxSomeipValues` and a full line (`full` of the payload builder), what
-  isn't decoded `?` and the rest after `+`). The
+  isn't decoded `?` and the rest after `+`; a tagged structure or tagged parameters (TLV) by
+  `Decoder.tagged`, a member of a length told by its tag by `Decoder.delimited`). The
   services are a parameter down to `appendSomeip`, never state; columns don't change with
   them (a name goes in the payload).
 - `.dlf` filter files: `formats/dlt/dlf`. FIBEX (non-verbose): `formats/dlt/fibex`

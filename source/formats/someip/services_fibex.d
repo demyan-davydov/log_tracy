@@ -208,10 +208,11 @@ final class SomeipServicesReader
                 holder.bitLength = numberOf(textOf(entities));
             break;
         case "DATA-ID":
-            if (d.inValue)
-                d.value.optional = true;
+            if (holder !is null)
+                holder.dataId = dataIdOf(textOf(entities));
             break;
         case "MANDATORY":
+            // Of a parameter or a member: a field's accessors may have one of their own
             if (d.inValue && isFalse(textOf(entities)))
                 d.value.optional = true;
             break;
@@ -351,6 +352,17 @@ struct Draft
     int* accessor; // the ID of the getter, setter or notifier being read
     bool inService, inMethod, inField, inValue, inDimension, inType, inElement, inCoding, inEventGroup;
     bool output; // the value is a return parameter
+}
+
+// The Data ID of `text`, past those of 12 bits (unsupported) if it isn't a number
+long dataIdOf(string text) pure @safe
+{
+    import std.conv : ConvException, to;
+
+    try
+        return text.to!uint;
+    catch (ConvException)
+        return uint.max;
 }
 
 // Whether the xs:boolean `text` is false: "false" or "0"
@@ -521,7 +533,7 @@ unittest
     assert(m.input[2].lengthField == 4, "a length field of 32 bits by default");
 }
 
-@("SomeipServicesReader: a bit field, optional members, a missing type: not decoded")
+@("SomeipServicesReader: bit fields as their whole type, members of Data IDs tagged; more bits, a missing type, an odd field not decoded")
 unittest
 {
     const services = parse(someipFibex(serviceInterface("S", 1, 1, methods(method("m", 1,
@@ -534,9 +546,12 @@ unittest
             ~ complexType("/T/Struct", "Struct", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 0)),
             coding("/Coding_Bits12", "Bits12", "A_UINT16", "", `<ho:BIT-LENGTH>12</ho:BIT-LENGTH>`)));
     const m = services.find(1, 1, 1);
-    assert(m.input[0].type == SomeipValue.noType, "4 bits of a byte");
-    assert(typeAt(services, m.input[1]).kind == SomeipTypeKind.unsupported, "12 bits of a UINT16");
-    assert(typeAt(services, m.input[2]).kind == SomeipTypeKind.unsupported, "tag, length, value");
+    assert(m.input[0].type != SomeipValue.noType, "4 bits of a byte: the byte (SOME/IP)");
+    assert(typeAt(services, m.input[1]).kind == SomeipTypeKind.unsigned, "12 bits of a UINT16: the UINT16");
+    const optional = typeAt(services, m.input[2]);
+    assert(optional.kind == SomeipTypeKind.structure && optional.tagged, "tag, length, value");
+    assert(optional.members[0].dataId == 1);
+    assert(m.input[2].lengthField == 4, "a tagged structure has a length field, 32 bits unless told");
     assert(m.input[3].type == SomeipValue.noType);
     assert(m.input[4].type == SomeipValue.noType, "a length field of 12 bits");
 }
@@ -595,5 +610,48 @@ unittest
     const bit = typeAt(services, m.input[3]);
     assert(bit.kind == SomeipTypeKind.boolean && bit.size == 1, "a boolean takes a byte, its bits told 1");
     assert(m.input[1].order == SomeipOrder.little);
-    assert(typeAt(services, m.input[2]).kind == SomeipTypeKind.unsupported, "not mandatory: tag, length, value");
+    assert(typeAt(services, m.input[2]).kind == SomeipTypeKind.unsupported, "not mandatory with no Data ID");
 }
+
+@("SomeipServicesReader: Data IDs of some members only, of a union, not mandatory with none, past 12 bits: unsupported")
+unittest
+{
+    const optionalTag = dataId(1) ~ `<fx:MANDATORY>false</fx:MANDATORY>`;
+    const services = parse(someipFibex(serviceInterface("S", 1, 1, methods(method("m", 1,
+            input("mixed", "/T/Mixed", 0) ~ input("union", "/T/Union", 1) ~ input("optional", "/T/Optional", 2)
+            ~ input("wide", "/T/Wide", 3) ~ input("bare", "/T/Bare", 4, utilization(lengthField: 0))))),
+            commonTypes("UINT8")
+            ~ complexType("/T/Mixed", "Mixed", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 0, dataId(1))
+                ~ member("b", "/CommonDatatype_UINT8", 1))
+            ~ complexType("/T/Union", "Union", "UNION", member("a", "/CommonDatatype_UINT8", 0, dataId(1)))
+            ~ complexType("/T/Optional", "Optional", "STRUCTURE",
+                member("a", "/CommonDatatype_UINT8", 0, `<fx:MANDATORY>false</fx:MANDATORY>`))
+            ~ complexType("/T/Wide", "Wide", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 0, dataId(0x1000)))
+            ~ complexType("/T/Bare", "Bare", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 0, optionalTag))));
+    const m = services.find(1, 1, 1);
+    with (SomeipTypeKind)
+    {
+        assert(typeAt(services, m.input[0]).kind == unsupported, "Data IDs for all members or none");
+        assert(typeAt(services, m.input[1]).kind == unsupported, "a union selects by its type field");
+        assert(typeAt(services, m.input[2]).kind == unsupported, "optional with no tag");
+        assert(typeAt(services, m.input[3]).kind == unsupported, "a Data ID has 12 bits");
+    }
+    assert(m.input[4].type == SomeipValue.noType, "a tagged structure must have a length field");
+}
+
+@("SomeipServicesReader: members of a tagged structure and tagged parameters sorted by Data ID; some parameters only: none decoded")
+unittest
+{
+    const services = parse(someipFibex(serviceInterface("S", 1, 1, methods(
+            method("tagged", 1, input("x", "/CommonDatatype_UINT8", 0, dataId(9))
+                ~ input("y", "/CommonDatatype_UINT8", 1, dataId(2))),
+            method("mixed", 2, input("x", "/CommonDatatype_UINT8", 0, dataId(9))
+                ~ input("y", "/CommonDatatype_UINT8", 1)))),
+            commonTypes("UINT8")));
+    const tagged = services.find(1, 1, 1);
+    assert(tagged.input[0].name == "y" && tagged.input[0].dataId == 2 && tagged.input[1].name == "x");
+    const mixed = services.find(1, 1, 2);
+    assert(mixed.input[0].type == SomeipValue.noType && mixed.input[1].type == SomeipValue.noType);
+    assert(mixed.input[0].dataId == SomeipValue.noDataId, "decoded by position: ? from the first byte");
+}
+

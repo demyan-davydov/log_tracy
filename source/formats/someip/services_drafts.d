@@ -2,9 +2,11 @@
 //! of the file: a type, a coding) and the model they make (formats/someip/services): the
 //! references resolved across all the files read, the parameters by position, the sizes of
 //! the length, type and array fields SOME/IP has by default where not told, a field as the
-//! methods of its getter, setter and notifier. A bit field, a structure of optional members
-//! (tag, length, value), a field of length of no whole bytes or a type of no known kind is
-//! unsupported: a payload is decoded up to it.
+//! methods of its getter, setter and notifier. A bit field is read as its whole type (SOME/IP
+//! sends it so). A structure whose members all have a Data ID is tagged (tag, length, value),
+//! and so are parameters that all have one. Data IDs of some members only, of a union or a
+//! typedef, a member not mandatory without one, a field of length of no whole bytes, more bits
+//! than a type has or a type of no known kind is unsupported: a payload is decoded up to it.
 module formats.someip.services_drafts;
 
 import formats.someip.services;
@@ -27,7 +29,8 @@ struct ValueDraft
     int lengthField = -1, arrayLengthField = -1, typeField = -1; // bits, -1 not told
     uint bitLength;
     DimensionDraft[] dimensions;
-    bool optional; // a member of a tag (DATA-ID) or not mandatory
+    long dataId = -1; // of its tag (DATA-ID), -1 for none
+    bool optional; // not mandatory
 }
 
 //! A method or an event
@@ -116,10 +119,10 @@ struct Builder
 
             foreach (ref m; s.methods)
                 if (m.hasId)
-                    add(m.id, m.name, valuesOf(m.input, indices), valuesOf(m.output, indices));
+                    add(m.id, m.name, parametersOf(m.input, indices), parametersOf(m.output, indices));
             foreach (ref f; s.fields)
             {
-                auto value = [valueOf(f.value, indices)];
+                auto value = parametersOf([f.value], indices);
                 if (f.getter >= 0)
                     add(f.getter, f.value.name ~ ".get", null, value);
                 if (f.setter >= 0)
@@ -188,11 +191,14 @@ struct Builder
             default:
                 break;
             }
-            foreach (ref m; t.members)
-                if (m.optional)
-                    type.kind = SomeipTypeKind.unsupported; // tag, length, value: not read yet
+            // Tag, length, value: of all members or none (SOME/IP); a union selects its member
+            // by its type field, a typedef has no tags
+            const tags = tagsOf(t.members);
+            if (tags == Tags.mixed || tags == Tags.all && type.kind != SomeipTypeKind.structure)
+                type.kind = SomeipTypeKind.unsupported;
+            type.tagged = tags == Tags.all;
             if (withMembers && type.kind != SomeipTypeKind.unsupported)
-                type.members = valuesOf(t.members, indices);
+                type.members = valuesOf(t.members, indices, type.tagged);
             break;
         default:
             break;
@@ -200,8 +206,22 @@ struct Builder
         return type;
     }
 
-    // `values` by their position
-    SomeipValue[] valuesOf(const(ValueDraft)[] values, const uint[string] indices)
+    // The parameters `values`: tagged if all have a Data ID; none decoded if some have one only
+    SomeipValue[] parametersOf(const(ValueDraft)[] values, const uint[string] indices)
+    {
+        const tags = tagsOf(values);
+        auto parameters = valuesOf(values, indices, tags == Tags.all);
+        if (tags == Tags.mixed)
+            foreach (ref p; parameters)
+            {
+                p.type = SomeipValue.noType;
+                p.dataId = SomeipValue.noDataId;
+            }
+        return parameters;
+    }
+
+    // `values` by their position; `tagged` if their tags tell their lengths
+    SomeipValue[] valuesOf(const(ValueDraft)[] values, const uint[string] indices, bool tagged = false)
     {
         import std.algorithm : map, sort, SwapStrategy;
         import std.array : array;
@@ -209,17 +229,21 @@ struct Builder
 
         auto order = iota(values.length).array;
         sort!((a, b) => values[a].position < values[b].position, SwapStrategy.stable)(order);
-        return order.map!(i => valueOf(values[i], indices)).array;
+        return order.map!(i => valueOf(values[i], indices, tagged)).array;
     }
 
-    // The value of `v`, its fields of their sizes as SOME/IP has them by default if not told
-    SomeipValue valueOf(ref const ValueDraft v, const uint[string] indices)
+    // The value of `v`, its fields of their sizes as SOME/IP has them by default if not told;
+    // `tagged`: a member of a tagged structure or a tagged parameter, its tag tells the length of
+    // it (of its outer dimension), its own length field may be told none (SOME/IP)
+    SomeipValue valueOf(ref const ValueDraft v, const uint[string] indices, bool tagged = false)
     {
         import std.algorithm : sort, SwapStrategy;
 
         SomeipValue value;
         value.name = v.name;
         value.order = v.bigEndian < 0 ? SomeipOrder.inherited : v.bigEndian ? SomeipOrder.big : SomeipOrder.little;
+        if (v.dataId >= 0 && v.dataId <= maxDataId)
+            value.dataId = cast(ushort) v.dataId;
         const index = v.typeRef in indices;
         if (index is null)
             return value; // noType
@@ -243,15 +267,23 @@ struct Builder
             value.length = v.bitLength ? v.bitLength / 8 : shallow.length;
             break;
         case SomeipTypeKind.structure:
-            value.lengthField = bytesOf(v.lengthField, 0);
+            // A tagged one has a length field (SOME/IP), its members' of wire type 4 its size
+            value.lengthField = bytesOf(v.lengthField, shallow.tagged ? 32 : 0);
+            if (shallow.tagged && !value.lengthField && !(tagged && !v.dimensions.length))
+                ok = false;
             break;
         case SomeipTypeKind.union_:
             value.lengthField = bytesOf(v.lengthField, 32);
             value.typeField = bytesOf(v.typeField, 32);
             break;
         case SomeipTypeKind.boolean, SomeipTypeKind.unsigned, SomeipTypeKind.signed,
-                SomeipTypeKind.floating, SomeipTypeKind.enumeration:
-            // A bit field: not read yet
+                SomeipTypeKind.enumeration:
+            // A bit field is sent as its whole type (SOME/IP); more bits than it has: unknown
+            if (v.bitLength > shallow.size * 8)
+                ok = false;
+            break;
+        case SomeipTypeKind.floating:
+            // Bit fields are integers: a float of other bits is unknown
             if (v.bitLength && v.bitLength != shallow.size * 8)
                 ok = false;
             break;
@@ -270,13 +302,13 @@ struct Builder
         bool allFixed = true;
         foreach (ref d; dimensions)
             allFixed = allFixed && isFixed(d);
-        foreach (d; dimensions)
+        foreach (i, d; dimensions)
         {
             // A fixed one has a length field only if told; a dynamic one must have one (SOME/IP):
             // told none, its count is unknown
             const fixed = isFixed(d);
             const lengthField = bytesOf(fixed && !allFixed ? -1 : v.arrayLengthField, fixed ? 0 : 32);
-            if (!fixed && !lengthField)
+            if (!fixed && !lengthField && !(tagged && i == 0))
                 ok = false;
             value.dimensions ~= SomeipDimension(fixed ? d.maximum : 0, lengthField, fixed);
         }
@@ -304,8 +336,32 @@ void baseByCoding(ref const CodingDraft coding, ref SomeipType type)
         if (type.fixedLength && coding.bitLength > 16)
             type.length = coding.bitLength / 8;
     }
-    else if (coding.bitLength && coding.bitLength != type.size * 8)
-        type.kind = SomeipTypeKind.unsupported; // a bit field: not read yet
+    else if (type.kind == SomeipTypeKind.floating ? coding.bitLength && coding.bitLength != type.size * 8
+            : coding.bitLength > type.size * 8)
+        type.kind = SomeipTypeKind.unsupported; // a bit field is sent as its whole type (SOME/IP)
+}
+
+enum maxDataId = 0xFFF; // of 12 bits
+
+// Whether values have a Data ID
+enum Tags
+{
+    none,
+    all,
+    mixed, //< some only, or one past 12 bits, or one not mandatory without one
+}
+
+Tags tagsOf(const(ValueDraft)[] values) pure nothrow @nogc @safe
+{
+    size_t tagged;
+    foreach (ref v; values)
+    {
+        if (v.dataId > maxDataId || v.optional && v.dataId < 0)
+            return Tags.mixed;
+        if (v.dataId >= 0)
+            tagged++;
+    }
+    return !tagged ? Tags.none : tagged == values.length ? Tags.all : Tags.mixed;
 }
 
 // `type` of the base type of its name: UINT8, A_INT32, FLOAT64, BOOL, STRINGUTF8DYNAMIC...
