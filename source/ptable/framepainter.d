@@ -335,19 +335,22 @@ final class FramePainter
         }
     }
 
-    // The backs of the cells in `area` that have fragments, the others are not even given a context
+    // The backs of the cells in `area` that have fragments or whose column has a back of its own, the others are not even given a context
     private void paintCellBacks(Canvas canvas, Entry* e, ref const RowContext row, ref const Placements p, ref const Panes panes, Pin area)
     {
-        if (e.data.fragments.length == 0)
-            return;
         foreach (c; p.columns)
-            if (c.area == area && c.defIndex < e.data.fragments.length && e.data.fragments[c.defIndex].length)
-            {
-                const cell = _rows.cellInputAt(e, row, c.defIndex);
-                const place = cellIn(c, row.area);
-                const state = DrawState(place, seenOf(place, panes[area]), row.state);
-                _store.columns.column(c.defIndex).drawBack(canvas, cell, state);
-            }
+        {
+            if (c.area != area)
+                continue;
+            auto column = _store.columns.column(c.defIndex);
+            const marked = c.defIndex < e.data.fragments.length && e.data.fragments[c.defIndex].length;
+            if (!marked && !column.alwaysBack)
+                continue;
+            const cell = _rows.cellInputAt(e, row, c.defIndex);
+            const place = cellIn(c, row.area);
+            const state = DrawState(place, seenOf(place, panes[area]), row.state);
+            column.drawBack(canvas, cell, state);
+        }
     }
 
     private void paintCellOf(Canvas canvas, Entry* e, ref const RowContext row, ref const Placement c, ref const Panes panes, ref const Picked picked)

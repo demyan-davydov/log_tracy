@@ -311,6 +311,9 @@ unittest
     ctx.column = columnColumn;
     ctx.data = &cell;
     ctx.area = Rect(0, 0, 60, 16);
+    const input = inputOf(ctx);
+    const state = stateOf(ctx);
+    columnColumn.drawBack(canvas, input, state);
     paintAll(canvas, painter, ctx);
     assert(canvas.calls == ["fill", "text:Whatever"], "the plate of a Fatal and the text: the line right of the cell is not a part of it");
 }
@@ -347,12 +350,14 @@ unittest
     const error = CellData("Error"w, packMarks(LogMarks(LogLevel.Error)));
     CellInput cell;
     cell.data = &error;
+    column.drawBack(canvas, cell, state);
     column.draw(canvas, cell, state);
     assert(canvas.calls == ["text"] && canvas.colors == [palette.error], "the red of an Error, not the ink of the selection");
 
     canvas = new Inks;
     const fatal = CellData("Fatal"w, packMarks(LogMarks(LogLevel.Fatal)));
     cell.data = &fatal;
+    column.drawBack(canvas, cell, state);
     column.draw(canvas, cell, state);
     assert(canvas.calls == ["round", "text"] && canvas.colors == [palette.fatalBg, palette.fatalText], "the rounded plate of a Fatal, on a selected row too");
 }

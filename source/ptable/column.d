@@ -103,6 +103,9 @@ class TableColumn
     /// through `cellParts`)
     Rebindable!(immutable CellPartsExtractor) parts;
 
+    /// `drawBack` is asked of every cell of the column, not only of a cell that has fragments: it has a back of its own (a badge)
+    bool alwaysBack;
+
     this(ColumnDef def)
     {
         this.def = def;
@@ -127,8 +130,8 @@ class TableColumn
         return CellLayout.init;
     }
 
-    /// The back of the cell under the text selected (the table draws the selection between the two): what its fragments mark. Asked only of
-    /// a cell that has fragments
+    /// The back of the cell under the text selected (the table draws the selection between the two): what its fragments mark, a badge. Asked only of
+    /// a cell that has fragments, of every cell of a column with `alwaysBack`
     void drawBack(Canvas canvas, ref const CellInput cell, ref const DrawState state) {}
 
     /// The text of the part [from, to) of what the cell shows for the clipboard; `inFull`: the cell selected whole gives its full text, the head a

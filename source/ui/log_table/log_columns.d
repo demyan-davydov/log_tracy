@@ -123,12 +123,13 @@ final class IndexColumn : TextColumn
 }
 
 /// The level column: the louder levels are bold and in the color of the level, a Fatal one is a rounded badge; a selected row keeps
-/// both (ux.md 27)
+/// both (ux.md 27). The badge is the back of the cell: the text selected is seen over it
 final class LevelColumn : TextColumn
 {
     this(ColumnDef def, LogLook look, TextMeasurer measurer = null)
     {
         super(def, look, measurer);
+        alwaysBack = true;
     }
 
     /// The bold font must have the metrics of the column's (the same size): the row's height does not depend on its data
@@ -137,23 +138,26 @@ final class LevelColumn : TextColumn
         return levelFontOf(marksOf(cell).level);
     }
 
-    override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
+    // The color of the style, the badge of a Fatal, then what the fragments mark
+    override void drawBack(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
         fillBack(canvas, state);
-        if (cell.data is null || cell.data.text.length == 0)
-            return;
-        const palette = look.palette;
-        const level = marksOf(cell).level;
-        if (level == LogLevel.Fatal)
+        if (cell.data !is null && cell.data.text.length != 0 && marksOf(cell).level == LogLevel.Fatal)
         {
             // the badge grows with the font: its paddings and its corners are fractions of the line
             const spot = spotOf(cell, state.area, state.clip);
             const side = round(4 * unit), inset = max(1.0, round(unit));
             const width = measurer !is null ? measurer.width(spot.font, cell.data.text) : 0;
             const plate = Rect(spot.x - side, spot.top + inset, round(width) + 2 * side, spot.line - 2 * inset);
-            canvas.fillRoundRect(plate, plate.h / 4, palette.fatalBg);
+            canvas.fillRoundRect(plate, plate.h / 4, look.palette.fatalBg);
         }
-        drawText(canvas, cell, state, levelInkOf(palette, level));
+        super.drawBack(canvas, cell, state);
+    }
+
+    override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
+    {
+        if (cell.data !is null && cell.data.text.length != 0)
+            drawText(canvas, cell, state, levelInkOf(look.palette, marksOf(cell).level));
     }
 }
 
