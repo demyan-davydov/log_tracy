@@ -414,7 +414,7 @@ Description: viewer of DLT and text logs
 `;
 }
 
-/// The licenses of the libraries built into the program, which their binary distributions must
+/// The licenses of the libraries and fonts built into the program, which their binary distributions must
 /// carry: in every distribution, next to the program (in the Resources of the macOS bundle).
 export const noticesFile = "THIRD-PARTY-NOTICES.txt";
 

@@ -353,8 +353,9 @@ test("bench passes everything after it to scripts/utils/bench.mjs, its --help to
     assert.throws(() => parseCommand(["--release", "bench"]), /bench comes first/);
 });
 
-test("the notices of the licenses are in the repository, with every library built into the program", () => {
+test("the notices of the licenses are in the repository, with every library and font built into the program", () => {
     const notices = readFileSync(noticesFile, "utf8");
-    for (const name of ["PCRE2", "University of Cambridge", "Zoltan Herczeg", "pcre2-d", "dxml"])
+    for (const name of ["PCRE2", "University of Cambridge", "Zoltan Herczeg", "pcre2-d", "dxml",
+        "JetBrains Mono Project Authors", "SIL OPEN FONT LICENSE"])
         assert.match(notices, new RegExp(name), name);
 });
