@@ -680,7 +680,9 @@ unittest
     auto canvas = new Fills;
     paintAll(canvas, painter, ctx);
     assert(canvas.calls == ["fill", "text:7"], "the background and the text");
-    assert(canvas.colors[0] == Color(0xee, 0xe6, 0xd4) && canvas.colors[1] == Color(255, 0, 0));
+    import ui.log_table.log_look : LogPalette;
+
+    assert(canvas.colors[0] == LogPalette.init.found && canvas.colors[1] == LogPalette.init.error, "the colors the style names");
     row.state.selected = true;
     canvas = new Fills;
     paintAll(canvas, painter, ctx);
