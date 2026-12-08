@@ -4,6 +4,7 @@ module formats.dlt.format;
 
 import formats.dlt.protocol;
 import formats.dlt.fibex : Fibex;
+import formats.someip.services : SomeipServices;
 import formats.dlt.parser : parseDltItem;
 import formats.dlt.file_transfer : dltMayBeTransferAt, dltTransferOf;
 import formats.dlt.parser : VerboseStart, findVerboseStart, storageSizeOf;
@@ -26,13 +27,14 @@ bool takesFibex(const(LogFormat) format) pure nothrow @nogc
     return cast(const(DltFormat)) format !is null;
 }
 
-//! @brief `format` decoding by `fibex` (none for null): the same records, the bytes split the
-//! same way, non-verbose messages decoded another way
+//! @brief `format` decoding by `fibex` and the SOME/IP `services` of the same files (none for
+//! null): the same records, the bytes split the same way, non-verbose messages and SOME/IP in
+//! network traces decoded another way
 //! @returns null if `format` takes no FIBEX (takesFibex)
-LogFormat withFibex(const(LogFormat) format, immutable Fibex fibex) pure nothrow
+LogFormat withFibex(const(LogFormat) format, immutable Fibex fibex, immutable SomeipServices services = null) pure nothrow
 {
     const dlt = cast(const(DltFormat)) format;
-    return dlt is null ? null : new DltFormat(dlt.hasStorageHeader, fibex);
+    return dlt is null ? null : new DltFormat(dlt.hasStorageHeader, fibex, services);
 }
 
 //! DLT messages, with a storage header (DLT files) or without one (streams).
@@ -41,20 +43,30 @@ LogFormat withFibex(const(LogFormat) format, immutable Fibex fibex) pure nothrow
 //! Both versions of the protocol and of the storage header, mixed in any way.
 //! A message its writer cut into numbered parts is one record (formats/dlt/parts); the
 //! messages of a file sent in the log are told (formats/dlt/file_transfer). Non-verbose
-//! messages are decoded by the FIBEX of the format, if it has one (formats/dlt/fibex).
+//! messages are decoded by the FIBEX of the format, if it has one (formats/dlt/fibex), and the
+//! payloads of SOME/IP in network traces by the services of it (formats/someip/payload).
 final class DltFormat : LogFormat, PartedFormat, TransferringFormat
 {
     private immutable bool _hasStorageHeader;
     private immutable Fibex _fibex; // read concurrently: never changed
+    private immutable SomeipServices _services; // likewise
 
     //! The most bytes scanRecords() skips looking for a storage header before
     //! returning control to the caller
     enum size_t maxHeaderScan = 1024 * 1024;
 
-    this(bool hasStorageHeader = true, immutable Fibex fibex = null) pure nothrow @nogc @safe
+    this(bool hasStorageHeader = true, immutable Fibex fibex = null, immutable SomeipServices services = null)
+        pure nothrow @nogc @safe
     {
         _hasStorageHeader = hasStorageHeader;
         _fibex = fibex;
+        _services = services;
+    }
+
+    //! The SOME/IP services the payloads of network traces are decoded by, null if none
+    immutable(SomeipServices) services() const pure nothrow @nogc
+    {
+        return _services;
     }
 
     //! The FIBEX non-verbose messages are decoded by, null if none
@@ -178,7 +190,7 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat
 
     override bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc
     {
-        return parseDltItem!wchar(msg, record, _hasStorageHeader, _fibex);
+        return parseDltItem!wchar(msg, record, _hasStorageHeader, _fibex, _services);
     }
 
     override ubyte marksOf(const(ubyte)[] data, size_t offset) const nothrow @nogc

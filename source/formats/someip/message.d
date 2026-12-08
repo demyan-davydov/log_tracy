@@ -2,11 +2,15 @@
 //! method, client, session, interface version, type, return code) and its payload in hex; a
 //! message of Service Discovery as its entries with their endpoints; the magic cookies of TCP. And
 //! the header alone (`readSomeipHeader`: its level, type, return code) for a format that shows it
-//! in columns, with the text of the rest (`SomeipText.body`). Allocates nothing: the text goes into the payload builder of a record. A message without
-//! its description (FIBEX) is all this module knows; network order, as SOME/IP sends it.
+//! in columns, with the text of the rest (`SomeipText.body`). Allocates nothing: the text goes
+//! into the payload builder of a record. With the descriptions of the services (FIBEX), a
+//! method is named and its payload decoded (formats/someip/payload); network order, as SOME/IP
+//! sends it.
 module formats.someip.message;
 
 import log_core.log_level : LogLevel;
+import formats.someip.payload : appendSomeipValues, describedValues;
+import formats.someip.services : SomeipMethod, SomeipServices, SomeipValue;
 import utils.short_line : ShortLine;
 
 //! The size of the header of every SOME/IP message
@@ -127,8 +131,11 @@ enum SomeipText : ubyte
 }
 
 //! Appends the SOME/IP message at the start of `data` as text, and the bytes after it in hex.
+//! A method `services` describe is named (`Service.method`), its payload decoded if its type
+//! carries parameters (`describedValues`).
 //! @returns false, appending nothing, if `data` is not a SOME/IP message (`isSomeip`)
-bool appendSomeip(Builder)(ref Builder builder, const(ubyte)[] data, SomeipText text = SomeipText.full) nothrow @nogc
+bool appendSomeip(Builder)(ref Builder builder, const(ubyte)[] data, SomeipText text = SomeipText.full,
+    const SomeipServices services = null) nothrow @nogc
 {
     SomeipHeader h;
     if (!readSomeipHeader(data, h))
@@ -150,11 +157,26 @@ bool appendSomeip(Builder)(ref Builder builder, const(ubyte)[] data, SomeipText 
         appendServiceDiscovery(builder, h.session, payload, full);
         break;
     case SomeipKind.rpc:
+        const described = services is null ? null : services.find(h.service, h.interfaceVersion, h.method);
         ShortLine t;
         if (full)
         {
             h.putType(t);
-            t.put(" ").hex(h.service, 4).put(".").hex(h.method, 4).put(" ");
+            t.put(" ").hex(h.service, 4).put(".").hex(h.method, 4);
+            builder.appendAscii(t.text);
+            t = ShortLine.init;
+        }
+        // Named in a body too: the column of the service has only its number
+        if (described !is null)
+        {
+            // A name the file doesn't give is left out, with its dot
+            const service = described.serviceName, method = described.name;
+            if (service.length)
+                builder.appendUtf8(service);
+            if (service.length && method.length)
+                builder.appendAscii(".", false);
+            if (method.length)
+                builder.appendUtf8(method, !service.length);
         }
         t.put("v").dec(h.interfaceVersion);
         t.put(" client ").hex(h.client, 4).put(" session ").hex(h.session, 4);
@@ -164,7 +186,10 @@ bool appendSomeip(Builder)(ref Builder builder, const(ubyte)[] data, SomeipText 
             h.putReturnCode(t);
         }
         builder.appendAscii(t.text);
-        if (payload.length)
+        const(SomeipValue)[] values;
+        if (described !is null && describedValues(h.type, h.returnCode, *described, values))
+            appendSomeipValues(builder, services, values, payload);
+        else if (payload.length)
         {
             ShortLine count;
             count.put("[").dec(payload.length).put("]");
@@ -467,12 +492,12 @@ private:
     }
 
     // The text `appendSomeip` makes of `data`, null if it refuses it (and appends nothing)
-    string textOf(const(ubyte)[] data, SomeipText text = SomeipText.full)
+    string textOf(const(ubyte)[] data, SomeipText text = SomeipText.full, const SomeipServices services = null)
     {
         LogMessage!char msg;
         msg.beginRecord();
         auto builder = msg.payloadBuilder();
-        const taken = appendSomeip(builder, data, text);
+        const taken = appendSomeip(builder, data, text, services);
         builder.storePayload();
         assert(taken || msg.payloadText.length == 0, "refused, yet appended: " ~ msg.payloadText);
         return taken ? msg.payloadText.idup : null;
@@ -658,4 +683,44 @@ unittest
     assert(textOf(sd, SomeipText.body) == "session 0x0005 flags 0xC0: Offer 0x007B v1.0 inst 0x0001 ttl 3",
         textOf(sd, SomeipText.body));
     assert(textOf(message(0xFFFF, 0x0000, 0xDEAD, 0xBEEF, 0x01, 0x00, [], 1, 1, 8), SomeipText.body) == "");
+}
+
+@("appendSomeip: a method its services describe is named and its payload decoded, in a body too")
+unittest
+{
+    import formats.someip.services_fibex : SomeipServicesReader;
+    import formats.someip.testing_utils;
+
+    auto reader = new SomeipServicesReader;
+    reader.read(someipFibex(serviceInterface("TestService", 123, 1, events(event("TimeEvent", 32_773,
+            input("Timestamp", "/CommonDatatype_INT64", 0, utilization())))), commonTypes("INT64")));
+    const services = reader.finish();
+    const ubyte[] payload = [0x00, 0x00, 0x01, 0x88, 0x01, 0xc3, 0xc4, 0x1d];
+    const data = message(0x007B, 0x8005, 0, 0xE38C, 0x02, 0, payload);
+    assert(textOf(data, SomeipText.full, services) == "Notification 0x007B.0x8005 TestService.TimeEvent v1"
+        ~ " client 0x0000 session 0xE38C {Timestamp: 1683656786973}", textOf(data, SomeipText.full, services));
+    assert(textOf(data, SomeipText.body, services)
+        == "TestService.TimeEvent v1 client 0x0000 session 0xE38C {Timestamp: 1683656786973}",
+        "the service named too: its column has only its number");
+
+    const error = message(0x007B, 0x8005, 0, 1, 0x81, 0x01, payload);
+    assert(textOf(error, SomeipText.full, services) == "Error 0x007B.0x8005 TestService.TimeEvent v1"
+        ~ " client 0x0000 session 0x0001 E_NOT_OK [8] 00000188 01C3C41D", "an error: named, its payload in hex");
+    const other = message(0x007B, 0x8006, 0, 1, 0x02, 0, payload);
+    assert(textOf(other, SomeipText.full, services)
+        == "Notification 0x007B.0x8006 v1 client 0x0000 session 0x0001 [8] 00000188 01C3C41D", "no description");
+}
+
+@("appendSomeip: a service of no name gives the method's alone, no dot")
+unittest
+{
+    import formats.someip.services_fibex : SomeipServicesReader;
+    import formats.someip.testing_utils;
+
+    auto reader = new SomeipServicesReader;
+    reader.read(someipFibex(serviceInterface("", 123, 1, events(event("TimeEvent", 32_773, ""))), ""));
+    const services = reader.finish();
+    const data = message(0x007B, 0x8005, 0, 1, 0x02, 0, []);
+    assert(textOf(data, SomeipText.full, services) == "Notification 0x007B.0x8005 TimeEvent v1"
+        ~ " client 0x0000 session 0x0001 {}", textOf(data, SomeipText.full, services));
 }

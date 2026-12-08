@@ -2,11 +2,14 @@
 //! protocol in columns; SOME/IP over UDP or TCP read message by message (service, method, type,
 //! return code in columns, the rest in the payload), any other payload in hex. The settings the
 //! head of a file tells (CaptureSettings: byte order, unit of time, link type) are the variant.
+//! The payloads of SOME/IP are decoded by the services of a FIBEX, if the format has them
+//! (withServices, formats/someip/payload).
 module formats.pcap.format;
 
 import formats.net.packet;
 import formats.pcap.capture;
 import formats.someip.message;
+import formats.someip.services : SomeipServices;
 import log_core.log_format;
 import log_core.log_level : LogLevel;
 import log_core.log_message : LogMessage, TimeKind;
@@ -28,13 +31,36 @@ enum PcapField
     ReturnCode,
 }
 
+//! @returns true if the records of `format` can be decoded by SOME/IP services (withServices)
+bool takesServices(const(LogFormat) format) pure nothrow @nogc
+{
+    return cast(const(PcapFormat)) format !is null;
+}
+
+//! @brief `format` decoding the payloads of SOME/IP by `services` (none for null): the same
+//! records, the bytes split the same way
+//! @returns null if `format` takes no services (takesServices)
+LogFormat withServices(const(LogFormat) format, immutable SomeipServices services) pure nothrow
+{
+    const pcap = cast(const(PcapFormat)) format;
+    return pcap is null ? null : new PcapFormat(pcap._settings, services);
+}
+
 final class PcapFormat : LogFormat
 {
     private CaptureSettings _settings;
+    private immutable SomeipServices _services; // read concurrently: never changed
 
-    this(CaptureSettings settings) pure nothrow @nogc @safe
+    this(CaptureSettings settings, immutable SomeipServices services = null) pure nothrow @nogc @safe
     {
         _settings = settings;
+        _services = services;
+    }
+
+    //! The SOME/IP services payloads are decoded by, null if none
+    immutable(SomeipServices) services() const pure nothrow @nogc
+    {
+        return _services;
     }
 
     override FormatInfo info() const pure nothrow @nogc
@@ -146,7 +172,8 @@ final class PcapFormat : LogFormat
             {
                 if (written)
                     builder.appendAscii("|");
-                appendSomeip(builder, message[0 .. size], inColumns ? SomeipText.body : SomeipText.full);
+                appendSomeip(builder, message[0 .. size], inColumns ? SomeipText.body : SomeipText.full,
+                    _services);
                 written = true;
             }
             at += size;
@@ -480,4 +507,34 @@ unittest
     LogMessage!wchar msg;
     auto format = formatOf(pcapHeader());
     assert(!format.decode(msg, [1, 2, 3]));
+}
+
+@("withServices: the same capture, SOME/IP payloads decoded by the services; none for null")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+    import formats.someip.services_fibex : SomeipServicesReader;
+    import formats.someip.testing_utils;
+
+    auto reader = new SomeipServicesReader;
+    reader.read(someipFibex(serviceInterface("Climate", 0x1234, 1, methods(method("setTemperature", 1,
+            input("zone", "/CommonDatatype_UINT8", 0) ~ input("degrees", "/CommonDatatype_INT8", 1)))),
+            commonTypes("UINT8", "INT8")));
+    const services = reader.finish();
+    const data = pcapOf(udpFrame(someip(0x1234, 0x0001, 0x0010, 0x0001, 0x00, 0, [0x02, 0xFB])));
+    assert(takesServices(formatOf(data)) && !takesServices(new PlainTextFormat()));
+    assert(withServices(new PlainTextFormat(), services) is null);
+
+    auto described = cast(PcapFormat) withServices(formatOf(data), services);
+    assert(described !is null && described.services is services);
+    size_t[1] offsets;
+    described.scanRecords(data, 0, offsets[], true);
+    LogMessage!wchar msg;
+    assert(described.decode(msg, described.recordAt(data, offsets[0])));
+    assert(msg.number(PcapField.Service) == 0x1234, "the columns as they were");
+    assert(msg.payloadText == "Climate.setTemperature v1 client 0x0010 session 0x0001 {zone: 2, degrees: -5}"w);
+
+    auto plain = cast(PcapFormat) withServices(described, null);
+    assert(plain.services is null && plain.decode(msg, plain.recordAt(data, offsets[0])));
+    assert(msg.payloadText == "v1 client 0x0010 session 0x0001 [2] 02FB"w);
 }

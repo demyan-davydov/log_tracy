@@ -33,9 +33,16 @@
   the records (`FormatChange.records`: the file read anew), the descriptions only the
   decoding (`FormatChange.decoding`: `Document.loadDescriptions`). No format knows another; a format that
   takes descriptions must keep its records, parts and transfers the same whatever they are.
-- A format may decode by a file of descriptions (`FormatChoice.descriptions`, a FIBEX for DLT):
+- A format may decode by a file of descriptions (`FormatChoice.descriptions`: a FIBEX of DLT
+  messages and SOME/IP services for DLT, of SOME/IP services for pcap):
   `formats/registry.takesDescriptions` and `withDescriptions` are what the other packages ask,
-  never a cast to the concrete format; `formats/dlt/format.takesFibex`/`withFibex` behind them.
+  never a cast to the concrete format; `formats/dlt/format.takesFibex`/`withFibex` and
+  `formats/pcap/format.takesServices`/`withServices` behind them. Each format gets only its
+  part: no type holds both, and no format knows another's. `formats/descriptions`
+  (`readDescriptionFiles`) walks a file or the `*.xml` of a folder, reading each file once and
+  giving its text to independent readers (`formats/dlt/fibex.FibexReader`,
+  `formats/someip/services_fibex.SomeipServicesReader`; what they share of XML is
+  `formats/fibex_xml`); a file of nothing the format decodes by is refused.
   `withDescriptions` reads the file on the caller's thread and may be stopped (its `stop`,
   asked between the files of a folder and every few thousand XML entities: null then). A
   document reads them on a thread of its own (`Document.loadDescriptions`): opened with a
@@ -106,8 +113,21 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   of a record is hidden). The SOME/IP message itself (RPC header, Service Discovery, magic cookies) is
   `formats/someip/message` (`appendSomeip`, `isSomeip`, `readSomeipHeader`), which knows
   nothing of DLT: the pcap format reuses it (`docs/stories/someip-in-dlt.md`).
+- SOME/IP payloads by service descriptions (`docs/stories/someip-services.md`):
+  `formats/someip/services` (the model: types by index, `SomeipServices.find` by service, major
+  version and method, else of any version; `SomeipServicesBuilder.finish` marks a type that
+  contains itself unsupported (Tarjan's components, linear) and an array of values that may take
+  no bytes of no type, and sorts the elements of an enumeration by value for a binary search),
+  `formats/someip/services_fibex` (the FIBEX reader: XML into drafts),
+  `formats/someip/services_drafts` (drafts into the model, references across the files of a
+  folder resolved at `finish`), `formats/someip/payload` (`describedValues`: which parameters a
+  message carries; `appendSomeipValues`: `{Name: value, ...}`, `@nogc`, cut by
+  `maxSomeipDepth`, `maxSomeipValues` and a full line (`full` of the payload builder), what
+  isn't decoded `?` and the rest after `+`). The
+  services are a parameter down to `appendSomeip`, never state; columns don't change with
+  them (a name goes in the payload).
 - `.dlf` filter files: `formats/dlt/dlf`. FIBEX (non-verbose): `formats/dlt/fibex`
-  reads the descriptions (`loadFibex`, `Fibex.find`); a `DltFormat` created with a `Fibex`
+  reads the descriptions (`FibexReader`, `Fibex.find`); a `DltFormat` created with a `Fibex`
   decodes non-verbose messages by it (`parser.decodeByFibex`); a `Fibex` is `immutable`
   once read (`docs/stories/fibex.md`).
 - `test_data/` is ignored by git: real logs kept at hand and local samples of every format,

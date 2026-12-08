@@ -25,30 +25,56 @@ version (unittest) import log_core.log_message : LogMessage;
 version (unittest) import std.exception : collectException;
 
 //! @returns true if the records of `format` can be decoded by a file of descriptions
-//! (withDescriptions): a FIBEX for DLT
+//! (withDescriptions): a FIBEX of DLT messages and SOME/IP services for DLT, of SOME/IP services
+//! for packet captures
 bool takesDescriptions(const(LogFormat) format) pure nothrow @nogc
 {
     import formats.dlt.format : takesFibex;
+    import formats.pcap.format : takesServices;
 
-    return takesFibex(format);
+    return takesFibex(format) || takesServices(format);
 }
 
 //! @brief `format` decoding by the file of descriptions at `path` (FormatChoice.descriptions),
 //! by none for an empty one: the same records, decoded another way
 //! @param stop - asked while the file is read: true gives the read up
 //! @returns null if `format` takes no descriptions (takesDescriptions) or `stop` gave the read up
-//! @throws UiTextException if the file can't be read or isn't one of descriptions
+//! @throws UiTextException if the file can't be read, isn't one of descriptions or describes
+//! nothing `format` decodes by
 LogFormat withDescriptions(const(LogFormat) format, string path, scope bool delegate() nothrow stop = null)
 {
-    import formats.dlt.fibex : loadFibex;
-    import formats.dlt.format : withFibex;
+    import formats.descriptions : readDescriptionFiles;
+    import formats.dlt.fibex : FibexReader;
+    import formats.dlt.format : takesFibex, withFibex;
+    import formats.pcap.format : takesServices, withServices;
+    import formats.someip.services_fibex : SomeipServicesReader;
 
-    if (!takesDescriptions(format))
+    // Each format that takes descriptions asked by name: a new one must be added here too
+    const dlt = takesFibex(format);
+    const pcap = takesServices(format);
+    assert(dlt || pcap || !takesDescriptions(format), "a format that takes descriptions not composed here");
+    if (!dlt && !pcap)
         return null;
     if (!path.length)
-        return withFibex(format, null);
-    auto fibex = loadFibex(path, stop);
-    return fibex is null ? null : withFibex(format, fibex);
+        return dlt ? withFibex(format, null, null) : withServices(format, null);
+
+    // Each file read once, its text given to the readers of what the format decodes by
+    auto fibex = dlt ? new FibexReader : null;
+    auto services = new SomeipServicesReader;
+    if (!readDescriptionFiles(path, (text) => (fibex is null || fibex.read(text, stop)) && services.read(text, stop), stop))
+        return null;
+    const someip = services.finish();
+    if (pcap)
+    {
+        if (!someip.length)
+            throw new UiTextException(uiText("no descriptions of SOME/IP services in {path}", "path", path));
+        return withServices(format, someip);
+    }
+    const messages = fibex.finish();
+    if (!messages.length && !someip.length)
+        throw new UiTextException(uiText("no descriptions of DLT messages or SOME/IP services in {path}",
+                "path", path));
+    return withFibex(format, messages, someip);
 }
 
 //! Bytes from the start of the data the detectors look at
@@ -765,6 +791,49 @@ unittest
     assert((cast(DltFormat) withDescriptions(described, "")).fibex is null);
     assert(withDescriptions(new PlainTextFormat(), path) is null);
     assertThrown!UiTextException(withDescriptions(new DltFormat(), path ~ ".missing"));
+}
+
+@("withDescriptions: SOME/IP services for a packet capture and a DLT log; a file of nothing the format decodes by is refused")
+unittest
+{
+    import formats.dlt.fibex : fibexOf, logFrame, textPdu;
+    import formats.dlt.format : DltFormat;
+    import formats.pcap.capture : CaptureKind, CaptureSettings;
+    import formats.pcap.format : PcapFormat;
+    import formats.someip.testing_utils;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const services = buildPath(tempDir(), "log_tracy_registry_services_test.xml");
+    write(services, someipFibex(serviceInterface("S", 1, 1, methods(method("m", 1, ""))), ""));
+    const messages = buildPath(tempDir(), "log_tracy_registry_messages_test.xml");
+    write(messages, fibexOf(textPdu("P_T", "x"), logFrame("ID_1", "APP1", "CON1", "P_T")));
+    const empty = buildPath(tempDir(), "log_tracy_registry_empty_test.xml");
+    write(empty, fibexOf("", ""));
+    scope (exit)
+    {
+        remove(services);
+        remove(messages);
+        remove(empty);
+    }
+
+    auto capture = new PcapFormat(CaptureSettings(CaptureKind.pcap));
+    assert(takesDescriptions(capture));
+    auto described = cast(PcapFormat) withDescriptions(capture, services);
+    assert(described !is null && described.services.length == 1);
+    assert((cast(PcapFormat) withDescriptions(described, "")).services is null);
+    auto none = cast(UiTextException) collectException(withDescriptions(capture, messages));
+    assert(none !is null && none.msg == "no descriptions of SOME/IP services in " ~ messages, none.msg);
+
+    auto dlt = cast(DltFormat) withDescriptions(new DltFormat(), services);
+    assert(dlt !is null && dlt.fibex.length == 0 && dlt.services.length == 1, "SOME/IP of network traces only");
+    auto dropped = cast(DltFormat) withDescriptions(dlt, "");
+    assert(dropped.fibex is null && dropped.services is null, "dropped: both parts");
+    auto both = cast(DltFormat) withDescriptions(new DltFormat(), messages);
+    assert(both.fibex.length == 1 && both.services.length == 0);
+    auto nothing = cast(UiTextException) collectException(withDescriptions(new DltFormat(), empty));
+    assert(nothing !is null && nothing.msg == "no descriptions of DLT messages or SOME/IP services in " ~ empty,
+        nothing.msg);
 }
 
 @("withDescriptions: stopped, null without an error")
