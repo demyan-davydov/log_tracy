@@ -452,14 +452,9 @@ private:
         return [cast(ubyte)(v >> 24), cast(ubyte)(v >> 16), cast(ubyte)(v >> 8), cast(ubyte) v];
     }
 
-    // A message: its header, then `payload`; `length` of the header, -1: computed
-    ubyte[] message(ushort service, ushort method, ushort client, ushort session, ubyte type,
-        ubyte returnCode, const(ubyte)[] payload, ubyte interfaceVersion = 1, ubyte protocol = 1,
-        int length = -1)
-    {
-        return be16(service) ~ be16(method) ~ be32(length >= 0 ? length : cast(uint)(8 + payload.length))
-            ~ be16(client) ~ be16(session) ~ [protocol, interfaceVersion, type, returnCode] ~ payload;
-    }
+    import formats.someip.testing_utils : someipMessage;
+
+    alias message = someipMessage;
 
     // An entry of Service Discovery for a service (Find, Offer)
     ubyte[] serviceEntry(ubyte type, ushort service, ushort instance, ubyte major, uint ttl, uint minor,

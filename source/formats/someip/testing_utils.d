@@ -1,11 +1,27 @@
-//! Builders of FIBEX files of SOME/IP services for the unittests: service interfaces with their
-//! methods, events and fields, data types, codings, as the tools that write them lay them out.
-//! Not in the program: only in unittests.
+//! Builders of SOME/IP for the unittests and the log generator (formats/generator): a message,
+//! and FIBEX files of services (service interfaces with their methods, events and fields, data
+//! types, codings, as the tools that write them lay them out). Not in the program: only in
+//! unittests and with -d-version=LogGenerator.
 module formats.someip.testing_utils;
 
-version (unittest):
+version (unittest)
+    version = SomeipBuilders;
+else version (LogGenerator)
+    version = SomeipBuilders;
+
+version (SomeipBuilders):
 
 import std.conv : to;
+
+//! A SOME/IP message: its header, then `payload`; `length` of the header, -1: computed
+ubyte[] someipMessage(ushort service, ushort method, ushort client, ushort session, ubyte type,
+    ubyte returnCode, const(ubyte)[] payload, ubyte interfaceVersion = 1, ubyte protocol = 1, int length = -1)
+{
+    import formats.net.testing_utils : be16, be32;
+
+    return be16(service) ~ be16(method) ~ be32(length >= 0 ? length : cast(uint)(8 + payload.length))
+        ~ be16(client) ~ be16(session) ~ [protocol, interfaceVersion, type, returnCode] ~ payload;
+}
 
 //! A FIBEX of `interfaces`, `datatypes` and `codings`
 string someipFibex(string interfaces, string datatypes = "", string codings = "")

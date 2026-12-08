@@ -301,13 +301,9 @@ version (unittest)
     import std.exception : assertThrown;
 
 private:
-    // A SOME/IP message: its header, then `payload`
-    ubyte[] someip(ushort service, ushort method, ushort client, ushort session, ubyte type,
-        ubyte returnCode, const(ubyte)[] payload)
-    {
-        return be16(service) ~ be16(method) ~ be32(cast(uint)(8 + payload.length)) ~ be16(client) ~ be16(session)
-            ~ [cast(ubyte) 1, cast(ubyte) 1, type, returnCode] ~ payload;
-    }
+    import formats.someip.testing_utils : someipMessage;
+
+    alias someip = someipMessage;
 
     enum ubyte[4] hostA = [10, 0, 0, 1];
     enum ubyte[4] hostB = [10, 0, 0, 2];

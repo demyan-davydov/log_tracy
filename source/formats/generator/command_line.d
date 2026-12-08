@@ -22,7 +22,9 @@ same file, byte for byte.
 Usage: node scripts/build.mjs gen-log <file> --format <format> (--count N | --size N) [options]
        (or build/tools/gen_log <file> ... once built)
 
-  --format F          dlt (protocol and storage header of version 1), dlt-v2, text
+  --format F          dlt (protocol and storage header of version 1), dlt-v2, text, pcap, pcapng
+                      (a capture of SOME/IP over UDP and TCP: a record is a message, sent in one
+                      frame or more)
   --count N           records
   --size N            bytes: records until the file holds as many; K, M, G (1024s): --size 1G
   --seed N            1 by default
@@ -38,10 +40,21 @@ Content:
   --non-verbose P     DLT: non-verbose messages
   --start DATE        the time of the first record: 2026-01-01 or 2026-01-01T08:30:00 (UTC)
   --step-us N         the mean time between records, microseconds (1000)
+Captures (pcap, pcapng): an ECU is a host, an app a service, a context a method; the text the
+payload of a message, fatal and error an Error message
+  --tcp P             messages sent over TCP, a stream for each host (0); the rest over UDP
+  --mss N             the most payload bytes of a TCP segment (1460; 64 to 65495)
+  --batch MIN..MAX    messages of a host sent at once: one datagram, one write to a stream (1..1)
+  --mtu N             the most bytes of an IP packet: a longer datagram is cut into fragments
+                      (1500; 576 to 9000)
+  --someip-tp P       UDP messages longer than a packet holds sent as SOME/IP-TP segments
+  --retransmit P      TCP segments sent again
+  --reorder P         segments, fragments and TP segments overtaken by later frames
+  --acks P            TCP segments answered by an ACK without payload
 Broken on purpose:
   --corrupt P         records broken by the kinds of the format
   --corruptions K,... only these kinds: garbage, bad-header, bad-length, time-backwards (DLT);
-                      garbage, long-line (text)
+                      garbage, long-line (text); none for a capture
   --truncate          the last record cut in half
 A share P is 10% or 0.1.
 `;
@@ -58,7 +71,7 @@ struct GenCommand
 GenCommand parseGenCommand(string[] args)
 {
     import std.algorithm : canFind, map, splitter;
-    import std.array : array;
+    import std.array : array, join;
     import std.getopt : getopt, config;
 
     GenCommand command;
@@ -67,8 +80,8 @@ GenCommand parseGenCommand(string[] args)
         command.help = true;
         return command;
     }
-    string formatName, size, levels, payload, start, corruptions;
-    string multiline, cyrillic, invalidUtf8, nonVerbose, corrupt;
+    string formatName, size, levels, payload, start, corruptions, batch;
+    string multiline, cyrillic, invalidUtf8, nonVerbose, corrupt, tcp, someipTp, retransmit, reorder, acks;
     auto o = &command.options;
     getopt(args, config.passThrough,
         "format", &formatName, "count", &o.count, "size", &size, "seed", &o.seed,
@@ -76,13 +89,14 @@ GenCommand parseGenCommand(string[] args)
         "payload", &payload, "multiline", &multiline, "cyrillic", &cyrillic,
         "invalid-utf8", &invalidUtf8, "non-verbose", &nonVerbose, "start", &start,
         "step-us", &o.stepMicroseconds, "corrupt", &corrupt, "corruptions", &corruptions,
-        "truncate", &o.truncate);
+        "truncate", &o.truncate, "tcp", &tcp, "mss", &o.mss, "batch", &batch, "mtu", &o.mtu,
+        "someip-tp", &someipTp, "retransmit", &retransmit, "reorder", &reorder, "acks", &acks);
 
     foreach (arg; args[1 .. $])
         enforce(arg.length == 0 || arg[0] != '-', format("unknown option %s", arg));
     enforce(args.length == 2, args.length < 2 ? "no file to write" : "one file only");
     command.path = args[1];
-    enforce(formatName.length, "no --format: one of dlt, dlt-v2, text");
+    enforce(formatName.length, "no --format: one of " ~ genFormatNames.join(", "));
     o.format = parseGenFormat(formatName);
     if (size.length)
         o.size = parseSize(size);
@@ -105,6 +119,13 @@ GenCommand parseGenCommand(string[] args)
     share(invalidUtf8, o.invalidUtf8);
     share(nonVerbose, o.nonVerbose);
     share(corrupt, o.corrupt);
+    share(tcp, o.tcp);
+    share(someipTp, o.someipTp);
+    share(retransmit, o.retransmit);
+    share(reorder, o.reorder);
+    share(acks, o.acks);
+    if (batch.length)
+        parseRange(batch, o.batchMin, o.batchMax);
     if (corruptions.length)
         o.corruptions = corruptions.splitter(',').map!parseCorruption.array;
     if (start.length)
@@ -197,6 +218,26 @@ unittest
     assert(c.options.levelWeights == [0, 0, 1, 1, 0, 0]);
     assert(c.options.startSeconds == 1_741_064_767);
     assert(c.options.truncate);
+}
+
+@("parseGenCommand: the options of a capture")
+unittest
+{
+    const c = parseGenCommand(["gen_log", "x.pcapng", "--format", "pcapng", "--count", "10", "--tcp", "50%",
+        "--mss", "536", "--batch", "1..4", "--mtu", "1400", "--someip-tp", "10%", "--retransmit", "1%",
+        "--reorder", "2%", "--acks", "0.3"]);
+    assert(c.options.format == GenFormat.pcapng);
+    assert(c.options.tcp == 0.5 && c.options.mss == 536 && c.options.mtu == 1400);
+    assert(c.options.batchMin == 1 && c.options.batchMax == 4);
+    import std.math : isClose;
+
+    assert(c.options.someipTp.isClose(0.1) && c.options.retransmit.isClose(0.01)
+        && c.options.reorder.isClose(0.02) && c.options.acks.isClose(0.3));
+
+    import std.exception : assertThrown;
+
+    assertThrown(parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--mtu", "100"]));
+    assertThrown(parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--batch", "3..2"]));
 }
 
 @("parseGenCommand: what is not understood is refused, --help is asked anywhere")

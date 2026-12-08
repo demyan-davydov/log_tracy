@@ -179,15 +179,19 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 
 ## The Log Generator
 
-- `formats/generator/`: writes a log of a format (`dlt`, `dlt-v2`, `text`), size and content,
+- `formats/generator/`: writes a log of a format (`dlt`, `dlt-v2`, `text`, `pcap`, `pcapng`), size and content,
   the same bytes for a seed (its own SplitMix64 `Rng`, not Phobos'). `content` gives the content
   of a record whatever the format and the options (`GenOptions`, the kinds of `Corruption`),
-  `dlt` and `text` write it, `generator.generateLog` drives them and breaks records,
+  `dlt` and `text` write it, `pcap` (`CaptureWriter`) sends it as SOME/IP messages of hosts over
+  UDP and TCP (a record of the generator is a message, `GenStats.frames` the records of the capture;
+  IP fragments, SOME/IP-TP segments, segments of the MSS, retransmissions, frames overtaken and
+  ACKs as the options ask; no corruptions), `generator.generateLog` drives them and breaks records,
   `command_line` is the tool's options. The tool: `scripts/utils/gen_log.d`, built and run by
   `node scripts/build.mjs gen-log`.
-- Its modules and `formats/dlt/testing_utils` are under `version (unittest)` or
+- Its modules and the builders they use (`formats/dlt/testing_utils`, `formats/net/testing_utils`,
+  `formats/pcap/testing_utils`, `formats/someip/testing_utils`) are under `version (unittest)` or
   `-d-version=LogGenerator`: not in the program. DLT records are built by the same `BuildV1`/`BuildV2`
-  as the tests.
+  as the tests, frames and SOME/IP messages by the same builders as theirs.
 - A new format of the generator: a writer module, its `GenFormat` and name, its corruptions in
   `corruptionsOf`, and the cases of the tests of `generator` (detected as its format, every
   record read).

@@ -1,8 +1,14 @@
-//! Builders of captures for the unittests of formats/pcap: a pcap file (its header and records)
-//! and the blocks of a pcapng file, in either byte order. Not in the program: only in unittests.
+//! Builders of captures for the unittests of formats/pcap and for the log generator
+//! (formats/generator): a pcap file (its header and records) and the blocks of a pcapng file, in
+//! either byte order. Not in the program: only in unittests and with -d-version=LogGenerator.
 module formats.pcap.testing_utils;
 
-version (unittest):
+version (unittest)
+    version = PcapBuilders;
+else version (LogGenerator)
+    version = PcapBuilders;
+
+version (PcapBuilders):
 
 //! `value` in the byte order of a capture
 ubyte[] bytes32(uint value, bool bigEndian)
