@@ -4,9 +4,11 @@
 //! the length, type and array fields SOME/IP has by default where not told, a field as the
 //! methods of its getter, setter and notifier. A bit field is read as its whole type (SOME/IP
 //! sends it so). A structure whose members all have a Data ID is tagged (tag, length, value),
-//! and so are parameters that all have one. Data IDs of some members only, of a union or a
-//! typedef, a member not mandatory without one, a field of length of no whole bytes, more bits
-//! than a type has or a type of no known kind is unsupported: a payload is decoded up to it.
+//! and so are parameters that all have one; only a tagged one may be not mandatory (left out),
+//! one without a Data ID is taken as mandatory. A typedef sends no tag: a Data ID of its member
+//! is dropped. Data IDs of some members only or of a union, a field of length of no whole bytes,
+//! more bits than a type has or a type of no known kind is unsupported: a payload is decoded up
+//! to it.
 module formats.someip.services_drafts;
 
 import formats.someip.services;
@@ -192,13 +194,18 @@ struct Builder
                 break;
             }
             // Tag, length, value: of all members or none (SOME/IP); a union selects its member
-            // by its type field, a typedef has no tags
-            const tags = tagsOf(t.members);
+            // by its type field; a typedef is another name of its member's type, sent with no tag
+            // of its own: a Data ID it has is not on the wire
+            const tags = type.kind == SomeipTypeKind.typedef_ ? Tags.none : tagsOf(t.members);
             if (tags == Tags.mixed || tags == Tags.all && type.kind != SomeipTypeKind.structure)
                 type.kind = SomeipTypeKind.unsupported;
             type.tagged = tags == Tags.all;
             if (withMembers && type.kind != SomeipTypeKind.unsupported)
+            {
                 type.members = valuesOf(t.members, indices, type.tagged);
+                if (type.kind == SomeipTypeKind.typedef_)
+                    type.members[0].dataId = SomeipValue.noDataId;
+            }
             break;
         default:
             break;
@@ -244,6 +251,8 @@ struct Builder
         value.order = v.bigEndian < 0 ? SomeipOrder.inherited : v.bigEndian ? SomeipOrder.big : SomeipOrder.little;
         if (v.dataId >= 0 && v.dataId <= maxDataId)
             value.dataId = cast(ushort) v.dataId;
+        // Only a tagged one may be left out (SOME/IP)
+        value.optional = tagged && v.optional;
         const index = v.typeRef in indices;
         if (index is null)
             return value; // noType
@@ -341,22 +350,24 @@ void baseByCoding(ref const CodingDraft coding, ref SomeipType type)
         type.kind = SomeipTypeKind.unsupported; // a bit field is sent as its whole type (SOME/IP)
 }
 
-enum maxDataId = 0xFFF; // of 12 bits
+alias maxDataId = SomeipValue.maxDataId;
 
 // Whether values have a Data ID
 enum Tags
 {
     none,
     all,
-    mixed, //< some only, or one past 12 bits, or one not mandatory without one
+    mixed, //< some only, or one past 12 bits
 }
 
+// A value not mandatory without a Data ID is taken as mandatory: with no tags SOME/IP has no
+// optional members (a non-extensible structure), it is sent
 Tags tagsOf(const(ValueDraft)[] values) pure nothrow @nogc @safe
 {
     size_t tagged;
     foreach (ref v; values)
     {
-        if (v.dataId > maxDataId || v.optional && v.dataId < 0)
+        if (v.dataId > maxDataId)
             return Tags.mixed;
         if (v.dataId >= 0)
             tagged++;

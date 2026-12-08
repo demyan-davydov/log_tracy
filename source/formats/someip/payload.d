@@ -6,8 +6,9 @@
 //! be decoded (a value that doesn't fit, an unsupported type, the limits reached) is `?`, the
 //! bytes from there on after `+` in hex, as are the bytes no parameter takes. A tagged structure
 //! and tagged parameters (tag, length, value) show their members in the order sent, one of an
-//! unknown Data ID as `0x012: <hex>`; a member that can't be read is `?` and the next one is read,
-//! a broken tag stops. Allocates nothing;
+//! unknown Data ID as `0x012: <hex>`, one sent again marked `(repeated)`, then each mandatory one
+//! not sent as `name: (missing)`; a member that can't be read is `?` and the next one is read,
+//! a broken tag stops (and nothing is marked missing). Allocates nothing;
 //! a payload built to hang it is cut by a depth and a count of values, and reading stops once
 //! the line is full (`full` of the builder): a record of thousands of messages costs no more.
 module formats.someip.payload;
@@ -237,14 +238,21 @@ struct Decoder(Builder)
 
     // The members of a tagged structure, or tagged parameters, from all of `data`: each of a
     // tag (its wire type, its Data ID), its length, its value; `{name: value, 0x012: <hex>}` in
-    // the order sent. A member that can't be read is `?` and the next one read; a broken tag, the
-    // limits reached stop: false. `container` is the size of the length fields of wire type 4
+    // the order sent, a member sent again marked `(repeated)`, then each mandatory one not sent
+    // `name: (missing)` (by Data ID). A member that can't be read is `?` and the next one read; a
+    // broken tag, the limits reached stop: false, no member marked missing. `container` is the
+    // size of the length fields of wire type 4
     bool tagged(const(SomeipValue)[] members, ref const(ubyte)[] data, bool big, size_t depth,
         size_t container, bool separated) nothrow @nogc
     {
+        // The Data IDs seen; members are by Data ID: the words up to the last one's cleared only
+        DataIds seen = void;
+        if (members.length)
+            seen[0 .. members[$ - 1].dataId / 64 + 1] = 0;
         builder.appendAscii("{", separated);
         bool ok = true;
-        for (bool first = true; data.length; first = false)
+        bool first = true;
+        for (; data.length; first = false)
         {
             if (!first)
                 builder.appendAscii(",", false);
@@ -276,6 +284,8 @@ struct Decoder(Builder)
                     builder.appendHex(cast(const(char)[]) content);
                 continue;
             }
+            const repeated = isSeen(seen, id);
+            seen[id / 64] |= 1UL << (id % 64);
             builder.appendUtf8(m.name, !first);
             builder.appendAscii(":", false);
             const read = wire < 4 ? basic(*m, content, big) : delimited(*m, content, big, depth, container, true);
@@ -285,9 +295,33 @@ struct Decoder(Builder)
                 ok = false;
                 break;
             }
+            if (repeated)
+                builder.appendAscii("(repeated)");
         }
+        if (ok)
+            ok = missing(members, seen, data, first);
         builder.appendAscii("}", false);
         return ok;
+    }
+
+    // `name: (missing)` of each mandatory one of `members` whose Data ID isn't `seen` (of two of
+    // one Data ID the first only: the second is never read), after the members sent (`first`:
+    // none); each counts against the limit of values: false once it is reached
+    bool missing(const(SomeipValue)[] members, ref const DataIds seen, const(ubyte)[] data, bool first) nothrow @nogc
+    {
+        foreach (i, ref m; members)
+        {
+            if (m.optional || i && members[i - 1].dataId == m.dataId || isSeen(seen, m.dataId))
+                continue;
+            if (!first)
+                builder.appendAscii(",", false);
+            if (builder.full || ++values > maxSomeipValues)
+                return failed(data, !first);
+            builder.appendUtf8(m.name, !first);
+            builder.appendAscii(": (missing)", false);
+            first = false;
+        }
+        return true;
     }
 
     // Takes a tag and its value's bytes from `data`: of a size of wire type 0 to 3, of a length
@@ -538,6 +572,14 @@ struct Decoder(Builder)
             stoppedAt = whole.length;
         return false;
     }
+}
+
+// A set of Data IDs (of 12 bits), a bit each
+alias DataIds = ulong[(SomeipValue.maxDataId + 1) / 64];
+
+bool isSeen(ref const DataIds seen, ushort id) pure nothrow @nogc @safe
+{
+    return (seen[id / 64] & 1UL << (id % 64)) != 0;
 }
 
 // The first of `members` (by their Data ID: a binary search) of Data ID `id`, null if none
@@ -980,11 +1022,13 @@ unittest
 
 version (unittest)
 {
-    // A tagged structure S of a: UINT8 (1), b: UINT16 (2), s: a string (3), arr: UINT8[] (4)
+    // A tagged structure S of a: UINT8 (1), b: UINT16 (2), s: a string (3), arr: UINT8[] (4),
+    // none of them mandatory
     enum tlvTypes = numbers ~ commonType("/T/Utf8", "STRINGUTF8DYNAMIC", "/C/Utf8")
-        ~ complexType("/T/S", "S", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 0, dataId(1))
-            ~ member("b", "/CommonDatatype_UINT16", 1, dataId(2)) ~ member("s", "/T/Utf8", 2, dataId(3))
-            ~ member("arr", "/CommonDatatype_UINT8", 3, array(0, 10) ~ dataId(4)));
+        ~ complexType("/T/S", "S", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 0, dataId(1) ~ notMandatory)
+            ~ member("b", "/CommonDatatype_UINT16", 1, dataId(2) ~ notMandatory)
+            ~ member("s", "/T/Utf8", 2, dataId(3) ~ notMandatory)
+            ~ member("arr", "/CommonDatatype_UINT8", 3, array(0, 10) ~ dataId(4) ~ notMandatory));
     enum tlvCodings = stringCoding("/C/Utf8", "UTF-8", "LEADING-LENGTH-INFO-TYPE", "EXPLICIT", "ZERO");
 }
 
@@ -1099,11 +1143,15 @@ unittest
 {
     import std.algorithm : canFind;
 
-    // 3000 empty arrays: one value each, under the limit
+    // 3000 empty arrays of their own Data IDs: one value each, under the limit
+    string inputs;
     ubyte[] payload;
     foreach (i; 0 .. 3000)
-        payload ~= bytes(0x50, 4, 0);
-    const text = decoded(input("arr", "/CommonDatatype_UINT8", 0, array(0, 10) ~ dataId(4)), numbers, payload);
+    {
+        inputs ~= input("a" ~ i.to!string, "/CommonDatatype_UINT8", i, array(0, 10) ~ dataId(i));
+        payload ~= bytes(0x50 | i >> 8, i & 0xFF, 0);
+    }
+    const text = decoded(inputs, numbers, payload);
     assert(!text.canFind("?"), text[$ - 40 .. $]);
 }
 
@@ -1132,3 +1180,83 @@ unittest
     assert(text == "{p: {u: (type 9), t: 258, first: 4}}", text);
 }
 
+@("appendSomeipValues: an array of a typedef of a Data ID, a member not mandatory with none: by position")
+unittest
+{
+    const types = numbers ~ complexType("/T/Alias", "Alias", "TYPEDEF", member("v", "/CommonDatatype_UINT8", 0, dataId(3)))
+        ~ complexType("/T/S", "S", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 0, notMandatory)
+            ~ member("b", "/T/Alias", 1));
+    const inputs = input("arr", "/T/Alias", 0, array(0, 10)) ~ input("p", "/T/S", 1);
+    const text = decoded(inputs, types, bytes(0, 0, 0, 2, 1, 2, 5, 6));
+    assert(text == "{arr: [1, 2], p: {a: 5, b: 6}}", text);
+}
+
+version (unittest)
+{
+    // A tagged structure R of a: UINT8 (1), b: UINT8 (2, not mandatory), c: UINT8 (3)
+    enum requiredTypes = numbers ~ complexType("/T/R", "R", "STRUCTURE",
+            member("c", "/CommonDatatype_UINT8", 0, dataId(3))
+            ~ member("b", "/CommonDatatype_UINT8", 1, dataId(2) ~ notMandatory)
+            ~ member("a", "/CommonDatatype_UINT8", 2, dataId(1)));
+}
+
+@("appendSomeipValues: a mandatory tagged member not sent is (missing), after those sent, by Data ID")
+unittest
+{
+    const inner = bytes(0x00, 2, 5);
+    const text = decoded(input("p", "/T/R", 0), requiredTypes, bytes(0, 0, 0, cast(int) inner.length) ~ inner);
+    assert(text == "{p: {b: 5, a: (missing), c: (missing)}}", text);
+    const empty = decoded(input("p", "/T/R", 0), requiredTypes, bytes(0, 0, 0, 0));
+    assert(empty == "{p: {a: (missing), c: (missing)}}", empty);
+}
+
+@("appendSomeipValues: a tagged member sent again is (repeated), a mandatory one and not")
+unittest
+{
+    const inner = bytes(0x00, 1, 1) ~ bytes(0x00, 2, 2) ~ bytes(0x00, 2, 3) ~ bytes(0x00, 1, 4) ~ bytes(0x00, 3, 5);
+    const text = decoded(input("p", "/T/R", 0), requiredTypes, bytes(0, 0, 0, cast(int) inner.length) ~ inner);
+    assert(text == "{p: {a: 1, b: 2, b: 3 (repeated), a: 4 (repeated), c: 5}}", text);
+    // One that can't be read is still there
+    const bad = bytes(0x10, 1, 0, 1) ~ bytes(0x00, 1, 2) ~ bytes(0x00, 3, 5);
+    const twice = decoded(input("p", "/T/R", 0), requiredTypes, bytes(0, 0, 0, cast(int) bad.length) ~ bad);
+    assert(twice == "{p: {a: ?, a: 2 (repeated), c: 5}}", twice);
+}
+
+@("appendSomeipValues: tagged parameters: a mandatory one not sent is (missing)")
+unittest
+{
+    const inputs = input("x", "/CommonDatatype_UINT8", 0, dataId(1)) ~ input("y", "/CommonDatatype_UINT16", 1, dataId(2));
+    assert(decoded(inputs, numbers, bytes(0x10, 2, 0, 3)) == "{y: 3, x: (missing)}");
+}
+
+@("appendSomeipValues: no member is (missing) where reading stopped: a broken tag")
+unittest
+{
+    // a, then one byte of a tag
+    const text = decoded(input("p", "/T/R", 0), requiredTypes, bytes(0, 0, 0, 4, 0x00, 1, 7, 0x00));
+    assert(text == "{p: {a: 7, ?}} + 00", text);
+}
+
+@("appendSomeipValues: the second of two members of one Data ID is never (missing)")
+unittest
+{
+    const types = numbers ~ complexType("/T/S", "S", "STRUCTURE", member("first", "/CommonDatatype_UINT8", 0, dataId(3))
+            ~ member("second", "/CommonDatatype_UINT8", 1, dataId(3)));
+    const inner = bytes(0x00, 3, 4);
+    assert(decoded(input("p", "/T/S", 0), types, bytes(0, 0, 0, cast(int) inner.length) ~ inner) == "{p: {first: 4}}");
+}
+
+@("appendSomeipValues: (missing) marks count against the limit of values")
+unittest
+{
+    import std.algorithm : canFind;
+
+    // Short names: the limit is reached before the line is full
+    string members;
+    foreach (i; 0 .. 4095)
+        members ~= member("m", "/CommonDatatype_UINT8", i, dataId(i + 1));
+    // Two empty structures: 2 values and 8190 marks
+    const text = decoded(input("p", "/T/Many", 0) ~ input("q", "/T/Many", 1),
+        numbers ~ complexType("/T/Many", "Many", "STRUCTURE", members), bytes(0, 0, 0, 0) ~ bytes(0, 0, 0, 0));
+    assert(text.canFind("(missing)") && text.canFind("?"), text.length > 60 ? text[$ - 60 .. $] : text);
+}

@@ -610,10 +610,12 @@ unittest
     const bit = typeAt(services, m.input[3]);
     assert(bit.kind == SomeipTypeKind.boolean && bit.size == 1, "a boolean takes a byte, its bits told 1");
     assert(m.input[1].order == SomeipOrder.little);
-    assert(typeAt(services, m.input[2]).kind == SomeipTypeKind.unsupported, "not mandatory with no Data ID");
+    const optional = typeAt(services, m.input[2]);
+    assert(optional.kind == SomeipTypeKind.structure && !optional.tagged,
+        "not mandatory with no Data ID: by position (SOME/IP has no optional members without tags)");
 }
 
-@("SomeipServicesReader: Data IDs of some members only, of a union, not mandatory with none, past 12 bits: unsupported")
+@("SomeipServicesReader: Data IDs of some members only, of a union, past 12 bits: unsupported; not mandatory with none: by position")
 unittest
 {
     const optionalTag = dataId(1) ~ `<fx:MANDATORY>false</fx:MANDATORY>`;
@@ -633,7 +635,7 @@ unittest
     {
         assert(typeAt(services, m.input[0]).kind == unsupported, "Data IDs for all members or none");
         assert(typeAt(services, m.input[1]).kind == unsupported, "a union selects by its type field");
-        assert(typeAt(services, m.input[2]).kind == unsupported, "optional with no tag");
+        assert(typeAt(services, m.input[2]).kind == structure, "optional with no tag: by position");
         assert(typeAt(services, m.input[3]).kind == unsupported, "a Data ID has 12 bits");
     }
     assert(m.input[4].type == SomeipValue.noType, "a tagged structure must have a length field");
@@ -655,3 +657,21 @@ unittest
     assert(mixed.input[0].dataId == SomeipValue.noDataId, "decoded by position: ? from the first byte");
 }
 
+@("SomeipServicesReader: a typedef whose member has a Data ID has no tags: an array of it is read")
+unittest
+{
+    const services = parse(someipFibex(serviceInterface("S", 1, 1, methods(method("m", 1,
+            input("a", "/T/Alias", 0, array(0, 10)) ~ input("o", "/T/Optional", 1)))),
+            commonTypes("UINT8")
+            ~ complexType("/T/Alias", "Alias", "TYPEDEF", member("v", "/CommonDatatype_UINT8", 0, dataId(3)))
+            ~ complexType("/T/Optional", "Optional", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 0, notMandatory)
+                ~ member("b", "/T/Alias", 1))));
+    const m = services.find(1, 1, 1);
+    assert(m.input[0].type != SomeipValue.noType, "an array of a typedef takes bytes");
+    const typedef_ = typeAt(services, m.input[0]);
+    assert(typedef_.kind == SomeipTypeKind.typedef_ && !typedef_.tagged);
+    assert(typedef_.members[0].dataId == SomeipValue.noDataId, "a typedef sends no tag");
+    const optional = typeAt(services, m.input[1]);
+    assert(optional.kind == SomeipTypeKind.structure && !optional.tagged);
+    assert(optional.members[0].name == "a" && optional.members[1].name == "b", "by position");
+}
