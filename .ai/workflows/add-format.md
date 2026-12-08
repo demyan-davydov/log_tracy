@@ -28,7 +28,12 @@ Background: `.ai/knowledge/formats.md`.
    all leaves it empty.
    A column of little use to most users is hidden until the user shows it: `shownByDefault: false`.
 7. Variants: the detector reports the variant, `createFormat` must refuse a variant the format
-   doesn't have; `formatColumns` gives the columns of all variants.
+   doesn't have; `formatColumns` gives the columns of all variants. A `create` that reads more of
+   the head than the variant says (only to decode, never to split the records) sets
+   `FormatInfo.readsHead`: a file opened empty is opened anew once its first bytes come.
+   A format decoded by a file of descriptions (a FIBEX) is composed by name in
+   `withDescriptions` of `formats/registry`, next to `takesDescriptions`: a debug build asserts
+   on one left out.
 8. Update `docs/formats.md`.
 
 ## Binary Format

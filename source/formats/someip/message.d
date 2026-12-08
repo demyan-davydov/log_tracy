@@ -327,8 +327,15 @@ void appendServiceDiscovery(Builder)(ref Builder builder, ushort session, const(
         return;
     }
 
+    // A full line shows no more: the entries of a long record are not walked for nothing (the
+    // separator of the next one doesn't fit: the line is marked cut)
     for (size_t at = 0; at < parts.entries.length; at += sdEntrySize)
     {
+        if (builder.full)
+        {
+            builder.appendAscii(",", false);
+            return;
+        }
         if (at)
             builder.appendAscii(",", false);
         const entry = parts.entries[at .. at + sdEntrySize];
@@ -417,14 +424,7 @@ void appendSdOption(Builder)(ref Builder builder, ref const SdParts parts, size_
     else
         t.put("proto ").hex(protocol, 2).put(" ");
     if (kind == 4)
-    {
-        foreach (i, b; address)
-        {
-            if (i)
-                t.put(".");
-            t.dec(b);
-        }
-    }
+        t.ipv4(address);
     else
     {
         t.put("[");
@@ -723,4 +723,43 @@ unittest
     const data = message(0x007B, 0x8005, 0, 1, 0x02, 0, []);
     assert(textOf(data, SomeipText.full, services) == "Notification 0x007B.0x8005 TimeEvent v1"
         ~ " client 0x0000 session 0x0001 {}", textOf(data, SomeipText.full, services));
+}
+
+@("appendSomeip: Service Discovery stops at the entries once the line is full")
+unittest
+{
+    // Counts what is appended; full after `room` appends
+    static struct Counting
+    {
+        size_t room;
+        size_t appends;
+
+        bool full() const pure nothrow @nogc
+        {
+            return appends >= room;
+        }
+
+        void appendAscii(const(char)[], bool = true) pure nothrow @nogc
+        {
+            appends++;
+        }
+
+        void appendUtf8(const(char)[], bool = true) pure nothrow @nogc
+        {
+            appends++;
+        }
+
+        void appendHex(const(char)[]) pure nothrow @nogc
+        {
+            appends++;
+        }
+    }
+
+    ubyte[] entries;
+    foreach (_; 0 .. 1000)
+        entries ~= serviceEntry(0x01, 0x007B, 0x0001, 1, 3, 0, 0, 1);
+    const data = sdMessage(0x0001, 0x80, entries, ipv4Option(0x04, [10, 0, 0, 1], 0x11, 30_501));
+    auto builder = Counting(20);
+    assert(appendSomeip(builder, data));
+    assert(builder.appends < 30, "no entry is written once the line is full");
 }

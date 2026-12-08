@@ -51,6 +51,18 @@ struct ShortLine
         return this;
     }
 
+    //! An IPv4 address of 4 bytes in network order: `10.0.0.1`
+    ref ShortLine ipv4(const(ubyte)[] address) pure nothrow @nogc return
+    {
+        foreach (i, b; address[0 .. 4])
+        {
+            if (i)
+                put(".");
+            dec(b);
+        }
+        return this;
+    }
+
     //! An IPv6 address of 16 bytes in network order, as RFC 5952 writes it
     ref ShortLine ipv6(const(ubyte)[] address) pure nothrow @nogc return
     {
@@ -155,4 +167,12 @@ unittest
     assert(of(a) == "fe80::");
     a = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 10, 0, 0, 1];
     assert(of(a) == "::ffff:10.0.0.1", "an IPv4-mapped address in dotted quad");
+}
+
+@("ShortLine.ipv4: an IPv4 address of 4 bytes as four decimals")
+unittest
+{
+    ShortLine t;
+    const ubyte[4] address = [10, 0, 255, 1];
+    assert(t.ipv4(address).text == "10.0.255.1");
 }

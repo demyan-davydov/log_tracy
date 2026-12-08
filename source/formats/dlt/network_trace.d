@@ -15,7 +15,8 @@ import utils.short_line : ShortLine;
 
 //! Appends a network trace of kind `traceType` whose verbose arguments are `payload`.
 //! @returns false, appending nothing, if it is not a SOME/IP message in a trace: a prefix of
-//! a size it knows and a message that fills its argument, so no byte of the record is hidden
+//! a size it knows and a message that fills its argument, no byte past them, so no byte of the
+//! record is hidden
 bool decodeNetworkTrace(Builder)(ref Builder builder, ubyte traceType, const(ubyte)[] payload,
     uint count, bool msbf, const SomeipServices services = null) nothrow @nogc
 {
@@ -24,7 +25,8 @@ bool decodeNetworkTrace(Builder)(ref Builder builder, ubyte traceType, const(uby
     VerboseArgument prefix, message;
     if (!readArgument(payload, msbf, prefix) || prefix.kind != ArgumentKind.Raw
         || !readArgument(payload, msbf, message) || message.kind != ArgumentKind.Raw
-        || !knownPrefixSize(prefix.value.length) || someipSize(message.value) != message.value.length)
+        || payload.length || !knownPrefixSize(prefix.value.length)
+        || someipSize(message.value) != message.value.length)
         return false;
 
     builder.appendAscii("SOME/IP");
@@ -44,13 +46,7 @@ private void appendPrefix(Builder)(ref Builder builder, const(ubyte)[] prefix) n
         builder.appendAscii(direction == 0 ? "<<" : ">>");
 
     ShortLine endpoint;
-    foreach (i, b; prefix[0 .. 4])
-    {
-        if (i)
-            endpoint.put(".");
-        endpoint.dec(b);
-    }
-    endpoint.put(":").dec(prefix[4] << 8 | prefix[5]);
+    endpoint.ipv4(prefix[0 .. 4]).put(":").dec(prefix[4] << 8 | prefix[5]);
     builder.appendAscii(endpoint.text);
 
     static immutable string[] protocols = ["local", "TCP", "UDP"];
@@ -158,6 +154,10 @@ unittest
         == "0A000001 77250201 0002 " ~ notificationHex ~ " 1", "three arguments");
     assert(payloadOf(trace(NwTraceType.Ipc, VerboseArgs(true).raw(prefix).raw(notification ~ cast(ubyte) 0xAA)))
         == "0A000001 77250201 0002 " ~ notificationHex ~ " AA", "a message that doesn't fill its argument");
+    auto trailing = VerboseArgs(true).raw(prefix).raw(notification);
+    trailing.bytes ~= cast(ubyte) 0xAA; // past the two arguments it tells
+    assert(payloadOf(trace(NwTraceType.Someip, trailing)) != "SOME/IP >> 10.0.0.1:30501 UDP inst 0x0002 " ~ notificationText,
+        "bytes past the arguments: not one SOME/IP line, which would hide them");
 }
 
 @("decodeNetworkTrace: a network trace of DLT version 2")
