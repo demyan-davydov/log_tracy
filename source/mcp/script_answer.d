@@ -158,7 +158,7 @@ ToolResult loadingAnswer(in LogInfo info)
     import std.json : JSONValue;
 
     JSONValue data = ["kind": JSONValue("loading"), "log": JSONValue(cast(long) info.id.toInt), "loading": JSONValue(true)];
-    return notedResult(format!("Log %s is %s. Run the program again once it is loaded, or pass partial: true to "
+    return notedResult(format!("Log %s is %s. Run the program again once it is loaded, wait for it in the program (log.waitLoaded()), or pass partial: true to "
         ~ "read the %,d records loaded so far")(info.id.toInt, loadStatus(info), info.state.records), "", "", data);
 }
 
@@ -828,7 +828,7 @@ unittest
     info.elapsed = 43.seconds;
     const answer = loadingAnswer(info);
     assert(!answer.isError);
-    assert(answer.text == "Log 3 is loading 43%, about 57 s left. Run the program again once it is loaded, or pass "
+    assert(answer.text == "Log 3 is loading 43%, about 57 s left. Run the program again once it is loaded, wait for it in the program (log.waitLoaded()), or pass "
         ~ "partial: true to read the 97,412 records loaded so far", answer.text);
     assert(answer.structured["kind"].str == "loading" && answer.structured["log"].integer == 3
         && answer.structured["loading"].boolean);

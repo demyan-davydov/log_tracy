@@ -131,7 +131,7 @@ final class LogSession
             ~ countByTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ topMessagesTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ attachmentTools(_logs, server.home) ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_values, zones)) ~ scriptValueTools(_logs, _values);
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_values, zones), server.home) ~ scriptValueTools(_logs, _values);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
     }

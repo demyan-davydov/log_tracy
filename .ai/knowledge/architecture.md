@@ -358,8 +358,12 @@ ptable  ←  ptable_text  ←  ui
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
-  `logs(n)` gives a log (`Log`, `JsLog`), not a set: the log is read at once (`LogSources.of`, a
-  log not open stops the program there); its records are `log.records()` (or `records(from, to)`,
+  `logs(n)` gives a log (`Log`, `JsLog`), not a set, `openLog(path)` the same once the host
+  opened it (`ScriptHost.openLog`): the log is asked about at once (`LogSources.outline`, a log
+  not open stops the program there) but not leased: a description takes only its columns and
+  clock (`LogOutline`, a node of a log not read is of no generation), the snapshot is taken by the
+  first value (`LogSources.of`, `snapshotBy`); until then `log.waitLoaded` / `waitRecords`
+  (`ScriptHost.waitLog`), and `log.loading` (`ScriptHost.loading`); its records are `log.records()` (or `records(from, to)`,
   one check with `set.records` in `script_sets.numbered`), its properties its methods (`number`,
   `count` as `records().count()`, `growing`, `firstRecordNumber`, `columns` and `timeKind` written
   as `get_columns` writes them: `log_core/log_format.columnKindName`, `log_core/log_message.timeKindName`),
@@ -421,7 +425,11 @@ ptable  ←  ptable_text  ←  ui
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it holds the turn of the agent scans from the start of the program to its answer,
   its time counted from that turn; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
-  the `LogOpener` of its evaluation over `SessionLogs.leaseForTime`, the errors of the session told
+  the `LogOpener` and `LogDescriber` of its evaluation over `SessionLogs.leaseForTime` /
+  `describe`; what a program opens (`openPath`, `maxOpenedByProgram`, the logs named in every
+  answer by `noteOpened`) and waits for (`wait`: polls `SessionLogs.info`, at most
+  `AgentScans.maxWaiting` runs at once, `AgentScans.waiting`); a log waited for its records is
+  read as far as loaded; the errors of the session told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
   for the answer; `yields`: the ring of a stream read needs its room back, asked by the stop of
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;

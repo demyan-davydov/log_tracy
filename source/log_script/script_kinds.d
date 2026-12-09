@@ -136,7 +136,7 @@ package string bootColumnOf(ref ScriptRun run, const LogRef log, string op)
 {
     import log_core.column_lookup : bootDurationColumn;
 
-    const columns = run.logs.of(log.log, op).columns;
+    const columns = run.logs.outline(log.log, op).columns;
     const at = bootDurationColumn(columns);
     return at >= 0 ? columns[at].id : null;
 }
@@ -151,7 +151,7 @@ package RecordNode bootRange(ref ScriptRun run, RecordNode set, string column, l
     import std.algorithm : find;
     import std.format : format;
 
-    const columns = run.logs.of(set.log.log, op).columns;
+    const columns = run.logs.outline(set.log.log, op).columns;
     const found = columns.find!(c => c.id == column);
     const perSecond = found.length && found[0].unitsPerSecond > 0 ? found[0].unitsPerSecond : 1;
     const unitNs = perSecond >= 1_000_000_000 ? 1 : 1_000_000_000 / perSecond;
@@ -318,7 +318,7 @@ package immutable(string)[] columnsOf(ref ScriptRun run, ref JsRecords self, ref
         throw badArgument(op, "the columns are an array of their ids", usage);
     // Each column named once at most: no more than the log has, checked before they are copied
     const n = v.length;
-    const has = run.logs.of(self.node.log.log, op).columns.length;
+    const has = run.logs.outline(self.node.log.log, op).columns.length;
     if ((n == 0 && !canBeNone) || n > has)
         throw badArgument(op, n == 0 ? "no column named" : format!"%s columns named: the log has %s"(n, has), usage);
     immutable(string)[] ids;

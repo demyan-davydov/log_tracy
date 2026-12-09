@@ -9,7 +9,9 @@ import domain.document_id : DocumentId;
 import domain.index.record_store : RecordsLease;
 import log_algebra.leased_log : LeasedLog, ScanResources;
 import log_algebra.log_ref : LogRef;
-import log_algebra.log_source : LogSource, LogSources;
+import log_algebra.clock : axisClock, LogClock;
+import log_algebra.log_source : LogOutline, LogSource, LogSources;
+import log_core.log_format : ColumnInfo;
 
 //! A log as its caller opened it for an evaluation: the lease of its records and the
 //! generation of the log they were leased of, taken together
@@ -31,6 +33,19 @@ struct OpenedLog
 //! stopping or a store that didn't answer in time
 alias LogOpener = OpenedLog delegate(DocumentId log);
 
+//! A log as its caller describes it, none of its records leased
+struct DescribedLog
+{
+    import log_algebra.clock : LogClock;
+
+    const(ColumnInfo)[] columns;
+    LogClock clock; //!< as the caller keeps it, as of OpenedLog
+}
+
+//! @brief Describes the log `log` for an evaluation, as LogOpener opens it, with the time summary
+//! asked for too, and throws as it does
+alias LogDescriber = DescribedLog delegate(DocumentId log);
+
 //! @brief The logs of one evaluation, each leased once. Used by one thread; its scans run in
 //! parallel on its resources. Its owner closes it on every path (`scope (exit) close()`):
 //! a lease left to the GC is never let go (its finalizer can't), and the store of the log,
@@ -40,14 +55,54 @@ final class Evaluation : LogSources
     private LogOpener _open;
     private ScanResources _resources;
     private LeasedLog[DocumentId] _logs;
+    private LogDescriber _describe;
+    private string[DocumentId] _takenBy; // the operation that leased each log
+    private LogClock[DocumentId] _clocks; // given by reclock: kept for the lease to come
     private bool _closed;
 
-    this(LogOpener open, ScanResources resources)
+    //! @param describe - null: a log is described by its lease, taken then
+    this(LogOpener open, ScanResources resources, LogDescriber describe = null)
     in (open !is null)
     in (resources.pool !is null || resources.turns !is null, "a pool of its own: no shared one by default")
     {
         _open = open;
         _resources = resources;
+        _describe = describe;
+    }
+
+    override LogOutline outline(DocumentId log, string where)
+    {
+        import log_algebra.core_error : CoreException, logClosed;
+
+        if (_closed)
+            throw logClosed(where, "the evaluation is over: its logs were let go", "evaluate again");
+        if (log !in _logs && _describe is null)
+            of(log, where);
+        if (auto leased = log in _logs)
+            return LogOutline(leased.columns, leased.reading.clock);
+        try
+        {
+            auto described = _describe(log);
+            const clock = log in _clocks ? _clocks[log] : described.clock;
+            return LogOutline(described.columns, axisClock(clock, described.columns));
+        }
+        catch (CoreException e)
+        {
+            e.error.where = where;
+            throw e;
+        }
+    }
+
+    override string snapshotBy(DocumentId log)
+    {
+        return _takenBy.get(log, null);
+    }
+
+    override void reclock(DocumentId log, LogClock clock, string where)
+    {
+        _clocks[log] = clock;
+        if (auto leased = log in _logs)
+            leased.reclock(clock);
     }
 
     override LogSource of(DocumentId log, string where)
@@ -72,7 +127,10 @@ final class Evaluation : LogSources
             e.error.where = where; // of the opener or of the log: what failed is the operation that asked
             throw e;
         }
+        if (auto clock = log in _clocks)
+            leased.reclock(*clock);
         _logs[log] = leased;
+        _takenBy[log] = where;
         return leased;
     }
 
@@ -83,6 +141,7 @@ final class Evaluation : LogSources
         foreach (leased; _logs.byValue)
             leased.close();
         _logs = null;
+        _takenBy = null;
         _closed = true;
     }
 }
@@ -117,6 +176,17 @@ version (unittest)
             ++_generations[id];
         }
 
+        DescribedLog describe(DocumentId id)
+        {
+            import log_algebra.core_error : logClosed;
+
+            auto store = id in _stores;
+            if (store is null)
+                throw logClosed("open", "no log " ~ id.toString ~ " in this test", "open it");
+            auto lease = store.lease;
+            return DescribedLog(lease.records.columns, clocks.get(id, LogClock.init));
+        }
+
         OpenedLog open(DocumentId id)
         {
             import log_algebra.core_error : logClosed;
@@ -147,7 +217,7 @@ version (unittest)
             pool = new TaskPool(2);
             progress = new ScanProgress;
             logs = new TestLogs(stores);
-            evaluation = new Evaluation(&logs.open, ScanResources(pool, progress, cancelled, grown));
+            evaluation = new Evaluation(&logs.open, ScanResources(pool, progress, cancelled, grown), &logs.describe);
         }
 
         ~this()
@@ -170,6 +240,31 @@ unittest
     assert(t.evaluation.of(DocumentId(1), "first") is first);
     assert(t.evaluation.of(DocumentId(2), "where").reading.snapshot == 20);
     assert(t.logs.opened == [DocumentId(1): size_t(1), DocumentId(2): 1]);
+}
+
+@("Evaluation.outline: columns and clock with no lease; of a leased log, as the lease has them")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
+    const before = t.evaluation.outline(DocumentId(1), "where");
+    assert(before.columns.length && t.logs.opened.length == 0 && t.evaluation.snapshotBy(DocumentId(1)) is null);
+    auto leased = t.evaluation.of(DocumentId(1), "count");
+    assert(t.evaluation.snapshotBy(DocumentId(1)) == "count");
+    assert(t.evaluation.outline(DocumentId(1), "where") == before);
+}
+
+@("Evaluation.reclock: before the lease, the clock the lease and the outline read by")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
+    t.evaluation.reclock(DocumentId(1), LogClock.zoned(120), "setTimeZone");
+    assert(t.logs.opened.length == 0);
+    const clock = t.evaluation.outline(DocumentId(1), "timeZone").clock;
+    assert(t.evaluation.of(DocumentId(1), "count").reading.clock == clock);
 }
 
 @("Evaluation.of: the opener's error as it is, named by the operation that asked")

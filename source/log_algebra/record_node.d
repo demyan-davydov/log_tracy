@@ -31,7 +31,9 @@ enum NodeKind
 final class RecordNode
 {
     immutable NodeKind kind;
-    immutable LogRef log; //!< the log, and its generation, the records are of
+    //! the log, and its generation, the records are of; generation 0: the log was not read when the node was built,
+    //! it is of the log as it is read then
+    immutable LogRef log;
     immutable LogReading frozen; //!< numbers: the reading of the set
     immutable RecordNumbers numbers; //!< numbers: the set (what the reading of the run doesn't hold is cut)
     immutable Caveats caveats; //!< numbers: of its set; range: of the records its bounds were given by
@@ -137,8 +139,11 @@ final class RecordNode
 
     private static RecordNode joined(NodeKind kind, string where, const RecordNode a, const RecordNode b)
     {
-        sharedReading(LogReading(a.log), LogReading(b.log), where); // the logs of the two, told apart as of values
-        return new RecordNode(kind, a.log, [a, b]);
+        // the logs of the two, told apart as of values; one of no generation takes the other's
+        const x = a.log.generation ? a.log : LogRef(a.log.log, b.log.generation);
+        const y = b.log.generation ? b.log : LogRef(b.log.log, a.log.generation);
+        sharedReading(LogReading(x), LogReading(y), where);
+        return new RecordNode(kind, x, [a, b]);
     }
 }
 
@@ -150,7 +155,8 @@ LogReading readingOf(const RecordNode node, in LogReading current, string where)
 {
     import log_algebra.clock : LogClock;
 
-    LogReading reading = sharedReading(current, LogReading(node.log, current.snapshot), where);
+    const built = node.log.generation ? node.log : LogRef(node.log.log, current.log.generation);
+    LogReading reading = sharedReading(current, LogReading(built, current.snapshot), where);
     reading = LogReading(current.log, current.snapshot, LogClock.init, current.growing, current.first);
     bool[const(RecordNode)] seen;
     void narrow(const RecordNode n)
@@ -271,6 +277,20 @@ unittest
     const some = RecordNode.slice(cut, 2, 5);
     assert(some.kind == NodeKind.slice && some.offset == 2 && some.limit == 5 && !some.backward && some.log == log1);
     assert(RecordNode.slice(base, 0, 3, true).backward);
+}
+
+@("RecordNode: of a log not read yet (generation 0), it is of the log as it is read, or as a set joined with it is")
+unittest
+{
+    const unread = RecordNode.all(LogRef(DocumentId(1), 0));
+    const reread = LogReading(LogRef(DocumentId(1), 3), 10);
+    assert(readingOf(unread, reread, "count").log == reread.log);
+    const set = RecordNode.of(ComputedRecords(LogReading(log1, 100), RecordNumbers.of([1])));
+    assert(RecordNode.intersect(unread, set).log == log1 && RecordNode.subtract(set, unread).log == log1);
+    auto e = collectException!CoreException(readingOf(RecordNode.intersect(unread, set), reread, "count"));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed, "its set is of the log before it was read anew");
+    e = collectException!CoreException(readingOf(unread, LogReading(LogRef(DocumentId(2), 1), 10), "count"));
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument, "of another log");
 }
 
 @("RecordNode.shared_: a node more than one node was built on")
