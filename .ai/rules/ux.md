@@ -482,24 +482,24 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     of a chip). Related elements share the class, never a copied number. A note that stands in
     the place of content (no file selected, a binary file, a status view) is in the body's size,
     not a hint.
-63. **A page shows its settings, Settings edits them.** Settings of a feature that are set once
+64. **A page shows its settings, Settings edits them.** Settings of a feature that are set once
     and rarely changed (the MCP server's port, agent pool) are edited only in their
     section of the Settings dialog. The feature's page in the bottom panel shows a short
     summary of them ("running · low priority …") and a "Configure…" button opening
     Settings at that section, and why the feature isn't working (server off, port busy) with
     the same button; what is live (sessions, findings, a permission asked for in the
     middle of work) stays on the page.
-64. **Radio buttons over a drop-down for few choices.** When the choices are few and known to
+65. **Radio buttons over a drop-down for few choices.** When the choices are few and known to
     stay few (two to four: threads, priority, a client), show them all as radio buttons in one
     row, not a drop-down list: every choice is seen at once and takes one click. A choice that
     switches what is shown below it (the command of a client) is a row of toggle buttons
     joined into one group, the checked one in the primary color. A drop-down stays for long
     or growing lists (languages, formats, font sizes).
-65. **A control says what it does: a verb.** The text of a button, of a switch, of a menu item
+66. **A control says what it does: a verb.** The text of a button, of a switch, of a menu item
     is the action it takes ("Turn On", "Copy", "Load Filter"), not a state or a noun. A switch
     says what clicking it does now: "Turn Off" while on, "Turn On" while off; its look (the
     knob, the color) shows the state.
-66. **Sharing with AI decides what it is told, not what it may keep.** The switch "share the state
+67. **Sharing with AI decides what it is told, not what it may keep.** The switch "share the state
     of the app with AI clients" governs what the model learns of the user's state: which tabs
     are open, their filters, search, anchors and selection. A document the user and an AI
     session can safely share (a file, its index, its numbers) is shared either way: turning

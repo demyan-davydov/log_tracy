@@ -21,7 +21,7 @@ import std.algorithm.searching : canFind;
 import std.algorithm.comparison : max, min;
 import std.math : ceil, round;
 
-/// The look of the scroll bar over the edge of the log table (ux.md rule 49): a thin rounded thumb at the edge; under the mouse
+/// The look of the scroll bar over the edge of the log table (ux.md rule 46): a thin rounded thumb at the edge; under the mouse
 /// (or held) it is as thick as the strip and a semi-transparent track shows under it. The rows show around it.
 final class LogScrollBarPainter : ScrollBarPainter
 {

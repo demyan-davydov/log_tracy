@@ -884,9 +884,13 @@ globalThis.onAttachmentText = function (docId, json, text) {
 };
 
 // Native: what the File Info page shows of a document changed: its FIBEX is read,
-// failed, taken or dropped. A hidden page is filled when shown
+// failed, taken or dropped, or the ring let the head of a stream go. A hidden page is
+// filled when shown. The counts in the table headers follow: a head may go with no new
+// records (once an agent lets go of it), and nothing else would tell them
 globalThis.onFileInfoChanged = function (docId) {
-    panes.get(docId)?.updateFileInfo();
+    const pane = panes.get(docId);
+    pane?.updateFileInfo();
+    pane?.updateCounts();
 };
 
 // Native: an anchor taken while a load, a filter or a search ran is in the views
