@@ -30,8 +30,18 @@
         h1 { font-size: 15pt; font-weight: 600; margin: 0; }
         main > div { margin: 0; }
         #version { color: var(--text-label); }
-        /* What the check for updates found: right of its button, in the middle of its height */
-        #update-status { color: var(--text-label); margin: * 0 * 8dip; white-space: nowrap; }
+        /* What the check for updates found: right of its button, in the middle of its height; cut
+           with an ellipsis (the whole text in its tip) rather than pushing Close out */
+        #update-status {
+            width: *;
+            min-width: 0;
+            margin: * 0 * 8dip;
+            color: var(--text-label);
+            text-align: left;
+            white-space: nowrap;
+            overflow-x: hidden;
+            text-overflow: ellipsis;
+        }
         /* A notice kept on one line: a name not cut from its first name ("Philip Hazel") */
         .nowrap { white-space: nowrap; }
         /* The components of others and the notices they ask for: apart, smaller */
@@ -39,7 +49,7 @@
         #third-party, #author { margin-top: 12pt; }
         #third-party { flow: vertical; border-spacing: 6dip; }
         #third-party > h2 { font-size: 1em; font-weight: 600; color: var(--text-label); margin: 0; }
-        #btn-close { margin-left: *; }
+        #btn-close { margin-left: 8dip; } /* the status before it takes the room between */
     </style>
     <script type="module">
         import { $ } from "@sciter";
@@ -60,29 +70,42 @@
             $("#btn-close").focus(); // Enter closes; Escape does by the role
         });
 
+        const checkButton = $("#btn-check-updates");
+        let closed = false; // the document is gone: an answer that comes later is dropped
+        let checks = 0; // the number of the latest check: an earlier one's late answer is dropped
+        document.on("unload", () => { closed = true; });
+
         // What the check found ({ state } of updateOfRelease, or "checking"), right of its button
         function showUpdate(update) {
             const status = $("#update-status");
-            if (!status) return; // the dialog was closed before the answer came
-            $("#btn-check-updates").state.disabled = update.state === "checking";
+            checkButton.state.disabled = update.state === "checking";
             if (update.state === "available") {
                 const download = <span class="text-link" url={update.url}>{tr("Download")}</span>;
                 status.content(<span>{trParts("Version {version} is available: {download}", { version: update.version, download })}</span>);
+                status.removeAttribute("title");
                 return;
             }
-            status.innerText = update.state === "checking" ? tr("Checking for updates...")
+            const text = update.state === "checking" ? tr("Checking for updates...")
                 : update.state === "latest" ? tr("You have the latest version")
                 : tr("Could not check for updates");
+            status.innerText = text;
+            status.setAttribute("title", text); // the whole of it when the footer cuts it
         }
 
-        $("#btn-check-updates").on("click", () => {
+        checkButton.on("click", () => {
+            const check = ++checks;
+            const hadFocus = checkButton.state.focus; // a disabled button loses it: given back after
+            const answer = update => {
+                if (closed || check !== checks) return;
+                showUpdate(update);
+                if (hadFocus && !$(":focus")) checkButton.focus(); // unless the user moved it meanwhile
+            };
             showUpdate({ state: "checking" });
-            platform.fetchJson(latestReleaseUrl)
-                .then(release => showUpdate(updateOfRelease(params.version, release)))
-                .catch(error => {
-                    console.log(`The check for updates failed: ${error}`);
-                    showUpdate({ state: "failed" });
-                });
+            // the failure of the request only: an error of showing the answer isn't taken for one
+            platform.fetchJson(latestReleaseUrl).then(release => answer(updateOfRelease(params.version, release)), error => {
+                console.log(`The check for updates failed: ${error}`);
+                answer({ state: "failed" });
+            });
         });
         document.on("click", "span.text-link", (evt, element) => platform.openUrl(element.getAttribute("url")));
         $("#btn-close").on("click", () => platform.closeDialog(null));

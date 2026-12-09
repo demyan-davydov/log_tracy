@@ -23,14 +23,24 @@ export function compareVersions(a, b) {
     return 0;
 }
 
-// What the latest release means for the program of version `current`:
+// The version of the program: its leading numbers and whether a suffix follows them
+// ("0.9.5-dev" is a build before the release 0.9.5), null if it starts with no version
+function installedVersion(text) {
+    if (typeof text !== "string") return null;
+    const match = /^v?(\d+(?:\.\d+)*)(.*)$/.exec(text.trim());
+    return match ? { numbers: match[1].split(".").map(Number), suffixed: match[2] !== "" } : null;
+}
+
+// What the latest release means for the program of version `current` (a suffix allowed: a
+// build before the release of its numbers):
 // { state: "available", version, url (the page of its tag) } | { state: "latest" } | { state: "failed" }
 // @param release - the answer of latestReleaseUrl ({ tag_name, ... })
 export function updateOfRelease(current, release) {
-    const installed = parseVersion(current);
+    const installed = installedVersion(current);
     const latest = parseVersion(release?.tag_name);
     if (!installed || !latest) return { state: "failed" };
-    if (compareVersions(latest, installed) <= 0) return { state: "latest" };
+    const order = compareVersions(latest, installed.numbers);
+    if (order < 0 || (order === 0 && !installed.suffixed)) return { state: "latest" };
     // the page made of the tag (a version, checked above), not the html_url of the answer: the
     // browser opens only a page of ours
     const tag = release.tag_name.trim();

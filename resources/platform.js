@@ -29,8 +29,13 @@ export function fetchJson(url, timeoutMs = 15000) {
         if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
         return response.json();
     });
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`no answer from ${url} in ${timeoutMs} ms`)), timeoutMs));
-    return Promise.race([request, timeout]);
+    // the request isn't cancelled at the timeout (its late answer is dropped): the caller tells
+    // its answers apart
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer from ${url} in ${timeoutMs} ms`)), timeoutMs);
+    });
+    return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
 }
 
 // ── Dialogs ──────────────────────────────────────────────────────────────────

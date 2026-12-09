@@ -38,3 +38,10 @@ test("an answer without a release version, or a version of the program not told:
         assert.deepEqual(updateOfRelease("0.9.4", release), { state: "failed" }, JSON.stringify(release));
     assert.deepEqual(updateOfRelease("", { tag_name: "v0.9.5" }), { state: "failed" });
 });
+
+test("a version of the program with a suffix: compared by its numbers, before the release of them", () => {
+    assert.deepEqual(updateOfRelease("0.9.4-dev", { tag_name: "v0.9.4" }).state, "available", "0.9.4-dev comes before 0.9.4");
+    assert.deepEqual(updateOfRelease("0.9.5-dev", { tag_name: "v0.9.4" }), { state: "latest" });
+    assert.equal(updateOfRelease("0.9.4+local", { tag_name: "v0.9.5" }).state, "available");
+    assert.deepEqual(updateOfRelease("dev", { tag_name: "v0.9.5" }), { state: "failed" }, "no numbers at all");
+});
