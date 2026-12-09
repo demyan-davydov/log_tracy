@@ -131,8 +131,10 @@
 - The search is a query of chips (`ui/search_chips`, `log_core/search_filter`; script side
   `resources/search-editor.js`, `search-query.js`, `search-editing.js`, `edit-history.js`).
   A chip joined with the one before it (`SearchChip.withPrevious`, AND) makes a group with it;
-  a record is found when all chips of any group are. Only the chips alone in their group go to
-  the `RegexSet`s above; the groups are tried rule by rule.
+  a record is found when all chips of any group are. `chipGroups` splits a query into its
+  groups, for `SearchFilter.fromChips` and the MCP's retelling of a tab's search (`chipsQuery`)
+  alike. Only the chips alone in their group go to the `RegexSet`s above; the groups are tried
+  rule by rule.
   Each group has a match color (`resources/match-colors.*`), a chip alone being one; a chip keeps its color while the query
   is edited, until it is joined with chips at its left or taken apart from them (`assignColors`). It goes to the backend with
   the chip (`"color"` in the JSON of `startChipSearch`, `queryFromJson`), not as the chip's place in the query.

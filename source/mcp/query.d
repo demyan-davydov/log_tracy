@@ -9,7 +9,7 @@ module mcp.query;
 
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.rule_filter : Condition, FilterRule, FilterSet, RuleFilter;
-import log_core.search_filter : SearchChip;
+import log_core.search_filter : SearchChip, chipGroups;
 import std.json : JSONValue;
 
 //! @brief Compiles the query of a tool that reads records (a search, a count).
@@ -137,7 +137,8 @@ private JSONValue groupJson(const(ColumnInfo)[] columns, const(Condition)[] cond
 }
 
 //! @returns the chips of a search of the window as the filter of a query: one include group
-//!   for each chip (any of them matches), on the payload; null if there is none
+//!   for each group of chips joined by "&" (chipGroups: all of a group, any group), on the
+//!   payload; null if there is none
 JSONValue chipsQuery(const(ColumnInfo)[] columns, const(SearchChip)[] chips)
 {
     import log_core.column_lookup : firstPayloadColumn;
@@ -146,13 +147,18 @@ JSONValue chipsQuery(const(ColumnInfo)[] columns, const(SearchChip)[] chips)
     const payload = firstPayloadColumn(columns);
     const column = payload >= 0 ? columns[payload].id : "payload";
     JSONValue[] groups;
-    foreach (ref chip; chips)
-        if (chip.text.length)
+    foreach (group; chipGroups(chips))
+    {
+        JSONValue[] conditions;
+        foreach (i; group)
         {
+            const chip = chips[i];
             const condition = Condition(column, chip.isRegex ? Check.Regex : Check.Contains, chip.text, 0, 0,
                 chip.ignoreCase);
-            groups ~= JSONValue([conditionJson(columns, condition)]);
+            conditions ~= conditionJson(columns, condition);
         }
+        groups ~= JSONValue(conditions);
+    }
     return groups.length ? JSONValue(["include": JSONValue(groups)]) : JSONValue(null);
 }
 
@@ -517,4 +523,21 @@ unittest
     assert(matches(compiled, 0, "A", LogLevel.Info, 0, "a TIMEOUT") && matches(compiled, 0, "A", LogLevel.Info, 0, "err7")
         && !matches(compiled, 0, "A", LogLevel.Info, 0, "ERR7"));
     assert(chipsQuery(columns, null).isNull && chipsQuery(columns, [SearchChip("")]).isNull);
+}
+
+@("chipsQuery: chips joined by \"&\" are one group, all of them to be found, as the window searches")
+unittest
+{
+    // (connect & fail) | timeout, the empty chip inside the join joined with both sides
+    const chips = [SearchChip("connect", false, true), SearchChip("", false, false, true),
+        SearchChip("fail", false, true, true), SearchChip("timeout", false, true)];
+    const q = chipsQuery(columns, chips);
+    assert(q["include"].array.length == 2 && q["include"][0].array.length == 2 && q["include"][1].array.length == 1,
+        q.toString);
+    assert(q["include"][0][1]["value"].str == "fail" && q["include"][1][0]["value"].str == "timeout");
+    auto compiled = compileQuery(columns, null, true, "payload", q);
+    assert(matches(compiled, 0, "A", LogLevel.Info, 0, "connect failed")
+        && matches(compiled, 0, "A", LogLevel.Info, 0, "a timeout")
+        && !matches(compiled, 0, "A", LogLevel.Info, 0, "connect refused")
+        && !matches(compiled, 0, "A", LogLevel.Info, 0, "send failed"));
 }

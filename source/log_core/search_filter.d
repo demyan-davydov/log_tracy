@@ -18,6 +18,30 @@ struct SearchChip
     bool withPrevious; /// joined with the chip before it: both are to be found (AND)
 }
 
+//! @returns the places of the non-empty chips of a query in their groups: a chip and the ones after it
+//!   joined with the previous one (`SearchChip.withPrevious`); a message is found if all the chips of
+//!   any group are. An empty chip is skipped: the chips around it stay joined only if it was joined with
+//!   both. The window (SearchFilter.fromChips) and whatever retells its search read the query by it.
+size_t[][] chipGroups(const(SearchChip)[] chips) pure nothrow
+{
+    size_t[][] groups;
+    bool apart; // an empty chip skipped was not joined with what is before it
+    foreach (i, const ref chip; chips)
+    {
+        if (chip.text.length == 0)
+        {
+            apart |= !chip.withPrevious;
+            continue;
+        }
+        if (chip.withPrevious && !apart && groups.length)
+            groups[$ - 1] ~= i;
+        else
+            groups ~= [i];
+        apart = false;
+    }
+    return groups;
+}
+
 //! A fragment of the payload a chip found: [start, end) in UTF-16 code units of
 //! the payload, `chip` is the place of the chip in the query (empty chips counted)
 struct MatchRange
@@ -116,25 +140,15 @@ final class SearchFilter : LogFilter!wchar
     }
 
     //! @brief Builds the filter for the chips of a query: a message matches if all
-    //! the chips of any group do (`SearchChip.withPrevious`). Empty chips are
-    //! skipped; the chips around one stay joined only if it was joined with both.
+    //! the chips of any group do (chipGroups).
     //! @return null if no chip is left, which means "no search"
     //! @throws RegexError if a regex chip is not a valid regular expression
     static SearchFilter fromChips(const(SearchChip)[] chips)
     {
         auto filter = new SearchFilter();
-        bool apart; // an empty chip skipped was not joined with what is before it
-        foreach (i, const ref chip; chips)
-        {
-            if (chip.text.length == 0)
-            {
-                apart |= !chip.withPrevious;
-                continue;
-            }
-            const joined = chip.withPrevious && !apart && filter._rules.length > 0;
-            apart = false;
-            filter._rules ~= Rule(chip.text, chip.isRegex, chip.ignoreCase, joined, cast(uint) i);
-        }
+        foreach (group; chipGroups(chips))
+            foreach (k, i; group)
+                filter._rules ~= Rule(chips[i].text, chips[i].isRegex, chips[i].ignoreCase, k > 0, cast(uint) i);
         filter.join(); // once for the query, not once for each chip
         filter._chips = chips.dup;
         return filter._rules.length ? filter : null;
@@ -523,6 +537,22 @@ unittest
     assert(!of(true, true).matches(one), "alpha & empty & beta is alpha & beta");
     assert(SearchFilter.fromChips([SearchChip(""), SearchChip("alpha", false, false, true)]).matches(one),
         "nothing before the first chip left to join");
+}
+
+@("chipGroups: the places of the non-empty chips by groups; an empty chip joins its neighbours only if joined with both")
+unittest
+{
+    SearchChip chip(string text, bool joined = false)
+    {
+        return SearchChip(text, false, false, joined);
+    }
+
+    assert(chipGroups([chip("a"), chip("b", true), chip("c")]) == [[0, 1], [2]]);
+    assert(chipGroups([chip("a"), chip("", true), chip("b", true)]) == [[0, 2]], "both sides joined");
+    assert(chipGroups([chip("a"), chip(""), chip("b", true)]) == [[0], [2]]);
+    assert(chipGroups([chip("a"), chip("", true), chip("b")]) == [[0], [2]]);
+    assert(chipGroups([chip(""), chip("a", true)]) == [[1]], "nothing before the first chip left to join");
+    assert(chipGroups([chip("")]).length == 0 && chipGroups(null).length == 0);
 }
 
 @("SearchFilter: a text chip too long for the engine is a part of its group, not a find of its own")
