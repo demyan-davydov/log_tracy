@@ -111,6 +111,8 @@
 @font-face { font-family: 'LogTracy Mono'; font-weight: bold; src: url(fonts/JetBrainsMonoNL-Bold.ttf); }
 @font-face { font-family: 'LogTracy Mono Medium'; font-weight: normal; src: url(fonts/JetBrainsMonoNL-Medium.ttf); }
 @font-face { font-family: 'LogTracy Mono Medium'; font-weight: bold; src: url(fonts/JetBrainsMonoNL-Bold.ttf); }
+/* The marks of the table (the anchor, the sign of a refusal): a few glyphs of DejaVu Sans Mono */
+@font-face { font-family: 'LogTracy Symbols'; font-weight: normal; src: url(fonts/DejaVuSansMono-Symbols.ttf); }
 
 /* The columns of Settings imitate the header of the log table: .column-header-row and .column-header give them its look (the log table draws its
    own header, source/ui/log_table/painter.d) */

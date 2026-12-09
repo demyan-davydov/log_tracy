@@ -15,10 +15,12 @@ enum LogFont : FontId
     aux, /// the other cells: 8pt `monospaceFamily`
     header, /// the titles: 10pt `monospaceFamily`
     levelBold, /// the louder levels: the level font made bold
-    sign, /// the sign of a refusal pressed on: `monospaceFamily` made big (19pt), the small sign grown
+    sign, /// the sign of a refusal pressed on: `symbolFamily` made big (19pt), the small sign grown
     groupHead, /// the head of a group of rows (the date) on its plate: the header font made bold
     payload, /// the Payload: 10pt, the system's font, or `monospacePayloadFont` when the settings ask for it
     headerNote, /// the note at the right of the header (`LogTable.headerNote`): 8pt `monospaceFamily`
+    mark, /// the anchor and the sign of a refusal in a cell: 8pt `symbolFamily`
+    markHeader, /// the anchor in the header: 10pt `symbolFamily`
 }
 
 /// The families of the fonts: the system's (the Payload), the thin monospace one of the other columns, of the sign and of the
@@ -27,9 +29,12 @@ enum LogFont : FontId
 /// The first of each monospace list is built into the program (resources/table.css, `@font-face`): JetBrains Mono, Light for
 /// the columns and Medium for the levels, Bold for both. After it, what the systems have; resources/table.css and
 /// settings.htm name the same
+/// `symbolFamily` is for the marks the monospace fonts lack or draw their own way: a few glyphs of DejaVu Sans Mono built in
+/// (.ai/knowledge/ui.md says how one is added)
 enum wstring bodyFamily = "system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif"w,
     monospaceFamily = "'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace"w,
-    levelFamily = "'LogTracy Mono Medium', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace"w;
+    levelFamily = "'LogTracy Mono Medium', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace"w,
+    symbolFamily = "'LogTracy Symbols', 'DejaVu Sans Mono', monospace"w;
 
 /// The fonts by `LogFont`
 immutable(FontSpec)[] logFonts = [
@@ -37,10 +42,12 @@ immutable(FontSpec)[] logFonts = [
     FontSpec(monospaceFamily, 8, false, true),
     FontSpec(monospaceFamily, 10, false, true),
     FontSpec(levelFamily, 8, true, true),
-    FontSpec(monospaceFamily, 19, false, true),
+    FontSpec(symbolFamily, 19, false, true),
     FontSpec(monospaceFamily, 10, true, true),
     FontSpec(bodyFamily, 10, false, false),
     FontSpec(monospaceFamily, 8, false, true),
+    FontSpec(symbolFamily, 8, false, true),
+    FontSpec(symbolFamily, 10, false, true),
 ];
 
 /// The font of the Payload when the settings ask for a monospace one: the family of the other columns at the size of the Payload

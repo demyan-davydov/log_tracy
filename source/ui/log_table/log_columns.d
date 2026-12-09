@@ -67,14 +67,14 @@ final class AnchorColumn : TextColumn
         // glyph up to a pixel left of the middle. The mark stands with its middle in the middle of the cell (of its circle), moved as the mark
         // is when it is kept in view, not where the rounded alignment would start it
         const mark = full ? "⊘"w : "⚓"w;
-        const markWidth = widthOf(spot.font, full ? refusedRun : anchorRun) / markRun;
+        const markWidth = widthOf(LogFont.mark, full ? refusedRun : anchorRun) / markRun;
         const moved = alignedAcross(markWidth, area, state.clip) - alignedX(style.halign, area.x, area.w, markWidth, style.left(sidePad),
             style.right(sidePad));
         const middle = area.x + area.w / 2 + moved;
         if (big)
         {
             // the small sign grown about its center: the same glyph of the same family, so the middles of the two lines are one
-            const body = cellMetrics, sign = measurer !is null ? measurer.metrics(LogFont.sign) : body;
+            const body = measurer !is null ? measurer.metrics(LogFont.mark) : cellMetrics, sign = measurer !is null ? measurer.metrics(LogFont.sign) : body;
             const line = spot.baseline + (body.descent - body.ascent) / 2; // the middle of the line of the cell
             canvas.drawText(LogFont.sign, mark, middle - widthOf(LogFont.sign, refusedRun) / markRun / 2,
                 line + (sign.ascent - sign.descent) / 2, palette.anchorRefused);
@@ -85,7 +85,9 @@ final class AnchorColumn : TextColumn
             const metrics = cellMetrics;
             canvas.fillCircle(middle, spot.baseline + (metrics.descent - metrics.ascent) / 2, 7.5 * unit, palette.anchorFill, palette.anchorLine);
         }
-        canvas.drawText(spot.font, mark, middle - markWidth / 2, spot.baseline, anchored ? inkOf(false) : full ? palette.anchorRefused
+        // the anchor of DejaVu stands lower on its baseline than the sign of a refusal: raised to the middle of its circle
+        const baseline = full ? spot.baseline : spot.baseline - unit;
+        canvas.drawText(LogFont.mark, mark, middle - markWidth / 2, baseline, anchored ? inkOf(false) : full ? palette.anchorRefused
             : palette.anchorFaint);
     }
 }
@@ -189,7 +191,7 @@ unittest
     import ui.log_table.log_look : defaultLogLook, logFonts;
     import std.math : ceil, isClose;
 
-    assert(logFonts[LogFont.sign].family == logFonts[LogFont.aux].family, "one glyph in two sizes: it stands in its line the same");
+    assert(logFonts[LogFont.sign].family == logFonts[LogFont.mark].family, "one glyph in two sizes: it stands in its line the same");
 
     // as Sciter: the width of a text is rounded up to a whole pixel
     static final class Rounding : TextMeasurer
@@ -244,7 +246,7 @@ unittest
     state.pressed = true;
     auto big = new Drawn;
     column.draw(big, cell, state);
-    assert(small.font == LogFont.aux && big.font == LogFont.sign);
+    assert(small.font == LogFont.mark && big.font == LogFont.sign);
 
     double smallX, smallY, bigX, bigY;
     centerOf(small, ruler, smallX, smallY);

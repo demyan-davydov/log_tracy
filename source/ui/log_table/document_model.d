@@ -89,6 +89,7 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
     index.style.cell.halign = Halign.right;
     anchor.style.header.halign = index.style.header.halign = Halign.center;
     anchor.style.cell.font = index.style.cell.font = LogFont.aux;
+    anchor.style.header.font = LogFont.markHeader; // its title is the mark itself
     anchor.style.cell.keepInViewY = index.style.cell.keepInViewY = true; // in a row the Payload makes tall, they stay in the part seen
     anchor.style.cell.valign = index.style.cell.valign = Valign.middle;
     // the room above and under the text, the same in every cell: the rows stand apart by it, not by stripes

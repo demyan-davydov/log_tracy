@@ -241,6 +241,11 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`backend.searchHistory`, `backend.removeSearch`; `withSearch`/`withoutSearch` of
   `ui/recent_files`) is the popup of `SearchEditor.openHistory`
 - Filters and the rule editor: `rule-editor.htm`, `rule-form.js`
+- Marks the monospace fonts lack (the anchor, the sign of a refusal) are drawn in `symbolFamily` (`LogFont.mark`,
+  `markHeader`, `sign`): `resources/fonts/DejaVuSansMono-Symbols.ttf`, a subset of DejaVu Sans Mono 2.37. To add a
+  symbol, make the file again from the full font with fonttools, listing every code point it has and the new one:
+  `pyftsubset DejaVuSansMono.ttf --unicodes=U+0030,U+2298,U+2693 --name-IDs='*' --notdef-outline --drop-tables+=FFTM`.
+  Keep U+0030: the table reads the metrics of a font off a run of zeros.
 - Settings: `settings.htm`, `settings-sections.js`, `column-settings.js`; the font size is a `Slider`
   (`slider.js`, the values in `slider-value.js`, the look `.slider` in `style.css`): a reusable
   slider drawn like a switch, with marks under it; its `RangeSlider` (two knobs) sets the
