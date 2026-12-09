@@ -1,16 +1,19 @@
 //! AgentScans: the threads the scans of AI agents run on, apart from the shared pool the
-//! window indexes and filters on, and their turn: one scan at a time of every session, so an
-//! agent never slows the window down much (docs/stories/mcp.md, «Потоки: правила»). Made once
-//! by whoever makes the sessions and given to the tools that scan; finished at the exit,
-//! once the sessions have stopped: it cancels the scan running and refuses the others. While
-//! a scan runs, the program runs at full speed (utils/full_speed): the system doesn't slow it
-//! down for being in the background. Its settings change without a restart (reconfigure): the
-//! next scan runs as they say.
+//! window indexes and filters on, and the turns they take on it: a run (a program, a job) scans
+//! in portions, one portion of the pool at a time of every session, in the order they asked, so an
+//! agent never slows the window down much and a short question doesn't wait for a long scan
+//! (docs/stories/mcp.md, «Потоки: правила»; docs/experiments/2026-12-09-scan-queue.md). Made
+//! once by whoever makes the sessions and given to the tools that scan; finished at the exit,
+//! once the sessions have stopped: it cancels the runs and refuses the others. While a run is
+//! admitted, the program runs at full speed (utils/full_speed): the system doesn't slow it down
+//! for being in the background. Its settings change without a restart (reconfigure): the next
+//! portion runs as they say.
 module mcp.agent_scans;
 
 import core.sync.mutex : Mutex;
-import core.time : msecs;
+import core.time : Duration, msecs;
 import std.parallelism : TaskPool;
+import utils.parallel_scan : ScanTurns;
 
 //! How many threads the pool of agent scans has
 enum AgentThreads : ubyte
@@ -41,27 +44,41 @@ struct AgentPool
     }
 }
 
-//! @brief The pool of agent scans (of the lowest priority unless the settings say) and their turn.
-//! Thread-safe.
-final class AgentScans
+//! @brief The pool of agent scans (of the lowest priority unless the settings say) and the turns the scans take on it.
+//! A run (a program of `run_script`, a job of `search`, `count_by`, `time_range`) is admitted, no more than `maxRuns`
+//! at a time, and scans in portions: each takes the one turn there is (take), scans for `portion`, and gives it back
+//! (give); the turn goes to those waiting in the order they asked (the scans of every session take turns, not whole
+//! scans: a short question doesn't wait for a long one). The pool is the one of the turn: it changes between portions,
+//! never under one. Thread-safe.
+final class AgentScans : ScanTurns
 {
     import utils.full_speed : Holders;
 
     import core.sync.condition : Condition;
 
+    //! How long a portion of a run is: measured, docs/experiments/2026-12-09-scan-queue.md (25 and 50 ms cost the same, a
+    //! short question waits about as long as the portion)
+    enum Duration defaultPortion = 50.msecs;
+    //! How many runs at a time: each may hold up to the memory limits of a program (ScriptSettings.limits)
+    enum size_t defaultMaxRuns = 4;
+
     private TaskPool _pool;
     private Mutex _lock;
-    private Condition _free; // signalled when the scan running ends
-    private bool _busy; // a scan runs
-    private shared bool _finishing; // set before the turn is taken: the scan running sees it at once
+    private Condition _changed; // signalled when a turn is given, a wait leaves the queue or a run ends
+    private bool _held; // a portion runs
+    private ulong _lastId; // of the waits for a turn: a number each
+    private ulong[] _queue; // the waits for a turn, in the order they began
+    private size_t _active; // the runs admitted
+    private shared bool _finishing; // set before the runs end: they see it at once
     private bool _finished;
     private Holders _fullSpeed;
-    private bool _keepFullSpeed;
-    private AgentPool _settings; // as the pool and _keepFullSpeed are now
-    private AgentPool _asked; // by reconfigure: taken with the next turn
+    private AgentPool _settings; // as the pool is now
+    private AgentPool _asked; // by reconfigure: taken with the next turn, the next run
+    private Duration _portion = defaultPortion;
+    private size_t _maxRuns = defaultMaxRuns;
 
     //! @param threads - the threads of the pool; 0: about half the cores
-    //! @param fullSpeed - the holders of the program at full speed a scan joins
+    //! @param fullSpeed - the holders of the program at full speed a run joins
     //!   (utils/full_speed); null: the program's own, over the system
     this(size_t threads = 0, Holders fullSpeed = null)
     {
@@ -72,52 +89,162 @@ final class AgentScans
     //! @param fullSpeed - see above
     this(AgentPool settings, Holders fullSpeed = null)
     {
-        import core.thread : Thread;
-        import std.parallelism : totalCPUs;
-
         _pool = newPool(settings);
         _lock = new Mutex;
-        _free = new Condition(_lock);
+        _changed = new Condition(_lock);
         _fullSpeed = fullSpeed;
-        _keepFullSpeed = settings.fullSpeed;
         _settings = _asked = settings;
     }
 
-    //! @brief The next scan runs as `settings` say; the one running keeps its own
+    //! @brief How long a portion of a run is (tests make it short or long)
+    Duration portionTime() const
+    {
+        return _portion;
+    }
+
+    /// ditto
+    void portionTime(Duration portion)
+    {
+        synchronized (_lock)
+            _portion = portion;
+    }
+
+    //! @brief The runs at a time (tests make it small)
+    size_t maxRuns() const
+    {
+        return _maxRuns;
+    }
+
+    /// ditto
+    void maxRuns(size_t runs)
+    {
+        synchronized (_lock)
+            _maxRuns = runs;
+        synchronized (_lock)
+            _changed.notifyAll();
+    }
+
+    //! @brief The next portion runs on a pool as `settings` say, the next run at full speed or not; the portion running
+    //! and the runs admitted keep their own
     void reconfigure(AgentPool settings)
     {
         synchronized (_lock)
             _asked = settings;
     }
 
-    //! @brief Runs `scan` on the calling thread with the pool to scan on, when no other scan
-    //! of any session runs (in no promised order). The scan stops early once finishing() is
-    //! true: it is part of its `cancelled`
-    //! @param cancelled - checked while it waits for its turn: once true it leaves the queue
-    //!   without running `scan`; null: never
-    //! @returns true if `scan` ran; false if it left the queue cancelled
-    //! @throws ToolError once finishing: no scan runs any more
-    bool run(scope void delegate(TaskPool pool) scan, scope bool delegate() cancelled = null)
+    //! @returns the priority a thread that runs a program should have (core.thread.Thread): the pool's, so the
+    //!   program doesn't compete with the scans of the window while it waits for its turns
+    int threadPriority()
     {
-        if (!takeTurn(cancelled))
+        import core.thread : Thread;
+
+        synchronized (_lock)
+            return _asked.lowPriority ? Thread.PRIORITY_MIN : Thread.PRIORITY_DEFAULT;
+    }
+
+    //! @brief Runs `scan` on the calling thread as a run: admitted when fewer than `maxRuns` run, at full speed
+    //! (utils/full_speed) from then to its end. The run scans through `turns`, a portion at a time (parallel_scan,
+    //! ScanResources.turns): what it does between portions keeps no turn, so no one waits for it
+    //! @param cancelled - checked while it waits to be admitted: once true it leaves without running `scan`; null: never
+    //! @returns true if `scan` ran; false if it left cancelled
+    //! @throws ToolError once finishing: no run starts any more
+    bool run(scope void delegate(ScanTurns turns) scan, scope bool delegate() cancelled = null)
+    {
+        if (!admit(cancelled))
             return false;
         scope (exit)
-            giveTurn();
+            leave();
         import utils.full_speed : FullSpeed;
 
+        bool keepFullSpeed;
+        synchronized (_lock)
+            keepFullSpeed = _asked.fullSpeed;
         // The window is in the background while the user talks to the agent: macOS would
         // slow the scan down 6-8 times (App Nap)
-        if (!_keepFullSpeed)
+        if (!keepFullSpeed)
         {
-            scan(_pool);
+            scan(this);
             return true;
         }
         auto speed = FullSpeed.hold("an AI agent reads a log", _fullSpeed);
-        scan(_pool);
+        scan(this);
         return true;
     }
 
-    //! @returns true once finish() was called: a scan running stops, no other starts
+    //! @brief Runs `scan` as a run that holds the turn from its start to its end, on the pool of the turn: for what
+    //! doesn't cut its scans into portions (tests, and whatever must have the pool to itself)
+    //! @returns true if `scan` ran; false if it left cancelled
+    bool runTurn(scope void delegate(TaskPool pool) scan, scope bool delegate() cancelled = null)
+    {
+        bool ran;
+        const admitted = run((ScanTurns turns) {
+            auto pool = turns.take(cancelled);
+            if (pool is null)
+                return;
+            scope (exit)
+                turns.give();
+            scan(pool);
+            ran = true;
+        }, cancelled);
+        return admitted && ran;
+    }
+
+    //! @brief Waits for the turn: it is given to those waiting in the order they asked for it, and not while a portion
+    //! runs. Applies the settings asked for since the last turn (the pool changes only here, the turn being ours)
+    //! @param cancelled - looked at while it waits (and finishing()); null: never
+    //! @returns the pool to scan this portion on; null if the wait was cancelled, or the server is finishing
+    override TaskPool take(scope bool delegate() cancelled)
+    {
+        AgentPool settings;
+        synchronized (_lock)
+        {
+            const me = ++_lastId;
+            _queue ~= me;
+            while (_held || _queue[0] != me)
+            {
+                if (finishing || (cancelled !is null && cancelled()))
+                {
+                    import std.algorithm.mutation : remove;
+                    import std.algorithm.searching : countUntil;
+
+                    _queue = _queue.remove(_queue.countUntil(me));
+                    _changed.notifyAll(); // the one behind may be the first now
+                    return null;
+                }
+                _changed.wait(waitSlice); // a waiter's cancel isn't signalled: it is looked at this often
+            }
+            _queue = _queue[1 .. $];
+            _held = true;
+            if (_asked == _settings)
+                return _pool;
+            settings = _asked;
+        }
+        // The turn is ours: no scan uses the pool now, it can be replaced
+        applySettings(settings);
+        return _pool;
+    }
+
+    //! @brief Gives the turn back: the first of those waiting has it now
+    override void give() nothrow
+    {
+        try
+            synchronized (_lock)
+            {
+                _held = false;
+                _changed.notifyAll();
+            }
+        catch (Exception)
+        {
+        }
+    }
+
+    //! @returns how long a portion is, counted from its take
+    override Duration portion() const nothrow @nogc
+    {
+        return _portion;
+    }
+
+    //! @returns true once finish() was called: the runs stop, no other starts
     bool finishing() const nothrow @nogc
     {
         import core.atomic : atomicLoad;
@@ -125,8 +252,8 @@ final class AgentScans
         return atomicLoad(_finishing);
     }
 
-    //! @brief Cancels the scan running (finishing()), waits for it to end and stops the
-    //! threads; a scan asked for after it is refused
+    //! @brief Cancels the runs (finishing(): their waits for a turn end, their scans stop with their cancel), waits for
+    //! them to end and stops the threads; a run asked for after it is refused
     void finish()
     {
         import core.atomic : atomicStore;
@@ -134,8 +261,9 @@ final class AgentScans
         atomicStore(_finishing, true);
         synchronized (_lock)
         {
-            while (_busy)
-                _free.wait();
+            _changed.notifyAll();
+            while (_active > 0)
+                _changed.wait(waitSlice);
             if (_finished)
                 return;
             _finished = true;
@@ -143,32 +271,34 @@ final class AgentScans
         _pool.finish(true);
     }
 
-    // Waits for the turn: false if cancelled first
-    private bool takeTurn(scope bool delegate() cancelled)
+    // Waits for a place among the runs: false if cancelled first
+    private bool admit(scope bool delegate() cancelled)
     {
-        AgentPool settings;
         refuseIfFinishing();
         synchronized (_lock)
         {
-            while (_busy)
+            while (_active >= _maxRuns)
             {
                 if (cancelled !is null && cancelled())
                     return false;
-                _free.wait(waitSlice); // a waiter's cancel isn't signalled: it is looked at this often
+                _changed.wait(waitSlice); // a waiter's cancel isn't signalled: it is looked at this often
                 refuseIfFinishing();
             }
-            refuseIfFinishing();
-            _busy = true;
-            if (_asked == _settings)
-                return true;
-            settings = _asked;
+            ++_active;
         }
-        // The turn is ours: no scan uses the pool now, it can be replaced
-        applySettings(settings);
         return true;
     }
 
-    // The pool and the full speed as `settings` say; with the turn taken
+    private void leave()
+    {
+        synchronized (_lock)
+        {
+            --_active;
+            _changed.notifyAll();
+        }
+    }
+
+    // The pool as `settings` say; with the turn taken
     private void applySettings(AgentPool settings)
     {
         import core.thread : Thread;
@@ -182,17 +312,8 @@ final class AgentScans
         }
         else
             _pool.priority = settings.lowPriority ? Thread.PRIORITY_MIN : Thread.PRIORITY_DEFAULT;
-        _keepFullSpeed = settings.fullSpeed;
-        _settings = settings;
-    }
-
-    private void giveTurn()
-    {
         synchronized (_lock)
-        {
-            _busy = false;
-            _free.notifyAll();
-        }
+            _settings = settings;
     }
 
     private void refuseIfFinishing() const
@@ -235,7 +356,7 @@ unittest
     shared int running, most;
     void scanOnce()
     {
-        scans.run((TaskPool pool) {
+        scans.runTurn((TaskPool pool) {
             assert(pool !is null && pool.size == 2);
             const now = atomicOp!"+="(running, 1);
             if (now > atomicLoad(most))
@@ -254,7 +375,7 @@ unittest
 
     scans.finish();
     scans.finish(); // twice is fine
-    assert(scans.finishing && collectException(scans.run((TaskPool pool) {})) !is null);
+    assert(scans.finishing && collectException(scans.runTurn((TaskPool pool) {})) !is null);
 }
 
 @("AgentScans: finish cancels the scan running and waits for it")
@@ -267,7 +388,7 @@ unittest
     auto scans = new AgentScans(1);
     shared bool started, stoppedByCancel;
     auto scanning = new Thread({
-        scans.run((TaskPool pool) {
+        scans.runTurn((TaskPool pool) {
             atomicStore(started, true);
             while (!scans.finishing) // a scan checks its cancel as it goes
                 Thread.sleep(1.msecs);
@@ -294,7 +415,7 @@ unittest
         scans.finish();
     shared bool holding, release, waiterCancelled, waiterLeft, waiterRan;
     auto holder = new Thread({
-        scans.run((TaskPool pool) {
+        scans.runTurn((TaskPool pool) {
             atomicStore(holding, true);
             while (!atomicLoad(release))
                 Thread.sleep(1.msecs);
@@ -304,7 +425,7 @@ unittest
     while (!atomicLoad(holding))
         Thread.sleep(1.msecs);
     auto waiter = new Thread({
-        const ran = scans.run((TaskPool pool) { atomicStore(waiterRan, true); }, () => atomicLoad(waiterCancelled));
+        const ran = scans.runTurn((TaskPool pool) { atomicStore(waiterRan, true); }, () => atomicLoad(waiterCancelled));
         assert(!ran);
         atomicStore(waiterLeft, true);
     });
@@ -332,7 +453,7 @@ unittest
     scope (exit)
         scans.finish();
     int priority = -1;
-    scans.run((TaskPool pool) { priority = pool.priority; });
+    scans.runTurn((TaskPool pool) { priority = pool.priority; });
     assert(priority == Thread.PRIORITY_MIN);
 }
 
@@ -347,7 +468,7 @@ unittest
     scope (exit)
         scans.finish();
     string[] during;
-    scans.run((TaskPool pool) { during = marks.dup; });
+    scans.runTurn((TaskPool pool) { during = marks.dup; });
     assert(during == ["begin"], "held while it scans: the system doesn't slow it down in the background");
     assert(marks == ["begin", "end"], "given back after");
 }
@@ -379,7 +500,7 @@ unittest
     scope (exit)
         scans.finish();
     int priority = -1;
-    scans.run((TaskPool pool) { priority = pool.priority; });
+    scans.runTurn((TaskPool pool) { priority = pool.priority; });
     assert(priority == Thread.PRIORITY_DEFAULT, "the usual one");
 }
 
@@ -396,7 +517,7 @@ unittest
     scope (exit)
         scans.finish();
     bool ran;
-    scans.run((TaskPool pool) { ran = true; });
+    scans.runTurn((TaskPool pool) { ran = true; });
     assert(ran && marks.length == 0, "the system may slow it down");
 }
 
@@ -418,13 +539,13 @@ unittest
     changed.fullSpeed = false;
     size_t during, after;
     int priority = -1;
-    scans.run((TaskPool pool) {
+    scans.runTurn((TaskPool pool) {
         scans.reconfigure(changed); // while a scan runs: for the next one
         during = pool.size;
     });
     assert(during == 1, "the scan running keeps its pool");
     marks = null;
-    scans.run((TaskPool pool) {
+    scans.runTurn((TaskPool pool) {
         after = pool.size;
         priority = pool.priority;
     });
@@ -435,6 +556,337 @@ unittest
     changed.lowPriority = true; // the same threads: the pool kept, its priority changed
     scans.reconfigure(changed);
     TaskPool now;
-    scans.run((TaskPool pool) { now = pool; priority = pool.priority; });
+    scans.runTurn((TaskPool pool) { now = pool; priority = pool.priority; });
     assert(now.size == 2 && priority == Thread.PRIORITY_MIN, "the lowest again");
+}
+
+version (unittest)
+{
+    import core.atomic : atomicLoad, atomicOp, atomicStore;
+    import core.sync.mutex : Mutex;
+    import core.thread : Thread;
+
+    // Waits until `done`; a deadline keeps a broken queue from hanging the tests
+    private bool waitUntil(scope bool delegate() done)
+    {
+        import core.time : MonoTime, seconds;
+
+        const deadline = MonoTime.currTime + 10.seconds;
+        while (!done() && MonoTime.currTime < deadline)
+            Thread.sleep(1.msecs);
+        return done();
+    }
+}
+
+@("AgentScans.run: a short run among long ones gets its turn between their portions, never two portions at once")
+unittest
+{
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    shared int inside, most;
+    shared size_t longPortions;
+    shared bool shortEnded;
+    size_t longPortionsAtShortEnd;
+
+    void portion(ScanTurns turns)
+    {
+        auto pool = turns.take(() => false);
+        assert(pool !is null);
+        const now = atomicOp!"+="(inside, 1);
+        if (now > atomicLoad(most))
+            atomicStore(most, now);
+        Thread.sleep(2.msecs);
+        atomicOp!"-="(inside, 1);
+        turns.give();
+    }
+
+    Thread[] longs;
+    foreach (_; 0 .. 2)
+        longs ~= new Thread({
+            scans.run((ScanTurns turns) {
+                foreach (__; 0 .. 40)
+                {
+                    portion(turns);
+                    atomicOp!"+="(longPortions, 1);
+                }
+            });
+        });
+    foreach (t; longs)
+        t.start();
+    waitUntil(() => atomicLoad(longPortions) > 5);
+    auto shortRun = new Thread({
+        scans.run((ScanTurns turns) { portion(turns); });
+        longPortionsAtShortEnd = atomicLoad(longPortions);
+        atomicStore(shortEnded, true);
+    });
+    shortRun.start();
+    assert(waitUntil(() => atomicLoad(shortEnded)));
+    assert(longPortionsAtShortEnd < 80, "the short run didn't wait for the long ones to end");
+    foreach (t; longs)
+        t.join();
+    shortRun.join();
+    assert(atomicLoad(most) == 1, "the portions took turns");
+}
+
+@("AgentScans.take: the turns are given in the order they were asked for, a run that takes again goes behind")
+unittest
+{
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto order = new Mutex;
+    import std.string : join;
+
+    string[] taken;
+    void note(string who)
+    {
+        synchronized (order)
+            taken ~= who;
+    }
+
+    shared bool holding;
+    shared size_t asked;
+    auto holder = new Thread({
+        scans.run((ScanTurns turns) {
+            turns.take(() => false);
+            atomicStore(holding, true);
+            assert(waitUntil(() => atomicLoad(asked) == 3), "the others are in the queue");
+            Thread.sleep(20.msecs);
+            turns.give();
+            turns.take(() => false); // again, at once: behind the three
+            note("holder again");
+            turns.give();
+        });
+    });
+    holder.start();
+    assert(waitUntil(() => atomicLoad(holding)));
+    Thread[] waiting;
+    Thread waiter(string name) // its own `name` for each thread
+    {
+        return new Thread({
+            scans.run((ScanTurns turns) {
+                atomicOp!"+="(asked, 1);
+                turns.take(() => false);
+                note(name);
+                turns.give();
+            });
+        });
+    }
+
+    foreach (name; ["first", "second", "third"])
+    {
+        waiting ~= waiter(name);
+        waiting[$ - 1].start();
+        Thread.sleep(15.msecs); // each asks after the one before it
+    }
+    holder.join();
+    foreach (t; waiting)
+        t.join();
+    assert(taken == ["first", "second", "third", "holder again"], "in the order they asked: " ~ taken.join(","));
+}
+
+@("AgentScans.take: a wait cancelled leaves the queue; the ones after it still get their turns")
+unittest
+{
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    shared bool holding, cancelled, leftEmptyHanded, secondTook;
+    shared bool release;
+    auto holder = new Thread({
+        scans.run((ScanTurns turns) {
+            turns.take(() => false);
+            atomicStore(holding, true);
+            waitUntil(() => atomicLoad(release));
+            turns.give();
+        });
+    });
+    holder.start();
+    assert(waitUntil(() => atomicLoad(holding)));
+    auto first = new Thread({
+        scans.run((ScanTurns turns) {
+            atomicStore(leftEmptyHanded, turns.take(() => atomicLoad(cancelled)) is null);
+        });
+    });
+    first.start();
+    Thread.sleep(15.msecs);
+    auto second = new Thread({
+        scans.run((ScanTurns turns) {
+            if (turns.take(() => false) !is null)
+            {
+                atomicStore(secondTook, true);
+                turns.give();
+            }
+        });
+    });
+    second.start();
+    Thread.sleep(15.msecs);
+    atomicStore(cancelled, true);
+    assert(waitUntil(() => atomicLoad(leftEmptyHanded)), "the first left the queue while the holder held the turn");
+    atomicStore(release, true);
+    assert(waitUntil(() => atomicLoad(secondTook)), "the one behind it got its turn");
+    foreach (t; [holder, first, second])
+        t.join();
+}
+
+@("AgentScans.take: the pool changes between portions, not under one running")
+unittest
+{
+    import core.thread : Thread;
+
+    auto scans = new AgentScans(AgentPool(AgentThreads.count, 1));
+    scope (exit)
+        scans.finish();
+    AgentPool changed;
+    changed.threads = AgentThreads.count;
+    changed.count = 2;
+    changed.lowPriority = false;
+    size_t during, next;
+    int priority = -1;
+    scans.run((ScanTurns turns) {
+        auto pool = turns.take(() => false);
+        scans.reconfigure(changed); // while a portion runs
+        during = pool.size;
+        turns.give();
+        pool = turns.take(() => false);
+        next = pool.size;
+        priority = pool.priority;
+        turns.give();
+    });
+    assert(during == 1, "the portion running keeps its pool");
+    assert(next == 2 && priority == Thread.PRIORITY_DEFAULT, "the next portion: the new pool");
+}
+
+@("AgentScans.run: no more runs at a time than maxRuns; the next waits, and leaves once cancelled")
+unittest
+{
+    auto scans = new AgentScans(1);
+    scans.maxRuns = 2;
+    scope (exit)
+        scans.finish();
+    shared int running;
+    shared bool release, thirdRan, thirdCancel;
+    Thread[] holders;
+    foreach (_; 0 .. 2)
+        holders ~= new Thread({
+            scans.run((ScanTurns turns) {
+                atomicOp!"+="(running, 1);
+                waitUntil(() => atomicLoad(release));
+            });
+        });
+    foreach (t; holders)
+        t.start();
+    assert(waitUntil(() => atomicLoad(running) == 2));
+    shared bool thirdLeft;
+    auto third = new Thread({
+        const ran = scans.run((ScanTurns turns) { atomicStore(thirdRan, true); }, () => atomicLoad(thirdCancel));
+        assert(!ran);
+        atomicStore(thirdLeft, true);
+    });
+    third.start();
+    Thread.sleep(40.msecs);
+    assert(!atomicLoad(thirdLeft) && !atomicLoad(thirdRan), "it waits for a place");
+    atomicStore(thirdCancel, true);
+    assert(waitUntil(() => atomicLoad(thirdLeft)), "it left once cancelled");
+    assert(!atomicLoad(thirdRan));
+
+    atomicStore(thirdCancel, false);
+    shared bool fourthRan;
+    auto fourth = new Thread({ scans.run((ScanTurns turns) { atomicStore(fourthRan, true); }); });
+    fourth.start();
+    Thread.sleep(20.msecs);
+    assert(!atomicLoad(fourthRan));
+    atomicStore(release, true); // a place is free
+    assert(waitUntil(() => atomicLoad(fourthRan)));
+    foreach (t; holders ~ [third, fourth])
+        t.join();
+}
+
+@("AgentScans.finish: a wait for a turn ends, a portion keeps going until its scan stops; nothing starts after")
+unittest
+{
+    import std.exception : collectException;
+
+    auto scans = new AgentScans(1);
+    shared bool holding, waiterEnded;
+    shared bool waiterGotNone;
+    auto holder = new Thread({
+        scans.run((ScanTurns turns) {
+            turns.take(() => false);
+            atomicStore(holding, true);
+            while (!scans.finishing) // its scan stops as the server stops
+                Thread.sleep(1.msecs);
+            turns.give();
+        });
+    });
+    holder.start();
+    assert(waitUntil(() => atomicLoad(holding)));
+    auto waiter = new Thread({
+        scans.run((ScanTurns turns) { atomicStore(waiterGotNone, turns.take(() => false) is null); });
+        atomicStore(waiterEnded, true);
+    });
+    waiter.start();
+    Thread.sleep(20.msecs);
+    assert(!atomicLoad(waiterEnded));
+    scans.finish(); // waits for both runs
+    assert(atomicLoad(waiterEnded) && atomicLoad(waiterGotNone), "the wait for a turn ended with no pool");
+    holder.join();
+    waiter.join();
+    assert(collectException(scans.run((ScanTurns turns) {})) !is null, "no run starts once finished");
+}
+
+@("AgentScans.run: the program runs at full speed from the start of the run to its end, between its portions too")
+unittest
+{
+    import utils.full_speed : Holders;
+
+    string[] marks;
+    auto holders = new Holders((string why) nothrow { marks ~= "begin"; }, () nothrow { marks ~= "end"; });
+    auto scans = new AgentScans(1, holders);
+    scope (exit)
+        scans.finish();
+    string[] between;
+    scans.run((ScanTurns turns) {
+        turns.take(() => false);
+        turns.give();
+        between = marks.dup; // not in a portion
+        turns.take(() => false);
+        turns.give();
+    });
+    assert(between == ["begin"], "held between the portions");
+    assert(marks == ["begin", "end"], "given back when the run ends");
+}
+
+@("AgentScans.run: the next run's full speed and thread priority are as the settings say")
+unittest
+{
+    import core.thread : Thread;
+    import utils.full_speed : Holders;
+
+    string[] marks;
+    auto holders = new Holders((string why) nothrow { marks ~= "begin"; }, () nothrow { marks ~= "end"; });
+    auto scans = new AgentScans(AgentPool(AgentThreads.count, 1), holders);
+    scope (exit)
+        scans.finish();
+    assert(scans.threadPriority == Thread.PRIORITY_MIN);
+    AgentPool changed;
+    changed.threads = AgentThreads.count;
+    changed.count = 1;
+    changed.lowPriority = false;
+    changed.fullSpeed = false;
+    scans.reconfigure(changed);
+    assert(scans.threadPriority == Thread.PRIORITY_DEFAULT);
+    scans.run((ScanTurns turns) {});
+    assert(marks.length == 0, "no full speed now");
+}
+
+@("AgentScans.portion: the time a portion of a run is, 50 ms to begin with")
+unittest
+{
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    assert(scans.portion == 50.msecs);
+    assert(scans.maxRuns == 4);
 }

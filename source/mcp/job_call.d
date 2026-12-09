@@ -132,7 +132,7 @@ version (unittest)
     import core.atomic : atomicLoad, atomicStore;
     import core.time : seconds;
     import mcp.agent_scans : AgentScans;
-    import std.parallelism : TaskPool;
+    import utils.parallel_scan : ScanTurns;
 
     // A work the test sets: it ends at once, finished or not, or throws
     private final class TestWork : ToolWork
@@ -140,7 +140,7 @@ version (unittest)
         shared bool isFinished = true, fails, closed, isAsked, isClosing;
         shared bool holds; // run() doesn't return while set: its thread hasn't ended
 
-        void run(TaskPool pool, scope bool delegate() cancelled)
+        void run(ScanTurns turns, scope bool delegate() cancelled)
         {
             import core.thread : Thread;
             import core.time : msecs;

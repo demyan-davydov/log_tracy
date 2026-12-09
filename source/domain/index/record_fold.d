@@ -9,6 +9,7 @@ module domain.index.record_fold;
 import domain.index.match_scan : ScanProgress, scanBlockLength, stopCheckRecords;
 import domain.index.record_store : Records;
 import log_core.log_message : LogMessage;
+import utils.parallel_scan : Portions, ScanTurns;
 
 import std.parallelism : TaskPool;
 
@@ -33,34 +34,29 @@ import std.parallelism : TaskPool;
 //!   scanMatches)
 //! @param progress - counts the positions of the blocks folded, in any order, ahead of what
 //!   is merged (scanMatches); null: none
+//! @param turns - the fold runs in portions (scanMatches); null: one go on `pool`
 //! @return false if the fold stopped before `to`: `merge` or a block gave up (the caller
 //!   tells a cancel from a lost file by Records.lost)
 bool foldRecords(A)(Records records, size_t from, size_t to, scope size_t delegate(size_t position) messageAt,
     scope void delegate(ref A acc, size_t record, ref const(LogMessage!wchar) msg) fold,
     scope bool delegate() cancelled, scope bool delegate(size_t done, ref A acc) merge, TaskPool pool = null,
-    ScanProgress progress = null)
+    ScanProgress progress = null, ScanTurns turns = null)
 {
+    import domain.index.block_loop : eachDecoded;
     import utils.parallel_scan : parallelFold, ScanStop;
 
     assert(from <= to);
+    bool waitCancelled() => records.givesUp(cancelled);
     return parallelFold!A(to - from, scanBlockLength,
         (size_t lo, size_t hi, ScanStop stop) {
             A acc;
-            LogMessage!wchar msg; // a buffer per block: blocks run on several threads
-            foreach (position; from + lo .. from + hi)
-            {
-                // A stop: this block is never merged (givesUp is checked again before)
-                if ((position - from - lo) % stopCheckRecords == 0 && (records.givesUp(cancelled) || stop()))
-                    return acc;
-                const record = messageAt(position);
-                if (records.decode(record, msg))
-                    fold(acc, record, msg);
-            }
-            if (progress !is null)
-                progress.add(hi - lo);
+            // A stop: this block is never merged (givesUp is checked again before)
+            eachDecoded!((size_t record, ref const(LogMessage!wchar) msg) { fold(acc, record, msg); })(records, from,
+                lo, hi, messageAt, cancelled, stop, progress);
             return acc;
         },
-        (size_t done, ref A acc) => !records.givesUp(cancelled) && merge(from + done, acc), pool);
+        (size_t done, ref A acc) => !records.givesUp(cancelled) && merge(from + done, acc), pool,
+        Portions(turns, &waitCancelled));
 }
 
 version (unittest)
@@ -230,4 +226,58 @@ unittest
         },
         () => false, (size_t done, ref size_t acc) => true, pool);
     assert(atomicLoad(onPool), "no block ran on a thread of the pool");
+}
+
+@("foldRecords: in portions it folds what it does whole, a turn a portion, the blocks on the pool of the turn")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : Duration, msecs;
+    import utils.test_scan_turns : CountedTurns;
+
+    enum lines = 5 * scanBlockLength + 123;
+    auto records = storeOf(lines).records;
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+
+    size_t sum(Duration slice, CountedTurns turns)
+    {
+        size_t total;
+        shared bool onPool;
+        const completed = foldRecords!size_t(records, 2, lines - 10, (size_t p) => p,
+            (ref size_t acc, size_t record, ref const(LogMessage!wchar) msg) {
+                acc += record;
+                if (turns !is null && pool.workerIndex > 0)
+                    atomicStore(onPool, true);
+            }, () => false, (size_t done, ref size_t acc) { total += acc; return true; }, null, null, turns);
+        assert(completed);
+        assert(turns is null || atomicLoad(onPool), "no block ran on the pool a turn gave");
+        return total;
+    }
+
+    const whole = sum(Duration.zero, null);
+    foreach (slice; [Duration.zero, 1000.msecs])
+    {
+        auto turns = new CountedTurns(pool, slice);
+        assert(sum(slice, turns) == whole, "the same fold as a fold whole");
+        assert(turns.takes == turns.gives && !turns.held);
+        assert(turns.takes == 1, "the 6 blocks are all in flight: one portion");
+    }
+}
+
+@("foldRecords: a wait for a turn is cancelled by the cancel of the fold")
+unittest
+{
+    import core.time : Duration;
+    import utils.test_scan_turns : CountedTurns;
+
+    auto records = storeOf(2 * scanBlockLength).records;
+    auto turns = new CountedTurns(null, Duration.zero);
+    turns.honorCancel = true;
+    size_t merged;
+    const completed = foldRecords!size_t(records, 0, records.length, (size_t p) => p,
+        (ref size_t acc, size_t record, ref const(LogMessage!wchar) msg) { ++acc; },
+        () => true, (size_t done, ref size_t acc) { ++merged; return true; }, null, null, turns);
+    assert(!completed && merged == 0 && turns.takes == 0);
 }

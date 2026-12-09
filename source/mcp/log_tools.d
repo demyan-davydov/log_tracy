@@ -727,13 +727,13 @@ unittest
     import core.time : msecs;
     import mcp.jobs : Release;
     import std.conv : to;
-    import std.parallelism : TaskPool;
+    import utils.parallel_scan : ScanTurns;
 
     static final class Endless : JobWork
     {
         shared bool sawCancel;
 
-        void run(TaskPool pool, scope bool delegate() cancelled)
+        void run(ScanTurns turns, scope bool delegate() cancelled)
         {
             while (!cancelled())
                 Thread.sleep(1.msecs);

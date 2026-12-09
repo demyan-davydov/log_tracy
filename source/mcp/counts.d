@@ -23,6 +23,7 @@ import mcp.time_text : columnTimeText, timeColumnOf;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 import std.parallelism : TaskPool;
+import utils.parallel_scan : ScanTurns;
 import utils.group_table : Group, GroupTable;
 
 //! The most groups a count takes by default: more is an error that asks to narrow it
@@ -579,9 +580,9 @@ final class PreparedCount : ToolWork
         return result;
     }
 
-    //! @brief Counts its range on `pool`, on the calling thread, until its end, too many
+    //! @brief Counts its range in portions on `turns`, on the calling thread, until its end, too many
     //! groups, `cancelled` or its records closing (finished() tells which)
-    void run(TaskPool pool, scope bool delegate() cancelled)
+    void run(ScanTurns turns, scope bool delegate() cancelled)
     {
         import domain.index.record_fold : foldRecords;
 
@@ -607,7 +608,7 @@ final class PreparedCount : ToolWork
                     _scanned = done - first;
                 }
                 return true;
-            }, pool, _looked);
+            }, null, _looked, turns);
         if (ended)
             synchronized (_lock)
                 _scan = Scan.ended;
@@ -1359,10 +1360,12 @@ unittest
     const id = f.openLogcat();
     const query = CountQuery.countBy(parseJSON(`{"log": ` ~ id ~ `, "group_by": "tag"}`));
     auto count = new PreparedCount(f.logs, query, UTC(), 1000);
+    import utils.test_scan_turns : CountedTurns;
+
     auto pool = new TaskPool(1);
     scope (exit)
         pool.finish(true);
-    count.run(pool, () => false);
+    count.run(new CountedTurns(pool, Duration.zero), () => false);
     assert(count._groups.length == 3);
     count.close();
     assert(count._groups.length == 0, "its memory is kept");
@@ -1464,10 +1467,12 @@ unittest
     auto count = new PreparedCount(f.logs, query, UTC(), 1000);
     scope (exit)
         count.close();
+    import utils.test_scan_turns : CountedTurns;
+
     auto pool = new TaskPool(1);
     scope (exit)
         pool.finish(true);
-    count.run(pool, () { synchronized (count._lock) return count._scanned > 0; });
+    count.run(new CountedTurns(pool, Duration.zero), () { synchronized (count._lock) return count._scanned > 0; });
     const scanned = count._scanned;
     assert(scanned > 0 && scanned < lines && !count.finished);
     assert(count.answer(query, UTC()).structured["counting"].boolean, "not asked: it goes on");

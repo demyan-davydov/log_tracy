@@ -254,7 +254,7 @@ private string timeText(Duration time)
 // The programs of run_script: what each runs over
 package final class ScriptRunner
 {
-    import std.parallelism : TaskPool;
+    import utils.parallel_scan : ScanTurns;
 
     private SessionLogs _logs;
     private AgentScans _scans;
@@ -292,7 +292,7 @@ package final class ScriptRunner
 
         const queueEnd = MonoTime.currTime + _settings.queue;
         ToolResult result;
-        const ran = _scans.run((TaskPool pool) { result = runOnTurn(pool, script, name, partial, rows, cancelled); },
+        const ran = _scans.run((ScanTurns turns) { result = runAdmitted(turns, script, name, partial, rows, cancelled); },
             () => cancelled() || MonoTime.currTime >= queueEnd);
         if (ran)
             return result;
@@ -302,9 +302,9 @@ package final class ScriptRunner
             timeText(_settings.queue)));
     }
 
-    // The program `script` run on the turn of the agent scans, its logs and its evaluation let go
-    // once its answer is written
-    private ToolResult runOnTurn(TaskPool pool, string script, string name, bool partial, size_t rows,
+    // The program `script` run as a run of the agent scans (admitted, its scans in portions on `turns`),
+    // its logs and its evaluation let go once its answer is written
+    private ToolResult runAdmitted(ScanTurns turns, string script, string name, bool partial, size_t rows,
         bool delegate() cancelled)
     {
         import log_algebra.evaluation : Evaluation;
@@ -316,7 +316,7 @@ package final class ScriptRunner
         import mcp.script_logs : ScriptLogs;
         import mcp.session : ToolError;
 
-        // Its time from now: the turn is taken
+        // Its time from now: it is admitted, the waits for the turns of its scans count
         // The limits of the passes are the stop's: null as `grown` below lifts them (the engine keeps none)
         // Each asks the other: the stop whether the logs need their room, the logs whether to stop a wait
         ScriptLogs scriptLogs;
@@ -326,11 +326,11 @@ package final class ScriptRunner
         scope (exit)
             scriptLogs.close();
         // No counter of the records read: nothing tells the progress of a program
-        auto evaluation = new Evaluation(&scriptLogs.open, ScanResources(pool, null, () => stop.requested,
-            &stop.grown));
+        auto evaluation = new Evaluation(&scriptLogs.open, ScanResources(null, null, () => stop.requested,
+            &stop.grown, turns));
         scope (exit)
             evaluation.close(); // first: the leases of the evaluation, then those of the answer
-        auto host = ScriptHost(evaluation, stop, pool.priority, &valueNamed);
+        auto host = ScriptHost(evaluation, stop, _scans.threadPriority, &valueNamed);
         host.zoneGiven = &scriptLogs.giveZone;
         const outcome = runScript(script, host, _settings.limits);
         if (!scriptLogs.stoppedByLoad.isNull)

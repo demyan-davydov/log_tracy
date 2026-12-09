@@ -15,12 +15,13 @@ import core.time : Duration, MonoTime, msecs, seconds;
 import mcp.agent_scans : AgentScans;
 import std.format : format;
 import std.parallelism : TaskPool;
+import utils.parallel_scan : ScanTurns;
 
 //! What a job does, in the background
 interface JobWork
 {
-    //! @brief Scans on `pool` until its end or `cancelled()`, on the job's thread
-    void run(TaskPool pool, scope bool delegate() cancelled);
+    //! @brief Scans, a portion at a time on the turns given, until its end or `cancelled()`, on the job's thread
+    void run(ScanTurns turns, scope bool delegate() cancelled);
 
     //! @brief Lets go what it holds; called once, never while run() runs
     void close();
@@ -324,7 +325,7 @@ final class Jobs
         scope (failure)
             failedBadly(job);
         try
-            _scans.run((TaskPool pool) { job._work.run(pool, &cancelled); }, &cancelled);
+            _scans.run((ScanTurns turns) { job._work.run(turns, &cancelled); }, &cancelled);
         catch (Exception e)
             failure = e;
         synchronized (_lock)
@@ -530,7 +531,7 @@ version (unittest)
         shared bool go, sawCancel, ran, isClosing, isAsked, fails;
         shared int closes;
 
-        void run(TaskPool pool, scope bool delegate() cancelled)
+        void run(ScanTurns turns, scope bool delegate() cancelled)
         {
             import core.thread : Thread;
 
@@ -805,33 +806,23 @@ unittest
     assert(eventually(() => atomicLoad(work.closes) == 1) && jobs.length == 0);
 }
 
-@("Jobs: a job waiting for the turn of the scans leaves the queue once cancelled")
+@("Jobs: a job waiting to be admitted to the scans leaves the queue once cancelled")
 unittest
 {
-    import core.thread : Thread;
+    import mcp.tool_testing : TurnHeld;
     import std.functional : toDelegate;
 
     auto scans = new AgentScans(1);
     scope (exit)
         scans.finish();
-    shared bool holding, release;
-    auto holder = new Thread({
-        scans.run((TaskPool pool) {
-            atomicStore(holding, true);
-            while (!atomicLoad(release))
-                Thread.sleep(1.msecs);
-        });
-    });
-    holder.start();
-    assert(eventually(() => atomicLoad(holding)));
+    auto turn = new TurnHeld(scans);
     auto jobs = new Jobs(scans);
     auto work = new TestWork;
     jobs.release(jobs.start("k", 3, 1, work, toDelegate(&any)), Release.keep);
     jobs.cancelLog(3);
     const closed = eventually(() => atomicLoad(work.closes) == 1);
-    atomicStore(release, true);
-    holder.join();
-    assert(closed, "its work let go while another scan still ran");
+    turn.release();
+    assert(closed, "its work let go while the runs still held every place");
     assert(!atomicLoad(work.ran));
 }
 

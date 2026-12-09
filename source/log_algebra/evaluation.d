@@ -44,7 +44,7 @@ final class Evaluation : LogSources
 
     this(LogOpener open, ScanResources resources)
     in (open !is null)
-    in (resources.pool !is null, "a pool of its own: no shared one by default")
+    in (resources.pool !is null || resources.turns !is null, "a pool of its own: no shared one by default")
     {
         _open = open;
         _resources = resources;
