@@ -1,10 +1,12 @@
 //! An archive of any kind this build reads (zip, tar, tar.gz, gz), the same way: its kind by its
 //! bytes, its files one after another with their first bytes, the bytes of one of them by its path.
-//! Over the bytes of the whole archive (a mapped file). Knows nothing of logs. Sciter-free.
+//! Over the bytes of the whole archive (a mapped file), or of its volumes one after another
+//! (VolumeSet). Knows nothing of logs. Sciter-free.
 module utils.archive.archive;
 
-import utils.archive.stream : ArchiveException, ByteStream, InflateStream, SliceStream, Wrapping;
+import utils.archive.stream : ArchiveEndsTooEarly, ArchiveException, ByteStream, InflateStream, SliceStream, Wrapping;
 import utils.archive.tar : isTar, TarEntry, TarReader;
+import utils.archive.volume_set : VolumeSet;
 import utils.archive.zip : isZip, ZipEntry, zipEntries, zipMemberStream;
 import utils.ui_text : UiText, uiText;
 
@@ -69,8 +71,43 @@ ArchiveKind archiveKindOf(const(ubyte)[] bytes)
 }
 
 //! The kind of archive the file at `path` is, by its first bytes: none if it isn't one, can't be read,
-//! or is no regular file (a pipe or a device would wait for its bytes)
+//! or is no regular file (a pipe or a device would wait for its bytes). A volume of an archive
+//! (utils.archive.volumes) is of the kind its first volume starts, or, if a volume is missing, of the
+//! kind its name tells: what opens it tells then which one is missing
 ArchiveKind archiveKindAt(string path)
+{
+    import utils.archive.volumes : volumesOf;
+
+    const volumes = volumesOf(path);
+    if (!volumes.any)
+        return fileKindAt(path);
+    if (volumes.missing.length)
+        return kindByName(volumes.main);
+    return fileKindAt(volumes.paths[0]);
+}
+
+//! The kind of archive the name of the first volume of one tells: `x.zip` of a set of .z01, the
+//! name of the archive of one of `.001` or `.aa` (utils.archive.volumes knows its number)
+private ArchiveKind kindByName(string first) pure @safe
+{
+    import std.path : baseName;
+    import std.uni : sicmp;
+    import utils.archive.volumes : withoutVolumeNumber;
+
+    const name = baseName(withoutVolumeNumber(first));
+    bool endsWith(string end) => name.length > end.length && sicmp(name[$ - end.length .. $], end) == 0;
+
+    if (endsWith(".zip"))
+        return ArchiveKind.zip;
+    if (endsWith(".tar"))
+        return ArchiveKind.tar;
+    if (endsWith(".tgz") || endsWith(".tar.gz"))
+        return ArchiveKind.tarGz;
+    return endsWith(".gz") ? ArchiveKind.gz : ArchiveKind.none;
+}
+
+//! The kind of archive the file at `path` starts, by its first bytes
+private ArchiveKind fileKindAt(string path)
 {
     import std.file : DirEntry;
     import std.stdio : File;
@@ -94,6 +131,13 @@ ArchiveKind archiveKindAt(string path)
 //! @return false if `progress` stopped it
 //! @throws ArchiveException if it is damaged or cut
 bool eachMember(const(ubyte)[] archive, ArchiveKind kind, string name, size_t headSize,
+    scope void delegate(in ArchiveMember, const(ubyte)[] head) visit, scope bool delegate(ulong) progress = null)
+{
+    return eachMember(VolumeSet([archive]), kind, name, headSize, visit, progress);
+}
+
+//! ditto, of an archive of volumes: `progress` told the bytes of all of them
+bool eachMember(in VolumeSet archive, ArchiveKind kind, string name, size_t headSize,
     scope void delegate(in ArchiveMember, const(ubyte)[] head) visit, scope bool delegate(ulong) progress = null)
 {
     auto head = new ubyte[headSize];
@@ -143,7 +187,7 @@ bool eachMember(const(ubyte)[] archive, ArchiveKind kind, string name, size_t he
                 }
             break;
         case ArchiveKind.gz:
-            auto stream = new InflateStream(archive, Wrapping.gzip);
+            auto stream = new InflateStream(archive.slices(0, archive.length), Wrapping.gzip);
             scope (exit)
                 stream.close();
             const got = readFully(stream, head);
@@ -153,7 +197,22 @@ bool eachMember(const(ubyte)[] archive, ArchiveKind kind, string name, size_t he
     }
     catch (ArchiveStopped)
         return false;
+    catch (ArchiveEndsTooEarly e)
+        throw cutOf(archive, e);
     return progress is null || progress(archive.length);
+}
+
+//! What the user is told of `archive` cut short: of volumes, that its last may be missing (one in the
+//! middle is found by the names: utils.archive.volumes)
+private ArchiveException cutOf(in VolumeSet archive, ArchiveEndsTooEarly e)
+{
+    return archive.count < 2 ? e : lastVolumeMissing();
+}
+
+//! ditto, of volumes
+private ArchiveException lastVolumeMissing()
+{
+    return new ArchiveException(uiText("the archive ends too early: its last volume may be missing"));
 }
 
 //! @return the bytes of the file at `path` of the archive as they are unpacked (a gz: its file,
@@ -172,6 +231,25 @@ ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path)
 //! ArchiveStopped then
 ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path, out ulong size,
     bool delegate() stopped = null)
+{
+    return memberStream(VolumeSet([archive]), kind, path, size, stopped);
+}
+
+//! ditto, of an archive of volumes
+ByteStream memberStream(in VolumeSet archive, ArchiveKind kind, string path, out ulong size,
+    bool delegate() stopped = null)
+{
+    try
+    {
+        auto stream = memberStreamOf(archive, kind, path, size, stopped);
+        return archive.count > 1 ? new CutTold(stream) : stream;
+    }
+    catch (ArchiveEndsTooEarly e)
+        throw cutOf(archive, e);
+}
+
+private ByteStream memberStreamOf(in VolumeSet archive, ArchiveKind kind, string path, out ulong size,
+    bool delegate() stopped)
 {
     const wanted = normalizedMemberPath(path);
     final switch (kind)
@@ -203,7 +281,7 @@ ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path, o
         break;
     case ArchiveKind.gz:
         size = plausibleSize(gzSize(archive), inflated(archive.length));
-        return new InflateStream(archive, Wrapping.gzip);
+        return new InflateStream(archive.slices(0, archive.length), Wrapping.gzip);
     }
     throw new ArchiveException(uiText("there is no {path} in the archive", "path", path));
 }
@@ -211,25 +289,27 @@ ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path, o
 //! @brief The first bytes of a file of an archive (at most `size`), if they can be had without
 //! unpacking more than them: of a zip, a tar, a gz (the file of a gz whatever `inner`); not of a
 //! tar.gz, which is unpacked up to the file
-//! @param archive - the path of the archive file
+//! @param archive - the path of the archive file, of any of its volumes
 //! @return null if it is a tar.gz or no archive
 //! @throws Exception if it can't be read, or has no such file
 ubyte[] cheapMemberHead(string archive, string inner, size_t size)
 {
-    import utils.mapped_file : MappedFile;
+    import utils.archive.mapped_volumes : MappedVolumes;
 
-    auto file = MappedFile(archive);
-    scope (exit)
-        file.close();
-    const kind = archiveKindOf(file.data);
+    // Its kind by its first volume: of a tar.gz the others aren't mapped for nothing
+    const kind = archiveKindAt(archive);
     if (kind == ArchiveKind.none || kind == ArchiveKind.tarGz)
         return null;
-    auto stream = memberStream(file.data, kind, inner);
+    auto volumes = MappedVolumes(archive);
+    scope (exit)
+        volumes.close();
+    ulong unpacked;
+    auto stream = memberStream(volumes.set, kind, inner, unpacked);
     scope (exit)
         stream.close();
     auto head = new ubyte[size];
     const got = readFully(stream, head);
-    if (file.lost)
+    if (volumes.lost)
         throw new ArchiveException(archiveGone()); // zeros, not its bytes
     return head[0 .. got];
 }
@@ -278,11 +358,11 @@ private ulong inflated(ulong compressed) pure nothrow @nogc @safe
 
 //! The size of the file of a gz as its trailer tells it: modulo 4 GB, of its last member only. Not
 //! less than the gz itself (a log is compressed), else not known: 0
-private ulong gzSize(const(ubyte)[] archive) pure nothrow @nogc @safe
+private ulong gzSize(in VolumeSet archive)
 {
     if (archive.length < 18)
         return 0;
-    const t = archive[$ - 4 .. $];
+    const t = archive.bytesAt(archive.length - 4, 4); // a copy if it lies across volumes
     const size = cast(ulong) (t[0] | t[1] << 8 | t[2] << 16 | cast(uint) t[3] << 24);
     return size >= archive.length ? size : 0;
 }
@@ -295,20 +375,28 @@ private string gzFileName(string name) pure @safe
     return withoutGz(baseName(name));
 }
 
-//! @brief `path` without ".gz" at its end, if it has it: the name of the log a gz holds, which tells
-//! its format as the name of a log does (`trace.dlt.gz`)
+//! @brief `path` without ".gz" at its end, if it has it, and the number of a volume after it
+//! (`trace.dlt.gz.002`): the name of the log a gz holds, which tells its format as the name of a log
+//! does (`trace.dlt.gz`)
 string withoutGz(string path) pure @safe
 {
     import std.uni : sicmp;
+    import utils.archive.volumes : withoutVolumeNumber;
 
-    return path.length > 3 && sicmp(path[$ - 3 .. $], ".gz") == 0 ? path[0 .. $ - 3] : path;
+    bool isGz(string p) => p.length > 3 && sicmp(p[$ - 3 .. $], ".gz") == 0;
+
+    const archive = withoutVolumeNumber(path);
+    if (isGz(archive))
+        return archive[0 .. $ - 3];
+    return isGz(path) ? path[0 .. $ - 3] : path;
 }
 
-private ByteStream sourceOf(const(ubyte)[] archive, ArchiveKind kind)
+private ByteStream sourceOf(in VolumeSet archive, ArchiveKind kind)
 {
+    const pieces = archive.slices(0, archive.length);
     if (kind == ArchiveKind.tarGz)
-        return new InflateStream(archive, Wrapping.gzip);
-    return new SliceStream(archive);
+        return new InflateStream(pieces, Wrapping.gzip);
+    return new SliceStream(pieces);
 }
 
 //! Why an archive can't be read any more: the disk it is on is gone (its mapping read zeros,
@@ -353,6 +441,38 @@ private final class Owning : ByteStream
     override void close()
     {
         _source.close();
+    }
+}
+
+// The stream of a file of an archive of volumes: cut short, it tells that the last may be missing
+private final class CutTold : ByteStream
+{
+    private ByteStream _stream;
+
+    this(ByteStream stream)
+    {
+        _stream = stream;
+    }
+
+    override size_t read(ubyte[] buffer)
+    {
+        try
+            return _stream.read(buffer);
+        catch (ArchiveEndsTooEarly e)
+            throw lastVolumeMissing();
+    }
+
+    override void skip(ulong count)
+    {
+        try
+            _stream.skip(count);
+        catch (ArchiveEndsTooEarly e)
+            throw lastVolumeMissing();
+    }
+
+    override void close()
+    {
+        _stream.close();
     }
 }
 
@@ -414,6 +534,15 @@ version (unittest)
     import utils.archive.samples : gzipped, tarEnd, tarMember, textOf, zipOf;
     import utils.archive.stream : readAll;
 
+    private ubyte[][string] headsOfVolumes(const(ubyte[])[] volumes, ArchiveKind kind, string name, size_t headSize)
+    {
+        ubyte[][string] heads;
+        eachMember(VolumeSet(volumes), kind, name, headSize, (in ArchiveMember m, const(ubyte)[] head) {
+            heads[m.path] = head.dup;
+        });
+        return heads;
+    }
+
     private ubyte[][string] headsOf(const(ubyte)[] archive, string name, size_t headSize)
     {
         ubyte[][string] heads;
@@ -422,6 +551,131 @@ version (unittest)
         });
         return heads;
     }
+}
+
+@("eachMember: an archive of each kind cut into volumes has the files and heads of the whole")
+unittest
+{
+    import std.conv : to;
+    import utils.archive.samples : cutEvery, spannedZipOf;
+
+    const a = textOf(70_000), b = textOf(300);
+    const tar = tarMember("a.log", a) ~ tarMember("b.log", b) ~ tarEnd();
+    foreach (whole; [zipOf(["a.log", "b.log"], [a, b]), tar, gzipped(tar), gzipped(a)])
+    {
+        const kind = archiveKindOf(whole);
+        auto expected = headsOf(whole, "x.log.gz", 100);
+        foreach (size; [333, 4096, whole.length - 1])
+            assert(headsOfVolumes(cutEvery(whole, size), kind, "x.log.gz", 100) == expected,
+                kind.to!string ~ " in volumes of " ~ size.to!string);
+    }
+    auto spanned = headsOfVolumes(spannedZipOf(["a.log", "b.log"], [a, b], 500), ArchiveKind.zip, "x", 100);
+    assert(spanned == ["a.log": a[0 .. 100].dup, "b.log": b[0 .. 100].dup], "a zip of volumes");
+}
+
+@("memberStream: a file of an archive of each kind cut into volumes, its bytes and its size")
+unittest
+{
+    import std.conv : to;
+    import utils.archive.samples : cutAt, cutEvery, spannedZipOf;
+
+    const a = textOf(70_000);
+    const tar = tarMember("a.log", a) ~ tarEnd();
+    const gz = gzipped(a);
+    foreach (volumes; [cutEvery(zipOf(["a.log"], [a]), 333), cutEvery(tar, 333), cutEvery(gzipped(tar), 333),
+            cutEvery(gz, 333), cutAt(gz, [gz.length - 2]), spannedZipOf(["a.log"], [a], 500)])
+    {
+        const set = VolumeSet(volumes);
+        const kind = archiveKindOf(volumes[0]);
+        ulong size;
+        auto stream = memberStream(set, kind, "a.log", size);
+        assert(readAll(stream) == a, kind.to!string ~ " of " ~ volumes.length.to!string ~ " volumes");
+        assert(size == a.length || kind == ArchiveKind.tarGz && size == 0,
+            kind.to!string ~ " of " ~ volumes.length.to!string ~ " volumes: size " ~ size.to!string);
+    }
+}
+
+@("eachMember, memberStream: an archive of volumes cut short, its last volume may be missing; one file cut, it ends too early")
+unittest
+{
+    import std.conv : to;
+    import std.exception : collectException;
+    import utils.archive.samples : cutEvery;
+    import utils.ui_text : uiText;
+
+    const a = textOf(70_000);
+    const tar = tarMember("a.log", a) ~ tarEnd();
+    const lastMissing = uiText("the archive ends too early: its last volume may be missing");
+    foreach (whole; [zipOf(["a.log"], [a]), tar, gzipped(tar), gzipped(a)])
+    {
+        const kind = archiveKindOf(whole);
+        const volumes = cutEvery(whole, 4096);
+        const set = VolumeSet(volumes[0 .. $ - 1]);
+        if (kind != ArchiveKind.gz) // its listing reads only the head
+        {
+            auto listed = collectException!ArchiveException(eachMember(set, kind, "x.log.gz", 100,
+                (in ArchiveMember, const(ubyte)[]) {}));
+            assert(listed !is null && listed.text == lastMissing, kind.to!string ~ ": " ~ (listed is null ? "none" : listed.msg));
+        }
+        auto read = collectException!ArchiveException({
+            ulong size;
+            auto stream = memberStream(set, kind, "a.log", size);
+            scope (exit)
+                stream.close();
+            readAll(stream);
+        }());
+        assert(read !is null && read.text == lastMissing, kind.to!string ~ ": " ~ (read is null ? "none" : read.msg));
+    }
+    auto one = collectException!ArchiveException(readAll(memberStream(tar[0 .. $ - 5000], ArchiveKind.tar, "a.log")));
+    assert(one !is null && one.text == uiText("the archive ends too early"), one is null ? "none" : one.msg);
+}
+
+@("cheapMemberHead: of a gz and a zip of volumes, whichever volume is named")
+unittest
+{
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import std.format : format;
+    import utils.archive.samples : cutEvery;
+
+    const folder = testFolder("cheap_head_volumes");
+    scope (exit)
+        rmdirRecurse(folder);
+    const text = textOf(50_000);
+    foreach (i, part; cutEvery(gzipped(text), 1000))
+        write(buildPath(folder, "a.log.gz." ~ format("%03d", i + 1)), part);
+    assert(cheapMemberHead(buildPath(folder, "a.log.gz.002"), "", 100) == text[0 .. 100]);
+    foreach (i, part; cutEvery(zipOf(["dir/b.log"], [text]), 1000))
+        write(buildPath(folder, "b.zip." ~ format("%03d", i + 1)), part);
+    assert(cheapMemberHead(buildPath(folder, "b.zip.003"), "dir/b.log", 100) == text[0 .. 100]);
+}
+
+@("cheapMemberHead: of a tar.gz of volumes none, by its first volume: the others aren't mapped, a missing one isn't told")
+unittest
+{
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import utils.archive.samples : cutEvery;
+
+    const folder = testFolder("cheap_head_tar_gz");
+    scope (exit)
+        rmdirRecurse(folder);
+    const parts = cutEvery(gzipped(tarMember("a.log", textOf(50_000)) ~ tarEnd()), 1000);
+    write(buildPath(folder, "a.tgz.001"), parts[0]);
+    write(buildPath(folder, "a.tgz.003"), parts[2]); // 002 missing: told when it is unpacked
+    assert(cheapMemberHead(buildPath(folder, "a.tgz.003"), "a.log", 100) is null);
+}
+
+@("eachMember: the file of a gz of volumes is named as the archive without its number and .gz")
+unittest
+{
+    string[] paths;
+    eachMember(gzipped(textOf(10)), ArchiveKind.gz, "/logs/a.log.gz.002", 10, (in ArchiveMember m, const(ubyte)[]) {
+        paths ~= m.path;
+    });
+    assert(paths == ["a.log"]);
 }
 
 @("archiveKindOf: zip, tar, tar.gz and gz by their bytes, none for a log")
@@ -579,6 +833,43 @@ unittest
     assert(size == 0, "a tar holds no file longer than itself");
 }
 
+@("archiveKindAt: a volume is of the kind its first volume starts, by the name of the archive if one is missing")
+unittest
+{
+    import std.conv : to;
+    import std.file : mkdirRecurse, remove, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const folder = buildPath(tempDir(), "archive_kind_volumes_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    string at(string name) => buildPath(folder, name);
+    const tarGz = gzipped(tarMember("a.log", textOf(5000)) ~ tarEnd());
+    const third = tarGz.length / 3;
+    write(at("x.tar.gz.001"), tarGz[0 .. third]);
+    write(at("x.tar.gz.002"), tarGz[third .. 2 * third]);
+    write(at("x.tar.gz.003"), tarGz[2 * third .. $]);
+    assert(archiveKindAt(at("x.tar.gz.003")) == ArchiveKind.tarGz, "by the bytes of the first");
+    write(at("t.tgz.001"), "not an archive");
+    write(at("t.tgz.002"), tarGz);
+    assert(archiveKindAt(at("t.tgz.002")) == ArchiveKind.none, "the first tells it");
+
+    remove(at("x.tar.gz.001"));
+    assert(archiveKindAt(at("x.tar.gz.002")) == ArchiveKind.tarGz, "the first missing: by the name");
+    // Each with the volume after it: one alone past the first is no volume
+    foreach (name, kind; ["y.zip.002": ArchiveKind.zip, "y.tar.002": ArchiveKind.tar, "y.TGZ.002": ArchiveKind.tarGz,
+            "y.log.gz.ab": ArchiveKind.gz, "y.z02": ArchiveKind.zip])
+    {
+        write(at(name), tarGz);
+        write(at(name[0 .. $ - 1] ~ cast(char) (name[$ - 1] + 1)), tarGz);
+        assert(archiveKindAt(at(name)) == kind, name);
+    }
+    write(at("trace.dlt.001"), tarGz);
+    assert(archiveKindAt(at("trace.dlt.001")) == ArchiveKind.tarGz, "no volume: by its own bytes");
+}
+
 version (Posix)
 @("archiveKindAt: a pipe is no archive, and isn't waited for")
 unittest
@@ -631,6 +922,9 @@ unittest
 {
     assert(withoutGz("/logs/trace.dlt.gz") == "/logs/trace.dlt");
     assert(withoutGz("a.log.GZ") == "a.log" && withoutGz("a.log") == "a.log" && withoutGz(".gz") == ".gz");
+    assert(withoutGz("/logs/a.log.gz.002") == "/logs/a.log" && withoutGz("a.log.gz.ab") == "a.log", "of a volume");
+    // A guard (it passed before the volumes): a number after no .gz stays
+    assert(withoutGz("x.zip.001") == "x.zip.001" && withoutGz("app.log.1") == "app.log.1");
 }
 
 @("normalizedMemberPath: no ./ nor / before, no ./ between, backslashes of a zip made on Windows")

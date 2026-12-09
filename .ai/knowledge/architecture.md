@@ -696,9 +696,38 @@ the one place. The tests make their archives with `utils/archive/samples`.
   zeros, which are no file's bytes. The thread of `ArchiveSource` then ends with
   `archiveGone()`, so do `openableMembers` and `cheapMemberHead`.
 - `archiveKindAt` reads only a regular file: a pipe or a device given as a path would hold the UI
-  thread (`AppSession.openFile` asks it of every path).
+  thread (`AppSession.openFile` asks it of every path). Of a name of a volume it lists the folder
+  (`volumesOf`), on the UI thread too: the names only, a stat only of those of its stem. An open
+  lists it a few times (`mainPathOf`, `archiveKindAt`, `MappedVolumes`): not cached.
+- An archive cut into volumes is read as one (`utils/archive/volumes`): `x.z01…` with `x.zip` last
+  (a zip of volumes: `PK\x07\x08` first, the offsets in their volume with its number), and `.001…`
+  (numbers of one width, at least two digits, from 0 or 1, one of them led by a zero) or `.aa…`
+  (2 to 4 lowercase letters) after `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.gz` (one file cut anywhere,
+  a zip too: its offsets of the whole). `app.log.1`, `x.gz.1`, `trace.dlt.001` are no volumes, nor
+  a file alone past the first (`x.tar.gz.ab`). `volumesOf` finds the set by any of them from the
+  names of its folder, and the first missing (a `.zip` lists it only beside a `.z01` or if it
+  starts no zip; a `.zip` that is no regular file is never opened to look); `archiveKindAt` is the kind its first volume starts,
+  or by the name if one is missing (the open then names it). `MappedVolumes` maps every volume
+  (`MappedFile.fixed`: no room to grow, no descriptor kept on Posix; at most `maxVolumes`), once for
+  all that read the archive at once (counted holders; shared only while every volume is still the
+  file mapped: path, the file itself on Posix, size, time written), all of them read as one by `VolumeSet`
+  (`utils/archive/volume_set`): what reads an archive takes a `VolumeSet` (`eachMember`,
+  `memberStream`, `zipEntries`; one slice is a set of one). Its bytes are never copied whole: a
+  stream reads the parts of the volumes one after another (`VolumeSet.slices`, `SliceStream`,
+  `InflateStream`), only a header across two volumes is a copy (`bytesAt`, at most `maxCopied`).
+  `lost` is of every volume. Every volume takes a slot of the fault handler (`maxSlots`, shared with
+  the open logs; none left is a `UiTextException`): `Unpacking` lets its volumes go once it
+  unpacked, `cheapMemberHead` maps none of a tar.gz. A set cut short (`ArchiveEndsTooEarly`, no end
+  record of a zip) is told as its last volume may be missing; a zip of volumes with fewer than its
+  end record counts, by both numbers.
+- An archive of volumes is known by one path, of any of them (`mainPathOf`, in `AppSession.open`):
+  its first volume, of a set of .z01 its `.zip` (the last one on the disk); the path chosen if that
+  one is missing (the open names it). In the recent list, a tab, a path in one
+  (x.zip.001/dir/a.log), and so `diskFileOf`. The name of the log of a gz of
+  volumes is without the number (`withoutGz`: `trace.dlt.gz.002` → `trace.dlt`).
 - The script keeps the archives it lists by the path the backend lists them by (`openFile`'s
-  `{listing, archive}`), not by the file URL a dialog gives: `onArchiveListed` tells that path.
+  `{listing, archive}`, `OpenResult.archive`: its first volume, whichever was opened), not by the
+  file URL a dialog gives: `onArchiveListed` tells that path.
 - Opening an archive of files (zip, tar, tar.gz): `AppSession.open` answers `listing` and lists it
   in the background (`ui/archive_listings`, one at a time; `domain/archive_members.openableMembers`:
   the first 64 KB of each file through `detectFormat`, in memory). The script is told by

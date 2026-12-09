@@ -248,9 +248,10 @@ class MainWindow : SciterWindow
             else if (opened.listing)
             {
                 // An archive: its files are told later (onArchiveListed), by the path it is listed by
+                // (its first volume, whichever was opened)
                 import std.json : JSONValue;
 
-                answer(JSONValue(["listing": JSONValue(true), "archive": JSONValue(pathOfFileUrl(path))]).toString());
+                answer(JSONValue(["listing": JSONValue(true), "archive": JSONValue(opened.archive)]).toString());
             }
             else
                 answer(opened.failureJson);

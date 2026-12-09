@@ -31,10 +31,20 @@ interface ByteStream
     void close();
 }
 
-//! The archive ends before the bytes it tells of
+//! The archive ends before the bytes it tells of: of volumes, its last may be missing (what reads
+//! them tells it so: utils.archive.archive)
+class ArchiveEndsTooEarly : ArchiveException
+{
+    this(string file = __FILE__, size_t line = __LINE__) @safe
+    {
+        super(uiText("the archive ends too early"), file, line);
+    }
+}
+
+//! ditto
 ArchiveException endsTooEarly()
 {
-    return new ArchiveException(uiText("the archive ends too early"));
+    return new ArchiveEndsTooEarly;
 }
 
 //! Skips `count` bytes of `stream` by reading them (ByteStream.skip of a stream that can't jump)
@@ -53,10 +63,11 @@ void skipByReading(ByteStream stream, ulong count)
     }
 }
 
-//! The bytes of a slice
+//! The bytes of a slice, or of slices one after another (the volumes of an archive)
 final class SliceStream : ByteStream
 {
-    private const(ubyte)[] _rest;
+    private const(ubyte)[] _rest; // of the piece being read
+    private const(ubyte[])[] _pieces; // after it
     private ulong _taken;
 
     this(const(ubyte)[] bytes) pure nothrow @nogc @safe
@@ -64,21 +75,37 @@ final class SliceStream : ByteStream
         _rest = bytes;
     }
 
+    //! @param pieces - read one after another, which stay readable while it is read
+    this(const(ubyte[])[] pieces) pure nothrow @nogc @safe
+    {
+        _pieces = pieces;
+    }
+
     override size_t read(ubyte[] buffer)
     {
-        const n = buffer.length < _rest.length ? buffer.length : _rest.length;
-        buffer[0 .. n] = _rest[0 .. n];
-        _rest = _rest[n .. $];
-        _taken += n;
-        return n;
+        size_t got;
+        while (got < buffer.length && (_rest.length || next()))
+        {
+            const n = buffer.length - got < _rest.length ? buffer.length - got : _rest.length;
+            buffer[got .. got + n] = _rest[0 .. n];
+            _rest = _rest[n .. $];
+            got += n;
+        }
+        _taken += got;
+        return got;
     }
 
     override void skip(ulong count)
     {
-        if (count > _rest.length)
-            throw endsTooEarly();
-        _rest = _rest[cast(size_t) count .. $];
-        _taken += count;
+        while (count)
+        {
+            if (!_rest.length && !next())
+                throw endsTooEarly();
+            const n = count < _rest.length ? cast(size_t) count : _rest.length;
+            _rest = _rest[n .. $];
+            _taken += n;
+            count -= n;
+        }
     }
 
     override void close()
@@ -89,6 +116,16 @@ final class SliceStream : ByteStream
     ulong taken() const pure nothrow @nogc @safe
     {
         return _taken;
+    }
+
+    // The next piece read, false if there is none
+    private bool next() pure nothrow @nogc @safe
+    {
+        if (!_pieces.length)
+            return false;
+        _rest = _pieces[0];
+        _pieces = _pieces[1 .. $];
+        return true;
     }
 }
 
@@ -105,17 +142,26 @@ final class InflateStream : ByteStream
     import etc.c.zlib : z_stream;
 
     private z_stream _z;
-    private const(ubyte)[] _input; // not given to zlib yet
-    private size_t _length; // of all the compressed bytes
+    private const(ubyte)[] _input; // of the piece being read, not given to zlib yet
+    private const(ubyte[])[] _pieces; // after it
+    private ulong _taken; // the compressed bytes given to zlib
     private Wrapping _wrapping;
     private bool _open; // _z is initialized
     private bool _over; // no byte more
+
+    //! @param pieces - all of them, one after another (the volumes of an archive), which stay
+    //! readable while the stream is read
+    this(const(ubyte[])[] pieces, Wrapping wrapping)
+    {
+        _pieces = pieces;
+        _wrapping = wrapping;
+        start();
+    }
 
     //! @param compressed - all of them, which stay readable while the stream is read
     this(const(ubyte)[] compressed, Wrapping wrapping)
     {
         _input = compressed;
-        _length = compressed.length;
         _wrapping = wrapping;
         start();
     }
@@ -128,7 +174,7 @@ final class InflateStream : ByteStream
     //! How many of the compressed bytes were inflated
     ulong taken() const pure nothrow @nogc @safe
     {
-        return _length - _input.length;
+        return _taken;
     }
 
     override size_t read(ubyte[] buffer)
@@ -138,6 +184,8 @@ final class InflateStream : ByteStream
         size_t produced;
         while (!_over && produced < buffer.length)
         {
+            if (!_input.length && next())
+                continue;
             _z.next_in = cast(ubyte*) _input.ptr;
             _z.avail_in = cast(uint) (_input.length < uint.max ? _input.length : uint.max);
             const room = buffer.length - produced;
@@ -146,13 +194,13 @@ final class InflateStream : ByteStream
             const givenIn = _z.avail_in, givenOut = _z.avail_out;
             const status = inflate(&_z, Z_NO_FLUSH);
             _input = _input[givenIn - _z.avail_in .. $];
+            _taken += givenIn - _z.avail_in;
             produced += givenOut - _z.avail_out;
             if (status == Z_STREAM_END)
             {
                 // A gzip member may be followed by another one (its magic and deflate): its bytes go
                 // on. Anything else after it is not the file's, as gzip takes it
-                if (_wrapping == Wrapping.gzip && _input.length >= 3 && _input[0] == 0x1F && _input[1] == 0x8B
-                    && _input[2] == 8)
+                if (_wrapping == Wrapping.gzip && memberNext())
                     inflateReset(&_z);
                 else
                     _over = true;
@@ -160,13 +208,45 @@ final class InflateStream : ByteStream
             else if (status == Z_BUF_ERROR || (status == Z_OK && givenIn - _z.avail_in == 0
                     && givenOut == _z.avail_out))
             {
-                if (_input.length == 0)
+                if (!_input.length && !next())
                     throw endsTooEarly();
             }
             else if (status != Z_OK)
                 throw new ArchiveException(uiText("the archive is damaged"));
         }
         return produced;
+    }
+
+    // The next piece given, false if there is none
+    private bool next() pure nothrow @nogc @safe
+    {
+        if (!_pieces.length)
+            return false;
+        _input = _pieces[0];
+        _pieces = _pieces[1 .. $];
+        return true;
+    }
+
+    // Whether the bytes not inflated yet start a gzip member (its magic and deflate), in this piece or
+    // across the next ones
+    private bool memberNext() const pure nothrow @nogc @safe
+    {
+        static immutable ubyte[3] magic = [0x1F, 0x8B, 8];
+        size_t got;
+        bool matches(const(ubyte)[] piece)
+        {
+            for (size_t i; i < piece.length && got < magic.length; ++i, ++got)
+                if (piece[i] != magic[got])
+                    return false;
+            return true;
+        }
+
+        if (!matches(_input))
+            return false;
+        foreach (piece; _pieces)
+            if (got == magic.length || !matches(piece))
+                break;
+        return got == magic.length;
     }
 
     override void skip(ulong count)
@@ -219,7 +299,62 @@ ubyte[] readAll(ByteStream stream, size_t limit = size_t.max)
 }
 
 version (unittest)
-    import utils.archive.samples : deflated, gzipped, textOf;
+    import std.conv : to;
+version (unittest)
+    import utils.archive.samples : cutAt, deflated, gzipped, textOf;
+
+@("SliceStream: pieces read one after another, empty ones passed, skipped across")
+unittest
+{
+    import std.exception : assertThrown;
+
+    const ubyte[] a = [1, 2], none = [], b = [3, 4, 5];
+    auto s = new SliceStream([a, none, b]);
+    ubyte[4] buffer;
+    assert(s.read(buffer[0 .. 3]) == 3 && buffer[0 .. 3] == [1, 2, 3], "across the pieces");
+    assert(s.taken == 3 && s.read(buffer[]) == 2 && buffer[0 .. 2] == [4, 5]);
+    assert(s.read(buffer[]) == 0);
+    auto skipped = new SliceStream([a, none, b]);
+    skipped.skip(4);
+    assert(skipped.taken == 4 && readAll(skipped) == [5]);
+    assertThrown!ArchiveException(new SliceStream([a, b]).skip(6));
+}
+
+@("InflateStream: gzip and raw deflate cut anywhere, in pieces of a byte too, read as one")
+unittest
+{
+    const text = textOf(200_000);
+    foreach (wrapping, packed; [Wrapping.gzip: gzipped(text), Wrapping.raw: deflated(text)])
+    {
+        foreach (cuts; [[size_t(1)], [size_t(2), 3, 4], [packed.length / 3, packed.length / 3, 2 * packed.length / 3], [packed.length - 1]])
+        {
+            auto s = new InflateStream(cutAt(packed, cuts), wrapping);
+            assert(readAll(s) == text, "cut at " ~ cuts.to!string);
+            assert(s.taken == packed.length, "all taken");
+        }
+    }
+}
+
+@("InflateStream: the next gzip member is found across a cut, wherever in its magic")
+unittest
+{
+    const a = textOf(1000), b = textOf(70_000);
+    const both = gzipped(a) ~ gzipped(b);
+    const seam = gzipped(a).length;
+    foreach (at; [seam - 1, seam, seam + 1, seam + 2, seam + 3])
+        assert(readAll(new InflateStream(cutAt(both, [at]), Wrapping.gzip)) == a ~ b, "cut at seam + " ~ (at - seam).to!string);
+}
+
+@("InflateStream: pieces that end before its end end too early")
+unittest
+{
+    import std.exception : collectException;
+
+    const gz = gzipped(textOf(100_000));
+    const pieces = cutAt(gz[0 .. $ / 2], [gz.length / 4]);
+    auto cut = collectException!ArchiveException(readAll(new InflateStream(pieces, Wrapping.gzip)));
+    assert(cut !is null && cut.text.text == "the archive ends too early", cut is null ? "none" : cut.text.text);
+}
 
 @("SliceStream: its bytes in parts, then none")
 unittest

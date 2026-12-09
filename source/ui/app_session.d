@@ -71,6 +71,7 @@ struct OpenResult
     string failureJson; // {"path" (as in the recent list), "error", "kind": "system" | "unrecognized" | "unreadable",
                         // "format": the name of the one picked by the user, when there was one}
     bool listing; // an archive: listed in the background, its files told later (onArchiveListed)
+    string archive; // the path it is listed by (its first volume, whichever was opened), when listing
 }
 
 /// What the script is told of why a file could not be opened: "system" (no file, no right, ...: no
@@ -428,6 +429,9 @@ final class AppSession
     private OpenResult open(string path, FormatRequest request)
     {
         import std.stdio : writeln;
+        import utils.archive.volumes : mainPathOf;
+
+        path = mainPathOf(path); // an archive of volumes, whichever of them: by its first one
 
         writeln("Opening file: ", path);
         // An archive of files: listed in the background, the script opens the files of it it is told
@@ -435,7 +439,7 @@ final class AppSession
         if (isArchiveOfFiles(path))
         {
             _archives.start(path);
-            return OpenResult(DocumentId.init, null, true);
+            return OpenResult(DocumentId.init, null, true, path);
         }
         const existing = _documents.findBySourcePath(path);
         if (existing.isValid)
@@ -1919,6 +1923,34 @@ unittest
     foreach (file; told["files"].array)
         files ~= file.str;
     assert(files.sort.release == [archiveMemberPath(zip, "a.log"), archiveMemberPath(zip, "dir/b.log")]);
+}
+
+@("AppSession: a volume of an archive opened lists the archive by its first volume")
+unittest
+{
+    import std.algorithm : find, sort;
+    import std.file : rmdirRecurse, write;
+    import std.json : parseJSON;
+    import std.path : buildPath;
+    import utils.archive.archive_path : archiveMemberPath;
+    import std.format : format;
+    import utils.archive.samples : cutEvery, textOf;
+
+    const folder = testFolder("app_session_archive_volumes");
+    scope (exit)
+        rmdirRecurse(folder);
+    const parts = cutEvery(zipOf(["a.log"], [textOf(20_000)]), 3000);
+    foreach (i, part; parts)
+        write(buildPath(folder, "a.zip." ~ format("%03d", i + 1)), part);
+    const first = buildPath(folder, "a.zip.001");
+    auto f = Fixture.make();
+    const opened = f.session.openFile(buildPath(folder, "a.zip.002"));
+    assert(opened.listing && opened.archive == first, opened.archive);
+    const listed = callsTill(f.session, "onArchiveListed").find!(c => c.name == "onArchiveListed");
+    assert(listed.length, "told its end");
+    const told = parseJSON(listed[0].json);
+    assert(told["archive"].str == first, told.toString);
+    assert(told["files"].array.length == 1 && told["files"][0].str == archiveMemberPath(first, "a.log"));
 }
 
 @("AppSession: an archive that can't be listed fails as a file does: in the recent list with why")

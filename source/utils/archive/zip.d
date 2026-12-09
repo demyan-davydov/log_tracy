@@ -1,9 +1,12 @@
 //! The members of a zip by its central directory (zip64 too), and the bytes of one of them:
-//! stored or deflated, read as a ByteStream. Over the bytes of the whole archive (a mapped file):
-//! nothing of it is copied. Knows nothing of logs. Sciter-free.
+//! stored or deflated, read as a ByteStream. Over the bytes of the archive (a mapped file), of its
+//! volumes too (VolumeSet): one zip cut anywhere, or a zip of volumes (`PK\x07\x08` first, offsets
+//! in their volume). Nothing of the bytes of a member is copied. Knows nothing of logs.
+//! Sciter-free.
 module utils.archive.zip;
 
-import utils.archive.stream : ArchiveException, ByteStream, InflateStream, SliceStream, Wrapping;
+import utils.archive.stream : ArchiveException, ByteStream, endsTooEarly, InflateStream, SliceStream, Wrapping;
+import utils.archive.volume_set : VolumeSet;
 import utils.ui_text : uiText;
 
 //! A member of a zip, as its central directory tells it
@@ -23,10 +26,13 @@ struct ZipEntry
     }
 }
 
-//! Whether `head` (the first bytes of a file) starts a zip
+//! Whether `head` (the first bytes of a file) starts a zip, or the first volume of a zip of volumes
+//! (`PK\x07\x08` before its first header, of one volume too)
 bool isZip(const(ubyte)[] head) pure nothrow @nogc @safe
 {
-    return head.length >= 4 && head[0 .. 4] == [0x50, 0x4B, 0x03, 0x04];
+    static immutable ubyte[4] local = [0x50, 0x4B, 0x03, 0x04], spanned = [0x50, 0x4B, 0x07, 0x08];
+    return head.length >= 4 && (head[0 .. 4] == local || head.length >= 8 && head[0 .. 4] == spanned
+        && head[4 .. 8] == local);
 }
 
 //! @param archive - the bytes of the whole zip
@@ -34,20 +40,44 @@ bool isZip(const(ubyte)[] head) pure nothrow @nogc @safe
 //! @throws ArchiveException if it is damaged or cut
 ZipEntry[] zipEntries(const(ubyte)[] archive)
 {
+    return zipEntries(VolumeSet([archive]));
+}
+
+//! ditto, of a zip of volumes: its offsets (localOffset) are of the whole
+//! @throws ArchiveException if it is damaged or cut, or one of its volumes is missing
+ZipEntry[] zipEntries(in VolumeSet archive)
+{
     const end = endRecordAt(archive);
+    ulong thisDisk = u16(archive, end + 4);
+    ulong cdDisk = u16(archive, end + 6);
     ulong count = u16(archive, end + 10);
     ulong cdSize = u32(archive, end + 12);
     ulong cdOffset = u32(archive, end + 16);
     // Zip64: a locator right before the end record names the zip64 end record
     if (end >= 20 && u32(archive, end - 20) == 0x07064b50)
     {
-        const at = u64(archive, end - 20 + 8);
+        const disks = u32(archive, end - 20 + 16);
+        const recordDisk = u32(archive, end - 20 + 4);
+        ulong at = u64(archive, end - 20 + 8);
+        if (disks > 1)
+            at = offsetOfDisk(archive, recordDisk) + at;
         if (at > archive.length || u32(archive, at) != 0x06064b50)
             throw damaged();
+        thisDisk = u32(archive, at + 16);
+        cdDisk = u32(archive, at + 20);
         count = u64(archive, at + 32);
         cdSize = u64(archive, at + 40);
         cdOffset = u64(archive, at + 48);
     }
+    // A zip of volumes: the end record is on the last one, the offsets are in their volume. Else its
+    // volumes, if any, were cut out of one zip: the offsets are of the whole
+    const spanned = thisDisk != 0;
+    if (spanned && thisDisk + 1 != archive.count) // no hole in their names (utils.archive.volumes), fewer
+        throw new ArchiveException(uiText("the archive has {count} volumes, only {found} of them are here",
+            "count", thisDisk + 1, "found", archive.count));
+    ulong whole(ulong disk, ulong offset) => spanned ? offsetOfDisk(archive, disk) + offset : offset;
+
+    cdOffset = whole(cdDisk, cdOffset);
     if (cdOffset > archive.length || cdSize > archive.length - cdOffset)
         throw damaged();
 
@@ -65,11 +95,13 @@ ZipEntry[] zipEntries(const(ubyte)[] archive)
         e.size = u32(archive, at + 24);
         const nameLength = u16(archive, at + 28), extraLength = u16(archive, at + 30),
             commentLength = u16(archive, at + 32);
+        ulong disk = u16(archive, at + 34);
         e.localOffset = u32(archive, at + 42);
         const name = bytesAt(archive, at + 46, nameLength);
         e.name = (cast(const(char)[]) name).idup;
         const extra = bytesAt(archive, at + 46 + nameLength, extraLength);
-        readZip64Extra(extra, e);
+        readZip64Extra(extra, e, disk);
+        e.localOffset = whole(disk, e.localOffset);
         entries ~= e;
         at += 46 + nameLength + extraLength + commentLength;
     }
@@ -81,6 +113,12 @@ ZipEntry[] zipEntries(const(ubyte)[] archive)
 //! its local header is damaged
 ByteStream zipMemberStream(const(ubyte)[] archive, in ZipEntry entry)
 {
+    return zipMemberStream(VolumeSet([archive]), entry);
+}
+
+//! ditto, of a zip of volumes, `entry` as zipEntries of it tells it
+ByteStream zipMemberStream(in VolumeSet archive, in ZipEntry entry)
+{
     if (entry.encrypted)
         throw new ArchiveException(uiText("{name} is encrypted", "name", entry.name));
     if (entry.method != 0 && entry.method != 8)
@@ -90,10 +128,20 @@ ByteStream zipMemberStream(const(ubyte)[] archive, in ZipEntry entry)
     if (u32(archive, at) != 0x04034b50)
         throw damaged();
     const start = at + 30 + u16(archive, at + 26) + u16(archive, at + 28);
-    const compressed = bytesAt(archive, start, entry.compressedSize);
+    if (start > archive.length || entry.compressedSize > archive.length - start)
+        throw damaged();
+    const pieces = archive.slices(start, entry.compressedSize);
     if (entry.method == 0)
-        return new SliceStream(compressed);
-    return new InflateStream(compressed, Wrapping.raw);
+        return new SliceStream(pieces);
+    return new InflateStream(pieces, Wrapping.raw);
+}
+
+//! Where volume `disk` starts in the whole
+private ulong offsetOfDisk(in VolumeSet archive, ulong disk)
+{
+    if (disk >= archive.count)
+        throw damaged();
+    return archive.startOf(cast(size_t) disk);
 }
 
 private ArchiveException damaged()
@@ -102,21 +150,23 @@ private ArchiveException damaged()
 }
 
 //! Where the end of central directory record starts: it ends the file, a comment of up to 64 KB after it
-private ulong endRecordAt(const(ubyte)[] archive)
+private ulong endRecordAt(in VolumeSet archive)
 {
     enum size_t endSize = 22;
     if (archive.length < endSize)
         throw damaged();
     const lowest = archive.length > endSize + ushort.max ? archive.length - endSize - ushort.max : 0;
-    for (size_t at = archive.length - endSize + 1; at-- > lowest;)
-        if (u32(archive, at) == 0x06054b50 && at + endSize + u16(archive, at + 20) == archive.length)
-            return at;
-    throw damaged();
+    const tail = archive.bytesAt(lowest, cast(size_t) (archive.length - lowest)); // one copy at most
+    for (size_t at = tail.length - endSize + 1; at-- > 0;)
+        if (u32(tail, at) == 0x06054b50 && at + endSize + u16(tail, at + 20) == tail.length)
+            return lowest + at;
+    // Volumes with no end record: the last one, which has it, is missing most likely
+    throw archive.count > 1 ? endsTooEarly() : damaged();
 }
 
-//! The sizes and the offset of `e` that are too big for their fields (0xFFFFFFFF), from its zip64
-//! extra field (id 1): in this order, only those that are too big
-private void readZip64Extra(const(ubyte)[] extra, ref ZipEntry e)
+//! The sizes and the offset of `e` that are too big for their fields (0xFFFFFFFF), and the number of
+//! its volume (0xFFFF), from its zip64 extra field (id 1): in this order, only those that are too big
+private void readZip64Extra(const(ubyte)[] extra, ref ZipEntry e, ref ulong disk)
 {
     for (size_t at; at + 4 <= extra.length;)
     {
@@ -137,6 +187,8 @@ private void readZip64Extra(const(ubyte)[] extra, ref ZipEntry e)
                 e.compressedSize = next();
             if (e.localOffset == uint.max)
                 e.localOffset = next();
+            if (disk == ushort.max)
+                disk = u32(field, 0);
             return;
         }
         at += 4 + length;
@@ -150,6 +202,16 @@ private const(ubyte)[] bytesAt(const(ubyte)[] bytes, ulong at, ulong length)
     return bytes[cast(size_t) at .. cast(size_t) (at + length)];
 }
 
+private const(ubyte)[] bytesAt(in VolumeSet archive, ulong at, ulong length)
+{
+    if (at > archive.length || length > archive.length - at)
+        throw damaged();
+    return archive.bytesAt(at, cast(size_t) length);
+}
+
+private uint u16(in VolumeSet a, ulong at) => cast(uint) littleEndian!ushort(bytesAt(a, at, 2));
+private uint u32(in VolumeSet a, ulong at) => littleEndian!uint(bytesAt(a, at, 4));
+private ulong u64(in VolumeSet a, ulong at) => littleEndian!ulong(bytesAt(a, at, 8));
 private uint u16(const(ubyte)[] b, ulong at) => cast(uint) littleEndian!ushort(bytesAt(b, at, 2));
 private uint u32(const(ubyte)[] b, ulong at) => littleEndian!uint(bytesAt(b, at, 4));
 private ulong u64(const(ubyte)[] b, ulong at) => littleEndian!ulong(bytesAt(b, at, 8));
@@ -163,7 +225,8 @@ private T littleEndian(T)(const(ubyte)[] b)
 
 version (unittest)
 {
-    import utils.archive.samples : textOf, zipOf;
+    import std.algorithm : countUntil;
+    import utils.archive.samples : cutAt, spannedZipOf, textOf, zipOf;
     import utils.archive.stream : readAll;
 
     // A zip of one stored member whose sizes and offset are in its zip64 extra field, with a zip64
@@ -216,6 +279,82 @@ version (unittest) private ZipEntry named(const ZipEntry[] entries, string name)
         if (e.name == name)
             return e;
     assert(0, "no member " ~ name);
+}
+
+@("isZip: a zip, the first volume of a zip of volumes (PK\\x07\\x08 before its first header)")
+unittest
+{
+    const content = [textOf(50_000)];
+    assert(isZip(spannedZipOf(["a.log"], content, 1000)[0]));
+    assert(isZip(spannedZipOf(["a.log"], content, 1 << 20)[0]), "a zip of volumes, a small one: one volume");
+    assert(!isZip(cast(const(ubyte)[]) "PK\x07\x08 not a header"));
+}
+
+@("zipEntries: one zip cut into volumes anywhere read across them, by offsets of the whole")
+unittest
+{
+    import std.conv : to;
+
+    const names = ["a.log", "dir/", "dir/b.log"];
+    const contents = [textOf(70_000), [], textOf(300)];
+    const zip = zipOf(names, contents);
+    const cd = cast(size_t) zip.countUntil(cast(const(ubyte)[]) "PK\x01\x02");
+    foreach (cuts; [[size_t(1), 2, 3], [cd + 1, cd + 47], [zip.length - 21, zip.length - 3], [zip.length / 2]])
+    {
+        const set = VolumeSet(cutAt(zip, cuts));
+        const entries = zipEntries(set);
+        assert(entries.length == 3, "cut at " ~ cuts.to!string);
+        assert(readAll(zipMemberStream(set, named(entries, "a.log"))) == contents[0], "cut at " ~ cuts.to!string);
+        assert(readAll(zipMemberStream(set, named(entries, "dir/b.log"))) == contents[2], "cut at " ~ cuts.to!string);
+    }
+}
+
+@("zipEntries: a zip of volumes, offsets in their volume, the central directory across them")
+unittest
+{
+    import std.conv : to;
+
+    const names = ["a.log", "b.log", "c.log"];
+    const contents = [textOf(300_000), textOf(10), textOf(90_000)];
+    foreach (size; [200, 1000, 1 << 20])
+    {
+        const set = VolumeSet(spannedZipOf(names, contents, size));
+        const entries = zipEntries(set);
+        assert(entries.length == 3, "volumes of " ~ size.to!string);
+        foreach (i, name; names)
+        {
+            const entry = named(entries, name);
+            assert(readAll(zipMemberStream(set, entry)) == contents[i], name ~ ", volumes of " ~ size.to!string);
+            assert(i == 0 || entry.localOffset > named(entries, names[i - 1]).localOffset, "offsets of the whole");
+        }
+    }
+}
+
+@("zipEntries: a zip of volumes, a volume before the last missing: how many it has, how many are here")
+unittest
+{
+    import std.exception : collectException;
+    import utils.ui_text : uiText;
+
+    const volumes = spannedZipOf(["a.log"], [textOf(300_000)], 1000);
+    const set = VolumeSet(volumes[0 .. $ - 2] ~ volumes[$ - 1]);
+    auto e = collectException!ArchiveException(zipEntries(set));
+    assert(e !is null && e.text == uiText("the archive has {count} volumes, only {found} of them are here",
+        "count", volumes.length, "found", volumes.length - 1), e is null ? "none" : e.msg);
+}
+
+@("zipEntries: a zip of volumes with no end record, the archive ends too early; one file with none, it is damaged")
+unittest
+{
+    import std.exception : collectException;
+    import utils.archive.samples : cutEvery;
+    import utils.archive.stream : ArchiveEndsTooEarly;
+
+    const zip = zipOf(["a.log"], [textOf(10_000)]);
+    const volumes = cutEvery(zip, 1000);
+    assert(collectException!ArchiveEndsTooEarly(zipEntries(VolumeSet(volumes[0 .. $ - 1]))) !is null);
+    auto one = collectException!ArchiveException(zipEntries(zip[0 .. $ - 30]));
+    assert(one !is null && cast(ArchiveEndsTooEarly) one is null, one is null ? "none" : one.msg);
 }
 
 @("zipEntries: with a comment after the central directory")
