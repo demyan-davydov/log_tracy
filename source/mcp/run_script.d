@@ -107,8 +107,8 @@ private string description(Duration time, size_t tableRows)
         ~ "  log.waitLoaded({timeout})  waits until a log is loaded; log.waitRecords(n, {timeout}) until it has records "
         ~ "up to #n-1 (a stream, a log loading), which is then read as far as loaded. timeout in milliseconds, 60000 "
         ~ "at most and by default. true: it did; false: the time ran out, or the log won't grow any more. Wait "
-        ~ "before the first value of the log is asked for: the sets may be described before. log.loading(): the "
-        ~ "part loaded, 0 to 1, null once loaded. Open and wait first, read after: a stream read meanwhile may "
+        ~ "before the first value of the log is asked for: the sets may be described before. log.loading(): true "
+        ~ "while it loads (a stream: while what it had at first is read; growing() tells whether more may come). Open and wait first, read after: a stream read meanwhile may "
         ~ "need its room back\n"
         ~ "  set.log()                  the log of a set\n"
         ~ "A set is a description: no record is read until a value is asked of it (count(), at(), rank(), a time, a "
@@ -534,8 +534,8 @@ unittest
     const id = f.openLoading(20);
     const timed = f.call(Fixture.program(`return logs(` ~ id ~ `).waitLoaded({timeout: 100}) ? 1 : 0;`));
     assert(!timed.isError && timed.structured["value"].integer == 0, timed.text);
-    const part = f.call(Fixture.program(`return logs(` ~ id ~ `).loading();`));
-    assert(!part.isError && part.structured["value"].get!double < 1, part.text);
+    const part = f.call(Fixture.program(`return logs(` ~ id ~ `).loading() === true ? 1 : 0;`));
+    assert(!part.isError && part.structured["value"].integer == 1, part.text);
     const enough = f.call(Fixture.program(`const log = logs(` ~ id ~ `); const s = log.records(); `
             ~ `return log.waitRecords(20, {timeout: 1000}) ? s.count() : -1;`));
     assert(!enough.isError && enough.structured["value"].integer == 20, enough.text);

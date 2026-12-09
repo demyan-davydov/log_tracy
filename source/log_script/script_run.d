@@ -41,8 +41,8 @@ struct ScriptHost
     //! throws a CoreException: badArgument for a path that can't be opened. It and the two below are
     //! called on the thread of the script
     DocumentId delegate(string path) openLog;
-    //! The part of the log loaded, 0 to 1; null once it is loaded (log.loading()); null: none is loading
-    Nullable!double delegate(DocumentId log) loading;
+    //! Whether the log is still loading (log.loading()); null: none is loading
+    bool delegate(DocumentId log) loading;
     //! Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
     //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the
     //! log won't grow any more; null: nothing to wait for. It throws a CoreException for a log gone

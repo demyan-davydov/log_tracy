@@ -60,15 +60,12 @@ package Value openLogFunction(Context context, Value, scope Value[] args)
     });
 }
 
-// The part of a log loaded, 0 to 1; null once it is loaded
+// Whether a log is still loading: false once what it had was split into records
 package Value loadingMethod(Context context, ref JsLog self, scope Value[] args)
 {
-    import log_algebra.caveats : Caveats;
-
     return guarded(context, "loading", (ref ScriptRun run) {
         noArguments(args, "loading");
-        const part = run.loading is null ? Nullable!double.init : run.loading(self.id);
-        return part.isNull ? plainNull(context, run, Caveats.init) : plain(context, run, part.get, Caveats.init);
+        return context.make(run.loading !is null && run.loading(self.id));
     });
 }
 
@@ -374,9 +371,9 @@ version (unittest)
             return DocumentId(1);
         }
 
-        Nullable!double loading(DocumentId log)
+        bool loading(DocumentId log)
         {
-            return log.toInt == 1 ? Nullable!double(0.25) : Nullable!double.init;
+            return log.toInt == 1;
         }
 
         bool wait(DocumentId log, Nullable!size_t records, Duration timeout)
@@ -442,12 +439,12 @@ unittest
     assert(asked.waited.length == 0);
 }
 
-@("loading: the part of the log loaded, null once it is")
+@("loading: true while the log is loading, false once it is loaded")
 unittest
 {
     auto t = TestEvaluation(testStores());
     auto asked = new AskedLogs;
-    auto outcome = asked.run(t, `return logs(1).loading() === 0.25 && logs(2).loading() === null ? 1 : 0;`);
+    auto outcome = asked.run(t, `return logs(1).loading() === true && logs(2).loading() === false ? 1 : 0;`);
     assert(outcome.ok && numberOf(outcome) == 1, outcome.error.message);
 }
 
