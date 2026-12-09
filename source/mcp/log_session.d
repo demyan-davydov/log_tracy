@@ -291,7 +291,7 @@ unittest
     // The turn of the scans taken: the search waits for it in a job, its call waits for the job
     shared bool holding, released;
     auto holder = new Thread({
-        scans.run((TaskPool pool) {
+        scans.runTurn((TaskPool pool) {
             atomicStore(holding, true);
             while (!atomicLoad(released))
                 Thread.sleep(1.msecs);

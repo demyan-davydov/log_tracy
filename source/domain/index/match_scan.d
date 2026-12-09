@@ -8,38 +8,11 @@ import domain.anchors : Anchors;
 import domain.index.record_store : Records;
 import log_core.log_filter : LogFilter;
 import log_core.log_message : LogMessage;
+import utils.parallel_scan : Portions, ScanTurns;
+
+public import domain.index.block_loop : ScanProgress, scanBlockLength, stopCheckRecords;
 
 import std.parallelism : TaskPool;
-
-//! Positions a thread scans at a time: what a block finds is at most 64 KB, and a few
-//! blocks per thread are held (utils/parallel_scan)
-enum size_t scanBlockLength = 16 * 1024;
-
-//! How many positions of a scan were scanned so far, in any order: a block adds its own
-//! once it has scanned them all (one cut short by a stop adds none). Thread-safe.
-final class ScanProgress
-{
-    private shared size_t _positions;
-
-    //! @returns the positions scanned so far
-    size_t positions() const nothrow @nogc
-    {
-        import core.atomic : atomicLoad;
-
-        return atomicLoad(_positions);
-    }
-
-    //! @brief Adds the positions of a block scanned to its end
-    void add(size_t positions) nothrow @nogc
-    {
-        import core.atomic : atomicOp;
-
-        atomicOp!"+="(_positions, positions);
-    }
-}
-
-//! Positions a block scans between its checks of a stop (a cancel, a lost file)
-enum size_t stopCheckRecords = 256;
 
 //! @brief Scans the positions [from, to) in parallel blocks for the records that are in
 //! `anchors` or that `filter` matches, and delivers them block by block in order, as soon
@@ -58,35 +31,32 @@ enum size_t stopCheckRecords = 256;
 //!   shouldn't slow the window down scans on a pool of its own
 //! @param progress - counts the positions of the blocks scanned, in any order, ahead of
 //!   what is delivered (a block waits for the ones before it); null: none
+//! @param turns - the scan runs in portions, each on the pool of its own turn (`pool` is not used); the wait for a
+//!   turn ends when `cancelled()` is true or the records give up (Records.givesUp). Null: one go on `pool`
 //! @return false if the scan stopped before `to`: `deliver` or a block gave up (the
 //!   caller tells a cancel from a lost file by Records.lost)
 bool scanMatches(T)(Records records, size_t from, size_t to, scope size_t delegate(size_t position) messageAt,
     const(LogFilter!wchar) filter, ref const(Anchors) anchors, scope bool delegate() cancelled,
-    scope bool delegate(size_t done, const(T)[] found) deliver, TaskPool pool = null, ScanProgress progress = null)
+    scope bool delegate(size_t done, const(T)[] found) deliver, TaskPool pool = null, ScanProgress progress = null,
+    ScanTurns turns = null)
 {
+    import domain.index.block_loop : eachDecoded;
     import utils.parallel_scan : parallelScan, ScanStop;
 
     assert(from <= to);
+    bool waitCancelled() => records.givesUp(cancelled);
     return parallelScan!T(to - from, scanBlockLength,
         (size_t lo, size_t hi, T[] found, ScanStop stop) {
-            LogMessage!wchar msg; // a buffer per block: blocks run on several threads
             size_t n = 0;
-            foreach (position; from + lo .. from + hi)
-            {
-                // A stop: this block is never delivered (givesUp is checked again before)
-                if ((position - from - lo) % stopCheckRecords == 0 && (records.givesUp(cancelled) || stop()))
-                    return n;
-                const record = messageAt(position);
-                if (!records.decode(record, msg))
-                    continue;
+            // A stop: this block is never delivered (givesUp is checked again before)
+            eachDecoded!((size_t record, ref const(LogMessage!wchar) msg) {
                 if (anchors.has(record) || filter.matches(msg))
                     found[n++] = cast(T) record;
-            }
-            if (progress !is null)
-                progress.add(hi - lo);
+            })(records, from, lo, hi, messageAt, cancelled, stop, progress);
             return n;
         },
-        (size_t done, const(T)[] found) => !records.givesUp(cancelled) && deliver(from + done, found), pool);
+        (size_t done, const(T)[] found) => !records.givesUp(cancelled) && deliver(from + done, found), pool,
+        Portions(turns, &waitCancelled));
 }
 
 version (unittest)
@@ -287,4 +257,69 @@ unittest
         SearchFilter.fromChips([SearchChip("line")]), anchors, () => false,
         (size_t done, const(uint)[] found) => true, pool);
     assert(atomicLoad(onPool), "no block ran on a thread of the pool");
+}
+
+@("scanMatches: in portions it finds what it does whole, a turn a portion, the blocks on the pool of the turn")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : Duration, msecs;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import utils.test_scan_turns : CountedTurns;
+
+    enum lines = 5 * scanBlockLength + 123;
+    auto records = storeOf(lines).records;
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+    Anchors anchors;
+    anchors.set(3, true);
+    const filter = SearchFilter.fromChips([SearchChip("seven")]);
+
+    uint[] whole;
+    scanMatches!uint(records, 2, lines - 10, (size_t p) => p, filter, anchors, () => false,
+        (size_t done, const(uint)[] found) { whole ~= found; return true; });
+
+    foreach (slice; [Duration.zero, 1000.msecs])
+    {
+        auto turns = new CountedTurns(pool, slice);
+        uint[] found;
+        shared bool onPool;
+        const completed = scanMatches!uint(records, 2, lines - 10, (size_t p) {
+                if (pool.workerIndex > 0)
+                    atomicStore(onPool, true);
+                return p;
+            }, filter, anchors, () => false,
+            (size_t done, const(uint)[] block) { found ~= block; return true; }, null, null, turns);
+        assert(completed && found == whole, "the same records as a scan whole");
+        assert(turns.takes == turns.gives && !turns.held);
+        assert(turns.takes == 1, "the 6 blocks are all in flight: a portion of no time delivers them, no block twice");
+        assert(atomicLoad(onPool), "no block ran on the pool a turn gave");
+    }
+}
+
+@("scanMatches: a wait for a turn is cancelled by the cancel of the scan, and by records that give up")
+unittest
+{
+    import core.time : Duration;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import utils.test_scan_turns : CountedTurns;
+
+    auto records = storeOf(3 * scanBlockLength).records;
+    Anchors anchors;
+    auto turns = new CountedTurns(null, Duration.zero);
+    turns.honorCancel = true;
+    size_t delivered;
+    const completed = scanMatches!uint(records, 0, records.length, (size_t p) => p,
+        SearchFilter.fromChips([SearchChip("line")]), anchors, () => true,
+        (size_t done, const(uint)[] found) { ++delivered; return true; }, null, null, turns);
+    assert(!completed && delivered == 0 && turns.takes == 0, "nothing scanned without a turn");
+
+    auto store = storeOf(3 * scanBlockLength);
+    auto lease = store.lease();
+    store.markClosing();
+    const closed = scanMatches!uint(lease.records, 0, lease.records.length, (size_t p) => p,
+        SearchFilter.fromChips([SearchChip("line")]), anchors, () => false,
+        (size_t done, const(uint)[] found) { ++delivered; return true; }, null, null, turns);
+    assert(!closed && delivered == 0 && turns.takes == 0, "records closing end the wait too");
 }

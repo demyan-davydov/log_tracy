@@ -27,6 +27,7 @@ import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : TimeKind;
 import std.parallelism : TaskPool;
+import utils.parallel_scan : ScanTurns;
 
 // What a block of LogSource.group folds into: its keys (KeyTable, its memory its own, numbered
 // in the block), the bytes of the key of a record, and with the records asked for, the number
@@ -75,7 +76,7 @@ struct PassGrowth
 //! What an evaluation scans with: given by its caller, the same for all its logs
 struct ScanResources
 {
-    TaskPool pool; //!< the threads of the scans: required, no shared pool by default
+    TaskPool pool; //!< the threads of the scans: required unless `turns` give them, no shared pool by default
     ScanProgress progress; //!< counts the records read by every scan of the evaluation (one read twice, twice; not a share of a base); may be null
     bool delegate() cancelled; //!< called from many threads; once true, it stays true; null: never
     //! told the growth of a pass that builds a value a record or a group (groups, times, marks, rows)
@@ -83,6 +84,9 @@ struct ScanResources
     //! stops the pass as a cancel does (its room taken at once, `reserve`, is counted from the first
     //! block on). Null: no one weighs it
     bool delegate(in PassGrowth growth) grown;
+    //! the turns the scans of the evaluation run in, a portion each, on the pool of the turn (`pool` is not used):
+    //! the scans of AI agents take turns (mcp/agent_scans). Null: no turns, the scans run on `pool` in one go
+    ScanTurns turns;
 }
 
 // The bytes `array` holds room for: its capacity, else its length (a slice of another's memory)
@@ -105,7 +109,7 @@ final class LeasedLog : LogSource
     //! @param clock - of the log: one of no reading reads as its first Time column (LogClock.of)
     //! @throws CoreException (internal) for a log of more records than a record number holds
     this(LogRef log, RecordsLease lease, ScanResources resources, LogClock clock = LogClock.init)
-    in (resources.pool !is null, "a pool of its own: no shared one by default")
+    in (resources.pool !is null || resources.turns !is null, "a pool of its own: no shared one by default")
     {
         import log_algebra.core_error : internalFault;
         import log_core.column_lookup : firstTimeColumn;
@@ -188,7 +192,7 @@ final class LeasedLog : LogSource
                 found ~= block.length > room ? block[0 .. room] : block;
                 full = found.length == limit;
                 return !full;
-            }, _resources.pool, _resources.progress);
+            }, _resources.pool, _resources.progress, _resources.turns);
         if (!ended && !full) // at the limit it is no error
             throw stoppedReading(records, where);
         if (backward)
@@ -234,7 +238,7 @@ final class LeasedLog : LogSource
                     if (inside(ns))
                         acc ~= cast(uint) record;
                 }, stopOf, (size_t, ref uint[] acc) { found ~= acc; return true; }, _resources.pool,
-                _resources.progress))
+                _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return ComputedRecords(reading, N.unite(inSure, RecordNumbers.ofSorted(assumeUnique(found))));
     }
@@ -272,7 +276,7 @@ final class LeasedLog : LogSource
                 }, stopOf, (size_t, ref TimedRecord[] acc) {
                     times ~= acc;
                     return grown(where, 0, roomBytes(times));
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return times;
     }
@@ -334,7 +338,7 @@ final class LeasedLog : LogSource
                     }
                     rows ~= acc.rows;
                     return grown(where, 0, roomBytes(rows) + roomBytes(map) + keys.memoryBytes);
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return MarkedRecords(reading, rows);
     }
@@ -393,7 +397,7 @@ final class LeasedLog : LogSource
                     keylessCount += acc.keylessCount;
                     return grown(where, all.length, all.memoryBytes + roomBytes(map) + roomBytes(keyed)
                         + roomBytes(groupOf) + roomBytes(keyless));
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         // The cells of a key read back from its bytes, once a group: its record not decoded again
         auto groups = new RecordGroup[all.length];
@@ -426,7 +430,7 @@ final class LeasedLog : LogSource
                 stopOf, (size_t, ref GroupTable acc) {
                     all.merge(acc);
                     return grown(where, all.length, all.memoryBytes);
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         auto steps = new StepCount[all.length];
         foreach (i, ref g; all.select(all.length,
@@ -459,7 +463,7 @@ final class LeasedLog : LogSource
                         cellBytes += row.cells.length * Cell.sizeof;
                     rows ~= acc;
                     return grown(where, 0, roomBytes(rows) + cellBytes);
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return rows;
     }
@@ -502,7 +506,7 @@ final class LeasedLog : LogSource
                         one.key = ids[one.key];
                     keyed ~= acc.rows;
                     return grown(where, 0, roomBytes(keyed) + roomBytes(map) + keys.memoryBytes);
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return keyed;
     }
@@ -698,6 +702,18 @@ version (unittest)
         LeasedLog log;
         Cancel cancel;
         Growth growth;
+
+        // A log scanned in portions, on the pool of `turns`
+        this(RecordStore store, ScanTurns turns)
+        {
+            import core.atomic : atomicLoad;
+
+            progress = new ScanProgress;
+            auto flag = cancel = new Cancel;
+            growth = new Growth;
+            this.log = new LeasedLog(testLog, store.lease, ScanResources(null, progress, () => atomicLoad(flag.on),
+                &growth.tell, turns));
+        }
 
         this(RecordStore store, LogRef log = testLog)
         {
@@ -1536,4 +1552,57 @@ unittest
         pool.finish(true);
     auto log = new LeasedLog(testLog, store.lease, ScanResources(pool));
     assert(log.group(allOf(log), groupingOf(log, Grouping.byTemplate()), true, "groupBy").groups.length == 2);
+}
+
+@("LeasedLog: every pass runs in portions when it has turns, the same answers, no turn kept")
+unittest
+{
+    import core.time : Duration;
+    import log_algebra.cells : columnCells;
+    import log_algebra.key : compile, Key;
+    import log_core.log_message : LogMessage;
+    import utils.test_scan_turns : CountedTurns;
+
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+    auto turns = new CountedTurns(pool, Duration.zero);
+
+    size_t takesSince;
+    // That `pass` took turns, and gave every one back
+    void tookTurns(string what)
+    {
+        assert(turns.takes > takesSince && turns.takes == turns.gives && !turns.held, what);
+        takesSince = turns.takes;
+    }
+
+    auto lines = TestLog(storeOf(3 * scanBlockLength), turns);
+    assert(lines.log.scan(allOf(lines.log), sevens, noLimit, Direction.forward, "scan").numbers.array
+        == multiplesOf7(0, 3 * scanBlockLength), "a scan finds what it finds on a pool");
+    tookTurns("scan");
+    const groups = lines.log.group(allOf(lines.log), groupingOf(lines.log, Grouping.byTemplate()), true, "groupBy");
+    assert(groups.groups.length == 2 && groups.groups[0].count == (3 * scanBlockLength + 6) / 7);
+    tookTurns("group");
+    immutable(Cell)[] rowOf(ref const(LogMessage!wchar) msg) => columnCells(msg, lines.log.columns, LogClock.init);
+    assert(lines.log.rowsOf(allOf(lines.log), &rowOf, "materialize").length == 3 * scanBlockLength);
+    tookTurns("rowsOf");
+
+    auto times = TestLog(canStore([20, 1, 12, noTime, 25, 2, 15]), turns);
+    assert(times.log.timeCounts(allOf(times.log), 10 * second, 0, "histogram").steps
+        == [StepCount(0, 2), StepCount(1, 2), StepCount(2, 2)]);
+    tookTurns("timeCounts");
+    const set = ComputedRecords(times.log.reading, RecordNumbers.of([0, 2, 3]));
+    assert(times.log.timesOf(set, "around") == [TimedRecord(0, 20 * second), TimedRecord(2, 12 * second)]);
+    tookTurns("timesOf");
+    const keyed = times.log.keyedTimesOf(allOf(times.log),
+        compile(Key.none, times.log.columns, times.log.reading.clock, "gapRuns"), "gapRuns");
+    assert(keyed.length == 6);
+    tookTurns("keyedTimesOf");
+    KeyTable!() keys;
+    const key = compile(Key.none, times.log.columns, times.log.reading.clock, "blocks");
+    const marked = times.log.mark(allOf(times.log), [SearchFilter.fromChips([SearchChip("00")])], key, keys, "blocks");
+    assert(marked.rows.length == 6);
+    tookTurns("mark");
+    assert(times.log.inTimes(allOf(times.log), seconds(1, 12), "range").numbers.array.length > 0);
+    tookTurns("inTimes");
 }

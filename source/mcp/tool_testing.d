@@ -18,6 +18,7 @@ version (unittest)
     import log_core.byte_source : ByteSource;
     import log_core.log_format : LogFormat;
     import std.parallelism : TaskPool;
+    import utils.parallel_scan : ScanTurns;
 
     //! The parts of a session the tools run over, and a folder for its logs
     struct ToolFixture
@@ -440,27 +441,33 @@ version (unittest)
         override void close() nothrow @nogc {}
     }
 
-    //! Keeps the turn of the agent scans taken: a job waits for it, unscanned
+    //! Keeps every place among the runs of the agent scans taken (AgentScans.maxRuns): a job or a program waits to
+    //! be admitted, unscanned
     final class TurnHeld
     {
         import core.thread : Thread;
 
-        private shared bool _holding, _released;
-        private Thread _thread;
+        private shared bool _released;
+        private shared size_t _holding;
+        private Thread[] _threads;
 
         this(AgentScans scans)
         {
-            import core.atomic : atomicLoad, atomicStore;
+            import core.atomic : atomicLoad, atomicOp;
 
-            _thread = new Thread({
-                scans.run((TaskPool pool) {
-                    atomicStore(_holding, true);
-                    while (!atomicLoad(_released))
-                        Thread.sleep(1.msecs);
+            const places = scans.maxRuns;
+            foreach (_; 0 .. places)
+            {
+                _threads ~= new Thread({
+                    scans.run((ScanTurns turns) {
+                        atomicOp!"+="(_holding, 1);
+                        while (!atomicLoad(_released))
+                            Thread.sleep(1.msecs);
+                    });
                 });
-            });
-            _thread.start();
-            while (!atomicLoad(_holding))
+                _threads[$ - 1].start();
+            }
+            while (atomicLoad(_holding) < places)
                 Thread.sleep(1.msecs);
         }
 
@@ -469,7 +476,8 @@ version (unittest)
             import core.atomic : atomicStore;
 
             atomicStore(_released, true);
-            _thread.join();
+            foreach (thread; _threads)
+                thread.join();
         }
     }
 
