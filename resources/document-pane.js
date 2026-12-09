@@ -17,6 +17,7 @@ import { SelectionFollower } from "row-selection.js";
 import { tr } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { fileInfoHeader } from "file-info.js";
+import { mainNote, searchNote } from "view-counts.js";
 import { menuButtonText, openAsListItems } from "open-as-menu.js";
 import { jumpRemembered, rememberJump } from "go-to-message.js";
 import { showNotice } from "notice.js";
@@ -266,6 +267,7 @@ export class DocumentPane {
             this.updateFileInfo(); // the records found so far, while the file loads
         }
         if (searchView !== undefined) this.updateSearchView();
+        this.updateCounts();
     }
 
     // The language of the interface changed: the filters and the status shown
@@ -283,6 +285,7 @@ export class DocumentPane {
         for (const table of this.tables) table.renderTexts();
         this.shownDescriptions = null; // its buttons in the new language too
         this.updateFileInfo();
+        this.updateCounts();
         this.attachments.languageChanged();
     }
 
@@ -404,6 +407,7 @@ export class DocumentPane {
         this.filterPanel.ensureRendered();
         this.updateMainView();
         this.updateSearchView();
+        this.updateCounts();
         this.updateFileInfo();
         this.attachments.update();
     }
@@ -648,6 +652,14 @@ export class DocumentPane {
         this.search.update();
     }
 
+    // The numbers of the records at the right of the headers of the tables. Both: the rows of the main table are what the search's
+    // found are counted of
+    updateCounts() {
+        const counts = backend.viewCounts(this.docId);
+        this.main.logTable.setHeaderNote(mainNote(counts));
+        this.search.logTable.setHeaderNote(searchNote(counts));
+    }
+
     // The message index of the current row of the main table, null if none:
     // where Go to Message starts
     currentMessageIndex() {
@@ -686,6 +698,7 @@ export class DocumentPane {
     // one (it has the rows kept and draws when shown)
     followAnchorRows(rows) {
         for (const table of this.tables) table.logTable.anchorApplied(rows);
+        this.updateCounts(); // an anchored message is listed in the search results
     }
 
     // ---- events of the elements of the panel ----

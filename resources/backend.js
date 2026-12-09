@@ -151,6 +151,9 @@ export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.
 // null if it isn't open. stream: an address, not a file. descriptions: null for a log that takes none (no FIBEX row), else
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
+
+// The numbers the tables say in their headers: {total, filtered, shown, searched, found}, null if the document isn't open
+export const viewCounts = docId => parsed(xcall("getViewCounts", docId), null);
 // Reads the FIBEX file or folder at `path` for the document in the background; how the read
 // goes is told by onFileInfoChanged. Returns: why it can't be, "" if it was asked
 export const loadDescriptions = (docId, path) => message(xcall("loadDescriptions", docId, path));

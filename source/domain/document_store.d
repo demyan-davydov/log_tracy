@@ -163,6 +163,11 @@ private class NullDocument : Document
         return null;
     }
 
+    override ViewCounts viewCounts()
+    {
+        return ViewCounts.init;
+    }
+
     override AnchorChange setAnchor(size_t index, bool value)
     {
         return AnchorChange(AnchorRefusal.unavailable);

@@ -149,6 +149,16 @@ StreamStatus streamStatusOf(in DocumentState state, bool receiving) pure nothrow
     return StreamStatus(state.link, !state.expectsMore, failed, receiving);
 }
 
+//! How many records the views of a document list, at one moment (Document.viewCounts): read together, so a view never seems to
+//! list more than there is
+struct ViewCounts
+{
+    size_t total; /// the records kept: those that went with the head of a stream's log are not
+    size_t shown; /// the rows of the main view
+    size_t found; /// the rows of the search view: what the search found and the anchored messages
+    bool filtered; /// the main view shows what a filter lets through, not every record
+}
+
 //! How far a document has got with its log, at one moment (Document.state)
 struct DocumentState
 {
@@ -303,6 +313,9 @@ interface Document
     //! search too, while it finds them); null without one, or after a search
     //! that was cancelled or failed and left no results
     const(LogFilter!wchar) searchFilter();
+
+    //! How many records the views list now
+    ViewCounts viewCounts();
 
     AnchorChange setAnchor(size_t index, bool value);
 

@@ -56,11 +56,8 @@ class TextColumn : TextCell
         const palette = look.palette;
         if (style.back != noColor)
             canvas.fillRect(area, pick(palette, style.back, palette.header));
-        const font = headerFont;
-        const width = style.halign == Halign.left || style.halign == Halign.inherit || measurer is null ? 0.0 : measurer.width(font, title);
-        const x = alignedX(style.halign, area.x, area.w, width, style.left(sidePad), style.right(sidePad));
         const baseline = area.y + round((area.h - headerMetrics.lineHeight) / 2 + headerMetrics.ascent);
-        canvas.drawText(font, title, x, baseline, pick(palette, style.ink, palette.ink));
+        canvas.drawText(headerFont, title, titleX(area), baseline, pick(palette, style.ink, palette.ink));
     }
 
     /// The head of a group on the plate the painter drew: the color behind it if the style gives one, its text aligned by the style and centered

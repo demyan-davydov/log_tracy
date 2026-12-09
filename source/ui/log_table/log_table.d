@@ -78,7 +78,7 @@ final class LogTable
         _columnLook.dateOrder = source.dateOrder;
         readSpacing(_columnLook, look);
         AliasSeq!(_model, _rows) = documentTableModel(source.session, source.docId, source.search, () => _columnLook)[];
-        auto ports = TablePorts(new LogPainter(look));
+        auto ports = TablePorts(new LogPainter(look, measurer));
         ports.copyFormat = logCopyFormat;
         host.setMargins(sidesOf(look)); // the same for the tables of a document: each gives the look's, the host keeps one
         _table = new Table(_model, host, ports);
@@ -132,6 +132,12 @@ final class LogTable
             return;
         _columnLook.dateOrder = order;
         _table.restyle(LookChange.metrics); // the columns are made again, the dates written anew
+    }
+
+    /// The note at the right of the header (`Table.setHeaderNote`); empty: none
+    void headerNote(const(wchar)[] note)
+    {
+        _table.setHeaderNote(note);
     }
 
     /// An anchor was set or cleared on the message `message`: its row is read again; `moved`: the row came into the view or left it

@@ -62,15 +62,19 @@ struct TableHooks
 bool runScript(TableControl control, const(char)[] method, const(SCITER_VALUE)* argv, uint argc, SCITER_VALUE* result)
 {
     auto numbers = new double[argc];
+    auto texts = new const(wchar)[][argc];
     foreach (i; 0 .. argc)
     {
         auto view = SciterValueConstView(&argv[i]);
         int asInt;
         double asDouble;
         numbers[i] = view.tryGet(asInt) ? asInt : view.tryGet(asDouble) ? asDouble : double.nan;
+        const(wchar)[] asText;
+        if (view.tryGet(asText))
+            texts[i] = asText;
     }
     ScriptResult answer;
-    if (!dispatch(control, method, ScriptArgs(numbers), answer))
+    if (!dispatch(control, method, ScriptArgs(numbers, texts), answer))
         return false;
     auto resultView = SciterValueView(result);
     final switch (answer.kind)
@@ -188,6 +192,7 @@ final class LogTableBehavior : SciterEventHandler
         // The script may have told it that it is not seen before it was here: its `detach` reached no table then
         if (detachedOf(attributeOf(he, "detached")))
             _log.table.detach();
+        _log.headerNote(attributeOf(he, "header-note").toUTF16); // told before the table was here too
         _log.table.tableHasFocus = elementHasFocus(he); // the element may have it already when the table is made
         if (_hooks.attached !is null)
             _hooks.attached(_control);
@@ -465,6 +470,7 @@ final class LogTableBehavior : SciterEventHandler
         void detach() { _log.table.detach(); }
         void attach() { _log.table.attach(); }
         void hearOver(OverKinds kinds) { _log.table.hostHearsOver(kinds); }
+        void headerNote(const(wchar)[] note) { _log.headerNote(note); }
         void anchorApplied(size_t message, bool moved) { _log.anchorApplied(message, moved); }
         void updateRow(size_t item) { _log.table.updateRow(item); }
         void updateCell(size_t item, size_t column) { _log.table.updateCell(item, column); }

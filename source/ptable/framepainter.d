@@ -91,6 +91,8 @@ final class FramePainter
         _painter.endFrame(canvas); // the rows were given top down: what the painter learned of them is complete
         paintHeader(canvas, p, panes, picked.tableHasFocus);
         paintGroups(canvas, slots, p, panes, picked.tableHasFocus);
+        if (_store.headerNote.shown)
+            paintHeaderNote(canvas, slots, p, panes); // over a head stuck over the title of its column too, past it
         paintPinnedShadows(canvas, p, panes);
         if (regions.footer.h > 0)
             _painter.paintFooter(canvas, regions.footer);
@@ -231,6 +233,48 @@ final class FramePainter
                 }
             canvas.popClip();
         }
+    }
+
+    // The note of the header, beside the title of the column whose seen part ends rightmost on the screen (a column scrolled out of its
+    // area is not seen; a wide one scrolled sideways may begin far left of the others), in that part, past the head stuck over the title
+    private void paintHeaderNote(Canvas canvas, const(RowSlot)[] slots, ref const Placements p, ref const Panes panes)
+    {
+        import ptable.column : GroupInput;
+
+        const header = _space.regions.header;
+        const(Placement)* chosen;
+        Rect seen;
+        foreach (ref c; p.columns)
+        {
+            const strip = panes[c.area];
+            const left = max(c.x, strip.x), right = min(c.x + c.width, strip.right);
+            if (right > left && (chosen is null || right > seen.right))
+            {
+                chosen = &c;
+                seen = Rect(left, header.y, right - left, header.h);
+            }
+        }
+        if (chosen is null)
+            return;
+        RowContext row;
+        row.area = header;
+        auto ctx = _rows.headerCellAt(row, *chosen);
+        double covered = 0; // where the head stuck over the title ends: drawn from the left of the part seen (`paintGroups`)
+        const groups = _store.cache.groups.columns;
+        if (_space.fonts.geometry.groupHeight > 0 && slots.length)
+            foreach (k, defIndex; groups)
+                if (defIndex == chosen.defIndex)
+                {
+                    const head = stuckHead(slots, k);
+                    if (head.length)
+                        covered = seen.x + ctx.column.measureGroup(GroupInput(head)).maxWidth;
+                }
+        Rect at;
+        if (!ctx.column.placeHeaderNote(ctx.area, seen, covered, _store.headerNote.size, at))
+            return;
+        canvas.pushClip(header); // a header of a fixed height may be lower than the note
+        _painter.paintHeaderNote(canvas, at, _store.headerNote.text);
+        canvas.popClip();
     }
 
     // A pinned strip casts a shadow over the columns that went under it, from the header down: none while nothing is under it (the line
@@ -1052,4 +1096,50 @@ unittest
     assert(painter.areas.length == 2, "the row and the strip of the pinned column");
     foreach (area; painter.areas)
         assert(area.y == rowsTop + 20 && area.h == 16, "under the margin, as high as the row");
+}
+
+@("FramePainter: a header note is drawn after the head stuck over its column's title, past it")
+unittest
+{
+    import ptable.column : Measured;
+    import ptable.testing : DatedModel;
+
+    final class Notes : Painter
+    {
+        string[] calls;
+        Rect at;
+        override TableGeometry geometry()
+        {
+            auto g = super.geometry();
+            g.groupHeight = 21;
+            return g;
+        }
+        override Measured headerNoteSize(const(wchar)[] note) { return Measured(note.length * 10, note.length * 10, 16); }
+        override void paintHeaderNote(Canvas canvas, Rect area, const(wchar)[] note) { calls ~= "note"; at = area; }
+        override void paintGroup(Canvas canvas, ref const GroupContext group, bool tableHasFocus) { if (group.sticky) calls ~= "head"; }
+    }
+
+    auto painter = new Notes;
+    auto layout = new ColumnLayout;
+    layout.setVisible("text", false); // the time column, which groups, is the last one
+    layout.setWidth("time", 300); // room past its title and its head
+    auto model = new DatedModel(100, 3);
+    model.dayPrefix = "alongday-"; // the head is longer than the title
+    auto store = new RowStore(model, new ColumnHost(layout), portsOf(painter));
+    bool widthChanged;
+    store.resize(400, 200, widthChanged);
+    store.ensure();
+    store.setHeaderNote("n"w);
+    auto frame = new FramePainter(painter, store, new RowView(RowEnv(store.columns, store.space)), store.space);
+    const slots = [RowSlot(0, 0, 16), RowSlot(1, 16, 16)];
+    Picked picked;
+    frame.paint(new RecordingCanvas, slots, store.places(), picked);
+    assert(painter.calls == ["head", "note"], "the note over the plate of the head");
+
+    // room past the title (46) and not past the head ("alongday-0": 3 + 100 + 3): none
+    layout.setWidth("time", 110);
+    store.ensure();
+    painter.calls = null;
+    frame.paint(new RecordingCanvas, slots, store.places(), picked);
+    assert(painter.calls == ["head"], "the note does not go over the head");
 }

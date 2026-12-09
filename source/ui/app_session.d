@@ -985,6 +985,24 @@ final class AppSession
         return JSONValue(all).toString();
     }
 
+    /// The numbers the tables say in their headers: {total, filtered, shown, searched, found}, null if the document isn't open:
+    /// the messages kept, whether a filter holds some of them back, the rows of the main view, whether there is a search and the rows
+    /// of the search view (the anchored messages listed there are counted)
+    string viewCountsJson(DocumentId docId)
+    {
+        if (!sourcePathOf(docId).length)
+            return "null";
+        auto document = _documents.doc(docId);
+        const counts = document.viewCounts;
+        return JSONValue([
+            "total": JSONValue(counts.total),
+            "filtered": JSONValue(counts.filtered),
+            "shown": JSONValue(counts.shown),
+            "searched": JSONValue(document.searchFilter !is null),
+            "found": JSONValue(counts.found)
+        ]).toString();
+    }
+
     /// What the File Info page shows of the document: {name, path, format, formatId, detectedId,
     /// bytes, records, firstRecord, openedTrimmed, descriptions}, null if it isn't open: bytes and records of the
     /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went),
@@ -1632,6 +1650,8 @@ version (unittest)
         void applySearchFilter(LogFilter!wchar filter) { searches ~= filter; current = filter; }
         // As LogDocument's: the search asked last, none once it is cancelled
         const(LogFilter!wchar) searchFilter() { return current; }
+        ViewCounts counts; // what viewCounts() tells
+        ViewCounts viewCounts() { return counts; }
         // What setAnchor answers and anchorsFull tells after it
         AnchorChange anchorChange;
         bool full;
@@ -2666,6 +2686,26 @@ unittest
     assert(info["records"].integer == 1234);
     assert(info["bytes"].integer == 5_000_000_000);
     assert(!info["openedTrimmed"].boolean, "nothing gone");
+}
+
+@("AppSession: the counts of the views: the document's, and whether it is searched")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
+    auto doc = f.docOf(testPath("/logs/a.log"));
+    doc.counts = ViewCounts(90, 20, 7, false);
+
+    auto counts = parseJSON(f.session.viewCountsJson(id));
+    assert(counts["total"].integer == 90 && counts["shown"].integer == 20 && counts["found"].integer == 7);
+    assert(!counts["filtered"].boolean && !counts["searched"].boolean);
+
+    doc.counts.filtered = true;
+    assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": false}]`) == "");
+    counts = parseJSON(f.session.viewCountsJson(id));
+    assert(counts["filtered"].boolean && counts["searched"].boolean);
+
+    assert(f.session.viewCountsJson(DocumentId.init) == "null");
 }
 
 @("AppSession: the info of a stream whose head went tells the records and the bytes it keeps, its first message and whether it was opened trimmed")

@@ -93,6 +93,14 @@ export class LogTableView {
         this.call("anchorApplied", rows.message, rowMoved(rows, this.search) ? 1 : 0);
     }
 
+    // A line of text at the right of the header, beside the title of the last column, shown only while all of it fits; "" for none.
+    // Cheap: the header alone is painted again. The element keeps it for a table that attaches later
+    setHeaderNote(text) {
+        if (this.element.getAttribute("header-note") === text) return;
+        this.element.setAttribute("header-note", text);
+        this.call("setHeaderNote", text);
+    }
+
     // ---- what the table gives to the rest of the panel ----
 
     // Hears what the mouse does to the things of the table: `handler(event, view)`, `event` as D tells it (ui/table_messages.d,

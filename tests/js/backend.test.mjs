@@ -44,6 +44,8 @@ test("JSON results come parsed", () => {
     assert.deepEqual(callOf(() => backend.searchHistory(3), `[[]]`).value, [[]]);
     assert.deepEqual(callOf(() => backend.documentInfo(3), `{"records": 5}`),
         { call: ["getDocumentInfo", 3], value: { records: 5 } });
+    assert.deepEqual(callOf(() => backend.viewCounts(3), `{"total": 5}`),
+        { call: ["getViewCounts", 3], value: { total: 5 } });
     assert.deepEqual(callOf(() => backend.attachments(3), `[{"id": 0}]`),
         { call: ["getAttachments", 3], value: [{ id: 0 }] });
 });

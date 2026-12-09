@@ -6,7 +6,7 @@
 module ptable.painter;
 
 import ptable.layout : ColumnDef;
-import ptable.column : TableColumn;
+import ptable.column : Measured, TableColumn;
 import ptable.model : CellData, Fragment, RowData;
 import ptable.ports;
 
@@ -143,6 +143,19 @@ class Painter
 
     /// The header and the footer: one call for the area, the table asks `paintCell` for the cells with `row.data` null
     void paintHeader(Canvas canvas, Rect area)
+    {
+    }
+
+    /// The size of the note of the header (`Table.setHeaderNote`) with its room above and under; the height does not depend on the text,
+    /// so a header left to the fonts has room for a note before there is one. Nothing: no notes
+    Measured headerNoteSize(const(wchar)[] note)
+    {
+        return Measured.init;
+    }
+
+    /// The note of the header in `area`, a place its column found for it (`TableColumn.placeHeaderNote`), over the title and a head stuck
+    /// over it
+    void paintHeaderNote(Canvas canvas, Rect area, const(wchar)[] note)
     {
     }
 

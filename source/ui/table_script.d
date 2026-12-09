@@ -10,10 +10,17 @@ import ptable.table : OverKinds;
 import utils.date_order : DateOrder;
 import std.math : isNaN;
 
-/// The numbers of a call's arguments after its method; a value that is not a number is NaN
+/// A call's arguments after its method, as numbers and as texts; a value that is not a number is NaN, not a text empty
 struct ScriptArgs
 {
     const(double)[] numbers;
+    const(const(wchar)[])[] texts;
+
+    /// The argument `index` as a text, empty if there is none or it is not a text
+    const(wchar)[] text(size_t index) const
+    {
+        return index < texts.length ? texts[index] : null;
+    }
 
     size_t count() const
     {
@@ -131,6 +138,7 @@ interface TableControl
     void detach();
     /// The table is back with its column host (`Table.attach`)
     void attach();
+    void headerNote(const(wchar)[] note); /// the note at the right of the header; empty: none
     void hearOver(OverKinds kinds); /// the script hears the mouse enter and leave the titles, the cells (a handler of the view listens)
 
     /// The measurements as JSON
@@ -187,6 +195,9 @@ bool dispatch(TableControl control, const(char)[] method, ScriptArgs args, out S
         return true;
     case "attach":
         control.attach();
+        return true;
+    case "setHeaderNote":
+        control.headerNote(args.text(0));
         return true;
     case "hearOver":
         control.hearOver(OverKinds(args.number(0) != 0, args.number(1) != 0)); // headers, cells
@@ -341,6 +352,7 @@ version (unittest)
         void contextPick(size_t row) { calls ~= "contextPick " ~ row.to!string; }
         void detach() { calls ~= "detach"; }
         void attach() { calls ~= "attach"; }
+        void headerNote(const(wchar)[] note) { calls ~= "headerNote " ~ note.to!string; }
         void hearOver(OverKinds kinds) { calls ~= "hearOver " ~ kinds.headers.to!string ~ " " ~ kinds.cells.to!string; }
         void updateRow(size_t item) { calls ~= "updateRow " ~ item.to!string; }
         void updateCell(size_t item, size_t column) { calls ~= "updateCell " ~ item.to!string ~ " " ~ column.to!string; }
@@ -462,4 +474,14 @@ unittest
     tables.detach(b);
     tables.detach(a);
     assert(tables.length == 0);
+}
+
+@("table script: setHeaderNote gives the text, none for no argument")
+unittest
+{
+    auto control = new Noting;
+    ScriptResult result;
+    assert(dispatch(control, "setHeaderNote", ScriptArgs([double.nan], ["12 rows"w]), result));
+    assert(dispatch(control, "setHeaderNote", ScriptArgs(), result));
+    assert(control.calls == ["headerNote 12 rows", "headerNote "]);
 }

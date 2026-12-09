@@ -18,6 +18,7 @@ export const paletteVariables = {
     currentRow: "border-row-current",
     currentRowInactive: "border-row-current-inactive",
     header: "bg-table-header",
+    headerNote: "text-table-header-note",
     border: "border-color",
     textSelected: "bg-text-selected",
     ink: "text-main",
