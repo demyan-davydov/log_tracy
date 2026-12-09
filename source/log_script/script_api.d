@@ -83,7 +83,7 @@ package struct ScriptRun
     EngineValue delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
     DocumentId delegate(string path) openLog; //!< opens a log (ScriptHost.openLog); may be null
-    Nullable!double delegate(DocumentId log) loading; //!< the part loaded (ScriptHost.loading); may be null
+    bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
 }
 

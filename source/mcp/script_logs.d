@@ -153,13 +153,10 @@ final class ScriptLogs
         return info.id;
     }
 
-    //! @returns the part of the log `log` loaded, 0 to 1; null once it is loaded
-    Nullable!double loading(DocumentId log)
+    //! @returns whether the log `log` is still loading: false once the load reached its end, a stream's too
+    bool loading(DocumentId log)
     {
-        import mcp.logs : loadProgress;
-
-        const info = served(log, () => _logs.info(log.toInt, _cancelled));
-        return info.state.loaded ? Nullable!double.init : Nullable!double(loadProgress(info));
+        return !served(log, () => _logs.info(log.toInt, _cancelled)).state.loaded;
     }
 
     //! @brief Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
