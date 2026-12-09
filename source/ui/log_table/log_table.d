@@ -266,15 +266,19 @@ unittest
     main.subscribe((const ModelChange c) { heardMain ~= c; });
     search.subscribe((const ModelChange c) { heardSearch ~= c; });
     assert(opened.session.startChipSearch(opened.id, `[{"text": "words", "isRegex": false, "matchCase": false}]`) == "");
+    import std.algorithm.searching : canFind;
+
+    // The count grows on the worker's thread, the views are told of at a dispatch: wait for the news itself, not only for the count
+    // (the count may reach 50 right after a dispatch, which told nothing yet)
     foreach (attempt; 0 .. 500)
     {
         opened.session.dispatchEvents();
         opened.session.takeScriptCalls();
-        if (opened.session.doc(opened.id).searchView.itemsCount == 50)
+        if (opened.session.doc(opened.id).searchView.itemsCount == 50
+            && heardMain.canFind!(c => c.kind == ModelChange.Kind.looks))
             break;
         Thread.sleep(10.msecs);
     }
-    import std.algorithm.searching : canFind;
 
     assert(heardMain.canFind!(c => c.kind == ModelChange.Kind.looks), "the main rows show what was found");
     assert(!heardSearch.canFind!(c => c.kind == ModelChange.Kind.looks), "the search rows are told their own view as rows");
