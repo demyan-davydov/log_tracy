@@ -4,24 +4,29 @@
 //! block_loop's frame, utils/parallel_scan's turns), and in each block the tree is a chain of cursors over the numbers
 //! of the block that hand them out a batch at a time (BatchCursor), so a limit stops the scan after the block that
 //! reached it and a set leads the records a filter looks at. A record is decoded once for the chain of a block: a
-//! one-record cache (BlockContext) is shared by its filters. A `where` of a `where` is one filter already
-//! (RecordNode.where), so a chain decodes once however long it is.
+//! one-record cache (BlockContext) is shared by its filters. A `where` of a `where` is bound as one filter, so a
+//! chain decodes once however long it is.
+//! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache), a node more
+//! than one node was built on is computed once for them all, a tree of no filter is told by its numbers alone, no
+//! record read and no turn taken.
 //! The cursors read through Records only, from the threads of the pool: the caller keeps the log open until it returns.
 module log_algebra.node_scan;
 
 import domain.index.block_loop : scanBlockLength, ScanProgress, stopCheckRecords;
 import domain.index.record_store : Records;
-import log_algebra.log_ref : LogReading, sharedReading;
+import log_algebra.computed_records : ComputedRecords, heldBy;
+import log_algebra.log_ref : LogReading;
 import log_algebra.log_source : Direction, noLimit;
 import log_algebra.numbers : NumberCursor, RecordNumbers;
-import log_algebra.predicate : compile;
-import log_algebra.record_node : NodeKind, RecordNode;
+import log_algebra.predicate : compile, Predicate;
+import log_algebra.record_node : NodeKind, readingOf, RecordNode;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
 import utils.parallel_scan : Portions, ScanStop, ScanTurns;
 
 import std.parallelism : TaskPool;
+import std.typecons : Rebindable;
 
 //! What a tree is run on: the records, how its blocks stop and where they run
 struct NodeScanEnv
@@ -49,40 +54,255 @@ private bool never() => false;
 final class BoundNode
 {
     NodeKind kind;
-    LogReading reading; //!< of the tree: the shared reading of its leaves and the log now (every node has it)
+    LogReading reading; //!< of the tree: of the log now, cut by its frozen sets (every node has it)
     RecordNumbers numbers; //!< numbers
     LogFilter!wchar filter; //!< where
     BoundNode[] sources;
+    ulong from; //!< range
+    ulong to; //!< range
+    bool filtered; //!< some node of the tree has a filter: its records have to be read
     size_t lo, hi; //!< the numbers of the tree are in [lo, hi): a set of a few numbers is run over their stretch only
 }
 
-//! @brief Binds `node` to `current`, the reading of its log now, and to its columns: the reading the tree is run by
-//! is the one its leaves share with `current` (log_ref.sharedReading)
-//! @throws CoreException: badArgument for a tree of another log than `current`'s or a predicate the log can't take;
-//!   logClosed for a log read anew since the tree's leaves were made; both named by `where`
-BoundNode bind(const RecordNode node, in LogReading current, const(ColumnInfo)[] columns, string where)
+//! The sets a run has computed of the nodes of its trees, so that none is computed twice. Of one reading of each
+//! log: an evaluation's. Not thread-safe: the thread of the run alone
+final class TreeCache
 {
-    const reading = sharedReading(node.reading, current, where);
-    return bound(node, reading, columns, where);
+    private ComputedRecords[const(RecordNode)] _sets;
+    private bool[const(RecordNode)] _cut; // asked for a part of: computed whole when asked again
+    private size_t _bytes;
+
+    //! @returns the bytes of the sets kept
+    size_t bytes() const pure nothrow @nogc => _bytes;
+
+    //! @returns the set of `node`, all of it, if one was computed; null if none
+    const(ComputedRecords)* of(const RecordNode node) const => node in _sets;
+
+    private void keep(const RecordNode node, ComputedRecords set)
+    {
+        if (node in _sets)
+            return;
+        _sets[node] = set;
+        _bytes += set.bytes;
+    }
 }
 
-private BoundNode bound(const RecordNode node, in LogReading reading, const(ColumnInfo)[] columns, string where)
+//! @brief Binds `node` to `current`, the reading of its log now, and to its columns (readingOf: the reading the tree
+//! is run by). The tree has no slice (runNode runs those)
+//! @throws CoreException: badArgument for a tree of another log than `current`'s or a predicate the log can't take;
+//!   logClosed for a log read anew since the tree was built; both named by `where`
+BoundNode bind(const RecordNode node, in LogReading current, const(ColumnInfo)[] columns, string where)
 {
-    import log_algebra.core_error : internalFault;
+    auto binder = Binder(readingOf(node, current, where), columns, where);
+    return binder.bound(node, true);
+}
 
-    if (node.kind == NodeKind.slice)
-        throw internalFault(where, "a slice was not run before its tree was bound");
-    auto result = new BoundNode;
-    result.kind = node.kind;
-    result.reading = reading;
-    if (node.kind == NodeKind.numbers)
-        result.numbers = node.numbers.cut(reading.first, reading.snapshot);
-    if (node.kind == NodeKind.where)
-        result.filter = compile(node.predicate, columns, where);
-    foreach (source; node.sources)
-        result.sources ~= bound(source, reading, columns, where);
-    result.span(reading);
-    return result;
+//! @brief Computes the set of `node` read by `current`: all of it, or the first `limit` records (`forward`) or the
+//! last (`backward`). A node of the tree built on more than once and a slice are computed first, each once for the
+//! run (`cache`, in which the whole set of `node` is kept too); a node asked for a part of twice is computed whole
+//! @param found - the records, of the reading the tree is run by (readingOf)
+//! @return false if the scan stopped before it was done, as scanNode
+//! @throws CoreException: as bind
+bool runNode(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
+    TreeCache cache, size_t limit, Direction direction, string where, out ComputedRecords found)
+{
+    import std.exception : assumeUnique;
+
+    const reading = readingOf(node, current, where);
+    const backward = direction == Direction.backward;
+    if (auto known = node in cache._sets)
+    {
+        found = ComputedRecords(reading, positions(heldBy(known.numbers, reading), 0, limit, backward));
+        return true;
+    }
+    auto binder = Binder(reading, columns, where, cache, &env, current);
+    const root = binder.bound(node, true);
+    if (binder.stopped)
+        return false;
+    const whole = limit == noLimit || node.shared_ || (node in cache._cut) !is null;
+    RecordNumbers numbers;
+    bool complete = true;
+    if (!root.filtered)
+        numbers = numbersOf(root);
+    else
+    {
+        uint[] scanned;
+        if (!scanNode(env, root, whole ? noLimit : limit, direction, scanned))
+            return false;
+        complete = whole || scanned.length < limit;
+        numbers = RecordNumbers.ofSorted(assumeUnique(scanned));
+    }
+    if (!complete)
+        cache._cut[node] = true;
+    else if (!node.isLeaf)
+        cache.keep(node, ComputedRecords(reading, numbers));
+    found = ComputedRecords(reading, positions(numbers, 0, limit, backward));
+    return true;
+}
+
+//! @brief Counts the records of `node` read by `current`, as runNode finds them, no number of its own kept
+//! @param reading - the reading the tree is run by
+//! @return false if the count stopped before it was done
+bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
+    TreeCache cache, string where, out size_t count, out LogReading reading)
+{
+    reading = readingOf(node, current, where);
+    if (auto known = node in cache._sets)
+    {
+        count = heldBy(known.numbers, reading).length;
+        return true;
+    }
+    auto binder = Binder(reading, columns, where, cache, &env, current);
+    const root = binder.bound(node, true);
+    if (binder.stopped)
+        return false;
+    if (!root.filtered)
+    {
+        count = numbersOf(root).length;
+        return true;
+    }
+    return countNode(env, root, count);
+}
+
+// `limit` numbers of `numbers` from the position `offset`, counted from its start or, `backward`, from its end
+private RecordNumbers positions(const RecordNumbers numbers, size_t offset, size_t limit, bool backward) pure nothrow
+{
+    const length = numbers.length;
+    if (offset >= length || limit == 0)
+        return RecordNumbers.init;
+    const taken = limit < length - offset ? limit : length - offset;
+    if (taken == length)
+        return numbers;
+    const from = backward ? length - offset - taken : offset;
+    return numbers.cut(numbers.at(from), ulong(numbers.at(from + taken - 1)) + 1);
+}
+
+// The numbers of a tree of no filter, told by its sets: no record is read
+private RecordNumbers numbersOf(const BoundNode node) pure nothrow
+{
+    import N = log_algebra.numbers;
+
+    final switch (node.kind)
+    {
+    case NodeKind.all:
+        return ComputedRecords.allBelow(node.reading, node.reading.snapshot).numbers;
+    case NodeKind.numbers:
+        return node.numbers;
+    case NodeKind.range:
+        return numbersOf(node.sources[0]).cut(node.from, node.to);
+    case NodeKind.and:
+        return N.intersect(numbersOf(node.sources[0]), numbersOf(node.sources[1]));
+    case NodeKind.or:
+        return N.unite(numbersOf(node.sources[0]), numbersOf(node.sources[1]));
+    case NodeKind.minus:
+        return N.subtract(numbersOf(node.sources[0]), numbersOf(node.sources[1]));
+    case NodeKind.where:
+    case NodeKind.slice:
+        assert(false, "a filter reads records; a slice is not bound");
+    }
+}
+
+// Binds the nodes of a tree to one reading, each once. With a cache, what is computed apart (a slice, a node built
+// on more than once) is run first (runNode) and stands in the bound tree as its numbers
+private struct Binder
+{
+    LogReading reading;
+    const(ColumnInfo)[] columns;
+    string where;
+    TreeCache cache; // null: nothing is computed apart
+    NodeScanEnv* env;
+    LogReading current;
+    bool stopped; // a part computed apart stopped: the tree is not to be run
+    private BoundNode[const(RecordNode)] _bound;
+
+    BoundNode bound(const RecordNode node, bool root)
+    {
+        if (auto made = node in _bound)
+            return *made;
+        auto result = make(node, root);
+        _bound[node] = result;
+        return result;
+    }
+
+    // True if `node` stands apart from the tree built on it: computed already, or to be computed once
+    private bool apart(const RecordNode node)
+    {
+        return cache !is null && ((node in cache._sets) !is null || (node.shared_ && !node.isLeaf));
+    }
+
+    private BoundNode make(const RecordNode node, bool root)
+    {
+        import log_algebra.core_error : internalFault;
+
+        if (cache !is null)
+        {
+            if (auto known = node in cache._sets)
+                return leaf(known.numbers);
+        }
+        if (node.kind == NodeKind.slice)
+        {
+            if (cache is null)
+                throw internalFault(where, "a slice is run, not bound");
+            const ends = node.offset > size_t.max - node.limit ? size_t.max : node.offset + node.limit;
+            ComputedRecords found;
+            if (node.limit != 0 && !runNode(*env, node.sources[0], current, columns, cache, ends,
+                    node.backward ? Direction.backward : Direction.forward, where, found))
+                stopped = true;
+            return leaf(positions(found.numbers, node.offset, node.limit, node.backward));
+        }
+        if (!root && apart(node))
+        {
+            ComputedRecords found;
+            if (!runNode(*env, node, current, columns, cache, noLimit, Direction.forward, where, found))
+                stopped = true;
+            return leaf(found.numbers);
+        }
+        auto result = new BoundNode;
+        result.kind = node.kind;
+        result.reading = reading;
+        const(RecordNode)[] sources = node.sources;
+        if (node.kind == NodeKind.numbers)
+            result.numbers = node.numbers.cut(reading.first, reading.snapshot);
+        else if (node.kind == NodeKind.range)
+        {
+            result.from = node.from;
+            result.to = node.to;
+        }
+        else if (node.kind == NodeKind.where)
+        {
+            // A chain of wheres is one filter, down to the first node computed apart
+            const(Predicate)[] predicates = [node.predicate];
+            const(RecordNode) next(const RecordNode of) => of.sources[0];
+            Rebindable!(const RecordNode) source = next(node);
+            while (source.kind == NodeKind.where && !apart(source))
+            {
+                predicates = source.predicate ~ predicates;
+                source = next(source);
+            }
+            result.filter = compile(predicates.length == 1 ? predicates[0] : Predicate.allOf(predicates), columns,
+                where);
+            result.filtered = true;
+            sources = [source.get];
+        }
+        foreach (source; sources)
+        {
+            result.sources ~= bound(source, false);
+            result.filtered = result.filtered || result.sources[$ - 1].filtered;
+        }
+        result.span(reading);
+        return result;
+    }
+
+    // The numbers `numbers` of a part computed apart, as a leaf of the tree
+    private BoundNode leaf(const RecordNumbers numbers)
+    {
+        auto result = new BoundNode;
+        result.kind = NodeKind.numbers;
+        result.reading = reading;
+        result.numbers = numbers.cut(reading.first, reading.snapshot);
+        result.span(reading);
+        return result;
+    }
 }
 
 // Sets the stretch the numbers of the node are in
@@ -106,6 +326,10 @@ private void span(BoundNode node, in LogReading reading)
     case NodeKind.minus:
         node.lo = node.sources[0].lo;
         node.hi = node.sources[0].hi;
+        break;
+    case NodeKind.range:
+        node.lo = cast(size_t) max(ulong(node.sources[0].lo), node.from);
+        node.hi = cast(size_t) min(ulong(node.sources[0].hi), node.to);
         break;
     case NodeKind.and:
         node.lo = max(node.sources[0].lo, node.sources[1].lo);
@@ -277,6 +501,11 @@ private BatchCursor cursorOf(const BoundNode node, BlockContext* block, uint lo,
         return new NumbersCursor(node.numbers, lo, hi);
     case NodeKind.where:
         return new WhereCursor(cursorOf(node.sources[0], block, lo, hi), block, node.filter);
+    case NodeKind.range:
+        // The numbers of its source over its part of the block
+        const from = node.from < lo ? lo : node.from < hi ? cast(uint) node.from : hi;
+        const to = node.to < hi ? cast(uint) node.to : hi;
+        return cursorOf(node.sources[0], block, from, to < from ? from : to);
     case NodeKind.and:
         return new AndCursor(cursorOf(node.sources[0], block, lo, hi), cursorOf(node.sources[1], block, lo, hi));
     case NodeKind.or:
@@ -574,6 +803,8 @@ version (unittest)
         {
         case NodeKind.all:
             return iota(cast(uint) reading.first, cast(uint) reading.snapshot).array;
+        case NodeKind.range:
+            return naive(node.sources[0], records, reading).filter!(n => n >= node.from && n < node.to).array;
         case NodeKind.numbers:
             return node.numbers.cut(reading.first, reading.snapshot).array.dup;
         case NodeKind.where:
@@ -593,7 +824,7 @@ version (unittest)
             const source = naive(node.sources[0], records, reading);
             const from = node.offset < source.length ? node.offset : source.length;
             const to = node.limit < source.length - from ? from + node.limit : source.length;
-            return source[from .. to].dup;
+            return node.backward ? source[source.length - to .. source.length - from].dup : source[from .. to].dup;
         }
     }
 }
@@ -604,7 +835,7 @@ unittest
     auto store = storeOf(5000);
     auto records = store.records;
     const reading = LogReading(log1, records.length);
-    auto everything = RecordNode.all(reading);
+    auto everything = RecordNode.all(log1);
     auto sevens = RecordNode.where(everything, has("seven"));
     assert(naive(sevens, records, reading).length == 715);
 }
@@ -667,11 +898,11 @@ unittest
     auto records = storeOf(bigLog).records;
     auto env = Env(records);
     LogReading reading = LogReading(log1, records.length);
-    assert(env.scan(RecordNode.all(reading), reading) == iota(0, cast(uint) bigLog).array);
+    assert(env.scan(RecordNode.all(log1), reading) == iota(0, cast(uint) bigLog).array);
     reading.first = 5000;
     reading.snapshot = 40_000;
-    assert(env.scan(RecordNode.all(reading), reading) == iota(5000, 40_000).array, "a ring that lost its head, a snapshot");
-    assert(env.scan(RecordNode.all(LogReading(log1, 0)), LogReading(log1, 0)).length == 0, "an empty log");
+    assert(env.scan(RecordNode.all(log1), reading) == iota(5000, 40_000).array, "a ring that lost its head, a snapshot");
+    assert(env.scan(RecordNode.all(log1), LogReading(log1, 0)).length == 0, "an empty log");
 }
 
 @("scanNode: a where, a numbers leaf of either form, and trees of them: the records the plain evaluation finds")
@@ -680,7 +911,7 @@ unittest
     auto records = storeOf(bigLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
-    const everything = RecordNode.all(reading);
+    const everything = RecordNode.all(log1);
     const sevens = RecordNode.where(everything, has("seven"));
     const ones = RecordNode.where(everything, has("line 1"));
     const written = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([0, 7, 8, 9, 14, 20_000, 49_999, 50_000,
@@ -711,7 +942,7 @@ unittest
     auto records = storeOf(bigLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
-    const tree = RecordNode.where(RecordNode.all(reading), has("line 1"));
+    const tree = RecordNode.where(RecordNode.all(log1), has("line 1"));
     const all = naive(tree, records, reading);
     foreach (limit; [size_t(0), 1, 5, 100, 20_000, all.length, all.length + 1, noLimit])
     {
@@ -727,7 +958,7 @@ unittest
     auto records = storeOf(bigLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
-    const tree = RecordNode.where(RecordNode.all(reading), has("seven"));
+    const tree = RecordNode.where(RecordNode.all(log1), has("seven"));
     env.scan(tree, reading, 5);
     assert(*env.decodes < 2 * scanBlockLength * 5, "the first block or two, not the log: " ~ (*env.decodes).to!string);
     *env.decodes = 0;
@@ -756,7 +987,7 @@ unittest
     auto records = storeOf(bigLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
-    const everything = RecordNode.all(reading);
+    const everything = RecordNode.all(log1);
     const tree = RecordNode.where(RecordNode.where(RecordNode.where(everything, has("line")), has("1")), has("seven"));
     env.count(tree, reading);
     assert(*env.decodes == bigLog, "each record once for three wheres: " ~ (*env.decodes).to!string);
@@ -779,7 +1010,7 @@ unittest
     scope (exit)
         pool.finish(true);
     const reading = LogReading(log1, records.length);
-    const tree = RecordNode.unite(RecordNode.where(RecordNode.all(reading), has("seven")),
+    const tree = RecordNode.unite(RecordNode.where(RecordNode.all(log1), has("seven")),
         RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1, 2, 3]))));
     foreach (slice; [Duration.zero, 1000.msecs])
     {
@@ -801,7 +1032,7 @@ unittest
     auto records = storeOf(bigLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
-    const tree = RecordNode.where(RecordNode.all(reading), has("seven"));
+    const tree = RecordNode.where(RecordNode.all(log1), has("seven"));
     *env.stop = true;
     uint[] found;
     assert(!scanNode(env.env, bind(tree, reading, records.columns, "test"), noLimit, Direction.forward, found));
@@ -819,11 +1050,11 @@ unittest
 
     auto records = storeOf(10).records;
     const reading = LogReading(log1, records.length);
-    const nonsense = RecordNode.where(RecordNode.all(reading),
+    const nonsense = RecordNode.where(RecordNode.all(log1),
         Predicate.condition("no such column", Check.Contains, ModelValue("x")));
     auto e = collectException!CoreException(bind(nonsense, reading, records.columns, "where"));
     assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "where");
-    e = collectException!CoreException(bind(RecordNode.all(reading), LogReading(LogRef(DocumentId(2), 1), 10),
+    e = collectException!CoreException(bind(RecordNode.all(log1), LogReading(LogRef(DocumentId(2), 1), 10),
             records.columns, "where"));
     assert(e !is null && e.error.kind == CoreErrorKind.badArgument);
 }
@@ -837,7 +1068,7 @@ unittest
     const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([14, 20, 28])));
     assert(env.count(few, reading) == 3);
     assert(env.progress.positions == 15, "the stretch of the numbers: 14 to 28");
-    const everything = RecordNode.all(reading);
+    const everything = RecordNode.all(log1);
     const sevens = RecordNode.where(everything, has("seven"));
     assert(env.scan(RecordNode.intersect(sevens, few), reading) == [14, 28]);
     assert(env.scan(RecordNode.unite(few, RecordNode.of(ComputedRecords(reading, RecordNumbers.of([40_000, 40_001])))),
@@ -857,7 +1088,7 @@ unittest
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
     auto rng = Mt19937(20_261_209);
-    auto everything = RecordNode.all(reading);
+    auto everything = RecordNode.all(log1);
     const words = ["seven", "line 1", "line 2", "3", "14", "9 seven"];
 
     RecordNode leaf()
@@ -908,4 +1139,133 @@ unittest
         assert(env.scan(node, reading, limit, Direction.forward) == expected[0 .. n], "first of tree " ~ round.to!string);
         assert(env.scan(node, reading, limit, Direction.backward) == expected[$ - n .. $], "last of tree " ~ round.to!string);
     }
+}
+
+version (unittest)
+{
+    // What runNode finds of `node`, with a cache of its own unless one is given
+    private uint[] runOf(ref Env env, const RecordNode node, in LogReading reading, TreeCache cache = null,
+        size_t limit = noLimit, Direction direction = Direction.forward)
+    {
+        ComputedRecords found;
+        assert(runNode(env.env, node, reading, env.env.records.columns, cache is null ? new TreeCache : cache, limit,
+                direction, "test", found));
+        return found.numbers.array.dup;
+    }
+
+    private size_t countOf(ref Env env, const RecordNode node, in LogReading reading, TreeCache cache = null)
+    {
+        size_t counted;
+        LogReading of;
+        assert(countRun(env.env, node, reading, env.env.records.columns, cache is null ? new TreeCache : cache,
+                "test", counted, of));
+        return counted;
+    }
+}
+
+@("runNode: ranges and slices from either end, as the plain evaluation finds them")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const sevens = RecordNode.where(everything, has("seven"));
+    const set = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1, 14, 20_000, 40_000])));
+    const nodes = [
+        RecordNode.range(everything, 5, 20), RecordNode.range(sevens, 15_000, 20_000),
+        RecordNode.range(set, 2, 40_000), RecordNode.range(sevens, 60_000, ulong.max),
+        RecordNode.where(RecordNode.range(everything, 100, 30_000), has("1")),
+        RecordNode.slice(sevens, 3, 5), RecordNode.slice(sevens, 0, 4, true), RecordNode.slice(sevens, 2, 3, true),
+        RecordNode.slice(sevens, 700, 100), RecordNode.slice(sevens, 700, 100, true), RecordNode.slice(set, 1, 2),
+        RecordNode.where(RecordNode.slice(everything, 10, 40), has("seven")),
+        RecordNode.unite(RecordNode.slice(sevens, 0, 2), RecordNode.slice(sevens, 0, 2, true)),
+    ];
+    foreach (i, node; nodes)
+    {
+        const expected = naive(node, records, reading);
+        assert(runOf(env, node, reading) == expected, "the records of the tree " ~ i.to!string);
+        assert(countOf(env, node, reading) == expected.length, "the count of the tree " ~ i.to!string);
+    }
+}
+
+@("runNode: a tree of no filter reads no record and takes no turn")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+    auto turns = new CountedTurns(pool, Duration.zero);
+    auto env = Env(records);
+    env.env.turns = turns;
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const set = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1, 14, 20_000])));
+    const tree = RecordNode.slice(RecordNode.subtract(RecordNode.range(everything, 10, ulong.max), set), 2, 3);
+    assert(runOf(env, tree, reading) == [12, 13, 15]);
+    assert(countOf(env, everything, reading) == bigLog);
+    assert(*env.decodes == 0 && turns.takes == 0 && env.progress.positions == 0);
+}
+
+@("runNode: a node more than one node is built on is computed once for them all")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const ones = RecordNode.where(RecordNode.all(log1), has("line 1"));
+    const some = RecordNode.where(ones, has("seven"));
+    const others = RecordNode.where(ones, has("2"));
+    auto cache = new TreeCache;
+    const kept = naive(ones, records, reading);
+    assert(runOf(env, some, reading, cache) == naive(some, records, reading));
+    assert(*env.decodes == bigLog + kept.length, "the shared one, then its records: " ~ (*env.decodes).to!string);
+    assert(cache.of(ones) !is null && cache.of(some) !is null && cache.bytes > 0);
+    *env.decodes = 0;
+    assert(countOf(env, others, reading, cache) == naive(others, records, reading).length);
+    assert(*env.decodes == kept.length, "its records alone: " ~ (*env.decodes).to!string);
+    *env.decodes = 0;
+    assert(runOf(env, some, reading, cache, 2) == naive(some, records, reading)[0 .. 2] && *env.decodes == 0);
+}
+
+@("runNode: a node asked for a part of twice is computed whole, and read no more")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
+    const expected = naive(sevens, records, reading);
+    auto cache = new TreeCache;
+    assert(runOf(env, sevens, reading, cache, 1) == expected[0 .. 1]);
+    assert(cache.of(sevens) is null, "a part of it: nothing kept");
+    assert(runOf(env, sevens, reading, cache, 2) == expected[0 .. 2]);
+    assert(cache.of(sevens) !is null, "asked again: all of it");
+    *env.decodes = 0;
+    assert(runOf(env, sevens, reading, cache, 3, Direction.backward) == expected[$ - 3 .. $] && *env.decodes == 0);
+}
+
+@("runNode: a tree grown by itself, many times over, is run in the time of its nodes")
+unittest
+{
+    auto records = storeOf(100).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    Rebindable!(const RecordNode) s = RecordNode.where(RecordNode.all(log1), has("seven"));
+    foreach (i; 0 .. 60)
+        s = RecordNode.unite(s, RecordNode.where(s, has("line")));
+    assert(runOf(env, s, reading).length == 15);
+    assert(countOf(env, s, reading) == 15);
+}
+
+@("runNode: a tree built on a shorter log finds what was written since")
+unittest
+{
+    auto records = storeOf(100).records;
+    auto env = Env(records);
+    const tree = RecordNode.where(RecordNode.all(log1), has("seven"));
+    LogReading early = LogReading(log1, 20);
+    assert(runOf(env, tree, early) == [0, 7, 14]);
+    assert(runOf(env, tree, LogReading(log1, 100)).length == 15);
 }

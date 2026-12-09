@@ -189,7 +189,9 @@ unittest
 unittest
 {
     import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
-    import log_algebra.operations : all, where;
+    import log_algebra.operations : all;
+    import log_algebra.record_node : RecordNode;
+    import log_algebra.log_source : Direction, noLimit;
     import log_algebra.predicate : Predicate;
     import log_core.condition_values : ModelValue;
     import log_core.rule_filter : Check;
@@ -203,8 +205,9 @@ unittest
     scanRest(store);
     assert(all(early.evaluation, DocumentId(1)).value.reading.snapshot == 20, "the same snapshot");
     const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
-    const found = where(early.evaluation, before, sevens);
-    assert(found.value.reading.snapshot == 20 && found.value.numbers.array == [0, 7, 14]);
+    const found = early.evaluation.of(DocumentId(1), "where").scanTree(
+        RecordNode.where(RecordNode.of(before.value), sevens), null, noLimit, Direction.forward, "where");
+    assert(found.reading.snapshot == 20 && found.numbers.array == [0, 7, 14]);
     auto later = TestEvaluation([DocumentId(1): store]);
     assert(all(later.evaluation, DocumentId(1)).value.reading.snapshot == 50);
 }
@@ -216,7 +219,7 @@ unittest
     import log_algebra.core_error : CoreErrorKind, CoreException;
     import log_algebra.log_source : Direction, noLimit;
     import log_algebra.computed_records : ComputedRecords;
-    import log_core.search_filter : SearchChip, SearchFilter;
+    import log_algebra.record_node : RecordNode;
     import std.exception : collectException;
 
     auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
@@ -226,8 +229,7 @@ unittest
     t.evaluation.close();
     auto e = collectException!CoreException(t.evaluation.of(DocumentId(1), "first"));
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "first");
-    e = collectException!CoreException(log.scan(base, SearchFilter.fromChips([SearchChip("seven")]), noLimit,
-        Direction.forward, "last"));
+    e = collectException!CoreException(log.scanTree(RecordNode.of(base), null, noLimit, Direction.forward, "last"));
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "last");
     assert(t.logs.opened == [DocumentId(1): size_t(1)], "not opened again");
 }

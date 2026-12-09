@@ -11,7 +11,10 @@ import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument, CoreError;
-import log_algebra.log_source : LogSources;
+import log_algebra.log_ref : LogRef;
+import log_algebra.log_source : Direction, LogSources, noLimit;
+import log_algebra.node_scan : TreeCache;
+import log_algebra.record_node : caveatsOf, RecordNode;
 import log_algebra.predicate : Predicate;
 import log_algebra.table : Table;
 import log_algebra.value : Moment, RecordRef;
@@ -24,7 +27,7 @@ import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMeth
     refusedToJsonMethod, table, timeToJsonMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
-    lastMethod, rankMethod, recordsMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
+    lastMethod, rankMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, duringMethod, durationsMethod,
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
@@ -74,14 +77,16 @@ package struct ScriptRun
     ScriptFaults faults;
     ScriptTally tally;
     ScriptClasses classes;
+    TreeCache cache; //!< what the run has computed of its sets
+    private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
     EngineValue delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
 }
 
-//! A record set of a program
+//! A record set of a program: described, run when a value of it is asked for (force)
 package struct JsRecords
 {
-    Caveated!ComputedRecords set;
+    RecordNode node;
 }
 
 //! A column named: col(id)
@@ -116,7 +121,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!setLogMethod("log").method!firstMethod("first").method!lastMethod("last").method!unionMethod("union")
         .method!intersectionMethod("intersection").method!differenceMethod("difference")
         .method!afterMethod("after").method!beforeMethod("before").method!recordsMethod("records")
-        .method!rankMethod("rank").method!timeRangeMethod("timeRange")
+        .method!rankMethod("rank").method!snapshotMethod("snapshot").method!timeRangeMethod("timeRange")
         .method!timeRangeBootMsMethod("timeRangeBootMs").method!groupByMethod("groupBy")
         .method!distinctMethod("distinct").method!topMessagesMethod("topMessages")
         .method!extractMethod("extract").method!histogramMethod("histogram").method!aroundMethod("around")
@@ -235,7 +240,7 @@ private Value isTimeComparableFunction(Context context, Value, scope Value[] arg
         {
             auto set = run.classes.records.tryUnwrap(args[i]);
             auto log = run.classes.log.tryUnwrap(args[i]);
-            const id = !set.isNull ? set.get.set.value.reading.log.log : !log.isNull ? log.get.id
+            const id = !set.isNull ? set.get.node.log.log : !log.isNull ? log.get.id
                 : logOf(args[i], op, usage);
             const reading = run.logs.of(id, op).reading; // the clock now: a set keeps none
             logs[i] = reading.log;
@@ -313,13 +318,11 @@ private Value savedFunction(Context context, Value, scope Value[] args)
 
 private Value sliceMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : slice;
-
     return guarded(context, "slice", (ref ScriptRun run) {
         enum usage = "set.slice(20, 20): the records from position 20, 20 of them";
         if (args.length != 2)
             throw badArgument("slice", "it takes an offset and a limit", usage);
-        return records(context, run, slice(self.set, position(args[0], "slice", "an offset", usage),
+        return records(context, run, RecordNode.slice(self.node, position(args[0], "slice", "an offset", usage),
             position(args[1], "slice", "a limit", usage)));
     });
 }
@@ -373,22 +376,18 @@ package Value plainNull(ref Context context, ref ScriptRun run, const Caveats ca
 
 private Value whereMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : where;
-
     return guarded(context, "where", (ref ScriptRun run) {
         auto of = predicateOf(run, args, "where");
-        return records(context, run, where(run.logs, self.set, of.get.predicate));
+        checkPredicate(run, self.node, of.get.predicate, "where");
+        return records(context, run, RecordNode.where(self.node, of.get.predicate));
     });
 }
 
 private Value countMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.aggregates : count;
-
     return guarded(context, "count", (ref ScriptRun run) {
-        const found = count(self.set);
-        run.tally.caveats = run.tally.caveats.join(found.caveats);
-        return context.make(cast(double) found.value.value);
+        const found = counted(run, self.node, "count");
+        return plain(context, run, cast(double) found.value, found.caveats);
     });
 }
 
@@ -446,17 +445,78 @@ package void hold(ref ScriptRun run, size_t bytes)
             "narrow the sets: filter before, keep fewer of them"));
 }
 
-// The clock the log of `set` is read by now: a set keeps none
-package LogClock clockNow(ref ScriptRun run, const Caveated!ComputedRecords set)
+// The clock the log `log` is read by now: a set keeps none
+package LogClock clockNow(ref ScriptRun run, const LogRef log)
 {
-    return run.logs.of(set.value.reading.log.log, "clock").reading.clock;
+    return run.logs.of(log.log, "clock").reading.clock;
 }
 
-// The set `set` as a value of the program, its memory counted
+// Refuses a predicate the log of `node` can't take, where it is written: the tree is run later
+package void checkPredicate(ref ScriptRun run, const RecordNode node, const Predicate p, string op)
+{
+    import log_algebra.predicate : compile;
+
+    compile(p, run.logs.of(node.log.log, op).columns, op);
+}
+
+//! @returns the records of the set `node`, all of them, computed now (kept for the run), with their caveats
+package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node, string op)
+{
+    auto source = run.logs.of(node.log.log, op);
+    const found = source.scanTree(node, run.cache, noLimit, Direction.forward, op);
+    holdCache(run);
+    return Caveated!ComputedRecords(found, caveatsOf(node, found.reading));
+}
+
+//! @returns how many records the set `node` has, with its caveats. Their numbers are kept for what is asked next, as
+//!   long as the memory of the program has room for them; past it they are only counted
+package Caveated!size_t counted(ref ScriptRun run, const RecordNode node, string op)
+{
+    auto source = run.logs.of(node.log.log, op);
+    const used = run.tally.bytes + ComputedRecords.sizeof;
+    const room = used < run.limits.valueBytes ? (run.limits.valueBytes - used) / uint.sizeof : 0;
+    const found = source.scanTree(node, run.cache, room < noLimit - 1 ? room + 1 : noLimit, Direction.forward, op);
+    holdCache(run);
+    if (found.numbers.length <= room)
+        return Caveated!size_t(found.numbers.length, caveatsOf(node, found.reading));
+    const all = source.countTree(node, run.cache, op);
+    return Caveated!size_t(all.count, caveatsOf(node, all.reading));
+}
+
+//! @returns the record of the set `node` at the position `k`, none past its end: the scan stops at it
+package Caveated!(Nullable!RecordRef) recordAt(ref ScriptRun run, const RecordNode node, size_t k, string op)
+{
+    auto source = run.logs.of(node.log.log, op);
+    const found = source.scanTree(node, run.cache, k + 1, Direction.forward, op);
+    holdCache(run);
+    Nullable!RecordRef record;
+    if (k < found.numbers.length)
+        record = RecordRef(found.reading.log, found.numbers.at(k));
+    return Caveated!(Nullable!RecordRef)(record, caveatsOf(node, found.reading));
+}
+
+// Counts the memory of the sets the run keeps since the last time
+private void holdCache(ref ScriptRun run)
+{
+    hold(run, run.cache.bytes - run._cacheHeld);
+    run._cacheHeld = run.cache.bytes;
+}
+
+// The set `node` as a value of the program, if it is not built of too many steps
+package Value records(ref Context context, ref ScriptRun run, RecordNode node)
+{
+    if (node.depth > run.limits.setDepth)
+        throw badArgument("records", "the set is built of too many steps",
+            "fix it into a set on the way: s = s.snapshot()");
+    hold(run, __traits(classInstanceSize, RecordNode));
+    return run.classes.records.wrap(context, JsRecords(node));
+}
+
+// The computed set `set` as a value of the program, its memory counted
 package Value records(ref Context context, ref ScriptRun run, Caveated!ComputedRecords set)
 {
     hold(run, set.value.numbers.bytes);
-    return run.classes.records.wrap(context, JsRecords(set));
+    return records(context, run, RecordNode.of(set.value, set.caveats));
 }
 
 // The predicate `p` as a value of the program, if within the limits
@@ -682,9 +742,9 @@ unittest
     auto evaluation = new Evaluation(&logs.open, ScanResources(pool, null, () => true));
     scope (exit)
         evaluation.close();
-    const error = errorOf(runScript(`try { logs(1).records().where(col("tag").eq("Net")); } catch (e) {} return 1;`,
+    const error = errorOf(runScript(`try { logs(1).records().where(col("tag").eq("Net")).count(); } catch (e) {} return 1;`,
         ScriptHost(evaluation, new ScriptStop(10.seconds))));
-    assert(error.kind == ScriptErrorKind.cancelled && error.where == "where", error.message);
+    assert(error.kind == ScriptErrorKind.cancelled && error.where == "count", error.message);
 }
 
 @("and, or, not: a predicate past its limits is a wrong argument")

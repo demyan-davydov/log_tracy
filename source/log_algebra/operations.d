@@ -18,7 +18,6 @@ import log_algebra.log_ref : LogReading, sharedReading;
 import log_algebra.log_source : Direction, LogSources, noLimit;
 import log_algebra.numbers : RecordNumbers, Run;
 import N = log_algebra.numbers;
-import log_algebra.predicate : Predicate;
 import log_algebra.spans : SpanSet;
 import log_algebra.table : Table;
 import log_algebra.value : Number, RecordRef;
@@ -31,40 +30,6 @@ Caveated!ComputedRecords all(LogSources logs, DocumentId log)
 {
     const reading = logs.of(log, "all").reading;
     return Caveated!ComputedRecords(ComputedRecords.allBelow(reading, reading.snapshot), Caveats.headless(reading));
-}
-
-//! @returns the records of `base` that `p` matches, up to `limit` from its start (`forward`)
-//!   or from its end (`backward`)
-//! @throws CoreException: badArgument for a predicate the log can't take; logClosed for a base
-//!   of another generation than the evaluation reads, or the log gone; cancelled
-Caveated!ComputedRecords where(LogSources logs, const Caveated!ComputedRecords base, const Predicate p,
-    size_t limit = noLimit, Direction direction = Direction.forward)
-{
-    return found("where", logs, base, p, limit, direction);
-}
-
-//! @returns the first `n` records of `base` that `p` matches; ditto
-Caveated!ComputedRecords first(LogSources logs, const Caveated!ComputedRecords base, const Predicate p, size_t n)
-{
-    return found("first", logs, base, p, n, Direction.forward);
-}
-
-//! @returns the last `n` records of `base` that `p` matches; ditto
-Caveated!ComputedRecords last(LogSources logs, const Caveated!ComputedRecords base, const Predicate p, size_t n)
-{
-    return found("last", logs, base, p, n, Direction.backward);
-}
-
-// The filter-search of the operation `op`: its errors named by it
-private Caveated!ComputedRecords found(string op, LogSources logs, const Caveated!ComputedRecords base,
-    const Predicate p,
-    size_t limit, Direction direction)
-{
-    import log_algebra.predicate : compile;
-
-    auto source = logs.of(base.value.reading.log.log, op);
-    return Caveated!ComputedRecords(source.scan(base.value, compile(p, source.columns, op), limit, direction, op),
-        caveatsBy(base, source.reading));
 }
 
 //! @returns the records of `a` or `b`; marked if one of theirs is gone by the reading of the other
@@ -436,51 +401,6 @@ unittest
     assert(rank(a, 14).value.isNull, "a record not in it: no value, no error");
 }
 
-@("where, first, last: the records a predicate matches, over every record or a base")
-unittest
-{
-    import domain.index.test_store : storeOf;
-    import log_algebra.evaluation : TestEvaluation;
-    import log_core.condition_values : ModelValue;
-    import log_core.rule_filter : Check;
-
-    auto t = TestEvaluation([DocumentId(1): storeOf(50)]);
-    auto logs = t.evaluation;
-    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
-    const everyRecord = all(logs, DocumentId(1));
-    assert(everyRecord.value.numbers.length == 50 && everyRecord.value.numbers.byRuns);
-    assert(everyRecord.value.reading == LogReading(LogRef(DocumentId(1), 1), 50));
-    assert(where(logs, everyRecord, sevens).value.numbers.array == [0, 7, 14, 21, 28, 35, 42, 49]);
-    assert(first(logs, everyRecord, sevens, 2).value.numbers.array == [0, 7]);
-    assert(last(logs, everyRecord, sevens, 2).value.numbers.array == [42, 49]);
-    assert(first(logs, after(everyRecord, 10), sevens, 1).value.numbers.array == [14],
-        "after a record: a cut of the base");
-    assert(last(logs, before(everyRecord, 40), sevens, 1).value.numbers.array == [35]);
-    assert(errorOf(where(logs, everyRecord, Predicate.condition("nope", Check.Equals, ModelValue("x"))))
-        == CoreErrorKind.badArgument);
-}
-
-// A guard: LeasedLog.scan cut its base before this stage; the test holds the order
-// "narrow the base, then filter" an eager engine relies on
-@("where: over a base narrowed first, only the records of the base are scanned")
-unittest
-{
-    import domain.index.match_scan : scanBlockLength;
-    import domain.index.test_store : storeOf;
-    import log_algebra.evaluation : TestEvaluation;
-    import log_core.condition_values : ModelValue;
-    import log_core.rule_filter : Check;
-
-    auto t = TestEvaluation([DocumentId(1): storeOf(4 * scanBlockLength)]);
-    const everyRecord = all(t.evaluation, DocumentId(1));
-    const spans = bare(SpanSet.of([Span(DocumentId(1), 100, 30), Span(DocumentId(1), 3000, 10)],
-        [everyRecord.value.reading], Key.none));
-    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
-    const found = where(t.evaluation, within(everyRecord, spans), sevens);
-    assert(found.value.numbers.array == [105, 112, 119, 126, 3003], "the records of the spans only");
-    assert(t.progress.positions == 40, "the records of the base, not of the log");
-}
-
 @("first: a base of another generation than the evaluation reads is of a log closed, named by the operation")
 unittest
 {
@@ -495,55 +415,28 @@ unittest
     auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
     later.logs.readAnew(DocumentId(1));
     const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
-    auto e = collectException!CoreException(first(later.evaluation, base, sevens, 1));
+    auto e = collectException!CoreException(whereOf(later.evaluation, base, sevens, "first"));
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "first", e.error.where);
     assert(all(later.evaluation, DocumentId(1)).value.reading.log.generation == 2);
 }
 
-@("CoreError.where: the operation of the script for where, first and last")
-unittest
-{
-    import domain.index.test_store : numberedLines, storeOf, TestSource;
-    import log_algebra.evaluation : TestEvaluation;
-    import log_core.condition_values : ModelValue;
-    import log_core.rule_filter : Check;
-    import std.exception : collectException;
-
-    auto source = new TestSource(numberedLines(0, 20));
-    auto t = TestEvaluation([DocumentId(1): storeOf(source)]);
-    const everyRecord = all(t.evaluation, DocumentId(1));
-    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
-    const nope = Predicate.condition("nope", Check.Equals, ModelValue("x"));
-    auto e = collectException!CoreException(first(t.evaluation, everyRecord, nope, 1));
-    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "first", e.error.where);
-    e = collectException!CoreException(last(t.evaluation, everyRecord, nope, 1));
-    assert(e !is null && e.error.where == "last", e.error.where);
-    source.lose();
-    e = collectException!CoreException(last(t.evaluation, everyRecord, sevens, 1));
-    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "last", e.error.where);
-    e = collectException!CoreException(where(t.evaluation, everyRecord, sevens));
-    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "where", e.error.where);
-}
-
-@("where, first, last: the caveats of the base go on to what they find")
-unittest
-{
-    import domain.index.test_store : storeOf;
-    import log_algebra.evaluation : TestEvaluation;
-    import log_core.condition_values : ModelValue;
-    import log_core.rule_filter : Check;
-
-    auto t = TestEvaluation([DocumentId(1): storeOf(20)]);
-    auto base = all(t.evaluation, DocumentId(1));
-    base.caveats = Caveats([DocumentId(1), DocumentId(4)], true);
-    const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
-    assert(where(t.evaluation, base, sevens).caveats == base.caveats);
-    assert(first(t.evaluation, base, sevens, 1).caveats == base.caveats);
-    assert(last(t.evaluation, base, sevens, 1).caveats == base.caveats);
-}
-
 version (unittest)
 {
+    import log_algebra.predicate : Predicate;
+
+    // The records of `base` that `p` matches, with their caveats, as a program has them: by a tree
+    private Caveated!ComputedRecords whereOf(LogSources logs, const Caveated!ComputedRecords base, const Predicate p,
+        string op = "where")
+    {
+        import log_algebra.log_source : Direction, noLimit;
+        import log_algebra.record_node : caveatsOf, RecordNode;
+
+        auto source = logs.of(base.value.reading.log.log, op);
+        auto node = RecordNode.where(RecordNode.of(base.value, base.caveats), p);
+        const found = source.scanTree(node, null, noLimit, Direction.forward, op);
+        return Caveated!ComputedRecords(found, caveatsOf(node, found.reading));
+    }
+
     // The set `numbers` of a reading of 100 records, those before `first` gone
     private Caveated!ComputedRecords setFrom(size_t first, immutable(uint)[] numbers...)
     {
@@ -574,7 +467,7 @@ unittest
     assert(below(now, 20).value.numbers.array == [12] && below(now, 20).value.reading.first == 10);
 }
 
-@("all, where: a log whose head went is read from its first record left, marked; so is a set made before")
+@("all: a log whose head went is read from its first record left, marked; so is a set made before")
 unittest
 {
     import domain.index.test_store : numberedLines, ringStore;
@@ -596,9 +489,9 @@ unittest
     auto later = TestEvaluation([one: store]);
     const now = all(later.evaluation, one);
     assert(now.value.numbers.length == 20 && now.value.numbers.at(0) == 10 && now.caveats.trimmed == [one]);
-    const found = where(later.evaluation, old, sevens);
+    const found = whereOf(later.evaluation, old, sevens);
     assert(found.value.numbers.array == [14, 21, 28] && found.caveats.trimmed == [one]);
-    assert(where(later.evaluation, kept, sevens).caveats.empty, "each record of the base is there");
+    assert(whereOf(later.evaluation, kept, sevens).caveats.empty, "each record of the base is there");
 }
 
 @("rebound: a set kept from an earlier evaluation is read from the log of this one, as whole as it was")
@@ -612,7 +505,7 @@ unittest
 
     auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
     const sevens = Predicate.condition("payload", Check.Contains, ModelValue("seven"));
-    const kept = where(early.evaluation, all(early.evaluation, DocumentId(1)), sevens);
+    const kept = whereOf(early.evaluation, all(early.evaluation, DocumentId(1)), sevens);
     auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
     const again = rebound(later.evaluation, kept, "saved");
     assert(again.value.numbers.array == [0, 7, 14] && again.value.reading.snapshot == 20 && again.caveats.empty);
@@ -693,7 +586,7 @@ unittest
     import std.sumtype : match;
 
     auto early = TestEvaluation([DocumentId(1): storeOf(20)]);
-    const kept = groupBy(early.evaluation, where(early.evaluation, all(early.evaluation, DocumentId(1)),
+    const kept = groupBy(early.evaluation, whereOf(early.evaluation, all(early.evaluation, DocumentId(1)),
         Predicate.condition("payload", Check.Contains, ModelValue("seven"))), Grouping.byColumns(["payload"]));
     auto later = TestEvaluation([DocumentId(1): storeOf(20)]);
     const again = rebound(later.evaluation, kept, "saved");

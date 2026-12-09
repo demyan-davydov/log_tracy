@@ -72,6 +72,7 @@ export function cases(series) {
             add("chains", "dlt", `chain:where2:${b}:${a}`);
             add("chains", "dlt", `chain:tree-where2:${a}:${b}`);
         }
+        for (const p of ["rare", "mid", "freq"]) add("chains", "dlt", `chain:branch:${p}:rare:mid`);
         for (const p of ["rare", "mid", "freq"]) {
             for (const kind of ["count-numbers", "count-only", "first5"]) add("chains", "text", `chain:${kind}:${p}`);
         }

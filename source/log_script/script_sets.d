@@ -8,55 +8,51 @@ import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument;
 import log_algebra.value : Moment;
-import log_script.script_api : clockNow, guarded, JsRecords, plain, plainNull, position, records,
-    ScriptRun;
+import log_algebra.log_ref : LogRef;
+import log_algebra.record_node : RecordNode;
+import log_script.script_api : checkPredicate, clockNow, force, guarded, JsRecords, plain, plainNull, position,
+    records, ScriptRun;
 import log_script.script_kinds : bootColumnOf, bootNsOf, bootRange, momentOf;
 import quickjs_ng;
 
 package Value firstMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : first;
-
     return guarded(context, "first", (ref ScriptRun run) {
         enum usage = `set.first(col("tag").eq("net"), 3): the first 3 records of the set it matches`;
         auto of = matching(run, args, "first", usage);
-        return records(context, run, first(run.logs, self.set, of.predicate, of.count));
+        checkPredicate(run, self.node, of.predicate, "first");
+        return records(context, run, RecordNode.slice(RecordNode.where(self.node, of.predicate), 0, of.count));
     });
 }
 
 package Value lastMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : last;
-
     return guarded(context, "last", (ref ScriptRun run) {
         enum usage = `set.last(col("tag").eq("net"), 3): the last 3 records of the set it matches`;
         auto of = matching(run, args, "last", usage);
-        return records(context, run, last(run.logs, self.set, of.predicate, of.count));
+        checkPredicate(run, self.node, of.predicate, "last");
+        return records(context, run, RecordNode.slice(RecordNode.where(self.node, of.predicate), 0, of.count, true));
     });
 }
 
 package Value unionMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : unite;
-
-    return joined!unite(context, self, args, "union", "a.union(b): the records of a or b");
+    return joined!(RecordNode.unite)(context, self, args, "union", "a.union(b): the records of a or b");
 }
 
 package Value intersectionMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : intersect;
-
-    return joined!intersect(context, self, args, "intersection", "a.intersection(b): the records of both a and b");
+    return joined!(RecordNode.intersect)(context, self, args, "intersection",
+        "a.intersection(b): the records of both a and b");
 }
 
 package Value differenceMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : subtract;
-
-    return joined!subtract(context, self, args, "difference", "a.difference(b): the records of a not in b");
+    return joined!(RecordNode.subtract)(context, self, args, "difference",
+        "a.difference(b): the records of a not in b");
 }
 
-// A set of `self` and another set of its log by the operation `join` of the engine
+// A set of `self` and another set of its log by the node `join` of the engine
 private Value joined(alias join)(ref Context context, ref JsRecords self, scope Value[] args, string op,
     string usage)
 {
@@ -65,7 +61,7 @@ private Value joined(alias join)(ref Context context, ref JsRecords self, scope 
         {
             auto other = run.classes.records.tryUnwrap(args[0]);
             if (!other.isNull)
-                return records(context, run, join(self.set, other.get.set));
+                return records(context, run, join(self.node, other.get.node));
         }
         throw badArgument(op, "it takes a record set", usage);
     });
@@ -73,28 +69,29 @@ private Value joined(alias join)(ref Context context, ref JsRecords self, scope 
 
 package Value afterMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : after;
-
-    return cut!after(context, self, args, "after", "set.after(r): the records of the set after the record r");
+    return guarded(context, "after", (ref ScriptRun run) {
+        enum usage = "set.after(r): the records of the set after the record r";
+        const record = onlyRecord(run, args, self.node, "after", usage);
+        return records(context, run, RecordNode.range(self.node, record.value + 1UL, uint.max + 1UL, record.caveats));
+    });
 }
 
 package Value beforeMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : before;
-
-    return cut!before(context, self, args, "before", "set.before(r): the records of the set before the record r");
+    return guarded(context, "before", (ref ScriptRun run) {
+        enum usage = "set.before(r): the records of the set before the record r";
+        const record = onlyRecord(run, args, self.node, "before", usage);
+        return records(context, run, RecordNode.range(self.node, 0, record.value, record.caveats));
+    });
 }
 
-// The records of `self` on one side of a record by the operation `side` of the engine
-private Value cut(alias side)(ref Context context, ref JsRecords self, scope Value[] args, string op,
+// The one argument of `op`: a record of the log of `node`
+private Caveated!uint onlyRecord(ref ScriptRun run, scope Value[] args, const RecordNode node, string op,
     string usage)
 {
-    return guarded(context, op, (ref ScriptRun run) {
-        if (args.length != 1)
-            throw badArgument(op, "it takes a record", usage);
-        const record = recordOf(run, args[0], self.set.value, op, usage);
-        return records(context, run, withCaveats(side(self.set, record.value), record.caveats));
-    });
+    if (args.length != 1)
+        throw badArgument(op, "it takes a record", usage);
+    return recordOf(run, args[0], node.log, op, usage);
 }
 
 package Value recordsMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -102,26 +99,33 @@ package Value recordsMethod(Context context, ref JsRecords self, scope Value[] a
     return guarded(context, "records", (ref ScriptRun run) {
         enum usage = "set.records(100, 200): the records of the set numbered [100, 200), 200 excluded; "
             ~ "set.records(n, n + 1): the record n; set.records(): the set itself";
-        return records(context, run, args.length == 0 ? self.set : numbered(run, self.set, args, usage));
+        return records(context, run, args.length == 0 ? self.node : numbered(run, self.node, args, usage));
     });
 }
 
-//! @returns the records of `set` numbered [from, to), to excluded, by the two arguments of
+//! @returns the records of `node` numbered [from, to), to excluded, by the two arguments of
 //!   records(from, to) of a set or of a log (script_logs)
 //! @throws CoreException (badArgument) for other than two numbers or records of its log, `to`
 //!   not after `from`
-package Caveated!ComputedRecords numbered(ref ScriptRun run, const Caveated!ComputedRecords set, scope Value[] args,
-    string usage)
+package RecordNode numbered(ref ScriptRun run, RecordNode node, scope Value[] args, string usage)
 {
-    import log_algebra.operations : numbers;
-
     if (args.length != 2)
         throw badArgument("records", "it takes no arguments, or from and to: [from, to), to excluded", usage);
-    const from = recordOf(run, args[0], set.value, "records", usage);
-    const to = recordOf!ulong(run, args[1], set.value, "records", usage); // up to the end of the last record
+    const from = recordOf(run, args[0], node.log, "records", usage);
+    const to = recordOf!ulong(run, args[1], node.log, "records", usage); // up to the end of the last record
     if (to.value <= from.value)
         throw badArgument("records", "to is not after from: [from, to), to excluded", usage);
-    return withCaveats(numbers(set, from.value, to.value), from.caveats.join(to.caveats));
+    return RecordNode.range(node, from.value, to.value, from.caveats.join(to.caveats));
+}
+
+package Value snapshotMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return guarded(context, "snapshot", (ref ScriptRun run) {
+        if (args.length != 0)
+            throw badArgument("snapshot", "it takes no arguments",
+                "set.snapshot(): the records of the set as they are now, a set of its own");
+        return records(context, run, force(run, self.node, "snapshot"));
+    });
 }
 
 package Value rankMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -132,8 +136,8 @@ package Value rankMethod(Context context, ref JsRecords self, scope Value[] args
         enum usage = "set.rank(r): the position of the record r in the set, null if it is not in it";
         if (args.length != 1)
             throw badArgument("rank", "it takes a record", usage);
-        const record = recordOf(run, args[0], self.set.value, "rank", usage);
-        const found = rank(self.set, record.value);
+        const record = recordOf(run, args[0], self.node.log, "rank", usage);
+        const found = rank(force(run, self.node, "rank"), record.value);
         const caveats = found.caveats.join(record.caveats);
         return found.value.isNull ? plainNull(context, run, caveats)
             : plain(context, run, cast(double) found.value.get.value, caveats);
@@ -151,7 +155,7 @@ package Value timeRangeMethod(Context context, ref JsRecords self, scope Value[]
             ~ "milliseconds since 1970 UTC or a Date";
         if (args.length != 2)
             throw badArgument(op, "it takes two times", usage);
-        const clock = clockNow(run, self.set);
+        const clock = clockNow(run, self.node.log);
         if (clock.reading == TimeKind.None)
             throw badArgument(op, "the log has no time", usage);
         if (clock.bootTimeOnly)
@@ -162,7 +166,7 @@ package Value timeRangeMethod(Context context, ref JsRecords self, scope Value[]
         if (from.value.ns >= to.value.ns)
             throw badArgument(op, "to is not after from: [from, to), to excluded",
                 "set.timeRange(t, +t + 0.001): the records of the time t, as far as a microsecond");
-        return records(context, run, withCaveats(range(run.logs, self.set, from.value, to.value),
+        return records(context, run, withCaveats(range(run.logs, force(run, self.node, op), from.value, to.value),
             from.caveats.join(to.caveats)));
     });
 }
@@ -182,27 +186,26 @@ package Value timeRangeBootMsMethod(Context context, ref JsRecords self, scope V
         if (from >= to) // here: the timestamp of DLT goes by its column, not by range
             throw badArgument(op, "to is not after from: [from, to), to excluded",
                 "set.timeRangeBootMs(t, t + 0.001): the records of the time t, as far as a microsecond");
-        const clock = clockNow(run, self.set);
+        const clock = clockNow(run, self.node.log);
         if (clock.reading != TimeKind.SinceBoot)
         {
             // By its column of a time since boot (the timestamp of DLT), if it has one, whatever its axis
-            const column = bootColumnOf(run, self.set, op);
+            const column = bootColumnOf(run, self.node.log, op);
             if (column is null && clock.reading == TimeKind.None)
                 throw badArgument(op, "the log has no time", usage);
             if (column is null)
                 throw badArgument(op, "the time of the log is a date, not since boot", `set.timeRange(new Date(`
                     ~ `"2025-11-03T14:22:00Z"), t + 5000): the records from one time to another, UTC`);
-            import log_algebra.log_source : noLimit;
-
-            return records(context, run, bootRange(run, self.set, column, from, to, noLimit, false, op));
+            return records(context, run, bootRange(run, self.node, column, from, to, op));
         }
-        return records(context, run, range(run.logs, self.set, Moment(clock.onAxis(from)), Moment(clock.onAxis(to))));
+        return records(context, run, range(run.logs, force(run, self.node, op), Moment(clock.onAxis(from)),
+            Moment(clock.onAxis(to))));
     });
 }
 
 // The number of a record of an argument: a record of the log of `set`, or a whole number from 0;
 // as an end of records (ulong), the one past the last number too
-private Caveated!N recordOf(N = uint)(ref ScriptRun run, ref Value v, const ComputedRecords set, string op, string usage)
+private Caveated!N recordOf(N = uint)(ref ScriptRun run, ref Value v, const LogRef log, string op, string usage)
 {
     import std.math : floor;
 
@@ -219,7 +222,7 @@ private Caveated!N recordOf(N = uint)(ref ScriptRun run, ref Value v, const Comp
         if (!found.isNull)
         {
             const record = found.get.record;
-            if (record.value.log.log != set.reading.log.log)
+            if (record.value.log.log != log.log)
                 throw badArgument(op, "the record is of another log than the set", usage);
             return Caveated!N(record.value.record, record.caveats);
         }
@@ -530,4 +533,46 @@ unittest
         assert(dlt.kind == ScriptErrorKind.badArgument && dlt.where == "timeRangeBootMs" && dlt.hint.canFind("+ 0.001"),
             args ~ ": " ~ dlt.message);
     }
+}
+
+@("snapshot: the records of a set as they are now, a set of its own")
+unittest
+{
+    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).snapshot();`)) == [2, 3]);
+    assert(recordsOf(run(`return logs(1).records().snapshot().where(col("tag").eq("Net"));`)) == [0, 1], "built on");
+    const trimmed = run(`return logs(2).records().snapshot();`);
+    assert(trimmed.ok && trimmed.value.caveats.trimmed.length == 1);
+    refusedWithHint("return logs(1).records().snapshot(1);", "snapshot");
+}
+
+@("sets: a description run when asked: what is built on first, slice and where finds the same records")
+unittest
+{
+    enum all = `const all = logs(1).records(); const ids = all.where(col("payload").contains("id=")); `; // 0, 2
+    assert(recordsOf(run(all ~ `return ids.first(col("tag").eq("Disk"), 5).union(ids.first(text(re("."))));`)) == [0, 2]);
+    assert(recordsOf(run(all ~ `return all.after(0).slice(0, 2).where(col("tag").eq("Net"));`)) == [1]);
+    assert(recordsOf(run(all ~ `return all.last(col("tag").eq("Net"), 2).before(1);`)) == [0]);
+    assert(numberOf(run(all ~ `return ids.count() * 10 + ids.at(1).toJSON().record;`)) == 22);
+    assert(numberOf(run(all ~ `const x = ids.where(text(re("."))); return x.at(0).toJSON().record + x.at(1).toJSON().record`
+        ~ ` + x.count();`)) == 4, "asked for a part, then more");
+}
+
+@("sets: a set grown from itself many times is run in the time of its steps")
+unittest
+{
+    assert(recordsOf(run(`let s = logs(1).records().where(col("tag").eq("Net")); for (let i = 0; i < 60; ++i) `
+        ~ `s = s.union(s.where(text(re(".")))); return s;`)) == [0, 1]);
+}
+
+@("sets: a set built of too many steps is a wrong argument that says snapshot()")
+unittest
+{
+    foreach (step; [`where(col("tag").contains("N"))`, `after(0)`, `slice(0, 9)`])
+    {
+        const error = errorOf(run(`let s = logs(1).records(); for (let i = 0; i < 1000; ++i) s = s.` ~ step
+            ~ `; return s;`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.hint.canFind("snapshot()"), step ~ ": " ~ error.message);
+    }
+    assert(recordsOf(run(`let s = logs(1).records(); for (let i = 0; i < 1000; ++i) `
+        ~ `{ s = s.where(col("tag").eq("Net")); if (i % 100 === 99) s = s.snapshot(); } return s;`)) == [0, 1]);
 }

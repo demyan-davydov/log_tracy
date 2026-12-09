@@ -14,6 +14,7 @@ struct ScriptLimits
     size_t stringBytes = 4096; //!< of a string it gives: a pattern, its flags, a column, a value
     size_t predicateNodes = 1000; //!< nodes of one predicate
     size_t predicateDepth = 64; //!< its depth
+    size_t setDepth = 256; //!< steps a set is built of before it is fixed (snapshot): its tree is run by recursion
     size_t tableRows = 1000; //!< of a table a program makes of a set (materialize)
     //! groups (keys, steps of time) one pass of the engine may find: those of count_by (mcp/counts, maxGroupsDefault)
     size_t passGroups = 1_000_000;

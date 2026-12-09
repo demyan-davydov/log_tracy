@@ -11,6 +11,7 @@ module log_script.script_logs;
 import domain.document_id : DocumentId;
 import log_algebra.clock : LogClock;
 import log_algebra.core_error : badArgument;
+import log_algebra.record_node : RecordNode;
 import log_script.script_api : guarded, JsRecords, plain, plainNull, records, ScriptRun;
 import quickjs_ng;
 import std.typecons : Nullable;
@@ -27,7 +28,7 @@ package struct JsLog
 //! The methods of a set a log doesn't have: called on a log, each says its records are records()
 package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "firstBootTimeMs",
     "lastBootTimeMs", "at", "materialize", "first", "last", "union", "intersection", "difference", "after", "before",
-    "rank", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
+    "rank", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
     "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns"];
 
 package Value logsFunction(Context context, Value, scope Value[] args)
@@ -57,13 +58,12 @@ package DocumentId logOf(ref Value v, string op, string usage)
 // The records of a log: all of them, or those numbered [from, to)
 package Value logRecordsMethod(Context context, ref JsLog self, scope Value[] args)
 {
-    import log_algebra.operations : all;
     import log_script.script_sets : numbered;
 
     return guarded(context, "records", (ref ScriptRun run) {
         enum usage = "logs(1).records(): all its records; logs(1).records(100, 200): those numbered [100, 200), 200 "
             ~ "excluded";
-        auto whole = all(run.logs, self.id);
+        auto whole = RecordNode.all(run.logs.of(self.id, "records").reading.log);
         return records(context, run, args.length == 0 ? whole : numbered(run, whole, args, usage));
     });
 }
@@ -148,7 +148,7 @@ package Value setLogMethod(Context context, ref JsRecords self, scope Value[] ar
 {
     return guarded(context, "log", (ref ScriptRun run) {
         noArguments(args, "log");
-        return run.classes.log.wrap(context, JsLog(self.set.value.reading.log.log));
+        return run.classes.log.wrap(context, JsLog(self.node.log.log));
     });
 }
 
