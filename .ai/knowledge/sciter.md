@@ -56,7 +56,8 @@ was removed with the move to 6.0.5.7.
 - The script runs with no runtime features (`SCITER_SET_SCRIPT_RUNTIME_FEATURES` 0, `app.d`).
   Not gated by them (6.0.5.5, macOS): modules of `this://app`, `@env` (`language()`,
   `PLATFORM`), `Clipboard`, `Window.screens` and `Window.screenBox`, `Window.this.modal` (the
-  dialogs of Settings and of a rule), `selectFile` opening its dialog, `SciterEval`. The path
+  dialogs of Settings and of a rule), `selectFile` opening its dialog, `SciterEval`, `fetch` of
+  an https URL (6.0.5.8; with no options: `headers` fails with "not a function"). The path
   `selectFile` gives once a file is chosen, Windows and Linux are not checked. While a native
   file dialog is open the window's thread runs its loop: a `postToWindowThread` task waits for
   the dialog to close (the debug channel times out).

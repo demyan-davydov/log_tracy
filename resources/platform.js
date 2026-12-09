@@ -18,6 +18,26 @@ export const systemLanguage = () => ({ language: env.language() || "", country: 
 // Opens the page `url` in the browser of the system
 export const openUrl = url => env.launch(url);
 
+// ── The network ──────────────────────────────────────────────────────────────
+
+// The JSON an HTTP(S) GET of `url` answers; rejects on an error of the network, an answer not
+// 2xx, a body not JSON or no answer in `timeoutMs`. Works with no runtime features of Sciter
+// (app.d; checked on macOS, 6.0.5.8); its own User-Agent goes. No options: `headers` of
+// Sciter's fetch fails ("not a function")
+export function fetchJson(url, timeoutMs = 15000) {
+    const request = fetch(url).then(response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
+        return response.json();
+    });
+    // the request isn't cancelled at the timeout (its late answer is dropped): the caller tells
+    // its answers apart
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer from ${url} in ${timeoutMs} ms`)), timeoutMs);
+    });
+    return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
+}
+
 // ── Dialogs ──────────────────────────────────────────────────────────────────
 
 // The path of the file to open, null if cancelled

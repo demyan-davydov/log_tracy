@@ -1,10 +1,11 @@
-<html theme="light" window-width="630dip" window-height="380dip"
-      window-min-width="630dip" window-min-height="380dip">
+<html theme="light" window-width="680dip" window-height="380dip"
+      window-min-width="680dip" window-min-height="380dip">
 
 <!-- About (the application menu of macOS, the menu button elsewhere), opened modal by
      openAboutAction() of script.js: the program, its version and its license, the third-party
      components with their notices, Sciter (its text as its license asks, © for "copyright") and PCRE2
      (the full licenses are in THIRD-PARTY-NOTICES.txt of the distribution), and the author last.
+     "Check for Updates" asks GitHub for the latest release (update-check.js), only when pressed.
      Parameters: { theme, catalog, version (see backend.appVersion) }. Closes with null. -->
 
 <head>
@@ -29,6 +30,18 @@
         h1 { font-size: 15pt; font-weight: 600; margin: 0; }
         main > div { margin: 0; }
         #version { color: var(--text-label); }
+        /* What the check for updates found: right of its button, in the middle of its height; cut
+           with an ellipsis (the whole text in its tip) rather than pushing Close out */
+        #update-status {
+            width: *;
+            min-width: 0;
+            margin: * 0 * 8dip;
+            color: var(--text-label);
+            text-align: left;
+            white-space: nowrap;
+            overflow-x: hidden;
+            text-overflow: ellipsis;
+        }
         /* A notice kept on one line: a name not cut from its first name ("Philip Hazel") */
         .nowrap { white-space: nowrap; }
         /* The components of others and the notices they ask for: apart, smaller */
@@ -36,14 +49,15 @@
         #third-party, #author { margin-top: 12pt; }
         #third-party { flow: vertical; border-spacing: 6dip; }
         #third-party > h2 { font-size: 1em; font-weight: 600; color: var(--text-label); margin: 0; }
-        #btn-close { margin-left: *; }
+        #btn-close { margin-left: 8dip; } /* the status before it takes the room between */
     </style>
     <script type="module">
         import { $ } from "@sciter";
         import * as platform from "platform.js";
         import { applyTheme } from "theme.js";
-        import { setCatalog, tr } from "i18n/i18n.js";
+        import { setCatalog, tr, trParts } from "i18n/i18n.js";
         import { translateTree } from "i18n/dom.js";
+        import { latestReleaseUrl, updateOfRelease } from "update-check.js";
 
         const params = platform.dialogParameters() || {};
         setCatalog(params.catalog || null);
@@ -56,6 +70,43 @@
             $("#btn-close").focus(); // Enter closes; Escape does by the role
         });
 
+        const checkButton = $("#btn-check-updates");
+        let closed = false; // the document is gone: an answer that comes later is dropped
+        let checks = 0; // the number of the latest check: an earlier one's late answer is dropped
+        document.on("unload", () => { closed = true; });
+
+        // What the check found ({ state } of updateOfRelease, or "checking"), right of its button
+        function showUpdate(update) {
+            const status = $("#update-status");
+            checkButton.state.disabled = update.state === "checking";
+            if (update.state === "available") {
+                const download = <span class="text-link" url={update.url}>{tr("Download")}</span>;
+                status.content(<span>{trParts("Version {version} is available: {download}", { version: update.version, download })}</span>);
+                status.removeAttribute("title");
+                return;
+            }
+            const text = update.state === "checking" ? tr("Checking for updates...")
+                : update.state === "latest" ? tr("You have the latest version")
+                : tr("Could not check for updates");
+            status.innerText = text;
+            status.setAttribute("title", text); // the whole of it when the footer cuts it
+        }
+
+        checkButton.on("click", () => {
+            const check = ++checks;
+            const hadFocus = checkButton.state.focus; // a disabled button loses it: given back after
+            const answer = update => {
+                if (closed || check !== checks) return;
+                showUpdate(update);
+                if (hadFocus && !$(":focus")) checkButton.focus(); // unless the user moved it meanwhile
+            };
+            showUpdate({ state: "checking" });
+            // the failure of the request only: an error of showing the answer isn't taken for one
+            platform.fetchJson(latestReleaseUrl).then(release => answer(updateOfRelease(params.version, release)), error => {
+                console.log(`The check for updates failed: ${error}`);
+                answer({ state: "failed" });
+            });
+        });
         document.on("click", "span.text-link", (evt, element) => platform.openUrl(element.getAttribute("url")));
         $("#btn-close").on("click", () => platform.closeDialog(null));
     </script>
@@ -63,7 +114,8 @@
 
 <body>
     <!-- Every text is in the markup, in English (data-tr translates it): the window takes the height
-         of its content as it loads. Only the version comes from the script -->
+         of its content as it loads. Only the version and what the check for updates found come
+         from the script -->
     <main>
         <div id="logo"></div>
         <h1>Log Tracy</h1>
@@ -84,6 +136,8 @@
         <div id="author" data-tr="Demian Davidov, 2026">Demian Davidov, 2026</div>
     </main>
     <footer>
+        <button id="btn-check-updates" data-tr="Check for Updates">Check for Updates</button>
+        <div id="update-status"></div>
         <button id="btn-close" role="cancel-button" data-tr="Close">Close</button>
     </footer>
 </body>
