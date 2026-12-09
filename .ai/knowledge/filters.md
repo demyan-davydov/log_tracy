@@ -24,7 +24,8 @@
   length (an appender's) is never finalized: before 0.3.0 a list of `TextRegex` built so kept every
   search's expressions for good; now the GC frees them all the same, and `SearchFilter.join` keeps
   building its lists by `~=`.
-  A search has two `RegexSet`s, alternations with the case of each chip: its text chips
+  A search has two `RegexSet`s, alternations with the case of each chip, of the chips joined
+  with no other (see the search chips below): its text chips
   as literals of the engine (`PlainText.literal`) and its regex chips; the two are not joined
   together, joined with expressions literals are often slower
   (`docs/experiments/2026-11-29-joined-text-chips.md`). A `RegexSet` joins its expressions in
@@ -96,7 +97,11 @@
 
 - The search is a query of chips (`ui/search_chips`, `log_core/search_filter`; script side
   `resources/search-editor.js`, `search-query.js`, `search-editing.js`, `edit-history.js`).
-  Each chip has a match color (`resources/match-colors.*`), its own while the query is edited: it goes to the backend with
+  A chip joined with the one before it (`SearchChip.withPrevious`, AND) makes a group with it;
+  a record is found when all chips of any group are. Only the chips alone in their group go to
+  the `RegexSet`s above; the groups are tried rule by rule.
+  Each group has a match color (`resources/match-colors.*`), a chip alone being one; a chip keeps its color while the query
+  is edited, until it is joined with chips at its left or taken apart from them (`assignColors`). It goes to the backend with
   the chip (`"color"` in the JSON of `startChipSearch`, `queryFromJson`), not as the chip's place in the query.
 - What a chip finds is colored by its chip's color: `AppSession.searchColors` (kept per search by `SearchColors` in
   `DocumentUi`) maps `MatchRange.chip` to it for the search the document runs, so the matches of an old search keep their

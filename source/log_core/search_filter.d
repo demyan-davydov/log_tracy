@@ -15,6 +15,7 @@ struct SearchChip
     string text;
     bool isRegex;
     bool ignoreCase;
+    bool withPrevious; /// joined with the chip before it: both are to be found (AND)
 }
 
 //! A fragment of the payload a chip found: [start, end) in UTF-16 code units of
@@ -56,7 +57,8 @@ string checkRegex(const(char)[] pattern, bool ignoreCase)
         return e.msg;
 }
 
-//! Search over the message payload. A message matches if any rule matches.
+//! Search over the message payload. The rules are in groups: a rule and the ones after it that
+//! are joined with the previous one. A message matches if every rule of any group does.
 //! Its rules are immutable once compiled: the copies of a filter share them and their joins.
 final class SearchFilter : LogFilter!wchar
 {
@@ -65,11 +67,12 @@ final class SearchFilter : LogFilter!wchar
         PlainText text; // a text chip
         TextRegex regex; // a regex chip, compiled once when the rule is added
         bool isRegex;
+        bool withPrevious; // in the group of the rule before it
         uint chip; // the place of its chip in the query
 
         //! Compiles the chip
         //! @throws RegexError if a regex chip is not a valid regular expression
-        this(const(char)[] textUtf8, bool isRegex, bool ignoreCase, uint chip)
+        this(const(char)[] textUtf8, bool isRegex, bool ignoreCase, bool withPrevious, uint chip)
         {
             import std.utf : toUTF16;
 
@@ -78,6 +81,7 @@ final class SearchFilter : LogFilter!wchar
             else
                 text = PlainText(textUtf8.toUTF16(), ignoreCase);
             this.isRegex = isRegex;
+            this.withPrevious = withPrevious;
             this.chip = chip;
         }
     }
@@ -85,9 +89,15 @@ final class SearchFilter : LogFilter!wchar
     alias Message = LogMessage!wchar;
 
     private immutable(Rule)[] _rules;
-    //! The text rules (their literals) and the regex rules, each kind tried by `matches` in a few
-    //! joins (utils/text_regex). Apart: joined with expressions, literals are often slower
+    //! The text rules (their literals) and the regex rules that are alone in their group, each kind
+    //! tried by `matches` in a few joins (utils/text_regex). Apart: joined with expressions,
+    //! literals are often slower
     private RegexSet _literals, _regexes;
+    //! The texts alone in their group that are too long for the engine
+    private immutable(Rule)[] _longTexts;
+    //! The groups of two rules or more, slices of _rules: a join of expressions can't say
+    //! "all of them", so their rules are tried by turns
+    private immutable(Rule[])[] _groups;
 
     this()
     {
@@ -99,20 +109,29 @@ final class SearchFilter : LogFilter!wchar
         _rules = other._rules;
         _literals = other._literals;
         _regexes = other._regexes;
+        _longTexts = other._longTexts;
+        _groups = other._groups;
     }
 
-    //! @brief Builds the filter for the chips of a query: a message matches if any
-    //! chip does. Empty chips are skipped.
+    //! @brief Builds the filter for the chips of a query: a message matches if all
+    //! the chips of any group do (`SearchChip.withPrevious`). Empty chips are
+    //! skipped; the chips around one stay joined only if it was joined with both.
     //! @return null if no chip is left, which means "no search"
     //! @throws RegexError if a regex chip is not a valid regular expression
     static SearchFilter fromChips(const(SearchChip)[] chips)
     {
         auto filter = new SearchFilter();
+        bool apart; // an empty chip skipped was not joined with what is before it
         foreach (i, const ref chip; chips)
         {
             if (chip.text.length == 0)
+            {
+                apart |= !chip.withPrevious;
                 continue;
-            filter._rules ~= Rule(chip.text, chip.isRegex, chip.ignoreCase, cast(uint) i);
+            }
+            const joined = chip.withPrevious && !apart && filter._rules.length > 0;
+            apart = false;
+            filter._rules ~= Rule(chip.text, chip.isRegex, chip.ignoreCase, joined, cast(uint) i);
         }
         filter.join(); // once for the query, not once for each chip
         return filter._rules.length ? filter : null;
@@ -122,20 +141,36 @@ final class SearchFilter : LogFilter!wchar
     //! `fromChips` skips
     private void addText(const(char)[] textUtf8, bool caseInsensitive)
     {
-        _rules ~= Rule(textUtf8, false, caseInsensitive, 0);
+        _rules ~= Rule(textUtf8, false, caseInsensitive, false, 0);
         join();
     }
 
-    //! Builds the sets `matches` tries the rules with
+    //! The end of the group that starts at the rule `from`
+    private size_t groupEnd(size_t from) const pure nothrow @nogc @safe
+    {
+        size_t to = from + 1;
+        while (to < _rules.length && _rules[to].withPrevious)
+            to++;
+        return to;
+    }
+
+    //! Builds what `matches` tries the rules with: the sets of the rules alone, the groups
     private void join()
     {
         const(TextRegex)[] literals, regexes;
-        foreach (ref rule; _rules)
+        _longTexts = null;
+        _groups = null;
+        for (size_t from = 0, to; from < _rules.length; from = to)
         {
-            if (rule.isRegex)
-                regexes ~= rule.regex;
-            else if (rule.text.literal !is null)
-                literals ~= *rule.text.literal;
+            to = groupEnd(from);
+            if (to - from > 1)
+                _groups ~= _rules[from .. to];
+            else if (_rules[from].isRegex)
+                regexes ~= _rules[from].regex;
+            else if (_rules[from].text.literal !is null)
+                literals ~= *_rules[from].text.literal;
+            else
+                _longTexts ~= _rules[from];
         }
         _literals = RegexSet(literals);
         _regexes = RegexSet(regexes);
@@ -146,10 +181,21 @@ final class SearchFilter : LogFilter!wchar
         return rule.isRegex ? rule.regex.foundIn(msg.payloadText) : rule.text.foundIn(msg.payloadText);
     }
 
+    //! Whether every rule of a group matches: the texts first, they cost less than expressions
+    private static bool allMatch(scope const(Rule)[] group, scope ref const(Message) msg)
+    {
+        static foreach (regexes; [false, true])
+            foreach (const ref rule; group)
+                if (rule.isRegex == regexes && !matches(rule, msg))
+                    return false;
+        return true;
+    }
+
     //! @brief The fragments of the payload of `msg` the chips found, to show them:
     //! the chips in their order, each over the whole payload; the part of a match
-    //! already found by an earlier chip is left out, the rest of it is kept.
-    //! Empty matches are skipped. Takes no GC memory.
+    //! already found by an earlier chip is left out, the rest of it is kept. The
+    //! chips of a group not found whole show nothing. Empty matches are skipped.
+    //! Takes no GC memory.
     //! @param buffer - where the fragments are written (usually a MatchBuffer);
     //! its length is the most fragments: once it is full the chips left and the
     //! matches left are not looked for, so it holds the first ones in the order
@@ -187,49 +233,60 @@ final class SearchFilter : LogFilter!wchar
             return true;
         }
 
-        rules: foreach (const ref rule; _rules)
+        rules: for (size_t from = 0, to; from < _rules.length && count < buffer.length; from = to)
         {
-            if (count == buffer.length)
-                break;
-            if (!rule.isRegex && rule.text.isEmpty)
-                continue; // only empty places, every one of the payload
-            bool full = false;
-            scope sink = (size_t start, size_t end) {
-                full = end > start && !add(start, end, rule.chip);
-                return !full;
-            };
-            if (rule.isRegex)
-                rule.regex.forEachMatch(text, sink);
-            else
-                rule.text.forEachMatch(text, sink);
-            if (full)
-                break rules;
+            to = groupEnd(from);
+            if (to - from > 1 && !allMatch(_rules[from .. to], msg))
+                continue;
+
+            foreach (const ref rule; _rules[from .. to])
+            {
+                if (count == buffer.length)
+                    break rules;
+                if (!rule.isRegex && rule.text.isEmpty)
+                    continue; // only empty places, every one of the payload
+
+                bool full = false;
+                scope sink = (size_t start, size_t end) {
+                    full = end > start && !add(start, end, rule.chip);
+                    return !full;
+                };
+                if (rule.isRegex)
+                    rule.regex.forEachMatch(text, sink);
+                else
+                    rule.text.forEachMatch(text, sink);
+                if (full)
+                    break rules;
+            }
         }
         return buffer[0 .. count];
     }
 
-    // implement LogFilter. Every record of a search: the rules of a kind are
+    // implement LogFilter. Every record of a search: the rules alone of a kind are
     // tried in joins, not by turns (utils/text_regex.RegexSet)
     bool matches(scope ref const(Message) item) const
     {
         const text = item.payloadText;
         if (_literals.foundIn(text) || _regexes.foundIn(text))
             return true;
-        foreach (const ref rule; _rules)
-            if (!rule.isRegex && rule.text.literal is null && rule.text.foundIn(text))
-                return true; // too long for the engine
+        foreach (const ref rule; _longTexts)
+            if (rule.text.foundIn(text))
+                return true;
+        foreach (group; _groups)
+            if (allMatch(group, item))
+                return true;
         return false;
     }
 
-    //! Scan all of rules and return index of first matched record or Nullable.init if no match
+    //! The index of the first rule of the first group that matches, Nullable.init if none does
     Nullable!uint matchIndex(scope ref const(Message) item) const
     {
-        foreach (i, const ref r; _rules)
+        for (size_t from = 0, to; from < _rules.length; from = to)
         {
-            if (matches(r, item))
-                return Nullable!uint(cast(uint) i);
+            to = groupEnd(from);
+            if (allMatch(_rules[from .. to], item))
+                return Nullable!uint(cast(uint) from);
         }
-
         return Nullable!uint.init;
     }
 
@@ -419,6 +476,57 @@ unittest
     assert(!filter.matches(other));
 }
 
+@("SearchFilter: chips joined with the previous one match only all together, the groups any of them")
+unittest
+{
+    // (connect AND fail\w+) OR timeout
+    const chips = [SearchChip("Connect", false, true), SearchChip(`fail\w+`, true, false, true), SearchChip("timeout")];
+    auto filter = SearchFilter.fromChips(chips);
+    auto copy = cast(SearchFilter) filter.dup();
+    const payloads = ["connect failed", "failed to connect", "connect refused", "send failed", "a timeout", "nothing",
+        "connect Failed"];
+    const expected = [true, true, false, false, true, false, false];
+    foreach (i, payload; payloads)
+    {
+        auto msg = messageWithPayload(payload);
+        foreach (one; [filter, copy])
+        {
+            assert(one.matches(msg) == expected[i], payload);
+            assert(one.matches(msg) == !one.matchIndex(msg).isNull, payload);
+        }
+    }
+}
+
+@("SearchFilter: an empty chip skipped joins the chips around it only if both its sides were joined")
+unittest
+{
+    auto one = messageWithPayload("alpha");
+    SearchFilter of(bool emptyJoined, bool lastJoined)
+    {
+        return SearchFilter.fromChips([SearchChip("alpha"), SearchChip("", false, false, emptyJoined),
+            SearchChip("beta", false, false, lastJoined)]);
+    }
+
+    assert(of(false, true).matches(one), "alpha | [empty & beta] is alpha | beta");
+    assert(of(true, false).matches(one), "alpha & empty | beta is alpha | beta");
+    assert(!of(true, true).matches(one), "alpha & empty & beta is alpha & beta");
+    assert(SearchFilter.fromChips([SearchChip(""), SearchChip("alpha", false, false, true)]).matches(one),
+        "nothing before the first chip left to join");
+}
+
+@("SearchFilter: a text chip too long for the engine is a part of its group, not a find of its own")
+unittest
+{
+    import std.array : replicate;
+
+    const long_ = "a".replicate(40_000);
+    auto filter = SearchFilter.fromChips([SearchChip(long_), SearchChip("end", false, false, true)]);
+    auto alone = messageWithPayload(long_);
+    auto both = messageWithPayload(long_ ~ " end");
+    assert(!filter.matches(alone) && filter.matchIndex(alone).isNull);
+    assert(filter.matches(both) && filter.matchIndex(both).get == 0);
+}
+
 @("checkRegex: the error of an invalid regex, nothing for a valid one")
 unittest
 {
@@ -515,12 +623,14 @@ unittest
     import core.memory : GC;
 
     auto msg = messageWithPayload("error: disk error, net ok");
-    const filter = SearchFilter.fromChips([SearchChip("error"), SearchChip("ok")]);
+    // a chip alone and a group, whose rules are tried before its matches are looked for
+    const filter = SearchFilter.fromChips([SearchChip("error"), SearchChip("ok"),
+        SearchChip("disk", false, false, true)]);
     MatchBuffer buffer;
     const before = GC.stats().allocatedInCurrentThread;
     const found = filter.matchRanges(msg, buffer[]);
     assert(GC.stats().allocatedInCurrentThread == before, "no GC memory");
-    assert(found.length == 3);
+    assert(found.length == 4);
 }
 
 @("matchRanges: positions in UTF-16 code units, as the script counts them")
@@ -541,6 +651,28 @@ unittest
     auto msg = messageWithPayload("disk error");
     const filter = SearchFilter.fromChips([SearchChip("ERROR", true, true)]);
     assert(filter.dup().matches(msg));
+}
+
+@("matchRanges: a group not found whole shows nothing, even for its chips that are there")
+unittest
+{
+    auto filter = SearchFilter.fromChips([SearchChip("connect"), SearchChip("failed", false, false, true),
+        SearchChip("timeout")]);
+    auto partly = messageWithPayload("connect timeout");
+    assert(matchesIn(filter, partly) == [MatchRange(8, 15, 2)]);
+    auto whole = messageWithPayload("connect failed");
+    assert(matchesIn(filter, whole) == [MatchRange(0, 7, 0), MatchRange(8, 14, 1)]);
+}
+
+@("matchRanges: a chip of a group found with nothing to show still counts as found")
+unittest
+{
+    auto msg = messageWithPayload("timeout");
+    // an empty match, and a match covered by an earlier chip
+    const empty = SearchFilter.fromChips([SearchChip("x*", true), SearchChip("out", false, false, true)]);
+    assert(matchesIn(empty, msg) == [MatchRange(4, 7, 1)]);
+    const covered = SearchFilter.fromChips([SearchChip("timeout"), SearchChip("time", false, false, true)]);
+    assert(matchesIn(covered, msg) == [MatchRange(0, 7, 0)]);
 }
 
 @("matchRanges: an empty text rule finds nothing")

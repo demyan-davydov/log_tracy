@@ -521,6 +521,9 @@ was removed with the move to 6.0.5.7.
   (every page loads both theme files). The open list of a
   dark select is pure black: `select > popup { background-color: ... !important }`. The macOS
   title bar stays light.
+- The room inside an element's paddings is `state.box(..., "inner")`. `"content"` is what the
+  element holds, not CSS's content box: a field 861 wide with one chip in it told 76 there
+  (6.0.5.8, 2026-12-09).
 - `frameset` cols/rows size the **content** box of a frame: measure `state.box("width",
   "inner")` to save a size you will give back. `frameset.state` reads as Length values
   (`"120dip,1*"`); assigning an array of strings or another frameset's `state` works, also when

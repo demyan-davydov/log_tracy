@@ -89,3 +89,12 @@ test("pastedText: a regex is not cut, its line breaks become spaces", () => {
     assert.equal(pastedText(pattern, { isRegex: true }), pattern);
     assert.equal(pastedText("a\nb", { isRegex: true }), "a b");
 });
+
+test("formatQuery, parseQuery: chips joined with the previous one by '&'", () => {
+    const chips = [text("a"), makeChip("b", { matchCase: true, withPrevious: true }), regex("c|d", false)];
+    assert.equal(formatQuery(chips), `${queryPrefix} "a" & "b" | /c|d/i`);
+    assert.deepEqual(parseQuery(formatQuery(chips)), chips);
+    assert.deepEqual(parseQuery(`${queryPrefix}"a"&"b"`), [text("a"), makeChip("b", { matchCase: true, withPrevious: true })]);
+    assert.equal(parseQuery(`${queryPrefix} "a" &`), null, "nothing after '&'");
+    assert.equal(parseQuery(`${queryPrefix} & "a"`), null, "nothing before '&'");
+});

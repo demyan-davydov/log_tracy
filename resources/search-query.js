@@ -1,14 +1,17 @@
-// The search query: a list of chips joined by OR, each a text or a regex over
-// the payload with its own case flag, and its text form for the clipboard.
+// The search query: a list of chips, each a text or a regex over the payload with
+// its own case flag, and its text form for the clipboard. A chip joined with the
+// one before it (`withPrevious`) must be found together with it (AND); the groups
+// so joined are alternatives (OR).
 // Pure, so it can be tested with node. Tests: tests/js/search-query.test.mjs.
 // Story: docs/stories/advanced-search.md.
 
 // The start of a query in the clipboard: a text without it is pasted as text
 export const queryPrefix = "log-tracy-search:";
 
-// @returns a chip; a new one is text and ignores case
-export function makeChip(text, { isRegex = false, matchCase = false } = {}) {
-    return { text, isRegex, matchCase };
+// @returns a chip; a new one is text and ignores case. `withPrevious` (joined with
+// the chip before it: AND) is there only when true.
+export function makeChip(text, { isRegex = false, matchCase = false, withPrevious = false } = {}) {
+    return withPrevious ? { text, isRegex, matchCase, withPrevious } : { text, isRegex, matchCase };
 }
 
 // A text in quotes escapes '"' and '\'; a regex between slashes escapes a bare '/'
@@ -31,9 +34,12 @@ function formatChip(chip) {
     return chip.matchCase ? body : body + "i";
 }
 
-// @returns the text form of the chips, starting with queryPrefix
+// @returns the text form of the chips, starting with queryPrefix: "&" before a
+// chip joined with the previous one, "|" before any other
 export function formatQuery(chips) {
-    return chips.length ? `${queryPrefix} ${chips.map(formatChip).join(" | ")}` : queryPrefix;
+    const join = (chip, i) => i === 0 ? "" : chip.withPrevious ? " & " : " | ";
+    return chips.length ? `${queryPrefix} ${chips.map((chip, i) => join(chip, i) + formatChip(chip)).join("")}`
+        : queryPrefix;
 }
 
 // Reads the chip at `pos`. @returns {chip, end} or null
@@ -74,13 +80,15 @@ export function parseQuery(text) {
 
     const chips = [];
     while (pos < text.length) {
+        let withPrevious = false;
         if (chips.length) {
-            if (text[pos] !== "|") return null;
+            if (text[pos] !== "|" && text[pos] !== "&") return null;
+            withPrevious = text[pos] === "&";
             pos = skipSpaces(pos + 1);
         }
         const read = parseChip(text, pos);
         if (!read) return null;
-        chips.push(read.chip);
+        chips.push(withPrevious ? { ...read.chip, withPrevious } : read.chip);
         pos = skipSpaces(read.end);
     }
     return chips;

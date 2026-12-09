@@ -1,5 +1,6 @@
 //! The chips of a search query as the search editor of the script sends them:
-//! a JSON array of {"text", "isRegex", "matchCase", "color"} (resources/pane-commands.js, `runSearch`).
+//! a JSON array of {"text", "isRegex", "matchCase", "color", "withPrevious"} (resources/pane-commands.js, `runSearch`).
+//! "withPrevious" is there only when true: the chip is joined with the one before it (AND).
 //! The same form, without the colors, keeps the queries of a file in the settings (its search history).
 //! Apart from the window so it can be tested.
 module ui.search_chips;
@@ -25,7 +26,8 @@ SearchChip[] chipsFromJson(const JSONValue json)
     {
         if (item.type != JSONType.object)
             throw new JSONException("a chip is not an object");
-        chips ~= SearchChip(item["text"].str, flag(item, "isRegex"), !flag(item, "matchCase"));
+        const joined = ("withPrevious" in item.object) !is null && flag(item, "withPrevious");
+        chips ~= SearchChip(item["text"].str, flag(item, "isRegex"), !flag(item, "matchCase"), joined);
     }
     return chips;
 }
@@ -100,8 +102,13 @@ JSONValue chipsToJson(const(SearchChip)[] chips)
 {
     JSONValue[] items;
     foreach (const ref chip; chips)
-        items ~= JSONValue(["text": JSONValue(chip.text), "isRegex": JSONValue(chip.isRegex),
+    {
+        auto item = JSONValue(["text": JSONValue(chip.text), "isRegex": JSONValue(chip.isRegex),
             "matchCase": JSONValue(!chip.ignoreCase)]);
+        if (chip.withPrevious)
+            item["withPrevious"] = true;
+        items ~= item;
+    }
     return JSONValue(items);
 }
 
@@ -169,6 +176,18 @@ unittest
     assert(colors.of(s0) == [0, 1] && colors.of(s1) is null && colors.of(s2) == [2]);
     colors.told(null, [], s2); // the search cleared, s2 runs
     assert(colors.of(s0) is null && colors.of(s2) == [2]);
+}
+
+@("chipsToJson: a chip joined with the previous one says so, and is read back; a chip that says nothing isn't joined")
+unittest
+{
+    import std.exception : assertThrown;
+
+    const chips = [SearchChip("a"), SearchChip("b", false, false, true)];
+    const json = chipsToJson(chips);
+    assert(chipsFromJson(json) == chips);
+    assert("withPrevious" !in json[0].object && json[1]["withPrevious"].boolean);
+    assertThrown(chipsFromJson(`[{"text": "a", "isRegex": false, "matchCase": false, "withPrevious": 1}]`));
 }
 
 @("chipsToJson: the form chipsFromJson reads")

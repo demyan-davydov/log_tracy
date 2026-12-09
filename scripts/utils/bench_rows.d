@@ -6,7 +6,8 @@
 //! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
 //!     scripts/utils/bench_rows.d -of=/tmp/bench_rows && /tmp/bench_rows <log> [query...] [--ignore-case]
 //! (each query is a search of text chips, several separated by `||`, any of them found:
-//! `error||timeout`; in their case, in any case with --ignore-case, for every query)
+//! `error||timeout`, or by `&&`, joined to be found together: `error&&timeout||panic`; in their
+//! case, in any case with --ignore-case, for every query)
 //!
 //! Builds against older checkouts too: without DocumentItem.found (before the
 //! main view marked the rows the search found) the "rows + fragments" line of
@@ -22,8 +23,8 @@ import core.thread : Thread;
 import core.time : msecs, MonoTime;
 import std.stdio;
 import std.conv : to;
-import std.algorithm : canFind, map, min;
-import std.array : array, split;
+import std.algorithm : canFind, min;
+import std.array : split;
 
 import domain.document;
 import domain.document_item;
@@ -121,6 +122,22 @@ double fetchRows(DocumentView view, size_t count, SearchFilter search, bool with
     return best;
 }
 
+// The chips of one query: "||" between alternatives, "&&" between chips to be found together.
+// A side that has no chips joined (the ref measured against) takes those for alternatives too.
+SearchChip[] chipsOf(string query, bool ignoreCase)
+{
+    SearchChip[] chips;
+    foreach (group; query.split("||"))
+        foreach (i, text; group.split("&&"))
+        {
+            auto chip = SearchChip(text, false, ignoreCase);
+            static if (__traits(hasMember, SearchChip, "withPrevious"))
+                chip.withPrevious = i > 0;
+            chips ~= chip;
+        }
+    return chips;
+}
+
 void main(string[] args)
 {
     const path = args[1];
@@ -143,7 +160,7 @@ void main(string[] args)
     {
         if (word == "--ignore-case")
             continue;
-        auto search = SearchFilter.fromChips(word.split("||").map!(text => SearchChip(text, false, ignoreCase)).array);
+        auto search = SearchFilter.fromChips(chipsOf(word, ignoreCase));
         t0 = MonoTime.currTime;
         doc.applySearchFilter(search);
         waitFinished(doc, finished, finished + 1);

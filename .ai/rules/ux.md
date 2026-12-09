@@ -266,6 +266,17 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     undo or tooltip, and doesn't take it. The item folds up and goes, the list stays open, the
     next query is marked. No key removes a query.
 
+63. **`&` joins search chips (AND).** Typed between two chips it joins them and the caret stays
+    on the sign, typed again it takes them apart; at an end of the query it starts a joined
+    chip. Inside a chip it is a character. A click on the sign (pressed and released on it,
+    wherever the pointer went between; a drag started there selects chips as from any gap),
+    Backspace or Delete on it take the chips apart too; arrows stop on it, which lights it (no blink). Chips joined have one
+    match color, and are highlighted only when all of them are found. While the caret is after
+    the last chip a pale hint "& — and" stands by it, moving nothing and adding no row (cut
+    where the field has no room): the
+    key is not the expected one, so rule 9a doesn't forbid it. A space typed between chips
+    starts an empty chip.
+
 ## Filters
 
 33. **The filters panel replaces a quick filter.** No per-column quick filter. Filter files are

@@ -58,6 +58,53 @@
     background: var(--caret-color);
 }
 
+/* The "&" between chips joined by AND; a click takes them apart. The caret there lights the
+   sign itself, which doesn't blink */
+.chip-editor > .gap.joined {
+    width: max-content;
+    margin: 1dip 1dip;
+    padding: 0 3dip;
+    line-height: 1.3em;
+    color: var(--chip-toggle-on);
+    border: 1dip solid transparent;
+    border-radius: 4dip;
+    cursor: default;
+}
+
+.chip-editor > .gap.joined:hover {
+    background: var(--btn-default-hover);
+}
+
+.chip-editor > .gap.joined.caret {
+    width: max-content;
+    margin: 1dip 1dip;
+    background: var(--chip-selected);
+    border-color: var(--border-focus);
+}
+
+/* The hint of "&" after the last chip: it takes what is left of the chip's row, down to nothing,
+   and cuts its text there, so nothing moves and no row is added */
+.chip-editor > .join-hint {
+    width: *;
+    min-width: 0;
+    height: 1.3em;
+    margin: 1dip 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.chip-editor .join-hint-text {
+    margin-left: 4dip;
+    line-height: 1.3em;
+    color: var(--text-label);
+    visibility: hidden;
+}
+
+.chip-editor > .join-hint.shown > .join-hint-text {
+    opacity: 0.6; /* as pale as the placeholder */
+    visibility: visible;
+}
+
 .chip-editor > .placeholder {
     color: var(--text-label);
     opacity: 0.6; /* paler than a label: a hint, not content */
@@ -228,6 +275,11 @@ popup.search-history .history-chip {
     white-space: pre;
     border: 1dip solid var(--chip-border);
     border-radius: 4dip;
+}
+
+popup.search-history .history-and {
+    color: var(--chip-toggle-on);
+    vertical-align: middle;
 }
 
 popup.search-history .history-flag {
