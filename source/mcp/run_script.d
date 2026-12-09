@@ -1,8 +1,8 @@
 //! The tool run_script: a program of the record sets (log_script) over the logs of the session,
-//! run while the call waits, under a time of its own counted from its turn of the agent scans
-//! (mcp/agent_scans), which it holds to its answer; its logs opened, waited for and read as it
-//! names them (mcp/script_logs), its answer written before they are let go (mcp/script_answer). Not a job
-//! of mcp/jobs: a program answers whole or not at all (docs/stories/scripts.md, stage 2).
+//! run while the call waits, under a time of its own counted from its admission to the agent scans
+//! (mcp/agent_scans), its scans taking turns by portions; its logs opened, waited for and read as it
+//! names them (mcp/script_logs), its answer written before they are let go (mcp/script_answer). Not a
+//! job of mcp/jobs: a program answers whole or not at all (docs/stories/scripts.md, stage 2).
 module mcp.run_script;
 
 import core.time : Duration, minutes, seconds;
@@ -95,7 +95,7 @@ private string description(Duration time, size_t tableRows)
         ~ "is the body of a function: it ends with `return` of one record set, a record, a time, a table, windows "
         ~ "of time, spans, a number or null. Calls are "
         ~ "synchronous, no await; no network or console, and no files but the logs it opens. "
-        ~ format!"It runs for %s at most, one at a time with the searches of all agents.\n"(timeText(time))
+        ~ format!"It runs for %s at most, sharing the threads of the scans with the searches of all agents.\n"(timeText(time))
         ~ "  logs(n)                    the log n (the id open_log and list_logs give): not a set; its records are "
         ~ "log.records(), all of them (log.records(from, to): those numbered [from, to), to excluded). Its properties: "
         ~ "number(), count() (how many records it has), growing() (more may come: a stream, a file written on "

@@ -234,7 +234,9 @@ ptable  ←  ptable_text  ←  ui
   `LogOpener` (a lease taken with the time summary asked for, its generation and the clock the
   caller keeps for the log, `OpenedLog`; it throws only a `CoreException`), held to `close()`
   by the owner
-  of the evaluation: one snapshot per log for every operation; `TestEvaluation` for the
+  of the evaluation: one snapshot per log for every operation; before it, a log is described once
+  (`LogDescriber`, `outline`), its clock may be given (`reclock`), `snapshotBy` tells what took the
+  snapshot; `TestEvaluation` for the
   unittests), `leased_log` (`LeasedLog`: a `RecordsLease` taken with its generation by the
   caller, scanned by `scanMatches` (by time: `TimeSearch.spanRuns` and `foldTimes`, records of
   runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own (or `turns`: the scans of AI agents run in
@@ -423,8 +425,8 @@ ptable  ←  ptable_text  ←  ui
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
   session opened it, so it leads to that reading after the log is let go), `mcp/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
-  `LogServer`; it holds the turn of the agent scans from the start of the program to its answer,
-  its time counted from that turn; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
+  `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its
+  scans taking turns by portions, its time counted from its admission; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
   the `LogOpener` and `LogDescriber` of its evaluation over `SessionLogs.leaseForTime` /
   `describe`; what a program opens (`openPath`, `maxOpenedByProgram`, the logs named in every
   answer by `noteOpened`) and waits for (`wait`: polls `SessionLogs.info`, at most
@@ -433,7 +435,7 @@ ptable  ←  ptable_text  ←  ui
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
   for the answer; `yields`: the ring of a stream read needs its room back, asked by the stop of
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
-  a log still loading stops the program unless `partial`; each log read by the
+  a log still loading stops the program at its first value unless `partial` or waited for its records; each log read by the
   zone given to its file in the session, `mcp/log_zones` (`LogZones`, one per session, by path;
   nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
   app); `open_log` and `list_logs` tell it) and `mcp/script_answer`

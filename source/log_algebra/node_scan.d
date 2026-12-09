@@ -418,7 +418,7 @@ bool countNode(ref NodeScanEnv env, const BoundNode root, out size_t count)
 private size_t blockNumbers(ref NodeScanEnv env, const BoundNode root, uint lo, uint hi, uint[] room, ScanStop stop,
     bool onlyCount = false)
 {
-    auto block = BlockContext(env.records);
+    auto block = BlockContext(env.records, env.cancel);
     auto cursor = cursorOf(root, &block, lo, hi);
     size_t n, total;
     for (;;)
@@ -457,19 +457,29 @@ private struct BlockContext
     uint decoded = uint.max;
     bool decodedOk;
     size_t decodes;
+    bool delegate() cancelled;
+    bool stopped; // the block gave up: nothing it found is delivered, its filters match no more
 
     @disable this(this);
 
-    this(Records records)
+    this(Records records, bool delegate() cancelled)
     {
         this.records = records;
+        this.cancelled = cancelled;
     }
 
     // The message of the record `n`, decoded if it is not the one in the slot; false if it can't be decoded
     bool decode(uint n)
     {
+        if (stopped)
+            return false;
         if (decoded != n)
         {
+            if (decodes % stopCheckRecords == stopCheckRecords - 1 && records.givesUp(cancelled))
+            {
+                stopped = true;
+                return false;
+            }
             decoded = n;
             decodedOk = records.decode(n, message);
             ++decodes;
@@ -596,7 +606,7 @@ private final class WhereCursor : BatchCursor
             foreach (candidate; _candidates[0 .. got])
                 if (_block.decode(candidate) && _filter.matches(_block.message))
                     room[n++] = candidate;
-            if (got < want)
+            if (got < want || _block.stopped)
                 break;
         }
         return n;
@@ -979,6 +989,19 @@ unittest
     assert(env.scan(set, narrow) == [200, 30_000], "bound to a narrower reading");
     assert(env.scan(RecordNode.where(set, has("0")), narrow) == [200, 30_000]);
     assert(env.count(set, narrow) == 2);
+}
+
+@("countNode: a stop is seen after stopCheckRecords records read, whatever the filter finds of them")
+unittest
+{
+    auto records = storeOf(bigLog).lease;
+    auto env = Env(records.records);
+    size_t asked;
+    env.env.cancelled = () => ++asked > 1; // cancelled once the block has started; one block: one thread asks
+    size_t counted;
+    assert(!countNode(env.env, bind(RecordNode.where(RecordNode.all(log1), has("no such line")),
+        LogReading(log1, scanBlockLength), env.env.records.columns, "test"), counted));
+    assert(*env.decodes <= 2 * stopCheckRecords, (*env.decodes).to!string);
 }
 
 @("scanNode: a chain of wheres decodes a record once; a record of a set is decoded for the set's records only")

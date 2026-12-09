@@ -1,8 +1,8 @@
 //! The operations of the record sets over computed values, run at once: every record of a log,
-//! the filter-search (where, first, last), the algebra of sets of one log (unite, intersect,
-//! subtract, complement, within spans), cuts (below a length, after or before a record),
-//! slices and positions. The engine is eager: a script narrows the base first, then filters
-//! (docs/stories/record-sets.md, stage 5). An operation over a log asks the evaluation for it
+//! the algebra of sets of one log (unite, intersect, subtract, complement, within spans), cuts (below
+//! a length, after or before a record), slices and positions. A script's sets are trees run by
+//! log_algebra/node_scan (docs/stories/lazy-engine.md): the algebra of computed sets here is what the
+//! tests hold the trees to (docs/stories/record-sets.md, stage 5). An operation over a log asks the evaluation for it
 //! by the document of its values (LogSources) and keeps no state of its own.
 //!
 //! The snapshot invariant: every number of a result is below its snapshot, which is the
