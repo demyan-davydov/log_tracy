@@ -12,6 +12,7 @@ import domain.document_id : DocumentId;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.clock : LogClock;
 import log_algebra.log_ref : LogReading;
+import log_algebra.record_node : RecordNode;
 import domain.time_search : TimeInterval;
 import log_algebra.grouping : CompiledGrouping;
 import log_algebra.key : CompiledKey;
@@ -121,6 +122,13 @@ struct TimedRecord
     long ns;
 }
 
+//! How many records a tree of sets has (LogSource.countTree), and of which reading of the log
+struct TreeCount
+{
+    size_t count;
+    LogReading reading; //!< the reading the tree was run by (log_ref.sharedReading of its leaves and the log)
+}
+
 //! @brief A log as the record sets see it. A scan reads the records of one reading of the log,
 //! held for an evaluation
 interface LogSource
@@ -144,6 +152,19 @@ interface LogSource
     //!   stream needed the room of the records meanwhile; cancelled
     ComputedRecords scan(const ComputedRecords base, const(LogFilter!wchar) filter, size_t limit, Direction direction,
         string where);
+
+    //! @returns the records of the tree `tree` (log_algebra/record_node), up to `limit` of them from its start
+    //!   (`forward`) or from its end (`backward`), found by running the tree at once: no set of any of its steps is
+    //!   made; their reading the one its leaves share with the log now (log_ref.sharedReading), every number
+    //!   from its first to its snapshot
+    //! @param where - the operation of the script that runs the tree, named by its errors
+    //! @throws CoreException: badArgument for a tree of another log or a predicate the log can't take; logClosed
+    //!   for a tree of another generation, or the log closed or lost while scanning; roomNeeded, cancelled as for scan
+    ComputedRecords scanTree(const RecordNode tree, size_t limit, Direction direction, string where);
+
+    //! @returns how many records the tree `tree` has, and its reading; nothing of the records is kept
+    //! @throws CoreException: as for scanTree
+    TreeCount countTree(const RecordNode tree, string where);
 
     //! @returns the records of `base` with a time in one of `intervals`, in the log's own time
     //!   (in order, apart); a record without a time is never one. Time is of
