@@ -52,7 +52,8 @@ export class SearchEditor {
         this.regexErrors = new Map(); // "matchCase\0pattern" -> error
         this.entryText = null; // the text of the chip edited, as it was when the caret came in (Esc)
         this.textAnchor = null; // where a Shift selection inside the edited chip started
-        this.drag = null; // a mouse selection: {anchor} from a gap, {chip, left} from inside a chip
+        // a press: {anchor} selects from a gap, {chip, left} from inside a chip, {toggle} is on a switch of a chip
+        this.drag = null;
         this.bind();
         this.bindHistoryButton();
         this.render();
@@ -804,12 +805,8 @@ export class SearchEditor {
             this.pressSelection = this.chipTextSelection(this.syncedState());
             return false;
         }
+        if (this.pressToggle(evt)) return true;
         const target = evt.target;
-        const toggle = target.closest?.(".chip-toggle");
-        if (toggle) {
-            this.toggle(this.chipIndexOf(toggle), toggle.classList.contains("chip-regex") ? "isRegex" : "matchCase");
-            return true;
-        }
         const synced = this.syncedState();
         // a press on an "&" is in its gap, up to its very edges
         const sign = target.closest?.(".gap.joined");
@@ -866,7 +863,7 @@ export class SearchEditor {
     onDoubleClick(evt) {
         if (!this.ownMouseEvent(evt)) return false;
         if (evt.button !== 0 && evt.button !== undefined) return false;
-        if (this.toggleAt(evt)) return true;
+        if (this.pressToggle(evt)) return true;
         if (evt.shiftKey) return this.onMouseDown(evt);
         if (evt.target.closest?.(".chip")) return false;
         this.endDrag();
@@ -877,12 +874,17 @@ export class SearchEditor {
         return true;
     }
 
-    // A toggle of a chip (Regex, Case) under a second or third press: it switches
-    // again, as a press does (a quick double click on it switches twice)
-    toggleAt(evt) {
+    // A press on a switch of a chip (Regex, Case), the second and third of a quick
+    // series too: it switches on the release (onMouseUp). The press is the
+    // editor's alone: neither the caret nor the selection moves.
+    pressToggle(evt) {
         const toggle = evt.target.closest?.(".chip-toggle");
         if (!toggle) return false;
-        this.toggle(this.chipIndexOf(toggle), toggle.classList.contains("chip-regex") ? "isRegex" : "matchCase");
+        const property = toggle.classList.contains("chip-regex") ? "isRegex" : "matchCase";
+        this.state = this.syncedState(); // the caret of the chip edited, should the focus leave its edit
+        this.endDrag();
+        this.drag = { toggle: { chip: this.chipIndexOf(toggle), property, box: toggle.getBoundingClientRect() } };
+        this.captureDrag();
         return true;
     }
 
@@ -892,7 +894,7 @@ export class SearchEditor {
     onTripleClick(evt) {
         if (!this.ownMouseEvent(evt)) return false;
         if (evt.button !== 0 && evt.button !== undefined) return false;
-        if (this.toggleAt(evt)) return true;
+        if (this.pressToggle(evt)) return true;
         this.endDrag();
         this.textAnchor = null;
         this.entryText = null;
@@ -909,11 +911,19 @@ export class SearchEditor {
         return true;
     }
 
-    // The end of a press made in this editor. Pressed and released on an "&", it
-    // is a click on it, wherever the pointer went between: its chips are taken apart
+    // The end of a press made in this editor. Pressed and released on a switch of a
+    // chip or on an "&", it is a click on it, wherever the pointer went between: the
+    // switch is toggled, the chips of the "&" are taken apart
     onMouseUp(evt) {
         const drag = this.drag;
         this.endDrag();
+        if (drag?.toggle) {
+            const { chip, property, box } = drag.toggle;
+            if (isOver(box, evt)) this.toggle(chip, property);
+            // no click: back to the chip edited if the press took the focus from its edit
+            else if (this.root.state.focus && this.state.pos.gap === undefined) this.placeFocus();
+            return;
+        }
         if (drag?.signBox && isOver(drag.signBox, evt))
             this.go(takeApart(moveTo(this.syncedState(), { gap: drag.anchor })));
     }
@@ -926,6 +936,7 @@ export class SearchEditor {
         // Outside the window the moves of the captured mouse may come without
         // the button state, so only mouseup ends the drag there.
         if (evt.buttons !== undefined && !(evt.buttons & 1) && insideWindow(evt)) return this.endDrag();
+        if (drag.toggle) return; // a press on a switch selects nothing
         const g = this.gapAt(evt.clientX, evt.clientY);
         if (drag.anchor !== undefined) {
             if (this.state.pos.gap === g && this.state.anchor === drag.anchor) return;
