@@ -234,6 +234,19 @@ final class Table
         invalidate();
     }
 
+    /// A line of text at the right of the header, beside the title of the rightmost column, shown only while all of it fits. It takes no
+    /// room of a column and a change of it measures it alone and paints the header again: no row is read, nothing is laid out
+    void setHeaderNote(const(wchar)[] note)
+    {
+        if (!_store.setHeaderNote(note))
+            return;
+        const header = _store.space.regions.header;
+        if (header.h > 0)
+            invalidateArea(header);
+        else
+            invalidate(); // not laid out yet
+    }
+
     /// The table is to be painted again, its rows read again (a flag of the host's painter, a color the model gives a row by the world
     /// outside it): the next paint begins a pass of its own
     void repaint()
@@ -4407,4 +4420,90 @@ unittest
     f.table.rowsArea();
     f.table.rowsArea();
     assert(f.table.stats.cachedRows == read, "the pass is the frame's: asking is not a frame");
+}
+
+version (unittest)
+{
+    import ptable.column : Measured;
+
+    // notes of 10 dips a character, `noteHeight` high; remembers where it painted them and how often it measured
+    private class Noted : Painter
+    {
+        double noteHeight = 16;
+        int measured;
+        Rect[] notes;
+
+        override TableGeometry geometry()
+        {
+            auto g = super.geometry();
+            g.headerHeight = 0;
+            return g;
+        }
+
+        override Measured headerNoteSize(const(wchar)[] note)
+        {
+            ++measured;
+            return Measured(note.length * 10, note.length * 10, noteHeight);
+        }
+
+        override void paintHeaderNote(Canvas canvas, Rect area, const(wchar)[] note)
+        {
+            notes ~= area;
+        }
+    }
+}
+
+@("Table: a header left to the fonts has the room of a taller note, before there is one")
+unittest
+{
+    auto painter = new Noted;
+    painter.noteHeight = 40;
+    auto table = new Table(new NumbersModel(10), new ColumnHost, portsOf(painter));
+    table.resize(400, 200);
+    auto canvas = new RecordingCanvas;
+    table.paint(canvas);
+    Rect title;
+    assert(table.targetRect(PointerTarget.header(0), title) && title.h == 40);
+}
+
+@("Table: a new header note is measured and only the header is painted again: no row is read, nothing is laid out")
+unittest
+{
+    auto painter = new Noted;
+    auto table = new Table(new NumbersModel(10), new ColumnHost, portsOf(painter));
+    table.resize(400, 200);
+    auto canvas = new RecordingCanvas;
+    table.paint(canvas);
+    Rect before;
+    table.targetRect(PointerTarget.header(1), before);
+    const fetches = table.stats.fetches, measured = painter.measured;
+    Rect[] areas;
+    size_t whole;
+    table.events.invalidateArea = (Rect r) { areas ~= r; };
+    table.events.invalidate = () { ++whole; };
+
+    table.setHeaderNote("note"w);
+    assert(areas == [Rect(0, 0, 400, before.h)] && whole == 0);
+    assert(painter.measured == measured + 1 && table.stats.fetches == fetches);
+    table.setHeaderNote("note"w);
+    assert(areas.length == 1 && painter.measured == measured + 1, "the same note: nothing");
+
+    table.paint(canvas);
+    Rect after;
+    table.targetRect(PointerTarget.header(1), after);
+    assert(after == before);
+    assert(painter.notes.length == 1 && painter.notes[0].right == after.right && painter.notes[0].w == 40);
+}
+
+@("Table: a header note that does not fit beside the title of the last column is not painted at all")
+unittest
+{
+    auto painter = new Noted;
+    auto table = new Table(new NumbersModel(10), new ColumnHost, portsOf(painter));
+    table.resize(400, 200);
+    auto canvas = new RecordingCanvas;
+    wchar[100] wide = 'x';
+    table.setHeaderNote(wide[]);
+    table.paint(canvas);
+    assert(painter.notes.length == 0);
 }

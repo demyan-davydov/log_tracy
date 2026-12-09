@@ -3,6 +3,9 @@
 //! cells of the Index, the levels, the anchor marks, the Payload and the groups of rows (a day), written as a `Painter`. Free of Sciter. See docs/stories/painted-table.md.
 module ui.log_table.painter;
 
+import ptable.column : Measured;
+import ptable_text.measurer : TextMeasurer;
+import ptable_text.textcell : TextCell;
 import ptable.column : CellInput, CellLayout, DrawState, GroupInput, HeaderState, TableColumn;
 import ptable_text.columnstyle : alignedX, CellStyle, ColorId, noColor;
 import ptable.layout : ColumnDef;
@@ -17,7 +20,7 @@ import ptable.scrollbar : Orientation, ScrollBarPainter;
 
 import std.algorithm.searching : canFind;
 import std.algorithm.comparison : max, min;
-import std.math : round;
+import std.math : ceil, round;
 
 /// The look of the scroll bar over the edge of the log table (ux.md rule 46): a thin rounded thumb at the edge; under the mouse
 /// (or held) it is as thick as the strip and a semi-transparent track shows under it. The rows show around it.
@@ -125,10 +128,12 @@ final class LogScrollBarPainter : ScrollBarPainter
 class LogPainter : Painter
 {
     private LogLook _look;
+    private TextMeasurer _measurer; // for the note of the header; null: no note
 
-    this(LogLook look)
+    this(LogLook look, TextMeasurer measurer = null)
     {
         _look = look;
+        _measurer = measurer;
     }
 
     this()
@@ -203,6 +208,22 @@ class LogPainter : Painter
     override void paintHeader(Canvas canvas, Rect area)
     {
         canvas.fillRect(area, _palette.header);
+    }
+
+    // The note of the header: one line of its font with the room of a title above and under it
+    override Measured headerNoteSize(const(wchar)[] note)
+    {
+        if (_measurer is null)
+            return Measured.init;
+        const width = note.length ? _measurer.width(LogFont.headerNote, note) : 0;
+        return Measured(width, width, ceil(_measurer.metrics(LogFont.headerNote).lineHeight) + 2 * TextCell.titlePad);
+    }
+
+    override void paintHeaderNote(Canvas canvas, Rect area, const(wchar)[] note)
+    {
+        const metrics = _measurer.metrics(LogFont.headerNote);
+        const baseline = area.y + round((area.h - metrics.lineHeight) / 2 + metrics.ascent);
+        canvas.drawText(LogFont.headerNote, note, area.x, baseline, _palette.headerNote);
     }
 
     // The row under the mouse has a translucent layer of the theme over its background, darker or lighter than whatever it is (a selected,
@@ -925,4 +946,15 @@ unittest
     const state = DrawState(area, area);
     column.draw(canvas, cell, state);
     assert(abs(canvas.textX + 6.43 / 2 - canvas.circleX) < 0.05, "the middle of the glyph is the middle of the circle");
+}
+
+@("LogPainter: the note of the header is a line of its font with the room of a title, drawn in its color; no measurer, no note")
+unittest
+{
+    import ptable_text.testing : FakeMeasurer;
+
+    assert((new LogPainter).headerNoteSize("ab"w) == Measured.init);
+    auto painter = new LogPainter(defaultLogLook(), new FakeMeasurer); // a glyph 10 wide, a line 14
+    assert(painter.headerNoteSize("ab"w) == Measured(20, 20, 20));
+    assert(painter.headerNoteSize(""w).height == 20, "the room of a note before there is one");
 }

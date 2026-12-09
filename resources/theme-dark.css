@@ -68,6 +68,7 @@
     --bg-group-plate: var(--bg-table-header);
     --group-line-color: var(--border-color);
     --text-group-plate: var(--text-main);
+    --text-table-header-note: var(--text-label);
     --bg-row: #1d1d1d; /* every row: no stripes */
     /* The rows the search found, in both tables: a dim warm sand, close to the row's own background */
     --bg-row-found: #292319;

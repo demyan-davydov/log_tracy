@@ -170,6 +170,20 @@ class TableColumn
 
     void drawHeader(Canvas canvas, Rect area, in HeaderState state) {}
 
+    /// Where a note of the size `size` stands beside the title of this column: `area` is the cell of the title, `view` the part of it
+    /// seen; false: no room for all of it. By default at the right of the cell, in the middle of its height
+    bool placeHeaderNote(Rect area, Rect view, in Measured size, out Rect at)
+    {
+        import std.math : round;
+
+        const from = area.x + measureHeader().maxWidth, left = from > view.x ? from : view.x;
+        const right = area.right < view.right ? area.right : view.right;
+        if (right - left < size.maxWidth)
+            return false;
+        at = Rect(right - size.maxWidth, area.y + round((area.h - size.height) / 2), size.maxWidth, size.height);
+        return true;
+    }
+
     /// The size of the head of a group
     Measured measureGroup(in GroupInput group)
     {

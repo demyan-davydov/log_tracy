@@ -231,6 +231,30 @@ final class FramePainter
                 }
             canvas.popClip();
         }
+        if (_store.headerNote.length)
+            paintHeaderNote(canvas, p, panes, row);
+    }
+
+    // The note of the header, beside the title of the column rightmost on the screen, in the part of its cell that is seen
+    private void paintHeaderNote(Canvas canvas, ref const Placements p, ref const Panes panes, ref RowContext row)
+    {
+        if (p.columns.length == 0)
+            return;
+        size_t last = 0;
+        foreach (i, c; p.columns)
+            if (c.x > p.columns[last].x)
+                last = i;
+        const c = p.columns[last];
+        const header = _space.regions.header, strip = panes[c.area];
+        auto ctx = _rows.headerCellAt(row, c);
+        const left = ctx.area.x > strip.x ? ctx.area.x : strip.x;
+        const right = ctx.area.right < strip.right ? ctx.area.right : strip.right;
+        Rect at;
+        if (right <= left || !ctx.column.placeHeaderNote(ctx.area, Rect(left, header.y, right - left, header.h), _store.headerNoteSize, at))
+            return;
+        canvas.pushClip(header); // a header of a fixed height may be lower than the note
+        _painter.paintHeaderNote(canvas, at, _store.headerNote);
+        canvas.popClip();
     }
 
     // A pinned strip casts a shadow over the columns that went under it, from the header down: none while nothing is under it (the line

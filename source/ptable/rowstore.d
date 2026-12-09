@@ -6,7 +6,7 @@ module ptable.rowstore;
 
 version (unittest) import ptable.testing : portsOf;
 import std.algorithm.comparison : max;
-import ptable.column : GroupInput, TableColumn;
+import ptable.column : GroupInput, TableColumn, Measured;
 import ptable.columnhost : ColumnClient, ColumnHost;
 import ptable.columnset : ColumnSet;
 import ptable.layout : ColumnDef, ColumnLayout, LayoutChange, Placements;
@@ -37,6 +37,9 @@ final class RowStore : ColumnClient
 
     /// The rows of `model` in the columns of `host`; `window` lays out the rows on the screen by the widths of the host now and gives
     /// them (null: no window, the titles only are measured)
+    private wstring _note;
+    private Measured _noteSize;
+
     this(TableModel model, ColumnHost host, TablePorts ports, const(RowSlot)[] delegate() window = null)
     {
         _window = window;
@@ -211,13 +214,30 @@ final class RowStore : ColumnClient
             _cache.setFlexWidth(_columns.flexWidth(places()));
     }
 
+    /// The note of the header and its size (`Painter.headerNoteSize`)
+    const(wchar)[] headerNote() const { return _note; }
+    /// ditto
+    Measured headerNoteSize() const { return _noteSize; }
+
+    /// A note of the header; false if it is the one there is. Only the note is measured
+    bool setHeaderNote(const(wchar)[] note)
+    {
+        if (note == _note)
+            return false;
+        _note = note.idup;
+        _noteSize = _painter.headerNoteSize(_note);
+        return true;
+    }
+
     private void refreshColumns()
     {
         _columns.refresh(model.columns());
         foreach (column; _columns.columns)
             column.lookChanged(); // the columns are read again after a change of the look of metrics, of the fonts, or of the columns
-        // the header is as high as the tallest title (and group head: the plate of a group is as high as the header)
-        double tallest = 0;
+        // the header is as high as the tallest title (and group head: the plate of a group is as high as the header) and as the note,
+        // whose height is of its font: there is room for it before there is a note
+        _noteSize = _painter.headerNoteSize(_note);
+        double tallest = _noteSize.height;
         foreach (i, column; _columns.columns)
             tallest = max(tallest, column.measureHeader().height, column.measureGroup(GroupInput.init).height);
         _space.fitHeader(tallest);

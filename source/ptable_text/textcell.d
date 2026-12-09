@@ -10,13 +10,13 @@ import ptable.column : CellInput, CellLayout, DrawState, GroupInput, Measured, T
 import ptable.layout : ColumnDef;
 import ptable.memory : Arena;
 import ptable.ports : Canvas, Color, FontId, LineStyle, Rect, Span;
-import ptable_text.columnstyle : ColumnStyle, Halign, alignOffset, alignedTopInView, alignedX, alignedXInView, noFont;
+import ptable_text.columnstyle : ColumnStyle, Halign, Valign, alignOffset, alignedTopInView, alignedX, alignedXInView, noFont;
 import ptable_text.measurer : FontMetrics, TextMeasurer;
 import ptable_text.runs : eachRun, lineMemo, lineWidth, shown, xAt;
 import ptable_text.texthit : TextSpot, caretInText, rectsInText, unitInText;
 import ptable_text.wrap : LineSpan, firstLineWidth, glyphWidth, maxMeasuredChars, shownEnd, wrapLines;
 
-import std.algorithm.comparison : max;
+import std.algorithm.comparison : max, min;
 import std.conv : to;
 import std.math : ceil, round;
 
@@ -25,11 +25,14 @@ class TextCell : TableColumn
 {
     /// The room left and right of a text, above and under the line of a cell, above and under a title, where the style leaves it
     enum double sidePad = 3, linePad = 1, titlePad = 3;
+    /// The least room between a title and a note of the header
+    enum double noteGap = 12;
 
     ColumnStyle style; /// how its cells, its title and the heads of its groups look
     private TextMeasurer _measurer;
     private Metrics _metrics; // of its fonts, measured at `lookChanged`
     private wstring _title;
+    private double _titleWidth = 0; // of its text, measured by `measureHeader`
     private double[256] _lowAdvances = -1; // the widths of the first 256 glyphs in the font of the cells, -1 not measured yet: most of a log
     private double[dchar] _advances; // of the others (metrics of the font, not content: both kept until the look changes)
     private LineSpan[] _lines; // the lines of the last text wrapped: the scratch of the wrap and its answer
@@ -154,10 +157,26 @@ class TextCell : TableColumn
     {
         const style = this.style.header;
         const textWidth = _measurer !is null ? _measurer.width(headerFont, _title) : 0;
+        _titleWidth = textWidth;
         Measured m;
         m.maxWidth = m.minWidth = style.left(sidePad) + max(textWidth, def.minWidth) + style.right(sidePad); // the least width of the column, as a cell
         m.height = ceil(_metrics.header.lineHeight) + style.top(titlePad) + style.bottom(titlePad);
         return m;
+    }
+
+    /// The note at the right of the title's cell, `noteGap` past the title's text at the least, aligned down by the header style (in
+    /// the middle if it says nothing); false if all of it does not fit in the part seen. By the width `measureHeader` found
+    override bool placeHeaderNote(Rect area, Rect view, in Measured size, out Rect at)
+    {
+        const style = this.style.header;
+        const titleEnd = alignedX(style.halign, area.x, area.w, _titleWidth, style.left(sidePad), style.right(sidePad)) + _titleWidth;
+        const left = max(titleEnd + noteGap, view.x);
+        const right = min(area.right - style.right(sidePad), view.right);
+        if (right - left < size.maxWidth)
+            return false;
+        const valign = style.valign == Valign.inherit ? Valign.middle : style.valign;
+        at = Rect(right - size.maxWidth, area.y + round(alignOffset(valign, area.h, size.height)), size.maxWidth, size.height);
+        return true;
     }
 
     /// The head of a group: one line in the group font of the style, with the room of a title around it
@@ -682,4 +701,28 @@ unittest
         column.draw(new Nothing, cell, state);
     }
     assert(memos.count == 1, "the short cells took places of the row");
+}
+
+@("TextCell: a header note stands at the right of the title's cell, past the title, in the middle unless the header style says")
+unittest
+{
+    import ptable_text.columnstyle : Valign;
+    import ptable_text.testing : TestText;
+
+    auto column = new TestText(ColumnDef("a", "Title", 0)); // a title of 50 from 3
+    column.measureHeader();
+    const area = Rect(100, 0, 200, 40), note = Measured(60, 60, 20);
+    Rect at;
+    assert(column.placeHeaderNote(area, area, note, at) && at == Rect(300 - 3 - 60, 10, 60, 20));
+    column.style.header.valign = Valign.top;
+    assert(column.placeHeaderNote(area, area, note, at) && at.y == 0);
+    column.style.header.valign = Valign.bottom;
+    assert(column.placeHeaderNote(area, area, note, at) && at.y == 20);
+
+    // from the end of the title (153) and a gap of 12 to the padding at the right (297): 132 of room
+    assert(column.placeHeaderNote(area, area, Measured(132, 132, 20), at));
+    assert(!column.placeHeaderNote(area, area, Measured(133, 133, 20), at));
+    // only the part of the cell that is seen counts
+    assert(column.placeHeaderNote(area, Rect(100, 0, 150, 40), note, at) && at.right == 250);
+    assert(!column.placeHeaderNote(area, Rect(240, 0, 60, 40), note, at));
 }

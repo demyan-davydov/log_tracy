@@ -70,6 +70,7 @@
     --bg-group-plate: var(--bg-table-header);
     --group-line-color: var(--border-color);
     --text-group-plate: var(--text-main);
+    --text-table-header-note: var(--text-label);
     --bg-row: #ffffff; /* every row: no stripes */
     /* The rows the search found, in both tables: a pale warm sand, close to white */
     --bg-row-found: #fff7e3;

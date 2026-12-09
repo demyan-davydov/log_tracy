@@ -62,15 +62,19 @@ struct TableHooks
 bool runScript(TableControl control, const(char)[] method, const(SCITER_VALUE)* argv, uint argc, SCITER_VALUE* result)
 {
     auto numbers = new double[argc];
+    auto texts = new const(wchar)[][argc];
     foreach (i; 0 .. argc)
     {
         auto view = SciterValueConstView(&argv[i]);
         int asInt;
         double asDouble;
         numbers[i] = view.tryGet(asInt) ? asInt : view.tryGet(asDouble) ? asDouble : double.nan;
+        const(wchar)[] asText;
+        if (view.tryGet(asText))
+            texts[i] = asText;
     }
     ScriptResult answer;
-    if (!dispatch(control, method, ScriptArgs(numbers), answer))
+    if (!dispatch(control, method, ScriptArgs(numbers, texts), answer))
         return false;
     auto resultView = SciterValueView(result);
     final switch (answer.kind)
@@ -465,6 +469,7 @@ final class LogTableBehavior : SciterEventHandler
         void detach() { _log.table.detach(); }
         void attach() { _log.table.attach(); }
         void hearOver(OverKinds kinds) { _log.table.hostHearsOver(kinds); }
+        void headerNote(const(wchar)[] note) { _log.headerNote(note); }
         void anchorApplied(size_t message, bool moved) { _log.anchorApplied(message, moved); }
         void updateRow(size_t item) { _log.table.updateRow(item); }
         void updateCell(size_t item, size_t column) { _log.table.updateCell(item, column); }

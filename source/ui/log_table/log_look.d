@@ -18,6 +18,7 @@ enum LogFont : FontId
     sign, /// the sign of a refusal pressed on: `monospaceFamily` made big (19pt), the small sign grown
     groupHead, /// the head of a group of rows (the date) on its plate: the header font made bold
     payload, /// the Payload: 10pt, the system's font, or `monospacePayloadFont` when the settings ask for it
+    headerNote, /// the note at the right of the header (`LogTable.headerNote`): 8pt `monospaceFamily`
 }
 
 /// The families of the fonts: the system's (the Payload), the thin monospace one of the other columns, of the sign and of the
@@ -39,6 +40,7 @@ immutable(FontSpec)[] logFonts = [
     FontSpec(monospaceFamily, 19, false, true),
     FontSpec(monospaceFamily, 10, true, true),
     FontSpec(bodyFamily, 10, false, false),
+    FontSpec(monospaceFamily, 8, false, true),
 ];
 
 /// The font of the Payload when the settings ask for a monospace one: the family of the other columns at the size of the Payload
@@ -64,6 +66,7 @@ struct LogPalette
     Color ink = Color(0x33, 0x33, 0x33), selectedInk = Color(0, 0, 0); // the text, and the text of a selected row
     Color row = Color(255, 255, 255), selected = Color(0xc4, 0xdd, 0xfa); // every row one color: no stripes (ux.md 27)
     Color found = Color(0xff, 0xf7, 0xe3), header = Color(0xff, 0xe4, 0xc4);
+    Color headerNote = Color(0x66, 0x66, 0x66); // the note at the right of the header (--text-table-header-note)
     Color border = Color(0xd0, 0xd0, 0xd0), textSelected = Color(0x7f, 0xdc, 0x94);
     Color hover = Color(0, 0, 0, 13); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
     Color currentRow = Color(0x3b, 0x82, 0xd6); // the frame of the row the keys move from (--border-row-current)
