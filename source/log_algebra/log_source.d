@@ -2,7 +2,8 @@
 //! tree of sets (log_algebra/record_node), with a limit and a direction. And its records by time: those in windows of time,
 //! the time of each record of a set, the first and the last time. One implementation reads a
 //! log of domain (log_algebra/leased_log); of domain the engine knows only what names a log
-//! (DocumentId) and a window of time (TimeInterval), not its records or leases. The operations
+//! (DocumentId) and a window of time (TimeInterval); its records and leases are read by leased_log and, for the blocks
+//! of a tree, by log_algebra/node_scan. What a run has computed of its trees is passed along with them (TreeCache). The operations
 //! ask an evaluation for the log of their values (LogSources, log_algebra/evaluation).
 module log_algebra.log_source;
 

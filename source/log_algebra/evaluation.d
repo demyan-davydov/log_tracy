@@ -56,6 +56,7 @@ final class Evaluation : LogSources
     private ScanResources _resources;
     private LeasedLog[DocumentId] _logs;
     private LogDescriber _describe;
+    private DescribedLog[DocumentId] _described; // asked once: its columns don't change within a reading
     private string[DocumentId] _takenBy; // the operation that leased each log
     private LogClock[DocumentId] _clocks; // given by reclock: kept for the lease to come
     private bool _closed;
@@ -82,7 +83,9 @@ final class Evaluation : LogSources
             return LogOutline(leased.columns, leased.reading.clock);
         try
         {
-            auto described = _describe(log);
+            if (log !in _described)
+                _described[log] = _describe(log);
+            auto described = _described[log];
             const clock = log in _clocks ? _clocks[log] : described.clock;
             return LogOutline(described.columns, axisClock(clock, described.columns));
         }
@@ -142,6 +145,7 @@ final class Evaluation : LogSources
             leased.close();
         _logs = null;
         _takenBy = null;
+        _described = null;
         _closed = true;
     }
 }
@@ -176,6 +180,8 @@ version (unittest)
             ++_generations[id];
         }
 
+        size_t described; // how many times a log was described
+
         DescribedLog describe(DocumentId id)
         {
             import log_algebra.core_error : logClosed;
@@ -183,6 +189,7 @@ version (unittest)
             auto store = id in _stores;
             if (store is null)
                 throw logClosed("open", "no log " ~ id.toString ~ " in this test", "open it");
+            ++described;
             auto lease = store.lease;
             return DescribedLog(lease.records.columns, clocks.get(id, LogClock.init));
         }
@@ -253,6 +260,19 @@ unittest
     auto leased = t.evaluation.of(DocumentId(1), "count");
     assert(t.evaluation.snapshotBy(DocumentId(1)) == "count");
     assert(t.evaluation.outline(DocumentId(1), "where") == before);
+}
+
+@("Evaluation.outline: a log is described once, whatever is asked of it before its lease")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
+    foreach (i; 0 .. 3)
+        t.evaluation.outline(DocumentId(1), "where");
+    t.evaluation.reclock(DocumentId(1), LogClock.zoned(120), "setTimeZone");
+    assert(t.evaluation.outline(DocumentId(1), "timeZone").clock.zoneMinutes == 120);
+    assert(t.logs.described == 1);
 }
 
 @("Evaluation.reclock: before the lease, the clock the lease and the outline read by")

@@ -1333,7 +1333,7 @@ unittest
     assert(later.log.scanTree(sevensOf(allOf(later.log)), null, noLimit, Direction.forward, "scan").numbers.array == multiplesOf7(0, 50));
 }
 
-@("LeasedLog.scanTree: a limit stops the scan early, and is no cancel")
+@("LeasedLog.scanTree: a limit stops the scan of a computed set early too")
 unittest
 {
     auto t = TestLog(storeOf(8 * scanBlockLength));

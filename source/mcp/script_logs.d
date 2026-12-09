@@ -36,6 +36,12 @@ private enum pollSlice = 200.msecs;
 //! the thread of the call reads them once the script's has ended
 final class ScriptLogs
 {
+    private static struct Asked
+    {
+        bool loading;
+        MonoTime at;
+    }
+
     // The records of the logs opened, for yields(): replaced whole as a log opens, never changed
     private static final class Watched
     {
@@ -52,6 +58,7 @@ final class ScriptLogs
     private LogInfo[uint] _described; // the logs the program named, as they were then
     private LogInfo[] _byProgram; // those it opened (openLog), as they were then, in that order
     private bool[uint] _partLogs; // read as far as loaded: those waited for records
+    private Asked[uint] _askedLoading; // what loading() said last of each log
     private string _home;
     private AgentScans _scans; // gives the places of the waits; null: waits take none
     private shared Watched _watched; // the records of _opened, for yields() alone: read without a lock; null: none
@@ -156,7 +163,13 @@ final class ScriptLogs
     //! @returns whether the log `log` is still loading: false once the load reached its end, a stream's too
     bool loading(DocumentId log)
     {
-        return !served(log, () => _logs.info(log.toInt, _cancelled)).state.loaded;
+        const now = MonoTime.currTime;
+        if (auto asked = log.toInt in _askedLoading)
+            if (!asked.loading || now - asked.at < pollSlice) // loaded stays loaded; a loop asks the cache
+                return asked.loading;
+        const loading = !served(log, () => _logs.info(log.toInt, _cancelled)).state.loaded;
+        _askedLoading[log.toInt] = Asked(loading, now);
+        return loading;
     }
 
     //! @brief Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
@@ -177,9 +190,12 @@ final class ScriptLogs
         {
             void poll()
             {
-                while (found.isNull && !over)
+                while (found.isNull && !stopped)
                 {
-                    Thread.sleep(min(pollSlice, deadline - MonoTime.currTime));
+                    const left = deadline - MonoTime.currTime; // one look at the clock: a sleep is never negative
+                    if (left <= Duration.zero)
+                        break;
+                    Thread.sleep(min(pollSlice, left));
                     if (!stopped)
                         found = look(log, records);
                 }

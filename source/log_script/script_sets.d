@@ -124,7 +124,9 @@ package Value snapshotMethod(Context context, ref JsRecords self, scope Value[] 
         if (args.length != 0)
             throw badArgument("snapshot", "it takes no arguments",
                 "set.snapshot(): the records of the set as they are now, a set of its own");
-        return records(context, run, force(run, self.node, "snapshot"));
+        // Its numbers are the run's already (TreeCache, or the set it was read of): not counted again
+        const found = force(run, self.node, "snapshot");
+        return records(context, run, RecordNode.of(found.value, found.caveats));
     });
 }
 

@@ -1,7 +1,8 @@
 //! AgentScans: the threads the scans of AI agents run on, apart from the shared pool the
 //! window indexes and filters on, and the turns they take on it: a run (a program, a job) scans
 //! in portions, one portion of the pool at a time of every session, in the order they asked, so an
-//! agent never slows the window down much and a short question doesn't wait for a long scan
+//! agent never slows the window down much and a short question doesn't wait for a long scan. At most
+//! defaultMaxRuns runs are admitted at once, and maxWaiting of them wait for a log at once
 //! (docs/stories/mcp.md, «Потоки: правила»; docs/experiments/2026-12-09-scan-queue.md). Made
 //! once by whoever makes the sessions and given to the tools that scan; finished at the exit,
 //! once the sessions have stopped: it cancels the runs and refuses the others. While a run is
@@ -192,15 +193,23 @@ final class AgentScans : ScanTurns
             ++_waiting;
         }
         scope (exit)
-        {
-            synchronized (_lock)
-            {
-                --_waiting;
-                _changed.notifyAll();
-            }
-        }
+            stopWaiting();
         wait();
         return true;
+    }
+
+    // In a cleanup: plain calls only (ldc for Windows breaks on a synchronized block there)
+    private void stopWaiting() nothrow
+    {
+        _lock.lock_nothrow();
+        --_waiting;
+        try
+            _changed.notifyAll();
+        catch (Exception)
+        {
+            // a waiter looks again every waitSlice
+        }
+        _lock.unlock_nothrow();
     }
 
     //! @brief Runs `scan` as a run that holds the turn from its start to its end, on the pool of the turn: for what

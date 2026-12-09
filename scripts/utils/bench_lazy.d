@@ -1,7 +1,7 @@
 //! Measures what the lazy engine is to be compared with (docs/stories/lazy-engine.md, stage 0;
-//! the notes docs/experiments/2026-12-09-lazy-chains-baseline.md and -scan-queue.md): the chains of
-//! the eager engine on a log (`where` then `count` / `slice`, `first`, `where` with blocks, two
-//! `where`s), what a call per record costs in a stack of filters, and what two scans of two logs
+//! the notes docs/experiments/2026-12-09-lazy-chains-baseline.md and -scan-queue.md): chains of
+//! sets on a log (`where` then `count` / `slice`, `where` with blocks, two `where`s; each step over a set
+//! computed, or one tree), what a call per record costs in a stack of filters, and what two scans of two logs
 //! cost one after the other, together, and in portions. The store of a log is loaded whole from
 //! its mapped file, a LeasedLog over it, a pool of the threads given (the lowest priority, as
 //! AgentScans makes it); one case a process, its repeats inside (cold files: one repeat, the

@@ -686,6 +686,19 @@ unittest
     assert(t.logs.opened == [DocumentId(1): size_t(1)]);
 }
 
+@("runScript: snapshot() counts the memory of its records once")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+    ScriptLimits limits;
+    limits.valueBytes = 12_000; // its 1,714 records take 6,856 bytes: once, not twice
+    const outcome = runScript(`return logs(1).records().where(text(re("[05]$"))).snapshot().count();`,
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    assert(outcome.ok && numberOf(outcome) == 1714, outcome.error.message);
+}
+
 @("runScript: a cancelled program stops")
 unittest
 {
