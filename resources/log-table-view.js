@@ -94,9 +94,11 @@ export class LogTableView {
     }
 
     // A line of text at the right of the header, beside the title of the last column, shown only while all of it fits; "" for none.
-    // Cheap: the header alone is painted again. The table drawn by D keeps it, one attached anew has none
+    // Cheap: the header alone is painted again. The element keeps it for a table that attaches later
     setHeaderNote(text) {
-        this.call("setHeaderNote", String(text));
+        if (this.element.getAttribute("header-note") === text) return;
+        this.element.setAttribute("header-note", text);
+        this.call("setHeaderNote", text);
     }
 
     // ---- what the table gives to the rest of the panel ----

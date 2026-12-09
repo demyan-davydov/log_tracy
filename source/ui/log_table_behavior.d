@@ -192,6 +192,7 @@ final class LogTableBehavior : SciterEventHandler
         // The script may have told it that it is not seen before it was here: its `detach` reached no table then
         if (detachedOf(attributeOf(he, "detached")))
             _log.table.detach();
+        _log.headerNote(attributeOf(he, "header-note").toUTF16); // told before the table was here too
         _log.table.tableHasFocus = elementHasFocus(he); // the element may have it already when the table is made
         if (_hooks.attached !is null)
             _hooks.attached(_control);

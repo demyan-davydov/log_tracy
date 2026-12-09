@@ -26,6 +26,7 @@ private enum string[] builtIn = [
     "edit-history.js",
     "file-formats.css",
     "file-info.js",
+    "view-counts.js",
     "file-types.js",
     "filter-panel.js",
     "fonts/JetBrainsMonoNL-Bold.ttf",

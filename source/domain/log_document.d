@@ -685,6 +685,11 @@ class LogDocument : Document
         return _searchFilter;
     }
 
+    override ViewCounts viewCounts()
+    {
+        return _index.viewCounts();
+    }
+
     //! @brief Gives the pending requests to the index and starts a pass: the
     //! view filter first, since the search runs over the (filtered) main view.
     //! While a pass runs it is only asked to stop: its PassFinished comes here.

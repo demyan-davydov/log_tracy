@@ -352,6 +352,10 @@ class MainWindow : SciterWindow
             // startChipSearch(docId, chipsJson) -> error message, "" on success
             answer(_session.startChipSearch(docParam(), param!string(1)));
             return true;
+        case "getViewCounts":
+            // getViewCounts(docId) -> {total, filtered, shown, searched, found}, null if not open
+            answer(_session.viewCountsJson(docParam()));
+            return true;
         case "getDocumentInfo":
             // getDocumentInfo(docId) -> {name, path, format, bytes, records, descriptions}, null if not open
             answer(_session.documentInfoJson(docParam()));

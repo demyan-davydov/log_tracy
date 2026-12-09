@@ -153,7 +153,8 @@ class Painter
         return Measured.init;
     }
 
-    /// The note of the header in `area`, a place its column found for it (`TableColumn.placeHeaderNote`)
+    /// The note of the header in `area`, a place its column found for it (`TableColumn.placeHeaderNote`), over the title and a head stuck
+    /// over it
     void paintHeaderNote(Canvas canvas, Rect area, const(wchar)[] note)
     {
     }

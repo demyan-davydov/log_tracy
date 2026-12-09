@@ -3,10 +3,9 @@
 //! cells of the Index, the levels, the anchor marks, the Payload and the groups of rows (a day), written as a `Painter`. Free of Sciter. See docs/stories/painted-table.md.
 module ui.log_table.painter;
 
-import ptable.column : Measured;
 import ptable_text.measurer : TextMeasurer;
 import ptable_text.textcell : TextCell;
-import ptable.column : CellInput, CellLayout, DrawState, GroupInput, HeaderState, TableColumn;
+import ptable.column : CellInput, CellLayout, DrawState, GroupInput, HeaderState, Measured, TableColumn;
 import ptable_text.columnstyle : alignedX, CellStyle, ColorId, noColor;
 import ptable.layout : ColumnDef;
 import ui.log_table.marks;

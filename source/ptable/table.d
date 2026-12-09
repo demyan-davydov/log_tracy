@@ -4507,3 +4507,57 @@ unittest
     table.paint(canvas);
     assert(painter.notes.length == 0);
 }
+
+@("Table: a painter that measures no width for the header note draws none")
+unittest
+{
+    final class Unmeasured : Noted
+    {
+        override Measured headerNoteSize(const(wchar)[] note) { return Measured(0, 0, noteHeight); }
+    }
+
+    auto painter = new Unmeasured;
+    auto table = new Table(new NumbersModel(10), new ColumnHost, portsOf(painter));
+    table.resize(400, 200);
+    table.setHeaderNote("note"w);
+    table.paint(new RecordingCanvas);
+    assert(painter.notes.length == 0);
+}
+
+@("Table: the header note stays in the seen part of a wide last column scrolled sideways")
+unittest
+{
+    auto painter = new Noted;
+    auto layout = new ColumnLayout;
+    auto table = new Table(new NumbersModel(10), new ColumnHost(layout), portsOf(painter));
+    table.resize(400, 200);
+    table.paint(new RecordingCanvas);
+    layout.setWidth("text", 3000); // one line a row: the text wider than the table
+    layout.setScrollX(2000);
+    table.setHeaderNote("note"w);
+    table.paint(new RecordingCanvas);
+    assert(painter.notes.length == 1, "scrolled: the note in the seen part of the last column");
+    assert(painter.notes[0].right <= 400);
+}
+
+@("Table: the header note goes to the column whose seen part ends rightmost: a wide last column scrolled past the pinned ones, a pinned one at the right")
+unittest
+{
+    auto painter = new Noted;
+    auto layout = new ColumnLayout;
+    auto table = new Table(new NumbersModel(10), new ColumnHost(layout), portsOf(painter));
+    table.resize(400, 200);
+    table.paint(new RecordingCanvas);
+    table.setHeaderNote("note"w);
+    layout.setPin("n", Pin.left);
+    layout.setWidth("text", 3000);
+    layout.setScrollX(2000); // the text column begins far left of the pinned one
+    table.paint(new RecordingCanvas);
+    assert(painter.notes.length == 1 && painter.notes[0].x > 100, "in the text column, not in the pinned one");
+
+    layout.setPin("n", Pin.right);
+    table.paint(new RecordingCanvas);
+    Rect pinned;
+    assert(table.targetRect(PointerTarget.header(0), pinned));
+    assert(painter.notes.length == 1 || painter.notes[1].x >= pinned.x, "in the column pinned at the right, or none if it has no room");
+}

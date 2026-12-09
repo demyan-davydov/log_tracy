@@ -181,9 +181,12 @@ behaviour: `.ai/knowledge/sciter.md`.
   presses before the table: those are no presses of the dispatcher; whether the table is pressed is `Table.pressed` (no bar widens under it). A new thing (a mark, a part of a cell) is a new `TargetKind` and
   `Table.targetAt`/`targetRect` of it (`targetRect`: the part seen, not under a pinned column); a drag of a thing (a column by its title) would be a listener of the table's own that tracks.
 - A note at the right of the header (`LogTableView.setHeaderNote(text)`, `""` for none): one line in a font of its own
-  (`LogFont.headerNote`, `--text-table-header-note`) in the title's cell of the column rightmost on the screen, shown only while all
-  of it fits past the title. It takes no room of a column; a change measures the note alone and paints the header again
-  (`Table.setHeaderNote`). The header is as high as the note's font needs from the start. A table attached anew has no note.
+  (`LogFont.headerNote`, `--text-table-header-note`) in the title's cell of the column whose seen part ends rightmost (a wide Payload scrolled
+  sideways too), at the right of that part with the right padding of the header, shown only while all of it fits past the title and the
+  head of a group stuck over it (drawn after the heads). It takes no room of a column; a change measures the note alone and paints the header again
+  (`Table.setHeaderNote`). The header is as high as the note's font needs from the start. The element keeps the note (`header-note`)
+  for a table attached later. The panel of a document writes the numbers there (`view-counts.js` over `backend.viewCounts`, on
+  every change of a view): the total, or what the filter shows of it and the percent; found (or anchored) of the main table's rows and the percent.
 
 ## Menu
 

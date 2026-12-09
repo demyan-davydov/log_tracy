@@ -4,9 +4,9 @@
 import { tr, trn } from "./i18n/i18n.js";
 
 // `n` with its digits grouped by three, by a no-break space: read the same in
-// every language (Sciter draws no narrow one, U+202F)
-export function groupDigits(n) {
-    return String(n).replace(/\B(?=(\d{3})+$)/g, " ");
+// every language (Sciter draws no narrow one, U+202F). `separator`: another one
+export function groupDigits(n, separator = "\u00a0") {
+    return String(n).replace(/\B(?=(\d{3})+$)/g, separator);
 }
 
 // A size of `bytes` for people: in bytes below a kilobyte, otherwise in the

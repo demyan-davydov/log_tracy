@@ -23,7 +23,7 @@ import domain.attachments : Attachment, AttachmentBytes, attachmentOf, HeldAttac
 import domain.index.transfers : Transfer, Transfers;
 import utils.background_slot;
 import domain.document_item;
-import domain.document : AnchorRows, AttachmentsChanged, Document, DocumentState, OperationFinished;
+import domain.document : AnchorRows, AttachmentsChanged, Document, DocumentState, OperationFinished, ViewCounts;
 
 import utils.event_bus.event_bus_interface : SignalProducer;
 
@@ -962,6 +962,20 @@ struct LogIndex
     }
 
     // ── The main view ──
+
+    //! How many records the views list, read under one lock: the passes go on between two reads
+    ViewCounts viewCounts() nothrow @nogc
+    {
+        static size_t rows(size_t end, size_t first) { return end > first ? end - first : 0; }
+
+        auto lock = LockGuard(mutex);
+        ViewCounts counts;
+        counts.total = rows(_store.length, _store.first);
+        counts.shown = rows(_views.mainLength(_store.length), _views.mainFirst);
+        counts.found = rows(_views.searchLength, _views.searchFirst);
+        counts.filtered = _views.mainFiltered;
+        return counts;
+    }
 
     size_t mainViewItemsCount() nothrow @nogc
     {
@@ -2109,4 +2123,30 @@ unittest
 
     index.poll();
     assert(!index.sourceExpectsMore && index.complete, "the stream ends with what it has");
+}
+
+@("LogIndex: the counts of the views: every record, those the filter shows, those found with the anchored ones")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.file : remove;
+    import std.format : format;
+
+    enum lines = 1000;
+    const path = writeLines("log_index_counts", lines, (size_t i) => format("line %s%s", i, i % 10 == 0 ? " ten" : ""));
+    scope (exit)
+        remove(path);
+
+    auto index = LogIndex(new FileSource(path), new PlainTextFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    assert(index.viewCounts == ViewCounts(lines, lines, 0, false));
+
+    Anchors anchors;
+    anchors.set(3, true); // listed by the filter and the search whatever they match
+    waitForOperation(index, () => index.runBuildFilterIndex(SearchFilter.fromChips([SearchChip("ten")]), anchors));
+    assert(index.viewCounts == ViewCounts(lines, 101, 1, true), "no search yet: the anchor is listed in the search view");
+    waitForOperation(index, () => index.runBuildSearchIndex(SearchFilter.fromChips([SearchChip("00 ten")]), anchors));
+    assert(index.viewCounts == ViewCounts(lines, 101, 10, true), "lines 100, 200, ... 900 and the anchor");
 }
