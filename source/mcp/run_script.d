@@ -1,7 +1,7 @@
 //! The tool run_script: a program of the record sets (log_script) over the logs of the session,
 //! run while the call waits, under a time of its own counted from its turn of the agent scans
-//! (mcp/agent_scans), which it holds to its answer; its logs opened as it names them
-//! (mcp/script_logs), its answer written before they are let go (mcp/script_answer). Not a job
+//! (mcp/agent_scans), which it holds to its answer; its logs opened, waited for and read as it
+//! names them (mcp/script_logs), its answer written before they are let go (mcp/script_answer). Not a job
 //! of mcp/jobs: a program answers whole or not at all (docs/stories/scripts.md, stage 2).
 module mcp.run_script;
 
@@ -44,12 +44,12 @@ enum size_t maxRows = 200;
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
 //!   what its programs keep between calls in `session`: the values by name, the zones of files
 Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
-    ScriptSession session)
+    ScriptSession session, string home = null)
 {
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
-    auto runner = new ScriptRunner(logs, scans, zone, settings, session);
+    auto runner = new ScriptRunner(logs, scans, zone, settings, session, home);
     Tool tool = {
         name: "run_script", title: "Run a program over logs",
         description: description(settings.time, settings.limits.tableRows),
@@ -78,6 +78,7 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
                 "where": {"type": "string"}, "hint": {"type": "string"}, "line": {"type": "integer"},
                 "column": {"type": "integer"}, "code": {"type": "string"}}},
             "saved": {"type": "string"},
+            "opened": {"type": "array", "items": {"type": "object"}},
             "notes": {"type": "array", "items": {"type": "string"}}}}`),
         annotations: ToolAnnotations(false, false, false),
         run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled),
@@ -93,7 +94,7 @@ private string description(Duration time, size_t tableRows)
     return "Run a short JavaScript program over the logs open in this session and get one answer. The program "
         ~ "is the body of a function: it ends with `return` of one record set, a record, a time, a table, windows "
         ~ "of time, spans, a number or null. Calls are "
-        ~ "synchronous, no await; no files, network or console. "
+        ~ "synchronous, no await; no network or console, and no files but the logs it opens. "
         ~ format!"It runs for %s at most, one at a time with the searches of all agents.\n"(timeText(time))
         ~ "  logs(n)                    the log n (the id open_log and list_logs give): not a set; its records are "
         ~ "log.records(), all of them (log.records(from, to): those numbered [from, to), to excluded). Its properties: "
@@ -101,6 +102,14 @@ private string description(Duration time, size_t tableRows)
         ~ "or not read whole), firstRecordNumber() (of a stream, those before it are gone), columns() (as "
         ~ "get_columns writes them: id, title, kind, time), timeKind() (absolute, local, localnoyear, sinceboot, "
         ~ "none), timeZone(), setTimeZone(minutes)\n"
+        ~ "  openLog(\"/path/a.dlt\")      opens a log as open_log does, ~/ for the home folder: any log file of this "
+        ~ "machine; it stays in the session, the answer names it with its id. A program opens 8 at most\n"
+        ~ "  log.waitLoaded({timeout})  waits until a log is loaded; log.waitRecords(n, {timeout}) until it has records "
+        ~ "up to #n-1 (a stream, a log loading), which is then read as far as loaded. timeout in milliseconds, 60000 "
+        ~ "at most and by default. true: it did; false: the time ran out, or the log won't grow any more. Wait "
+        ~ "before the first value of the log is asked for: the sets may be described before. log.loading(): the "
+        ~ "part loaded, 0 to 1, null once loaded. Open and wait first, read after: a stream read meanwhile may "
+        ~ "need its room back\n"
         ~ "  set.log()                  the log of a set\n"
         ~ "A set is a description: no record is read until a value is asked of it (count(), at(), rank(), a time, a "
         ~ "table, the return), and then the whole chain is done at once: where(p).count() builds no list, "
@@ -243,7 +252,7 @@ private string description(Duration time, size_t tableRows)
         ~ "within them). Only a limited number "
         ~ "of values fit and none is dropped to make room: list_values tells them, forget_value lets one go. A "
         ~ "program that fails keeps nothing.\n"
-        ~ "A log still loading stops the program unless partial is passed. A program over a stream may stop "
+        ~ "A log still loading stops the program at the first value asked of it, unless partial is passed. A program over a stream may stop "
         ~ "because the stream needs the room of the records it reads: run it again, narrower. A wrong argument "
         ~ "throws an error the program may catch (e.name === \"BadArgument\", e.where, e.hint); other errors end it.";
 }
@@ -269,8 +278,12 @@ package final class ScriptRunner
     private ScriptSettings _settings;
     private ScriptSession _session;
 
-    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, ScriptSession session)
+    private string _home;
+
+    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, ScriptSession session,
+        string home = null)
     {
+        _home = home;
         _logs = logs;
         _scans = scans;
         _zone = zone;
@@ -329,19 +342,26 @@ package final class ScriptRunner
         ScriptLogs scriptLogs;
         auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing, null, _settings.limits,
             () => scriptLogs !is null && scriptLogs.yields);
-        scriptLogs = new ScriptLogs(_logs, _session.zones, partial, () => stop.requested);
+        scriptLogs = new ScriptLogs(_logs, _session.zones, partial, () => stop.requested, _home, _scans);
         scope (exit)
             scriptLogs.close();
         // No counter of the records read: nothing tells the progress of a program
         auto evaluation = new Evaluation(&scriptLogs.open, ScanResources(null, null, () => stop.requested,
-            &stop.grown, turns));
+            &stop.grown, turns), &scriptLogs.describe);
         scope (exit)
             evaluation.close(); // first: the leases of the evaluation, then those of the answer
         auto host = ScriptHost(evaluation, stop, _scans.threadPriority, &valueNamed);
         host.zoneGiven = &scriptLogs.giveZone;
+        host.openLog = &scriptLogs.openPath;
+        host.loading = &scriptLogs.loading;
+        host.waitLog = &scriptLogs.wait;
         const outcome = runScript(script, host, _settings.limits);
         if (!scriptLogs.stoppedByLoad.isNull)
-            return loadingAnswer(scriptLogs.stoppedByLoad.get);
+        {
+            auto loading = loadingAnswer(scriptLogs.stoppedByLoad.get);
+            scriptLogs.noteOpened(loading);
+            return loading;
+        }
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
             throw new ToolError("the server is stopping: the program was cancelled");
         const shape = AnswerShape(rows, AnswerShape.init.maxChars, _settings.budget, _zone);
@@ -351,6 +371,7 @@ package final class ScriptRunner
         if (name !is null && outcome.ok && !result.isError)
             noteSaved(result, name, keep(name, outcome.value));
         scriptLogs.mark(result, !result.isError);
+        scriptLogs.noteOpened(result);
         return result;
     }
 
@@ -444,6 +465,110 @@ unittest
     const result = f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(text(re("line 1[0-2] "))).count();`));
     assert(!result.isError && result.text == "3", result.text);
     assert(result.structured["kind"].str == "number" && result.structured["value"].integer == 3);
+}
+
+@("run_script: openLog opens a log of the session, kept in it, and the answer names it")
+unittest
+{
+    import std.file : write;
+    import std.json : JSONValue;
+    import std.path : buildPath;
+
+    auto f = Fixture.make("open_log");
+    scope (exit)
+        f.close();
+    const path = buildPath(f.folder, "opened.log");
+    write(path, "one\ntwo\nthree\n");
+    const code = `const log = openLog(` ~ JSONValue(path).toString ~ `); return log.waitLoaded({timeout: 5000}) `
+        ~ `? log.records().count() : -1;`;
+    const result = f.call(Fixture.program(code, `"partial": true`));
+    assert(!result.isError, result.text);
+    const opened = result.structured["opened"].array;
+    assert(opened.length == 1 && opened[0]["path"].str == path, result.structured.toString);
+    const id = opened[0]["log"].integer;
+    assert(result.text.canFind("Opened log " ~ id.to!string ~ ": " ~ path), result.text);
+    assert(f.logs.info(cast(uint) id).path == path, "it stays in the session");
+}
+
+@("run_script: openLog of a path that can't be opened may be caught, and is said where it is written")
+unittest
+{
+    auto f = Fixture.make("open_bad");
+    scope (exit)
+        f.close();
+    const caught = f.call(Fixture.program(`try { openLog("/no/such/file.log"); } catch (e) { return 7; } return 0;`));
+    assert(!caught.isError && caught.structured["value"].integer == 7, caught.text);
+    const refused = f.call(Fixture.program(`openLog("relative.log"); return 0;`));
+    assert(refused.isError && refused.structured["error"]["where"].str == "openLog", refused.text);
+}
+
+@("run_script: a program opens at most 8 logs, the same one twice counted once")
+unittest
+{
+    import std.file : write;
+    import std.json : JSONValue;
+    import std.path : buildPath;
+
+    auto f = Fixture.make("open_limit");
+    scope (exit)
+        f.close();
+    string paths;
+    foreach (i; 0 .. 9)
+    {
+        const path = buildPath(f.folder, "n" ~ i.to!string ~ ".log");
+        write(path, "line\n");
+        paths ~= JSONValue(path).toString ~ ",";
+    }
+    const result = f.call(Fixture.program(`const p = [` ~ paths ~ `]; for (let i = 0; i < 8; i++) openLog(p[i]); `
+            ~ `openLog(p[0]); openLog(p[8]); return 0;`));
+    assert(result.isError && result.structured["error"]["message"].str.canFind("8"), result.text);
+    assert(result.structured["opened"].array.length == 8, "those opened are named in an error too");
+}
+
+@("run_script: waiting on a loading log: false once the time is out; its records, once as many as asked, are read")
+unittest
+{
+    auto f = Fixture.make("wait");
+    scope (exit)
+        f.close();
+    const id = f.openLoading(20);
+    const timed = f.call(Fixture.program(`return logs(` ~ id ~ `).waitLoaded({timeout: 100}) ? 1 : 0;`));
+    assert(!timed.isError && timed.structured["value"].integer == 0, timed.text);
+    const part = f.call(Fixture.program(`return logs(` ~ id ~ `).loading();`));
+    assert(!part.isError && part.structured["value"].get!double < 1, part.text);
+    const enough = f.call(Fixture.program(`const log = logs(` ~ id ~ `); const s = log.records(); `
+            ~ `return log.waitRecords(20, {timeout: 1000}) ? s.count() : -1;`));
+    assert(!enough.isError && enough.structured["value"].integer == 20, enough.text);
+    assert(enough.structured["partial"].boolean, "read as far as loaded, and said so");
+}
+
+@("run_script: a finished file never has more records: waitRecords says so at once")
+unittest
+{
+    import core.time : MonoTime, seconds;
+
+    auto f = Fixture.make("wait_never");
+    scope (exit)
+        f.close();
+    const id = f.openText(10);
+    const at = MonoTime.currTime;
+    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).waitRecords(1000, {timeout: 50000}) ? 1 : 0;`));
+    assert(!result.isError && result.structured["value"].integer == 0, result.text);
+    assert(MonoTime.currTime - at < 10.seconds);
+}
+
+@("run_script: waitRecords of a stream waits for the records to come")
+unittest
+{
+    auto f = Fixture.make("wait_stream");
+    scope (exit)
+        f.close();
+    const id = f.openStream(10);
+    const none = f.call(Fixture.program(`return logs(` ~ id ~ `).waitRecords(20, {timeout: 100}) ? 1 : 0;`));
+    assert(!none.isError && none.structured["value"].integer == 0, none.text);
+    f.growStream(id, 10, 20);
+    const came = f.call(Fixture.program(`return logs(` ~ id ~ `).waitRecords(20, {timeout: 1000}) ? 1 : 0;`));
+    assert(!came.isError && came.structured["value"].integer == 1, came.text);
 }
 
 @("run_script: a record set answers its count and first rows, as many as asked")

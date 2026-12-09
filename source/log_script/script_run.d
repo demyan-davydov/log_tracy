@@ -3,11 +3,13 @@
 //! one value of the engine or an error (ScriptOutcome). docs/stories/scripts.md.
 module log_script.script_run;
 
+import core.time : Duration;
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : coreErrorOf;
-import log_algebra.log_source : LogSources;
+import log_algebra.clock : LogClock;
+import log_algebra.log_source : LogOutline, LogSources;
 import log_algebra.node_scan : TreeCache;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_api : badArgumentName, force, ScriptRun;
@@ -35,6 +37,16 @@ struct ScriptHost
     //! next programs; null: kept by none. It may throw a CoreException (the log gone). It is
     //! called on the thread of the script, before the log reads its times by the zone
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven;
+    //! Opens the log at a path a program gave (openLog); null: programs of this host open none. It
+    //! throws a CoreException: badArgument for a path that can't be opened. It and the two below are
+    //! called on the thread of the script
+    DocumentId delegate(string path) openLog;
+    //! The part of the log loaded, 0 to 1; null once it is loaded (log.loading()); null: none is loading
+    Nullable!double delegate(DocumentId log) loading;
+    //! Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
+    //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the
+    //! log won't grow any more; null: nothing to wait for. It throws a CoreException for a log gone
+    bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog;
 }
 
 //! What a run gives: a value with the caveats of everything it asked, or an error
@@ -81,6 +93,9 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     run.saved = host.saved;
     run.cache = new TreeCache;
     run.zoneGiven = host.zoneGiven;
+    run.openLog = host.openLog;
+    run.loading = host.loading;
+    run.waitLog = host.waitLog;
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);
     install(context, run);
     auto result = context.tryEval(prefix ~ code ~ "\n})()", "script");
@@ -486,6 +501,18 @@ version (unittest)
         {
             throw fault;
         }
+
+        override LogOutline outline(DocumentId, string)
+        {
+            throw fault;
+        }
+
+        override string snapshotBy(DocumentId) => null;
+
+        override void reclock(DocumentId, LogClock, string)
+        {
+            throw fault;
+        }
     }
 }
 
@@ -622,14 +649,41 @@ unittest
     {
         override LogSource of(DocumentId, string)
         {
+            throw new Exception("read");
+        }
+
+        override LogOutline outline(DocumentId, string)
+        {
             seen = Thread.getThis.priority;
             throw new Exception("seen");
+        }
+
+        override string snapshotBy(DocumentId) => null;
+
+        override void reclock(DocumentId, LogClock, string)
+        {
         }
     };
     runScript("logs(1).records();", ScriptHost(logs, new ScriptStop(10.seconds), Thread.PRIORITY_MIN));
     assert(seen == Thread.PRIORITY_MIN || Thread.PRIORITY_MIN == 0, format!"%s"(seen));
     const refused = errorOf(runScript("return 1;", ScriptHost(logs, new ScriptStop(10.seconds), int.max)));
     assert(refused.kind == ScriptErrorKind.internal, refused.message);
+}
+
+@("runScript: a description of a log's records reads nothing; its first value takes the snapshot")
+unittest
+{
+    foreach (code; ["logs(1);", `const s = logs(1).records().where(text(re("a"))).slice(0, 2);`,
+            "logs(1).columns(); logs(1).timeKind(); logs(1).records(0, 2);"])
+    {
+        auto t = TestEvaluation(testStores());
+        const outcome = runScript(code ~ " return 1;", ScriptHost(t.evaluation, new ScriptStop(5.seconds)));
+        assert(outcome.ok, code ~ ": " ~ outcome.error.message);
+        assert(t.logs.opened.length == 0, code);
+    }
+    auto t = TestEvaluation(testStores());
+    assert(runScript("return logs(1).records().count();", ScriptHost(t.evaluation, new ScriptStop(5.seconds))).ok);
+    assert(t.logs.opened == [DocumentId(1): size_t(1)]);
 }
 
 @("runScript: a cancelled program stops")

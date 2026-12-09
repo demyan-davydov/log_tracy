@@ -6,6 +6,7 @@
 //! aggregates in script_tables.
 module log_script.script_api;
 
+import core.time : Duration;
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.clock : LogClock;
@@ -37,7 +38,7 @@ import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, 
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, withinMethod;
 import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
-    logRecordsMethod, logsFunction, logToJsonMethod, notOfLogMethod, numberMethod, setLogMethod, setOnlyMethods,
+    loadingMethod, logRecordsMethod, logsFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod, logToJsonMethod, notOfLogMethod, numberMethod, setLogMethod, setOnlyMethods,
     setTimeZoneMethod, timeKindMethod, timeZoneMethod;
 import quickjs_ng;
 import std.typecons : Nullable;
@@ -81,6 +82,9 @@ package struct ScriptRun
     private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
     EngineValue delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
+    DocumentId delegate(string path) openLog; //!< opens a log (ScriptHost.openLog); may be null
+    Nullable!double delegate(DocumentId log) loading; //!< the part loaded (ScriptHost.loading); may be null
+    bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
 }
 
 //! A record set of a program: described, run when a value of it is asked for (force)
@@ -133,7 +137,9 @@ package void install(ref Context context, ref ScriptRun run) @system
     log.method!logRecordsMethod("records").method!numberMethod("number").method!logCountMethod("count")
         .method!growingMethod("growing").method!firstRecordNumberMethod("firstRecordNumber")
         .method!columnsMethod("columns").method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
-        .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON");
+        .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON")
+        .method!loadingMethod("loading").method!waitLoadedMethod("waitLoaded")
+        .method!waitRecordsMethod("waitRecords");
     static foreach (op; setOnlyMethods)
         log.method!(notOfLogMethod!op)(op);
     run.classes.log = log.build();
@@ -158,6 +164,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.predicate = context.defineClass!JsPredicate("Predicate")
         .method!andMethod("and").method!orMethod("or").method!notMethod("not").build();
     context.setGlobalFunction!logsFunction("logs");
+    context.setGlobalFunction!openLogFunction("openLog");
     context.setGlobalFunction!colFunction("col");
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
@@ -242,9 +249,8 @@ private Value isTimeComparableFunction(Context context, Value, scope Value[] arg
             auto log = run.classes.log.tryUnwrap(args[i]);
             const id = !set.isNull ? set.get.node.log.log : !log.isNull ? log.get.id
                 : logOf(args[i], op, usage);
-            const reading = run.logs.of(id, op).reading; // the clock now: a set keeps none
-            logs[i] = reading.log;
-            clocks[i] = reading.clock;
+            logs[i] = LogRef(id, 0);
+            clocks[i] = run.logs.outline(id, op).clock; // the clock now: a set keeps none
         }
         return context.make(aligned(logs[0], clocks[0], logs[1], clocks[1]));
     });
@@ -448,7 +454,7 @@ package void hold(ref ScriptRun run, size_t bytes)
 // The clock the log `log` is read by now: a set keeps none
 package LogClock clockNow(ref ScriptRun run, const LogRef log)
 {
-    return run.logs.of(log.log, "clock").reading.clock;
+    return run.logs.outline(log.log, "clock").clock;
 }
 
 // Refuses a predicate the log of `node` can't take, where it is written: the tree is run later
@@ -456,7 +462,7 @@ package void checkPredicate(ref ScriptRun run, const RecordNode node, const Pred
 {
     import log_algebra.predicate : compile;
 
-    compile(p, run.logs.of(node.log.log, op).columns, op);
+    compile(p, run.logs.outline(node.log.log, op).columns, op);
 }
 
 //! @returns the records of the set `node`, all of them, computed now (kept for the run), with their caveats
@@ -570,7 +576,7 @@ private ModelValue valueOf(ref ScriptRun run, ref Value v, string op)
 }
 
 // The string at `at` of a call of `count` arguments
-private string stringOf(ref ScriptRun run, scope Value[] args, size_t at, size_t count, string op, string usage)
+package string stringOf(ref ScriptRun run, scope Value[] args, size_t at, size_t count, string op, string usage)
 {
     if (args.length != count || !args[at].isString)
         throw badArgument(op, "it takes strings", usage);

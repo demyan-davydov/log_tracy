@@ -259,8 +259,10 @@ final class SessionLogs
     //! @param path - absolute and normalized: as a model's path is resolved
     //!   (mcp/arguments.resolvePath); a file, or a file of an archive by its path in it
     //!   (utils/archive/archive_path), never a stream
+    //! @param cancelled - checked while it waits for the store's thread, as of leaseForTime; the file being
+    //!   read there is not stopped
     //! @throws ToolError if the file can't be opened, with why
-    LogInfo open(string path)
+    LogInfo open(string path, scope bool delegate() cancelled = null)
     {
         import std.file : exists, isDir;
         import utils.archive.archive : archiveKindAt, holdsFiles;
@@ -304,7 +306,7 @@ final class SessionLogs
                     destroy(doc); // opened, but not the store's: nobody else closes it
                 failure = e;
             }
-        });
+        }, cancelled);
         if (failure !is null)
             throw new ToolError("can't open " ~ resolved ~ ": " ~ english(uiTextOf(failure)));
         _logs ~= Entry(hold, resolved, _now(), generation, stamp);
@@ -314,12 +316,24 @@ final class SessionLogs
 
     //! @returns the log `id` of the session now
     //! @throws ToolError if the session has no such log, naming those it has
-    LogInfo info(uint id)
+    //! @param cancelled - as of leaseForTime
+    LogInfo info(uint id, scope bool delegate() cancelled = null)
     {
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        return infoOf(_logs[indexOf(id)]);
+        return infoOf(_logs[indexOf(id)], null, cancelled);
+    }
+
+    //! @brief info(id) for a reader by time that reads no record yet: the time summary of the
+    //! log is asked for (Document.wantTimeSummary), as leaseForTime
+    //! @param cancelled - as of leaseForTime
+    LogInfo describe(uint id, scope bool delegate() cancelled = null)
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return infoOf(_logs[indexOf(id)], (Document doc) { doc.wantTimeSummary(); }, cancelled);
     }
 
     //! @returns a lease of the records of the log `id` loaded so far, to read on this

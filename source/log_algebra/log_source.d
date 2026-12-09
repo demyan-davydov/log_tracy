@@ -222,10 +222,28 @@ interface LogSource
     bool edgeTime(const ComputedRecords set, Direction direction, out long ns, string where);
 }
 
+//! What a description of a set needs of its log, none of its records
+struct LogOutline
+{
+    const(ColumnInfo)[] columns;
+    LogClock clock; //!< of the log, read as the first Time column of `columns`
+}
+
 //! @brief The logs of an evaluation, by their documents: an operation asks for the log of its
 //! values here (several logs for an operation across logs)
 interface LogSources
 {
+    //! @returns what a description of a set needs of the log `log`, its records not read: no snapshot is taken
+    //! @throws CoreException: as of()
+    LogOutline outline(DocumentId log, string where);
+
+    //! @returns the operation that took the snapshot of the log `log` (the first of() of it); null if none has
+    string snapshotBy(DocumentId log);
+
+    //! @brief Reads the times of the log `log` by `clock` from now on (LogSource.reclock), its snapshot taken or not
+    //! @throws CoreException: as of(), when the snapshot is taken
+    void reclock(DocumentId log, LogClock clock, string where);
+
     //! @returns the log `log` as this evaluation reads it: the same reading for every operation
     //! @param where - the operation that asks, named by its errors
     //! @throws CoreException: logClosed for a log no longer there or the evaluation over;

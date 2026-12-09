@@ -69,6 +69,7 @@ final class AgentScans : ScanTurns
     private ulong _lastId; // of the waits for a turn: a number each
     private ulong[] _queue; // the waits for a turn, in the order they began
     private size_t _active; // the runs admitted
+    private size_t _waiting; // those of them that wait for a log
     private shared bool _finishing; // set before the runs end: they see it at once
     private bool _finished;
     private Holders _fullSpeed;
@@ -168,6 +169,37 @@ final class AgentScans : ScanTurns
         }
         auto speed = FullSpeed.hold("an AI agent reads a log", _fullSpeed);
         scan(this);
+        return true;
+    }
+
+    //! The most runs that wait for a log at once: a waiting run keeps its place among the admitted, the others
+    //! stay for those that scan
+    enum size_t maxWaiting = 2;
+
+    //! @brief Runs `wait`, a wait of an admitted run for a log, once fewer than maxWaiting wait. It takes no turn
+    //! @param cancelled - checked while it waits for a place: once true it leaves without running `wait`
+    //! @returns true if `wait` ran
+    bool waiting(scope void delegate() wait, scope bool delegate() cancelled)
+    {
+        synchronized (_lock)
+        {
+            while (_waiting >= maxWaiting)
+            {
+                if (cancelled())
+                    return false;
+                _changed.wait(waitSlice);
+            }
+            ++_waiting;
+        }
+        scope (exit)
+        {
+            synchronized (_lock)
+            {
+                --_waiting;
+                _changed.notifyAll();
+            }
+        }
+        wait();
         return true;
     }
 
@@ -401,6 +433,21 @@ unittest
     scans.finish(); // would wait forever if the scan weren't cancelled
     assert(atomicLoad(stoppedByCancel), "it waited for the scan to end");
     scanning.join();
+}
+
+@("AgentScans.waiting: two runs wait at once; a third waits for a place until cancelled")
+unittest
+{
+    auto scans = new AgentScans(AgentPool.init);
+    scope (exit)
+        scans.finish();
+    bool never() => false;
+    bool third, inside;
+    assert(scans.waiting({
+        assert(scans.waiting({ third = scans.waiting({ inside = true; }, () => true); }, &never));
+    }, &never));
+    assert(!third && !inside);
+    assert(scans.waiting({ inside = true; }, &never) && inside, "the places were given back");
 }
 
 @("AgentScans: a scan waiting for its turn leaves the queue once cancelled")
