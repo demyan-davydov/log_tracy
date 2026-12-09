@@ -209,7 +209,11 @@ behaviour: `.ai/knowledge/sciter.md`.
   the system out; after Settings in the list of the button. The version it shows is the file
   `VERSION` built in (`ui/app_version`, `backend.appVersion`). It names Sciter and PCRE2 as their
   licenses ask; the full licenses of the libraries are `THIRD-PARTY-NOTICES.txt`, which `dist`
-  puts into every distribution (`noticesFile` of `scripts/build.mjs`).
+  puts into every distribution (`noticesFile` of `scripts/build.mjs`). "Check for Updates" there,
+  only when pressed (never at start), asks GitHub's API for the latest release
+  (`platform.fetchJson`, Sciter's `fetch`) and shows right of the button what
+  `resources/update-check.js` makes of it: the latest is installed, a newer one with a link to the
+  page of its tag (made of the tag, not of the answer's URL), or a failure.
 - A label that follows the state of the window is given by `MenuState` (`appMenu(platform, tr,
   state)`, kept by `AppSession`): the native item is retitled (`retitleAppMenu`), the list of the
   button drawn again from `backend.menu()`.

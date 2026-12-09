@@ -121,6 +121,7 @@ private enum string[] builtIn = [
     "theme-choice.js",
     "theme.js",
     "throttle.js",
+    "update-check.js",
     "view-table.js",
     "win-frame.css",
     "window-frame.js",

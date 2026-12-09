@@ -115,7 +115,7 @@ int main()
 	// (checked on macOS, 6.0.5.5): its modules, @env (the language of the system), the
 	// clipboard, the screens of Window (the saved frame), the dialogs of Settings and of a
 	// rule (Window.this.modal), the file dialog opening (selectFile), SciterEval of the debug
-	// channel. Not checked: the path selectFile gives once a file is chosen, Windows, Linux.
+	// channel, fetch of an https URL (the check for updates, 6.0.5.8). Not checked: the path selectFile gives once a file is chosen, Windows, Linux.
 	// A new need gets its flag here, with why.
 	sciterApi().SciterSetOption(null, SCITER_RT_OPTIONS.SCITER_SET_SCRIPT_RUNTIME_FEATURES, 0);
 
