@@ -47,7 +47,8 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.key : Key;
 import log_algebra.leased_log : LeasedLog, ScanResources;
 import log_algebra.log_ref : LogRef;
-import log_algebra.log_source : LogSource, LogSources;
+import log_algebra.log_source : Direction, LogSource, LogSources, noLimit;
+import log_algebra.record_node : RecordNode;
 import log_algebra.numbers : RecordNumbers, Run;
 import log_algebra.operations : first, slice, where, within;
 import log_algebra.predicate : compile, Predicate;
@@ -410,6 +411,25 @@ string delegate() caseOf(Setup s, string kase)
                 const set = first(logs, all, predicateOf(parts[2]), 5).value.numbers;
                 return format!"%s records, last %s"(set.length, set.length ? set.at(set.length - 1) : -1);
             };
+        // The tree of the plan (stage 2): run at once, no set of a step made
+        case "tree-count":
+            return () => format!"%s records"(s.log.countTree(RecordNode.where(RecordNode.all(s.log.reading),
+                predicateOf(parts[2])), "where").count);
+        case "tree-first5":
+            return () {
+                const set = s.log.scanTree(RecordNode.where(RecordNode.all(s.log.reading), predicateOf(parts[2])), 5,
+                    Direction.forward, "first").numbers;
+                return format!"%s records, last %s"(set.length, set.length ? set.at(set.length - 1) : -1);
+            };
+        case "tree-slice5":
+            return () {
+                const set = s.log.scanTree(RecordNode.slice(RecordNode.where(RecordNode.all(s.log.reading),
+                    predicateOf(parts[2])), 0, 5), noLimit, Direction.forward, "slice").numbers;
+                return format!"%s records, %s"(set.length, set.length ? set.at(set.length - 1) : -1);
+            };
+        case "tree-where2":
+            return () => format!"%s records"(s.log.countTree(RecordNode.where(RecordNode.where(RecordNode.all(
+                s.log.reading), predicateOf(parts[2])), predicateOf(parts[3])), "where").count);
         case "and":
             return () => format!"%s records"(where(logs, all, Predicate.allOf(predicateOf(parts[2]),
                 predicateOf(parts[3]))).value.numbers.length);
@@ -443,6 +463,22 @@ string delegate() caseOf(Setup s, string kase)
                 const inside = within(all, spans);
                 const set = where(logs, inside, predicateOf(parts[2])).value.numbers;
                 return format!"%s records, inside %s"(set.length, inside.value.numbers.length);
+            };
+        case "tree-post":
+            // the filter over every record meets the set of the spans: a leapfrog the filter leads
+            return () {
+                const spans = spansOf;
+                const inside = within(all, spans).value;
+                return format!"%s records"(s.log.countTree(RecordNode.intersect(RecordNode.where(RecordNode.all(
+                    s.log.reading), predicateOf(parts[2])), RecordNode.of(inside)), "where").count);
+            };
+        case "tree-pre":
+            // the filter over the records of the spans only
+            return () {
+                const spans = spansOf;
+                const inside = within(all, spans).value;
+                return format!"%s records"(s.log.countTree(RecordNode.where(RecordNode.of(inside),
+                    predicateOf(parts[2])), "where").count);
             };
         default:
             throw new Exception("no within " ~ parts[1]);

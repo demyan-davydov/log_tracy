@@ -236,7 +236,8 @@ ptable  ←  ptable_text  ←  ui
   of the evaluation: one snapshot per log for every operation; `TestEvaluation` for the
   unittests), `leased_log` (`LeasedLog`: a `RecordsLease` taken with its generation by the
   caller, scanned by `scanMatches` (by time: `TimeSearch.spanRuns` and `foldTimes`, records of
-  runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own,
+  runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own (or `turns`: the scans of AI agents run in
+  portions, each on the pool of its own turn of `mcp/agent_scans`; `utils/parallel_scan` `ScanTurns`/`Portions`),
   progress, cancel, and `grown`: the passes that build a value a record or a group (`group`,
   `timeCounts`, `timesOf`, `keyedTimesOf`, `mark`, `rowsOf`) tell it their growth (`PassGrowth`:
   groups, rough bytes) after each block, on the thread of the pass, and stop as for a cancel on
@@ -245,7 +246,18 @@ ptable  ←  ptable_text  ←  ui
   lease asked for its room (`Records.yields`), else `cancelled`), `predicate` (`Predicate`, a description: and, or, not over conditions
   (`ModelCondition`) and regexes of the portable dialect, checked when made and again by
   `compile`, which resolves it against a log's columns into `CompiledPredicate`, a
-  `LogFilter`: the cheap checks first in and and in or), `operations` (the engine is eager: run at once
+  `LogFilter`: the cheap checks first in and and in or), `record_node` (`RecordNode`: a set of records of
+  one log described, not computed: leaves (every record of a reading, the numbers of a computed set with
+  its caveats), `where` (a `where` of a `where` is one by `allOf`), and, or, minus and `slice`, a barrier
+  by position; the readings shared when it is built as `operations` share them; `caveatsOf` says what the
+  operations over computed sets would have marked in the result, judged by the leaves) and `node_scan` (a
+  tree run on the records of a log: `bind` to the reading and the columns, then `scanNode` (all numbers, or
+  the first or last few) and `countNode` over blocks of the numbers; in a block the tree is a chain of
+  batch cursors, `where` decodes through one slot shared by the chain, `and`/`or`/`minus` read their
+  sources by `Buffered` (64 numbers, 8 after a skip) and leap with `skipTo`; the stretch the numbers of a
+  tree can be in is run only; `LogSource.scanTree` / `countTree` run slices first, to the position each
+  ends at; the eager `where` / `first` / `last` below stay until the script is lazy, stage 3 of
+  `docs/stories/lazy-engine.md`), `operations` (the engine is eager: run at once
   over computed values, a script narrows the base, then filters; no state of their own:
   `rebound` (a set kept from an earlier evaluation as this one reads its log: another generation
   is `logClosed`, another clock is none (a set keeps no clock), the records before the first left are cut and marked, undecided if the log may have
@@ -502,9 +514,10 @@ ptable  ←  ptable_text  ←  ui
   cancelled; stopped and let go when the ring needs its room (`JobWork.yields`): its call answers
   what was found, `stopped` in the data, or `logs.roomError` if nothing was); its thread waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
-  the settings: half the cores, the lowest priority, full speed by default), one scan at a
-  time of every session. `mcp/run_script` is no job: it holds that turn for the whole
-  program and its answer, its call waiting. A call asks its
+  the settings: half the cores, the lowest priority, full speed by default), the scans of every
+  session taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
+  admitted at once. `mcp/run_script` is no job: its program is a run of its own, its call waiting;
+  a scan of a run takes a turn per portion, so a short question doesn't wait for a long scan. A call asks its
   job the same way in every tool (`mcp/job_call.callJob`: pick up or prepare and start, wait,
   errors, answer); the work of a job is a `ToolWork` with a lock of its own over what it found:
   `PreparedSearch` (numbers found, keyed by `SearchQuery.scanKey`, answered from any start
@@ -1111,7 +1124,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     pool of its own, and folds likewise. An optional `ScanProgress` counts the positions of
     the blocks scanned to their end in any order, ahead of what is delivered in order (a block
     waits for the ones before it): the MCP tools report it as `looked_at` beside the in-order
-    range, which alone sets `next` and what is shown;
+    range, which alone sets `next` and what is shown. A scan's blocks have one frame with the folds
+    (`block_loop`: the loop of positions, the check of a stop every `stopCheckRecords`, the
+    progress; `scanMatches`, `foldRecords` and `foldTimes` give it the body of a block as a template
+    argument). A scan in portions drains the blocks in flight at the end of a portion and starts none
+    (`utils/parallel_scan.portioned`): no block is scanned twice, a portion runs over its time by the
+    blocks in flight;
   - `foldRecords` (`record_fold`): the parallel fold of a range over `Records`, for another
     reader (a count by a value, the first and the last record of a group): each block folds
     into an accumulator of its own, merged in the order of the blocks (`parallelFold` of

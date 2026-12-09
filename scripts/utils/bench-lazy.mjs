@@ -60,16 +60,17 @@ export function cases(series) {
     const add = (s, log, name) => list.push({ series: s, log, name });
     if (series.includes("chains")) {
         for (const p of ["rare", "mid", "freq", "regex"]) {
-            for (const kind of ["count-numbers", "count-only", "slice5", "first5"]) add("chains", "dlt", `chain:${kind}:${p}`);
+            for (const kind of ["count-numbers", "count-only", "slice5", "first5", "tree-count", "tree-slice5", "tree-first5"]) add("chains", "dlt", `chain:${kind}:${p}`);
         }
         for (const p of ["rare-level", "mid-level", "freq-level"]) {
             for (const kind of ["count-numbers", "count-only"]) add("chains", "dlt", `chain:${kind}:${p}`);
         }
-        for (const p of ["late", "none"]) add("chains", "dlt", `chain:first5:${p}`);
+        for (const p of ["late", "none"]) for (const kind of ["first5", "tree-first5"]) add("chains", "dlt", `chain:${kind}:${p}`);
         for (const [a, b] of [["rare", "freq"], ["mid", "freq"], ["rare", "mid"]]) {
             add("chains", "dlt", `chain:and:${a}:${b}`);
             add("chains", "dlt", `chain:where2:${a}:${b}`);
             add("chains", "dlt", `chain:where2:${b}:${a}`);
+            add("chains", "dlt", `chain:tree-where2:${a}:${b}`);
         }
         for (const p of ["rare", "mid", "freq"]) {
             for (const kind of ["count-numbers", "count-only", "first5"]) add("chains", "text", `chain:${kind}:${p}`);
@@ -80,6 +81,8 @@ export function cases(series) {
             for (const p of ["mid", "freq"]) {
                 add("chains", "dlt", `within:post:${p}:${blocks}`);
                 add("chains", "dlt", `within:pre:${p}:${blocks}`);
+                add("chains", "dlt", `within:tree-post:${p}:${blocks}`);
+                add("chains", "dlt", `within:tree-pre:${p}:${blocks}`);
             }
         }
     }
