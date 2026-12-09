@@ -1,8 +1,9 @@
-// The chip search editor: a query of chips joined by OR on a Sciter element.
-// Every chip is its own single-line edit (behavior: edit), so the caret, the
-// selection and the word moves inside a chip are the text field's own; the
-// caret between chips is drawn here. What the keys do is decided by the pure
-// functions of search-editing.js, this module only binds them to the DOM.
+// The chip search editor: a query of chips on a Sciter element, joined by OR, or
+// by AND where an "&" stands between them. Every chip is its own single-line edit
+// (behavior: edit), so the caret, the selection and the word moves inside a chip
+// are the text field's own; the caret between chips is drawn here. What the keys
+// do is decided by the pure functions of search-editing.js, this module only
+// binds them to the DOM.
 // Story: docs/stories/advanced-search.md.
 
 import * as platform from "platform.js";
@@ -13,7 +14,8 @@ import { translateTree } from "i18n/dom.js";
 import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
     sameQuery, assignColors, historyIndex, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, deleteSelection, insertChips,
-    contextMenuItems, replaceInChip, selectChip, selectChipLeftOf,
+    contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
+    backspaceInChip,
 } from "search-editing.js";
 import { formatQuery, parseQuery, makeChip, pastedText } from "search-query.js";
 import { EditHistory } from "edit-history.js";
@@ -71,7 +73,7 @@ export class SearchEditor {
 
     // The chips the search runs with (their colors are no part of the query)
     searchChips() {
-        return searchChips(this.state.chips).map(({ text, isRegex, matchCase }) => ({ text, isRegex, matchCase }));
+        return searchChips(this.state.chips).map(chip => makeChip(chip.text, chip));
     }
 
     // The match colors of the chips the search runs with, in the same order
@@ -139,7 +141,7 @@ export class SearchEditor {
         if (!next) return;
         const colored = assignColors(next.chips, matchColorCount); // a new chip gets its color
         if (colored !== next.chips) next = { ...next, chips: colored };
-        if (!sameQuery(this.state.chips, next.chips)) this.history.record(this.state, kind);
+        if (!sameQuery(this.state.chips, next.chips)) this.history.record(closeEmpty(this.state), kind);
         else this.history.breakMerge();
         const enteredChip = next.pos.gap === undefined
             && (this.state.pos.gap !== undefined || this.state.pos.chip !== next.pos.chip);
@@ -161,7 +163,9 @@ export class SearchEditor {
         root.innerHTML = "";
         const { chips } = this.state;
         for (let i = 0; i <= chips.length; i++) {
-            root.append(<span class="gap" data-gap={i}></span>);
+            // the gap inside a group shows its "&"
+            if (chips[i]?.withPrevious) root.append(<span class="gap joined" data-gap={i}>{"&"}</span>);
+            else root.append(<span class="gap" data-gap={i}></span>);
             if (i === chips.length) break;
             const chip = chips[i];
             root.append(<span class={`chip ${matchColorClass(chip.color ?? i)}`} data-chip={i}>
@@ -173,6 +177,8 @@ export class SearchEditor {
         }
         if (chips.length === 0)
             root.append(<span class="placeholder" data-tr="Search in payload" />);
+        else
+            root.append(<span class="join-hint"><span class="join-hint-text" data-tr="& — and" /></span>);
         translateTree(root); // marked: a language change translates them in place, the editor kept
         this.markState();
     }
@@ -206,7 +212,11 @@ export class SearchEditor {
         const caretShown = focused && !range && pos.gap !== undefined;
         const gaps = this.root.$$(".gap");
         gaps.forEach((el, g) => el.classList.toggle("caret", caretShown && pos.gap === g));
-        this.blinkCaret(caretShown ? gaps[pos.gap] : null);
+        // on an "&" the sign itself is lit: a blink would hide it
+        const blinking = caretShown && !chips[pos.gap]?.withPrevious;
+        this.blinkCaret(blinking ? gaps[pos.gap] : null);
+        // the hint of "&", while the caret is after the last chip
+        this.root.$(".join-hint")?.classList.toggle("shown", caretShown && pos.gap === chips.length);
         this.root.classList.toggle("focused", focused);
     }
 
@@ -272,7 +282,7 @@ export class SearchEditor {
             mousemove: evt => {
                 if (this.drag && !this.isInside(evt.target)) this.onMouseMove(evt);
             },
-            mouseup: () => this.endDrag(),
+            mouseup: evt => this.onMouseUp(evt),
         };
         for (const [name, handler] of Object.entries(this.documentHandlers)) document.on(name, handler);
         this.bindContextMenu();
@@ -320,7 +330,7 @@ export class SearchEditor {
         if (i < 0) return;
         const chips = [...this.state.chips];
         chips[i] = { ...chips[i], text: edit.value };
-        if (!sameQuery(this.state.chips, chips)) this.history.record(this.state, `type ${i}`);
+        if (!sameQuery(this.state.chips, chips)) this.history.record(closeEmpty(this.state), `type ${i}`);
         this.state = { chips, pos: { chip: i, offset: edit.edit.selectionStart } };
         markEdgeSpaces(edit, edit.value);
         this.onEdited?.();
@@ -368,10 +378,16 @@ export class SearchEditor {
                 if (this.entryText === null) return false;
                 return this.cancelChip();
             case "Backspace":
-            case "Delete":
-                if (!inGap) return false;
-                this.go(deleteInGap(this.state, evt.code === "Backspace" ? "backspace" : "delete"));
+            case "Delete": {
+                if (inGap) {
+                    this.go(deleteInGap(this.state, evt.code === "Backspace" ? "backspace" : "delete"));
+                    return true;
+                }
+                const next = evt.code === "Backspace" ? backspaceInChip(this.state) : null;
+                if (!next) return false; // the edit's own key
+                this.go(next);
                 return true;
+            }
         }
         if (!key) return false;
         if (evt.shiftKey) return this.extendKey(key, line);
@@ -507,12 +523,14 @@ export class SearchEditor {
         const items = queries.map((query, i) =>
             <div class="history-item" data-query={i}>
                 <div class="history-chips">
-                    {assignColors(query, matchColorCount).map(chip =>
-                        <span class={`history-chip ${matchColorClass(chip.color)}`}>
+                    {assignColors(query, matchColorCount).flatMap(chip => {
+                        const shown = <span class={`history-chip ${matchColorClass(chip.color)}`}>
                             {chip.isRegex ? <span class="history-flag flag-mark">.*</span> : ""}
                             {chip.matchCase ? <span class="history-flag flag-mark">Aa</span> : ""}
                             <span class={chip.isRegex ? "history-text regex" : "history-text"}>{chip.text}</span>
-                        </span>)}
+                        </span>;
+                        return chip.withPrevious ? [<span class="history-and">{"&"}</span>, shown] : [shown];
+                    })}
                 </div>
                 <span class="history-remove icon-close"></span>
             </div>);
@@ -753,7 +771,8 @@ export class SearchEditor {
         if (evt.ctrlKey || evt.metaKey) return false;
         if (this.state.pos.gap === undefined) return false; // typed into the chip by its edit
         const next = typeInGap(this.state, char);
-        this.go(next, `type ${next.pos.chip}`); // the typing goes on in the new chip
+        // the typing goes on in the new chip; an "&" between chips is a step of its own
+        this.go(next, next.pos.chip === undefined ? null : `type ${next.pos.chip}`);
         return true;
     }
 
@@ -792,7 +811,9 @@ export class SearchEditor {
             return true;
         }
         const synced = this.syncedState();
-        const g = this.gapAt(evt.clientX, evt.clientY);
+        // a press on an "&" is in its gap, up to its very edges
+        const sign = target.closest?.(".gap.joined");
+        const g = sign ? parseInt(sign.getAttribute("data-gap")) : this.gapAt(evt.clientX, evt.clientY);
         if (evt.shiftKey) {
             // Shift+click selects whole chips up to the pointer
             if (synced.pos.gap === undefined) {
@@ -828,11 +849,12 @@ export class SearchEditor {
             }, 0);
             return false;
         }
-        // a gap or the background: the caret goes to the gap nearest to the pointer,
-        // a drag from there selects whole chips
+        // a gap, an "&" or the background: the caret goes to the gap nearest to the
+        // pointer, a drag from there selects whole chips
+        const signBox = sign?.getBoundingClientRect(); // before the chips may be rendered again
         const next = moveTo(synced, { gap: g });
         this.endDrag();
-        this.drag = { anchor: next.pos.gap };
+        this.drag = { anchor: next.pos.gap, signBox };
         this.go(next);
         this.captureDrag();
         return true;
@@ -887,6 +909,15 @@ export class SearchEditor {
         return true;
     }
 
+    // The end of a press made in this editor. Pressed and released on an "&", it
+    // is a click on it, wherever the pointer went between: its chips are taken apart
+    onMouseUp(evt) {
+        const drag = this.drag;
+        this.endDrag();
+        if (drag?.signBox && isOver(drag.signBox, evt))
+            this.go(takeApart(moveTo(this.syncedState(), { gap: drag.anchor })));
+    }
+
     // A drag with the left button pressed down in this editor
     onMouseMove(evt) {
         const drag = this.drag;
@@ -905,10 +936,7 @@ export class SearchEditor {
         const chipEl = this.root.$(`.chip[data-chip="${drag.chip}"]`);
         if (!chipEl) { this.endDrag(); return; }
         if (!drag.left) {
-            const box = chipEl.getBoundingClientRect();
-            const inside = evt.clientX >= box.left && evt.clientX <= box.right
-                && evt.clientY >= box.top && evt.clientY <= box.bottom;
-            if (inside) return;
+            if (isOver(chipEl.getBoundingClientRect(), evt)) return;
             drag.left = true;
             this.chipEdit(drag.chip)?.edit.selectRange();
             this.captureDrag();
@@ -934,13 +962,7 @@ export class SearchEditor {
     }
 
     toggle(i, property) {
-        if (i < 0) return;
-        const synced = this.syncedState();
-        const chips = [...synced.chips];
-        chips[i] = { ...chips[i], [property]: !chips[i][property] };
-        // the regex is checked at once: show it as if the chip were closed
-        this.go(moveTo({ chips, pos: synced.pos }, synced.pos.gap === undefined && synced.pos.chip === i
-            ? { gap: i + 1 } : synced.pos));
+        if (i >= 0) this.go(toggleChip(this.syncedState(), i, property));
     }
 
     onFocusLeft() {
@@ -968,6 +990,12 @@ export class SearchEditor {
         }
         this.markState();
     }
+}
+
+// True if the mouse event is over the box (of getBoundingClientRect)
+function isOver(box, evt) {
+    return evt.clientX >= box.left && evt.clientX <= box.right
+        && evt.clientY >= box.top && evt.clientY <= box.bottom;
 }
 
 // True if the mouse event is over the window's client area

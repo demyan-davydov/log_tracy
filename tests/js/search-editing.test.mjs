@@ -6,7 +6,8 @@ import { makeChip } from "../../resources/search-query.js";
 import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
     sameQuery, assignColors, historyIndex, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, insertChips,
-    contextMenuItems, replaceInChip, selectChip, selectChipLeftOf,
+    contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
+    backspaceInChip,
 } from "../../resources/search-editing.js";
 
 const text = (t, matchCase = false) => makeChip(t, { matchCase });
@@ -80,7 +81,12 @@ test("moveCaret: leaving an empty chip by an arrow removes it", () => {
 test("typeInGap: a character typed in a gap starts a new chip there", () => {
     assert.deepEqual(typeInGap({ chips: ab, pos: gap(1) }, "x"),
         { chips: [text("ab"), text("x"), text("cd")], pos: at(1, 1) });
-    assert.deepEqual(typeInGap({ chips: [], pos: gap(0) }, " "), { chips: [text(" ")], pos: at(0, 1) });
+});
+
+test("typeInGap: a space in a gap starts an empty chip, the space isn't put in it", () => {
+    assert.deepEqual(typeInGap({ chips: [], pos: gap(0) }, " "), { chips: [text("")], pos: at(0, 0) });
+    assert.deepEqual(typeInGap({ chips: ab, pos: gap(2) }, " "),
+        { chips: [text("ab"), text("cd"), text("")], pos: at(2, 0) });
 });
 
 test("typeInGap: '|' is a character like any other", () => {
@@ -266,4 +272,156 @@ test("selectChipLeftOf: a double click in a gap selects the chip left of it", ()
 test("selectChipLeftOf: no chip left of the first gap, the state stays", () => {
     const state = { chips: ab, pos: gap(0) };
     assert.equal(selectChipLeftOf(state, 0), state);
+});
+
+// ---- chips joined with the previous one (AND) ----
+
+const and = (t) => makeChip(t, { withPrevious: true });
+const [a, b, c, d] = ["a", "b", "c", "d"].map(t => text(t));
+const state = (chips, g) => ({ chips, pos: gap(g) });
+
+test("typeInGap: '&' after the last chip starts a chip joined with it, the caret inside", () => {
+    assert.deepEqual(typeInGap(state([a], 1), "&"), { chips: [a, and("")], pos: at(1, 0) });
+});
+
+test("typeInGap: '&' before the first chip starts a chip the first one is joined with", () => {
+    assert.deepEqual(typeInGap(state([a], 0), "&"), { chips: [text(""), and("a")], pos: at(0, 0) });
+});
+
+test("typeInGap: '&' between two chips joins them, again takes them apart; the caret stays", () => {
+    const joined = typeInGap(state([a, b], 1), "&");
+    assert.deepEqual(joined, state([a, and("b")], 1));
+    assert.deepEqual(typeInGap(joined, "&"), state([a, b], 1));
+});
+
+test("typeInGap: '&' with no chips is a character, with chips selected it does nothing", () => {
+    assert.deepEqual(typeInGap(state([], 0), "&"), { chips: [text("&")], pos: at(0, 1) });
+    const selected = { chips: [a, b], pos: gap(2), anchor: 0 };
+    assert.equal(typeInGap(selected, "&"), selected);
+});
+
+test("typeInGap: a chip started between joined chips is joined with both", () => {
+    assert.deepEqual(typeInGap(state([a, and("b")], 1), "x"), { chips: [a, and("x"), and("b")], pos: at(1, 1) });
+});
+
+test("typeInGap: a character instead of selected chips of a group stays in the group", () => {
+    const selected = { chips: [a, and("b"), and("c")], pos: gap(2), anchor: 1 };
+    assert.deepEqual(typeInGap(selected, "x"), { chips: [a, and("x"), and("c")], pos: at(1, 1) });
+});
+
+test("deleteInGap: Backspace and Delete between joined chips only take them apart", () => {
+    for (const key of ["backspace", "delete"])
+        assert.deepEqual(deleteInGap(state([a, and("b")], 1), key), state([a, b], 1), key);
+});
+
+test("removing chips joins no chips that were not in one group", () => {
+    // the first of a group goes: the rest of it doesn't join what is before
+    assert.deepEqual(deleteInGap({ chips: [a, b, and("c")], pos: gap(2), anchor: 1 }, "delete").chips, [a, c]);
+    // the middle of a group goes: the group stays
+    assert.deepEqual(deleteInGap({ chips: [a, and("b"), and("c")], pos: gap(2), anchor: 1 }, "delete").chips,
+        [a, and("c")]);
+    // chips of two groups go: what is left of them stays apart
+    assert.deepEqual(deleteInGap({ chips: [a, and("b"), c, and("d")], pos: gap(3), anchor: 1 }, "delete").chips,
+        [a, d]);
+    // the first chip goes: the next one is joined with nothing
+    assert.deepEqual(deleteInGap({ chips: [a, and("b")], pos: gap(1), anchor: 0 }, "delete").chips, [b]);
+});
+
+test("moveTo: an empty chip left takes its '&' with it", () => {
+    assert.deepEqual(moveTo({ chips: [a, and("")], pos: at(1, 0) }, gap(2)), state([a], 1));
+    assert.deepEqual(moveTo({ chips: [text(""), and("a")], pos: at(0, 0) }, gap(0)), state([a], 0));
+    assert.deepEqual(moveTo({ chips: [a, text(""), and("b")], pos: at(1, 0) }, gap(1)), state([a, b], 1));
+    assert.deepEqual(moveTo({ chips: [a, and(""), and("b")], pos: at(1, 0) }, gap(1)), state([a, and("b")], 1));
+});
+
+test("searchChips: an empty chip dropped joins no chips apart", () => {
+    assert.deepEqual(searchChips([a, text(""), and("b")]), [a, b]);
+    assert.deepEqual(searchChips([a, and(""), and("b")]), [a, and("b")]);
+});
+
+test("sameQuery: joined and apart are different queries", () => {
+    assert.equal(sameQuery([a, b], [a, and("b")]), false);
+});
+
+test("selectedChips: the first chip copied is joined with none", () => {
+    assert.deepEqual(selectedChips({ chips: [a, and("b"), and("c")], pos: gap(3), anchor: 1 }), [b, and("c")]);
+});
+
+test("insertChips: pasted between joined chips they join the group, elsewhere they don't", () => {
+    assert.deepEqual(insertChips(state([a, and("b")], 1), [c]).chips, [a, and("c"), and("b")]);
+    assert.deepEqual(insertChips(state([a, b], 1), [c, and("d")]).chips, [a, c, and("d"), b]);
+});
+
+test("insertChips: instead of an empty chip they take its join", () => {
+    assert.deepEqual(insertChips({ chips: [a, and("")], pos: at(1, 0) }, [c]).chips, [a, and("c")]);
+    assert.deepEqual(insertChips({ chips: [text(""), and("b")], pos: at(0, 0) }, [c]).chips, [c, and("b")]);
+});
+
+// ---- the colors of joined chips ----
+
+const hue = (chip, color) => ({ ...chip, color });
+
+test("assignColors: the chips of a group have one color, the first one the group has", () => {
+    assert.deepEqual(assignColors([hue(a, 3), hue(and("b"), 5), and("c")], 16),
+        [hue(a, 3), hue(and("b"), 3), hue(and("c"), 3)]);
+    assert.deepEqual(assignColors([text("x"), hue(and("b"), 5)], 16), [hue(text("x"), 5), hue(and("b"), 5)]);
+    assert.deepEqual(assignColors([a, and("b"), c], 16), [hue(a, 0), hue(and("b"), 0), hue(c, 1)],
+        "a group takes one color of the palette");
+});
+
+test("chips taken apart: the left ones keep the color, the right ones get another", () => {
+    const joined = assignColors([a, and("b"), and("c")], 16);
+    const apart = typeInGap(state(joined, 1), "&");
+    assert.deepEqual(assignColors(apart.chips, 16), [hue(a, 0), hue(b, 1), hue(and("c"), 1)]);
+});
+
+test("takeApart: nothing to part at a gap that is not inside a group", () => {
+    const apart = state([a, b], 1);
+    assert.equal(takeApart(apart), apart);
+});
+
+test("closeEmpty: the state without the empty chip the caret is in, for an undo step", () => {
+    assert.deepEqual(closeEmpty({ chips: [a, and("")], pos: at(1, 0) }), state([a], 1));
+    const typed = { chips: [a, b], pos: at(1, 1) };
+    assert.equal(closeEmpty(typed), typed);
+});
+
+test("toggleChip: the chip edited is left, so its regex is checked at once", () => {
+    assert.deepEqual(toggleChip({ chips: [a, b], pos: at(0, 1) }, 0, "isRegex"),
+        state([{ ...a, isRegex: true }, b], 1));
+});
+
+test("toggleChip: an empty chip edited stays, with its \"&\", to be typed in", () => {
+    assert.deepEqual(toggleChip({ chips: [a, and("")], pos: at(1, 0) }, 1, "isRegex"),
+        { chips: [a, { ...and(""), isRegex: true }], pos: at(1, 0) });
+});
+
+test("toggleChip: of a chip the caret is not in, the caret stays where it is", () => {
+    assert.deepEqual(toggleChip({ chips: [a, and("")], pos: at(1, 0) }, 0, "matchCase"),
+        { chips: [{ ...a, matchCase: true }, and("")], pos: at(1, 0) });
+    assert.deepEqual(toggleChip(state([a, b], 2), 0, "matchCase"), state([{ ...a, matchCase: true }, b], 2));
+});
+
+// chips [from, to) selected
+const selected = (chips, from, to) => ({ chips, pos: gap(to), anchor: from });
+const x = text("X");
+
+test("a chip typed or pasted instead of an end of a group takes its place in it", () => {
+    for (const put of [s => typeInGap(s, "X"), s => insertChips(s, [x])]) {
+        assert.deepEqual(put(selected([a, and("b")], 1, 2)).chips, [a, and("X")], "instead of the last");
+        assert.deepEqual(put(selected([a, and("b")], 0, 1)).chips, [x, and("b")], "instead of the first");
+        assert.deepEqual(put(selected([a, and("b"), c], 1, 2)).chips, [a, and("X"), c], "before an alternative");
+        assert.deepEqual(put(selected([a, c, and("b")], 1, 2)).chips, [a, x, and("b")], "after an alternative");
+    }
+});
+
+test("a chip instead of chips of two groups doesn't join what is left of them", () => {
+    const chips = [a, and("b"), c, and("d")];
+    for (const put of [s => typeInGap(s, "X"), s => insertChips(s, [x])])
+        assert.deepEqual(put(selected(chips, 1, 3)).chips, [a, and("X"), text("d")]);
+});
+
+test("backspaceInChip: an empty chip goes with its \"&\"; in a chip with text the key is the field's", () => {
+    assert.deepEqual(backspaceInChip({ chips: [a, and("")], pos: at(1, 0) }), state([a], 1));
+    assert.equal(backspaceInChip({ chips: [a, and("b")], pos: at(1, 0) }), null);
 });

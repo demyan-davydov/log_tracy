@@ -137,7 +137,8 @@ export const cancelSearchView = docId => xcall("cancelSearchView", docId);
 
 // ── Search ───────────────────────────────────────────────────────────────────
 
-// Searches the chips [{ text, isRegex, matchCase }]; none clear the search.
+// Searches the chips [{ text, isRegex, matchCase, color, withPrevious }]; none clear the search.
+// withPrevious (only when true): the chip is joined with the one before it (AND).
 // Returns: the error, "" if the search started
 export const startChipSearch = (docId, chips) => message(xcall("startChipSearch", docId, JSON.stringify(chips)));
 // The queries searched in the file, the latest first: [[chips]]
