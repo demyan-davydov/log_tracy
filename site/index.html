@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Log Tracy: DLT Viewer alternative and log viewer for huge logs</title>
-<meta name="description" content="Log Tracy is a modern DLT log viewer, a DLT Viewer alternative for Diagnostic Log and Trace (AUTOSAR DLT) files, logcat and other logs of many gigabytes. Free, for macOS, Linux and Windows.">
+<title>Log Tracy: DLT Viewer alternative, SOME/IP and log viewer for huge logs</title>
+<meta name="description" content="Log Tracy is a modern DLT log viewer, a DLT Viewer alternative for Diagnostic Log and Trace (AUTOSAR DLT) files, SOME/IP in DLT and pcap captures, logcat and other logs of many gigabytes. Free, for macOS, Linux and Windows.">
 <link rel="stylesheet" href="style.css">
 <script type="application/ld+json">
 {
@@ -13,7 +13,7 @@
   "name": "Log Tracy",
   "alternateName": ["LogTracy", "log-tracy", "log_tracy"],
   "description": "A DLT Viewer and Log Viewer, an investigation tool for DLT and other logs of many gigabytes.",
-  "keywords": "DLT viewer, DLT log viewer, DLT Viewer alternative, Diagnostic Log and Trace, AUTOSAR DLT, .dlt file viewer, logcat viewer, large log file viewer, automotive log analysis",
+  "keywords": "DLT viewer, DLT log viewer, DLT Viewer alternative, Diagnostic Log and Trace, AUTOSAR DLT, .dlt file viewer, SOME/IP viewer, SOME/IP decoder, pcap viewer, pcapng, logcat viewer, large log file viewer, automotive log analysis",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
   "url": "https://demyan-davydov.github.io/log_tracy/",
@@ -29,6 +29,7 @@
     <nav>
       <a href="#features">Features</a>
       <a href="#dlt">DLT</a>
+      <a href="#someip">SOME/IP</a>
       <a href="#sources">Logs and sources</a>
       <a href="#download">Download</a>
       <a href="https://github.com/demyan-davydov/log_tracy">GitHub</a>
@@ -67,9 +68,12 @@
           scrolling sideways. The text itself is not changed.</p>
       </article>
       <article>
-        <h3>Search for several things at once</h3>
-        <p>Combine words and regular expressions in one query. Each one is highlighted in its own
-          color, and the results are listed under the log, which stays in view.</p>
+        <h3>Search the way you think</h3>
+        <p>Type a word and it becomes a chip of its own. Several chips find any of them, each
+          highlighted in its own color; join chips with <code>&amp;</code> to find them together in
+          one message. A chip can be a regular expression (<code>.*</code>) or match case
+          (<code>Aa</code>), each on its own. The results are listed under the log, which stays in
+          view.</p>
       </article>
       <article>
         <h3>Filter and color by rules</h3>
@@ -93,6 +97,12 @@
           responsive.</p>
       </article>
       <article>
+        <h3>Read SOME/IP, in DLT and in captures</h3>
+        <p>SOME/IP messages of DLT network traces and of pcap/pcapng captures become one readable
+          line: service, method, type, session, return code, Service Discovery entries. Load a
+          FIBEX of services, and payloads get names and decoded parameters.</p>
+      </article>
+      <article>
         <h3>Pick up where you left off</h3>
         <p>Each recent file remembers its format, filters, anchors, search history and FIBEX, and
           the application keeps your settings.</p>
@@ -105,7 +115,8 @@
     <ol class="steps">
       <li>A tester reports a failure and attaches a DLT log.</li>
       <li>Open the file and start reading; there is no need to wait for the indexing to end.</li>
-      <li>Search for the component, the error and the suspicious words together, and add rules to
+      <li>Search for the component, the error and the suspicious words together, one chip each,
+        and add rules to
         hide the noise or color what you watch for.</li>
       <li>Anchor the important messages and read what happened before and after each of them.</li>
       <li>Come back later: the filters, anchors and past searches of the file are still there.</li>
@@ -131,11 +142,28 @@
     </ul>
   </section>
 
+  <section id="someip" class="wrap">
+    <h2>SOME/IP viewer: DLT network traces and packet captures</h2>
+    <ul class="list">
+      <li><strong>In DLT network traces and packet captures</strong> (pcap, pcapng): one line per
+        message, the header in columns for captures; errors and return codes other than E_OK are
+        marked as errors.</li>
+      <li><strong>Service Discovery:</strong> Find, Offer, Subscribe and their acknowledgements,
+        with IPv4 and IPv6 endpoints.</li>
+      <li><strong>Payloads decoded by a FIBEX of services:</strong> service and method names,
+        structures, arrays, enums, UTF-8 and UTF-16 strings, unions, bit fields, TLV
+        (<code>DATA-ID</code>).</li>
+      <li><strong>Split messages joined:</strong> IP fragments and SOME/IP-TP segments become one
+        row.</li>
+    </ul>
+  </section>
+
   <section id="sources" class="wrap">
     <h2>Log file viewer: formats and sources</h2>
     <ul class="list">
       <li><strong>Formats.</strong> DLT, Android logcat, kernel log (dmesg), syslog, web server
-        access logs, CAN traces (candump, Vector ASC) and plain text. The format is detected by
+        access logs, CAN traces (candump, Vector ASC), packet captures (pcap, pcapng) with SOME/IP
+        and plain text. The format is detected by
         the content.</li>
       <li><strong>Logs in archives.</strong> Open a log straight from a zip, tar, tar.gz or gz
         archive: an archive opens like a folder, and rows appear while the file is still being

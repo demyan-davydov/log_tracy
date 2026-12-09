@@ -20,9 +20,10 @@ text logs of many gigabytes on macOS, Linux and Windows.
 - **Read the whole message.** A long message wraps to the width of the window and its row
   grows to fit it, so there is no scrolling sideways to read it. The text itself is not
   changed.
-- **Search for several things at once.** Combine words and regular expressions in one query.
-  Each one is highlighted in its own color, and the results are listed under the log, which
-  stays in view.
+- **Search the way you think.** Type a word and it becomes a chip of its own. Several chips
+  find any of them, each highlighted in its own color; join chips with `&` to find them
+  together in one message. A chip can be a regular expression (`.*`) or match case (`Aa`),
+  each on its own. The results are listed under the log, which stays in view.
 - **Filter and color by rules.** Rules on any column show, hide or color messages. DLT logs
   also take `.dlf` filter files.
 - **Keep the key events in sight.** Anchors are bookmarks that stay in the search results
@@ -34,6 +35,10 @@ text logs of many gigabytes on macOS, Linux and Windows.
 - **See the files sent in a DLT log.** Files carried by the DLT File Transfer service are
   collected in a list: view a picture or the whole text of a file, then Copy or Save it, with
   the window staying responsive.
+- **Read SOME/IP, in DLT and in captures.** SOME/IP messages of DLT network traces and of
+  pcap/pcapng captures become one readable line: service, method, type, session, return code,
+  Service Discovery entries. Load a FIBEX of services, and payloads get names and decoded
+  parameters.
 - **Pick up where you left off.** Each recent file remembers its format, filters, anchors,
   search history and FIBEX, and the application keeps your settings.
 
@@ -41,8 +46,8 @@ text logs of many gigabytes on macOS, Linux and Windows.
 
 1. A tester reports a failure and attaches a DLT log.
 2. Open the file and start reading; there is no need to wait for the indexing to end.
-3. Search for the component, the error and the suspicious words together, and add rules to
-   hide the noise or color what you watch for.
+3. Search for the component, the error and the suspicious words together, one chip each, and
+   add rules to hide the noise or color what you watch for.
 4. Anchor the important messages and read what happened before and after each of them.
 5. Come back later: the filters, anchors and past searches of the file are still there.
 
@@ -63,10 +68,21 @@ Log Tracy gets you from a huge capture to the messages that explain the failure.
   numbered parts (`1/3: `, `2/3: `, ...) and pieces cut at the 1024-byte limit of a logging
   buffer alike.
 
+## SOME/IP
+
+- **In DLT network traces and packet captures** (pcap, pcapng): one line per message, the
+  header in columns for captures; errors and return codes other than E_OK are marked as
+  errors.
+- **Service Discovery:** Find, Offer, Subscribe and their acknowledgements, with IPv4 and IPv6
+  endpoints.
+- **Payloads decoded by a FIBEX of services:** service and method names, structures, arrays,
+  enums, UTF-8 and UTF-16 strings, unions, bit fields, TLV (`DATA-ID`).
+- **Split messages joined:** IP fragments and SOME/IP-TP segments become one row.
+
 ## Logs and Sources
 
 - **Formats.** DLT, Android logcat, kernel log (dmesg), syslog, web server access logs, CAN
-  traces (candump, Vector ASC), packet captures (pcap, pcapng, with SOME/IP, its payloads by a FIBEX of services) and plain text. The format is detected by the content; see
+  traces (candump, Vector ASC), packet captures (pcap, pcapng, with SOME/IP) and plain text. The format is detected by the content; see
   [docs/formats.md](docs/formats.md).
 - **Logs in archives.** Open a log straight from a zip, tar, tar.gz or gz archive, with no
   unpacking by hand: an archive opens like a folder. A single log opens at once; with several,
