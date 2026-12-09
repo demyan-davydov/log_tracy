@@ -274,6 +274,9 @@ was removed with the move to 6.0.5.7.
 - A focus set by `state.focus = true` reaches an ancestor's `on("focus", ...)` (bubbling,
   `evt.target` the focused element), not its `on("focusin", ...)` nor
   `addEventListener("focusin")`. `DocumentPane` listens to both.
+- A focus moved by Tab or Shift+Tab sends `focus` and `blur` (both bubbling to an ancestor), not
+  `focusin` nor `focusout` (6.0.5.8, macOS, 2026-12-09). A `behavior: edit` element so entered
+  has its whole text selected by the time `focus` comes, the one left keeps its selection.
 - A `<button>` (`behavior: button`) takes the focus after its mousedown handler when the focus
   was outside the element the handler focused: an editor that closes its popup on `focusout`
   closes it at once. Use `behavior: clickable` (non-focusable, same look).

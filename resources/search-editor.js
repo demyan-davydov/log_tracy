@@ -52,6 +52,7 @@ export class SearchEditor {
         this.regexErrors = new Map(); // "matchCase\0pattern" -> error
         this.entryText = null; // the text of the chip edited, as it was when the caret came in (Esc)
         this.textAnchor = null; // where a Shift selection inside the edited chip started
+        this.contextPressed = false; // the last press or key was a context click (followFocus)
         // a press: {anchor} selects from a gap, {chip, left} from inside a chip, {toggle} is on a switch of a chip
         this.drag = null;
         this.bind();
@@ -288,9 +289,17 @@ export class SearchEditor {
         for (const [name, handler] of Object.entries(this.documentHandlers)) document.on(name, handler);
         this.bindContextMenu();
         root.on("focusin", () => this.markState());
-        root.on("focusout", () => {
-            // posted: the focus may be moving to another chip of this editor
-            setTimeout(() => this.onFocusLeft(), 0);
+        // A Tab sends "focus" and "blur", not "focusin" nor "focusout". Posted: the focus
+        // may be moving to another chip of this editor, a press or a key places the caret
+        // itself first. Not marked at once: that would drop what Tab selected in the chip
+        // come into, as the caret is not there yet
+        for (const name of ["focus", "blur", "focusout"]) root.on(name, () => {
+            setTimeout(() => {
+                if (this.destroyed) return;
+                this.followFocus();
+                this.onFocusLeft();
+                this.markState();
+            }, 0);
         });
     }
 
@@ -338,6 +347,7 @@ export class SearchEditor {
     }
 
     onKeyDown(evt) {
+        this.contextPressed = false;
         if (this.historyPopup) {
             const handled = this.onHistoryKey(evt);
             if (handled !== null) return handled;
@@ -441,7 +451,6 @@ export class SearchEditor {
             return true;
         }
         this.textAnchor = null;
-        edit.selectRange();
         this.go(selectChipsFrom(synced, i, back ? i : i + 1));
         return true;
     }
@@ -650,7 +659,6 @@ export class SearchEditor {
                 edit.selectAll();
                 return true;
             }
-            edit.selectRange();
         }
         const left = moveTo(synced, { gap: synced.pos.gap ?? synced.pos.chip + 1 });
         this.go(selectAll(left));
@@ -801,6 +809,7 @@ export class SearchEditor {
         // press is not consumed (the menu comes of it), so the chip's edit may move its
         // caret: the text selected in it is kept for the menu to bring back.
         const contextPress = (evt.button !== 0 && evt.button !== undefined) || (isMac() && evt.ctrlKey);
+        this.contextPressed = contextPress;
         if (contextPress) {
             this.pressSelection = this.chipTextSelection(this.syncedState());
             return false;
@@ -813,12 +822,9 @@ export class SearchEditor {
         const g = sign ? parseInt(sign.getAttribute("data-gap")) : this.gapAt(evt.clientX, evt.clientY);
         if (evt.shiftKey) {
             // Shift+click selects whole chips up to the pointer
-            if (synced.pos.gap === undefined) {
-                this.chipEdit(synced.pos.chip)?.edit.selectRange();
-                this.go(selectChipsFrom(synced, synced.pos.chip, g));
-            } else {
-                this.go(selectTo(synced, synced.anchor ?? synced.pos.gap, g));
-            }
+            this.go(synced.pos.gap === undefined
+                ? selectChipsFrom(synced, synced.pos.chip, g)
+                : selectTo(synced, synced.anchor ?? synced.pos.gap, g));
             return true;
         }
         const chipEl = target.closest?.(".chip");
@@ -901,12 +907,9 @@ export class SearchEditor {
         const synced = this.syncedState();
         const chipEl = evt.target.closest?.(".chip");
         if (chipEl) {
-            const i = this.chipIndexOf(chipEl);
-            this.chipEdit(i)?.edit.selectRange();
-            this.go(selectChip(synced, i));
+            this.go(selectChip(synced, this.chipIndexOf(chipEl)));
             return true;
         }
-        if (synced.pos.gap === undefined) this.chipEdit(synced.pos.chip)?.edit.selectRange();
         this.go(selectAll(moveTo(synced, { gap: synced.pos.gap ?? synced.pos.chip + 1 })));
         return true;
     }
@@ -949,7 +952,6 @@ export class SearchEditor {
         if (!drag.left) {
             if (isOver(chipEl.getBoundingClientRect(), evt)) return;
             drag.left = true;
-            this.chipEdit(drag.chip)?.edit.selectRange();
             this.captureDrag();
         }
         const chips = this.state.chips;
@@ -976,9 +978,31 @@ export class SearchEditor {
         if (i >= 0) this.go(toggleChip(this.syncedState(), i, property));
     }
 
+    // Tab moves the focus by itself: the caret of the editor goes after it, into a
+    // chip or out of one, and with it goes the text selected in the chip left; the
+    // chip come into keeps what Tab selected in it. A press of the mouse places the
+    // caret itself, a context click moves none.
+    followFocus() {
+        if (this.drag || this.contextPressed) return;
+        const pos = this.state.pos;
+        const edit = this.root.$(".chip-text:focus");
+        if (edit) {
+            const chip = this.chipIndexOf(edit);
+            if (pos.chip === chip) return;
+            this.textAnchor = null;
+            const from = edit.edit.selectionStart, to = edit.edit.selectionEnd;
+            this.go(moveTo(this.syncedState(), { chip, offset: from }));
+            this.chipEdit(this.state.pos.chip)?.edit.selectRange(from, to);
+        } else if (this.root.state.focus && pos.gap === undefined) {
+            this.textAnchor = null;
+            this.go(moveTo(this.syncedState(), { gap: pos.chip }));
+        }
+    }
+
     onFocusLeft() {
         if (this.destroyed) return;
         if (this.root.state.focus || this.root.$(":focus")) return;
+        this.contextPressed = false;
         // the list itself may have the focus (a click on it)
         if (this.historyPopup) this.closeHistory({ refocus: false }); // the focus stays where it went
         // Its panel was hidden (another tab shown): the user hasn't left the
