@@ -215,8 +215,9 @@ ptable  ←  ptable_text  ←  ui
   they were); `time_join` (`nearestOf`: the nearest records of a set at or before and at
   or after a time, a record not its own: neighbours, clock offsets, later ASOF); `log_source`
   (`LogSource`: reading, columns, `reclock` (its time read by another clock from then on: a zone
-  given in the middle of a program), `scan` of a computed set as its base, with a limit and a
-  `Direction`, named by the operation of the script that scans; by time on the axis, the
+  given in the middle of a program), `scanTree` and `countTree` of a tree of sets (with a limit and a
+  `Direction`, named by the operation of the script that scans; what the run has computed in a `TreeCache`);
+  by time on the axis, the
   log's own time: `inTimes` (windows in order and apart, else `internalFault`), `timesOf`
   (`TimedRecord`), `group` (`RecordGroups`: one fold, keys told apart by their bytes in a
   `KeyTable` a block, merged in order into one: groups numbered by their first records, the cells
@@ -247,22 +248,23 @@ ptable  ←  ptable_text  ←  ui
   (`ModelCondition`) and regexes of the portable dialect, checked when made and again by
   `compile`, which resolves it against a log's columns into `CompiledPredicate`, a
   `LogFilter`: the cheap checks first in and and in or), `record_node` (`RecordNode`: a set of records of
-  one log described, not computed: leaves (every record of a reading, the numbers of a computed set with
-  its caveats), `where` (a `where` of a `where` is one by `allOf`), and, or, minus and `slice`, a barrier
-  by position; the readings shared when it is built as `operations` share them; `caveatsOf` says what the
-  operations over computed sets would have marked in the result, judged by the leaves) and `node_scan` (a
-  tree run on the records of a log: `bind` to the reading and the columns, then `scanNode` (all numbers, or
-  the first or last few) and `countNode` over blocks of the numbers; in a block the tree is a chain of
-  batch cursors, `where` decodes through one slot shared by the chain, `and`/`or`/`minus` read their
-  sources by `Buffered` (64 numbers, 8 after a skip) and leap with `skipTo`; the stretch the numbers of a
-  tree can be in is run only; `LogSource.scanTree` / `countTree` run slices first, to the position each
-  ends at; the eager `where` / `first` / `last` below stay until the script is lazy, stage 3 of
-  `docs/stories/lazy-engine.md`), `operations` (the engine is eager: run at once
-  over computed values, a script narrows the base, then filters; no state of their own:
+  one log described, not computed: leaves (every record of the log, of no snapshot; the numbers of a
+  computed set, frozen, with its reading and caveats), `where`, and, or, minus, `range` (numbered
+  [from, to)) and `slice` (`limit` records by position, from its start or end: a barrier). A node knows
+  its log and generation only, so a tree runs on a later reading of its log and finds what was written
+  since, unless a frozen set cuts it (`readingOf`); `caveatsOf` says what the operations over computed
+  sets would have marked in the result) and `node_scan` (the run of a tree: `bind` to the reading and the
+  columns, a chain of `where` bound as one filter, then `scanNode` (all numbers, or the first or last few)
+  and `countNode` over blocks of the numbers; in a block the tree is a chain of batch cursors, `where`
+  decodes through one slot shared by the chain, `and`/`or`/`minus` read their sources by `Buffered` (64
+  numbers, 8 after a skip) and leap with `skipTo`; the stretch the numbers of a tree can be in is run only.
+  `runNode` / `countRun` are what a run asks: a node more than one node was built on and a slice are
+  computed first, once for the run (`TreeCache`); a node asked for a part of twice is computed whole; a
+  tree of no `where` is told by its numbers, no record read and no turn taken), `operations` (eager: run at once
+  over computed values, what a script's set is once computed; no state of their own:
   `rebound` (a set kept from an earlier evaluation as this one reads its log: another generation
   is `logClosed`, another clock is none (a set keeps no clock), the records before the first left are cut and marked, undecided if the log may have
-  grown past it), `all` (one run) asks the `LogSources` for the log it is given, `where` / `first` / `last`
-  for the log of their base; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
+  grown past it), `all` (one run) asks the `LogSources` for the log it is given; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
   are pure; every number of a result below the shortest snapshot of its operands),
   `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
   `col.<id>` a field, typed by the kind of the column (a time since boot a duration), times on the axis by the clock, read back
@@ -313,7 +315,11 @@ ptable  ←  ptable_text  ←  ui
   built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
   package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
   function on a thread and a runtime of its own, answering a value of the engine with the
-  caveats of all it asked, or a `ScriptError`), `script_api` (what a program calls; every call
+  caveats of all it asked, or a `ScriptError`), `script_api` (what a program calls; a record set of a program is a
+  `RecordNode`: a method that gives a set builds on it, one that gives a value runs it (`force` all of
+  its records, `counted`, `recordAt`), `set.snapshot()` is the one way to fix it; a predicate is checked
+  against the columns where it is written; a set returned is run before the program ends, under its
+  limits; every call
   goes through `guarded`: a wrong argument may be caught by the program, any other error ends the
   run past every catch; the place of an error of an operation is moved to its call, `aimAtCall`:
   QuickJS places it on the last call among its arguments), `script_kinds` (the time, the record and the table of a program and the
@@ -339,8 +345,8 @@ ptable  ←  ptable_text  ←  ui
   of the axis, an object whose `valueOf` is milliseconds (`log_algebra/value.milliseconds`): `t2 - t1`; null for a log whose time is
   since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
   since boot, or by its column of a time since boot: `log_core/column_lookup.bootDurationColumn`, the
-  timestamp of DLT, read by `where`/`first`/`last` and one cell of `materialize`, no operation of
-  its own; `timeRangeBootMs` likewise, [from, to), both bounds up to whole units of the column),
+  timestamp of DLT, read by a `where` of the column (and a slice for the first or the last) and one cell
+  of `materialize`, no operation of its own; `timeRangeBootMs` likewise, [from, to), both bounds up to whole units of the column),
   `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). Time slices given by
   two times (`timeRange`, `timeRangeBootMs`, `timeWindow`, the tool `time_range`) and the windows
   of `around` are [from, to), and so are slices by record numbers (`records(from, to)`, `from` and

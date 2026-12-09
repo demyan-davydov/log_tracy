@@ -50,7 +50,8 @@ import log_algebra.log_ref : LogRef;
 import log_algebra.log_source : Direction, LogSource, LogSources, noLimit;
 import log_algebra.record_node : RecordNode;
 import log_algebra.numbers : RecordNumbers, Run;
-import log_algebra.operations : first, slice, where, within;
+import log_algebra.operations : slice, within;
+import log_algebra.node_scan : TreeCache;
 import log_algebra.predicate : compile, Predicate;
 import log_algebra.span_operations : blocks;
 import log_core.byte_source : FileSource;
@@ -384,6 +385,15 @@ void purge()
 
 extern (C) int madvise(void* address, size_t length, int advice) nothrow @nogc;
 
+// The records of `base` that `p` matches, up to `limit` of its first ones, as a set: a tree of one step over it
+Caveated!ComputedRecords where(LogSources logs, const Caveated!ComputedRecords base, const Predicate p,
+    size_t limit = noLimit)
+{
+    auto source = logs.of(base.value.reading.log.log, "where");
+    return Caveated!ComputedRecords(source.scanTree(RecordNode.where(RecordNode.of(base.value), p), null, limit,
+        Direction.forward, "where"));
+}
+
 string delegate() caseOf(Setup s, string kase)
 {
     const parts = kase.split(":");
@@ -408,28 +418,38 @@ string delegate() caseOf(Setup s, string kase)
             };
         case "first5":
             return () {
-                const set = first(logs, all, predicateOf(parts[2]), 5).value.numbers;
+                const set = where(logs, all, predicateOf(parts[2]), 5).value.numbers;
                 return format!"%s records, last %s"(set.length, set.length ? set.at(set.length - 1) : -1);
             };
         // The tree of the plan (stage 2): run at once, no set of a step made
         case "tree-count":
-            return () => format!"%s records"(s.log.countTree(RecordNode.where(RecordNode.all(s.log.reading),
-                predicateOf(parts[2])), "where").count);
+            return () => format!"%s records"(s.log.countTree(RecordNode.where(RecordNode.all(s.log.reading.log),
+                predicateOf(parts[2])), null, "where").count);
         case "tree-first5":
             return () {
-                const set = s.log.scanTree(RecordNode.where(RecordNode.all(s.log.reading), predicateOf(parts[2])), 5,
+                const set = s.log.scanTree(RecordNode.where(RecordNode.all(s.log.reading.log), predicateOf(parts[2])), null, 5,
                     Direction.forward, "first").numbers;
                 return format!"%s records, last %s"(set.length, set.length ? set.at(set.length - 1) : -1);
             };
         case "tree-slice5":
             return () {
-                const set = s.log.scanTree(RecordNode.slice(RecordNode.where(RecordNode.all(s.log.reading),
-                    predicateOf(parts[2])), 0, 5), noLimit, Direction.forward, "slice").numbers;
+                const set = s.log.scanTree(RecordNode.slice(RecordNode.where(RecordNode.all(s.log.reading.log),
+                    predicateOf(parts[2])), 0, 5), null, noLimit, Direction.forward, "slice").numbers;
                 return format!"%s records, %s"(set.length, set.length ? set.at(set.length - 1) : -1);
             };
         case "tree-where2":
             return () => format!"%s records"(s.log.countTree(RecordNode.where(RecordNode.where(RecordNode.all(
-                s.log.reading), predicateOf(parts[2])), predicateOf(parts[3])), "where").count);
+                s.log.reading.log), predicateOf(parts[2])), predicateOf(parts[3])), null, "where").count);
+        // Two sets built on one: it is read once for them both
+        case "branch":
+            return () {
+                auto cache = new TreeCache;
+                auto base = RecordNode.where(RecordNode.all(s.log.reading.log), predicateOf(parts[2]));
+                auto a = RecordNode.where(base, predicateOf(parts[3])), b = RecordNode.where(base,
+                    predicateOf(parts[4]));
+                return format!"%s records, %s"(s.log.countTree(a, cache, "where").count,
+                    s.log.countTree(b, cache, "where").count);
+            };
         case "and":
             return () => format!"%s records"(where(logs, all, Predicate.allOf(predicateOf(parts[2]),
                 predicateOf(parts[3]))).value.numbers.length);
@@ -470,7 +490,7 @@ string delegate() caseOf(Setup s, string kase)
                 const spans = spansOf;
                 const inside = within(all, spans).value;
                 return format!"%s records"(s.log.countTree(RecordNode.intersect(RecordNode.where(RecordNode.all(
-                    s.log.reading), predicateOf(parts[2])), RecordNode.of(inside)), "where").count);
+                    s.log.reading.log), predicateOf(parts[2])), RecordNode.of(inside)), null, "where").count);
             };
         case "tree-pre":
             // the filter over the records of the spans only
@@ -478,7 +498,7 @@ string delegate() caseOf(Setup s, string kase)
                 const spans = spansOf;
                 const inside = within(all, spans).value;
                 return format!"%s records"(s.log.countTree(RecordNode.where(RecordNode.of(inside),
-                    predicateOf(parts[2])), "where").count);
+                    predicateOf(parts[2])), null, "where").count);
             };
         default:
             throw new Exception("no within " ~ parts[1]);
@@ -974,7 +994,7 @@ void rates(Setup s)
             const at = MonoTime.currTime;
             const matches = countOnly(s, filter);
             const ms = msOf(MonoTime.currTime - at);
-            const fifth = first(logs, all, p, 5).value.numbers;
+            const fifth = where(logs, all, p, 5).value.numbers;
             writefln("rate: %-8s %10s matches %6.2f %%  fifth at record %s  (%.0f ms)", name, matches,
                 100.0 * matches / s.log.reading.snapshot, fifth.length == 5 ? fifth.at(4).to!string : "none", ms);
         }

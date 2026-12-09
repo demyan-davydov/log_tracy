@@ -4,10 +4,13 @@
 module log_script.script_run;
 
 import domain.document_id : DocumentId;
-import log_algebra.caveats : Caveats;
+import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.computed_records : ComputedRecords;
+import log_algebra.core_error : coreErrorOf;
 import log_algebra.log_source : LogSources;
+import log_algebra.node_scan : TreeCache;
 import log_algebra.value : EngineValue = Value;
-import log_script.script_api : badArgumentName, ScriptRun;
+import log_script.script_api : badArgumentName, force, ScriptRun;
 public import log_script.script_error : ScriptError, ScriptErrorKind;
 public import log_script.script_limits : ScriptLimits;
 import log_script.script_error : stoppedError;
@@ -76,6 +79,7 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     auto context = runtime.createContext();
     auto run = ScriptRun(host.logs, host.stop, limits);
     run.saved = host.saved;
+    run.cache = new TreeCache;
     run.zoneGiven = host.zoneGiven;
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);
     install(context, run);
@@ -93,8 +97,26 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
         return failed(run.faults.fault);
     if (host.stop.reason != StopReason.none) // ditto: a promise rejects with the interrupt
         return failed(stoppedError(host.stop));
+    // A set returned is run now: under the limits of the program, an error of it one of the run
+    Nullable!(Caveated!ComputedRecords) returned;
+    auto set = run.classes.records.tryUnwrap(result);
+    if (!set.isNull)
+    {
+        try
+            returned = force(run, set.get.node, "return");
+        catch (Exception e)
+        {
+            auto error = coreErrorOf(e, "return");
+            error.where = "return";
+            run.faults.latch(error, run.stop);
+        }
+        if (run.faults.failed)
+            return failed(run.faults.fault);
+        if (host.stop.reason != StopReason.none)
+            return failed(stoppedError(host.stop));
+    }
     host.stop.endProgram();
-    return answer(result, run);
+    return answer(result, run, returned);
 }
 
 private extern (C) int interrupted(JSContext* context, void* opaque) nothrow
@@ -273,7 +295,8 @@ private void locate(ref ScriptError error, string stack)
 }
 
 // What the program returned as a value of the record sets, with the caveats of all it asked
-private ScriptOutcome answer(ref Value result, ref ScriptRun run)
+private ScriptOutcome answer(ref Value result, ref ScriptRun run,
+    Nullable!(Caveated!ComputedRecords) returned)
 {
     import log_algebra.table : NoValue;
     import log_algebra.value : Datum, Number, Real, Scalar;
@@ -295,9 +318,8 @@ private ScriptOutcome answer(ref Value result, ref ScriptRun run)
         if (isFinite(number))
             return of(Datum(Scalar(Real(number))), run.tally.caveats);
     }
-    auto records = run.classes.records.tryUnwrap(result);
-    if (!records.isNull)
-        return of(Datum(records.get.set.value), records.get.set.caveats.join(run.tally.caveats));
+    if (!returned.isNull)
+        return of(Datum(returned.get.value), returned.get.caveats.join(run.tally.caveats));
     auto time = run.classes.moment.tryUnwrap(result);
     if (!time.isNull)
         return of(Datum(Scalar(time.get.time.value)), time.get.time.caveats.join(run.tally.caveats));
