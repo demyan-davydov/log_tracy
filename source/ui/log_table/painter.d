@@ -352,6 +352,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { calls ~= "text"; colors ~= color; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { calls ~= "round"; colors ~= color; }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -394,6 +395,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { texts ~= color; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -443,11 +445,11 @@ unittest
     ctx.column = indexColumn;
     ctx.data = &colored;
     paintAll(canvas, painter, ctx);
-    size_t fills;
+    size_t gradients;
     foreach (c; canvas.calls)
-        if (c == "fill")
-            fills++;
-    assert(fills >= 8, "the bands of the gradient");
+        if (c == "gradient")
+            gradients++;
+    assert(gradients == 1, "one gradient of the rule's color");
     auto plain = new RecordingCanvas;
     const none = CellData("5"w);
     ctx.data = &none;
@@ -485,6 +487,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -511,6 +514,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -539,6 +543,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -588,6 +593,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -623,6 +629,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { colors ~= color; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -685,6 +692,7 @@ unittest
         }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -725,6 +733,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -825,6 +834,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { calls ~= "text"; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= "circle"; }
         void pushClip(Rect area) {}
         void popClip() {}
@@ -879,6 +889,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { textX = x; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { circleX = cx; }
         void pushClip(Rect area) {}
         void popClip() {}
@@ -928,6 +939,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { textX = x; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { circleX = cx; }
         void pushClip(Rect area) {}
         void popClip() {}

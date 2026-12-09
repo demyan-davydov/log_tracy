@@ -97,6 +97,10 @@ interface Canvas
     /// A filled rectangle with its corners rounded by `radius`, with no outline
     void fillRoundRect(Rect area, double radius, Color color);
 
+    /// `area` filled with a gradient from `from` at its left edge to `to` at its right one, no outline. Colors are not premultiplied:
+    /// fade out into the same color with the alpha 0 (`to` of another color tints the middle)
+    void fillGradientH(Rect area, Color from, Color to);
+
     /// Draws only inside `area` until `popClip`
     void pushClip(Rect area);
     void popClip();

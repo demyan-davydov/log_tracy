@@ -99,6 +99,16 @@ struct Canvas
         api.gRoundedRectangle(handle, x, y, x + w, y + h, radii.ptr);
     }
 
+    /// A rectangle filled with a gradient from `from` at its left edge to `to` at its right one, no outline
+    void fillGradientH(float x, float y, float w, float h, SC_COLOR from, SC_COLOR to) nothrow @nogc
+    {
+        auto api = graphicsApi();
+        const SC_COLOR_STOP[2] stops = [SC_COLOR_STOP(from, 0), SC_COLOR_STOP(to, 1)];
+        api.gLineWidth(handle, 0);
+        api.gFillGradientLinear(handle, x, y, x + w, y, stops.ptr, 2);
+        api.gRectangle(handle, x, y, x + w, y + h);
+    }
+
     /// Text drawn with its top left corner at (x, y)
     void drawText(TextLayout text, float x, float y) nothrow @nogc
     {

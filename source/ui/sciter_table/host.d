@@ -349,6 +349,12 @@ final class SciterCanvas : Canvas
             rgba(color.r, color.g, color.b, color.a));
     }
 
+    void fillGradientH(Rect area, Color from, Color to)
+    {
+        _gfx.fillGradientH(_ox + cast(float) area.x, _oy + cast(float) area.y, cast(float) area.w, cast(float) area.h,
+            rgba(from.r, from.g, from.b, from.a), rgba(to.r, to.g, to.b, to.a));
+    }
+
     void pushClip(Rect area)
     {
         _gfx.pushClip(_ox + cast(float) area.x, _oy + cast(float) area.y, cast(float) area.w, cast(float) area.h);

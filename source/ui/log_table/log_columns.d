@@ -104,8 +104,7 @@ final class IndexColumn : TextColumn
         _ruleColor = ruleColor;
     }
 
-    // A gradient from the left edge fading out at about a third of the cell, the background of the row stays (ux.md 27); the bands of the steps
-    // are drawn with a falling alpha
+    // A gradient from the left edge fading out at about a third of the cell, the background of the row stays (ux.md 27)
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
         fillBack(canvas, state);
@@ -113,12 +112,9 @@ final class IndexColumn : TextColumn
         Color color;
         if (rule.isValid() && _ruleColor !is null && _ruleColor(rule, color))
         {
-            enum steps = 8;
             const area = state.area;
-            const bandWidth = area.w / 3 / steps;
-            foreach (i; 0 .. steps)
-                canvas.fillRect(Rect(area.x + i * bandWidth, area.y, bandWidth + 0.5, area.h),
-                    Color(color.r, color.g, color.b, cast(ubyte)(220 - i * 220 / steps)));
+            canvas.fillGradientH(Rect(area.x, area.y, area.w / 3, area.h), Color(color.r, color.g, color.b, 220),
+                Color(color.r, color.g, color.b, 0));
         }
         drawText(canvas, cell, state, inkOf(state.row.selected));
     }
@@ -216,6 +212,7 @@ unittest
         void fillLine(Rect area, Color color, LineStyle style) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
+        void fillGradientH(Rect area, Color from, Color to) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
