@@ -96,6 +96,9 @@ package struct ScriptRun
     bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
     KeptQueries queries; //!< the sets kept as queries the run read (saved)
+    //! the trees of the first or last time since boot of a set (script_kinds.bootEdge), by the set and the column and
+    //! the end: built and counted in `uses` once a set, however often a program asks
+    Rebindable!(const RecordNode)[string][const(RecordNode)] bootEdges;
 }
 
 //! The sets kept as queries a run read by saved(name), each read once: a memo both ways between a query kept (by
@@ -616,7 +619,7 @@ package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node,
 package Caveated!size_t counted(ref ScriptRun run, const RecordNode node, string op)
 {
     auto source = run.logs.of(node.log.log, op);
-    const used = run.tally.bytes - run.cache.sheddable() + ComputedRecords.sizeof;
+    const used = usedBy(run) + ComputedRecords.sizeof;
     const room = used < run.limits.valueBytes ? (run.limits.valueBytes - used) / uint.sizeof : 0;
     allowCache(run);
     const found = source.scanTree(node, run.cache, room < noLimit - 1 ? room + 1 : noLimit, Direction.forward, op);
@@ -665,11 +668,24 @@ package void keepNumbers(ref ScriptRun run, const RecordNode node)
     run._cacheKept += run.cache.lend(node);
 }
 
+// The memory of the program the room of its cache is reckoned from: what is counted (tally) and what the cache took
+// since it was counted (`unheld`: a question that threw before holdCache), but the sets kept for asking again it may
+// drop (`sheddable`, of the bytes of the cache)
+private size_t usedBy(size_t tally, size_t unheld, size_t sheddable) pure nothrow @nogc
+{
+    const used = tally + unheld;
+    return used > sheddable ? used - sheddable : 0;
+}
+
+// usedBy of `run` now
+private size_t usedBy(ref ScriptRun run) => usedBy(run.tally.bytes, run.cache.bytes - run._cacheHeld,
+    run.cache.sheddable());
+
 // Tells the cache of the run what is left of the memory of the program, before a set is computed: the sets it keeps
 // for asking again count as room, holdCache drops them for what is kept now
 private void allowCache(ref ScriptRun run)
 {
-    const most = run.limits.valueBytes, used = run.tally.bytes - run.cache.sheddable();
+    const most = run.limits.valueBytes, used = usedBy(run);
     run.cache.allow(used < most ? most - used : 0);
 }
 
@@ -1164,6 +1180,13 @@ version (unittest)
 
         return (SysTime(DateTime(2000, 11, 3, 14, 22, 1), UTC()).toUnixTime!long * 1000 + ms) * 1_000_000;
     }
+}
+
+@("usedBy: the bytes the cache took and nobody counted yet are used too: the room never wraps")
+unittest
+{
+    assert(usedBy(1000, 0, 400) == 600, "what it may drop is room");
+    assert(usedBy(100, 5000, 4000) == 1100, "a question threw: its 5000 bytes not counted, 4000 of them droppable");
 }
 
 @("isTimeComparable: of two logs, by number or by a set of each: one log always; two if both are of UTC")
