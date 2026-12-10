@@ -264,7 +264,7 @@ private string description(Duration time, size_t tableRows)
         ~ "program that fails keeps nothing.\n"
         ~ "An answer says for each log the records it was computed over, and those the log has now if it has "
         ~ "others; of a log read by saved() too, none past those the value kept was found in, so that a program "
-        ~ "going on from that end misses none. An error names no ranges. A big answer shows no rows of the later sets, then no later items: return less, or read a kept "
+        ~ "going on from that end misses none; windows of time are of no records and bound none. An error names no ranges. A big answer shows no rows of the later sets, then no later items: return less, or read a kept "
         ~ "value in parts.\n"
         ~ "A log still loading stops the program at the first value asked of it, unless partial is passed. A program over a stream may stop "
         ~ "because the stream needs the room of the records it reads: run it again, narrower. A wrong argument "
@@ -903,20 +903,23 @@ unittest
     assert(gone.text.canFind("computed over records [#5, #5)"), "never an end before the start: " ~ gone.text);
 }
 
-@("run_script: windows kept say the records of the log they were found in")
+@("run_script: windows kept are of times: they name no records computed over, nor cut those of a log")
 unittest
 {
+    import std.conv : to;
+
     auto f = Fixture.make("range_windows");
     scope (exit)
         f.close();
-    import std.conv : to;
-
-    const id = f.open("w.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n(1700000010.000000) can0 124#01\n")
+    const timed = f.open("w.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n(1700000010.000000) can0 124#01\n")
         .to!string;
-    const kept = f.call(Fixture.program(`return logs(` ~ id ~ `).records().around(0, 1000);`, `"name": "w"`));
+    const kept = f.call(Fixture.program(`return logs(` ~ timed ~ `).records().around(0, 1000);`, `"name": "w"`));
     assert(!kept.isError, kept.text);
-    const read = f.call(Fixture.program(`return saved("w").count();`));
-    assert(read.text.canFind("Log " ~ id ~ ": computed over records [#0, #"), read.text);
+    const alone = f.call(Fixture.program(`return saved("w").count();`));
+    assert(!alone.isError && !alone.text.canFind("computed over") && "ranges" !in alone.structured.object, alone.text);
+    const other = f.openText(5);
+    const mixed = f.call(Fixture.program(`return logs(` ~ other ~ `).count() + saved("w").count();`));
+    assert(!mixed.isError && mixed.structured["ranges"].array.length == 1, mixed.text);
 }
 
 @("run_script: an error names no records it was computed over; a log read as far as loaded is still said")

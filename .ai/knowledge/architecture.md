@@ -171,8 +171,9 @@ ptable  ←  ptable_text  ←  ui
   for the data; `toValue` makes one of what an operation gives: a `Nullable` without a value
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own and for
-  windows, which are times), `readingsOf` (the snapshots a value was found in: `run_script` notes
-  those of what `saved` read, and names no range of a log past them, `mcp/script_logs.keptRead`),
+  windows, which are times), `readingsOf` (the snapshots of the records a value holds, none for windows:
+  `run_script` notes those of what `saved` read, and names no range of a log past them,
+  `mcp/script_logs.keptRead`),
   `compacted` of a value kept by a caller: sets, scalars, tables and windows, their sets compacted
   (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
   it was found in: `SpanSet.of`), windows by their
@@ -258,13 +259,19 @@ ptable  ←  ptable_text  ←  ui
   [from, to)) and `slice` (`limit` records by position, from its start or end: a barrier). A node knows
   its log and generation only, so a tree runs on a later reading of its log and finds what was written
   since, unless a frozen set cuts it (`readingOf`); `caveatsOf` says what the operations over computed
-  sets would have marked in the result) and `node_scan` (the run of a tree: `bind` to the reading and the
+  sets would have marked in the result) and the run of a tree: `node_scan` (`bind` to the reading and the
   columns, a chain of `where` bound as one filter, then `scanNode` (all numbers, or the first or last few)
-  and `countNode` over blocks of the numbers; in a block the tree is a chain of batch cursors, `where`
-  decodes through one slot shared by the chain, `and`/`or`/`minus` read their sources by `Buffered` (64
-  numbers, 8 after a skip) and leap with `skipTo`; the stretch the numbers of a tree can be in is run only.
+  and `countNode` over blocks of the numbers; the stretch the numbers of a tree can be in is run only),
+  `node_plan` (a bound tree, `BoundNode`, planned once: the candidates, the numbers it can have by its sets
+  alone, and the check of a candidate, one formula of its filters and of membership of sets; joins of one
+  kind are one term and their sets one set) and `node_block` (a block computes its candidates and runs the
+  check on each, `BlockRun`: a record is read only if no set rules it out, and decoded once; of the filters
+  of a join the one that settles it more often is run first; a check of one filter, or of a set or a filter,
+  is a loop of its own). In `node_scan`
   `runNode` / `countRun` are what a run asks: a node more than one node was built on and a slice are
-  computed first, once for the run (`TreeCache`); a node asked for a part of twice is computed whole; a
+  computed first, once for the run (`TreeCache`), unless it reads records, is no slice and the whole tree
+  can have a few records only (a sixteenth of the log at most, in all the trees the node is left in): then
+  it stays in the tree, nothing of it cached; a node asked for a part of twice is computed whole; a
   tree of no `where` is told by its numbers, no record read and no turn taken), `operations` (eager: run at once
   over computed values, what a script's set is once computed; no state of their own:
   `rebound` (a set kept from an earlier evaluation as this one reads its log: another generation
