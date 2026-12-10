@@ -272,7 +272,8 @@ ptable  ←  ptable_text  ←  ui
   check on each, `BlockRun`: a record is read only if no set rules it out, and decoded once; of the filters
   of a join the one that settles it more often is run first; a check of one filter, or of a set or a filter,
   is a loop of its own). In `node_scan`
-  `runNode` / `countRun` are what a run asks: a node more than one node was built on and a slice are
+  `runNode` / `countRun` are what a run asks (the tree bound and what is computed apart decided by `node_bind`'s
+  `Binder`; `node_scan.computed` computes it): a node more than one node was built on and a slice are
   computed first (the nodes are immutable; how many each is built on is `node_uses.NodeUses`, each edge counted
   once: of a program, every set it makes a value of, `ScriptRun.uses`, given to each `TreeCache` of the run;
   otherwise the cache's own, of the trees it is asked about), once for the run (`TreeCache`, a module of its own, `log_algebra/tree_cache`, so that `log_source` passes it along without the engine; the sets it keeps, their room and the order they give way in are `kept_sets.KeptSets`), unless it reads records, is no slice and the whole tree
@@ -373,7 +374,7 @@ ptable  ←  ptable_text  ←  ui
   with its query is that set united with its query over the records written since (`RecordNode.tailOf`:
   every `all` of the tree narrowed to them, so a node built on twice reads them alone; made once a run,
   `KeptQueries`), or the query alone if it is cut by a slice; such a union stays in the tree, its other side
-  shared in its place (`node_scan` `computedApart`: computed whole, the numbers kept would be copied), and its
+  shared in its place (`node_bind` `computedApart`: computed whole, the numbers kept would be copied), and its
   caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,
   a record by `operations.reboundRecord` (its generation; gone from the head: null, trimmed), a
   number, a time and a table of values as they were, a table of sets rebound set by set; the sets and tables it gives count in `valueBytes`.
