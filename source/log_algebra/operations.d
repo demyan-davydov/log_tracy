@@ -34,38 +34,43 @@ Caveated!ComputedRecords all(LogSources logs, DocumentId log)
     return Caveated!ComputedRecords(ComputedRecords.allBelow(reading, reading.snapshot), Caveats.headless(reading));
 }
 
-//! @returns the records of `a` or `b`; marked if one of theirs is gone by the reading of the other
-//! @throws CoreException: badArgument for sets of different logs, logClosed for different generations
-Caveated!ComputedRecords unite(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
+// The algebra of computed sets, run at once: the tests hold the trees of log_algebra/node_scan to it (a program's
+// sets are trees). For the tests alone
+version (unittest)
 {
-    const longer = a.value.reading.snapshot >= b.value.reading.snapshot;
-    const reading = reaching(longer ? a.value.reading : b.value.reading,
-        sharedReading(a.value.reading, b.value.reading, "unite"));
-    return made(reading, N.unite(heldBy(a.value.numbers, reading), heldBy(b.value.numbers, reading)),
-        caveatsBy(a, reading).join(caveatsBy(b, reading)));
-}
+    //! @returns the records of `a` or `b`; marked if one of theirs is gone by the reading of the other
+    //! @throws CoreException: badArgument for sets of different logs, logClosed for different generations
+    Caveated!ComputedRecords unite(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
+    {
+        const longer = a.value.reading.snapshot >= b.value.reading.snapshot;
+        const reading = reaching(longer ? a.value.reading : b.value.reading,
+            sharedReading(a.value.reading, b.value.reading, "unite"));
+        return made(reading, N.unite(heldBy(a.value.numbers, reading), heldBy(b.value.numbers, reading)),
+            caveatsBy(a, reading).join(caveatsBy(b, reading)));
+    }
 
-//! @returns the records of both `a` and `b`; ditto
-Caveated!ComputedRecords intersect(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
-{
-    const reading = sharedReading(a.value.reading, b.value.reading, "intersect");
-    return made(reading, N.intersect(heldBy(a.value.numbers, reading), b.value.numbers),
-        caveatsBy(a, reading).join(caveatsBy(b, reading)));
-}
+    //! @returns the records of both `a` and `b`; ditto
+    Caveated!ComputedRecords intersect(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
+    {
+        const reading = sharedReading(a.value.reading, b.value.reading, "intersect");
+        return made(reading, N.intersect(heldBy(a.value.numbers, reading), b.value.numbers),
+            caveatsBy(a, reading).join(caveatsBy(b, reading)));
+    }
 
-//! @returns the records of `a` not in `b`; marked if a record of `a` is gone (one of `b` alone
-//!   takes nothing from them)
-Caveated!ComputedRecords subtract(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
-{
-    const reading = reaching(a.value.reading, sharedReading(a.value.reading, b.value.reading, "subtract"));
-    return made(reading, N.subtract(heldBy(a.value.numbers, reading), b.value.numbers),
-        caveatsBy(a, reading).join(b.caveats));
-}
+    //! @returns the records of `a` not in `b`; marked if a record of `a` is gone (one of `b` alone
+    //!   takes nothing from them)
+    Caveated!ComputedRecords subtract(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
+    {
+        const reading = reaching(a.value.reading, sharedReading(a.value.reading, b.value.reading, "subtract"));
+        return made(reading, N.subtract(heldBy(a.value.numbers, reading), b.value.numbers),
+            caveatsBy(a, reading).join(b.caveats));
+    }
 
-//! @returns the records of `base` not in `a`; ditto
-Caveated!ComputedRecords complement(const Caveated!ComputedRecords a, const Caveated!ComputedRecords base)
-{
-    return subtract(base, a);
+    //! @returns the records of `base` not in `a`; ditto
+    Caveated!ComputedRecords complement(const Caveated!ComputedRecords a, const Caveated!ComputedRecords base)
+    {
+        return subtract(base, a);
+    }
 }
 
 //! @returns the records of `a` within the spans `spans` of its log (none if it has none there)
