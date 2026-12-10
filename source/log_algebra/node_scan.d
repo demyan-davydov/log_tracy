@@ -39,9 +39,8 @@ struct NodeScanEnv
     shared(size_t)* decodes; //!< counts the records decoded, for a test; null: none
     shared(size_t)* checks; //!< counts the filters run on records, for a test; null: none
     size_t* joins; //!< counts the sets made of others in a tree of no filter, for a test; null: none
-    // What each slice has taken, for one question (runNode, countRun) and the trees run apart for it
-    //! the numbers each slice of the trees took, for one question (runNode, countRun clear it): node_bind's Binder
-    //! takes a slice once a question by them
+    //! the numbers each slice took, for one question and the trees run apart for it (runNode, countRun clear it):
+    //! Binder (node_bind) takes each slice once a question and reads it from here after
     package RecordNumbers[const(RecordNode)] sliceTaken;
 
     // `cancelled`, or what never is
@@ -85,9 +84,11 @@ package enum Asked
 //! @brief Computes the set of `node` read by `current`, as runNode says, for `asked`: the caller of runNode, the source
 //! of a slice, or a part of a tree computed apart (node_bind's Binder calls it then). The tree is bound first (Binder),
 //! its parts computed apart run before it; a part apart built on Binder.tries sets of no room one on another is not
-//! scanned: noted as of no room, one deeper
-//! @param found - the records asked (all, or `limit` from the end of `direction`), of the reading the tree is run by
-//! @return false if the scan stopped before it was done (a cancel, the records lost): `found` is no answer then
+//! scanned: noted as of no room, one deeper, it returns true with `found` empty (the caller leaves it in its tree)
+//! @param found - the records asked: all, or the first `limit` (`forward`) or the last (`backward`), of the reading
+//!   the tree is run by
+//! @return false if it stopped before it was done (a cancel, the records lost or asked for back, a part apart
+//!   stopped): `found` is no answer then
 package bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
     TreeCache cache, size_t limit, Direction direction, string where, Asked asked, out ComputedRecords found)
 {

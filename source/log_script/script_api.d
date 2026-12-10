@@ -24,7 +24,7 @@ import log_algebra.record_node : RecordNode;
 import log_algebra.node_reading : caveatsOf;
 import log_algebra.predicate : Predicate;
 import log_algebra.table : Table;
-import log_algebra.value : Moment, RecordRef;
+import log_algebra.value : RecordRef;
 import log_script.script_result : ScriptResult;
 import log_script.script_saved : KeptQueries, savedFunction;
 import log_core.condition_values : ModelValue;
