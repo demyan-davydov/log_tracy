@@ -1205,6 +1205,42 @@ unittest
     assert(recordsOf(outcome).length == 1714);
 }
 
+@("runScript: a set two values of the program are built on is read once for both, then only its records")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.conv : to;
+
+    enum length = 20_000;
+    auto t = TestEvaluation([DocumentId(1): storeOf(length)]);
+    const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$")));
+        const a = s.where(text(re("1"))), b = s.where(text(re("2")));
+        a.count(); b.count();
+        return s.count();`, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+    assert(outcome.ok, outcome.error.message);
+    const kept = numberOf(outcome);
+    // s whole once, then its records for each; with s not shared each chain would read the log: 2 * length
+    assert(*t.decodes == length + 2 * kept, (*t.decodes).to!string ~ " of " ~ kept.to!string);
+}
+
+@("runScript: a set first() is taken of is built on: a where of it asked next computes it whole")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.conv : to;
+
+    enum length = 20_000;
+    auto t = TestEvaluation([DocumentId(1): storeOf(length)]);
+    const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$")));
+        const f = s.first(text(re("1")), 3); // a value on where(s): s is built on by it
+        s.where(text(re("2"))).count();
+        return s.count();`, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+    assert(outcome.ok, outcome.error.message);
+    const kept = numberOf(outcome);
+    // s shared: whole once, then its records for the where; not counted, the chain would read the log once
+    assert(*t.decodes == length + kept, (*t.decodes).to!string ~ " of " ~ kept.to!string);
+}
+
 @("runScript: a cancelled program stops")
 unittest
 {

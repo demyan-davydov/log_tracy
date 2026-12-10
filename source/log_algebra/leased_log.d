@@ -90,6 +90,7 @@ struct ScanResources
     //! the turns the scans of the evaluation run in, a portion each, on the pool of the turn (`pool` is not used):
     //! the scans of AI agents take turns (mcp/agent_scans). Null: no turns, the scans run on `pool` in one go
     ScanTurns turns;
+    shared(size_t)* decodes; //!< counts the records the trees of the evaluation decode, for a test; null: none
 }
 
 // The bytes `array` holds room for: its capacity, else its length (a slice of another's memory)
@@ -202,7 +203,9 @@ final class LeasedLog : LogSource
     // What a tree is run on: the records, and the means of this log's scans
     private NodeScanEnv treeEnv(const Records records)
     {
-        return NodeScanEnv(cast() records, stopOf, _resources.pool, _resources.progress, _resources.turns);
+        auto env = NodeScanEnv(cast() records, stopOf, _resources.pool, _resources.progress, _resources.turns);
+        env.decodes = _resources.decodes;
+        return env;
     }
 
     override ComputedRecords inTimes(const ComputedRecords base, const(TimeInterval)[] intervals, string where)

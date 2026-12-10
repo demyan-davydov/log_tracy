@@ -221,6 +221,7 @@ version (unittest)
     {
         TaskPool pool;
         ScanProgress progress;
+        shared(size_t)* decodes; // the records its trees decoded
         TestLogs logs;
         Evaluation evaluation;
 
@@ -232,8 +233,11 @@ version (unittest)
         {
             pool = new TaskPool(2);
             progress = new ScanProgress;
+            decodes = new shared size_t;
             logs = new TestLogs(stores);
-            evaluation = new Evaluation(&logs.open, ScanResources(pool, progress, cancelled, grown), &logs.describe);
+            auto resources = ScanResources(pool, progress, cancelled, grown);
+            resources.decodes = decodes;
+            evaluation = new Evaluation(&logs.open, resources, &logs.describe);
         }
 
         ~this()
