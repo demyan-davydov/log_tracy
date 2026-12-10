@@ -113,7 +113,7 @@ string responseText(const JSONValue id, const JSONValue result)
     JSONValue message = ["jsonrpc": "2.0"];
     message["id"] = id;
     message["result"] = result;
-    return message.toString;
+    return validUtf8(message.toString);
 }
 
 //! @returns the text of an error response; `id` null if the request couldn't be read
@@ -123,7 +123,7 @@ string errorText(const JSONValue id, ErrorCode code, const(char)[] message)
     JSONValue response = ["jsonrpc": "2.0"];
     response["id"] = id;
     response["error"] = error;
-    return response.toString;
+    return validUtf8(response.toString);
 }
 
 //! @returns the text of a notification; `params` null for none
@@ -132,7 +132,29 @@ string notificationText(const(char)[] method, const JSONValue params)
     JSONValue message = ["jsonrpc": "2.0", "method": method.idup];
     if (!params.isNull)
         message["params"] = params;
-    return message.toString;
+    return validUtf8(message.toString);
+}
+
+// `text` with what is not UTF-8 as U+FFFD: a string of a program of run_script may hold a half of a
+// surrogate pair (a text cut in the middle of a character), echoed in a value, a name or an error
+private string validUtf8(string text)
+{
+    import std.array : appender;
+    import std.typecons : Yes;
+    import std.utf : decode, UTFException, validate;
+
+    try
+    {
+        validate(text);
+        return text;
+    }
+    catch (UTFException)
+    {
+    }
+    auto written = appender!string;
+    for (size_t at; at < text.length;)
+        written.put(decode!(Yes.useReplacementDchar)(text, at));
+    return written.data;
 }
 
 @("parseMessage: a request, a notification, a response")
@@ -175,6 +197,25 @@ unittest
     // The id is answered when it was valid
     auto withId = collectException!MessageException(parseMessage(`{"jsonrpc": "2.0", "id": 9, "method": 5}`));
     assert(withId.id.integer == 9);
+}
+
+@("responseText: bytes that are not UTF-8 are written as U+FFFD, so is a message of an error and of a notification")
+unittest
+{
+    import std.json : parseJSON;
+    import std.utf : validate;
+
+    // A half of a surrogate pair as QuickJS writes a string cut in the middle of a character
+    enum half = "ab\xED\xA0\x80c";
+    foreach (text; [responseText(JSONValue(1), JSONValue([half: half])),
+            errorText(JSONValue(1), ErrorCode.internalError, half),
+            notificationText("x", JSONValue([half: 1]))])
+    {
+        validate(text);
+        parseJSON(text);
+    }
+    const written = parseJSON(responseText(JSONValue(1), JSONValue(["a": half])))["result"]["a"].str;
+    assert(written[0 .. 2] == "ab" && written[$ - 1] == 'c' && written[2 .. 5] == "\uFFFD", written);
 }
 
 @("responseText, errorText, notificationText: one line of JSON-RPC 2.0")

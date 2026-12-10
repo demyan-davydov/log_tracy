@@ -2,7 +2,8 @@
 //! by the path of the file: a log opened again in the session reads its time by its zone too.
 //! Of the session alone: other sessions and the window don't see them, nothing keeps them past
 //! it (the user's decision: an AI changes nothing of the app). A log of no zone given reads its
-//! time as it says (docs/stories/scripts.md, the clocks of logs). Thread-safe: a leaf lock.
+//! time as it says (docs/stories/scripts.md, the clocks of logs). Thread-safe: a leaf lock. How a zone given
+//! is written in the answers of the tools: utcText.
 module mcp.log_zones;
 
 import std.typecons : Nullable;
@@ -42,6 +43,21 @@ final class LogZones
         else
             _zones[path] = minutes.get;
     }
+}
+
+//! @returns the zone `minutes` east of UTC as the answers of the tools write it: UTC+03:00, UTC-05:30
+string utcText(int minutes)
+{
+    import std.format : format;
+
+    const magnitude = minutes < 0 ? -minutes : minutes;
+    return format!"UTC%s%02d:%02d"(minutes < 0 ? '-' : '+', magnitude / 60, magnitude % 60);
+}
+
+@("utcText: a zone east and west of UTC, with its minutes")
+unittest
+{
+    assert(utcText(180) == "UTC+03:00" && utcText(-330) == "UTC-05:30" && utcText(0) == "UTC+00:00");
 }
 
 @("LogZones: a zone given to a file is its zone until let go; another file has none")

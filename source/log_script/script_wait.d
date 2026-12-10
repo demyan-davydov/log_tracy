@@ -1,0 +1,96 @@
+//! A program waiting for records: set.waitFirst({timeout}), the first record of a set, waited for if it has
+//! none yet. Each time the log has grown only what was written since is looked at (a range from there, of a cache
+//! for that one run: TreeCache.ofTail). The tree of that range is no value of the program, and not counted in its
+//! uses: a set it is built on is not shared for it, read over those records alone; the
+//! program's logs are let go while it waits (script_api.letLogsGo). The timeout of every wait of a program
+//! is read here (timeoutOf): log.waitLoaded and log.waitRecords are of script_logs.
+module log_script.script_wait;
+
+import core.time : Duration, MonoTime, msecs, seconds;
+import log_algebra.caveats : Caveated;
+import log_algebra.core_error : badArgument;
+import log_algebra.log_source : Direction;
+import log_algebra.tree_cache : TreeCache;
+import log_algebra.record_node : caveatsOf, mayGain, RecordNode;
+import log_algebra.value : RecordRef;
+import log_script.script_api : guarded, JsRecords, letLogsGo, optionsOf, position, recordAt, ScriptRun;
+import log_script.script_kinds : record;
+import quickjs_ng;
+import std.typecons : Nullable;
+
+//! The longest one wait of a program
+private enum Duration longestWait = 60.seconds;
+
+//! @returns the timeout of a wait by its options, `options` empty or {timeout} in milliseconds; the longest
+//!   wait if left out
+//! @throws CoreException (badArgument) for other options or a timeout past the longest
+package Duration timeoutOf(scope Value[] options, string op, string usage)
+{
+    if (options.length == 0)
+        return longestWait;
+    auto given = optionsOf(options[0], "{timeout}", op, usage)["timeout"];
+    if (given.isUndefined)
+        return longestWait;
+    const ms = position(given, op, "the timeout in milliseconds", usage);
+    if (ms > longestWait.total!"msecs")
+        throw badArgument(op, "a wait is 60000 milliseconds at most", usage);
+    return ms.msecs;
+}
+
+package Value waitFirstMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return guarded(context, "waitFirst", (ref ScriptRun run) {
+        enum op = "waitFirst", usage = "set.waitFirst(), set.waitFirst({timeout: 30000}): milliseconds, 60000 at most";
+        if (args.length > 1)
+            throw badArgument(op, "it takes the options alone", usage);
+        const timeout = timeoutOf(args, op, usage);
+        if (self.node.sliced)
+            throw badArgument(op, "a set cut by first, last or slice is not waited for: records written later move "
+                ~ "what it takes", "wait for the set itself, the condition in where(): set.where(p).waitFirst()");
+        return record(context, run, firstWaited(run, self.node, timeout, op));
+    });
+}
+
+// The first record of `node`, the log of it waited for no longer than `timeout` while it has none; none if
+// the time ran out or none can come
+private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const RecordNode node, Duration timeout,
+    string op)
+{
+    const id = node.log.log;
+    const deadline = MonoTime.currTime + timeout;
+    size_t looked; // the records before it were looked at
+    for (bool first = true;; first = false)
+    {
+        const snapshot = run.logs.of(id, op).reading.snapshot;
+        const gains = mayGain(node, snapshot);
+        if (first && !gains)
+            throw badArgument(op, "the set can't grow: it is of records found already (snapshot(), saved() of a snapshot, "
+                ~ "a group, timeRange, timeRangeBootMs of a log whose time is since boot, within, precededBy and the like, "
+                ~ "spans.starts() and ends()) or before a record",
+                "wait for a set of the log: "
+                ~ "logs(1).records().where(p).after(r).waitFirst()");
+        const found = looked == 0 ? recordAt(run, node, 0, op) : firstSince(run, node, looked, op);
+        const left = deadline - MonoTime.currTime;
+        if (!found.value.isNull || !gains || left <= Duration.zero)
+            return found;
+        if (run.waitLog is null)
+            throw badArgument(op, "this run waits for no logs", "set.at(0): the first record the set has");
+        looked = snapshot;
+        letLogsGo(run);
+        if (!run.waitLog(id, Nullable!size_t(snapshot + 1), left))
+            return found;
+    }
+}
+
+// The first record of `node` written from the number `from` on
+private Caveated!(Nullable!RecordRef) firstSince(ref ScriptRun run, const RecordNode node, size_t from, string op)
+{
+    auto source = run.logs.of(node.log.log, op);
+    // asked again and again, never a value: not counted as built on `node`, which stays as before the wait
+    const tail = RecordNode.range(node, from, ulong.max);
+    const found = source.scanTree(tail, TreeCache.ofTail(run.uses), 1, Direction.forward, op);
+    Nullable!RecordRef record_;
+    if (found.numbers.length)
+        record_ = RecordRef(found.reading.log, found.numbers.at(0));
+    return Caveated!(Nullable!RecordRef)(record_, caveatsOf(tail, found.reading));
+}

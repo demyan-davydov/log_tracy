@@ -31,6 +31,7 @@ struct RecordNumbers
     private immutable(Run)[] _runs; // apart and not adjacent, if _byRuns
     private immutable(size_t)[] _before; // how many numbers the runs before each have
     private bool _byRuns;
+    private bool _part; // written out as a slice of a longer array (isPart)
 
     //! @returns the numbers of `numbers`, in any order and maybe repeated, sorted and each once
     static RecordNumbers of(const(uint)[] numbers) pure nothrow
@@ -150,11 +151,18 @@ struct RecordNumbers
         if (!_byRuns)
         {
             const from = positionOf(low), to = positionOf(high);
-            return ofSorted(_numbers[from .. to]);
+            auto some = ofSorted(_numbers[from .. to]);
+            some._part = _part || some._numbers.length < _numbers.length;
+            return some;
         }
+        if (low > uint.max)
+            return RecordNumbers.init;
+        // From the first run that reaches `low`, found by a binary search: a block of a scan cuts a set of many runs
         RunsBuilder builder;
-        foreach (run; _runs)
+        foreach (run; _runs[runEndingAtOrAfter(_runs, 0, cast(uint) low) .. $])
         {
+            if (run.first >= high)
+                break;
             const first = run.first < low ? low : run.first;
             const last = run.last < high - 1 ? run.last : high - 1;
             if (first <= last)
@@ -169,6 +177,12 @@ struct RecordNumbers
         return _byRuns ? _runs.length * Run.sizeof + _before.length * size_t.sizeof : _numbers.length * uint.sizeof;
     }
 
+    //! @returns true if they are a slice of a longer array, which they keep alive (a cut of numbers written out)
+    bool isPart() const pure nothrow @nogc
+    {
+        return _part;
+    }
+
     //! @returns the same numbers in arrays of their own: a cut of numbers written out shares the
     //!   array of the whole, which a copy of the cut would keep alive
     RecordNumbers compacted() const pure nothrow
@@ -177,6 +191,7 @@ struct RecordNumbers
         own._numbers = _numbers.idup;
         own._runs = _runs.idup;
         own._before = _before.idup;
+        own._part = false;
         return own;
     }
 
@@ -226,6 +241,17 @@ unittest
     assert(RecordNumbers.of([5, 1, 9]).bytes == 3 * uint.sizeof);
     assert(RecordNumbers.ofRuns([Run(0, 1_000_000)]).bytes == Run.sizeof + size_t.sizeof);
     assert(RecordNumbers.init.bytes == 0);
+}
+
+@("RecordNumbers.isPart: a cut shorter than the numbers written out, and a cut of it; no whole, copy or run")
+unittest
+{
+    const big = RecordNumbers.of([1, 2, 3, 4, 5]);
+    assert(!big.isPart && !big.cut(0, ulong.max).isPart, "the whole");
+    const some = big.cut(2, 4);
+    assert(some.isPart && some.cut(0, ulong.max).isPart && big.cut(6, 9).isPart, "an empty slice holds it too");
+    assert(!some.compacted.isPart);
+    assert(!RecordNumbers.ofRuns([Run(0, 99)]).cut(5, 9).isPart, "runs are built anew");
 }
 
 @("RecordNumbers.compacted: the same numbers in arrays of their own, not a slice of a bigger one")
@@ -715,6 +741,23 @@ unittest
     assert(complement(some, all).length == 97);
     assert(subtract(runs(0, uint.max), runs(1, uint.max)).array == [0], "at the end of the range");
     assert(unite(runs(0, 3), runs(4, 9)).array == runs(0, 9).array && unite(runs(0, 3), runs(4, 9)).byRuns);
+}
+
+@("RecordNumbers.cut: of many runs, the same numbers as of them written out, wherever it starts and ends")
+unittest
+{
+    import std.conv : to;
+
+    Run[] many;
+    foreach (i; 0 .. 100)
+        many ~= Run(i * 10 + 2, i * 10 + 5);
+    const byRuns = RecordNumbers.ofRuns(many);
+    const written = RecordNumbers.of(byRuns.array);
+    foreach (low; [0, 2, 5, 6, 12, 497, 992, 995, 996, 2000])
+        foreach (length; [0, 1, 3, 4, 10, 37, 5000])
+            assert(byRuns.cut(low, low + length).array == written.cut(low, low + length).array,
+                low.to!string ~ " " ~ length.to!string);
+    assert(byRuns.cut(ulong(uint.max) + 1, ulong.max).empty && byRuns.cut(992, ulong.max).length == 4);
 }
 
 @("RecordNumbers.cut: its numbers from one to another, runs and written numbers alike")

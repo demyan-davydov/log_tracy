@@ -1,10 +1,9 @@
-//! A log as the record sets see it (LogSource): its reading, its columns, and a scan of some
-//! of its records for those a filter matches, with a limit and a direction. What is scanned
-//! is a base: a computed set, its numbers written out or as runs (every record of the log is
-//! one run, log_algebra/operations.all). And its records by time: those in windows of time,
+//! A log as the record sets see it (LogSource): its reading, its columns, and the records of a
+//! tree of sets (log_algebra/record_node), with a limit and a direction. And its records by time: those in windows of time,
 //! the time of each record of a set, the first and the last time. One implementation reads a
 //! log of domain (log_algebra/leased_log); of domain the engine knows only what names a log
-//! (DocumentId) and a window of time (TimeInterval), not its records or leases. The operations
+//! (DocumentId) and a window of time (TimeInterval); its records and leases are read by leased_log and, for the blocks
+//! of a tree, by log_algebra/node_scan. What a run has computed of its trees is passed along with them (TreeCache). The operations
 //! ask an evaluation for the log of their values (LogSources, log_algebra/evaluation).
 module log_algebra.log_source;
 
@@ -12,6 +11,8 @@ import domain.document_id : DocumentId;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.clock : LogClock;
 import log_algebra.log_ref : LogReading;
+import log_algebra.record_node : RecordNode;
+import log_algebra.tree_cache : TreeCache;
 import domain.time_search : TimeInterval;
 import log_algebra.grouping : CompiledGrouping;
 import log_algebra.key : CompiledKey;
@@ -121,6 +122,13 @@ struct TimedRecord
     long ns;
 }
 
+//! How many records a tree of sets has (LogSource.countTree), and of which reading of the log
+struct TreeCount
+{
+    size_t count;
+    LogReading reading; //!< the reading the tree was run by (record_node.readingOf)
+}
+
 //! @brief A log as the record sets see it. A scan reads the records of one reading of the log,
 //! held for an evaluation
 interface LogSource
@@ -135,21 +143,26 @@ interface LogSource
     //! LogClock.of its time column): what was read by the clock before stays as it was
     void reclock(LogClock clock);
 
-    //! @returns the records of `base` that `filter` matches, up to `limit` of them from the start
-    //!   of the base (`forward`) or from its end (`backward`); their reading the one the base
-    //!   shares with the log (log_ref.sharedReading), every number from its first to its snapshot
-    //! @param where - the operation of the script that scans, named by its errors
-    //! @throws CoreException: badArgument for a base of another log; logClosed for one of
-    //!   another generation, or the log closed or lost while scanning; roomNeeded if the ring of a
+    //! @returns the records of the tree `tree` (log_algebra/record_node), up to `limit` of them from its start
+    //!   (`forward`) or from its end (`backward`), found by running the tree (node_scan.runNode); their reading the
+    //!   one the tree is run by (record_node.readingOf)
+    //! @param cache - what the run has computed of its trees; null: nothing is kept
+    //! @param where - the operation of the script that runs the tree, named by its errors
+    //! @throws CoreException: badArgument for a tree of another log or a predicate the log can't take; logClosed
+    //!   for a tree of another generation, or the log closed or lost while scanning; roomNeeded if the ring of a
     //!   stream needed the room of the records meanwhile; cancelled
-    ComputedRecords scan(const ComputedRecords base, const(LogFilter!wchar) filter, size_t limit, Direction direction,
+    ComputedRecords scanTree(const RecordNode tree, TreeCache cache, size_t limit, Direction direction,
         string where);
+
+    //! @returns how many records the tree `tree` has, and its reading; nothing of the records is kept
+    //! @throws CoreException: as for scanTree
+    TreeCount countTree(const RecordNode tree, TreeCache cache, string where);
 
     //! @returns the records of `base` with a time in one of `intervals`, in the log's own time
     //!   (in order, apart); a record without a time is never one. Time is of
     //!   the first Time column of the log, the axis
     //! @throws CoreException: badArgument for a log without a time column or a base of another
-    //!   log; logClosed, roomNeeded, cancelled as for scan
+    //!   log; logClosed, roomNeeded, cancelled as for scanTree
     ComputedRecords inTimes(const ComputedRecords base, const(TimeInterval)[] intervals, string where);
 
     //! @returns each record of `set` that has a time, with it, in the order of their numbers; ditto
@@ -162,7 +175,7 @@ interface LogSource
     //!   mark given it: a key has one number in all of them (marks of the same records by other
     //!   filters, one after another). Its first and last items are not kept in order across marks
     //! @throws CoreException: internal for more than 32 filters; badArgument, logClosed,
-    //!   roomNeeded, cancelled as for scan
+    //!   roomNeeded, cancelled as for scanTree
     MarkedRecords mark(const ComputedRecords base, const(LogFilter!wchar)[] filters, const CompiledKey key,
         ref KeyTable!() keys, string where);
 
@@ -170,7 +183,7 @@ interface LogSource
     //!   them (keys told apart by their bytes, numbered by their first records), in the order of
     //!   their numbers; each record decoded once
     //! @throws CoreException: badArgument for a log without a time column; logClosed, roomNeeded,
-    //!   cancelled as for scan
+    //!   cancelled as for scanTree
     KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where);
 
     //! @returns the groups of the records of `set` by `grouping`, keys told apart by their bytes
@@ -178,14 +191,14 @@ interface LogSource
     //!   the cells of their keys, read from the bytes once a group after the fold; with
     //!   `withRecords`, the group of each record too (8 bytes a record), else memory a group
     //!   only. Each record decoded once
-    //! @throws CoreException: badArgument, logClosed, roomNeeded, cancelled as for scan
+    //! @throws CoreException: badArgument, logClosed, roomNeeded, cancelled as for scanTree
     RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, bool withRecords, string where);
 
     //! @returns how many records of `set` are in each step of time `step` long from `origin`, in
     //!   the log's own time (its clock not applied), and how many have no time; no record
     //!   decoded, memory a step only
     //! @throws CoreException: badArgument for a log without a time column; logClosed, roomNeeded,
-    //!   cancelled as for scan
+    //!   cancelled as for scanTree
     //! A step above 0 (its operation refuses others): in the implementations too, or theirs
     //! checks nothing
     TimeCounts timeCounts(const ComputedRecords set, long step, long origin, string where)
@@ -195,7 +208,7 @@ interface LogSource
     //!   `rowOf` from it decoded, in the order of their numbers; a record that can't be decoded
     //!   has none. The records are decoded in parallel blocks: `rowOf` is called from many
     //!   threads at once
-    //! @throws CoreException: badArgument, logClosed, roomNeeded, cancelled as for scan
+    //! @throws CoreException: badArgument, logClosed, roomNeeded, cancelled as for scanTree
     RecordRow[] rowsOf(const ComputedRecords set,
         scope immutable(Cell)[] delegate(ref const(LogMessage!wchar) msg) rowOf, string where);
 
@@ -210,13 +223,33 @@ interface LogSource
     bool edgeTime(const ComputedRecords set, Direction direction, out long ns, string where);
 }
 
+//! What a description of a set needs of its log, none of its records
+struct LogOutline
+{
+    const(ColumnInfo)[] columns;
+    LogClock clock; //!< of the log, read as the first Time column of `columns`
+}
+
 //! @brief The logs of an evaluation, by their documents: an operation asks for the log of its
 //! values here (several logs for an operation across logs)
 interface LogSources
 {
-    //! @returns the log `log` as this evaluation reads it: the same reading for every operation
+    //! @returns what a description of a set needs of the log `log`, its records not read: no snapshot is taken
+    //! @throws CoreException: as of()
+    LogOutline outline(DocumentId log, string where);
+
+    //! @brief Lets every log go, before a wait: the next of() of each reads it anew, as it is by then (a later
+    //! snapshot, what is gone of its head gone), and the next outline() of each asks again. The LogSources given
+    //! before are closed. Not while a scan runs
+    void release();
+
+    //! @brief Reads the times of the log `log` by `clock` from now on (LogSource.reclock), its snapshot taken or not
+    //! @throws CoreException: as of(), when the snapshot is taken
+    void reclock(DocumentId log, LogClock clock, string where);
+
+    //! @returns the log `log` as this evaluation reads it: the same reading for every operation until release()
     //! @param where - the operation that asks, named by its errors
-    //! @throws CoreException: logClosed for a log no longer there or the evaluation over;
+    //! @throws CoreException: logClosed for a log no longer there, read anew since it was let go, or the evaluation over;
     //!   cancelled
     LogSource of(DocumentId log, string where);
 }

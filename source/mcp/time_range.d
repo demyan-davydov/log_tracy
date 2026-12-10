@@ -25,7 +25,7 @@ import mcp.session : CallContext, notedResult, Tool, ToolResult;
 import mcp.time_text : columnTimeText, givenTimeText, readColumnTime, secondsBefore, timeColumnOf;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
-import std.parallelism : TaskPool;
+import utils.parallel_scan : ScanTurns;
 
 //! @returns the tool time_range over the logs of `logs`, its scans jobs of `jobs`
 //! @param wait - the longest a call waits for a scan: then it answers how far it has got
@@ -205,7 +205,7 @@ final class SpanScan : ToolWork
         _lock = new Mutex;
     }
 
-    void run(TaskPool pool, scope bool delegate() cancelled)
+    void run(ScanTurns turns, scope bool delegate() cancelled)
     {
         import domain.index.record_fold : foldRecords;
 
@@ -230,7 +230,7 @@ final class SpanScan : ToolWork
                         _scanned = before + done - run.begin;
                     }
                     return true;
-                }, pool, _looked);
+                }, null, _looked, turns);
             if (!ended)
                 return;
             before += run.end - run.begin;
