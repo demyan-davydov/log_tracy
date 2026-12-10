@@ -1,4 +1,5 @@
-//! How the records of a tree of record sets bound to a log (log_algebra/node_scan, bind) are found: the plan made of
+//! A tree of record sets bound to a log (BoundNode, by log_algebra/node_bind; span tells the stretch of each node's
+//! numbers as it is bound), and how its records are found: the plan made of
 //! it once (planOf), which is the candidates, the numbers the tree can have by its sets alone, and the check of a
 //! candidate, one formula of the tree's filters and of membership of its sets. Joins of one kind are one term and
 //! their sets one set; a node built on twice is told once. Pure of records: it reads none (log_algebra/node_block
@@ -25,6 +26,46 @@ final class BoundNode
     ulong to; //!< range
     bool filtered; //!< some node of the tree has a filter: its records have to be read
     size_t lo, hi; //!< the numbers of the tree are in [lo, hi): a set of a few numbers is run over their stretch only
+}
+
+//! @brief Sets the stretch the numbers of `node` are in, by those of its sources (bound first) and `reading`
+void span(BoundNode node, in LogReading reading)
+{
+    import std.algorithm.comparison : max, min;
+
+    final switch (node.kind)
+    {
+    case NodeKind.slice:
+        assert(false, "bound trees have no slice");
+    case NodeKind.all:
+        node.lo = reading.first;
+        node.hi = reading.snapshot;
+        break;
+    case NodeKind.numbers:
+        node.lo = node.numbers.empty ? 0 : node.numbers.at(0);
+        node.hi = node.numbers.empty ? 0 : ulong(node.numbers.at(node.numbers.length - 1)) + 1;
+        break;
+    case NodeKind.where:
+    case NodeKind.minus:
+        node.lo = node.sources[0].lo;
+        node.hi = node.sources[0].hi;
+        break;
+    case NodeKind.range:
+        node.lo = cast(size_t) max(ulong(node.sources[0].lo), node.from);
+        node.hi = cast(size_t) min(ulong(node.sources[0].hi), node.to);
+        break;
+    case NodeKind.and:
+        node.lo = max(node.sources[0].lo, node.sources[1].lo);
+        node.hi = min(node.sources[0].hi, node.sources[1].hi);
+        break;
+    case NodeKind.or:
+        const a = node.sources[0], b = node.sources[1];
+        node.lo = a.lo >= a.hi ? b.lo : b.lo >= b.hi ? a.lo : min(a.lo, b.lo);
+        node.hi = a.lo >= a.hi ? b.hi : b.lo >= b.hi ? a.hi : max(a.hi, b.hi);
+        break;
+    }
+    if (node.hi < node.lo)
+        node.hi = node.lo;
 }
 
 // How the records of a bound tree are found, made once for all its blocks and only read by them: the candidates,
@@ -334,7 +375,8 @@ version (unittest)
     import domain.index.test_store : storeOf;
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.log_ref : LogReading;
-    import log_algebra.node_scan : bigLog, bind, Env, has, log1, naive;
+    import log_algebra.node_bind : bind;
+    import log_algebra.node_scan : bigLog, Env, has, log1, naive;
     import log_algebra.numbers : Run;
     import log_algebra.record_node : RecordNode;
     import std.conv : to;

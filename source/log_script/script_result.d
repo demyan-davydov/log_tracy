@@ -28,7 +28,7 @@ struct ScriptResult
     //! value: the value; of the others: no value, its caveats those of the plain numbers, texts and
     //! counts the program asked for
     EngineValue value;
-    //! value of a set that may gain records (log_algebra/record_node.mayGain: one returned as it was described, a
+    //! value of a set that may gain records (log_algebra/node_reading.mayGain: one returned as it was described, a
     //! slice too): the query it was found by, to go on with as its log grows (saved; one with a slice is found anew);
     //! null for a list of records (a snapshot(), a set of an operation computed at once) and other values. Kept by a
     //! session and read by its programs at once: its nodes are immutable, and the uses each program counts are its

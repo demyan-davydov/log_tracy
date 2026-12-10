@@ -1,7 +1,7 @@
 //! ScriptLogs: the logs of one run of a program (mcp/run_script), opened for the engine as it
 //! asks for them (open: a log_algebra/evaluation.LogOpener over SessionLogs.leaseForTime), each
 //! with a lease of its own beside the evaluation's, for the answer to read. A wait of the program
-//! lets them go, so that it holds nothing of a stream meanwhile; a log read again takes the lease's
+//! lets them go, so that it holds nothing of a stream meanwhile (the waits: mcp/log_waits); a log read again takes the lease's
 //! place, and one not read again is leased for the answer alone (leaseAgain). A log still loading
 //! stops the program unless the call reads what is loaded (partial); and what the answer says of
 //! the logs read (mark); each read by the zone given to its file (mcp/log_zones), and a zone a
@@ -14,9 +14,10 @@ module mcp.script_logs;
 import domain.document_id : DocumentId;
 import domain.index.record_store : RecordsLease;
 import log_algebra.evaluation : DescribedLog, OpenedLog;
-import core.time : Duration, MonoTime, msecs;
+import core.time : Duration;
 import log_algebra.log_ref : LogReading;
 import mcp.agent_scans : AgentScans;
+import mcp.log_waits : LogWaits;
 import mcp.log_zones : LogZones, utcText;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.session : ToolResult;
@@ -35,19 +36,10 @@ struct ScriptLog
 //! The most logs one program may open (openLog)
 enum size_t maxOpenedByProgram = 8;
 
-// How often a wait for a log looks at it
-private enum pollSlice = 200.msecs;
-
 //! @brief The logs of one run. Not thread-safe but yields(): the thread of the script opens them,
 //! the thread of the call reads them once the script's has ended
 final class ScriptLogs
 {
-    private static struct Asked
-    {
-        bool loading;
-        MonoTime at;
-    }
-
     // The records of the logs opened, for yields(): replaced whole as a log opens, never changed
     private static final class Watched
     {
@@ -64,11 +56,9 @@ final class ScriptLogs
     private LogInfo[uint] _described; // the logs the program named, as they were then
     private LogInfo[] _byProgram; // those it opened (openLog), as they were then, in that order
     private bool[uint] _partLogs; // read as far as loaded: those waited for records
-    private Asked[uint] _askedLoading; // what loading() said last of each log
-    private MonoTime[uint] _waitedAt; // when a wait for each log ended last
     private LogReading[uint] _keptTo; // of the values kept it read: of each log the reading of the shortest snapshot
     private string _home;
-    private AgentScans _scans; // gives the places of the waits; null: waits take none
+    private LogWaits _waits; // the waits for logs and what loading() said last
     private shared Watched _watched; // the records of _opened, for yields() alone: read without a lock; null: none
     private Nullable!LogInfo _loading; // the log whose load stopped the program
 
@@ -85,7 +75,7 @@ final class ScriptLogs
         _partial = partial;
         _cancelled = cancelled;
         _home = home;
-        _scans = scans;
+        _waits = LogWaits(logs, cancelled, scans);
     }
 
     //! @brief The LogDescriber of the evaluation of the run: the columns and the clock of a log, no record read,
@@ -184,103 +174,25 @@ final class ScriptLogs
     //! @returns whether the log `log` is still loading: false once the load reached its end, a stream's too
     bool loading(DocumentId log)
     {
-        const now = MonoTime.currTime;
-        if (auto asked = log.toInt in _askedLoading)
-            if (!asked.loading || now - asked.at < pollSlice) // loaded stays loaded; a loop asks the cache
-                return asked.loading;
-        const loading = !served(log, () => _logs.info(log.toInt, _cancelled)).state.loaded;
-        _askedLoading[log.toInt] = Asked(loading, now);
-        return loading;
+        return _waits.loading(log, () => served(log, () => _logs.info(log.toInt, _cancelled)));
     }
 
     //! @brief Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
-    //! `records` is null. A log waited for its records is read as far as it is loaded. The logs are let
-    //! go first: the evaluation of the run reads them anew after it (LogSources.release, by the caller). A wait
-    //! soon after the one before of the same log looks only after a poll's pause (its time, if less), as a
-    //! part of the wait (AgentScans.waiting): a program waiting in a loop on a stream (waitFirst) reads it no more often
+    //! `records` is null (LogWaits.wait). A log waited for its records is read as far as it is loaded. The logs are
+    //! let go first: the evaluation of the run reads them anew after it (LogSources.release, by the caller)
     //! @returns true if it did; false if the time ran out, or the log won't grow any more
-    //! @throws CoreException: logClosed for a log gone; badArgument for one that failed to load; cancelled
+    //! @throws CoreException: logClosed for a log gone or read anew since it was read; badArgument for one that
+    //!   failed to load; cancelled
     bool wait(DocumentId log, Nullable!size_t records, Duration timeout)
     {
-        import core.thread : Thread;
-        import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
-        import std.algorithm.comparison : min;
-
         letGo();
-        _askedLoading = null; // loading() is asked anew after it
-        const deadline = MonoTime.currTime + timeout;
-        bool stopped() => _cancelled !is null && _cancelled();
+        const read = find(log);
+        bool reached;
         scope (exit)
-            _waitedAt[log.toInt] = MonoTime.currTime;
-        const ended = log.toInt in _waitedAt;
-        // the pause of a program that waits again at once is a part of the wait: it holds no place
-        const paced = ended !is null && MonoTime.currTime - *ended < pollSlice && timeout > Duration.zero;
-        Nullable!bool found;
-        if (!paced && !stopped)
-            found = look(log, records);
-        if (found.isNull && timeout > Duration.zero)
-        {
-            void poll()
-            {
-                if (paced)
-                {
-                    Thread.sleep(min(pollSlice, timeout));
-                    if (!stopped)
-                        found = look(log, records);
-                }
-                while (found.isNull && !stopped)
-                {
-                    const left = deadline - MonoTime.currTime; // one look at the clock: a sleep is never negative
-                    if (left <= Duration.zero)
-                        break;
-                    Thread.sleep(min(pollSlice, left));
-                    if (!stopped)
-                        found = look(log, records);
-                }
-            }
-
-            if (_scans is null)
-                poll();
-            else
-                _scans.waiting(&poll);
-        }
-        if (stopped)
-            throw new CoreException(CoreError(CoreErrorKind.cancelled, "wait", "the wait was cancelled"));
-        return !found.isNull && found.get;
-    }
-
-    // Whether the wait of wait() is over, and how it ended; null: not yet. A log read, then read anew, is
-    // closed: what the program found of it no longer holds
-    private Nullable!bool look(DocumentId log, Nullable!size_t records)
-    {
-        import log_algebra.core_error : badArgument, CoreError, CoreErrorKind, CoreException, logClosed;
-        import mcp.logs : NoSuchLog, StoreRefusal, StoreRefused;
-
-        LogInfo info;
-        try
-            info = _logs.info(log.toInt, _cancelled);
-        catch (NoSuchLog e)
-            throw logClosed("wait", e.msg, "list_logs tells the logs of the session");
-        catch (StoreRefused e)
-        {
-            if (e.why == StoreRefusal.busy)
-                return Nullable!bool.init; // looked at again
-            throw new CoreException(CoreError(CoreErrorKind.cancelled, "wait", e.msg)); // as served() says it
-        }
-        if (auto read = find(log))
-            if (info.generation != read.info.generation)
-                throw logClosed("wait", "log " ~ log.toString ~ " was read anew while the program waited: what it "
-                    ~ "found of it no longer holds", "run the program again");
-        const state = info.state;
-        if (!state.loaded && state.sourceLost)
-            throw badArgument("wait", "log " ~ log.toString ~ " failed to load: its source is lost");
-        if (records.isNull ? state.loaded : state.records >= records.get)
-        {
-            if (!records.isNull)
+            if (reached)
                 _partLogs[log.toInt] = true;
-            return Nullable!bool(true);
-        }
-        return state.loaded && !state.expectsMore ? Nullable!bool(false) : Nullable!bool.init;
+        return _waits.wait(log, records, timeout,
+            read is null ? Nullable!uint.init : Nullable!uint(read.info.generation), reached);
     }
 
     //! @brief Names in `result` the logs the program opened, each as it is now
@@ -574,6 +486,8 @@ private string rangeText(size_t from, size_t to, size_t nowFrom, size_t nowTo)
 
 version (unittest)
 {
+    import core.time : MonoTime, msecs;
+    import mcp.log_waits : pollSlice;
     import log_algebra.core_error : CoreErrorKind, CoreException;
     import mcp.tool_testing : notesOf, ToolFixture;
     import std.algorithm.searching : canFind;
