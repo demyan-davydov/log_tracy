@@ -8,7 +8,7 @@ import core.time : Duration, MonoTime, msecs, seconds;
 import log_algebra.caveats : Caveated;
 import log_algebra.core_error : badArgument;
 import log_algebra.log_source : Direction;
-import log_algebra.node_scan : TreeCache;
+import log_algebra.tree_cache : TreeCache;
 import log_algebra.record_node : caveatsOf, mayGain, RecordNode;
 import log_algebra.value : RecordRef;
 import log_script.script_api : guarded, JsRecords, letLogsGo, optionsOf, position, recordAt, ScriptRun;

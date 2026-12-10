@@ -10,7 +10,7 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : coreErrorOf;
 import log_algebra.clock : LogClock;
 import log_algebra.log_source : LogOutline, LogSources;
-import log_algebra.node_scan : TreeCache;
+import log_algebra.tree_cache : TreeCache;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_api : badArgumentName, ScriptRun;
 public import log_script.script_result : ScriptResult;
