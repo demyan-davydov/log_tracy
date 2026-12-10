@@ -78,6 +78,7 @@ final class AgentScans : ScanTurns
     private AgentPool _asked; // by reconfigure: taken with the next turn, the next run
     private Duration _portion = defaultPortion;
     private size_t _maxRuns = defaultMaxRuns;
+    version (unittest) private void delegate() _beforeNewPool; // a test fails the making of a pool by it
 
     //! @param threads - the threads of the pool; 0: about half the cores
     //! @param fullSpeed - the holders of the program at full speed a run joins
@@ -261,6 +262,8 @@ final class AgentScans : ScanTurns
             settings = _asked;
         }
         // The turn is ours: no scan uses the pool now, it can be replaced
+        scope (failure)
+            give(); // else nobody would ever have it again
         applySettings(settings);
         return _pool;
     }
@@ -348,6 +351,9 @@ final class AgentScans : ScanTurns
         if (settings.threadCount(totalCPUs) != _pool.size)
         {
             auto old = _pool;
+            version (unittest)
+                if (_beforeNewPool !is null)
+                    _beforeNewPool();
             _pool = newPool(settings);
             old.finish(true); // idle: nothing to wait for
         }
@@ -384,6 +390,30 @@ private TaskPool newPool(in AgentPool settings)
 
 // How often a scan waiting for its turn looks whether it was cancelled
 private enum waitSlice = 20.msecs;
+
+@("AgentScans.take: a pool that can't be made gives the turn back: the next scan has it")
+unittest
+{
+    import core.time : MonoTime, seconds;
+
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    scans._beforeNewPool = () { throw new Exception("no threads"); };
+    scans.reconfigure(AgentPool(AgentThreads.count, 2));
+    string failure;
+    try
+        scans.take(null);
+    catch (Exception e)
+        failure = e.msg;
+    assert(failure == "no threads", failure);
+
+    scans._beforeNewPool = null;
+    const deadline = MonoTime.currTime + 2.seconds;
+    auto pool = scans.take(() => MonoTime.currTime > deadline);
+    assert(pool !is null, "the turn was never given back");
+    scans.give();
+}
 
 @("AgentScans: one scan at a time, on its own pool; none once finished")
 unittest

@@ -8,15 +8,20 @@
 module mcp.script_values;
 
 import log_algebra.value : EngineValue = Value;
+import log_script.script_result : ScriptResult;
 import mcp.logs : SessionLogs;
+import mcp.script_answer : cutText;
 import mcp.session : CallContext, Tool, ToolError, ToolResult;
 import std.json : JSONValue;
+
+//! The fields of an object list_values names, and the characters of each
+private enum size_t fieldsListed = 10, fieldChars = 40;
 
 //! A value kept
 struct KeptValue
 {
     string name;
-    EngineValue value;
+    ScriptResult value; //!< as it was returned: one value or a structure
     size_t bytes; //!< its weight: what the limit counts
 }
 
@@ -65,19 +70,13 @@ final class ScriptValues
     //! @brief Keeps `value` under `name`, replacing the one there; not kept if it would pass a limit
     Keeping keep(string name, const EngineValue value)
     {
-        import log_algebra.core_error : CoreException;
-        import log_algebra.value : bytesOf, compacted;
-        import std.format : format;
-        import mcp.log_tools : bytesText;
+        return keep(name, ScriptResult.of(cast() value));
+    }
 
-        if (isWindows(value)) // the user's decision: two numbers make them again
-            return Keeping(false, false, "windows of time are not kept: keep the records within them, "
-                ~ "set.within(windows)");
-        size_t weight;
-        try
-            weight = bytesOf(value) + name.length; // as of its copy: judged before it is made
-        catch (CoreException e)
-            return Keeping(false, false, e.error.hint.length ? e.error.message ~ ": " ~ e.error.hint : e.error.message);
+    //! ditto, of what a program returned
+    Keeping keep(string name, const ScriptResult value)
+    {
+        const weight = value.bytes + name.length; // as of its copy: judged before it is made
         {
             _lock.lock();
             scope (exit)
@@ -86,7 +85,7 @@ final class ScriptValues
             if (!refused.kept)
                 return refused;
         }
-        auto own = compacted(value); // outside the lock: a big table takes a while
+        auto own = value.compacted; // outside the lock: a big table takes a while
 
         _lock.lock();
         scope (exit)
@@ -106,15 +105,6 @@ final class ScriptValues
             _values ~= KeptValue(name, own, weight);
         _bytes = _bytes - earlier + weight;
         return Keeping(true, replaced);
-    }
-
-    // True if `value` is windows of time
-    private static bool isWindows(const EngineValue value)
-    {
-        import log_algebra.time_windows : TimeWindows;
-        import std.sumtype : match;
-
-        return value.value.match!((const TimeWindows _) => true, _ => false);
     }
 
     // Why a value of `weight` bytes can't be kept under `name` now, or kept: under the lock
@@ -224,13 +214,14 @@ Tool[] scriptValueTools(SessionLogs logs, ScriptValues values)
     Tool list = {
         name: "list_values", title: "List the values kept",
         description: "List the values run_script kept under names (its `name` argument): the name, what it is "
-            ~ "(a record set or a record of a log, spans of a log, a number, a time, a table), its size, and whether "
-            ~ "a set, a record, spans or a table of sets is stale: its log was closed or read anew, so `saved(\"name\")` no longer reads it. The values themselves are read by a program: "
+            ~ "(a record set or a record of a log, spans of a log, a number, a time, a table, windows of time, an array or an object of such values), its size, and whether "
+            ~ "a set, a record, spans or a table of sets is stale: its log was closed or read anew, so `saved(\"name\")` no longer reads it, nor an array or an object that holds one. Numbers, times, strings, tables of values and windows of time are never stale. The values themselves are read by a program: "
             ~ "`return saved(\"name\")`.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"values": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "kind": {"type": "string"},
                 "log": {"type": "integer"}, "count": {"type": "integer"}, "value": {"type": "number"},
+                "parts": {"type": "array", "items": {"type": "string"}},
                 "record": {"type": "integer"}, "utc": {"type": "string"},
                 "bytes": {"type": "integer"}, "stale": {"type": "boolean"}, "why": {"type": "string"}},
             "required": ["name", "kind", "bytes"]}},
@@ -280,7 +271,11 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.spans : SpanSet;
     import log_algebra.table : Table;
-    import log_algebra.value : logsOf, Moment, Number, Real, RecordRef, Scalar;
+    import log_algebra.time_windows : TimeWindows;
+    import log_algebra.value : Moment, Number, Real, RecordRef, Scalar;
+    import std.algorithm.iteration : map;
+    import std.array : array;
+    import std.range : take;
     import mcp.log_tools : bytesText;
     import mcp.log_tools : realText;
     import utils.iso_time : isoUtcText;
@@ -302,8 +297,9 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
     {
         JSONValue item = ["name": JSONValue(one.name), "bytes": JSONValue(cast(long) one.bytes)];
         string what;
-        const of = logsOf(one.value); // its numbers are of these logs
-        one.value.value.match!((const ComputedRecords set) {
+        const of = one.value.logs; // its numbers are of these logs
+
+        void single() { one.value.value.value.match!((const ComputedRecords set) {
             const log = set.reading.log.log.toInt, count = set.numbers.length;
             item["kind"] = "records";
             item["log"] = cast(long) log;
@@ -351,11 +347,43 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
                 item["log"] = cast(long) of[0].log.toInt;
                 what ~= format!" of log %s"(of[0].log.toInt);
             }
-        }, (_) {
-            item["kind"] = "value";
-            what = "a value";
-        });
-        // Stale: its numbers are of a log closed, or read anew since
+        }, (const TimeWindows w) {
+            item["kind"] = "windows";
+            item["count"] = cast(long) w.intervals.length;
+            what = format!"%,d window%s of time"(w.intervals.length, w.intervals.length == 1 ? "" : "s");
+        }); }
+
+        final switch (one.value.kind)
+        {
+        case ScriptResult.Kind.value:
+            single();
+            break;
+        case ScriptResult.Kind.text:
+            item["kind"] = "text";
+            what = "a string";
+            break;
+        case ScriptResult.Kind.flag:
+            item["kind"] = "boolean";
+            what = one.value.flag ? "true" : "false";
+            break;
+        case ScriptResult.Kind.array:
+            item["kind"] = "array";
+            item["count"] = cast(long) one.value.items.length;
+            what = format!"array of %,d"(one.value.items.length);
+            break;
+        case ScriptResult.Kind.object:
+            item["kind"] = "object";
+            item["count"] = cast(long) one.value.names.length;
+            auto first = one.value.names.take(fieldsListed).map!(n => cutText(n, fieldChars)).array;
+            item["parts"] = JSONValue(first.map!(n => JSONValue(n)).array);
+            what = format!"object of %-(%s, %)"(first);
+            if (one.value.names.length > first.length)
+                what ~= format!", … %,d more"(one.value.names.length - first.length);
+            break;
+        }
+        // Stale: its numbers are of a log closed, or read anew since; of an array or an object, one such
+        // number fails saved() of the whole
+        const whole = one.value.kind == ScriptResult.Kind.array || one.value.kind == ScriptResult.Kind.object;
         foreach (log; of)
         {
             const now = log.log.toInt in generations;
@@ -363,8 +391,9 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
                 continue;
             item["stale"] = true;
             item["why"] = now is null ? "the log is closed" : "the log was read anew";
-            what ~= now is null ? format!" (log %s is closed: its numbers are of nothing)"(log.log.toInt)
-                : format!" (log %s was read anew: its numbers no longer hold)"(log.log.toInt);
+            what ~= format!" (log %s %s: %s)"(log.log.toInt, now is null ? "is closed" : "was read anew",
+                whole ? "saved() fails for the whole of it" : now is null ? "its numbers are of nothing"
+                : "its numbers no longer hold");
             break;
         }
         rows ~= format!"\n%s: %s, %s"(one.name, what, bytesText(one.bytes));
@@ -456,7 +485,7 @@ unittest
     KeptValue found;
     assert(values.find("cut", found));
     assert(found.bytes < 2 * (slice.bytes + EngineValue.sizeof + "cut".length), "not the array of the whole");
-    found.value.value.match!((const ComputedRecords r) {
+    found.value.value.value.match!((const ComputedRecords r) {
         assert(r.numbers.array == [2, 3, 4] && r.numbers.array.ptr !is slice.numbers.array.ptr, "a copy of its own");
     }, (_) { assert(false); });
 }
@@ -507,7 +536,7 @@ unittest
     const bigger = small.keep("a", setOf(1, 1, cast(immutable) huge));
     assert(!bigger.kept && bigger.replaced && bigger.why.canFind("keeps its earlier value"), bigger.why);
     KeptValue found;
-    assert(small.find("a", found) && found.value.value.match!((const Scalar _) => true, _ => false) && small.bytes == before);
+    assert(small.find("a", found) && found.value.value.value.match!((const Scalar _) => true, _ => false) && small.bytes == before);
 }
 
 @("ScriptValues.forget: the weight is given back; a name that is not there is no error")
@@ -538,16 +567,36 @@ unittest
     assert(errorOf({ x.call("forget_value", `{"name": "no good"}`); }).canFind("name"));
 }
 
-@("ScriptValues.keep: windows of time not kept, the records within them are")
+@("ScriptValues.keep: windows of time are kept as every value is")
 unittest
 {
     import domain.time_search : TimeInterval;
     import log_algebra.time_windows : TimeWindows;
 
     auto values = new ScriptValues;
-    const refused = values.keep("w", EngineValue(Datum(TimeWindows.of([TimeInterval(1, 2)]))));
-    assert(!refused.kept && refused.why.canFind("windows of time are not kept") && refused.why.canFind("within("),
-        refused.why);
+    assert(values.keep("w", EngineValue(Datum(TimeWindows.of([TimeInterval(1, 2)])))).kept);
+    KeptValue found;
+    assert(values.find("w", found) && found.value.value.value.match!(
+        (const TimeWindows w) => w.intervals.length == 1, (_) => false));
+}
+
+@("ScriptValues.keep: a structure is weighed by all in it, a set in it in memory of its own")
+unittest
+{
+    import log_script.script_result : ScriptResult;
+
+    auto values = new ScriptValues;
+    const whole = ComputedRecords(LogReading(LogRef(DocumentId(3), 1), 100), RecordNumbers.of([1, 2, 3, 4]));
+    const slice = ComputedRecords(whole.reading, whole.numbers.cut(2, 4));
+    auto structure = ScriptResult.objectOf(["name", "set"],
+        [ScriptResult.of("a long enough name"), ScriptResult.of(EngineValue(Datum(slice)))]);
+    assert(values.keep("s", structure).kept);
+    KeptValue found;
+    assert(values.find("s", found) && found.bytes > slice.bytes + "a long enough name".length);
+    assert(found.value.logs == [LogRef(DocumentId(3), 1)]);
+    found.value.field("set").value.value.match!((const ComputedRecords r) {
+        assert(r.numbers.array == [2, 3] && r.numbers.array.ptr !is slice.numbers.array.ptr);
+    }, (_) { assert(false); });
 }
 
 @("list_values: its description tells spans and a table of sets go stale too")
@@ -618,6 +667,53 @@ unittest
     assert(listed.text.canFind("log " ~ reread.to!string ~ " was read anew"), listed.text);
     foreach (item; listed.structured["values"].array)
         assert(item["stale"].boolean, item["name"].str);
+}
+
+@("list_values: windows are of no log, so never stale; an object holding a set of a log closed is, as a whole")
+unittest
+{
+    import domain.time_search : TimeInterval;
+    import log_algebra.time_windows : TimeWindows;
+    import log_script.script_result : ScriptResult;
+
+    auto x = Fixture.make("list_values_windows");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(5).to!uint;
+    const generation = x.f.logs.info(log).generation;
+    const reading = LogReading(LogRef(DocumentId(log), generation), 5);
+    x.values.keep("windows", EngineValue(Datum(TimeWindows.of([TimeInterval(1, 2)], [reading]))));
+    x.values.keep("both", ScriptResult.objectOf(["total", "set"],
+        [ScriptResult.of(numberOf(2)), ScriptResult.of(setOf(log, generation, [1]))]));
+    x.f.logs.close(log);
+    const listed = x.call("list_values", `{}`);
+    foreach (item; listed.structured["values"].array)
+        assert(("stale" in item.object) is null ? item["name"].str == "windows" : item["name"].str == "both",
+            listed.text);
+    assert(listed.text.canFind("is closed: saved() fails for the whole of it"), listed.text);
+}
+
+@("list_values: an object of many fields names the first ten and how many more, a long name cut")
+unittest
+{
+    import log_script.script_result : ScriptResult;
+    import std.array : replicate;
+
+    auto x = Fixture.make("list_values_fields");
+    scope (exit)
+        x.f.close();
+    string[] names = ["n".replicate(1000)];
+    ScriptResult[] items = [ScriptResult.of(numberOf(0))];
+    foreach (i; 1 .. 500)
+    {
+        names ~= "field" ~ i.to!string;
+        items ~= ScriptResult.of(numberOf(i));
+    }
+    x.values.keep("many", ScriptResult.objectOf(names, items));
+    const listed = x.call("list_values", `{}`);
+    const item = listed.structured["values"][0];
+    assert(item["parts"].array.length == 10 && item["count"].integer == 500, item.toString);
+    assert(listed.text.length < 600 && listed.text.canFind("field9, … 490 more"), listed.text);
 }
 
 @("list_values: a table of sets is of the log of its sets, stale when it is closed")

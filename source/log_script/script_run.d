@@ -1,6 +1,6 @@
 //! A run of a program of the record sets (runScript): the body of a function of JS run on a
 //! thread and a runtime of its own over the logs of an evaluation, under its limits, answering
-//! one value of the engine or an error (ScriptOutcome). docs/stories/scripts.md.
+//! what it returns (ScriptResult) or an error (ScriptOutcome). docs/stories/scripts.md.
 module log_script.script_run;
 
 import core.time : Duration;
@@ -12,11 +12,13 @@ import log_algebra.clock : LogClock;
 import log_algebra.log_source : LogOutline, LogSources;
 import log_algebra.node_scan : TreeCache;
 import log_algebra.value : EngineValue = Value;
-import log_script.script_api : badArgumentName, force, ScriptRun;
+import log_script.script_api : badArgumentName, ScriptRun;
+public import log_script.script_result : ScriptResult;
 public import log_script.script_error : ScriptError, ScriptErrorKind;
 public import log_script.script_limits : ScriptLimits;
 import log_script.script_error : stoppedError;
 import log_script.script_stop : ScriptStop, StopReason;
+import log_script.script_return : ReturnRefused, returnedResult;
 import quickjs_ng;
 import std.typecons : Nullable;
 
@@ -32,7 +34,7 @@ struct ScriptHost
     int priority; //!< of the thread of the script (core.thread.Thread); 0: as it is made
     //! The value kept under a name, for saved(name); null: none is kept. It throws a CoreException:
     //! badArgument for a name nothing is kept under. It is called on the thread of the script
-    EngineValue delegate(string name) saved;
+    ScriptResult delegate(string name) saved;
     //! Keeps the zone a program gave a log (log.setTimeZone; null minutes: as the log says) for the
     //! next programs; null: kept by none. It may throw a CoreException (the log gone). It is
     //! called on the thread of the script, before the log reads its times by the zone
@@ -49,12 +51,20 @@ struct ScriptHost
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog;
 }
 
-//! What a run gives: a value with the caveats of everything it asked, or an error
+//! What a run gives: what the program returned, with the caveats of everything it asked, or an error
 struct ScriptOutcome
 {
     bool ok;
-    EngineValue value;
+    ScriptResult result;
     ScriptError error;
+
+    //! @returns the value of a program that returned one value of the engine (or a number, or null)
+    EngineValue value() const
+    {
+        assert(!ok || result.kind == ScriptResult.Kind.value, "the program returned no single value");
+        EngineValue copy = result.value;
+        return copy;
+    }
 }
 
 //! @brief Runs `code`, the body of a function, on a thread of its own and waits for it
@@ -112,26 +122,30 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
         return failed(run.faults.fault);
     if (host.stop.reason != StopReason.none) // ditto: a promise rejects with the interrupt
         return failed(stoppedError(host.stop));
-    // A set returned is run now: under the limits of the program, an error of it one of the run
-    Nullable!(Caveated!ComputedRecords) returned;
-    auto set = run.classes.records.tryUnwrap(result);
-    if (!set.isNull)
+    // The sets returned are computed now: under the limits of the program, an error of one of the run
+    ScriptResult returned;
+    try
+        returned = returnedResult(context, run, result);
+    catch (Exception e)
     {
-        try
-            returned = force(run, set.get.node, "return");
-        catch (Exception e)
-        {
-            auto error = coreErrorOf(e, "return");
-            error.where = "return";
-            run.faults.latch(error, run.stop);
-        }
+        auto refused = cast(ReturnRefused) e;
+        auto js = cast(JSException) e; // a getter of the result threw
         if (run.faults.failed)
             return failed(run.faults.fault);
         if (host.stop.reason != StopReason.none)
             return failed(stoppedError(host.stop));
+        if (refused !is null)
+            return failed(refused.error);
+        if (js is null)
+            throw e;
+        return failed(thrownError(Thrown(js), code));
     }
+    if (run.faults.failed)
+        return failed(run.faults.fault);
+    if (host.stop.reason != StopReason.none)
+        return failed(stoppedError(host.stop));
     host.stop.endProgram();
-    return answer(result, run, returned);
+    return ScriptOutcome(true, returned);
 }
 
 private extern (C) int interrupted(JSContext* context, void* opaque) nothrow
@@ -151,7 +165,7 @@ private extern (C) int interrupted(JSContext* context, void* opaque) nothrow
 
 private ScriptOutcome failed(ScriptError error)
 {
-    return ScriptOutcome(false, EngineValue.init, error);
+    return ScriptOutcome(false, ScriptResult.init, error);
 }
 
 // What the program threw: the exception of JS, and what a wrong argument carries
@@ -309,58 +323,6 @@ private void locate(ref ScriptError error, string stack)
         error.column -= cast(int) prefix.length;
 }
 
-// What the program returned as a value of the record sets, with the caveats of all it asked
-private ScriptOutcome answer(ref Value result, ref ScriptRun run,
-    Nullable!(Caveated!ComputedRecords) returned)
-{
-    import log_algebra.table : NoValue;
-    import log_algebra.value : Datum, Number, Real, Scalar;
-    import std.format : format;
-    import std.math : abs, floor, isFinite;
-
-    static ScriptOutcome of(Datum datum, Caveats caveats)
-    {
-        return ScriptOutcome(true, EngineValue(datum, caveats));
-    }
-
-    if (result.isNull)
-        return of(Datum(Scalar(NoValue())), run.tally.caveats);
-    if (result.isNumber)
-    {
-        const number = result.to!double;
-        if (number == floor(number) && abs(number) <= 2.0 ^^ 53)
-            return of(Datum(Scalar(Number(cast(long) number))), run.tally.caveats);
-        if (isFinite(number))
-            return of(Datum(Scalar(Real(number))), run.tally.caveats);
-    }
-    if (!returned.isNull)
-        return of(Datum(returned.get.value), returned.get.caveats.join(run.tally.caveats));
-    auto time = run.classes.moment.tryUnwrap(result);
-    if (!time.isNull)
-        return of(Datum(Scalar(time.get.time.value)), time.get.time.caveats.join(run.tally.caveats));
-    auto record = run.classes.record.tryUnwrap(result);
-    if (!record.isNull)
-        return of(Datum(Scalar(record.get.record.value)), record.get.record.caveats.join(run.tally.caveats));
-    auto table = run.classes.table.tryUnwrap(result);
-    if (!table.isNull)
-        return of(Datum(table.get.table.value), table.get.table.caveats.join(run.tally.caveats));
-    auto windows = run.classes.windows.tryUnwrap(result);
-    if (!windows.isNull)
-        return of(Datum(windows.get.windows.value), windows.get.windows.caveats.join(run.tally.caveats));
-    auto spans = run.classes.spans.tryUnwrap(result);
-    if (!spans.isNull)
-        return of(Datum(spans.get.spans.value), spans.get.spans.caveats.join(run.tally.caveats));
-    auto log = run.classes.log.tryUnwrap(result);
-    if (!log.isNull)
-        return failed(ScriptError(ScriptErrorKind.script, "the program returned a log: no value of the record sets",
-            null, format!"return its records: `return logs(%s).records()`, or one of its properties: count(), timeKind()"(
-            log.get.id.toInt)));
-    return failed(ScriptError(ScriptErrorKind.script,
-        result.isUndefined ? "the program returned nothing" : "what the program returned is no value of the record sets",
-        null, "end it with `return` of one record set, a record, a time, a table, windows of time, spans, a number "
-        ~ "or null"));
-}
-
 version (unittest)
 {
     import core.time : Duration, msecs, seconds;
@@ -399,7 +361,7 @@ version (unittest)
     // 3 of dmesg (since boot), 4 of dmesg -T (a local time with a year)
     // The scans stopped and weighed by the stop of the run, as run_script does
     ScriptOutcome run(string code, ScriptLimits limits = ScriptLimits.init, Duration time = 10.seconds,
-        bool delegate() cancelled = null, EngineValue delegate(string) saved = null)
+        bool delegate() cancelled = null, ScriptResult delegate(string) saved = null)
     {
         auto stop = new ScriptStop(time, cancelled, null, limits);
         auto t = TestEvaluation(testStores(), () => stop.requested, &stop.grown);
@@ -431,14 +393,14 @@ version (unittest)
         return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
     }
 
-    long numberOf(ScriptOutcome o)
+    long numberOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Scalar s) => s.match!((Number n) => n.value, _ => long.min),
             _ => long.min);
     }
 
-    size_t[] recordsOf(ScriptOutcome o)
+    size_t[] recordsOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         size_t[] found;
@@ -450,7 +412,7 @@ version (unittest)
     }
 
     // The scalar of the kind T the program returned, or a fault of the test
-    T scalarOf(T)(ScriptOutcome o)
+    T scalarOf(T)(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Scalar s) => s.match!((const T x) => cast(T) x,
@@ -458,7 +420,7 @@ version (unittest)
     }
 
     // The number the program returned, a fraction or a whole one
-    double fractionOf(ScriptOutcome o)
+    double fractionOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Scalar s) => s.match!((const Real r) => r.value,
@@ -466,20 +428,20 @@ version (unittest)
     }
 
     // True if the program returned null
-    bool isNone(ScriptOutcome o)
+    bool isNone(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Scalar s) => s.match!((NoValue _) => true, _ => false), _ => false);
     }
 
     // The table the program returned
-    Table tableOf(ScriptOutcome o)
+    Table tableOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Table t) => cast(Table) t, (_) => assert(false, "no table"));
     }
 
-    ScriptError errorOf(ScriptOutcome o)
+    ScriptError errorOf(const ScriptOutcome o)
     {
         assert(!o.ok, "no error");
         return o.error;
@@ -528,12 +490,81 @@ unittest
 @("runScript: only a value of the record sets is an answer")
 unittest
 {
-    foreach (code; ["const x = 1;", "return 'text';", "return [1];", "return {a: 1};", "return NaN;",
-            "return true;", "return Promise.resolve(1);", "return () => 1;"])
+    foreach (code; ["const x = 1;", "return NaN;", "return Promise.resolve(1);", "return () => 1;",
+            "return new Date(0);", "return new Map();", "return logs(1);", "return col('tag');"])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.script && error.hint.length, code ~ ": " ~ error.message);
     }
+}
+
+@("runScript: any structure of arrays and objects is an answer, the values of the engine in it themselves")
+unittest
+{
+    import log_algebra.value : RecordRef;
+
+    const outcome = run(`const all = logs(1).records();
+        return {total: all.count(), found: [all.at(2), {set: all.slice(0, 2), name: "x", ok: true, no: null}]};`);
+    assert(outcome.ok, outcome.error.message);
+    const result = outcome.result;
+    assert(result.kind == ScriptResult.Kind.object && result.names == ["total", "found"]);
+    assert(result.field("total").value.value.match!((const Scalar s) => s.match!((const Number n) => n.value,
+        (_) => -1L), (_) => -1L) > 0);
+    const found = result.field("found");
+    assert(found.kind == ScriptResult.Kind.array && found.items.length == 2);
+    assert(found.items[0].value.value.match!((const Scalar s) => s.match!((const RecordRef r) => r.record == 2,
+        (_) => false), (_) => false), "a record in an array is a record");
+    const inner = found.items[1];
+    assert(inner.field("set").value.value.match!((const ComputedRecords set) => set.numbers.length == 2,
+        (_) => false), "a set deep inside is computed");
+    assert(inner.field("name").text == "x" && inner.field("ok").flag);
+}
+
+@("runScript: a string, true or an array alone is an answer")
+unittest
+{
+    assert(run("return 'text';").result.text == "text");
+    assert(run("return true;").result.flag);
+    assert(run("return [1, [2]];").result.items.length == 2);
+    assert(run("return {};").result.kind == ScriptResult.Kind.object);
+}
+
+@("runScript: what can't be returned is refused with the path to it, a cycle too")
+unittest
+{
+    const function_ = errorOf(run(`return {a: [1, {b: () => 1}]};`));
+    assert(function_.message.canFind("return.a[1].b"), function_.message);
+    const cycle = errorOf(run(`const a = {list: []}; a.list.push(a); return a;`));
+    assert(cycle.message.canFind("return.list[0]") && cycle.message.canFind("cycle"), cycle.message);
+    const deep = errorOf(run(`let a = []; for (let i = 0; i < 1000; ++i) a = [a]; return a;`));
+    assert(deep.message.canFind("too deep"), deep.message);
+    const set = errorOf(run(`return {bad: logs(1).records().where(col("nope").eq("1"))};`));
+    assert(set.kind == ScriptErrorKind.badArgument, set.message);
+    const getter = errorOf(run(`return {get a() { throw new Error("boom"); }};`));
+    assert(getter.message.canFind("boom"), getter.message);
+    const endless = run(`return {get a() { for (;;) {} }};`, ScriptLimits.init, 200.msecs);
+    assert(!endless.ok && endless.error.kind == ScriptErrorKind.timeout, endless.error.message);
+    // The same object twice is no cycle
+    assert(run(`const one = [1]; return [one, one];`).ok);
+}
+
+@("runScript: only a Date is told to return its toISOString(); a column or a predicate is told of where")
+unittest
+{
+    assert(errorOf(run(`return {d: new Date()};`)).message.canFind("toISOString"));
+    foreach (code; [`return {m: new Set()};`, `return {m: new Map()};`, `return [() => 1];`])
+        assert(!errorOf(run(code)).message.canFind("toISOString"), code);
+    foreach (code; [`return col("tag").eq("Net");`, `return {c: col("tag")};`])
+        assert(errorOf(run(code)).message.canFind("set.where("), errorOf(run(code)).message);
+}
+
+@("runScript: a structure that grows by sharing itself stops at the memory of the program")
+unittest
+{
+    auto limits = ScriptLimits.init;
+    limits.valueBytes = 1 << 20;
+    const error = errorOf(run(`let a = ["x"]; for (let i = 0; i < 60; ++i) a = [a, a]; return a;`, limits));
+    assert(error.kind == ScriptErrorKind.memory, error.message);
 }
 
 @("runScript: an error of JS says its line and column in the program")

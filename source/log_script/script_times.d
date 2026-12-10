@@ -208,7 +208,7 @@ version (unittest)
     }
 
     // The windows the program returned, as pairs of ns [from, end) as a program sees them
-    long[2][] windowsOf(ScriptOutcome o)
+    long[2][] windowsOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         long[2][] found;
