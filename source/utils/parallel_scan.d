@@ -6,7 +6,7 @@
 //! turns and none waits for the end of another.
 module utils.parallel_scan;
 
-import core.time : Duration;
+import core.time : Duration, MonoTime;
 import std.parallelism : TaskPool, taskPool;
 
 //! @brief Who gives a scan the turns to run in: the scans of AI agents take turns, a portion each (mcp/agent_scans).
@@ -177,6 +177,26 @@ private bool foldWhole(A)(size_t length, size_t blockLength,
         pool, drain);
 }
 
+// The end of a portion of `portion` begun at `start`: MonoTime.max (never) for one that would run past it. `start +
+// portion` alone overflows for a long portion: at 1e9 ticks a second Duration.max is -100 ticks
+private MonoTime deadlineOf(MonoTime start, Duration portion) pure nothrow @nogc
+{
+    // the time left to the clock's end, converted down to hnsecs, overflows nothing
+    return portion >= MonoTime.max - start ? MonoTime.max : start + portion;
+}
+
+@("deadlineOf: a portion longer than the clock can count never ends, a short one ends after its time")
+unittest
+{
+    import core.time : msecs;
+
+    const start = MonoTime.currTime;
+    assert(deadlineOf(start, Duration.max) == MonoTime.max);
+    assert(deadlineOf(MonoTime.max - 10.msecs, 20.msecs) == MonoTime.max);
+    assert(deadlineOf(start, 20.msecs) == start + 20.msecs);
+    assert(deadlineOf(start, Duration.zero) == start);
+}
+
 // A scan of [0, length) in portions: each one takes a turn (`portions.turns`), runs `once` from where the one before
 // ended on the pool of the turn, and gives the turn back, the portion's time over or not. `once(from, pool, timeUp)`
 // scans [from, length), calling timeUp(end) after each block it delivered (`end` is the end of the block in [0, length)).
@@ -187,8 +207,6 @@ private bool foldWhole(A)(size_t length, size_t blockLength,
 private bool portioned(size_t length, Portions portions, ref const bool refused,
     scope bool delegate(size_t from, TaskPool pool, scope bool delegate(size_t done) timeUp) once)
 {
-    import core.time : MonoTime;
-
     bool never() => false;
     scope bool delegate() cancelled = portions.cancelled !is null ? portions.cancelled : &never;
     size_t from = 0;
@@ -203,7 +221,7 @@ private bool portioned(size_t length, Portions portions, ref const bool refused,
         {
             scope (exit)
                 portions.turns.give();
-            const deadline = MonoTime.currTime + portions.turns.portion;
+            const deadline = deadlineOf(MonoTime.currTime, portions.turns.portion);
             whole = once(from, pool, (size_t done) {
                 reached = done;
                 // Not at the end: the scan is complete then, and its caller has nothing left to wait for
