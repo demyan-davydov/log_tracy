@@ -1,6 +1,7 @@
 //! A program waiting for records: set.waitFirst({timeout}), the first record of a set, waited for if it has
-//! none yet. Each time the log has grown only what was written since is looked at (a range from there, never
-//! counted as built on the set: TreeCache.ofTail); the
+//! none yet. Each time the log has grown only what was written since is looked at (a range from there, of a cache
+//! for that one run: TreeCache.ofTail). The tree of that range is no value of the program, and not counted in its
+//! uses: a set it is built on is not shared for it, read over those records alone; the
 //! program's logs are let go while it waits (script_api.letLogsGo). The timeout of every wait of a program
 //! is read here (timeoutOf): log.waitLoaded and log.waitRecords are of script_logs.
 module log_script.script_wait;

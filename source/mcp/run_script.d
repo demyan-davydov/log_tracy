@@ -911,8 +911,8 @@ version (unittest)
         return f.openStream(cast(const(ubyte)[]) canLines([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), 10, new CandumpFormat());
     }
 
-    // Runs `program` on a thread of its own and does `meanwhile` while it waits: it gives the stream a zone
-    // right before its wait, which marks it
+    // Runs `program` on a thread of its own and does `meanwhile` once it waits, its logs let go
+    // (AgentScans.waitingForLogs)
     private ToolResult whileWaiting(ref Fixture f, string program, scope void delegate() meanwhile)
     {
         import core.thread : Thread;
