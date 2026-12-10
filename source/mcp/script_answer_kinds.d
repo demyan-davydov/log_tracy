@@ -1,0 +1,413 @@
+//! The answer of one value of a program for the model, by its kind (leafAnswer, for mcp/script_answer valueAnswer): a
+//! number, a time, null, a record set (how many, its first and last records and their times, its first rows), a record
+//! and its row, a table and its first rows, windows of time and spans, the first of them; each within the rows and the
+//! budget of characters of its shape. One that names records of a log the run no longer holds is that error.
+module mcp.script_answer_kinds;
+
+import log_algebra.value : EngineValue = Value;
+import log_script.script_error : ScriptError;
+import log_script.script_stop : ScriptStop;
+import mcp.record_range : recordsText;
+import mcp.log_tools : realText;
+import mcp.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
+import mcp.script_logs : ScriptLogs;
+import mcp.session : ToolResult;
+import utils.iso_time : isoUtcText;
+import std.conv : to;
+
+// The error of a log whose records are to be printed, not leased again after a wait (leaseAgain)
+private ScriptError lostWhileWaiting(imported!"domain.document_id".DocumentId log)
+{
+    import log_script.script_error : ScriptErrorKind;
+
+    return ScriptError(ScriptErrorKind.logClosed, "log " ~ log.toString
+        ~ " was closed or read anew while the program waited, or could not be read just now: its records can't be "
+        ~ "shown", null,
+        "run the program again");
+}
+
+// The answer of one value, without its caveats. One that names records (a set, a record, spans, a table of sets) of
+// a log not held as it was read (closed or read anew while the program waited) is the error of that: its numbers
+// would be shown as of the log now
+package ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, scope ClockOf clockOf,
+    in AnswerShape shape, ScriptStop stop)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.spans : SpanSet;
+    import log_algebra.time_windows : TimeWindows;
+    import log_algebra.table : NoValue;
+    import log_algebra.table : Table;
+    import log_algebra.value : logsOf, milliseconds, Moment, Number, Real, RecordRef, Scalar;
+    import std.json : JSONValue;
+    import std.sumtype : match;
+
+    foreach (of; logsOf(value))
+        if (auto log = logs.find(of.log))
+            if (!log.held || log.info.generation != of.generation)
+                return errorAnswer(lostWhileWaiting(of.log), null);
+
+    static ToolResult scalar(string text, string kind)
+    {
+        return ToolResult(text, JSONValue(["kind": kind]));
+    }
+
+    auto result = value.value.match!(
+        (const ComputedRecords set) => setAnswer(set, logs, shape, stop),
+        (const Scalar s) => s.match!((const Number n) {
+            auto answer = scalar(n.value.to!string, "number");
+            answer.structured["value"] = n.value;
+            return answer;
+        }, (const Real r) {
+            auto answer = scalar(realText(r.value), "number");
+            answer.structured["value"] = r.value;
+            return answer;
+        }, (const Moment m) {
+            const utc = isoUtcText(m.ns);
+            auto answer = scalar(utc ~ " (UTC; " ~ decimalText(m.ns, 1_000_000) ~ " ms since 1970)", "time");
+            answer.structured["utc"] = utc;
+            answer.structured["ms"] = milliseconds(m.ns);
+            return answer;
+        }, (const RecordRef r) => recordAnswer(r, logs, shape, stop),
+            (const NoValue _) => scalar("null (no value)", "null"),
+            _ => cannotShow()),
+        (const Table t) => tableAnswer(t, shape),
+        (const TimeWindows w) => windowsAnswer(w, shape),
+        (const SpanSet s) => spansAnswer(s, clockOf, shape));
+    return result;
+}
+
+// The answer of a record set: how many, the first and last ones and their times, its first rows
+ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecords set, const ScriptLogs logs,
+    in AnswerShape shape, ScriptStop stop)
+{
+    import domain.time_column : NoTimeColumn, TimeColumn;
+    import log_algebra.leased_log : stoppedReading;
+    import log_core.log_message : LogMessage;
+    import log_script.script_error : ScriptErrorKind, scriptErrorOf;
+    import mcp.record_text : RecordLine, recordText;
+    import mcp.time_text : columnTimeText;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    const id = set.reading.log.log;
+    const log = logs.find(id);
+    if (log is null)
+        return errorAnswer(ScriptError(ScriptErrorKind.internal, "the set is of a log the program didn't read"), null);
+    if (!log.held)
+        return errorAnswer(lostWhileWaiting(id), null);
+    const records = log.lease.records;
+    const count = set.numbers.length;
+    JSONValue data = ["kind": JSONValue("records"), "log": JSONValue(cast(long) id.toInt), "count": JSONValue(cast(long) count)];
+    if (count == 0)
+        return ToolResult(format!"No records of log %s"(id.toInt), data);
+    const first = set.numbers.at(0), last = set.numbers.at(count - 1);
+    data["first"] = cast(long) first;
+    data["last"] = cast(long) last;
+    LogMessage!wchar msg;
+    TimeColumn axis;
+
+    // The time of the record `n` on the axis of the log as the answers write it; empty without one
+    string timeOf(uint n)
+    {
+        long time;
+        return n >= records.first && axis.timeAt(records, n, msg, time) ? axis.columnTimeText(time, shape.zone) : null;
+    }
+
+    auto head = format!"%,d record%s of log %s: #%s"(count, count == 1 ? "" : "s", id.toInt, first)
+        ~ (count > 1 ? format!" … #%s"(last) : "");
+    if (set.reading.snapshot < records.length) // kept from before the log grew
+    {
+        head ~= format!" (of the records before #%s)"(set.reading.snapshot);
+        data["computedTo"] = cast(long) set.reading.snapshot;
+    }
+    if (TimeColumn.find(records.columns, "", axis) == NoTimeColumn.none)
+    {
+        const firstTime = timeOf(first), lastTime = timeOf(last);
+        if (firstTime.length)
+            data["firstTime"] = firstTime;
+        if (lastTime.length)
+            data["lastTime"] = lastTime;
+        if (firstTime.length && lastTime.length)
+            head ~= ", " ~ firstTime ~ (count > 1 ? " … " ~ lastTime : "");
+    }
+
+    auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
+    auto rows = AnswerRows(shape);
+    foreach (k; 0 .. count)
+    {
+        if (rows.full)
+            break;
+        const n = set.numbers.at(k);
+        if (n < records.first)
+            continue; // gone with the head of a stream: its caveat says so
+        if (records.givesUp(() => stop.requested))
+            return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop), null);
+        JSONValue item;
+        if (!rows.add(recordText(line, records, n, msg, item), item))
+            break;
+    }
+    return rows.answer(head, data, "records", count, "narrow the set with where()");
+}
+
+// The answer of a record: its log, its number, its row
+ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, const ScriptLogs logs,
+    in AnswerShape shape, ScriptStop stop)
+{
+    import log_algebra.leased_log : stoppedReading;
+    import log_core.log_message : LogMessage;
+    import log_script.script_error : ScriptErrorKind, scriptErrorOf;
+    import mcp.record_text : RecordLine, recordText;
+    import mcp.session : notedResult;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    const id = record.log.log;
+    const log = logs.find(id);
+    if (log is null)
+        return errorAnswer(ScriptError(ScriptErrorKind.internal, "the record is of a log the program didn't read"), null);
+    if (!log.held)
+        return errorAnswer(lostWhileWaiting(id), null);
+    const records = log.lease.records;
+    JSONValue data = ["kind": JSONValue("record"), "log": JSONValue(cast(long) id.toInt),
+        "record": JSONValue(cast(long) record.record)];
+    const head = format!"Record #%s of log %s"(record.record, id.toInt);
+    if (record.record < records.first)
+        return notedResult(head ~ ": gone with the head of the stream", "", "", data);
+    if (records.givesUp(() => stop.requested))
+        return errorAnswer(scriptErrorOf(stoppedReading(records, null).error, stop), null);
+    LogMessage!wchar msg;
+    auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
+    JSONValue item;
+    const text = recordText(line, records, record.record, msg, item);
+    data["row"] = item;
+    return notedResult(head, "\n" ~ text, "", data);
+}
+
+// The answer of a table: its fields, its first rows within the budget, how many more
+ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in AnswerShape shape)
+{
+    import log_algebra.table : CellType, NoValue;
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.value : milliseconds;
+    import std.algorithm.iteration : map;
+    import std.array : join;
+    import std.format : format;
+    import std.json : JSONValue;
+    import std.sumtype : match;
+
+    const count = table.rowCount;
+    JSONValue[] fields;
+    foreach (ref field; table.fields)
+        fields ~= JSONValue(["name": JSONValue(field.name), "type": JSONValue(field.type.to!string)]);
+    JSONValue data = ["kind": JSONValue("table"), "count": JSONValue(cast(long) count), "fields": JSONValue(fields)];
+    const head = format!"Table of %,d row%s: %-(%s | %)"(count, count == 1 ? "" : "s", table.fields.map!(f => f.name));
+
+    // A cell of a record set: how many, its first and last records
+    string setCellText(ref const ComputedRecords set, out JSONValue value)
+    {
+        const n = set.numbers.length;
+        value = ["count": JSONValue(cast(long) n)];
+        if (n == 0)
+            return "0 records";
+        const first = set.numbers.at(0), last = set.numbers.at(n - 1);
+        value["first"] = cast(long) first;
+        value["last"] = cast(long) last;
+        return n == 1 ? format!"1 record: #%s"(first) : format!"%,d records: #%s … #%s"(n, first, last);
+    }
+
+    // The text of a cell of the type `type`, and its value in the data
+    string cellText(ref const imported!"log_algebra.table".Cell cell, CellType type, out JSONValue value)
+    {
+        value = JSONValue(null);
+        return cell.match!((NoValue _) => "", (long n) {
+            final switch (type)
+            {
+            case CellType.time:
+                const text = isoUtcText(n);
+                value = text;
+                return text;
+            case CellType.duration: // milliseconds, as a program has them (table.at)
+                value = milliseconds(n);
+                return decimalText(n, 1_000_000) ~ " ms";
+            case CellType.integer:
+            case CellType.text:
+            case CellType.records:
+                value = n;
+                return n.to!string;
+            }
+        }, (string text) {
+            value = text;
+            return cutText(text, shape.maxChars);
+        }, (ref const ComputedRecords set) => setCellText(set, value));
+    }
+
+    auto rows = AnswerRows(shape);
+    foreach (i; 0 .. count)
+    {
+        if (rows.full)
+            break;
+        string[] texts;
+        JSONValue item = JSONValue(string[string].init);
+        foreach (k, ref field; table.fields)
+        {
+            JSONValue value;
+            texts ~= cellText(table.cell(i, k), field.type, value);
+            item[field.name] = value;
+        }
+        if (!rows.add(texts.join(" | "), item))
+            break;
+    }
+    return rows.answer(head, data, "rows", count, "read the rest with slice()");
+}
+
+// The rows of an answer of many: as many as its shape takes, within its budget of characters
+private struct AnswerRows
+{
+    import std.json : JSONValue;
+
+    private size_t _limit, _budget, _used, _shown;
+    private string _text;
+    private JSONValue[] _items;
+
+    this(in AnswerShape shape)
+    {
+        _limit = shape.rows;
+        _budget = shape.budget;
+    }
+
+    //! @returns true if it has as many rows as the shape takes
+    bool full() const
+    {
+        return _shown == _limit;
+    }
+
+    //! @returns true if the row `line` and its data `item` were added: the first always is, a
+    //!   later one if it fits the budget
+    bool add(string line, JSONValue item)
+    {
+        if (_shown > 0 && _used + line.length + 1 > _budget)
+            return false;
+        _text ~= "\n" ~ line;
+        _items ~= item;
+        _used += line.length + 1;
+        ++_shown;
+        return true;
+    }
+
+    //! @returns the answer of `head` and these rows of `count` in all: their data under `field` of
+    //!   `data` with shown and more, a last line of how many more and `rest`, how to read them
+    ToolResult answer(string head, JSONValue data, string field, size_t count, string rest)
+    {
+        import mcp.session : notedResult;
+        import std.format : format;
+
+        data[field] = _items;
+        data["shown"] = cast(long) _shown;
+        data["more"] = cast(long)(count - _shown);
+        const tail = count > _shown ? format!"\n%,d more: %s"(count - _shown, rest) : null;
+        return notedResult(head, _text, tail, data);
+    }
+}
+
+// The answer of windows of time: how many, the first of them within the budget, each [from, to) in UTC
+package ToolResult windowsAnswer(const imported!"log_algebra.time_windows".TimeWindows windows, in AnswerShape shape)
+{
+    import std.format : format;
+    import std.json : JSONValue;
+
+    const all = windows.intervals;
+    const head = format!"%,d window%s of time [from, to), to excluded (UTC)"(all.length, all.length == 1 ? "" : "s");
+    auto rows = AnswerRows(shape);
+    foreach (ref w; all)
+    {
+        if (rows.full)
+            break;
+        import log_algebra.time_windows : TimeWindows;
+
+        const from = isoUtcText(w.from), to = isoUtcText(TimeWindows.endOf(w));
+        if (!rows.add(from ~ " … " ~ to, JSONValue(["from": from, "to": to])))
+            break;
+    }
+    JSONValue data = ["kind": JSONValue("windows"), "count": JSONValue(cast(long) all.length)];
+    return rows.answer(head, data, "windows", all.length, "windows.at(k) reads them");
+}
+
+// The answer of spans: how many, of which log, the first of them within the budget, each its first
+// and last records, start (UTC on the axis by the clock of the run; of a log whose time is since
+// boot alone, milliseconds since boot), duration in milliseconds, status and depth
+package ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans, scope ClockOf clockOf,
+    in AnswerShape shape)
+{
+    import log_algebra.clock : minus;
+    import log_algebra.core_error : CoreException;
+    import log_algebra.value : milliseconds;
+    import log_script.script_error : ScriptErrorKind;
+    import std.conv : to;
+    import std.format : format;
+    import std.json : JSONValue;
+
+    const all = spans.spans;
+    JSONValue data = ["kind": JSONValue("spans"), "count": JSONValue(cast(long) all.length)];
+    auto head = format!"%,d span%s"(all.length, all.length == 1 ? "" : "s");
+    imported!"domain.document_id".DocumentId log;
+    try
+        log = spans.onlyLog("answer"); // a set of spans of a program is of one log
+    catch (CoreException e)
+        return errorAnswer(ScriptError(ScriptErrorKind.internal, e.error.message), null);
+    data["log"] = cast(long) log.toInt;
+    imported!"log_algebra.clock".LogClock clock;
+    try
+        clock = clockOf(log); // asked anew after a wait: the log may be closed by now
+    catch (CoreException)
+        return errorAnswer(lostWhileWaiting(log), null);
+    head ~= format!" of log %s"(log.toInt);
+    const sinceBoot = clock.bootTimeOnly;
+    head ~= sinceBoot ? " (starts in ms since boot)" : " (UTC)";
+    auto rows = AnswerRows(shape);
+    foreach (ref span; all)
+    {
+        if (rows.full)
+            break;
+        const records = span.length == 1 ? format!"#%s"(span.first)
+            : recordsText(span.first, span.first + span.length);
+        JSONValue item = ["first": JSONValue(cast(long) span.first),
+            "length": JSONValue(cast(long) span.length), "status": JSONValue(span.block.status.to!string),
+            "depth": JSONValue(cast(long) span.block.depth)];
+        string time = "no time";
+        if (span.time.known)
+        {
+            const duration = minus(span.time.end, span.time.start);
+            const at = clock.valueTime(span.time.start);
+            string start;
+            if (sinceBoot)
+            {
+                start = decimalText(at, 1_000_000) ~ " ms";
+                item["start"] = milliseconds(at);
+            }
+            else
+            {
+                start = isoUtcText(at);
+                item["start"] = start;
+            }
+            item["duration"] = milliseconds(duration);
+            time = start ~ " | " ~ decimalText(duration, 1_000_000) ~ " ms";
+        }
+        if (!rows.add(format!"%s | %s | %s | %s"(records, time, span.block.status, span.block.depth), item))
+            break;
+    }
+    return rows.answer(head, data, "spans", all.length, "spans.slice(offset, limit) or spans.at(k) reads them");
+}
+
+// `units` of 1/`perUnit` as a decimal without trailing zeros: 1500000 of 1/1e6 is 1.5 (milliseconds)
+string decimalText(long units, long perUnit)
+{
+    import std.format : format;
+    import std.string : stripRight;
+
+    const magnitude = units < 0 ? -units : units;
+    size_t digits;
+    for (long p = perUnit; p > 1; p /= 10)
+        ++digits;
+    auto fraction = format!"%0*d"(digits, magnitude % perUnit).stripRight("0");
+    return format!"%s%s"(units < 0 ? "-" : "", magnitude / perUnit) ~ (fraction.length ? "." ~ fraction : "");
+}

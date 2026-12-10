@@ -1,13 +1,12 @@
 //! A tree of record sets (log_algebra/record_node) run on the records of a log: bound to the reading of the log and
-//! to its columns (bind), then scanned for the numbers it holds (scanNode: all of them, or the first or last few) or
+//! to its columns (log_algebra/node_bind), then scanned for the numbers it holds (scanNode: all of them, or the first or last few) or
 //! counted (countNode). A `where` of a `where` is bound as one filter. The numbers are cut into blocks of
 //! domain/index/block_loop's length, scanned in utils/parallel_scan's turns by a loop of their own (blockNumbers: a
 //! stop or progress changed in block_loop is changed here too), so a limit stops the scan after the block that
 //! reached it; the tree is planned once (log_algebra/node_plan) and each block runs the plan (log_algebra/node_block).
 //! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache). A node more than
-//! one node was built on (log_algebra/tree_cache.NodeUses: told by the program, or counted of the trees asked) is
-//! computed once for them all, unless it reads records and the tree can have a few records
-//! only, or it reads none and may have no room in the cache: then it stays in the tree. A tree of no filter is told by
+//! one node was built on (log_algebra/node_uses.NodeUses: told by the program, or counted of the trees asked) is
+//! computed once for them all (computed), unless the binding leaves it in the tree (node_bind Binder). A tree of no filter is told by
 //! its numbers alone, no record read, no turn taken.
 //! The blocks read through Records only, from the threads of the pool: the caller keeps the log open until it returns.
 module log_algebra.node_scan;
@@ -17,17 +16,17 @@ import domain.index.record_store : Records;
 import log_algebra.computed_records : ComputedRecords, heldBy;
 import log_algebra.log_ref : LogReading;
 import log_algebra.log_source : Direction, noLimit;
+import log_algebra.node_bind : Binder;
 import log_algebra.node_block : BlockContext, BlockRun;
 import log_algebra.node_plan : BoundNode, Plan, planOf;
-import log_algebra.numbers : RecordNumbers;
-import log_algebra.predicate : compile, Predicate;
-import log_algebra.record_node : NodeKind, readingOf, RecordNode;
-import log_algebra.tree_cache : NodeUses, TreeCache;
+import log_algebra.numbers : positions, RecordNumbers;
+import log_algebra.record_node : NodeKind, RecordNode;
+import log_algebra.node_reading : readingOf;
+import log_algebra.tree_cache : TreeCache;
 import log_core.log_format : ColumnInfo;
 import utils.parallel_scan : Portions, ScanStop, ScanTurns;
 
 import std.parallelism : TaskPool;
-import std.typecons : Rebindable;
 
 //! What a tree is run on: the records, how its blocks stop and where they run
 struct NodeScanEnv
@@ -40,8 +39,9 @@ struct NodeScanEnv
     shared(size_t)* decodes; //!< counts the records decoded, for a test; null: none
     shared(size_t)* checks; //!< counts the filters run on records, for a test; null: none
     size_t* joins; //!< counts the sets made of others in a tree of no filter, for a test; null: none
-    // What each slice has taken, for one question (runNode, countRun) and the trees run apart for it
-    private RecordNumbers[const(RecordNode)] _taken;
+    //! the numbers each slice took, for one question and the trees run apart for it (runNode, countRun clear it):
+    //! Binder (node_bind) takes each slice once a question and reads it from here after
+    package RecordNumbers[const(RecordNode)] sliceTaken;
 
     // `cancelled`, or what never is
     private bool delegate() cancel() const
@@ -53,18 +53,6 @@ struct NodeScanEnv
 }
 
 private bool never() => false;
-
-//! @brief Binds `node` to `current`, the reading of its log now, and to its columns (readingOf: the reading the tree
-//! is run by). The tree has no slice (runNode runs those)
-//! @throws CoreException: badArgument for a tree of another log than `current`'s or a predicate the log can't take;
-//!   logClosed for a log read anew since the tree was built; both named by `where`
-BoundNode bind(const RecordNode node, in LogReading current, const(ColumnInfo)[] columns, string where)
-{
-    auto uses = new NodeUses; // of this tree alone: a chain of wheres is one filter down to a node built on twice in it
-    uses.count(node);
-    auto binder = Binder.alone(readingOf(node, current, where), columns, where, uses);
-    return binder.bound(node, true);
-}
 
 //! @brief Computes the set of `node` read by `current`: all of it, or the first `limit` records (`forward`) or the
 //! last (`backward`). A node built on more than once (TreeCache.uses: of the program, or of the trees the cache was
@@ -79,22 +67,29 @@ bool runNode(ref NodeScanEnv env, const RecordNode node, in LogReading current, 
     TreeCache cache, size_t limit, Direction direction, string where, out ComputedRecords found)
 {
     scope (exit)
-        env._taken = null;
+        env.sliceTaken = null;
     cache.noteAsked(node);
     return computed(env, node, current, columns, cache, limit, direction, where, Asked.byCaller, found);
 }
 
 // What a set is computed for: for the caller of runNode (its whole set, if asked, is the caller's to account for:
 // kept whatever its size), as the source of a slice, or as a part of a tree apart from it
-private enum Asked
+package enum Asked
 {
     byCaller,
     bySlice,
     apart
 }
 
-// runNode. A part computed apart that is built on Binder.tries sets of no room is not scanned: noted as one more
-private bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
+//! @brief Computes the set of `node` read by `current`, as runNode says, for `asked`: the caller of runNode, the source
+//! of a slice, or a part of a tree computed apart (node_bind's Binder calls it then). The tree is bound first (Binder),
+//! its parts computed apart run before it; a part apart built on Binder.tries sets of no room one on another is not
+//! scanned: noted as of no room, one deeper, it returns true with `found` empty (the caller leaves it in its tree)
+//! @param found - the records asked: all, or the first `limit` (`forward`) or the last (`backward`), of the reading
+//!   the tree is run by
+//! @return false if it stopped before it was done (a cancel, the records lost or asked for back, a part apart
+//!   stopped): `found` is no answer then
+package bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
     TreeCache cache, size_t limit, Direction direction, string where, Asked asked, out ComputedRecords found)
 {
     import std.algorithm.comparison : max;
@@ -166,7 +161,7 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
         return true;
     }
     scope (exit)
-        env._taken = null;
+        env.sliceTaken = null;
     auto binder = Binder.ofCache(reading, columns, where, cache, &env, current);
     binder.asked = binder.most(node);
     const root = binder.bound(node, true);
@@ -181,19 +176,6 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
         return true;
     }
     return countNode(env, root, count);
-}
-
-// `limit` numbers of `numbers` from the position `offset`, counted from its start or, `backward`, from its end
-private RecordNumbers positions(const RecordNumbers numbers, size_t offset, size_t limit, bool backward) pure nothrow
-{
-    const length = numbers.length;
-    if (offset >= length || limit == 0)
-        return RecordNumbers.init;
-    const taken = limit < length - offset ? limit : length - offset;
-    if (taken == length)
-        return numbers;
-    const from = backward ? length - offset - taken : offset;
-    return numbers.cut(numbers.at(from), ulong(numbers.at(from + taken - 1)) + 1);
 }
 
 // The numbers of a tree of no filter, told by its sets: no record is read. A node the tree reaches by several ways
@@ -262,273 +244,6 @@ private bool numbersOf(ref NodeScanEnv env, const BoundNode root, out RecordNumb
     count(root);
     found = of(root);
     return !stopped;
-}
-
-// Binds the nodes of a tree to one reading, each once. With a cache, what is computed apart (a slice, a node built
-// on more than once) is run first (runNode) and stands in the bound tree as its numbers. A shared node that reads
-// records is left in the tree instead if the whole tree can have a few records only: computing it whole would read
-// the log for those few. Left so for more than a few records in all, it is computed whole after all. One that reads none stays
-// in the tree if its numbers may have no room in the cache
-private struct Binder
-{
-    LogReading reading;
-    const(ColumnInfo)[] columns;
-    string where;
-    const(NodeUses) uses; // how many nodes each node is built on: the cache's (ofCache), or of the tree bound (alone)
-    TreeCache cache; // null: nothing is computed apart
-    NodeScanEnv* env;
-    LogReading current;
-    bool stopped; // a part computed apart stopped: the tree is not to be run
-    // the most sets of no room lying one on another among the parts of the tree (TreeCache.noRoomDepth)
-    uint noRoomDepth;
-    size_t asked = size_t.max; // the most records the tree can have (most of its root)
-    private BoundNode[const(RecordNode)] _bound;
-    private size_t[const(RecordNode)] _most;
-    private Rebindable!(const RecordNode) _heir; // shared in the place of a union with numbers (computedApart)
-
-    // A binder with no cache, by the uses of the tree it binds (bind): nothing computed apart
-    static Binder alone(LogReading reading, const(ColumnInfo)[] columns, string where, const NodeUses uses)
-    {
-        return Binder(reading, columns, where, uses);
-    }
-
-    // A binder of a run (runNode, countRun): by the uses of `cache`, parts shared computed apart and kept in it
-    static Binder ofCache(LogReading reading, const(ColumnInfo)[] columns, string where, TreeCache cache,
-        NodeScanEnv* env, LogReading current)
-    {
-        return Binder(reading, columns, where, cache.uses, cache, env, current);
-    }
-
-    // Few records are this part of the log at most: those of one tree, and of all the trees a node is left in
-    private enum fewOf = 16;
-
-    // A set built on this many sets of no room, one on another, is not computed apart: each such try reads records
-    // and binds everything under it, which over a long chain of them takes the square of its length
-    private enum tries = 4;
-
-    BoundNode bound(const RecordNode node, bool root)
-    {
-        if (auto made = node in _bound)
-            return *made;
-        auto result = make(node, root);
-        _bound[node] = result;
-        return result;
-    }
-
-    // The most records `node` can have, told without reading one: those of its set if it is computed
-    size_t most(const RecordNode node)
-    {
-        import std.algorithm.comparison : min;
-
-        if (auto found = node in _most)
-            return *found;
-        const length = reading.snapshot > reading.first ? reading.snapshot - reading.first : 0;
-        size_t result = length;
-        const known = cache !is null ? cache.of(node) : null;
-        if (known !is null)
-            result = known.numbers.length;
-        else
-            final switch (node.kind)
-            {
-            case NodeKind.all:
-                break;
-            case NodeKind.numbers:
-                result = node.numbers.length;
-                break;
-            case NodeKind.where:
-            case NodeKind.minus:
-                result = most(node.sources[0]);
-                break;
-            case NodeKind.range:
-                result = cast(size_t) min(ulong(most(node.sources[0])), node.to > node.from ? node.to - node.from : 0);
-                break;
-            case NodeKind.slice:
-                result = min(node.limit, most(node.sources[0]));
-                break;
-            case NodeKind.and:
-                result = min(most(node.sources[0]), most(node.sources[1]));
-                break;
-            case NodeKind.or:
-                const a = most(node.sources[0]), b = most(node.sources[1]);
-                result = a >= length || b >= length - a ? length : a + b;
-                break;
-            }
-        _most[node] = result;
-        return result;
-    }
-
-    // True if `node`, not computed yet, is to be computed once, apart from the tree built on it. A shared node that
-    // stays in the tree is charged for the records the tree can have
-    private bool computedApart(const RecordNode node)
-    {
-        if (cache is null || !(uses.builtOnTwice(node) || node is _heir.get) || node.isLeaf)
-            return false;
-        // A union with a set of numbers (a set kept and what its query finds since: saved) stays in the tree, its
-        // other side shared in its place: computed whole, the numbers would be copied
-        foreach (i, source; node.sources)
-            if (node.kind == NodeKind.or && source.kind == NodeKind.numbers && !node.sources[1 - i].isLeaf)
-            {
-                _heir = node.sources[1 - i];
-                return false;
-            }
-        if (cache.noRoomDepth(node) > 0)
-        {
-            builtOn(node);
-            return false;
-        }
-        // over the records since a wait every shared node stays in the tree: computed apart, it would be computed
-        // whole at every look, for the tail of it asked
-        if (cache.tail)
-            return false;
-        // one that may be past the room stays in the tree, where it is made once (numbersOf, node_plan): computed
-        // apart and not kept, each such node would be bound and made anew for every one built on it
-        if (!node.reads)
-            return most(node) <= cache.fits;
-        const length = reading.snapshot > reading.first ? reading.snapshot - reading.first : 0;
-        const leftInTree = cache.chargeAsked(node, asked, length / fewOf);
-        return !leftInTree;
-    }
-
-    // Notes that the tree is built on `node`, a set of no room
-    private void builtOn(const RecordNode node)
-    {
-        import std.algorithm.comparison : max;
-
-        noRoomDepth = max(noRoomDepth, cache.noRoomDepth(node));
-    }
-
-    private BoundNode make(const RecordNode node, bool root)
-    {
-        import log_algebra.core_error : internalFault;
-
-        if (cache !is null)
-        {
-            if (auto known = cache.of(node))
-                return leaf(known.numbers);
-        }
-        if (node.kind == NodeKind.slice)
-        {
-            if (cache is null)
-                throw internalFault(where, "a slice is run, not bound");
-            // Taken once a question: with no room to keep its source, each tree run apart that has the slice would
-            // run the source anew, and a chain of such slices twice as often at each step
-            if (auto taken = node in env._taken)
-                return leaf(*taken);
-            const ends = node.offset > size_t.max - node.limit ? size_t.max : node.offset + node.limit;
-            ComputedRecords found;
-            const done = node.limit == 0 || computed(*env, node.sources[0], current, columns, cache, ends,
-                node.backward ? Direction.backward : Direction.forward, where, Asked.bySlice, found);
-            auto taken = positions(found.numbers, node.offset, node.limit, node.backward);
-            if (!done)
-                stopped = true;
-            else // a copy of a slice: the numbers it was taken of are not kept for it
-                env._taken[node] = taken.isPart ? taken.compacted : taken;
-            return leaf(taken);
-        }
-        if (!root && computedApart(node))
-        {
-            const fit = cache.fits;
-            ComputedRecords found;
-            if (!computed(*env, node, current, columns, cache, fit == size_t.max ? noLimit : fit + 1,
-                    Direction.forward, where, Asked.apart, found))
-            {
-                stopped = true;
-                return leaf(found.numbers);
-            }
-            const noRoom = cache.noRoomDepth(node) > 0;
-            if (!noRoom && found.numbers.length <= fit)
-                return leaf(found.numbers);
-            if (noRoom)
-                builtOn(node);
-            // past the room: left in the tree, never a part of it as the whole
-        }
-        auto result = new BoundNode;
-        result.kind = node.kind;
-        result.reading = reading;
-        const(RecordNode)[] sources = node.sources;
-        if (node.kind == NodeKind.numbers)
-            result.numbers = node.numbers.cut(reading.first, reading.snapshot);
-        else if (node.kind == NodeKind.range)
-        {
-            result.from = node.from;
-            result.to = node.to;
-        }
-        else if (node.kind == NodeKind.where)
-        {
-            // A chain of wheres is one filter, down to the first node built on elsewhere too or computed already
-            const(Predicate)[] predicates = [node.predicate];
-            const(RecordNode) next(const RecordNode of) => of.sources[0];
-            Rebindable!(const RecordNode) source = next(node);
-            while (source.kind == NodeKind.where && !uses.builtOnTwice(source)
-                && (cache is null || cache.of(source.get) is null))
-            {
-                predicates = source.predicate ~ predicates;
-                source = next(source);
-            }
-            result.filter = compile(predicates.length == 1 ? predicates[0] : Predicate.allOf(predicates), columns,
-                where);
-            result.filtered = true;
-            sources = [source.get];
-        }
-        foreach (source; sources)
-        {
-            result.sources ~= bound(source, false);
-            result.filtered = result.filtered || result.sources[$ - 1].filtered;
-        }
-        result.span(reading);
-        return result;
-    }
-
-    // The numbers `numbers` of a part computed apart, as a leaf of the tree
-    private BoundNode leaf(const RecordNumbers numbers)
-    {
-        auto result = new BoundNode;
-        result.kind = NodeKind.numbers;
-        result.reading = reading;
-        result.numbers = numbers.cut(reading.first, reading.snapshot);
-        result.span(reading);
-        return result;
-    }
-}
-
-// Sets the stretch the numbers of the node are in
-private void span(BoundNode node, in LogReading reading)
-{
-    import std.algorithm.comparison : max, min;
-
-    final switch (node.kind)
-    {
-    case NodeKind.slice:
-        assert(false, "bound trees have no slice");
-    case NodeKind.all:
-        node.lo = reading.first;
-        node.hi = reading.snapshot;
-        break;
-    case NodeKind.numbers:
-        node.lo = node.numbers.empty ? 0 : node.numbers.at(0);
-        node.hi = node.numbers.empty ? 0 : ulong(node.numbers.at(node.numbers.length - 1)) + 1;
-        break;
-    case NodeKind.where:
-    case NodeKind.minus:
-        node.lo = node.sources[0].lo;
-        node.hi = node.sources[0].hi;
-        break;
-    case NodeKind.range:
-        node.lo = cast(size_t) max(ulong(node.sources[0].lo), node.from);
-        node.hi = cast(size_t) min(ulong(node.sources[0].hi), node.to);
-        break;
-    case NodeKind.and:
-        node.lo = max(node.sources[0].lo, node.sources[1].lo);
-        node.hi = min(node.sources[0].hi, node.sources[1].hi);
-        break;
-    case NodeKind.or:
-        const a = node.sources[0], b = node.sources[1];
-        node.lo = a.lo >= a.hi ? b.lo : b.lo >= b.hi ? a.lo : min(a.lo, b.lo);
-        node.hi = a.lo >= a.hi ? b.hi : b.lo >= b.hi ? a.hi : max(a.hi, b.hi);
-        break;
-    }
-    if (node.hi < node.lo)
-        node.hi = node.lo;
 }
 
 //! @brief Scans the records of `root` for its numbers in order: all, or the first `limit` (`forward`) or the last
@@ -654,6 +369,10 @@ version (unittest)
 {
     import domain.document_id : DocumentId;
     import domain.index.record_store : Records;
+    import log_algebra.node_bind : bind;
+    import log_algebra.node_uses : NodeUses;
+    import log_algebra.predicate : Predicate;
+    import std.typecons : Rebindable;
     import domain.index.test_store : storeOf;
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.log_ref : LogReading, LogRef;
@@ -1098,25 +817,6 @@ unittest
     assert(!scanNode(env.env, bind(tree, reading, records.columns, "test"), noLimit, Direction.forward, found));
     size_t counted;
     assert(!countNode(env.env, bind(tree, reading, records.columns, "test"), counted));
-}
-
-@("bind: a column the log hasn't is a wrong argument of the operation; the tree of another log is an error")
-unittest
-{
-    import log_algebra.core_error : CoreErrorKind, CoreException;
-    import log_core.condition_values : ModelValue;
-    import log_core.rule_filter : Check;
-    import std.exception : collectException;
-
-    auto records = storeOf(10).records;
-    const reading = LogReading(log1, records.length);
-    const nonsense = RecordNode.where(RecordNode.all(log1),
-        Predicate.condition("no such column", Check.Contains, ModelValue("x")));
-    auto e = collectException!CoreException(bind(nonsense, reading, records.columns, "where"));
-    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "where");
-    e = collectException!CoreException(bind(RecordNode.all(log1), LogReading(LogRef(DocumentId(2), 1), 10),
-            records.columns, "where"));
-    assert(e !is null && e.error.kind == CoreErrorKind.badArgument);
 }
 
 @("scanNode: the stretch of a tree is what its sets can have: a few numbers run over their blocks only")
