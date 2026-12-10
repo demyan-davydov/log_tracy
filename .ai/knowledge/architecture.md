@@ -291,7 +291,8 @@ ptable  ←  ptable_text  ←  ui
   is `logClosed`, another clock is none (a set keeps no clock), the records before the first left are cut and marked, undecided if the log may have
   grown past it), `all` (one run) asks the `LogSources` for the log it is given; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
   are pure; a set is a list: unite takes the longest snapshot of its operands, intersect the shortest,
-  subtract the first one's),
+  subtract the first one's; `unite` / `intersect` / `subtract` / `complement` of computed sets are under
+  `version (unittest)`, for the tests alone: what the trees of `node_scan` are held to),
   `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
   `col.<id>` a field, typed by the kind of the column (a time since boot a duration), times on the axis by the clock, read back
   from the bytes of a key, `keyCells`: `column_key` is the one writer of values as shown), `grouping`
