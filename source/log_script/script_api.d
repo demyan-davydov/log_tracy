@@ -4,6 +4,10 @@
 //! none but by these calls. The times, records and tables and the calls that give them are in
 //! script_kinds; a log (logs(n)), its properties and its zone in script_logs; the sets of a set in script_sets; the
 //! aggregates in script_tables.
+//!
+//! The run's state takes three more cares of its own: the memory of what its trees computed (TreeCache: counted
+//! as the program's, dropped for what it holds), the logs let go before a wait (letLogsGo) and the queries of the
+//! sets saved before, read again on their log as it is now (KeptQueries, keptNode).
 module log_script.script_api;
 
 import core.time : Duration;

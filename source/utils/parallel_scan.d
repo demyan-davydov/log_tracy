@@ -1,6 +1,9 @@
 //! Scans a range of positions on a task pool in blocks and delivers what each
 //! block found (parallelScan) or folded into (parallelFold) in the order of the
-//! blocks, as a sequential scan would.
+//! blocks, as a sequential scan would. A scan may run in portions (Portions): it
+//! takes the pool for a turn of ScanTurns at a time, drains the blocks in flight
+//! when its portion ends and gives the turn back, so scans sharing one pool take
+//! turns and none waits for the end of another.
 module utils.parallel_scan;
 
 import core.time : Duration;
