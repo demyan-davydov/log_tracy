@@ -471,7 +471,7 @@ ptable  ←  ptable_text  ←  ui
   the `LogOpener` and `LogDescriber` of its evaluation over `SessionLogs.leaseForTime` /
   `describe`; what a program opens (`openPath`, `maxOpenedByProgram`, the logs named in every
   answer by `noteOpened`) and waits for (`wait`: lets its leases go, so the run holds nothing of a
-  stream meanwhile, polls `SessionLogs.info`, one wait of a log a poll at most; up to
+  stream meanwhile, then `mcp/log_waits.LogWaits` polls `SessionLogs.info`, one wait of a log a poll at most; up to
   `AgentScans.maxWaiting` waiting runs leave their places among the admitted to others and go on at once after, so
   for a while that many more run, `AgentScans.waiting`); a log waited for its records is
   read as far as loaded; the errors of the session told
