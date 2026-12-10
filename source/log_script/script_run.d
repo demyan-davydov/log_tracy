@@ -371,7 +371,7 @@ version (unittest)
 
     // A DLT log of 4 records: the time of storage of each 1000 s + n, the time since its ECU started
     // (timestamp, 1/10 000 s) 1.5 s on record 1, 2.25 s on record 2, none on records 0 and 3
-    ScriptOutcome runOnDlt(string code, bool storage = true)
+    ScriptOutcome runOnDlt(string code, bool storage = true, ScriptLimits limits = ScriptLimits.init)
     {
         import core.time : seconds;
         import domain.index.test_store : storeOf, TestSource;
@@ -391,7 +391,7 @@ version (unittest)
             bytes ~= r.bytes();
         }
         auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(cast(string) bytes), new DltFormat(storage))]);
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     }
 
     long numberOf(const ScriptOutcome o)
