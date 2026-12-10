@@ -610,7 +610,7 @@ package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node,
     auto source = run.logs.of(node.log.log, op);
     allowCache(run);
     const found = source.scanTree(node, run.cache, noLimit, Direction.forward, op);
-    holdCache(run, node);
+    settleCache(run, node);
     return Caveated!ComputedRecords(found, caveatsOf(node, found.reading));
 }
 
@@ -623,12 +623,12 @@ package Caveated!size_t counted(ref ScriptRun run, const RecordNode node, string
     const room = used < run.limits.valueBytes ? (run.limits.valueBytes - used) / uint.sizeof : 0;
     allowCache(run);
     const found = source.scanTree(node, run.cache, room < noLimit - 1 ? room + 1 : noLimit, Direction.forward, op);
-    holdCache(run, node);
+    settleCache(run, node);
     if (found.numbers.length <= room)
         return Caveated!size_t(found.numbers.length, caveatsOf(node, found.reading));
     allowCache(run);
     const all = source.countTree(node, run.cache, op);
-    holdCache(run, node);
+    settleCache(run, node);
     return Caveated!size_t(all.count, caveatsOf(node, all.reading));
 }
 
@@ -638,7 +638,7 @@ package Caveated!(Nullable!RecordRef) recordAt(ref ScriptRun run, const RecordNo
     auto source = run.logs.of(node.log.log, op);
     allowCache(run);
     const found = source.scanTree(node, run.cache, k + 1, Direction.forward, op);
-    holdCache(run, node);
+    settleCache(run, node);
     Nullable!RecordRef record;
     if (k < found.numbers.length)
         record = RecordRef(found.reading.log, found.numbers.at(k));
@@ -669,7 +669,7 @@ package void keepNumbers(ref ScriptRun run, const RecordNode node)
 }
 
 // The memory of the program the room of its cache is reckoned from: what is counted (tally) and what the cache took
-// since it was counted (`unheld`: a question that threw before holdCache), but the sets kept for asking again it may
+// since it was counted (`unheld`: a question that threw before settleCache), but the sets kept for asking again it may
 // drop (`sheddable`, of the bytes of the cache)
 private size_t usedBy(size_t tally, size_t unheld, size_t sheddable) pure nothrow @nogc
 {
@@ -682,7 +682,7 @@ private size_t usedBy(ref ScriptRun run) => usedBy(run.tally.bytes, run.cache.by
     run.cache.sheddable());
 
 // Tells the cache of the run what is left of the memory of the program, before a set is computed: the sets it keeps
-// for asking again count as room, holdCache drops them for what is kept now
+// for asking again count as room, settleCache drops them for what is kept now
 private void allowCache(ref ScriptRun run)
 {
     const most = run.limits.valueBytes, used = usedBy(run);
@@ -691,7 +691,7 @@ private void allowCache(ref ScriptRun run)
 
 // Counts the memory of the sets the run keeps since the last time. Past the memory of the program the sets kept
 // for asking again are dropped first, but that of `asked`: the program fails only for what it holds
-private void holdCache(ref ScriptRun run, const RecordNode asked)
+private void settleCache(ref ScriptRun run, const RecordNode asked)
 {
     const most = run.limits.valueBytes, grown = run.cache.bytes - run._cacheHeld;
     if (run.tally.bytes + grown > most)
