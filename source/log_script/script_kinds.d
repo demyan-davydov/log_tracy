@@ -144,7 +144,7 @@ package string bootColumnOf(ref ScriptRun run, const LogRef log, string op)
 // The records of `set` whose time since boot in the column `column` is in [fromNs, toNs)
 // nanoseconds: those without one left out. Both bounds go up to whole units of the column, so a
 // bound between two units takes in no record outside it
-package RecordNode bootRange(ref ScriptRun run, RecordNode set, string column, long fromNs, long toNs, string op)
+package RecordNode bootRange(ref ScriptRun run, const RecordNode set, string column, long fromNs, long toNs, string op)
 {
     import log_algebra.predicate : Predicate;
     import log_core.condition_values : ModelValue;
@@ -172,7 +172,7 @@ package RecordNode bootRange(ref ScriptRun run, RecordNode set, string column, l
 
 // The time since boot in the column `column` of the first or the last record of `set` with one,
 // in nanoseconds: the record found by a scan, its cell read
-private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, RecordNode set, string column, bool first,
+private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, const RecordNode set, string column, bool first,
     string op)
 {
     import log_algebra.aggregates : materialize;

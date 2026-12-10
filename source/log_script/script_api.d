@@ -107,18 +107,18 @@ package struct KeptQueries
     //! a set of a run that read one may be as much deeper than run.limits.setDepth
     enum steps = 2;
 
-    private RecordNode[const(RecordNode)] _sets; // by the query kept
+    private Rebindable!(const RecordNode)[const(RecordNode)] _sets; // by the query kept
     private Rebindable!(const RecordNode)[const(RecordNode)] _queries; // by the set of the run
 
     //! @returns the set of this run the query kept `query` was read as; null if it was not read yet
-    RecordNode setOf(const RecordNode query)
+    const(RecordNode) setOf(const RecordNode query)
     {
         auto found = query in _sets;
-        return found is null ? null : *found;
+        return found is null ? null : found.get;
     }
 
     //! Notes `set`, the set of this run the query kept `query` is read as
-    void note(const RecordNode query, RecordNode set)
+    void note(const RecordNode query, const RecordNode set)
     {
         _sets[query] = set;
         _queries[set] = query;
@@ -141,7 +141,7 @@ package struct KeptQueries
 //! A record set of a program: described, run when a value of it is asked for (force)
 package struct JsRecords
 {
-    RecordNode node;
+    const(RecordNode) node;
 }
 
 //! A column named: col(id)
@@ -416,10 +416,8 @@ private Value keptQuery(ref Context context, ref ScriptRun run, ref const Script
     // its log as it was: a log read anew since is an error, as for a set kept as a list. The caveats
     // kept are of all its program asked: the query gives its own, of the records it reads now
     auto now = rebound(run.logs, Caveated!ComputedRecords(set, Caveats.init), "saved");
-    RecordNode node;
-    if (query.sliced)
-        node = RecordNode.rebuiltWith(query, null); // a node of its own: the run notes it as read of the query
-    else
+    Rebindable!(const RecordNode) node = query; // a query cut by a slice is found anew as it is
+    if (!query.sliced)
     {
         // decided by the query: what came since is read. Its numbers are of the values kept, not made for the run:
         // a set of the run copies them (computed whole: records) and is held then
@@ -685,7 +683,7 @@ private void holdCache(ref ScriptRun run, const RecordNode asked)
 }
 
 // The set `node` as a value of the program, if it is not built of too many steps
-package Value records(ref Context context, ref ScriptRun run, RecordNode node)
+package Value records(ref Context context, ref ScriptRun run, const RecordNode node)
 {
     if (node.depth > run.limits.setDepth + (run.queries.any ? KeptQueries.steps : 0))
         throw badArgument("records", "the set is built of too many steps",

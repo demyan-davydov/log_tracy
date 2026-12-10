@@ -121,7 +121,7 @@ final class RecordNode
     }
 
     //! @returns a tree of new nodes that holds the records of `node`, for a result kept past its run: a node
-    //!   `instead` gives another for (not null) is rebuilt as that one, its nodes too; a set of numbers that is a slice
+    //!   `instead` gives another for (not null, not the node itself) is rebuilt as that one, its nodes too; a set of numbers that is a slice
     //!   of a bigger one (RecordNumbers.isPart) gets numbers of its own, so the tree holds no more than its sets. A
     //!   node of many places is rebuilt once
     static RecordNode rebuiltWith(const RecordNode node, scope const(RecordNode) delegate(const RecordNode) instead)
@@ -148,7 +148,8 @@ final class RecordNode
             if (instead !is null)
             {
                 if (auto other = instead(n))
-                    return copy(other);
+                    if (other !is n) // a set of a run that is the query kept itself (log_script: saved)
+                        return copy(other);
             }
             if (auto found = n in made)
                 return *found;
@@ -406,6 +407,15 @@ version (unittest)
 
         return Predicate.condition("payload", Check.Contains, ModelValue(text));
     }
+}
+
+@("RecordNode.rebuiltWith: a node given for itself is rebuilt as it is, not again and again")
+unittest
+{
+    const all = RecordNode.all(LogRef(DocumentId(1), 1));
+    const node = RecordNode.slice(all, 0, 3);
+    const copy = RecordNode.rebuiltWith(node, (const RecordNode n) => n is node ? node : null);
+    assert(copy !is node && copy.kind == NodeKind.slice && copy.limit == 3);
 }
 
 @("RecordNode: leaves are every record of a log, of no snapshot, or the numbers of a computed set, of its reading")
