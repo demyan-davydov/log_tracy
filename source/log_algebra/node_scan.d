@@ -376,12 +376,14 @@ private struct Binder
             builtOn(node);
             return false;
         }
+        // over the records since a wait every shared node stays in the tree: computed apart, it would be computed
+        // whole at every look, for the tail of it asked
+        if (cache.tail)
+            return false;
         // one that may be past the room stays in the tree, where it is made once (numbersOf, node_plan): computed
         // apart and not kept, each such node would be bound and made anew for every one built on it
         if (!node.reads)
             return most(node) <= cache.fits;
-        if (cache.tail)
-            return false;
         const length = reading.snapshot > reading.first ? reading.snapshot - reading.first : 0;
         const leftInTree = cache.chargeAsked(node, asked, length / fewOf);
         return !leftInTree;
@@ -1288,6 +1290,24 @@ version (unittest)
                 "test", counted, of));
         return counted;
     }
+}
+
+@("runNode: over the records since a wait (TreeCache.ofTail) a shared set that reads none stays in the tree too")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const a = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1, 5, 9, 40_000])));
+    const b = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([2, 6, 41_000])));
+    const both = RecordNode.unite(a, b); // reads none
+    const lines = RecordNode.where(both, has("line")), sevens = RecordNode.where(both, has("seven"));
+    auto uses = new NodeUses;
+    uses.count(lines);
+    uses.count(sevens); // two values on both: shared
+    auto cache = TreeCache.ofTail(uses);
+    assert(runOf(env, RecordNode.range(lines, 30_000, ulong.max), reading, cache, 1) == [40_000]);
+    assert(cache.of(both) is null, "computed whole at every look of a wait: the tail of it is what is asked");
 }
 
 @("runNode: ranges and slices from either end, as the plain evaluation finds them")
