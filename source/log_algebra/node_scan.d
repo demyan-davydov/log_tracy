@@ -101,6 +101,38 @@ final class TreeCache
         return set.numbers.bytes;
     }
 
+    //! @returns the bytes of the sets kept that shed may drop: all but those lent
+    size_t sheddable() const
+    {
+        size_t lent;
+        foreach (node, _; _lent)
+            if (auto set = node in _sets)
+                lent += set.bytes;
+        return _bytes - lent;
+    }
+
+    //! @brief Drops sets kept, in no order, but `spare` and those lent, until `want` bytes are given back or none is
+    //! left to drop: what is kept is only for asking again, and it gives way to what is asked now
+    //! @returns the bytes given back
+    size_t shed(size_t want, const RecordNode spare)
+    {
+        size_t freed;
+        const(RecordNode)[] dropped;
+        foreach (node, ref set; _sets)
+        {
+            if (freed >= want)
+                break;
+            if (node is spare || node in _lent)
+                continue;
+            freed += set.bytes;
+            dropped ~= node;
+        }
+        foreach (node; dropped)
+            _sets.remove(node);
+        _bytes -= freed;
+        return freed;
+    }
+
     // How many numbers a set may have and still be kept; size_t.max: any
     private size_t fits() const pure nothrow @nogc
     {

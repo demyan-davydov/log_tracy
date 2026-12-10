@@ -1188,6 +1188,22 @@ unittest
     assert(!kept.ok && kept.error.kind == ScriptErrorKind.memory, "a snapshot past the room: " ~ kept.error.message);
 }
 
+@("runScript: the sets counts kept for later make room for a set the program asks for whole")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+    ScriptLimits limits;
+    limits.valueBytes = 40_000; // each count keeps some 860 records, 3,400 bytes: ten fill the room
+    const outcome = runScript(`const all = logs(1).records();
+        for (let d = 0; d < 10; d++) all.where(text(re(d + "$"))).count();
+        return all.where(text(re("[05]$")));`,
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    assert(outcome.ok, "the counts held the room of the set returned: " ~ outcome.error.message);
+    assert(recordsOf(outcome).length == 1714);
+}
+
 @("runScript: a cancelled program stops")
 unittest
 {
