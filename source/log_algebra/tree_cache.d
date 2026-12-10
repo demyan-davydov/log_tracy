@@ -7,6 +7,7 @@ module log_algebra.tree_cache;
 
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.record_node : RecordNode;
+import std.typecons : Rebindable;
 
 //! The sets a run has computed of the nodes of its trees, so that none computed whole is computed again, and how
 //! many records each shared node left in a tree was asked about. Of one reading of each log: an evaluation's. Not
@@ -14,6 +15,8 @@ import log_algebra.record_node : RecordNode;
 final class TreeCache
 {
     private ComputedRecords[const(RecordNode)] _sets;
+    private size_t[const(RecordNode)] _keptAt; // the order the sets were kept in (keep): shed drops the first first
+    private size_t _keeps;
     private bool[const(RecordNode)] _cut; // asked for a part of: computed whole when asked again
     // found past the room, or built on such too many times over: not computed whole for the cache again. The count
     // of such sets lying one on another, itself among them
@@ -79,14 +82,15 @@ final class TreeCache
     const(ComputedRecords)* of(const RecordNode node) const => node in _sets;
 
     //! @brief Notes that the numbers of the set of `node` are taken for a set that lives on past the cache
-    //! @returns their bytes the first time; 0 after it, and for a set not kept here
+    //! @returns the bytes of the set the first time (as bytes and sheddable count them); 0 after it, and for a set
+    //!   not kept here
     size_t lend(const RecordNode node)
     {
         auto set = node in _sets;
         if (set is null || node in _lent)
             return 0;
         _lent[node] = true;
-        return set.numbers.bytes;
+        return set.bytes;
     }
 
     //! @returns the bytes of the sets kept that shed may drop: all but those lent
@@ -99,7 +103,7 @@ final class TreeCache
         return _bytes - lent;
     }
 
-    //! @brief Drops sets kept, in no order, but `spare` and those lent, until `want` bytes are given back or none is
+    //! @brief Drops sets kept, those kept first first (those of the question now last), but `spare` and those lent, until `want` bytes are given back or none is
     //! left to drop: what is kept is only for asking again, and it gives way to what is asked now. A set dropped once
     //! is computed whole again when asked; dropped a second time it is of no room, depth 1 unless noted before (what
     //! lies under it is not known here: a tree it stays in binds those under it, and finds them): two sets that fit
@@ -107,20 +111,26 @@ final class TreeCache
     //! @returns the bytes given back
     size_t shed(size_t want, const RecordNode spare)
     {
+        import std.algorithm.sorting : sort;
+
+        Rebindable!(const RecordNode)[size_t] byAge; // by the order kept in
+        foreach (node, _; _sets)
+            if (node !is spare && node !in _lent)
+                byAge[_keptAt[node]] = node;
         size_t freed;
         const(RecordNode)[] dropped;
-        foreach (node, ref set; _sets)
+        foreach (age; byAge.keys.sort)
         {
             if (freed >= want)
                 break;
-            if (node is spare || node in _lent)
-                continue;
-            freed += set.bytes;
+            const node = byAge[age].get;
+            freed += _sets[node].bytes;
             dropped ~= node;
         }
         foreach (node; dropped)
         {
             _sets.remove(node);
+            _keptAt.remove(node);
             if (node !in _shedOnce)
                 _shedOnce[node] = true;
             else if (node !in _noRoomDepth)
@@ -148,6 +158,7 @@ final class TreeCache
         if (!always && _most != size_t.max && set.bytes > (_most > _bytes ? _most - _bytes : 0))
             return false;
         _sets[node] = set;
+        _keptAt[node] = _keeps++;
         _bytes += set.bytes;
         return true;
     }
@@ -283,6 +294,28 @@ unittest
     assert(uses.builtOnTwice(a) && uses.builtOnTwice(all));
 }
 
+@("TreeCache.shed: the sets kept first give way first, those of the question now last")
+unittest
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.numbers : RecordNumbers;
+
+    auto cache = new TreeCache;
+    const all = RecordNode.all(log1);
+    const set = ComputedRecords(LogReading(log1, 100), RecordNumbers.of([1, 2, 3]));
+    const(RecordNode)[] nodes;
+    foreach (i; 0 .. 20)
+    {
+        nodes ~= RecordNode.where(all, has("n" ~ cast(char)('a' + i)));
+        cache.keep(nodes[$ - 1], set, true);
+    }
+    assert(cache.shed(2 * set.bytes, null) == 2 * set.bytes);
+    assert(cache.of(nodes[0]) is null && cache.of(nodes[1]) is null, "the two kept first");
+    foreach (node; nodes[2 .. $])
+        assert(cache.of(node) !is null);
+}
+
 @("TreeCache.shed: a set given way once is computed whole again; given way twice, of no room from then on")
 unittest
 {
@@ -299,7 +332,7 @@ unittest
     const set = ComputedRecords(LogReading(log1, 100), RecordNumbers.of([1, 2, 3]));
     foreach (node; [a, b, c])
         cache.keep(node, set, true);
-    cache.lend(c);
+    assert(cache.lend(c) == set.bytes, "the bytes it holds, as sheddable counts them");
     assert(cache.sheddable == set.bytes * 2, "all but the one lent");
     assert(cache.shed(size_t.max, b) == set.bytes);
     assert(cache.of(a) is null && cache.noRoomDepth(a) == 0 && cache.wantsWhole(a),
