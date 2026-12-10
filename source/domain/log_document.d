@@ -3594,7 +3594,8 @@ unittest
     // Taken while the file loads, as when it is loaded
     foreach (i; 0 .. Anchors.MaxAnchors)
         assert(doc.setAnchor(i, true).refusal == AnchorRefusal.none);
-    assert(doc.setAnchor(100, true).refusal == AnchorRefusal.limit);
+    // a message the wait made sure of: one past it may not be there yet, and is refused as unavailable
+    assert(doc.setAnchor(Anchors.MaxAnchors, true).refusal == AnchorRefusal.limit);
     assert(doc.setAnchor(0, false).refusal == AnchorRefusal.none, "room for another one");
     dispatchUntil(doc, () => views.mainReady);
     waitIdle(doc);
