@@ -170,11 +170,13 @@ ptable  ←  ptable_text  ←  ui
   time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
   for the data; `toValue` makes one of what an operation gives: a `Nullable` without a value
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
-  `LogRef` of a set or a record, of the sets of a table; none for a value of its own),
-  `compacted` of a value kept by a caller: sets, scalars and tables, their sets compacted
+  `LogRef` of a set or a record, of the sets of a table; none for a value of its own and for
+  windows, which are times), `readingsOf` (the snapshots a value was found in: `run_script` notes
+  those of what `saved` read, and names no range of a log past them, `mcp/script_logs.keptRead`),
+  `compacted` of a value kept by a caller: sets, scalars, tables and windows, their sets compacted
   (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
-  it was found in: `SpanSet.of`), nor windows (the
-  store of MCP keeps none: `ScriptValues.keep`); `operations.rebound` of a table
+  it was found in: `SpanSet.of`), windows by their
+  intervals and readings; `operations.rebound` of a table
   rebinds each set of its cells, of spans each reading like a set (generation, `mayGrow`:
   undecided, records gone from the head marked; the spans as they were, the operations cut what
   is gone)), `key` (`Key`: none, columns, or a group extracted from the opening and
@@ -212,7 +214,8 @@ ptable  ←  ptable_text  ←  ui
   microseconds; the relations of spans keep a span from its first time to its last), with the
   readings of the logs that made them, by the clock they were made by: `within` refuses them,
   `logClosed`, once the clock of such a log changed: times found before a zone is given stay as
-  they were); `time_join` (`nearestOf`: the nearest records of a set at or before and at
+  they were; windows of a log no longer open are taken as they are, and of an open one only its
+  clock is asked, `LogSources.outline`); `time_join` (`nearestOf`: the nearest records of a set at or before and at
   or after a time, a record not its own: neighbours, clock offsets, later ASOF); `log_source`
   (`LogSource`: reading, columns, `reclock` (its time read by another clock from then on: a zone
   given in the middle of a program), `scanTree` and `countTree` of a tree of sets (with a limit and a
@@ -316,8 +319,12 @@ ptable  ←  ptable_text  ←  ui
 - `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
   built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
   package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
-  function on a thread and a runtime of its own, answering a value of the engine with the
-  caveats of all it asked, or a `ScriptError`), `script_api` (what a program calls; a record set of a program is a
+  function on a thread and a runtime of its own, answering what it returns with the
+  caveats of all it asked, or a `ScriptError`), `script_result` (`ScriptResult`: any structure of
+  arrays and objects, its leaves values of the engine, texts and booleans; what is answered, kept
+  and read back by `saved`; its weight, logs and compaction), `script_return` (reads what the
+  program returned into it before the program ends, its sets computed; refuses what can't be a
+  result, with the path to it, and cycles), `script_api` (what a program calls; a record set of a program is a
   `RecordNode`: a method that gives a set builds on it, one that gives a value runs it (`force` all of
   its records, `counted`, `recordAt`), `set.snapshot()` is the one way to fix it; a predicate is checked
   against the columns where it is written; a set returned is run before the program ends, under its
@@ -397,8 +404,7 @@ ptable  ←  ptable_text  ←  ui
   their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
   `notPrecededBy`, `notFollowedBy`; `{undecided: true}` is `Verdict.undecided`), `clockOffsets`
   (a table). Windows are answered (`mcp/script_answer`, its rows by `AnswerRows` like those of a
-  set and a table) but not kept by name: `ScriptValues.keep` (`mcp/script_values`) refuses them with
-  the hint to keep the records `within` them (the user's decision). An option true or false of a
+  set and a table) and kept by name like every value. An option true or false of a
   call is read by `script_api.flagOf`.
   `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
   `{key, group, column, maxSpanMs}`, `gapRuns`; the class `SpanSet` of `script_kinds`, `JsSpans`,
@@ -415,7 +421,8 @@ ptable  ←  ptable_text  ←  ui
   evaluation of the run (`ClockOf`: the answer is written before it is closed); it is kept by
   name like a set and read again by `saved` (`operations.rebound`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
-  JSON-RPC messages (`mcp/session`, `mcp/json_rpc`) that knows no transport, and its tools
+  JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
+  surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
   (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
   `count_by` and `top_messages`, `mcp/attachments` (the files sent in a log: listed by
   `Document.attachments`, read on the call's thread through `Document.openAttachment` (a hold of
@@ -439,8 +446,9 @@ ptable  ←  ptable_text  ←  ui
   zone given to its file in the session, `mcp/log_zones` (`LogZones`, one per session, by path;
   nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
   app); `open_log` and `list_logs` tell it) and `mcp/script_answer`
-  (the value or the error as text and data, the caveats as notes; written before the evaluation
-  is closed: a set is read from the leases); what the programs of a session keep between calls
+  (what was returned or the error as text and data, a structure as an outline and `parts`, within
+  one budget of characters, the caveats as notes once; written before the evaluation is closed: a
+  set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a session keep between calls
   is `ScriptSession` (its values and zones); `run_script` keeps what a program returns under the
   `name` it is given, after its answer is built without an error (`mcp/script_answer.noteSaved`
   says so), in `mcp/script_values` (`ScriptValues`: the values of a session by name, its lock a

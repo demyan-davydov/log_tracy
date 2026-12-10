@@ -86,17 +86,31 @@ Caveated!TimeWindows around(LogSources logs, const Caveated!ComputedRecords a, E
 //!   marked for windows of logs of clocks not aligned with it
 //! @throws CoreException: badArgument for a log without a time column; logClosed, also for
 //!   windows made by a clock of a log the evaluation reads by another one (their times no
-//!   longer hold), or of a log no longer open (its clock is not known any more: they can't be
-//!   checked; the log is leased for its clock only); cancelled
+//!   longer hold); cancelled. Windows of a log no longer open are taken as they are: they are
+//!   times, and nobody can give that log another clock (one given before it was closed goes
+//!   unnoticed). Of a log still open its clock is all that is asked (LogSources.outline): no
+//!   snapshot of it is taken
 Caveated!ComputedRecords within(LogSources logs, const Caveated!ComputedRecords records,
     const Caveated!TimeWindows windows)
 {
-    import log_algebra.core_error : logClosed;
+    import log_algebra.core_error : CoreErrorKind, CoreException, logClosed;
+    import log_algebra.clock : LogClock;
 
-    foreach (ref made; windows.value.sources) // logClosed for a log no longer open
-        if (logs.of(made.log.log, "within").reading.clock != made.clock)
+    foreach (ref made; windows.value.sources)
+    {
+        LogClock clock;
+        try
+            clock = logs.outline(made.log.log, "within").clock;
+        catch (CoreException e)
+        {
+            if (e.error.kind != CoreErrorKind.logClosed)
+                throw e;
+            continue;
+        }
+        if (clock != made.clock)
             throw logClosed("within", "the clock of log " ~ made.log.log.toString
                 ~ " was set anew since the windows were found: their times no longer hold", "find them again");
+    }
     auto source = logs.of(records.value.reading.log.log, "within");
     const reading = source.reading;
     TimeInterval[] own; // the offset keeps them in order; saturated at an end of the axis, some meet: joined
@@ -440,6 +454,15 @@ unittest
     auto e = errorOf(within(later.evaluation, all(later.evaluation, two), windows));
     assert(e.error.kind == CoreErrorKind.logClosed && e.error.where == "within");
     assert(within(made.evaluation, all(made.evaluation, two), windows).value.numbers.array == [0]);
+}
+
+@("within: windows of a log no longer open still hold: no one can set its clock anew")
+unittest
+{
+    auto made = TestEvaluation([one: canStore([10, 20]), two: canStore([9, 11])]);
+    const windows = around(made.evaluation, all(made.evaluation, one), lasting(1), lasting(1));
+    auto later = TestEvaluation([two: canStore([9, 11])]);
+    assert(within(later.evaluation, all(later.evaluation, two), windows).value.numbers.array == [0]);
 }
 
 @("around: windows of a set found before its log was read by another clock are by the clock they were made by")

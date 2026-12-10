@@ -20,6 +20,7 @@ import log_algebra.predicate : Predicate;
 import log_algebra.table : Table;
 import log_algebra.value : Moment, RecordRef;
 import log_algebra.value : EngineValue = Value;
+import log_script.script_result : ScriptResult;
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
@@ -80,7 +81,7 @@ package struct ScriptRun
     ScriptClasses classes;
     TreeCache cache; //!< what the run has computed of its sets
     private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
-    EngineValue delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
+    ScriptResult delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
     DocumentId delegate(string path) openLog; //!< opens a log (ScriptHost.openLog); may be null
     bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
@@ -284,42 +285,94 @@ private Value textFunction(Context context, Value, scope Value[] args)
     });
 }
 
-// The value kept under a name, as this run reads it: a set or a record from the log it is of now
-// (rebound), a number, a time, a table as it was
+// The value kept under a name, as this run reads it: a structure of arrays and objects as it was
+// returned, each set and record in it from the log it is of now (rebound), numbers, times, tables of
+// values, windows and texts as they were
 private Value savedFunction(Context context, Value, scope Value[] args)
 {
-    import log_algebra.computed_records : ComputedRecords;
-    import log_algebra.core_error : internalFault;
-    import log_algebra.operations : rebound, reboundRecord;
-    import log_algebra.spans : SpanSet;
-    import log_algebra.value : Number, Real, Scalar;
-    import log_script.script_kinds : spans;
-    import std.sumtype : match;
-
     return guarded(context, "saved", (ref ScriptRun run) {
         const name = stringOf(run, args, 0, 1, "saved", `saved("errors")`);
         if (run.saved is null)
             throw badArgument("saved", "no value is kept: this run has none to read", `saved("name") reads what was kept as name`);
-        auto kept = run.saved(name);
-
-        static Value unkept()
-        {
-            throw internalFault("saved", "a value of this kind can't be read by a program yet");
-        }
-
-        return kept.value.match!(
-            (const ComputedRecords set) => records(context, run, rebound(run.logs,
-                Caveated!ComputedRecords(set, kept.caveats), "saved")),
-            (const Scalar scalar) => scalar.match!((const Number n) => plain(context, run, cast(double) n.value,
-                kept.caveats), (const Real r) => plain(context, run, r.value, kept.caveats),
-                (const Moment m) => run.classes.moment.wrap(context, JsMoment(Caveated!Moment(m, kept.caveats))),
-                (const RecordRef r) => record(context, run, reboundRecord(run.logs,
-                    Caveated!RecordRef(r, kept.caveats), "saved")),
-                _ => unkept()),
-            (const Table t) => table(context, run, rebound(run.logs, Caveated!Table(t, kept.caveats), "saved")),
-            (const SpanSet s) => spans(context, run, rebound(run.logs, Caveated!SpanSet(s, kept.caveats), "saved")),
-            _ => unkept());
+        const kept = run.saved(name);
+        return keptNode(context, run, kept);
     });
+}
+
+// A node of a kept structure as a value of this run
+private Value keptNode(ref Context context, ref ScriptRun run, ref const ScriptResult node)
+{
+    import quickjs_ng;
+
+    if (run.faults.failed || run.stop.requested)
+        return context.make(null); // the run ends by its fault
+    // Those of a string, true or false, an array and an object; a value of the engine carries its own
+    if (node.kind != ScriptResult.Kind.value)
+        run.tally.caveats = run.tally.caveats.join(node.value.caveats);
+    final switch (node.kind)
+    {
+    case ScriptResult.Kind.value:
+        return keptValue(context, run, node.value);
+    case ScriptResult.Kind.text:
+        return context.make(node.text);
+    case ScriptResult.Kind.flag:
+        return context.make(cast(bool) node.flag);
+    case ScriptResult.Kind.array:
+        auto array = context.newArray();
+        foreach (i, ref item; node.items)
+            array[i] = keptNode(context, run, item);
+        return array;
+    case ScriptResult.Kind.object:
+        auto object = context.newObject();
+        foreach (i, ref item; node.items)
+        {
+            auto value = keptNode(context, run, item);
+            // Defined, not set: a field named __proto__ is a field
+            const name = node.names[i];
+            const atom = JS_NewAtomLen(context.handle, name.ptr, name.length);
+            if (atom == 0)
+                throw internalError();
+            scope (exit)
+                JS_FreeAtom(context.handle, atom);
+            JS_DefinePropertyValue(context.handle, object.raw, atom, JS_DupValue(context.handle, value.raw),
+                JS_PROP_C_W_E);
+        }
+        return object;
+    }
+}
+
+private Exception internalError()
+{
+    import log_algebra.core_error : internalFault;
+
+    return internalFault("saved", "no memory for the name of a field");
+}
+
+// A value of the engine kept, as a value of this run
+private Value keptValue(ref Context context, ref ScriptRun run, ref const EngineValue stored)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.operations : rebound, reboundRecord;
+    import log_algebra.spans : SpanSet;
+    import log_algebra.time_windows : TimeWindows;
+    import log_algebra.table : NoValue;
+    import log_algebra.value : Number, Real, Scalar;
+    import log_script.script_kinds : spans;
+    import std.sumtype : match;
+
+    return stored.value.match!(
+        (const ComputedRecords set) => records(context, run, rebound(run.logs,
+            Caveated!ComputedRecords(set, stored.caveats), "saved")),
+        (const Scalar scalar) => scalar.match!((const Number n) => plain(context, run, cast(double) n.value,
+            stored.caveats), (const Real r) => plain(context, run, r.value, stored.caveats),
+            (const Moment m) => run.classes.moment.wrap(context, JsMoment(Caveated!Moment(m, stored.caveats))),
+            (const RecordRef r) => record(context, run, reboundRecord(run.logs,
+                Caveated!RecordRef(r, stored.caveats), "saved")),
+            (const NoValue _) => plainNull(context, run, stored.caveats),
+            (_) => context.make(null)),
+        (const Table t) => table(context, run, rebound(run.logs, Caveated!Table(t, stored.caveats), "saved")),
+        (const SpanSet s) => spans(context, run, rebound(run.logs, Caveated!SpanSet(s, stored.caveats), "saved")),
+        (const TimeWindows w) => run.classes.windows.wrap(context, JsWindows(Caveated!TimeWindows(w, stored.caveats))));
 }
 
 private Value sliceMethod(Context context, ref JsRecords self, scope Value[] args)
@@ -861,7 +914,7 @@ version (unittest)
 
         return run(code, limits, 10.seconds, null, (string name) {
             if (auto found = name in kept)
-                return *found;
+                return ScriptResult.of(*found);
             throw badArgument("saved", "nothing is kept as " ~ name, "name it first");
         });
     }
@@ -897,6 +950,21 @@ unittest
     assert(numberOf(answer) == 43 && answer.value.caveats.trimmed == [DocumentId(2)]);
 }
 
+@("saved: an array and an object give their caveats back")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    ScriptResult object = ScriptResult.objectOf(["any"], [ScriptResult.of(true)]);
+    ScriptResult array = ScriptResult.arrayOf([object]);
+    object.value.caveats = trimmed;
+    array.value.caveats = trimmed;
+    foreach (kept; [object, array])
+    {
+        const outcome = run(`return saved("x");`, ScriptLimits.init, 10.seconds, null, (string) => kept);
+        assert(outcome.ok && outcome.result.value.caveats.trimmed == [DocumentId(2)], outcome.error.message);
+    }
+}
+
 @("saved: the log of a set is asked of the evaluation of the run, once; a program may read two values")
 unittest
 {
@@ -905,7 +973,7 @@ unittest
     auto t = TestEvaluation(testStores());
     auto kept = keptNet();
     const outcome = runScript(`return saved("a").count() + saved("b").count();`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept));
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => ScriptResult.of(kept)));
     assert(numberOf(outcome) == 4 && t.logs.opened[DocumentId(1)] == 1);
 }
 
@@ -934,7 +1002,7 @@ unittest
     t.logs.readAnew(DocumentId(1));
     auto kept = keptNet();
     const stale = errorOf(runScript(`try { saved("errors"); } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept)));
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => ScriptResult.of(kept))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved" && stale.hint.length, stale.message);
 }
 
@@ -942,7 +1010,7 @@ unittest
 unittest
 {
     auto fault = run(`try { saved("a"); } catch (e) {} return 1;`, ScriptLimits.init, 10.seconds, null,
-        delegate EngineValue(string name) { throw internalFault("saved", "broken"); });
+        delegate ScriptResult(string name) { throw internalFault("saved", "broken"); });
     const error = errorOf(fault);
     assert(error.kind == ScriptErrorKind.internal && error.message == "broken", error.message);
 }
@@ -1019,7 +1087,7 @@ unittest
     t.logs.readAnew(DocumentId(1));
     auto groups = kept["groups"];
     const stale = errorOf(runScript(`try { saved("groups"); } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => groups)));
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => ScriptResult.of(groups))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved", stale.message);
 }
 
@@ -1033,7 +1101,7 @@ unittest
     auto t = TestEvaluation(testStores());
     t.logs.readAnew(DocumentId(1));
     const stale = errorOf(runScript(`try { saved("r"); } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept["r"])));
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => ScriptResult.of(kept["r"]))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved", stale.message);
 
     const stream = scalarOf!RecordRef(run(`return logs(2).records().at(0);`));

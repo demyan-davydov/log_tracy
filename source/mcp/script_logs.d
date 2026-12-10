@@ -13,6 +13,7 @@ import domain.document_id : DocumentId;
 import domain.index.record_store : RecordsLease;
 import log_algebra.evaluation : DescribedLog, OpenedLog;
 import core.time : Duration, MonoTime, msecs;
+import log_algebra.log_ref : LogReading;
 import mcp.agent_scans : AgentScans;
 import mcp.log_zones : LogZones;
 import mcp.logs : LogInfo, SessionLogs;
@@ -59,6 +60,7 @@ final class ScriptLogs
     private LogInfo[] _byProgram; // those it opened (openLog), as they were then, in that order
     private bool[uint] _partLogs; // read as far as loaded: those waited for records
     private Asked[uint] _askedLoading; // what loading() said last of each log
+    private LogReading[uint] _keptTo; // of the values kept it read: of each log the reading of the shortest snapshot
     private string _home;
     private AgentScans _scans; // gives the places of the waits; null: waits take none
     private shared Watched _watched; // the records of _opened, for yields() alone: read without a lock; null: none
@@ -324,30 +326,114 @@ final class ScriptLogs
         return null;
     }
 
-    //! @brief Says in `result` what it read of each log: as far as it was loaded (partial), a
-    //! stream that goes on; and, if `answered`, that a log was read anew (SessionLogs.markSaid,
-    //! once a call answered: a failed one says nothing of it)
+    //! @brief Notes the readings of a value kept that the program read (log_algebra/value, readingsOf):
+    //! mark() names no records of a log past the end of one
+    void keptRead(const(LogReading)[] readings)
+    {
+        foreach (ref reading; readings)
+        {
+            const id = reading.log.log.toInt;
+            auto seen = id in _keptTo;
+            if (seen is null || reading.snapshot < seen.snapshot)
+                _keptTo[id] = cast() reading;
+        }
+    }
+
+    //! @brief Says in `result`, if `answered`, the records of each log it computed over, and those the
+    //! log has now if it has others: of a log read, as far as the run read it, but no further than a
+    //! value kept it read of it was found in (an end to go on from, nothing missed); of a log only
+    //! such values are of, theirs. How far a log was loaded (partial) is said of a failed run too;
+    //! that a stream goes on, and that a log was read anew (SessionLogs.markSaid), of an answer only
     void mark(ref ToolResult result, bool answered)
     {
         import mcp.logs : goesOn, loadStatus;
         import mcp.session : addNote;
         import std.format : format;
-        import std.json : JSONType;
+        import std.algorithm.sorting : sort;
+        import std.json : JSONType, JSONValue;
+
+        JSONValue[] ranges;
+        bool[uint] said;
+        // The records [from, to) computed over of a log that has [nowFrom, nowTo): its note, without an end
+        string range(uint id, size_t from, size_t to, size_t nowFrom, size_t nowTo)
+        {
+            JSONValue one = ["log": JSONValue(cast(long) id), "from": JSONValue(cast(long) from),
+                "to": JSONValue(cast(long) to)];
+            if (nowFrom != from || nowTo != to)
+                one["now"] = JSONValue(["from": JSONValue(cast(long) nowFrom), "to": JSONValue(cast(long) nowTo)]);
+            ranges ~= one;
+            said[id] = true;
+            return format!"Log %s: %s"(id, rangeText(from, to, nowFrom, nowTo));
+        }
+
+        void partial()
+        {
+            if (result.structured.type == JSONType.object)
+                result.structured["partial"] = true;
+        }
 
         foreach (ref opened; _opened)
         {
-            const info = opened.info, records = opened.lease.records.length;
+            const info = opened.info, records = opened.lease.records;
+            const id = info.id.toInt;
+            if (!answered) // nothing was computed
+            {
+                if (!info.state.loaded)
+                {
+                    addNote(result, format!"Log %s: read as far as it was loaded: %s"(id, loadStatus(info)));
+                    partial();
+                }
+                continue;
+            }
+            const from = records.first, end = records.length;
+            size_t nowFrom = from, nowTo = end;
+            if (!info.state.loaded || goesOn(info))
+            {
+                try
+                {
+                    const now = _logs.info(id, _cancelled);
+                    nowFrom = now.state.firstRecord;
+                    nowTo = now.state.records;
+                }
+                catch (Exception)
+                {
+                    // gone or busy: what was computed over is said all the same
+                }
+            }
+            size_t to = end;
+            if (auto kept = id in _keptTo)
+                if (kept.log.generation == info.generation && kept.snapshot < to)
+                    to = kept.snapshot > from ? kept.snapshot : from; // the head of a stream may be past it
+            auto note = range(id, from, to, nowFrom, nowTo);
             if (!info.state.loaded)
             {
-                addNote(result, format!"Only the %,d records of log %s loaded so far were read: %s"(records,
-                    info.id.toInt, loadStatus(info)));
-                if (result.structured.type == JSONType.object)
-                    result.structured["partial"] = true;
+                note ~= ", as far as it was loaded: " ~ loadStatus(info);
+                partial();
             }
-            else if (goesOn(info) && records > 0)
-                addNote(result, format!"Log %s is a stream: its records before #%s were read, more may have come"(
-                    info.id.toInt, records));
+            else if (goesOn(info))
+                note ~= ", a stream: more may come";
+            addNote(result, note);
         }
+        if (answered)
+            foreach (id; _keptTo.keys.sort)
+            {
+                if (id in said)
+                    continue;
+                const kept = _keptTo[id];
+                try
+                {
+                    const now = _logs.info(id, _cancelled);
+                    if (now.generation == kept.log.generation)
+                        addNote(result, range(id, kept.first, kept.snapshot, now.state.firstRecord,
+                            now.state.records));
+                }
+                catch (Exception)
+                {
+                    // closed: no records of it to name
+                }
+            }
+        if (ranges.length && result.structured.type == JSONType.object)
+            result.structured["ranges"] = ranges;
         if (answered)
             foreach (ref opened; _opened)
                 _logs.markSaid(result, opened.info);
@@ -389,6 +475,17 @@ final class ScriptLogs
             destroy(opened.lease);
         _opened = null;
     }
+}
+
+// The records [from, to) computed over, and [nowFrom, nowTo) the log has now if they are others
+private string rangeText(size_t from, size_t to, size_t nowFrom, size_t nowTo)
+{
+    import std.format : format;
+
+    auto text = format!"computed over records [#%s, #%s)"(from, to);
+    if (nowFrom != from || nowTo != to)
+        text ~= format!"; it has [#%s, #%s) now"(nowFrom, nowTo);
+    return text;
 }
 
 version (unittest)
@@ -548,9 +645,37 @@ unittest
 
     auto result = ToolResult("answer", JSONValue(string[string].init));
     partial.mark(result, true);
-    assert(result.text.canFind("Only the 20 records of log " ~ id.to!string ~ " loaded so far were read: loading"),
+    assert(result.text.canFind("Log " ~ id.to!string ~ ": computed over records [#0, #20), as far as it was loaded: loading"),
         result.text);
     assert(result.structured["partial"].boolean && notesOf(result).length == 1);
+    assert(result.structured["ranges"][0]["to"].integer == 20, result.text);
+}
+
+@("rangeText: the records computed over, and those the log has now if it has others")
+unittest
+{
+    assert(rangeText(0, 20, 0, 20) == "computed over records [#0, #20)");
+    assert(rangeText(0, 20, 0, 35) == "computed over records [#0, #20); it has [#0, #35) now");
+    assert(rangeText(0, 20, 7, 20) == "computed over records [#0, #20); it has [#7, #20) now");
+}
+
+@("ScriptLogs.mark: every log read is said with the records computed over, a file loaded too")
+unittest
+{
+    import std.json : JSONValue;
+
+    auto f = ToolFixture.make("script_logs_range");
+    scope (exit)
+        f.close();
+    const id = f.open("a.log", cast(const(ubyte)[]) "one\ntwo\n").to!uint;
+    auto logs = new ScriptLogs(f.logs, null, false);
+    scope (exit)
+        logs.close();
+    logs.open(DocumentId(id));
+    auto result = ToolResult("answer", JSONValue(string[string].init));
+    logs.mark(result, true);
+    assert(result.text.canFind("Log " ~ id.to!string ~ ": computed over records [#0, #2)"), result.text);
+    assert("partial" !in result.structured.object && result.structured["ranges"][0]["from"].integer == 0);
 }
 
 @("ScriptLogs.mark: a stream that goes on is said, without partial")
@@ -568,7 +693,7 @@ unittest
     logs.open(DocumentId(stream));
     auto result = ToolResult("answer", JSONValue(string[string].init));
     logs.mark(result, true);
-    assert(result.text.canFind("Log " ~ stream.to!string ~ " is a stream: its records before #5 were read"),
+    assert(result.text.canFind("Log " ~ stream.to!string ~ ": computed over records [#0, #5), a stream: more may come"),
         result.text);
     assert("partial" !in result.structured.object, "a stream needs no partial");
 }

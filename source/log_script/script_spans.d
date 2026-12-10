@@ -358,7 +358,7 @@ version (unittest)
     }
 
     // The records of the spans the program returned
-    Interval[] spansOf(ScriptOutcome o)
+    Interval[] spansOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         Interval[] found;
@@ -548,7 +548,7 @@ unittest
     ScriptOutcome runKept(string code)
     {
         auto t = TestEvaluation(logs);
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0, (string name) => kept));
+        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0, (string name) => ScriptResult.of(kept)));
     }
 
     assert(numberOf(runKept(`const s = saved("b"); return s.count() == 3 && s.orphans().count() == 1 ? 1 : 0;`)) == 1);
