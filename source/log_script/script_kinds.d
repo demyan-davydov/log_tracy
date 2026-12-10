@@ -179,7 +179,9 @@ private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, RecordNode set, str
     import std.sumtype : match;
 
     enum long most = long.max / 2; // any time since boot
-    const one = force(run, RecordNode.slice(bootRange(run, set, column, 0, most, op), 0, 1, !first), op);
+    const tree = RecordNode.slice(bootRange(run, set, column, 0, most, op), 0, 1, !first);
+    run.uses.count(tree); // built on `set` as a value of the program would be
+    const one = force(run, tree, op);
     if (one.value.numbers.length == 0)
         return Caveated!(Nullable!long)(Nullable!long.init, one.caveats);
     const row = materialize(run.logs, one, [column], 0, 1);

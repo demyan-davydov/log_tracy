@@ -262,8 +262,8 @@ ptable  ←  ptable_text  ←  ui
   since. A frozen set is a list of records and cuts nothing but itself: the reading of a tree goes as far
   as it can have records (`readingOf`: and the less, or the more, minus the first side); `caveatsOf` says
   what the operations over computed sets would have marked in the result, and the records gone of a frozen
-  set asked as it is or cut. For a wait: `since` (a tail that doesn't count as built on its set, run with
-  `TreeCache.ofTail`, which computes no shared set whole), `mayGain` and `sliced` (what can be waited for)) and the run of a tree: `node_scan` (`bind` to the reading and the
+  set asked as it is or cut. For a wait: a range of the set from the record waited from (never counted
+  as built on it, run with `TreeCache.ofTail`, which computes no shared set whole), `mayGain` and `sliced` (what can be waited for)) and the run of a tree: `node_scan` (`bind` to the reading and the
   columns, a chain of `where` bound as one filter, then `scanNode` (all numbers, or the first or last few)
   and `countNode` over blocks of the numbers; the stretch the numbers of a tree can be in is run only),
   `node_plan` (a bound tree, `BoundNode`, planned once: the candidates, the numbers it can have by its sets
@@ -273,7 +273,9 @@ ptable  ←  ptable_text  ←  ui
   of a join the one that settles it more often is run first; a check of one filter, or of a set or a filter,
   is a loop of its own). In `node_scan`
   `runNode` / `countRun` are what a run asks: a node more than one node was built on and a slice are
-  computed first, once for the run (`TreeCache`, a module of its own, `log_algebra/tree_cache`, so that `log_source` passes it along without the engine), unless it reads records, is no slice and the whole tree
+  computed first (the nodes are immutable; how many each is built on is `tree_cache.NodeUses`, each edge counted
+  once: of a program, every set it makes a value of, `ScriptRun.uses`, given to each `TreeCache` of the run;
+  otherwise the cache's own, of the trees it is asked about), once for the run (`TreeCache`, a module of its own, `log_algebra/tree_cache`, so that `log_source` passes it along without the engine), unless it reads records, is no slice and the whole tree
   can have a few records only (a sixteenth of the log at most, in all the trees the node is left in): then
   it stays in the tree, nothing of it cached; a node asked for a part of twice is computed whole; a set past
   the room of the cache (`TreeCache.allow`: what is left of the program's memory, the sets kept for asking again
@@ -342,7 +344,7 @@ ptable  ←  ptable_text  ←  ui
   caveats of all it asked, or a `ScriptError`), `script_result` (`ScriptResult`: any structure of
   arrays and objects, its leaves values of the engine, texts and booleans; what is answered, kept
   and read back by `saved`; its weight, logs and compaction; a set that may gain records carries the
-  query it was found by, `RecordNode.copyOf` of its tree with the queries kept it was built on in place of their
+  query it was found by, `RecordNode.rebuiltWith` of its tree with the queries kept it was built on in place of their
   sets of the run), `script_return` (reads what the
   program returned into it before the program ends, its sets computed; refuses what can't be a
   result, with the path to it, and cycles), `script_api` (what a program calls; a record set of a program is a
@@ -367,8 +369,8 @@ ptable  ←  ptable_text  ←  ui
   `saved(name)` reads a value the host keeps (`ScriptHost.saved`, a delegate: `log_script` knows
   no store, MCP or session): a set is judged by the log of this run when read
   (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation); one kept
-  with its query is that set united with its query over the records written since (`RecordNode.copyOf` with
-  `from`: every `all` of the copy narrowed to them, so a node built on twice reads them alone; made once a run,
+  with its query is that set united with its query over the records written since (`RecordNode.tailOf`:
+  every `all` of the tree narrowed to them, so a node built on twice reads them alone; made once a run,
   `KeptQueries`), or the query alone if it is cut by a slice; such a union stays in the tree, its other side
   shared in its place (`node_scan` `computedApart`: computed whole, the numbers kept would be copied), and its
   caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,

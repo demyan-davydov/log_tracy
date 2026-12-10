@@ -5,7 +5,8 @@
 //! stop or progress changed in block_loop is changed here too), so a limit stops the scan after the block that
 //! reached it; the tree is planned once (log_algebra/node_plan) and each block runs the plan (log_algebra/node_block).
 //! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache). A node more than
-//! one node was built on is computed once for them all, unless it reads records and the tree can have a few records
+//! one node was built on (log_algebra/tree_cache.NodeUses: told by the program, or counted of the trees asked) is
+//! computed once for them all, unless it reads records and the tree can have a few records
 //! only, or it reads none and may have no room in the cache: then it stays in the tree. A tree of no filter is told by
 //! its numbers alone, no record read, no turn taken.
 //! The blocks read through Records only, from the threads of the pool: the caller keeps the log open until it returns.
@@ -21,7 +22,7 @@ import log_algebra.node_plan : BoundNode, Plan, planOf;
 import log_algebra.numbers : RecordNumbers;
 import log_algebra.predicate : compile, Predicate;
 import log_algebra.record_node : NodeKind, readingOf, RecordNode;
-import log_algebra.tree_cache : TreeCache;
+import log_algebra.tree_cache : NodeUses, TreeCache;
 import log_core.log_format : ColumnInfo;
 import utils.parallel_scan : Portions, ScanStop, ScanTurns;
 
@@ -59,13 +60,17 @@ private bool never() => false;
 //!   logClosed for a log read anew since the tree was built; both named by `where`
 BoundNode bind(const RecordNode node, in LogReading current, const(ColumnInfo)[] columns, string where)
 {
+    auto uses = new NodeUses; // of this tree alone: a chain of wheres is one filter down to a node built on twice in it
+    uses.count(node);
     auto binder = Binder(readingOf(node, current, where), columns, where);
+    binder.own = uses;
     return binder.bound(node, true);
 }
 
 //! @brief Computes the set of `node` read by `current`: all of it, or the first `limit` records (`forward`) or the
-//! last (`backward`). A node of the tree built on more than once and a slice are computed first, each once for the
-//! run (`cache`, in which the whole set of `node` is kept too); a node asked for a part of twice is computed whole.
+//! last (`backward`). A node built on more than once (TreeCache.uses: of the program, or of the trees the cache was
+//! asked about, this one counted now) and a slice are computed first, each once for the run (`cache`, in which the
+//! whole set of `node` is kept too); a node asked for a part of twice is computed whole.
 //! A set past the room of the cache (TreeCache.allow) is not kept and is read for what is asked of it, but for the
 //! whole set of `node` asked for (`limit` of noLimit), which is kept whatever its size
 //! @param found - the records, of the reading the tree is run by (readingOf)
@@ -76,6 +81,7 @@ bool runNode(ref NodeScanEnv env, const RecordNode node, in LogReading current, 
 {
     scope (exit)
         env._taken = null;
+    cache.noteAsked(node);
     return computed(env, node, current, columns, cache, limit, direction, where, Asked.byCaller, found);
 }
 
@@ -153,6 +159,7 @@ private bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading 
 bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
     TreeCache cache, string where, out size_t count, out LogReading reading)
 {
+    cache.noteAsked(node);
     reading = readingOf(node, current, where);
     if (auto known = cache.of(node))
     {
@@ -271,12 +278,16 @@ private struct Binder
     TreeCache cache; // null: nothing is computed apart
     NodeScanEnv* env;
     LogReading current;
+    NodeUses own; // with no cache (bind): the uses of the tree bound
     bool stopped; // a part computed apart stopped: the tree is not to be run
     uint past; // the most sets of no room lying one on another among the parts of the tree (TreeCache._big)
     size_t asked = size_t.max; // the most records the tree can have (most of its root)
     private BoundNode[const(RecordNode)] _bound;
     private size_t[const(RecordNode)] _most;
     private Rebindable!(const RecordNode) _heir; // shared in the place of a union with numbers (computedApart)
+
+    // How many nodes each node is built on: the cache's, or the tree's own with none
+    private const(NodeUses) uses() const => cache !is null ? cache.uses : own;
 
     // Few records are this part of the log at most: those of one tree, and of all the trees a node is left in
     private enum fewOf = 16;
@@ -340,7 +351,7 @@ private struct Binder
     // stays in the tree is charged for the records the tree can have
     private bool computedApart(const RecordNode node)
     {
-        if (cache is null || !(node.shared_ || node is _heir.get) || node.isLeaf)
+        if (cache is null || !(cache.uses.builtOnTwice(node) || node is _heir.get) || node.isLeaf)
             return false;
         // A union with a set of numbers (a set kept and what its query finds since: saved) stays in the tree, its
         // other side shared in its place: computed whole, the numbers would be copied
@@ -435,7 +446,7 @@ private struct Binder
             const(Predicate)[] predicates = [node.predicate];
             const(RecordNode) next(const RecordNode of) => of.sources[0];
             Rebindable!(const RecordNode) source = next(node);
-            while (source.kind == NodeKind.where && !source.shared_
+            while (source.kind == NodeKind.where && !uses.builtOnTwice(source)
                 && (cache is null || cache.of(source.get) is null))
             {
                 predicates = source.predicate ~ predicates;
@@ -1248,6 +1259,16 @@ version (unittest)
         return found.numbers.array.dup;
     }
 
+    // A cache over the uses a program that made `values` its values would have: a node two of them are built on is
+    // shared before either is asked
+    private TreeCache cacheOf(const(RecordNode)[] values...)
+    {
+        auto uses = new NodeUses;
+        foreach (value; values)
+            uses.count(value);
+        return new TreeCache(uses);
+    }
+
     private size_t countOf(ref Env env, const RecordNode node, in LogReading reading, TreeCache cache = null)
     {
         size_t counted;
@@ -1312,7 +1333,7 @@ unittest
     const ones = RecordNode.where(RecordNode.all(log1), has("line 1"));
     const some = RecordNode.where(ones, has("seven"));
     const others = RecordNode.where(ones, has("2"));
-    auto cache = new TreeCache;
+    auto cache = cacheOf(some, others);
     const kept = naive(ones, records, reading);
     assert(runOf(env, some, reading, cache) == naive(some, records, reading));
     assert(*env.decodes == bigLog + kept.length, "the shared one, then its records: " ~ (*env.decodes).to!string);
@@ -1322,6 +1343,20 @@ unittest
     assert(*env.decodes == kept.length, "its records alone: " ~ (*env.decodes).to!string);
     *env.decodes = 0;
     assert(runOf(env, some, reading, cache, 2) == naive(some, records, reading)[0 .. 2] && *env.decodes == 0);
+}
+
+@("runNode: a node two sides of the tree asked are built on is read once, with no uses of a program given")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const all = RecordNode.all(log1), a = RecordNode.where(all, has("line 1"));
+    const tree = RecordNode.unite(RecordNode.intersect(a, RecordNode.where(all, has("seven"))),
+        RecordNode.intersect(a, RecordNode.where(all, has("2"))));
+    assert(runOf(env, tree, reading) == naive(tree, records, reading));
+    // `a` computed once, then its records told by the others; read for each side, it would be the log twice
+    assert(*env.decodes == bigLog + naive(a, records, reading).length, (*env.decodes).to!string);
 }
 
 @("runNode: a node asked for a part of twice is computed whole, and read no more")
@@ -1496,7 +1531,7 @@ unittest
     const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
     const before = LogReading(log1, 40_000);
     const kept = RecordNode.of(ComputedRecords(before, RecordNumbers.of(naive(sevens, records, before))));
-    const tree = RecordNode.unite(kept, RecordNode.since(sevens, 40_000));
+    const tree = RecordNode.unite(kept, RecordNode.range(sevens, 40_000, ulong.max));
     assert(countOf(env, tree, reading) == naive(sevens, records, reading).length);
     assert(*env.decodes == bigLog - 40_000, (*env.decodes).to!string);
 }
@@ -1511,7 +1546,7 @@ unittest
     const other = RecordNode.where(big, has("seven")); // two are built on big
     const small = RecordNode.where(big, has("line 7777"));
     const a = RecordNode.where(small, has("seven")), b = RecordNode.where(small, has("1"));
-    auto cache = new TreeCache;
+    auto cache = cacheOf(other, a, b);
     cache.allow(1000);
     assert(countOf(env, a, reading, cache) == naive(a, records, reading).length);
     assert(cache.of(big) is null && cache.of(small) !is null);
@@ -1587,7 +1622,7 @@ unittest
     const eighth = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(0, bigLog / 8 - 1)])));
     const joined = RecordNode.intersect(eighth, sevens);
     const narrower = RecordNode.where(sevens, has("1"));
-    auto cache = new TreeCache;
+    auto cache = cacheOf(joined, narrower);
     const expected = naive(joined, records, reading).length;
     foreach (i; 0 .. 20)
         assert(countOf(env, joined, reading, cache) == expected);
@@ -1596,8 +1631,8 @@ unittest
 
     // A filter of a shared filter is charged as well
     *env.decodes = 0;
-    cache = new TreeCache;
     const both = RecordNode.intersect(eighth, narrower);
+    cache = cacheOf(joined, both);
     const found = naive(both, records, reading).length;
     foreach (i; 0 .. 20)
         assert(countOf(env, both, reading, cache) == found);

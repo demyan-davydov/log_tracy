@@ -18,7 +18,7 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument, CoreError;
 import log_algebra.log_ref : LogRef;
 import log_algebra.log_source : Direction, LogSources, noLimit;
-import log_algebra.tree_cache : TreeCache;
+import log_algebra.tree_cache : NodeUses, TreeCache;
 import log_algebra.record_node : caveatsOf, RecordNode;
 import log_algebra.predicate : Predicate;
 import log_algebra.table : Table;
@@ -85,6 +85,9 @@ package struct ScriptRun
     ScriptTally tally;
     ScriptClasses classes;
     TreeCache cache; //!< what the run has computed of its sets
+    //! how many nodes each node of the sets the program made is built on (records): past the waits, which replace
+    //! `cache`, given each one
+    NodeUses uses;
     private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
     private size_t _cacheKept; // of those, of the numbers snapshot() made sets of: they live on past the cache
     ScriptResult delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
@@ -415,14 +418,14 @@ private Value keptQuery(ref Context context, ref ScriptRun run, ref const Script
     auto now = rebound(run.logs, Caveated!ComputedRecords(set, Caveats.init), "saved");
     RecordNode node;
     if (query.sliced)
-        node = RecordNode.copyOf(query);
+        node = RecordNode.rebuiltWith(query, null); // a node of its own: the run notes it as read of the query
     else
     {
         // decided by the query: what came since is read. Its numbers are of the values kept, not made for the run:
         // a set of the run copies them (computed whole: records) and is held then
         now.caveats.undecided = false;
         node = RecordNode.unite(RecordNode.of(now.value, now.caveats),
-            RecordNode.copyOf(query, null, set.reading.snapshot));
+            RecordNode.tailOf(query, set.reading.snapshot));
     }
     run.queries.note(query, node);
     return records(context, run, node);
@@ -647,7 +650,7 @@ package void letLogsGo(ref ScriptRun run)
     import std.algorithm.comparison : min;
 
     run.logs.release();
-    run.cache = new TreeCache;
+    run.cache = new TreeCache(run.uses);
     run.tally.bytes -= run._cacheHeld - min(run._cacheKept, run._cacheHeld);
     run._cacheHeld = 0;
     run._cacheKept = 0;
@@ -688,6 +691,7 @@ package Value records(ref Context context, ref ScriptRun run, RecordNode node)
         throw badArgument("records", "the set is built of too many steps",
             "fix it into a set on the way: s = s.snapshot()");
     hold(run, __traits(classInstanceSize, RecordNode));
+    run.uses.count(node);
     return run.classes.records.wrap(context, JsRecords(node));
 }
 

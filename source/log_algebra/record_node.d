@@ -28,7 +28,8 @@ enum NodeKind
     slice, //!< `limit` records of its source from its position `offset`, from its start or its end: a barrier
 }
 
-//! A set of records of one log, described. Immutable but for `uses`: a node is shared by every tree built on it
+//! A set of records of one log, described. Immutable: a node is shared by every tree built on it, and how many are
+//! is told by the run that builds them (log_algebra/tree_cache.NodeUses)
 final class RecordNode
 {
     immutable NodeKind kind;
@@ -48,9 +49,6 @@ final class RecordNode
     const(RecordNode)[] sources; //!< where, range, slice: its source; and, or, minus: the two, in the order written
     immutable bool reads; //!< some node of the tree is a `where`: its records have to be read
     immutable bool sliced; //!< some node of the tree is a slice: records written later move what it takes
-
-    // How many nodes were built on this one: one built on twice is computed once for them all (node_scan)
-    private size_t _uses;
 
     private this(NodeKind kind, in LogRef log, const(RecordNode)[] sources, in Predicate predicate = Predicate.init,
         in Caveats caveats = Caveats.init, in LogReading frozen = LogReading.init,
@@ -78,15 +76,11 @@ final class RecordNode
             cut = cut || source.sliced;
             deepest = max(deepest, source.depth);
             reading = reading || source.reads;
-            ++(cast(RecordNode) source)._uses;
         }
         this.depth = deepest + 1;
         this.reads = reading;
         this.sliced = cut;
     }
-
-    //! @returns true if more than one node was built on this one
-    bool shared_() const pure nothrow @nogc => _uses > 1;
 
     //! @returns true for a node that holds its records already or all of them: nothing to compute
     bool isLeaf() const pure nothrow @nogc => sources.length == 0;
@@ -126,26 +120,28 @@ final class RecordNode
             RecordNumbers.init, offset, limit, backward);
     }
 
-    //! @returns the records of `source` numbered `from` and on, to be run once: it does not count as built on
-    //! `source`, so a set waited for is computed as before the wait (a tail asked of it again and again)
-    static RecordNode since(const RecordNode source, ulong from)
+    //! @returns a tree of new nodes that holds the records of `node`, for a result kept past its run: a node
+    //!   `instead` gives another for (not null) is rebuilt as that one, its nodes too; a set of numbers that is a slice
+    //!   of a bigger one (RecordNumbers.isPart) gets numbers of its own, so the tree holds no more than its sets. A
+    //!   node of many places is rebuilt once
+    static RecordNode rebuiltWith(const RecordNode node, scope const(RecordNode) delegate(const RecordNode) instead)
     {
-        auto tail = range(source, from, ulong.max);
-        --(cast(RecordNode) source)._uses;
-        return tail;
+        return rebuilt(node, instead, 0);
     }
 
-    //! @returns a tree of new nodes that holds the records of `node`: built on by nothing yet, so that a tree kept
-    //!   and run by several programs is counted by each apart (a node built on twice, node_scan). A node `instead`
-    //!   gives another for (not null) is copied as that one, its nodes too; a set of numbers that is a slice of a
-    //!   bigger one (RecordNumbers.isPart) gets numbers of its own, so the copy holds no more than its sets.
-    //!   With `from`, every record of a log (`all`) is its records numbered `from` and on: for a tree with no
-    //!   slice, whose every node takes a record by that record alone, the records of `node` from `from`, each
-    //!   node of the copy reading those alone (a node built on twice too, unlike a range of the whole)
-    static RecordNode copyOf(const RecordNode node,
-        scope const(RecordNode) delegate(const RecordNode) instead = null, ulong from = 0)
+    //! @returns the records of `node` numbered `from` and on: every record of a log (`all`) in a tree rebuilt is its
+    //!   records from `from`. A tree with no slice takes each record by that record alone, so each of its nodes
+    //!   reads those alone, a node built on twice too (unlike a range of the whole, which would compute it whole)
+    static RecordNode tailOf(const RecordNode node, ulong from)
+    in (!node.sliced, "a slice moves with the records before it")
     {
-        RecordNode[const(RecordNode)] made; // a node of many places copied once
+        return rebuilt(node, null, from);
+    }
+
+    private static RecordNode rebuilt(const RecordNode node,
+        scope const(RecordNode) delegate(const RecordNode) instead, ulong from)
+    {
+        RecordNode[const(RecordNode)] made; // a node of many places rebuilt once
 
         RecordNode copy(const RecordNode n)
         {
@@ -423,33 +419,34 @@ unittest
     assert(some.log == log1 && some.isLeaf);
 }
 
-@("RecordNode.since: the records of a set from a number on, not counted as built on it")
-unittest
-{
-    const set = RecordNode.where(RecordNode.all(log1), word("a"));
-    const one = RecordNode.since(set, 5), two = RecordNode.since(set, 9);
-    assert(one.kind == NodeKind.range && one.from == 5 && one.to == ulong.max && one.sources[0] is set);
-    assert(!set.shared_ && two.from == 9, "two tails of it: computed as if it had none");
-}
-
-@("RecordNode.copyOf: new nodes of the same records, built on by none; a node given another copied as that one")
+@("RecordNode.rebuiltWith: the same records, numbers of their own; a node given another rebuilt as that one")
 unittest
 {
     const all_ = RecordNode.all(log1), a = RecordNode.where(all_, word("a"));
     const kept = RecordNode.of(ComputedRecords(LogReading(log1, 10), RecordNumbers.of([1, 2, 3, 4]).cut(2, 4)));
     const tree = RecordNode.unite(RecordNode.intersect(a, kept), RecordNode.slice(a, 1, 2, true));
-    assert(a.shared_);
-    const copy = RecordNode.copyOf(tree);
-    assert(copy !is tree && copy.kind == NodeKind.or && copy.depth == tree.depth && !copy.shared_);
+    const copy = RecordNode.rebuiltWith(tree, (const RecordNode n) => null);
+    assert(copy !is tree && copy.kind == NodeKind.or && copy.depth == tree.depth);
     const copiedA = copy.sources[0].sources[0];
-    assert(copiedA !is a && copiedA is copy.sources[1].sources[0], "a node of two places copied once");
-    assert(copiedA.shared_ && copiedA.predicate == a.predicate);
+    assert(copiedA !is a && copiedA is copy.sources[1].sources[0], "a node of two places rebuilt once");
+    assert(copiedA.predicate == a.predicate);
     const leaf = copy.sources[0].sources[1];
     assert(leaf.numbers.array == [2, 3] && !leaf.numbers.isPart && leaf.frozen == kept.frozen);
     const slice = copy.sources[1];
     assert(slice.offset == 1 && slice.limit == 2 && slice.backward);
-    const other = RecordNode.copyOf(tree, (const RecordNode n) => n is kept ? all_ : null);
+    const other = RecordNode.rebuiltWith(tree, (const RecordNode n) => n is kept ? all_ : null);
     assert(other.sources[0].sources[1].kind == NodeKind.all, "kept given all instead");
+}
+
+@("RecordNode.tailOf: every record of the log in the tree is read from the number given, a node of two places once")
+unittest
+{
+    const all_ = RecordNode.all(log1), a = RecordNode.where(all_, word("a"));
+    const tail = RecordNode.tailOf(RecordNode.unite(a, RecordNode.where(a, word("b"))), 7);
+    const tailA = tail.sources[0];
+    assert(tailA is tail.sources[1].sources[0], "a rebuilt once");
+    const from = tailA.sources[0];
+    assert(from.kind == NodeKind.range && from.from == 7 && from.to == ulong.max && from.sources[0].kind == NodeKind.all);
 }
 
 @("bytesOfTree: its nodes and the numbers of its sets, a node of many places once")
@@ -516,21 +513,6 @@ unittest
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed, "its set is of the log before it was read anew");
     e = collectException!CoreException(readingOf(unread, LogReading(LogRef(DocumentId(2), 1), 10), "count"));
     assert(e !is null && e.error.kind == CoreErrorKind.badArgument, "of another log");
-}
-
-@("RecordNode.shared_: a node more than one node was built on")
-unittest
-{
-    const base = RecordNode.all(log1);
-    const one = RecordNode.where(base, word("a"));
-    assert(!base.shared_ && !one.shared_);
-    RecordNode.where(one, word("b"));
-    assert(!one.shared_);
-    RecordNode.slice(one, 0, 1);
-    assert(one.shared_ && !base.shared_);
-    const twice = RecordNode.where(base, word("c"));
-    RecordNode.unite(twice, twice);
-    assert(twice.shared_, "the two sides of one node");
 }
 
 @("RecordNode: whether it reads records, told without reading one")

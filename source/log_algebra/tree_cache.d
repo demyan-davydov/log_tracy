@@ -23,14 +23,35 @@ final class TreeCache
 
     private bool _tail;
     private bool[const(RecordNode)] _lent; // the sets whose numbers live on past the cache (lend)
+    private NodeUses _uses;
+    private bool _countsQuestions; // the uses are the cache's own: each tree asked is counted (noteAsked)
 
-    //! @returns a cache for one run over the records written since a wait (RecordNode.since): a set built on
-    //! twice stays in the tree, read over those records alone, not computed whole for them
-    static TreeCache ofTail()
+    //! @param uses - how many nodes each node of the trees is built on, of the program that asks (its values counted
+    //!   as it makes them: log_script); null: the cache's own, of the trees it is asked about (noteAsked)
+    this(NodeUses uses = null)
     {
-        auto cache = new TreeCache;
+        _countsQuestions = uses is null;
+        _uses = uses is null ? new NodeUses : uses;
+    }
+
+    //! @returns a cache for one run over the records written since a wait (a range from there: script_wait): a set
+    //! built on twice stays in the tree, read over those records alone, not computed whole for them
+    static TreeCache ofTail(NodeUses uses = null)
+    {
+        auto cache = new TreeCache(uses);
         cache._tail = true;
         return cache;
+    }
+
+    //! @returns how many nodes each node of the trees is built on (NodeUses)
+    const(NodeUses) uses() const pure nothrow @nogc => _uses;
+
+    //! @brief Notes that the tree of `root` is asked about: counted in the uses if they are the cache's own; those
+    //! of a program are counted as it makes its values
+    void noteAsked(const RecordNode root)
+    {
+        if (_countsQuestions)
+            _uses.count(root);
     }
 
     //! @brief From now on the cache takes `more` bytes more than it holds, at most: a set past them is not kept,
@@ -114,10 +135,10 @@ final class TreeCache
     }
 
     //! @returns whether the set of `node` is computed whole when a part of it is asked for: a node built on more than
-    //!   once, or asked for a part of before (noteCut), unless it had no room (noteNoRoom)
+    //!   once (uses), or asked for a part of before (noteCut), unless it had no room (noteNoRoom)
     bool wantsWhole(const RecordNode node) const
     {
-        return (node.shared_ || (node in _cut) !is null) && (node in _big) is null;
+        return (_uses.builtOnTwice(node) || (node in _cut) !is null) && (node in _big) is null;
     }
 
     //! @brief Notes that a part of the set of `node` was asked for: asked again, it is computed whole (wantsWhole)
@@ -150,4 +171,95 @@ final class TreeCache
         _asked[node] = before + records;
         return false;
     }
+}
+
+//! How many nodes were built on each node of the trees of a run, each edge counted once: a node built on twice is
+//! computed once for them all (TreeCache.wantsWhole, log_algebra/node_scan). Of a program: every set it made a value
+//! of (log_script), so a node two of its values are built on is shared before either is asked. Not thread-safe: the
+//! thread of the run alone
+final class NodeUses
+{
+    private uint[const(RecordNode)] _uses;
+    private bool[const(RecordNode)] _seen; // whose sources are counted
+
+    //! @brief Counts the edges of the tree of `root` not counted yet: a node seen before is not gone into again, so a
+    //! tree counted twice, or a tree on a value counted already, counts each edge once
+    void count(const RecordNode root)
+    {
+        if (root in _seen)
+            return;
+        _seen[root] = true;
+        foreach (source; root.sources)
+        {
+            ++_uses[source];
+            count(source);
+        }
+    }
+
+    //! @returns whether more than one node counted was built on `node`
+    bool builtOnTwice(const RecordNode node) const => _uses.get(node, 0) > 1;
+}
+
+version (unittest)
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.log_ref : LogRef;
+    import log_algebra.predicate : Predicate;
+
+    private Predicate has(string text)
+    {
+        import utils.portable_regex : PortableRegex;
+
+        return Predicate.matching(null, PortableRegex.parse(text, ""));
+    }
+
+    private enum log1 = LogRef(DocumentId(1), 1);
+}
+
+@("NodeUses: two sets made on one node share it; a chain of them shares none")
+unittest
+{
+    auto uses = new NodeUses;
+    const all = RecordNode.all(log1), s = RecordNode.where(all, has("a"));
+    const t = RecordNode.where(s, has("b"));
+    uses.count(s);
+    uses.count(t);
+    assert(!uses.builtOnTwice(s) && !uses.builtOnTwice(all), "a chain: each built on once");
+    uses.count(RecordNode.where(s, has("c")));
+    assert(uses.builtOnTwice(s), "two sets on it");
+}
+
+@("NodeUses: a tree counted again, or a value counted again, adds nothing")
+unittest
+{
+    auto uses = new NodeUses;
+    const s = RecordNode.where(RecordNode.all(log1), has("a"));
+    const t = RecordNode.where(s, has("b"));
+    foreach (_; 0 .. 3)
+        uses.count(t);
+    uses.count(s);
+    assert(!uses.builtOnTwice(s));
+}
+
+@("NodeUses: a node under a step that is no value is counted all the same: slice(where(s)) and where(s) share s")
+unittest
+{
+    auto uses = new NodeUses;
+    const s = RecordNode.where(RecordNode.all(log1), has("a"));
+    uses.count(s);
+    uses.count(RecordNode.slice(RecordNode.where(s, has("b")), 0, 5));
+    assert(!uses.builtOnTwice(s));
+    uses.count(RecordNode.where(s, has("c")));
+    assert(uses.builtOnTwice(s));
+}
+
+@("NodeUses: a node two sides of one tree are built on is shared in it")
+unittest
+{
+    auto uses = new NodeUses;
+    const all = RecordNode.all(log1), a = RecordNode.where(all, has("a"));
+    const tree = RecordNode.unite(RecordNode.intersect(a, RecordNode.where(all, has("b"))),
+        RecordNode.intersect(a, RecordNode.where(all, has("c"))));
+    uses.count(tree);
+    assert(uses.builtOnTwice(a) && uses.builtOnTwice(all));
 }

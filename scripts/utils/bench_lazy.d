@@ -51,7 +51,7 @@ import log_algebra.log_source : Direction, LogSource, LogSources, noLimit;
 import log_algebra.record_node : RecordNode;
 import log_algebra.numbers : RecordNumbers, Run;
 import log_algebra.operations : slice, within;
-import log_algebra.tree_cache : TreeCache;
+import log_algebra.tree_cache : NodeUses, TreeCache;
 import log_algebra.predicate : compile, Predicate;
 import log_algebra.span_operations : blocks;
 import log_core.byte_source : FileSource;
@@ -459,10 +459,14 @@ string delegate() caseOf(Setup s, string kase)
         // Two sets built on one: it is read once for them both
         case "branch":
             return () {
-                auto cache = new TreeCache;
                 auto base = RecordNode.where(RecordNode.all(s.log.reading.log), predicateOf(parts[2]));
                 auto a = RecordNode.where(base, predicateOf(parts[3])), b = RecordNode.where(base,
                     predicateOf(parts[4]));
+                // the uses of a program that made `a` and `b` its values: `base` is shared before either is asked
+                auto uses = new NodeUses;
+                uses.count(a);
+                uses.count(b);
+                auto cache = new TreeCache(uses);
                 return format!"%s records, %s"(s.log.countTree(a, cache, "where").count,
                     s.log.countTree(b, cache, "where").count);
             };
