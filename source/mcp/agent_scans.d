@@ -80,6 +80,7 @@ final class AgentScans : ScanTurns
     private Duration _portion = defaultPortion;
     private size_t _maxRuns = defaultMaxRuns;
     version (unittest) private void delegate() _beforeNewPool; // a test fails the making of a pool by it
+    version (unittest) private size_t _admitting; // the runs waiting for a place (admitting)
 
     //! @param threads - the threads of the pool; 0: about half the cores
     //! @param fullSpeed - the holders of the program at full speed a run joins
@@ -216,6 +217,27 @@ final class AgentScans : ScanTurns
         }
     }
 
+    // For the tests, which wait for these instead of sleeping: how many wait for the turn (take), for a place (run)
+    version (unittest) size_t queuedForTurn()
+    {
+        synchronized (_lock)
+            return _queue.length;
+    }
+
+    /// ditto
+    version (unittest) size_t queuedForPlace()
+    {
+        synchronized (_lock)
+            return _admitting;
+    }
+
+    /// ditto: how many runs wait for a log, their places left (waiting): their logs let go and looked at once
+    version (unittest) size_t waitingForLogs()
+    {
+        synchronized (_lock)
+            return _waiting;
+    }
+
     // For the tests: runs `scan` as a run that holds the turn from its start to its end, on the pool of the turn
     // (a scan of the server takes it a portion at a time). True if `scan` ran; false if it left cancelled
     version (unittest) bool runTurn(scope void delegate(TaskPool pool) scan, scope bool delegate() cancelled = null)
@@ -323,6 +345,12 @@ final class AgentScans : ScanTurns
         refuseIfFinishing();
         synchronized (_lock)
         {
+            version (unittest)
+            {
+                ++_admitting;
+                scope (exit)
+                    --_admitting;
+            }
             while (_active - _waiting >= _maxRuns)
             {
                 if (cancelled !is null && cancelled())
@@ -524,14 +552,14 @@ unittest
     auto fresh = new Thread({ scans.run((ScanTurns turns) { atomicStore(newRan, true); }); }).start();
     atomicStore(release, true);
     comes(otherLeft);
-    Thread.sleep(50.msecs);
+    const queued = waitUntil(() => scans.queuedForPlace == 1);
     const before = atomicLoad(newRan);
     atomicStore(done, true);
     foreach (thread; [waiter, other, fresh])
         thread.join();
     assert(admitted, "the place was left to it");
     assert(returned && atOnce, "it goes on though no place is free");
-    assert(!before, "it holds a place again: a new run waits for it");
+    assert(queued && !before, "it holds a place again: a new run waits for it");
     assert(atomicLoad(newRan));
 }
 
@@ -595,7 +623,7 @@ unittest
         atomicStore(waiterLeft, true);
     });
     waiter.start();
-    Thread.sleep(20.msecs);
+    assert(waitUntil(() => scans.queuedForTurn == 1));
     assert(!atomicLoad(waiterLeft), "it waits for its turn");
     atomicStore(waiterCancelled, true);
     foreach (_; 0 .. 1000) // while the holder still runs
@@ -810,14 +838,13 @@ unittest
             taken ~= who;
     }
 
-    shared bool holding;
-    shared size_t asked;
+    shared bool holding, given;
     auto holder = new Thread({
         scans.run((ScanTurns turns) {
             turns.take(() => false);
             atomicStore(holding, true);
-            assert(waitUntil(() => atomicLoad(asked) == 3), "the others are in the queue");
-            Thread.sleep(20.msecs);
+            assert(waitUntil(() => scans.queuedForTurn == 3), "the others are in the queue");
+            atomicStore(given, true);
             turns.give();
             turns.take(() => false); // again, at once: behind the three
             note("holder again");
@@ -831,7 +858,6 @@ unittest
     {
         return new Thread({
             scans.run((ScanTurns turns) {
-                atomicOp!"+="(asked, 1);
                 turns.take(() => false);
                 note(name);
                 turns.give();
@@ -839,11 +865,12 @@ unittest
         });
     }
 
-    foreach (name; ["first", "second", "third"])
+    foreach (i, name; ["first", "second", "third"])
     {
         waiting ~= waiter(name);
         waiting[$ - 1].start();
-        Thread.sleep(15.msecs); // each asks after the one before it
+        // each asks after the one before it; once all three are in, the holder gives the turn and the queue shrinks
+        assert(waitUntil(() => scans.queuedForTurn == i + 1 || atomicLoad(given)));
     }
     holder.join();
     foreach (t; waiting)
@@ -875,7 +902,7 @@ unittest
         });
     });
     first.start();
-    Thread.sleep(15.msecs);
+    assert(waitUntil(() => scans.queuedForTurn == 1));
     auto second = new Thread({
         scans.run((ScanTurns turns) {
             if (turns.take(() => false) !is null)
@@ -886,7 +913,7 @@ unittest
         });
     });
     second.start();
-    Thread.sleep(15.msecs);
+    assert(waitUntil(() => scans.queuedForTurn == 2));
     atomicStore(cancelled, true);
     assert(waitUntil(() => atomicLoad(leftEmptyHanded)), "the first left the queue while the holder held the turn");
     atomicStore(release, true);
@@ -950,7 +977,7 @@ unittest
         atomicStore(thirdLeft, true);
     });
     third.start();
-    Thread.sleep(40.msecs);
+    assert(waitUntil(() => scans.queuedForPlace == 1));
     assert(!atomicLoad(thirdLeft) && !atomicLoad(thirdRan), "it waits for a place");
     atomicStore(thirdCancel, true);
     assert(waitUntil(() => atomicLoad(thirdLeft)), "it left once cancelled");
@@ -960,7 +987,7 @@ unittest
     shared bool fourthRan;
     auto fourth = new Thread({ scans.run((ScanTurns turns) { atomicStore(fourthRan, true); }); });
     fourth.start();
-    Thread.sleep(20.msecs);
+    assert(waitUntil(() => scans.queuedForPlace == 1));
     assert(!atomicLoad(fourthRan));
     atomicStore(release, true); // a place is free
     assert(waitUntil(() => atomicLoad(fourthRan)));
@@ -992,7 +1019,7 @@ unittest
         atomicStore(waiterEnded, true);
     });
     waiter.start();
-    Thread.sleep(20.msecs);
+    assert(waitUntil(() => scans.queuedForTurn == 1));
     assert(!atomicLoad(waiterEnded));
     scans.finish(); // waits for both runs
     assert(atomicLoad(waiterEnded) && atomicLoad(waiterGotNone), "the wait for a turn ended with no pool");

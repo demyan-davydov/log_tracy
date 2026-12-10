@@ -777,16 +777,19 @@ unittest
     scope (exit)
         pool.finish(true);
 
-    auto turns = new CountedTurns(pool, 25.msecs);
+    // Two blocks pass the time of a portion whatever the load of the machine; the rest take next to none of it
+    auto turns = new CountedTurns(pool, 20.msecs);
     size_t count;
     parallelScan!size_t(40, 1,
         (size_t lo, size_t hi, size_t[] found, ScanStop stop) {
-            Thread.sleep(5.msecs);
+            if (lo == 10 || lo == 30)
+                Thread.sleep(40.msecs);
             return 0;
         },
         (size_t done, const(size_t)[] found) { ++count; return true; }, null, Portions(turns));
     assert(count == 40, "every block delivered once, none twice");
-    assert(turns.takes > 1 && turns.takes < 40, "cut now and then, not at every block");
+    assert(turns.takes >= 2, "cut after a block that passed the time");
+    assert(turns.takes < 40, "not at every block");
 }
 
 @("parallelScan: a portion cut gives up no block done or under way: each block is scanned once")
