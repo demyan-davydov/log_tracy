@@ -1,6 +1,6 @@
 // Which lenses of the review (.ai/workflows/review.md) a change needs, by the files it touches:
 // the rules always, architecture for a change across packages (or of the composition root),
-// performance and threads for the indexing, the formats, the filters and the hot rows of the log
+// clarity for any change of the code (the D of source/, the script of the window), performance and threads for the indexing, the formats, the filters and the hot rows of the log
 // table, UX for what the user sees. `node scripts/utils/review-lenses.mjs [base]`
 // prints { base, paths, lenses } as JSON for the change of the current branch against `base`
 // (default master) plus the uncommitted and untracked files; on `base` itself, the uncommitted
@@ -10,7 +10,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /// Every lens, in the order they are reported
-export const lenses = ["rules", "architecture", "performance", "ux"];
+export const lenses = ["rules", "architecture", "clarity", "performance", "ux"];
 
 /// The lenses a change of `paths` (from the project root) needs, in the order of `lenses`
 export function lensesFor(paths) {
@@ -20,6 +20,7 @@ export function lensesFor(paths) {
     if (layers.size > 1 || paths.some(path => compositionPaths.some(pattern => pattern.test(path))))
         needed.add("architecture");
     for (const path of paths) {
+        if (codePaths.some(pattern => pattern.test(path))) needed.add("clarity");
         if (performancePaths.some(pattern => pattern.test(path))) needed.add("performance");
         if (uxPaths.some(pattern => pattern.test(path)) && !notUxPaths.some(pattern => pattern.test(path)))
             needed.add("ux");
@@ -38,6 +39,9 @@ function layerOf(path) {
 
 // What puts the packages together: main() and the build
 const compositionPaths = [/^source\/app\.d$/, /^dub\.sdl$/];
+
+// The code whose contracts a reader has to grasp: the D packages and the script of the window
+const codePaths = [/^source\/.*\.d$/, /^resources\/.*\.js$/];
 
 // The indexing and its threads, the formats and the filters (called from several threads, for
 // every record), the rows of the log tables (rendered for every row on screen while scrolling)
