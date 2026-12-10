@@ -348,6 +348,7 @@ private struct Binder
     size_t asked = size_t.max; // the most records the tree can have (most of its root)
     private BoundNode[const(RecordNode)] _bound;
     private size_t[const(RecordNode)] _most;
+    private Rebindable!(const RecordNode) _heir; // shared in the place of a union with numbers (computedApart)
 
     // Few records are this part of the log at most: those of one tree, and of all the trees a node is left in
     private enum fewOf = 16;
@@ -410,8 +411,16 @@ private struct Binder
     // stays in the tree is charged for the records the tree can have
     private bool computedApart(const RecordNode node)
     {
-        if (cache is null || !node.shared_ || node.isLeaf)
+        if (cache is null || !(node.shared_ || node is _heir.get) || node.isLeaf)
             return false;
+        // A union with a set of numbers (a set kept and what its query finds since: saved) stays in the tree, its
+        // other side shared in its place: computed whole, the numbers would be copied
+        foreach (i, source; node.sources)
+            if (node.kind == NodeKind.or && source.kind == NodeKind.numbers && !node.sources[1 - i].isLeaf)
+            {
+                _heir = node.sources[1 - i];
+                return false;
+            }
         if ((node in cache._big) !is null)
         {
             builtOn(node);
@@ -1530,6 +1539,20 @@ unittest
         // chain at most. Taken anew by each tree run apart, it was some 3 600 times the log here
         assert(runs[1] < depth * depth * bigLog, shape ~ ": " ~ runs.to!string);
     }
+}
+
+@("countRun: a set kept joined with what its query finds since: the records written since alone are read")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
+    const before = LogReading(log1, 40_000);
+    const kept = RecordNode.of(ComputedRecords(before, RecordNumbers.of(naive(sevens, records, before))));
+    const tree = RecordNode.unite(kept, RecordNode.since(sevens, 40_000));
+    assert(countOf(env, tree, reading) == naive(sevens, records, reading).length);
+    assert(*env.decodes == bigLog - 40_000, (*env.decodes).to!string);
 }
 
 @("runNode: a set that fits, built on one of no room, is kept all the same")

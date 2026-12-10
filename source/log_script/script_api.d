@@ -43,7 +43,7 @@ import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingM
     setTimeZoneMethod, timeKindMethod, timeZoneMethod;
 import log_script.script_wait : waitFirstMethod;
 import quickjs_ng;
-import std.typecons : Nullable;
+import std.typecons : Nullable, Rebindable;
 import utils.portable_regex : PortableRegex, RegexNode = Node;
 
 //! The name of the error a wrong argument is thrown to the program with
@@ -88,6 +88,47 @@ package struct ScriptRun
     DocumentId delegate(string path) openLog; //!< opens a log (ScriptHost.openLog); may be null
     bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
+    KeptQueries queries; //!< the sets kept as queries the run read (saved)
+}
+
+//! The sets kept as queries a run read by saved(name), each read once: a memo both ways between a query kept (by
+//! identity: two saved() of one name give one) and the set of the run it was read as. A set the run returns is
+//! kept with the queries it is built on (queryOf), not with their sets of this run
+package struct KeptQueries
+{
+    //! The steps reading a query adds to it (a union with its numbers kept and the start of what came since):
+    //! a set of a run that read one may be as much deeper than run.limits.setDepth
+    enum steps = 2;
+
+    private RecordNode[const(RecordNode)] _sets; // by the query kept
+    private Rebindable!(const RecordNode)[const(RecordNode)] _queries; // by the set of the run
+
+    //! @returns the set of this run the query kept `query` was read as; null if it was not read yet
+    RecordNode setOf(const RecordNode query)
+    {
+        auto found = query in _sets;
+        return found is null ? null : *found;
+    }
+
+    //! Notes `set`, the set of this run the query kept `query` is read as
+    void note(const RecordNode query, RecordNode set)
+    {
+        _sets[query] = set;
+        _queries[set] = query;
+    }
+
+    //! @returns the query kept the set `node` of this run stands for; null if it stands for none
+    const(RecordNode) queryOf(const RecordNode node) const
+    {
+        auto found = node in _queries;
+        return found is null ? null : found.get;
+    }
+
+    //! @returns whether the run read any
+    bool any() const
+    {
+        return _sets.length > 0;
+    }
 }
 
 //! A record set of a program: described, run when a value of it is asked for (force)
@@ -315,6 +356,8 @@ private Value keptNode(ref Context context, ref ScriptRun run, ref const ScriptR
     final switch (node.kind)
     {
     case ScriptResult.Kind.value:
+        if (node.follows)
+            return keptQuery(context, run, node);
         return keptValue(context, run, node.value);
     case ScriptResult.Kind.text:
         return context.make(node.text);
@@ -349,6 +392,36 @@ private Exception internalError()
     import log_algebra.core_error : internalFault;
 
     return internalFault("saved", "no memory for the name of a field");
+}
+
+// A set kept with its query, as a set of this run: the records kept, as the log is now, and those of the query written
+// since; a query cut by a slice is found anew (positions move as the log grows). One set for the run however many
+// times it is read
+private Value keptQuery(ref Context context, ref ScriptRun run, ref const ScriptResult kept)
+{
+    import log_algebra.operations : rebound;
+    import std.sumtype : match;
+
+    const query = kept.query.get;
+    if (auto made = run.queries.setOf(query))
+        return records(context, run, made);
+    const set = kept.value.value.match!((const ComputedRecords s) => s, (_) => ComputedRecords.init);
+    // its log as it was: a log read anew since is an error, as for a set kept as a list. The caveats
+    // kept are of all its program asked: the query gives its own, of the records it reads now
+    auto now = rebound(run.logs, Caveated!ComputedRecords(set, Caveats.init), "saved");
+    RecordNode node;
+    if (query.sliced)
+        node = RecordNode.copyOf(query);
+    else
+    {
+        // decided by the query: what came since is read. Its numbers are of the values kept, not made for the run:
+        // a set of the run copies them (computed whole: records) and is held then
+        now.caveats.undecided = false;
+        node = RecordNode.unite(RecordNode.of(now.value, now.caveats),
+            RecordNode.copyOf(query, null, set.reading.snapshot));
+    }
+    run.queries.note(query, node);
+    return records(context, run, node);
 }
 
 // A value of the engine kept, as a value of this run
@@ -599,7 +672,7 @@ private void holdCache(ref ScriptRun run)
 // The set `node` as a value of the program, if it is not built of too many steps
 package Value records(ref Context context, ref ScriptRun run, RecordNode node)
 {
-    if (node.depth > run.limits.setDepth)
+    if (node.depth > run.limits.setDepth + (run.queries.any ? KeptQueries.steps : 0))
         throw badArgument("records", "the set is built of too many steps",
             "fix it into a set on the way: s = s.snapshot()");
     hold(run, __traits(classInstanceSize, RecordNode));

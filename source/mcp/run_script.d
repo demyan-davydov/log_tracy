@@ -120,7 +120,7 @@ private string description(Duration time, size_t tableRows)
         ~ "(a stream, a log being written), looking at what is new alone; null if the time ran out or none can come. "
         ~ "A set with records already answers at once: wait for those after a record seen, "
         ~ "errors.after(seen).waitFirst(). Not of a set cut by first, last or slice, nor of one found already "
-        ~ "(snapshot(), saved(), a group, timeRange, within, precededBy and the like, spans.starts() and ends(), "
+        ~ "(snapshot(), saved() of a snapshot, a group, timeRange, within, precededBy and the like, spans.starts() and ends(), "
         ~ "timeRangeBootMs of a log whose time is since boot) or before a record\n"
         ~ "After a wait (waitFirst, waitLoaded, waitRecords) the program sees every log as it is by then: a set "
         ~ "described before counts what came since, count() may differ and positions move if the head of a stream "
@@ -265,8 +265,11 @@ private string description(Duration time, size_t tableRows)
         ~ "  return logs(1).records().before(crash).last(col(\"level\").eq(\"error\"), 5);\n"
         ~ "Pass `name` to keep what the program returns (null is not kept) under that "
         ~ "name in this session, then read it in any later program: `return saved(\"errors\").slice(20, 20);`, "
-        ~ "`saved(\"errors\").where(...)`. A set, a record, spans and a table with record sets (groupBy, topMessages) "
-        ~ "are kept by their numbers: they go stale when their log is closed or read anew (saved() then fails: find the records "
+        ~ "`saved(\"errors\").where(...)`. A set returned as found goes on with its log: saved() gives its records "
+        ~ "and those written since, the new ones alone read (cut by first, last or slice, it is found anew). "
+        ~ "To compare with later, keep a list: `return errors.snapshot()` stays the records it had, so "
+        ~ "`errors.difference(saved(\"old\"))` is what came since. A list, a record, spans and a table with record "
+        ~ "sets (groupBy, topMessages) are kept by their numbers; every set goes stale when its log is closed or read anew (saved() then fails: find the records "
         ~ "again); spans of a log still written are marked as such when read: find them again. A number, a time and a "
         ~ "table of values, a string and windows of time are kept by their value and outlive the log. An array or "
         ~ "an object is kept as it was returned: saved(\"name\") gives it back with its sets and records, and fails "
@@ -275,7 +278,7 @@ private string description(Duration time, size_t tableRows)
         ~ "of values fit and none is dropped to make room: list_values tells them, forget_value lets one go. A "
         ~ "program that fails keeps nothing.\n"
         ~ "An answer says for each log the records it was computed over, and those the log has now if it has "
-        ~ "others; of a log read by saved() too, none past those the value kept was found in, so that a program "
+        ~ "others; of a log read by saved() of a list, a table or spans too, none past those they were found in, so that a program "
         ~ "going on from that end misses none; windows of time are of no records and bound none. An error names no ranges. A big answer shows no rows of the later sets, then no later items: return less, or read a kept "
         ~ "value in parts.\n"
         ~ "A log still loading stops the program at the first value asked of it, unless partial is passed. A program over a stream may stop "
@@ -376,13 +379,13 @@ package final class ScriptRunner
             &stop.grown, turns), &scriptLogs.describe);
         scope (exit)
             evaluation.close(); // first: the leases of the evaluation, then those of the answer
-        // saved(name): the readings of what it read noted for the ranges of the answer
+        // saved(name): the readings of what it read as it was kept noted for the ranges of the answer
         ScriptResult savedHere(string name)
         {
             import log_algebra.value : EngineValue = Value, readingsOf;
 
             auto kept = valueNamed(name);
-            kept.eachValue((ref const EngineValue one) { scriptLogs.keptRead(readingsOf(one)); });
+            kept.eachFixed((ref const EngineValue one) { scriptLogs.keptRead(readingsOf(one)); });
             return kept;
         }
 
@@ -1126,14 +1129,29 @@ unittest
     assert(valueLine(f.call(Fixture.program(`return saved("tens").count();`))) == "10", "the new one is read");
 }
 
-@("run_script: a value of a set kept before its log grew says the records the set was found in, not those of the log")
+@("run_script: a set kept goes on with its log: its records and those written since, of the ranges of the log")
+unittest
+{
+    auto f = Fixture.make("range_query");
+    scope (exit)
+        f.close();
+    const id = f.openStream(3);
+    f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(text(re("line")));`, `"name": "s"`));
+    f.growStream(id, 3, 10);
+    const count = f.call(Fixture.program(`return saved("s").count();`));
+    assert(valueLine(count) == "10" && count.text.canFind("Log " ~ id ~ ": computed over records [#0, #10)")
+        && !count.text.canFind("it has"), count.text);
+    assert(!count.text.canFind("undecided"), count.text);
+}
+
+@("run_script: a value of a snapshot kept before its log grew says the records it was found in, not those of the log")
 unittest
 {
     auto f = Fixture.make("range_kept");
     scope (exit)
         f.close();
     const id = f.openStream(3);
-    f.call(Fixture.program(`return logs(` ~ id ~ `).records();`, `"name": "s"`));
+    f.call(Fixture.program(`return logs(` ~ id ~ `).records().snapshot();`, `"name": "s"`));
     f.growStream(id, 3, 10);
     const count = f.call(Fixture.program(`return saved("s").count();`));
     assert(count.text.canFind("Log " ~ id ~ ": computed over records [#0, #3); it has [#0, #10) now"), count.text);

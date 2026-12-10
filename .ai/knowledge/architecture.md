@@ -172,8 +172,8 @@ ptable  ←  ptable_text  ←  ui
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own and for
   windows, which are times), `readingsOf` (the snapshots of the records a value holds, none for windows:
-  `run_script` notes those of what `saved` read, and names no range of a log past them,
-  `mcp/script_logs.keptRead`),
+  `run_script` notes those of what `saved` read as it was kept, and names no range of a log past them,
+  `mcp/script_logs.keptRead`; a set kept with its query goes on with its log and bounds none),
   `compacted` of a value kept by a caller: sets, scalars, tables and windows, their sets compacted
   (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
   it was found in: `SpanSet.of`), windows by their
@@ -339,7 +339,9 @@ ptable  ←  ptable_text  ←  ui
   function on a thread and a runtime of its own, answering what it returns with the
   caveats of all it asked, or a `ScriptError`), `script_result` (`ScriptResult`: any structure of
   arrays and objects, its leaves values of the engine, texts and booleans; what is answered, kept
-  and read back by `saved`; its weight, logs and compaction), `script_return` (reads what the
+  and read back by `saved`; its weight, logs and compaction; a set that may gain records carries the
+  query it was found by, `RecordNode.copyOf` of its tree with the queries kept it was built on in place of their
+  sets of the run), `script_return` (reads what the
   program returned into it before the program ends, its sets computed; refuses what can't be a
   result, with the path to it, and cycles), `script_api` (what a program calls; a record set of a program is a
   `RecordNode`: a method that gives a set builds on it, one that gives a value runs it (`force` all of
@@ -362,7 +364,12 @@ ptable  ←  ptable_text  ←  ui
   `valueBytes`.
   `saved(name)` reads a value the host keeps (`ScriptHost.saved`, a delegate: `log_script` knows
   no store, MCP or session): a set is judged by the log of this run when read
-  (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation),
+  (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation); one kept
+  with its query is that set united with its query over the records written since (`RecordNode.copyOf` with
+  `from`: every `all` of the copy narrowed to them, so a node built on twice reads them alone; made once a run,
+  `KeptQueries`), or the query alone if it is cut by a slice; such a union stays in the tree, its other side
+  shared in its place (`node_scan` `computedApart`: computed whole, the numbers kept would be copied), and its
+  caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,
   a record by `operations.reboundRecord` (its generation; gone from the head: null, trimmed), a
   number, a time and a table of values as they were, a table of sets rebound set by set; the sets and tables it gives count in `valueBytes`.
   `set.slice(offset, limit)` pages a set. Stage 4: `set.at(k)`, `set.materialize(columns)` (a
@@ -480,7 +487,8 @@ ptable  ←  ptable_text  ←  ui
   says so), in `mcp/script_values` (`ScriptValues`: the values of a session by name, its lock a
   leaf, a number and a weight of them limited and none dropped to make room; a set kept compacted
   (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
-  logs it is of), with `list_values` (stale by `logsOf`: a set, a record or a table of sets of a log
+  logs it is of), a set that may gain records with its query too (`ScriptResult.follows`, its weight
+  `bytesOfTree`), with `list_values` (stale by `logsOf`: a set, a record or a table of sets of a log
   closed or read anew) and `forget_value`; it knows no log: a set or a record is judged when read); the records a scanning
   tool selects, `mcp/record_range` (`RecordQuery.last` is the `to` given less one; `recordsText`
   writes a slice of records as `[#from, #to)`), with its query compiled into the rules of the filters by
