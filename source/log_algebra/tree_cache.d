@@ -17,7 +17,7 @@ final class TreeCache
     private bool[const(RecordNode)] _cut; // asked for a part of: computed whole when asked again
     // found past the room, or built on such too many times over: not computed whole for the cache again. The count
     // of such sets lying one on another, itself among them
-    private uint[const(RecordNode)] _big;
+    private uint[const(RecordNode)] _noRoomDepth;
     private size_t[const(RecordNode)] _asked; // the records a node left in trees was asked about so far
     private bool[const(RecordNode)] _shedOnce; // given way once (shed): given way again, of no room
     private size_t _bytes;
@@ -123,8 +123,8 @@ final class TreeCache
             _sets.remove(node);
             if (node !in _shedOnce)
                 _shedOnce[node] = true;
-            else if (node !in _big)
-                _big[node] = 1;
+            else if (node !in _noRoomDepth)
+                _noRoomDepth[node] = 1;
         }
         _bytes -= freed;
         return freed;
@@ -156,7 +156,7 @@ final class TreeCache
     //!   once (uses), or asked for a part of before (noteCut), unless it had no room (noteNoRoom)
     package bool wantsWhole(const RecordNode node) const
     {
-        return (_uses.builtOnTwice(node) || (node in _cut) !is null) && (node in _big) is null;
+        return (_uses.builtOnTwice(node) || (node in _cut) !is null) && (node in _noRoomDepth) is null;
     }
 
     //! @brief Notes that a part of the set of `node` was asked for: asked again, it is computed whole (wantsWhole)
@@ -166,15 +166,15 @@ final class TreeCache
     }
 
     //! @brief Notes that the set of `node` has no room in the cache: it is not computed whole for it again
-    //! @param over - how many sets of no room lie one on another in it, itself among them
-    package void noteNoRoom(const RecordNode node, uint over)
+    //! @param depth - how many sets of no room lie one on another in it, itself among them (noRoomDepth)
+    package void noteNoRoom(const RecordNode node, uint depth)
     {
-        _big[node] = over;
+        _noRoomDepth[node] = depth;
     }
 
     //! @returns how many sets of no room lie one on another in the set of `node`, itself among them; 0 if it had
     //!   room and was not given way twice (shed)
-    package uint noRoomDepth(const RecordNode node) const => _big.get(node, 0);
+    package uint noRoomDepth(const RecordNode node) const => _noRoomDepth.get(node, 0);
 
     //! @returns whether the cache is for the records written since a wait (ofTail): no shared set computed whole
     package bool tail() const pure nothrow @nogc => _tail;

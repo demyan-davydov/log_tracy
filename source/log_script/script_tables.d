@@ -191,8 +191,8 @@ private Value cellValue(ref Context context, ref ScriptRun run, ref const Cell c
     }, (string text) {
         run.tally.caveats = run.tally.caveats.join(caveats);
         return context.make(text);
-    }, (ref const ComputedRecords set) => run.classes.records.wrap(context, // counted with the table; a leaf, of
-        JsRecords(RecordNode.of(set, caveats)))); // no edges for run.uses: not through records(), it would count it again
+    }, (ref const ComputedRecords set) => run.classes.records.wrap(context, // not through records(): its memory is
+        JsRecords(RecordNode.of(set, caveats)))); // counted with the table, and a leaf has no edges for run.uses
 }
 
 package Value sortByMethod(Context context, ref JsTable self, scope Value[] args)
