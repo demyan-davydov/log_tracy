@@ -576,7 +576,7 @@ ptable  ←  ptable_text  ←  ui
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
   the settings: half the cores, the lowest priority, full speed by default), the scans of every
   session taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
-  admitted at once. `mcp/run_script` is no job: its program is a run of its own, its call waiting;
+  admitted at once (`maxRuns`; up to 2 more while runs wait for a log: `AgentScans.maxWaiting`, above). `mcp/run_script` is no job: its program is a run of its own, its call waiting;
   a scan of a run takes a turn per portion, so a short question doesn't wait for a long scan. A call asks its
   job the same way in every tool (`mcp/job_call.callJob`: pick up or prepare and start, wait,
   errors, answer); the work of a job is a `ToolWork` with a lock of its own over what it found:
@@ -1187,7 +1187,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     range, which alone sets `next` and what is shown. A scan's blocks have one frame with the folds
     (`block_loop`: the loop of positions, the check of a stop every `stopCheckRecords`, the
     progress; `scanMatches`, `foldRecords` and `foldTimes` give it the body of a block as a template
-    argument). A scan in portions drains the blocks in flight at the end of a portion and starts none
+    argument); the scans of trees (`log_algebra/node_scan.blockNumbers`) take its constants only and
+    have a loop of their own: a change of the stop or the progress goes to both. A scan in portions drains the blocks in flight at the end of a portion and starts none
     (`utils/parallel_scan.portioned`): no block is scanned twice, a portion runs over its time by the
     blocks in flight;
   - `foldRecords` (`record_fold`): the parallel fold of a range over `Records`, for another

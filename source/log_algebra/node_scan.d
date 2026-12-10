@@ -1,7 +1,8 @@
 //! A tree of record sets (log_algebra/record_node) run on the records of a log: bound to the reading of the log and
 //! to its columns (bind), then scanned for the numbers it holds (scanNode: all of them, or the first or last few) or
-//! counted (countNode). A `where` of a `where` is bound as one filter. The numbers are cut into blocks
-//! (domain/index/block_loop's frame, utils/parallel_scan's turns), so a limit stops the scan after the block that
+//! counted (countNode). A `where` of a `where` is bound as one filter. The numbers are cut into blocks of
+//! domain/index/block_loop's length, scanned in utils/parallel_scan's turns by a loop of their own (blockNumbers: a
+//! stop or progress changed in block_loop is changed here too), so a limit stops the scan after the block that
 //! reached it; the tree is planned once (log_algebra/node_plan) and each block runs the plan (log_algebra/node_block).
 //! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache). A node more than
 //! one node was built on is computed once for them all, unless it reads records and the tree can have a few records
