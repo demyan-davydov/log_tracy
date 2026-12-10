@@ -1,6 +1,7 @@
-//! What a run has computed of the record sets of its trees (TreeCache), kept for the questions it asks next: the
-//! memory of the run's cache, apart from the engine that fills it (log_algebra/node_scan, which alone reads and
-//! writes what it decides by), so that a source of sets (log_algebra/log_source) passes it along without the engine.
+//! What a run has computed of the record sets of its trees (TreeCache), kept for the questions it asks next, and
+//! what the cache decides by: which set is computed whole (wantsWhole), which had no room (noRoom), which node left in
+//! trees was asked about too often (askedPast). The engine (log_algebra/node_scan) notes what it found and asks these;
+//! a source of sets (log_algebra/log_source) passes the cache along without the engine.
 module log_algebra.tree_cache;
 
 import log_algebra.computed_records : ComputedRecords;
@@ -11,16 +12,16 @@ import log_algebra.record_node : RecordNode;
 //! thread-safe: the thread of the run alone
 final class TreeCache
 {
-    package ComputedRecords[const(RecordNode)] _sets;
-    package bool[const(RecordNode)] _cut; // asked for a part of: computed whole when asked again
+    private ComputedRecords[const(RecordNode)] _sets;
+    private bool[const(RecordNode)] _cut; // asked for a part of: computed whole when asked again
     // found past the room, or built on such too many times over: not computed whole for the cache again. The count
     // of such sets lying one on another, itself among them
-    package uint[const(RecordNode)] _big;
-    package size_t[const(RecordNode)] _asked; // the records a node left in trees was asked about so far
+    private uint[const(RecordNode)] _big;
+    private size_t[const(RecordNode)] _asked; // the records a node left in trees was asked about so far
     private size_t _bytes;
     private size_t _most = size_t.max; // the bytes the sets kept may take (allow)
 
-    package bool _tail;
+    private bool _tail;
     private bool[const(RecordNode)] _lent; // the sets whose numbers live on past the cache (lend)
 
     //! @returns a cache for one run over the records written since a wait (RecordNode.since): a set built on
@@ -88,8 +89,8 @@ final class TreeCache
         return freed;
     }
 
-    // How many numbers a set may have and still be kept; size_t.max: any
-    package size_t fits() const pure nothrow @nogc
+    //! @returns how many numbers a set may have and still be kept; size_t.max: any
+    size_t fits() const pure nothrow @nogc
     {
         if (_most == size_t.max)
             return size_t.max;
@@ -97,8 +98,9 @@ final class TreeCache
         return free > ComputedRecords.sizeof ? (free - ComputedRecords.sizeof) / uint.sizeof : 0;
     }
 
-    // Keeps the set of `node`; past the room only if `always`. One not kept is noted in _big as `over`
-    package void keep(const RecordNode node, ComputedRecords set, bool always, uint over)
+    //! @brief Keeps the set of `node`; past the room only if `always`. One not kept is noted as of no room, `over`
+    //! (noteNoRoom)
+    void keep(const RecordNode node, ComputedRecords set, bool always, uint over)
     {
         if (node in _sets)
             return;
@@ -109,5 +111,43 @@ final class TreeCache
         }
         _sets[node] = set;
         _bytes += set.bytes;
+    }
+
+    //! @returns whether the set of `node` is computed whole when a part of it is asked for: a node built on more than
+    //!   once, or asked for a part of before (noteCut), unless it had no room (noteNoRoom)
+    bool wantsWhole(const RecordNode node) const
+    {
+        return (node.shared_ || (node in _cut) !is null) && (node in _big) is null;
+    }
+
+    //! @brief Notes that a part of the set of `node` was asked for: asked again, it is computed whole (wantsWhole)
+    void noteCut(const RecordNode node)
+    {
+        _cut[node] = true;
+    }
+
+    //! @brief Notes that the set of `node` has no room in the cache: it is not computed whole for it again
+    //! @param over - how many sets of no room lie one on another in it, itself among them
+    void noteNoRoom(const RecordNode node, uint over)
+    {
+        _big[node] = over;
+    }
+
+    //! @returns how many sets of no room lie one on another in the set of `node`, itself among them; 0 if it had room
+    uint noRoom(const RecordNode node) const => _big.get(node, 0);
+
+    //! @returns whether the cache is for the records written since a wait (ofTail): no shared set computed whole
+    bool tail() const pure nothrow @nogc => _tail;
+
+    //! @brief Notes that a tree asks for `records` records of `node`, left in trees, unless the trees have asked
+    //! of it more than `few` with them
+    //! @returns true if they have: `node` is computed apart then, nothing noted
+    bool askedPast(const RecordNode node, size_t records, size_t few)
+    {
+        const before = _asked.get(node, 0);
+        if (before + records > few)
+            return true;
+        _asked[node] = before + records;
+        return false;
     }
 }
