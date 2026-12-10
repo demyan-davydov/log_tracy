@@ -599,7 +599,8 @@ package void checkPredicate(ref ScriptRun run, const RecordNode node, const Pred
     compile(p, run.logs.outline(node.log.log, op).columns, op);
 }
 
-//! @returns the records of the set `node`, all of them, computed now (kept for the run), with their caveats
+//! @returns the records of the set `node`, all of them, computed now (kept for the run), with their caveats. A tree
+//! that is no value of the program (records()) is counted in run.uses before, as the program's values are
 package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node, string op)
 {
     auto source = run.logs.of(node.log.log, op);
@@ -648,11 +649,14 @@ package void letLogsGo(ref ScriptRun run)
     import std.algorithm.comparison : min;
 
     run.logs.release();
-    run.cache = new TreeCache(run.uses);
+    run.cache = cacheOf(run);
     run.tally.bytes -= run._cacheHeld - min(run._cacheKept, run._cacheHeld);
     run._cacheHeld = 0;
     run._cacheKept = 0;
 }
+
+//! @returns a cache for the trees `run` asks of, over the uses its values count
+package TreeCache cacheOf(ref ScriptRun run) => new TreeCache(run.uses);
 
 //! @brief Notes that a set of the program is made of the numbers computed of `node` (set.snapshot())
 package void keepNumbers(ref ScriptRun run, const RecordNode node)
