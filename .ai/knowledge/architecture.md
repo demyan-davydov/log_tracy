@@ -437,7 +437,7 @@ ptable  ←  ptable_text  ←  ui
   (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, `count` and `at`,
   their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
   `notPrecededBy`, `notFollowedBy`; `{undecided: true}` is `Verdict.undecided`), `clockOffsets`
-  (a table). Windows are answered (`mcp/script_answer`, its rows by `AnswerRows` like those of a
+  (a table). Windows are answered (`mcp/script_answer`: each kind of value by `mcp/script_answer_kinds`, an array or an object by `mcp/script_answer_structure`; its rows by `AnswerRows` like those of a
   set and a table) and kept by name like every value. An option true or false of a
   call is read by `script_api.flagOf`.
   `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
