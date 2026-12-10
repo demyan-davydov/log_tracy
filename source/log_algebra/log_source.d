@@ -12,7 +12,7 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.clock : LogClock;
 import log_algebra.log_ref : LogReading;
 import log_algebra.record_node : RecordNode;
-import log_algebra.node_scan : TreeCache;
+import log_algebra.tree_cache : TreeCache;
 import domain.time_search : TimeInterval;
 import log_algebra.grouping : CompiledGrouping;
 import log_algebra.key : CompiledKey;

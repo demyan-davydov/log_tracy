@@ -216,10 +216,9 @@ final class AgentScans : ScanTurns
         }
     }
 
-    //! @brief Runs `scan` as a run that holds the turn from its start to its end, on the pool of the turn: for what
-    //! doesn't cut its scans into portions (tests, and whatever must have the pool to itself)
-    //! @returns true if `scan` ran; false if it left cancelled
-    bool runTurn(scope void delegate(TaskPool pool) scan, scope bool delegate() cancelled = null)
+    // For the tests: runs `scan` as a run that holds the turn from its start to its end, on the pool of the turn
+    // (a scan of the server takes it a portion at a time). True if `scan` ran; false if it left cancelled
+    version (unittest) bool runTurn(scope void delegate(TaskPool pool) scan, scope bool delegate() cancelled = null)
     {
         bool ran;
         const admitted = run((ScanTurns turns) {

@@ -273,7 +273,7 @@ ptable  ←  ptable_text  ←  ui
   of a join the one that settles it more often is run first; a check of one filter, or of a set or a filter,
   is a loop of its own). In `node_scan`
   `runNode` / `countRun` are what a run asks: a node more than one node was built on and a slice are
-  computed first, once for the run (`TreeCache`), unless it reads records, is no slice and the whole tree
+  computed first, once for the run (`TreeCache`, a module of its own, `log_algebra/tree_cache`, so that `log_source` passes it along without the engine), unless it reads records, is no slice and the whole tree
   can have a few records only (a sixteenth of the log at most, in all the trees the node is left in): then
   it stays in the tree, nothing of it cached; a node asked for a part of twice is computed whole; a set past
   the room of the cache (`TreeCache.allow`: what is left of the program's memory, the sets kept for asking again
