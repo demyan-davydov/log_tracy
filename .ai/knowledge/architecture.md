@@ -260,10 +260,11 @@ ptable  ←  ptable_text  ←  ui
   [from, to)) and `slice` (`limit` records by position, from its start or end: a barrier). A node knows
   its log and generation only, so a tree runs on a later reading of its log and finds what was written
   since. A frozen set is a list of records and cuts nothing but itself: the reading of a tree goes as far
-  as it can have records (`node_reading`: `readingOf`, and the less, or the more, minus the first side); `caveatsOf` says
-  what the operations over computed sets would have marked in the result, and the records gone of a frozen
-  set asked as it is or cut. For a wait: a range of the set from the record waited from (never counted
-  as built on it, run with `TreeCache.ofTail`, which computes no shared set whole), `mayGain` and `sliced` (what can be waited for)) and the run of a tree: `node_scan` (`node_bind.bind` to the reading and the
+  as it can have records (`node_reading.readingOf`: and the less, or the more, minus the first side);
+  `node_reading.caveatsOf` says what the operations over computed sets would have marked in the result, and the
+  records gone of a frozen set asked as it is or cut. For a wait: a range of the set from the record waited from
+  (never counted as built on it, run with `TreeCache.ofTail`, which computes no shared set whole),
+  `node_reading.mayGain` and `RecordNode.sliced` (what can be waited for)) and the run of a tree: `node_scan` (`node_bind.bind` to the reading and the
   columns, a chain of `where` bound as one filter, then `scanNode` (all numbers, or the first or last few)
   and `countNode` over blocks of the numbers; the stretch the numbers of a tree can be in is run only),
   `node_plan` (a bound tree, `BoundNode`, planned once: the candidates, the numbers it can have by its sets

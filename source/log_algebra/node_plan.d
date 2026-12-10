@@ -1,4 +1,5 @@
-//! How the records of a tree of record sets bound to a log (log_algebra/node_scan, bind) are found: the plan made of
+//! A tree of record sets bound to a log (BoundNode, by log_algebra/node_bind; span tells the stretch of each node's
+//! numbers as it is bound), and how its records are found: the plan made of
 //! it once (planOf), which is the candidates, the numbers the tree can have by its sets alone, and the check of a
 //! candidate, one formula of the tree's filters and of membership of its sets. Joins of one kind are one term and
 //! their sets one set; a node built on twice is told once. Pure of records: it reads none (log_algebra/node_block
