@@ -62,7 +62,7 @@ BoundNode bind(const RecordNode node, in LogReading current, const(ColumnInfo)[]
 {
     auto uses = new NodeUses; // of this tree alone: a chain of wheres is one filter down to a node built on twice in it
     uses.count(node);
-    auto binder = Binder(readingOf(node, current, where), columns, where, uses);
+    auto binder = Binder.alone(readingOf(node, current, where), columns, where, uses);
     return binder.bound(node, true);
 }
 
@@ -107,14 +107,14 @@ private bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading 
         found = ComputedRecords(reading, positions(heldBy(known.numbers, reading), 0, limit, backward));
         return true;
     }
-    auto binder = Binder(reading, columns, where, cache.uses, cache, &env, current);
+    auto binder = Binder.ofCache(reading, columns, where, cache, &env, current);
     binder.asked = binder.most(node);
     const root = binder.bound(node, true);
     if (binder.stopped)
         return false;
-    if (asked == Asked.apart && root.filtered && binder.past >= Binder.tries)
+    if (asked == Asked.apart && root.filtered && binder.noRoomDepth >= Binder.tries)
     {
-        cache.noteNoRoom(node, binder.past + 1);
+        cache.noteNoRoom(node, binder.noRoomDepth + 1);
         return true;
     }
     const whole = limit == noLimit
@@ -142,12 +142,12 @@ private bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading 
         numbers = RecordNumbers.ofSorted(assumeUnique(scanned));
     }
     if (!complete && whole)
-        cache.noteNoRoom(node, binder.past + 1);
+        cache.noteNoRoom(node, binder.noRoomDepth + 1);
     else if (!complete)
         cache.noteCut(node);
     else if (!node.isLeaf && !cache.keep(node, ComputedRecords(reading, numbers),
             asked == Asked.byCaller && limit == noLimit))
-        cache.noteNoRoom(node, binder.past + 1);
+        cache.noteNoRoom(node, binder.noRoomDepth + 1);
     found = ComputedRecords(reading, positions(numbers, 0, limit, backward));
     return true;
 }
@@ -167,7 +167,7 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
     }
     scope (exit)
         env._taken = null;
-    auto binder = Binder(reading, columns, where, cache.uses, cache, &env, current);
+    auto binder = Binder.ofCache(reading, columns, where, cache, &env, current);
     binder.asked = binder.most(node);
     const root = binder.bound(node, true);
     if (binder.stopped)
@@ -274,16 +274,30 @@ private struct Binder
     LogReading reading;
     const(ColumnInfo)[] columns;
     string where;
-    const(NodeUses) uses; // how many nodes each node is built on: the cache's, or of the tree bound with none (bind)
+    const(NodeUses) uses; // how many nodes each node is built on: the cache's (ofCache), or of the tree bound (alone)
     TreeCache cache; // null: nothing is computed apart
     NodeScanEnv* env;
     LogReading current;
     bool stopped; // a part computed apart stopped: the tree is not to be run
-    uint past; // the most sets of no room lying one on another among the parts of the tree (TreeCache._big)
+    // the most sets of no room lying one on another among the parts of the tree (TreeCache.noRoomDepth)
+    uint noRoomDepth;
     size_t asked = size_t.max; // the most records the tree can have (most of its root)
     private BoundNode[const(RecordNode)] _bound;
     private size_t[const(RecordNode)] _most;
     private Rebindable!(const RecordNode) _heir; // shared in the place of a union with numbers (computedApart)
+
+    // A binder with no cache, by the uses of the tree it binds (bind): nothing computed apart
+    static Binder alone(LogReading reading, const(ColumnInfo)[] columns, string where, const NodeUses uses)
+    {
+        return Binder(reading, columns, where, uses);
+    }
+
+    // A binder of a run (runNode, countRun): by the uses of `cache`, parts shared computed apart and kept in it
+    static Binder ofCache(LogReading reading, const(ColumnInfo)[] columns, string where, TreeCache cache,
+        NodeScanEnv* env, LogReading current)
+    {
+        return Binder(reading, columns, where, cache.uses, cache, env, current);
+    }
 
     // Few records are this part of the log at most: those of one tree, and of all the trees a node is left in
     private enum fewOf = 16;
@@ -347,7 +361,7 @@ private struct Binder
     // stays in the tree is charged for the records the tree can have
     private bool computedApart(const RecordNode node)
     {
-        if (cache is null || !(cache.uses.builtOnTwice(node) || node is _heir.get) || node.isLeaf)
+        if (cache is null || !(uses.builtOnTwice(node) || node is _heir.get) || node.isLeaf)
             return false;
         // A union with a set of numbers (a set kept and what its query finds since: saved) stays in the tree, its
         // other side shared in its place: computed whole, the numbers would be copied
@@ -369,7 +383,8 @@ private struct Binder
         if (cache.tail)
             return false;
         const length = reading.snapshot > reading.first ? reading.snapshot - reading.first : 0;
-        return !cache.chargeAsked(node, asked, length / fewOf);
+        const leftInTree = cache.chargeAsked(node, asked, length / fewOf);
+        return !leftInTree;
     }
 
     // Notes that the tree is built on `node`, a set of no room
@@ -377,7 +392,7 @@ private struct Binder
     {
         import std.algorithm.comparison : max;
 
-        past = max(past, cache.noRoomDepth(node));
+        noRoomDepth = max(noRoomDepth, cache.noRoomDepth(node));
     }
 
     private BoundNode make(const RecordNode node, bool root)

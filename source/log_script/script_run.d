@@ -92,7 +92,7 @@ ScriptOutcome runScript(string code, ScriptHost host, ScriptLimits limits = Scri
 // The run on this thread: the runtime and every handle of JS live on its stack
 private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits limits)
 {
-    import log_script.script_api : cacheOf, install;
+    import log_script.script_api : freshCache, install;
 
     auto runtime = Runtime.create();
     JS_UpdateStackTop(runtime.handle);
@@ -102,7 +102,7 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     auto run = ScriptRun(host.logs, host.stop, limits);
     run.saved = host.saved;
     run.uses = new NodeUses;
-    run.cache = cacheOf(run);
+    run.cache = freshCache(run);
     run.zoneGiven = host.zoneGiven;
     run.openLog = host.openLog;
     run.loading = host.loading;

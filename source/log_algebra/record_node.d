@@ -121,9 +121,9 @@ final class RecordNode
     }
 
     //! @returns a tree of new nodes that holds the records of `node`, for a result kept past its run: a node
-    //!   `instead` gives another for (not null, not the node itself) is rebuilt as that one, its nodes too; a set of numbers that is a slice
-    //!   of a bigger one (RecordNumbers.isPart) gets numbers of its own, so the tree holds no more than its sets. A
-    //!   node of many places is rebuilt once
+    //!   `instead` gives another for (not null) is rebuilt as that one, its nodes too, and one it gives back for itself
+    //!   as any other; a set of numbers that is a slice of a bigger one (RecordNumbers.isPart) gets numbers of its
+    //!   own, so the tree holds no more than its sets. A node of many places is rebuilt once
     static RecordNode rebuiltWith(const RecordNode node, scope const(RecordNode) delegate(const RecordNode) instead)
     {
         return rebuilt(node, instead, 0);
@@ -148,7 +148,7 @@ final class RecordNode
             if (instead !is null)
             {
                 if (auto other = instead(n))
-                    if (other !is n) // a set of a run that is the query kept itself (log_script: saved)
+                    if (other !is n)
                         return copy(other);
             }
             if (auto found = n in made)

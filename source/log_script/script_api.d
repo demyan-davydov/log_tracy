@@ -99,8 +99,9 @@ package struct ScriptRun
 }
 
 //! The sets kept as queries a run read by saved(name), each read once: a memo both ways between a query kept (by
-//! identity: two saved() of one name give one) and the set of the run it was read as. A set the run returns is
-//! kept with the queries it is built on (queryOf), not with their sets of this run
+//! identity: two saved() of one name give one) and the set of the run it was read as. A query cut by a slice is
+//! read as itself: its set is the query, and queryOf gives it back for itself. A set the run returns is kept with the
+//! queries it is built on (queryOf), not with their sets of this run
 package struct KeptQueries
 {
     //! The steps reading a query adds to it (a union with its numbers kept and the start of what came since):
@@ -599,8 +600,8 @@ package void checkPredicate(ref ScriptRun run, const RecordNode node, const Pred
     compile(p, run.logs.outline(node.log.log, op).columns, op);
 }
 
-//! @returns the records of the set `node`, all of them, computed now (kept for the run), with their caveats. A tree
-//! that is no value of the program (records()) is counted in run.uses before, as the program's values are
+//! @returns the records of the set `node`, all of them, computed now (kept for the run), with their caveats. `node`
+//! is a value of the program (records()), or the caller counts it in run.uses first: force counts nothing
 package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node, string op)
 {
     auto source = run.logs.of(node.log.log, op);
@@ -649,14 +650,14 @@ package void letLogsGo(ref ScriptRun run)
     import std.algorithm.comparison : min;
 
     run.logs.release();
-    run.cache = cacheOf(run);
+    run.cache = freshCache(run);
     run.tally.bytes -= run._cacheHeld - min(run._cacheKept, run._cacheHeld);
     run._cacheHeld = 0;
     run._cacheKept = 0;
 }
 
-//! @returns a cache for the trees `run` asks of, over the uses its values count
-package TreeCache cacheOf(ref ScriptRun run) => new TreeCache(run.uses);
+//! @returns a new, empty cache for the trees `run` asks of, over the uses its values count
+package TreeCache freshCache(ref ScriptRun run) => new TreeCache(run.uses);
 
 //! @brief Notes that a set of the program is made of the numbers computed of `node` (set.snapshot())
 package void keepNumbers(ref ScriptRun run, const RecordNode node)
