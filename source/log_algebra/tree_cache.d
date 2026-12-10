@@ -19,6 +19,7 @@ final class TreeCache
     // of such sets lying one on another, itself among them
     private uint[const(RecordNode)] _big;
     private size_t[const(RecordNode)] _asked; // the records a node left in trees was asked about so far
+    private bool[const(RecordNode)] _shedOnce; // given way once (shed): given way again, of no room
     private size_t _bytes;
     private size_t _most = size_t.max; // the bytes the sets kept may take (allow)
 
@@ -99,9 +100,10 @@ final class TreeCache
     }
 
     //! @brief Drops sets kept, in no order, but `spare` and those lent, until `want` bytes are given back or none is
-    //! left to drop: what is kept is only for asking again, and it gives way to what is asked now. A set dropped is
-    //! noted as of no room (noteNoRoom): it stays in the trees, else two sets that fit one at a time would be
-    //! computed whole by turns, the log read again at each question
+    //! left to drop: what is kept is only for asking again, and it gives way to what is asked now. A set dropped once
+    //! is computed whole again when asked; dropped a second time it is of no room, depth 1 unless noted before (what
+    //! lies under it is not known here: a tree it stays in binds those under it, and finds them): two sets that fit
+    //! one at a time would be computed whole by turns, the log read again at each question
     //! @returns the bytes given back
     size_t shed(size_t want, const RecordNode spare)
     {
@@ -119,7 +121,9 @@ final class TreeCache
         foreach (node; dropped)
         {
             _sets.remove(node);
-            if (node !in _big)
+            if (node !in _shedOnce)
+                _shedOnce[node] = true;
+            else if (node !in _big)
                 _big[node] = 1;
         }
         _bytes -= freed;
@@ -168,7 +172,8 @@ final class TreeCache
         _big[node] = over;
     }
 
-    //! @returns how many sets of no room lie one on another in the set of `node`, itself among them; 0 if it had room
+    //! @returns how many sets of no room lie one on another in the set of `node`, itself among them; 0 if it had
+    //!   room and was not given way twice (shed)
     package uint noRoomDepth(const RecordNode node) const => _big.get(node, 0);
 
     //! @returns whether the cache is for the records written since a wait (ofTail): no shared set computed whole
@@ -278,7 +283,7 @@ unittest
     assert(uses.builtOnTwice(a) && uses.builtOnTwice(all));
 }
 
-@("TreeCache.shed: a set dropped is of no room from then on, not computed whole again; those lent and the one spared stay")
+@("TreeCache.shed: a set given way once is computed whole again; given way twice, of no room from then on")
 unittest
 {
     import log_algebra.computed_records : ComputedRecords;
@@ -297,8 +302,14 @@ unittest
     cache.lend(c);
     assert(cache.sheddable == set.bytes * 2, "all but the one lent");
     assert(cache.shed(size_t.max, b) == set.bytes);
-    assert(cache.of(a) is null && cache.noRoomDepth(a) > 0 && !cache.wantsWhole(a), "a given way: it stays in the trees");
+    assert(cache.of(a) is null && cache.noRoomDepth(a) == 0 && cache.wantsWhole(a),
+        "a given way once, for a bigger set: computed whole when asked again");
     assert(cache.of(b) !is null && cache.of(c) !is null, "the one spared, the one lent");
-    assert(cache.wantsWhole(b));
+    cache.keep(a, set, true); // computed whole again
+    assert(cache.shed(size_t.max, a) == set.bytes && cache.of(b) is null);
+    cache.keep(b, set, true);
+    assert(cache.shed(size_t.max, b) == set.bytes && cache.of(a) is null);
+    assert(cache.noRoomDepth(a) > 0 && !cache.wantsWhole(a),
+        "given way twice: two sets fit one at a time, a stays in the trees, not computed whole by turns");
+    assert(cache.wantsWhole(b), "the one kept last stays kept");
 }
-
