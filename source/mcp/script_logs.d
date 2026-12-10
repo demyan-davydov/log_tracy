@@ -1,6 +1,8 @@
 //! ScriptLogs: the logs of one run of a program (mcp/run_script), opened for the engine as it
 //! asks for them (open: a log_algebra/evaluation.LogOpener over SessionLogs.leaseForTime), each
-//! with a lease of its own beside the evaluation's, for the answer to read; a log still loading
+//! with a lease of its own beside the evaluation's, for the answer to read. A wait of the program
+//! lets them go, so that it holds nothing of a stream meanwhile; a log read again takes the lease's
+//! place, and one not read again is leased for the answer alone (leaseAgain). A log still loading
 //! stops the program unless the call reads what is loaded (partial); and what the answer says of
 //! the logs read (mark); each read by the zone given to its file (mcp/log_zones), and a zone a
 //! program gives kept there (giveZone); whether the ring of a stream read needs its room back
@@ -20,11 +22,14 @@ import mcp.logs : LogInfo, SessionLogs;
 import mcp.session : ToolResult;
 import std.typecons : Nullable;
 
-//! A log a run read: as it was when leased, and its records
+//! A log a run read: as it was when last read, and its records
 struct ScriptLog
 {
     LogInfo info;
-    RecordsLease lease;
+    RecordsLease lease; //!< none while not held
+    size_t from, to; //!< the records [from, to) the program computed over, those of the last read
+    bool held; //!< the lease is taken: false after a wait, until it is read or leased again
+    size_t firstTo; //!< the end of the first read: less than `to` for a log that grew over a wait
 }
 
 //! The most logs one program may open (openLog)
@@ -60,6 +65,7 @@ final class ScriptLogs
     private LogInfo[] _byProgram; // those it opened (openLog), as they were then, in that order
     private bool[uint] _partLogs; // read as far as loaded: those waited for records
     private Asked[uint] _askedLoading; // what loading() said last of each log
+    private MonoTime[uint] _waitedAt; // when a wait for each log ended last
     private LogReading[uint] _keptTo; // of the values kept it read: of each log the reading of the shortest snapshot
     private string _home;
     private AgentScans _scans; // gives the places of the waits; null: waits take none
@@ -82,9 +88,10 @@ final class ScriptLogs
         _scans = scans;
     }
 
-    //! @brief The LogOpener of the evaluation of the run
+    //! @brief The LogDescriber of the evaluation of the run: the columns and the clock of a log, no record read,
+    //!   of a log still loading too
     //! @throws CoreException: logClosed for a log the session hasn't; cancelled for a store that
-    //!   didn't serve, a call cancelled, or a log still loading without partial (stoppedByLoad)
+    //!   didn't serve, or a call cancelled
     DescribedLog describe(DocumentId log)
     {
         const info = served(log, () => _logs.describe(log.toInt, _cancelled));
@@ -110,7 +117,8 @@ final class ScriptLogs
             throw internalFault(where, e.msg);
     }
 
-    //! ditto, the log read
+    //! @brief The LogOpener of the evaluation of the run: the log with its records
+    //! @throws CoreException: as describe; cancelled too for a log still loading without partial (stoppedByLoad)
     OpenedLog open(DocumentId log)
     {
         import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
@@ -125,7 +133,18 @@ final class ScriptLogs
             _loading = info;
             throw new CoreException(CoreError(CoreErrorKind.cancelled, where, "log " ~ log.toString ~ " is loading"));
         }
-        _opened ~= ScriptLog(info, lease);
+        auto records = lease.records;
+        auto read = ScriptLog(info, lease, records.first, records.length, true, records.length);
+        bool again;
+        foreach (ref opened; _opened)
+            if (opened.info.id == log)
+            {
+                read.firstTo = opened.firstTo;
+                opened = read;
+                again = true;
+            }
+        if (!again)
+            _opened ~= read;
         watch();
         return OpenedLog(LogRef(log, info.generation), lease, clockOf(info.path));
     }
@@ -175,7 +194,10 @@ final class ScriptLogs
     }
 
     //! @brief Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
-    //! `records` is null. A log waited for its records is read as far as it is loaded
+    //! `records` is null. A log waited for its records is read as far as it is loaded. The logs are let
+    //! go first: the evaluation of the run reads them anew after it (LogSources.release, by the caller). A wait
+    //! soon after the one before of the same log looks only after a poll's pause (its time, if less), as a
+    //! part of the wait (AgentScans.waiting): a program waiting in a loop on a stream (waitFirst) reads it no more often
     //! @returns true if it did; false if the time ran out, or the log won't grow any more
     //! @throws CoreException: logClosed for a log gone; badArgument for one that failed to load; cancelled
     bool wait(DocumentId log, Nullable!size_t records, Duration timeout)
@@ -184,14 +206,28 @@ final class ScriptLogs
         import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
         import std.algorithm.comparison : min;
 
+        letGo();
+        _askedLoading = null; // loading() is asked anew after it
         const deadline = MonoTime.currTime + timeout;
         bool stopped() => _cancelled !is null && _cancelled();
-        bool over() => stopped() || MonoTime.currTime >= deadline;
-        auto found = look(log, records);
+        scope (exit)
+            _waitedAt[log.toInt] = MonoTime.currTime;
+        const ended = log.toInt in _waitedAt;
+        // the pause of a program that waits again at once is a part of the wait: it holds no place
+        const paced = ended !is null && MonoTime.currTime - *ended < pollSlice && timeout > Duration.zero;
+        Nullable!bool found;
+        if (!paced && !stopped)
+            found = look(log, records);
         if (found.isNull && timeout > Duration.zero)
         {
             void poll()
             {
+                if (paced)
+                {
+                    Thread.sleep(min(pollSlice, timeout));
+                    if (!stopped)
+                        found = look(log, records);
+                }
                 while (found.isNull && !stopped)
                 {
                     const left = deadline - MonoTime.currTime; // one look at the clock: a sleep is never negative
@@ -206,17 +242,18 @@ final class ScriptLogs
             if (_scans is null)
                 poll();
             else
-                _scans.waiting(&poll, &over);
+                _scans.waiting(&poll);
         }
         if (stopped)
             throw new CoreException(CoreError(CoreErrorKind.cancelled, "wait", "the wait was cancelled"));
         return !found.isNull && found.get;
     }
 
-    // Whether the wait of wait() is over, and how it ended; null: not yet
+    // Whether the wait of wait() is over, and how it ended; null: not yet. A log read, then read anew, is
+    // closed: what the program found of it no longer holds
     private Nullable!bool look(DocumentId log, Nullable!size_t records)
     {
-        import log_algebra.core_error : badArgument, logClosed;
+        import log_algebra.core_error : badArgument, CoreError, CoreErrorKind, CoreException, logClosed;
         import mcp.logs : NoSuchLog, StoreRefusal, StoreRefused;
 
         LogInfo info;
@@ -228,8 +265,12 @@ final class ScriptLogs
         {
             if (e.why == StoreRefusal.busy)
                 return Nullable!bool.init; // looked at again
-            throw logClosed("wait", e.msg);
+            throw new CoreException(CoreError(CoreErrorKind.cancelled, "wait", e.msg)); // as served() says it
         }
+        if (auto read = find(log))
+            if (info.generation != read.info.generation)
+                throw logClosed("wait", "log " ~ log.toString ~ " was read anew while the program waited: what it "
+                    ~ "found of it no longer holds", "run the program again");
         const state = info.state;
         if (!state.loaded && state.sourceLost)
             throw badArgument("wait", "log " ~ log.toString ~ " failed to load: its source is lost");
@@ -317,6 +358,32 @@ final class ScriptLogs
         return _opened;
     }
 
+    //! @brief Leases again the logs let go by a wait and not read since, for the answer to print their
+    //! records; what the program computed over stays as it was (ScriptLog.from, to). One closed or
+    //! read anew meanwhile stays not held
+    void leaseAgain()
+    {
+        foreach (ref opened; _opened)
+        {
+            if (opened.held)
+                continue;
+            try
+            {
+                LogInfo info;
+                auto lease = _logs.leaseForTime(opened.info.id.toInt, info, _cancelled);
+                if (info.generation != opened.info.generation)
+                    continue;
+                opened.lease = lease;
+                opened.held = true;
+            }
+            catch (Exception)
+            {
+                // closed, or the store busy: its records can't be printed
+            }
+        }
+        watch();
+    }
+
     //! @returns the log `log` if it was read; null otherwise
     const(ScriptLog)* find(DocumentId log) const
     {
@@ -342,7 +409,8 @@ final class ScriptLogs
     //! @brief Says in `result`, if `answered`, the records of each log it computed over, and those the
     //! log has now if it has others: of a log read, as far as the run read it, but no further than a
     //! value kept it read of it was found in (an end to go on from, nothing missed); of a log only
-    //! such values are of, theirs. How far a log was loaded (partial) is said of a failed run too;
+    //! such values are of, theirs. A log read shorter before a wait is said up to where
+    //! (beforeWaitTo): values got then stay as they were. How far a log was loaded (partial) is said of a failed run too;
     //! that a stream goes on, and that a log was read anew (SessionLogs.markSaid), of an answer only
     void mark(ref ToolResult result, bool answered)
     {
@@ -374,7 +442,7 @@ final class ScriptLogs
 
         foreach (ref opened; _opened)
         {
-            const info = opened.info, records = opened.lease.records;
+            const info = opened.info;
             const id = info.id.toInt;
             if (!answered) // nothing was computed
             {
@@ -385,7 +453,7 @@ final class ScriptLogs
                 }
                 continue;
             }
-            const from = records.first, end = records.length;
+            const from = opened.from, end = opened.to;
             size_t nowFrom = from, nowTo = end;
             if (!info.state.loaded || goesOn(info))
             {
@@ -405,6 +473,10 @@ final class ScriptLogs
                 if (kept.log.generation == info.generation && kept.snapshot < to)
                     to = kept.snapshot > from ? kept.snapshot : from; // the head of a stream may be past it
             auto note = range(id, from, to, nowFrom, nowTo);
+            // What the program got before a wait was computed over no more than the first read had
+            const shorter = opened.firstTo < to;
+            if (shorter)
+                ranges[$ - 1]["beforeWaitTo"] = JSONValue(cast(long) opened.firstTo);
             if (!info.state.loaded)
             {
                 note ~= ", as far as it was loaded: " ~ loadStatus(info);
@@ -413,6 +485,9 @@ final class ScriptLogs
             else if (goesOn(info))
                 note ~= ", a stream: more may come";
             addNote(result, note);
+            if (shorter)
+                addNote(result, format!("Log %s: before it waited the program read it up to #%s: what it got then "
+                    ~ "covers no record from there on")(id, opened.firstTo));
         }
         if (answered)
             foreach (id; _keptTo.keys.sort)
@@ -461,19 +536,29 @@ final class ScriptLogs
 
         auto watched = new Watched;
         foreach (ref opened; _opened)
-            watched.records ~= opened.lease.records;
+            if (opened.held)
+                watched.records ~= opened.lease.records;
         atomicStore(_watched, cast(shared) watched);
     }
 
     //! @brief Lets its leases go; again: nothing
     void close()
     {
+        letGo();
+        _opened = null;
+    }
+
+    // Lets the leases go, what was read of the logs kept. Not while a scan reads them (yields)
+    private void letGo()
+    {
         import core.atomic : atomicStore;
 
         atomicStore(_watched, cast(shared Watched) null);
         foreach (ref opened; _opened)
+        {
             destroy(opened.lease);
-        _opened = null;
+            opened.held = false;
+        }
     }
 }
 
@@ -657,6 +742,204 @@ unittest
     assert(rangeText(0, 20, 0, 20) == "computed over records [#0, #20)");
     assert(rangeText(0, 20, 0, 35) == "computed over records [#0, #20); it has [#0, #35) now");
     assert(rangeText(0, 20, 7, 20) == "computed over records [#0, #20); it has [#7, #20) now");
+}
+
+@("ScriptLogs.wait: of one log a poll at most, however soon what is waited for is there; with no time, at once")
+unittest
+{
+    import core.time : MonoTime, seconds;
+
+    auto f = ToolFixture.make("script_logs_pace");
+    scope (exit)
+        f.close();
+    const id = DocumentId(f.openText(10).to!uint);
+    auto logs = new ScriptLogs(f.logs, null, false);
+    scope (exit)
+        logs.close();
+    assert(logs.wait(id, Nullable!size_t(1), 5.seconds));
+    auto at = MonoTime.currTime;
+    assert(logs.wait(id, Nullable!size_t(2), 5.seconds));
+    assert(MonoTime.currTime - at >= pollSlice, "a loop of waits is paced");
+    at = MonoTime.currTime;
+    assert(logs.wait(id, Nullable!size_t(3), Duration.zero), "no time: looked at as it is");
+    assert(MonoTime.currTime - at < pollSlice);
+}
+
+@("ScriptLogs.wait: what is there is told however soon after the wait before, the places of the waits all taken")
+unittest
+{
+    import core.atomic : atomicLoad, atomicOp, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+    import mcp.agent_scans : AgentScans;
+
+    auto f = ToolFixture.make("script_logs_places");
+    scope (exit)
+        f.close();
+    const id = DocumentId(f.openText(10).to!uint);
+    auto logs = new ScriptLogs(f.logs, null, false, null, null, f.scans);
+    scope (exit)
+        logs.close();
+    shared bool done;
+    shared size_t holding;
+    Thread[] others; // runs of other agents, waiting
+    foreach (i; 0 .. AgentScans.maxWaiting)
+        others ~= new Thread({
+            f.scans.run((turns) {
+                f.scans.waiting({
+                    atomicOp!"+="(holding, 1);
+                    while (!atomicLoad(done))
+                        Thread.sleep(1.msecs);
+                });
+            });
+        }).start();
+    scope (exit)
+    {
+        atomicStore(done, true);
+        foreach (other; others)
+            other.join();
+    }
+    while (atomicLoad(holding) < AgentScans.maxWaiting)
+        Thread.sleep(1.msecs);
+    f.scans.run((turns) {
+        assert(logs.wait(id, Nullable!size_t(1), 5.seconds), "there already");
+        assert(logs.wait(id, Nullable!size_t(2), 500.msecs), "there already, right after a wait");
+    });
+}
+
+@("ScriptLogs.wait: a log read, then read anew, is closed: nothing is waited for")
+unittest
+{
+    import core.time : seconds;
+    import domain.log_document : LogDocument;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_core.log_format : FormatChoice;
+    import std.exception : collectException;
+
+    auto f = ToolFixture.make("script_logs_anew");
+    scope (exit)
+        f.close();
+    const id = DocumentId(f.openText(10).to!uint);
+    const path = f.logs.info(id.toInt).path;
+    auto logs = new ScriptLogs(f.logs, null, false);
+    scope (exit)
+        logs.close();
+    logs.open(id);
+    assert(logs.wait(id, Nullable!size_t(1), 5.seconds)); // lets the lease go
+    auto old = f.store.replace(id, new LogDocument(path, FormatChoice.init));
+    destroy(old);
+    auto e = collectException!CoreException(logs.wait(id, Nullable!size_t(1000), 1.seconds));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed, e is null ? "waited" : e.msg);
+}
+
+@("ScriptLogs.wait: a store that didn't serve is a cancel of the engine, not a closed log")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : seconds;
+    import domain.document : Document;
+    import domain.document_store : DocumentStore;
+    import domain.log_document : LogDocument;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_core.log_format : FormatChoice;
+    import mcp.store_thread : QueueStoreThread;
+    import std.exception : collectException;
+
+    auto f = ToolFixture.make("script_logs_wait_refused");
+    scope (exit)
+        f.close();
+    const path = f.logs.info(f.openText(3).to!uint).path;
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto session = new SessionLogs(store, new QueueStoreThread(30.seconds),
+        (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice));
+    const id = session.open(path).id;
+    scope (exit)
+        session.closeAll();
+    session.refuse(); // the session ends
+    auto logs = new ScriptLogs(session, null, false);
+    scope (exit)
+        logs.close();
+    CoreException e;
+    auto call = new Thread({
+        e = collectException!CoreException(logs.wait(id, Nullable!size_t(1000), 1.seconds));
+    });
+    call.start();
+    call.join();
+    assert(e !is null && e.error.kind == CoreErrorKind.cancelled && e.error.message.canFind("stopping"),
+        e is null ? "waited" : e.msg);
+}
+
+@("ScriptLogs.wait: a record that comes while the places of the waits are taken is told at once")
+unittest
+{
+    import core.atomic : atomicLoad, atomicOp, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import mcp.agent_scans : AgentScans;
+
+    auto f = ToolFixture.make("script_logs_no_place");
+    scope (exit)
+        f.close();
+    const stream = f.openStream(10);
+    const id = DocumentId(stream.to!uint);
+    auto logs = new ScriptLogs(f.logs, null, false, null, null, f.scans);
+    scope (exit)
+        logs.close();
+    shared bool done;
+    shared size_t holding;
+    Thread[] others; // runs of other agents, waiting
+    foreach (i; 0 .. AgentScans.maxWaiting)
+        others ~= new Thread({
+            f.scans.run((turns) {
+                f.scans.waiting({
+                    atomicOp!"+="(holding, 1);
+                    while (!atomicLoad(done))
+                        Thread.sleep(1.msecs);
+                });
+            });
+        }).start();
+    scope (exit)
+    {
+        atomicStore(done, true);
+        foreach (other; others)
+            other.join();
+    }
+    while (atomicLoad(holding) < AgentScans.maxWaiting)
+        Thread.sleep(1.msecs);
+    bool came;
+    const started = MonoTime.currTime;
+    auto waiting = new Thread({
+        f.scans.run((turns) { came = logs.wait(id, Nullable!size_t(20), 5.seconds); });
+    }).start();
+    Thread.sleep(100.msecs); // past its first look
+    f.growStream(stream, 10, 20);
+    waiting.join();
+    assert(came && MonoTime.currTime - started < 2.seconds);
+}
+
+@("ScriptLogs.loading: asked anew after a wait for the log")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+
+    auto f = ToolFixture.make("script_logs_asked_anew");
+    scope (exit)
+        f.close();
+    const id = DocumentId(f.openLoading(20).to!uint);
+    auto logs = new ScriptLogs(f.logs, null, false);
+    scope (exit)
+        logs.close();
+    assert(logs.loading(id));
+    while (!f.logs.info(id.toInt).state.loaded)
+    {
+        f.store.dispatchEvents();
+        Thread.sleep(1.msecs);
+    }
+    assert(logs.wait(id, Nullable!size_t.init, 5.seconds));
+    assert(!logs.loading(id), "what it said before the wait is not kept");
 }
 
 @("ScriptLogs.mark: every log read is said with the records computed over, a file loaded too")

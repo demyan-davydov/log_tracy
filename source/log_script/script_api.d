@@ -41,6 +41,7 @@ import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMet
 import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
     loadingMethod, logRecordsMethod, logsFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod, logToJsonMethod, notOfLogMethod, numberMethod, setLogMethod, setOnlyMethods,
     setTimeZoneMethod, timeKindMethod, timeZoneMethod;
+import log_script.script_wait : waitFirstMethod;
 import quickjs_ng;
 import std.typecons : Nullable;
 import utils.portable_regex : PortableRegex, RegexNode = Node;
@@ -81,6 +82,7 @@ package struct ScriptRun
     ScriptClasses classes;
     TreeCache cache; //!< what the run has computed of its sets
     private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
+    private size_t _cacheKept; // of those, of the numbers snapshot() made sets of: they live on past the cache
     ScriptResult delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
     DocumentId delegate(string path) openLog; //!< opens a log (ScriptHost.openLog); may be null
@@ -133,6 +135,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!withinMethod("within").method!precededByMethod("precededBy").method!followedByMethod("followedBy")
         .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
         .method!clockOffsetsMethod("clockOffsets").method!blocksMethod("blocks").method!gapRunsMethod("gapRuns")
+        .method!waitFirstMethod("waitFirst")
         .method!(refusedToJsonMethod!JsRecords)("toJSON").build();
     auto log = context.defineClass!JsLog("Log");
     log.method!logRecordsMethod("records").method!numberMethod("number").method!logCountMethod("count")
@@ -522,6 +525,7 @@ package void checkPredicate(ref ScriptRun run, const RecordNode node, const Pred
 package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node, string op)
 {
     auto source = run.logs.of(node.log.log, op);
+    allowCache(run);
     const found = source.scanTree(node, run.cache, noLimit, Direction.forward, op);
     holdCache(run);
     return Caveated!ComputedRecords(found, caveatsOf(node, found.reading));
@@ -534,11 +538,14 @@ package Caveated!size_t counted(ref ScriptRun run, const RecordNode node, string
     auto source = run.logs.of(node.log.log, op);
     const used = run.tally.bytes + ComputedRecords.sizeof;
     const room = used < run.limits.valueBytes ? (run.limits.valueBytes - used) / uint.sizeof : 0;
+    allowCache(run);
     const found = source.scanTree(node, run.cache, room < noLimit - 1 ? room + 1 : noLimit, Direction.forward, op);
     holdCache(run);
     if (found.numbers.length <= room)
         return Caveated!size_t(found.numbers.length, caveatsOf(node, found.reading));
+    allowCache(run);
     const all = source.countTree(node, run.cache, op);
+    holdCache(run);
     return Caveated!size_t(all.count, caveatsOf(node, all.reading));
 }
 
@@ -546,12 +553,40 @@ package Caveated!size_t counted(ref ScriptRun run, const RecordNode node, string
 package Caveated!(Nullable!RecordRef) recordAt(ref ScriptRun run, const RecordNode node, size_t k, string op)
 {
     auto source = run.logs.of(node.log.log, op);
+    allowCache(run);
     const found = source.scanTree(node, run.cache, k + 1, Direction.forward, op);
     holdCache(run);
     Nullable!RecordRef record;
     if (k < found.numbers.length)
         record = RecordRef(found.reading.log, found.numbers.at(k));
     return Caveated!(Nullable!RecordRef)(record, caveatsOf(node, found.reading));
+}
+
+//! @brief Before a wait: the logs are let go (LogSources.release) and what was computed of their sets is
+//! dropped, so the program sees them as they are after it. The memory of what is dropped is given back,
+//! but for the numbers sets of the program were made of (keepNumbers)
+package void letLogsGo(ref ScriptRun run)
+{
+    import std.algorithm.comparison : min;
+
+    run.logs.release();
+    run.cache = new TreeCache;
+    run.tally.bytes -= run._cacheHeld - min(run._cacheKept, run._cacheHeld);
+    run._cacheHeld = 0;
+    run._cacheKept = 0;
+}
+
+//! @brief Notes that a set of the program is made of the numbers computed of `node` (set.snapshot())
+package void keepNumbers(ref ScriptRun run, const RecordNode node)
+{
+    run._cacheKept += run.cache.lend(node);
+}
+
+// Tells the cache of the run what is left of the memory of the program, before a set is computed
+private void allowCache(ref ScriptRun run)
+{
+    const most = run.limits.valueBytes;
+    run.cache.allow(run.tally.bytes < most ? most - run.tally.bytes : 0);
 }
 
 // Counts the memory of the sets the run keeps since the last time

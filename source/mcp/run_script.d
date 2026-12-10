@@ -112,12 +112,24 @@ private string description(Duration time, size_t tableRows)
         ~ "machine; it stays in the session, the answer names it with its id. A program opens 8 at most\n"
         ~ "  log.waitLoaded({timeout})  waits until a log is loaded; log.waitRecords(n, {timeout}) until it has records "
         ~ "up to #n-1 (a stream, a log loading), which is then read as far as loaded. timeout in milliseconds, 60000 "
-        ~ "at most and by default. true: it did; false: the time ran out, or the log won't grow any more. Wait "
-        ~ "before the first value of the log is asked for: the sets may be described before. log.loading(): true "
-        ~ "while it loads (a stream: while what it had at first is read; growing() tells whether more may come). count(), growing() and firstRecordNumber() read the log, as every "
-        ~ "value of it does: a wait after them is refused, and on a log still loading they stop the program unless "
-        ~ "partial is passed. Open and wait first, read after: a stream read meanwhile may "
-        ~ "need its room back\n"
+        ~ "at most and by default. true: it did; false: the time ran out, or the log won't grow any more. "
+        ~ "log.loading(): true while it loads (a stream: while what it had at first is read; growing() tells whether "
+        ~ "more may come). count(), growing() and firstRecordNumber() read the log, as every value of it does: on a "
+        ~ "log still loading they stop the program unless partial is passed\n"
+        ~ "  set.waitFirst({timeout})   the first record of a set; while it has none, waits for one to be written "
+        ~ "(a stream, a log being written), looking at what is new alone; null if the time ran out or none can come. "
+        ~ "A set with records already answers at once: wait for those after a record seen, "
+        ~ "errors.after(seen).waitFirst(). Not of a set cut by first, last or slice, nor of one found already "
+        ~ "(snapshot(), saved(), a group, timeRange, within, precededBy and the like, spans.starts() and ends(), "
+        ~ "timeRangeBootMs of a log whose time is since boot) or before a record\n"
+        ~ "After a wait (waitFirst, waitLoaded, waitRecords) the program sees every log as it is by then: a set "
+        ~ "described before counts what came since, count() may differ and positions move if the head of a stream "
+        ~ "went. Numbers, records and tables you got stay as they were, and a set found already (as above) is "
+        ~ "a list of those records: errors.difference(old) are the errors new since, all.difference(old) every "
+        ~ "record but those. The range of an answer is of the last read of a log; if it was shorter before a wait, the "
+        ~ "answer says up to where it was read then: go on from there for what you got before the wait. "
+        ~ "While it waits the program holds no log: a stream may take the room of its earlier "
+        ~ "records, and the answer says if some are gone\n"
         ~ "  set.log()                  the log of a set\n"
         ~ "A set is a description: no record is read until a value is asked of it (count(), at(), rank(), a time, a "
         ~ "table, the return), and then the whole chain is done at once: where(p).count() builds no list, "
@@ -132,8 +144,8 @@ private string description(Duration time, size_t tableRows)
         ~ "  re(\"pattern\", \"flags\")     a regular expression of the portable dialect; flags i, s, m\n"
         ~ "  p.and(q), p.or(q), p.not() predicates joined\n"
         ~ "  set.slice(offset, limit)   `limit` records of a set from the position `offset`: to page through it\n"
-        ~ "  set.snapshot()             the records of a set read now, as a set of its own: a set built of very many "
-        ~ "steps (a loop that grows it) has to be fixed on the way\n"
+        ~ "  set.snapshot()             the records of a set read now, as a set of its own, a list of those records: "
+        ~ "it grows no more; a set built of very many steps (a loop that grows it) has to be fixed on the way\n"
         ~ "  set.first(p, n), set.last(p, n) the first / last n (1 if left out) records of a set p matches; the "
         ~ "scan stops at them\n"
         ~ "  a.union(b), a.intersection(b), a.difference(b) the records of a or b, of both, of a and not b: sets of "
@@ -389,8 +401,10 @@ package final class ScriptRunner
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
             throw new ToolError("the server is stopping: the program was cancelled");
         const shape = AnswerShape(rows, AnswerShape.init.maxChars, _settings.budget, _zone);
+        if (outcome.ok)
+            scriptLogs.leaseAgain(); // those a wait let go, for their records to be printed
         auto result = outcome.ok ? valueAnswer(outcome.result, scriptLogs,
-            (log) => evaluation.of(log, "answer").reading.clock, shape, stop)
+            (log) => evaluation.outline(log, "answer").clock, shape, stop)
             : errorAnswer(outcome.error, script);
         if (name !is null && outcome.ok && !result.isError)
             noteSaved(result, name, keep(name, outcome.result));
@@ -604,6 +618,204 @@ unittest
     assert(!came.isError && came.structured["value"].integer == 1, came.text);
 }
 
+@("run_script: after a wait the answer prints a record come since, and the range is of the last read")
+unittest
+{
+    auto f = Fixture.make("wait_answer");
+    scope (exit)
+        f.close();
+    const stream = timedStream(f);
+    const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
+        ~ "log.waitRecords(20, {timeout: 5000}); return had === 10 && log.count() === 20 ? log.records().at(15) : 'no';";
+    const result = whileWaiting(f, Fixture.program(program), stream, () => growTimed(f, stream));
+    assert(!result.isError && result.text.startsWith("Record #15 of log " ~ stream), result.text);
+    assert(result.text.canFind("can0"), result.text);
+    const ranges = result.structured["ranges"].array;
+    assert(ranges.length == 1 && ranges[0]["to"].integer == 20, result.structured.toString);
+}
+
+@("run_script: a log read before a wait and not after it: the range is of what was read, what it has now said")
+unittest
+{
+    auto f = Fixture.make("wait_unread");
+    scope (exit)
+        f.close();
+    const stream = timedStream(f);
+    const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
+        ~ "log.waitRecords(20, {timeout: 5000}); return had;";
+    const result = whileWaiting(f, Fixture.program(program), stream, () => growTimed(f, stream));
+    assert(!result.isError && result.structured["value"].integer == 10, result.text);
+    const ranges = result.structured["ranges"].array;
+    assert(ranges.length == 1 && ranges[0]["to"].integer == 10 && ranges[0]["now"]["to"].integer == 20,
+        result.structured.toString);
+    assert("beforeWaitTo" !in ranges[0].object, "the range says it already");
+}
+
+@("run_script: a log read before a wait and again after it: the answer says up to where it was read before")
+unittest
+{
+    auto f = Fixture.make("wait_before");
+    scope (exit)
+        f.close();
+    const stream = timedStream(f);
+    const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
+        ~ "log.waitRecords(20, {timeout: 5000}); log.firstRecordNumber(); return had;";
+    const result = whileWaiting(f, Fixture.program(program), stream, () => growTimed(f, stream));
+    assert(!result.isError && result.structured["value"].integer == 10, result.text);
+    const range = result.structured["ranges"].array[0];
+    assert(range["to"].integer == 20 && "beforeWaitTo" in range.object && range["beforeWaitTo"].integer == 10,
+        result.structured.toString);
+    assert(result.text.canFind("before it waited") && result.text.canFind("up to #10"), result.text);
+}
+
+@("run_script: a program waiting holds nothing of a stream: its ring takes the room, and the answer says what is gone")
+unittest
+{
+    auto f = Fixture.make("wait_room");
+    scope (exit)
+        f.close();
+    const stream = timedStream(f);
+    const program = "const log = logs(" ~ stream ~ "), old = log.records().snapshot(); log.setTimeZone(0); "
+        ~ "log.waitRecords(20, {timeout: 5000}); return old;";
+    const result = whileWaiting(f, Fixture.program(program), stream, () {
+        assert(f.trimStream(stream, 5) == 5, "the waiting program holds it");
+        growTimed(f, stream);
+    });
+    assert(!result.isError && result.text.startsWith("5 records of log " ~ stream), result.text);
+    assert("goneBefore" in result.structured && result.structured["goneBefore"].integer == 5,
+        result.structured.toString);
+}
+
+@("run_script: a record taken before a wait and gone since is said to be gone")
+unittest
+{
+    auto f = Fixture.make("wait_gone_record");
+    scope (exit)
+        f.close();
+    const stream = timedStream(f);
+    const program = "const log = logs(" ~ stream ~ "), first = log.records().at(0); log.setTimeZone(0); "
+        ~ "log.waitRecords(20, {timeout: 5000}); return first;";
+    const result = whileWaiting(f, Fixture.program(program), stream, () {
+        assert(f.trimStream(stream, 5) == 5);
+        growTimed(f, stream);
+    });
+    assert(!result.isError && result.text.startsWith("Record #0 of log " ~ stream ~ ": gone"), result.text);
+    assert("goneBefore" in result.structured && result.structured["goneBefore"].integer == 5,
+        result.structured.toString);
+}
+
+@("run_script: a record of a log closed while the program waited can't be shown: logClosed, not an empty answer")
+unittest
+{
+    auto f = Fixture.make("wait_closed");
+    scope (exit)
+        f.close();
+    const text = f.openText(5);
+    const stream = timedStream(f);
+    const program = "const first = logs(" ~ text ~ ").records().at(0), log = logs(" ~ stream ~ "); "
+        ~ "log.setTimeZone(0); log.waitRecords(20, {timeout: 5000}); return first;";
+    const result = whileWaiting(f, Fixture.program(program), stream, () {
+        f.logs.close(text.to!uint);
+        growTimed(f, stream);
+    });
+    assert(result.isError && result.structured["error"]["kind"].str == "logClosed"
+            && result.text.canFind("while the program waited"), result.text);
+}
+
+@("run_script: spans of a log closed while the program waited can't be shown: logClosed, not an internal error")
+unittest
+{
+    auto f = Fixture.make("wait_closed_spans");
+    scope (exit)
+        f.close();
+    const a = f.open("a.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#AA\n(1700000002.500000) can0 123#BB\n")
+        .to!string;
+    f.call(Fixture.program(`return logs(` ~ a ~ `).records().blocks(text(re("AA")), text(re("BB")));`, `"name": "b"`));
+    const stream = timedStream(f);
+    const program = `const s = saved("b"), log = logs(` ~ stream ~ `); log.setTimeZone(0); `
+        ~ `log.waitRecords(20, {timeout: 5000}); return s;`;
+    const result = whileWaiting(f, Fixture.program(program), stream, () {
+        f.logs.close(a.to!uint);
+        growTimed(f, stream);
+    });
+    assert(result.isError && result.structured["error"]["kind"].str == "logClosed"
+            && result.text.canFind("while the program waited"), result.text);
+}
+
+@("run_script: what names records of a log read anew while the program waited can't be shown: logClosed")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : FormatChoice;
+    import std.path : buildPath;
+    import core.thread : Thread;
+    import core.time : MonoTime;
+
+    // spans, a table of record sets, a record kept though the log is read again after the wait
+    string[] shown;
+    foreach (i, returned; ["spans", "table", "(old.records().count(), first)", "[1, {spans}]"])
+    {
+        auto f = Fixture.make("wait_reread_" ~ i.to!string);
+        scope (exit)
+            f.close();
+        const a = f.open("a.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#AA\n(1700000002.500000) can0 123#BB\n")
+            .to!string;
+        const stream = timedStream(f);
+        const program = `const old = logs(` ~ a ~ `), spans = old.records().blocks(text(re("AA")), text(re("BB"))), `
+            ~ `table = old.records().groupBy(re("#(..)"), 1), first = old.records().at(0), log = logs(` ~ stream ~ `); `
+            ~ `log.setTimeZone(0); log.waitRecords(20, {timeout: 5000}); return ` ~ returned ~ `;`;
+        const result = whileWaiting(f, Fixture.program(program), stream, () {
+            auto before = f.store.replace(DocumentId(a.to!uint),
+                new LogDocument(buildPath(f.folder, "a.log"), FormatChoice.init));
+            destroy(before);
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (!f.logs.info(a.to!uint).state.loaded && MonoTime.currTime < deadline)
+            {
+                f.store.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+            growTimed(f, stream);
+        });
+        if (!result.isError || result.structured["error"]["kind"].str != "logClosed")
+            shown ~= returned ~ ": " ~ result.text;
+    }
+    assert(shown.length == 0, shown.to!string);
+}
+
+@("run_script: waitFirst gives the record that comes while it waits; null if none does in time")
+unittest
+{
+    auto f = Fixture.make("wait_first");
+    scope (exit)
+        f.close();
+    const stream = timedStream(f);
+    const program = "const log = logs(" ~ stream ~ "), s = log.records(), seen = s.at(s.count() - 1); "
+        ~ "log.setTimeZone(0); return s.after(seen).waitFirst({timeout: 5000});";
+    const came = whileWaiting(f, Fixture.program(program), stream, () => growTimed(f, stream));
+    assert(!came.isError && came.text.startsWith("Record #10 of log " ~ stream), came.text);
+    assert(came.structured["ranges"].array[0]["to"].integer == 20, came.structured.toString);
+    const none = f.call(Fixture.program(`return logs(` ~ stream ~ `).records().after(19).waitFirst({timeout: 300});`));
+    assert(!none.isError && none.structured["kind"].str == "null", none.structured.toString);
+    assert(none.structured["ranges"].array[0]["to"].integer == 20, "looked as far as that");
+}
+
+@("run_script: waitFirst of a finished file with nothing to find is null at once")
+unittest
+{
+    import core.time : MonoTime, seconds;
+
+    auto f = Fixture.make("wait_first_file");
+    scope (exit)
+        f.close();
+    const id = f.openText(10);
+    const at = MonoTime.currTime;
+    const result = f.call(Fixture.program(
+            `return logs(` ~ id ~ `).records().where(text(re("nothing"))).waitFirst({timeout: 50000});`));
+    assert(!result.isError && result.structured["kind"].str == "null", result.text);
+    assert(MonoTime.currTime - at < 10.seconds);
+}
+
 @("run_script: a record set answers its count and first rows, as many as asked")
 unittest
 {
@@ -694,6 +906,36 @@ version (unittest)
         import formats.can.candump : CandumpFormat;
 
         return f.openStream(cast(const(ubyte)[]) canLines([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), 10, new CandumpFormat());
+    }
+
+    // Runs `program` on a thread of its own and does `meanwhile` while it waits: it gives the stream a zone
+    // right before its wait, which marks it
+    private ToolResult whileWaiting(ref Fixture f, string program, string stream, scope void delegate() meanwhile)
+    {
+        import core.thread : Thread;
+
+        f.settings.time = 20.seconds;
+        const path = f.logs.info(stream.to!uint).path;
+        ToolResult result;
+        auto call = new Thread({ result = f.call(program); });
+        call.start();
+        while (f.zones.of(path).isNull && call.isRunning)
+            Thread.sleep(1.msecs);
+        if (!f.zones.of(path).isNull)
+        {
+            Thread.sleep(100.msecs); // into the wait
+            meanwhile();
+        }
+        call.join();
+        return result;
+    }
+
+    // Writes the records [10, 20) of the stream of timedStream
+    private void growTimed(ref Fixture f, string stream)
+    {
+        import domain.index.test_store : canLines;
+
+        f.growStream(stream, cast(const(ubyte)[]) canLines([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]), 20);
     }
 
     private ToolResult roomAsked(ref Fixture f, string program, string stream)
@@ -1261,12 +1503,14 @@ unittest
     assert(!text.canFind("every record of log n"));
 }
 
-@("run_script: its description tells what reads a log before a wait, and the ranges of kept values and errors")
+@("run_script: its description tells the waits, what a set found is after one, and the ranges of kept values and errors")
 unittest
 {
     const text = description(10.seconds, 1000);
-    foreach (word; ["growing() and firstRecordNumber() read the log", "found in", "An error names no ranges"])
+    foreach (word; ["set.waitFirst({timeout})", "After a wait", "a list of those records", "found in",
+            "An error names no ranges"])
         assert(text.canFind(word), word);
+    assert(!text.canFind("a wait after them is refused"), "a program may wait after a value");
 }
 
 @("run_script: its description tells setTimeZone and timeZone")

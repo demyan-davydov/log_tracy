@@ -10,8 +10,8 @@ import log_algebra.core_error : badArgument;
 import log_algebra.value : Moment;
 import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
-import log_script.script_api : checkPredicate, clockNow, force, guarded, JsRecords, plain, plainNull, position,
-    records, ScriptRun;
+import log_script.script_api : checkPredicate, clockNow, force, guarded, JsRecords, keepNumbers, plain,
+    plainNull, position, records, ScriptRun;
 import log_script.script_kinds : bootColumnOf, bootNsOf, bootRange, momentOf;
 import quickjs_ng;
 
@@ -124,8 +124,12 @@ package Value snapshotMethod(Context context, ref JsRecords self, scope Value[] 
         if (args.length != 0)
             throw badArgument("snapshot", "it takes no arguments",
                 "set.snapshot(): the records of the set as they are now, a set of its own");
-        // Its numbers are the run's already (TreeCache, or the set it was read of): not counted again
         const found = force(run, self.node, "snapshot");
+        // A slice of the numbers of a bigger set would keep them all once a wait drops that set: a copy, counted
+        if (found.value.numbers.isPart)
+            return records(context, run, Caveated!ComputedRecords(found.value.compacted, found.caveats));
+        // Its numbers are the run's already (TreeCache, or the set it was read of): not counted again
+        keepNumbers(run, self.node);
         return records(context, run, RecordNode.of(found.value, found.caveats));
     });
 }
