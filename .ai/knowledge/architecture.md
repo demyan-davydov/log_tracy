@@ -367,7 +367,7 @@ ptable  ←  ptable_text  ←  ui
   promise turns an interrupt into a rejection; the stop is looked at after the program too. A
   string of a program is measured before it is copied to D (`stringBytes`) and counted in
   `valueBytes`.
-  `saved(name)` reads a value the host keeps (`ScriptHost.saved`, a delegate: `log_script` knows
+  `saved(name)` (`log_script/script_saved`) reads a value the host keeps (`ScriptHost.saved`, a delegate: `log_script` knows
   no store, MCP or session): a set is judged by the log of this run when read
   (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation); one kept
   with its query is that set united with its query over the records written since (`RecordNode.tailOf`:
