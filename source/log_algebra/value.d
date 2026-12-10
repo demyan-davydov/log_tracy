@@ -97,9 +97,9 @@ immutable(LogRef)[] logsOf(const Value value)
         (const TimeWindows _) => (immutable(LogRef)[]).init);
 }
 
-//! @returns the readings `value` was found in, each with the snapshot of its log: of a set, of spans,
-//!   of the sets of the cells of a table, of the logs whose times made windows; none for a scalar (a
-//!   record is of no snapshot) and a table of values
+//! @returns the readings of the records `value` holds, each with the snapshot of its log: of a set, of
+//!   spans, of the sets of the cells of a table; none for a scalar (a record is of no snapshot), a table of
+//!   values and windows (times, of no records: the logs they were made of may be gone or read anew)
 const(LogReading)[] readingsOf(const Value value)
 {
     import log_algebra.table : eachSet;
@@ -110,7 +110,7 @@ const(LogReading)[] readingsOf(const Value value)
             const(LogReading)[] found;
             eachSet(table, (ref const ComputedRecords set) { found ~= set.reading; });
             return found;
-        }, (const SpanSet s) => s.readings, (const TimeWindows w) => w.sources);
+        }, (const SpanSet s) => s.readings, (const TimeWindows _) => null);
 }
 
 //! @returns `value` in memory of its own, to be kept: a cut of a bigger set is no slice of its

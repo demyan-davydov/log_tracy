@@ -152,9 +152,14 @@ struct RecordNumbers
             const from = positionOf(low), to = positionOf(high);
             return ofSorted(_numbers[from .. to]);
         }
+        if (low > uint.max)
+            return RecordNumbers.init;
+        // From the first run that reaches `low`, found by a binary search: a block of a scan cuts a set of many runs
         RunsBuilder builder;
-        foreach (run; _runs)
+        foreach (run; _runs[runEndingAtOrAfter(_runs, 0, cast(uint) low) .. $])
         {
+            if (run.first >= high)
+                break;
             const first = run.first < low ? low : run.first;
             const last = run.last < high - 1 ? run.last : high - 1;
             if (first <= last)
@@ -715,6 +720,23 @@ unittest
     assert(complement(some, all).length == 97);
     assert(subtract(runs(0, uint.max), runs(1, uint.max)).array == [0], "at the end of the range");
     assert(unite(runs(0, 3), runs(4, 9)).array == runs(0, 9).array && unite(runs(0, 3), runs(4, 9)).byRuns);
+}
+
+@("RecordNumbers.cut: of many runs, the same numbers as of them written out, wherever it starts and ends")
+unittest
+{
+    import std.conv : to;
+
+    Run[] many;
+    foreach (i; 0 .. 100)
+        many ~= Run(i * 10 + 2, i * 10 + 5);
+    const byRuns = RecordNumbers.ofRuns(many);
+    const written = RecordNumbers.of(byRuns.array);
+    foreach (low; [0, 2, 5, 6, 12, 497, 992, 995, 996, 2000])
+        foreach (length; [0, 1, 3, 4, 10, 37, 5000])
+            assert(byRuns.cut(low, low + length).array == written.cut(low, low + length).array,
+                low.to!string ~ " " ~ length.to!string);
+    assert(byRuns.cut(ulong(uint.max) + 1, ulong.max).empty && byRuns.cut(992, ulong.max).length == 4);
 }
 
 @("RecordNumbers.cut: its numbers from one to another, runs and written numbers alike")

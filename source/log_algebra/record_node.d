@@ -45,6 +45,7 @@ final class RecordNode
     immutable ulong to; //!< range: past the last number
     immutable size_t depth; //!< how deep the tree is: 1 for a leaf
     const(RecordNode)[] sources; //!< where, range, slice: its source; and, or, minus: the two, in the order written
+    immutable bool reads; //!< some node of the tree is a `where`: its records have to be read
 
     // How many nodes were built on this one: one built on twice is computed once for them all (node_scan)
     private size_t _uses;
@@ -69,12 +70,15 @@ final class RecordNode
         this.from = from;
         this.to = to;
         size_t deepest;
+        bool reading = kind == NodeKind.where;
         foreach (source; sources)
         {
             deepest = max(deepest, source.depth);
+            reading = reading || source.reads;
             ++(cast(RecordNode) source)._uses;
         }
         this.depth = deepest + 1;
+        this.reads = reading;
     }
 
     //! @returns true if more than one node was built on this one
@@ -306,6 +310,17 @@ unittest
     const twice = RecordNode.where(base, word("c"));
     RecordNode.unite(twice, twice);
     assert(twice.shared_, "the two sides of one node");
+}
+
+@("RecordNode: whether it reads records, told without reading one")
+unittest
+{
+    const all_ = RecordNode.all(log1);
+    const set = RecordNode.of(ComputedRecords(LogReading(log1, 100), RecordNumbers.of([1, 2, 3])));
+    const found = RecordNode.where(all_, word("a"));
+    assert(!all_.reads && !set.reads && found.reads && !RecordNode.range(set, 0, 9).reads);
+    assert(RecordNode.slice(found, 0, 5).reads && RecordNode.unite(set, found).reads);
+    assert(!RecordNode.subtract(all_, set).reads);
 }
 
 @("RecordNode: and, or, minus of two nodes: the two sources in the order written")

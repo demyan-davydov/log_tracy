@@ -1,15 +1,12 @@
 //! A tree of record sets (log_algebra/record_node) run on the records of a log: bound to the reading of the log and
 //! to its columns (bind), then scanned for the numbers it holds (scanNode: all of them, or the first or last few) or
-//! counted (countNode), without the numbers of a step in between. The numbers are cut into blocks (domain/index/
-//! block_loop's frame, utils/parallel_scan's turns), and in each block the tree is a chain of cursors over the numbers
-//! of the block that hand them out a batch at a time (BatchCursor), so a limit stops the scan after the block that
-//! reached it and a set leads the records a filter looks at. A record is decoded once for the chain of a block: a
-//! one-record cache (BlockContext) is shared by its filters. A `where` of a `where` is bound as one filter, so a
-//! chain decodes once however long it is.
-//! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache), a node more
-//! than one node was built on is computed once for them all, a tree of no filter is told by its numbers alone, no
-//! record read and no turn taken.
-//! The cursors read through Records only, from the threads of the pool: the caller keeps the log open until it returns.
+//! counted (countNode). A `where` of a `where` is bound as one filter. The numbers are cut into blocks
+//! (domain/index/block_loop's frame, utils/parallel_scan's turns), so a limit stops the scan after the block that
+//! reached it; the tree is planned once (log_algebra/node_plan) and each block runs the plan (log_algebra/node_block).
+//! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache). A node more than
+//! one node was built on is computed once for them all, unless it reads records and the tree can have a few records
+//! only: then it stays in the tree. A tree of no filter is told by its numbers alone, no record read, no turn taken.
+//! The blocks read through Records only, from the threads of the pool: the caller keeps the log open until it returns.
 module log_algebra.node_scan;
 
 import domain.index.block_loop : scanBlockLength, ScanProgress, stopCheckRecords;
@@ -17,12 +14,12 @@ import domain.index.record_store : Records;
 import log_algebra.computed_records : ComputedRecords, heldBy;
 import log_algebra.log_ref : LogReading;
 import log_algebra.log_source : Direction, noLimit;
-import log_algebra.numbers : NumberCursor, RecordNumbers;
+import log_algebra.node_block : BlockContext, BlockRun;
+import log_algebra.node_plan : BoundNode, Plan, planOf;
+import log_algebra.numbers : RecordNumbers;
 import log_algebra.predicate : compile, Predicate;
 import log_algebra.record_node : NodeKind, readingOf, RecordNode;
-import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
-import log_core.log_message : LogMessage;
 import utils.parallel_scan : Portions, ScanStop, ScanTurns;
 
 import std.parallelism : TaskPool;
@@ -37,6 +34,7 @@ struct NodeScanEnv
     ScanProgress progress; //!< counts the positions of the blocks done; null: none
     ScanTurns turns; //!< the run goes in portions (utils/parallel_scan); null: in one go on `pool`
     shared(size_t)* decodes; //!< counts the records decoded, for a test; null: none
+    shared(size_t)* checks; //!< counts the filters run on records, for a test; null: none
 
     // `cancelled`, or what never is
     private bool delegate() cancel() const
@@ -49,27 +47,14 @@ struct NodeScanEnv
 
 private bool never() => false;
 
-//! A tree bound to a reading of its log and the columns of the log: the filters compiled, the numbers cut to the
-//! reading. Read-only once made: its blocks use it from many threads at once
-final class BoundNode
-{
-    NodeKind kind;
-    LogReading reading; //!< of the tree: of the log now, cut by its frozen sets (every node has it)
-    RecordNumbers numbers; //!< numbers
-    LogFilter!wchar filter; //!< where
-    BoundNode[] sources;
-    ulong from; //!< range
-    ulong to; //!< range
-    bool filtered; //!< some node of the tree has a filter: its records have to be read
-    size_t lo, hi; //!< the numbers of the tree are in [lo, hi): a set of a few numbers is run over their stretch only
-}
-
-//! The sets a run has computed of the nodes of its trees, so that none is computed twice. Of one reading of each
-//! log: an evaluation's. Not thread-safe: the thread of the run alone
+//! The sets a run has computed of the nodes of its trees, so that none computed whole is computed again, and how
+//! many records each shared node left in a tree was asked about. Of one reading of each log: an evaluation's. Not
+//! thread-safe: the thread of the run alone
 final class TreeCache
 {
     private ComputedRecords[const(RecordNode)] _sets;
     private bool[const(RecordNode)] _cut; // asked for a part of: computed whole when asked again
+    private size_t[const(RecordNode)] _asked; // the records a node left in trees was asked about so far
     private size_t _bytes;
 
     //! @returns the bytes of the sets kept
@@ -116,6 +101,7 @@ bool runNode(ref NodeScanEnv env, const RecordNode node, in LogReading current, 
         return true;
     }
     auto binder = Binder(reading, columns, where, cache, &env, current);
+    binder.asked = binder.most(node);
     const root = binder.bound(node, true);
     if (binder.stopped)
         return false;
@@ -153,6 +139,7 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
         return true;
     }
     auto binder = Binder(reading, columns, where, cache, &env, current);
+    binder.asked = binder.most(node);
     const root = binder.bound(node, true);
     if (binder.stopped)
         return false;
@@ -203,7 +190,9 @@ private RecordNumbers numbersOf(const BoundNode node) pure nothrow
 }
 
 // Binds the nodes of a tree to one reading, each once. With a cache, what is computed apart (a slice, a node built
-// on more than once) is run first (runNode) and stands in the bound tree as its numbers
+// on more than once) is run first (runNode) and stands in the bound tree as its numbers. A shared node that reads
+// records is left in the tree instead if the whole tree can have a few records only: computing it whole would read
+// the log for those few. Left so for more than a few records in all, it is computed whole after all
 private struct Binder
 {
     LogReading reading;
@@ -213,7 +202,12 @@ private struct Binder
     NodeScanEnv* env;
     LogReading current;
     bool stopped; // a part computed apart stopped: the tree is not to be run
+    size_t asked = size_t.max; // the most records the tree can have (most of its root)
     private BoundNode[const(RecordNode)] _bound;
+    private size_t[const(RecordNode)] _most;
+
+    // Few records are this part of the log at most: those of one tree, and of all the trees a node is left in
+    private enum fewOf = 16;
 
     BoundNode bound(const RecordNode node, bool root)
     {
@@ -224,10 +218,61 @@ private struct Binder
         return result;
     }
 
-    // True if `node` stands apart from the tree built on it: computed already, or to be computed once
-    private bool apart(const RecordNode node)
+    // The most records `node` can have, told without reading one: those of its set if it is computed
+    size_t most(const RecordNode node)
     {
-        return cache !is null && ((node in cache._sets) !is null || (node.shared_ && !node.isLeaf));
+        import std.algorithm.comparison : min;
+
+        if (auto found = node in _most)
+            return *found;
+        const length = reading.snapshot > reading.first ? reading.snapshot - reading.first : 0;
+        size_t result = length;
+        if (cache !is null && (node in cache._sets) !is null)
+            result = cache._sets[node].numbers.length;
+        else
+            final switch (node.kind)
+            {
+            case NodeKind.all:
+                break;
+            case NodeKind.numbers:
+                result = node.numbers.length;
+                break;
+            case NodeKind.where:
+            case NodeKind.minus:
+                result = most(node.sources[0]);
+                break;
+            case NodeKind.range:
+                result = cast(size_t) min(ulong(most(node.sources[0])), node.to > node.from ? node.to - node.from : 0);
+                break;
+            case NodeKind.slice:
+                result = min(node.limit, most(node.sources[0]));
+                break;
+            case NodeKind.and:
+                result = min(most(node.sources[0]), most(node.sources[1]));
+                break;
+            case NodeKind.or:
+                const a = most(node.sources[0]), b = most(node.sources[1]);
+                result = a >= length || b >= length - a ? length : a + b;
+                break;
+            }
+        _most[node] = result;
+        return result;
+    }
+
+    // True if `node`, not computed yet, is to be computed once, apart from the tree built on it. A shared node that
+    // stays in the tree is charged for the records the tree can have
+    private bool computedApart(const RecordNode node)
+    {
+        if (cache is null || !node.shared_ || node.isLeaf)
+            return false;
+        if (!node.reads)
+            return true;
+        const length = reading.snapshot > reading.first ? reading.snapshot - reading.first : 0;
+        const before = cache._asked.get(node, 0);
+        if (before + asked > length / fewOf)
+            return true;
+        cache._asked[node] = before + asked;
+        return false;
     }
 
     private BoundNode make(const RecordNode node, bool root)
@@ -250,7 +295,7 @@ private struct Binder
                 stopped = true;
             return leaf(positions(found.numbers, node.offset, node.limit, node.backward));
         }
-        if (!root && apart(node))
+        if (!root && computedApart(node))
         {
             ComputedRecords found;
             if (!runNode(*env, node, current, columns, cache, noLimit, Direction.forward, where, found))
@@ -270,11 +315,12 @@ private struct Binder
         }
         else if (node.kind == NodeKind.where)
         {
-            // A chain of wheres is one filter, down to the first node computed apart
+            // A chain of wheres is one filter, down to the first node built on elsewhere too or computed already
             const(Predicate)[] predicates = [node.predicate];
             const(RecordNode) next(const RecordNode of) => of.sources[0];
             Rebindable!(const RecordNode) source = next(node);
-            while (source.kind == NodeKind.where && !apart(source))
+            while (source.kind == NodeKind.where && !source.shared_
+                && (cache is null || (source.get in cache._sets) is null))
             {
                 predicates = source.predicate ~ predicates;
                 source = next(source);
@@ -360,6 +406,7 @@ bool scanNode(ref NodeScanEnv env, const BoundNode root, size_t limit, Direction
     if (limit == 0 || length == 0)
         return true;
     const backward = direction == Direction.backward;
+    const plan = planOf(root);
     uint[][] pieces; // forward: ascending; backward: the last block first
     size_t held;
     bool waitCancelled() => env.records.givesUp(env.cancel);
@@ -367,7 +414,7 @@ bool scanNode(ref NodeScanEnv env, const BoundNode root, size_t limit, Direction
         (size_t lo, size_t hi, uint[] room, ScanStop stop) {
             // The positions [lo, hi) from the start, or from the end
             const from = backward ? length - hi : lo, to = backward ? length - lo : hi;
-            return blockNumbers(env, root, cast(uint)(first + from), cast(uint)(first + to), room, stop);
+            return blockNumbers(env, plan, cast(uint)(first + from), cast(uint)(first + to), room, stop);
         },
         (size_t done, const(uint)[] block) {
             if (env.records.givesUp(env.cancel)) // the block may have given up: nothing of it is taken
@@ -401,10 +448,11 @@ bool countNode(ref NodeScanEnv env, const BoundNode root, out size_t count)
     if (length == 0)
         return true;
     bool waitCancelled() => env.records.givesUp(env.cancel);
+    const plan = planOf(root);
     return parallelFold!size_t(length, scanBlockLength,
         (size_t lo, size_t hi, ScanStop stop) {
             uint[stopCheckRecords] room;
-            return blockNumbers(env, root, cast(uint)(first + lo), cast(uint)(first + hi), room[], stop, true);
+            return blockNumbers(env, plan, cast(uint)(first + lo), cast(uint)(first + hi), room[], stop, true);
         },
         (size_t done, ref size_t block) {
             count += block;
@@ -413,13 +461,13 @@ bool countNode(ref NodeScanEnv env, const BoundNode root, out size_t count)
 }
 
 // The numbers of the tree in [lo, hi), ascending, put in the start of `room` (room for them all, or for a batch when
-// they are only counted) and how many: the cursors of the tree are drained a batch at a time. At each batch the block
+// they are only counted) and how many: the block is run a batch at a time. At each batch the block
 // gives up if the scan has stopped (a cancel, the records lost, a stopped scan): nothing it found is delivered then
-private size_t blockNumbers(ref NodeScanEnv env, const BoundNode root, uint lo, uint hi, uint[] room, ScanStop stop,
+private size_t blockNumbers(ref NodeScanEnv env, in Plan plan, uint lo, uint hi, uint[] room, ScanStop stop,
     bool onlyCount = false)
 {
     auto block = BlockContext(env.records, env.cancel);
-    auto cursor = cursorOf(root, &block, lo, hi);
+    auto run = BlockRun(plan, &block, lo, hi);
     size_t n, total;
     for (;;)
     {
@@ -427,7 +475,7 @@ private size_t blockNumbers(ref NodeScanEnv env, const BoundNode root, uint lo, 
             break;
         auto batch = onlyCount ? room : room[n .. n + (room.length - n < stopCheckRecords ? room.length - n
                     : stopCheckRecords)];
-        const got = cursor.fill(batch);
+        const got = run.fill(batch);
         if (!onlyCount)
             n += got;
         total += got;
@@ -445,336 +493,13 @@ private size_t blockNumbers(ref NodeScanEnv env, const BoundNode root, uint lo, 
 
         atomicOp!"+="(*env.decodes, block.decodes);
     }
+    if (env.checks !is null)
+    {
+        import core.atomic : atomicOp;
+
+        atomicOp!"+="(*env.checks, block.checks);
+    }
     return onlyCount ? total : n;
-}
-
-// The records of a block (a stretch of numbers a thread scans): the record decoded last, which the filters of the
-// chain share, and how many were decoded
-private struct BlockContext
-{
-    Records records;
-    LogMessage!wchar message;
-    uint decoded = uint.max;
-    bool decodedOk;
-    size_t decodes;
-    bool delegate() cancelled;
-    bool stopped; // the block gave up: nothing it found is delivered, its filters match no more
-
-    @disable this(this);
-
-    this(Records records, bool delegate() cancelled)
-    {
-        this.records = records;
-        this.cancelled = cancelled;
-    }
-
-    // The message of the record `n`, decoded if it is not the one in the slot; false if it can't be decoded
-    bool decode(uint n)
-    {
-        if (stopped)
-            return false;
-        if (decoded != n)
-        {
-            if (decodes % stopCheckRecords == stopCheckRecords - 1 && records.givesUp(cancelled))
-            {
-                stopped = true;
-                return false;
-            }
-            decoded = n;
-            decodedOk = records.decode(n, message);
-            ++decodes;
-        }
-        return decodedOk;
-    }
-}
-
-// A cursor over the numbers of a tree in a block: a call hands out a batch, not a number
-private interface BatchCursor
-{
-    // Puts the next numbers in `room`, ascending; returns how many: fewer than `room.length` only at the end
-    size_t fill(uint[] room);
-
-    // The next numbers are those from `n` on (it never goes back)
-    void skipTo(uint n);
-}
-
-// The cursor of the tree over the numbers [lo, hi)
-private BatchCursor cursorOf(const BoundNode node, BlockContext* block, uint lo, uint hi)
-{
-    final switch (node.kind)
-    {
-    case NodeKind.slice:
-        assert(false, "bound trees have no slice");
-    case NodeKind.all:
-        return new RangeCursor(lo, hi);
-    case NodeKind.numbers:
-        return new NumbersCursor(node.numbers, lo, hi);
-    case NodeKind.where:
-        return new WhereCursor(cursorOf(node.sources[0], block, lo, hi), block, node.filter);
-    case NodeKind.range:
-        // The numbers of its source over its part of the block
-        const from = node.from < lo ? lo : node.from < hi ? cast(uint) node.from : hi;
-        const to = node.to < hi ? cast(uint) node.to : hi;
-        return cursorOf(node.sources[0], block, from, to < from ? from : to);
-    case NodeKind.and:
-        return new AndCursor(cursorOf(node.sources[0], block, lo, hi), cursorOf(node.sources[1], block, lo, hi));
-    case NodeKind.or:
-        return new OrCursor(cursorOf(node.sources[0], block, lo, hi), cursorOf(node.sources[1], block, lo, hi));
-    case NodeKind.minus:
-        return new MinusCursor(cursorOf(node.sources[0], block, lo, hi), cursorOf(node.sources[1], block, lo, hi));
-    }
-}
-
-private final class RangeCursor : BatchCursor
-{
-    private uint _at, _end;
-
-    this(uint lo, uint hi)
-    {
-        _at = lo;
-        _end = hi;
-    }
-
-    override size_t fill(uint[] room)
-    {
-        size_t n;
-        while (n < room.length && _at < _end)
-            room[n++] = _at++;
-        return n;
-    }
-
-    override void skipTo(uint n)
-    {
-        if (n > _at)
-            _at = n < _end ? n : _end;
-    }
-}
-
-private final class NumbersCursor : BatchCursor
-{
-    private NumberCursor _cursor;
-    private uint _end;
-
-    this(RecordNumbers numbers, uint lo, uint hi)
-    {
-        _cursor = numbers.cursor;
-        _cursor.advance(lo);
-        _end = hi;
-    }
-
-    override size_t fill(uint[] room)
-    {
-        size_t n;
-        while (n < room.length && !_cursor.empty && _cursor.front < _end)
-        {
-            room[n++] = _cursor.front;
-            _cursor.popFront();
-        }
-        return n;
-    }
-
-    override void skipTo(uint n)
-    {
-        _cursor.advance(n);
-    }
-}
-
-// The numbers of its source that a filter matches
-private final class WhereCursor : BatchCursor
-{
-    private BatchCursor _source;
-    private BlockContext* _block;
-    private const(LogFilter!wchar) _filter;
-    private uint[candidates] _candidates;
-
-    private enum candidates = 256;
-
-    this(BatchCursor source, BlockContext* block, const(LogFilter!wchar) filter)
-    {
-        _source = source;
-        _block = block;
-        _filter = filter;
-    }
-
-    override size_t fill(uint[] room)
-    {
-        size_t n;
-        while (n < room.length)
-        {
-            const want = room.length - n < candidates ? room.length - n : candidates;
-            const got = _source.fill(_candidates[0 .. want]);
-            foreach (candidate; _candidates[0 .. got])
-                if (_block.decode(candidate) && _filter.matches(_block.message))
-                    room[n++] = candidate;
-            if (got < want || _block.stopped)
-                break;
-        }
-        return n;
-    }
-
-    override void skipTo(uint n)
-    {
-        _source.skipTo(n);
-    }
-}
-
-// A cursor of a tree read a number at a time, from a batch it keeps (`empty`, `front`, `popFront` are a few
-// instructions, no virtual call). After a skip the first batch is small, so what was read ahead of a skip that wastes it
-// is not much: the batch doubles to its size while the reads go on
-private struct Buffered
-{
-    private enum size = 64, first = 8;
-
-    private BatchCursor _source;
-    private uint[size] _buffer;
-    private size_t _at, _length, _want;
-
-    @disable this(this);
-
-    this(BatchCursor source)
-    {
-        _source = source;
-        _want = first;
-        refill();
-    }
-
-    bool empty() const => _at >= _length;
-    uint front() const => _buffer[_at];
-
-    void popFront()
-    {
-        if (++_at >= _length)
-            refill();
-    }
-
-    // To the first number at or after `n`
-    void skipTo(uint n)
-    {
-        while (_at < _length && _buffer[_at] < n)
-            ++_at;
-        if (_at < _length)
-            return;
-        _source.skipTo(n);
-        _want = first;
-        refill();
-    }
-
-    private void refill()
-    {
-        _length = _source.fill(_buffer[0 .. _want]);
-        _at = 0;
-        if (_want < size)
-            _want *= 2;
-    }
-}
-
-// The numbers both sources have: each leaps to the other's number
-private final class AndCursor : BatchCursor
-{
-    private Buffered _a, _b;
-
-    this(BatchCursor a, BatchCursor b)
-    {
-        _a = Buffered(a);
-        _b = Buffered(b);
-    }
-
-    override size_t fill(uint[] room)
-    {
-        size_t n;
-        while (n < room.length && !_a.empty && !_b.empty)
-        {
-            const x = _a.front, y = _b.front;
-            if (x == y)
-            {
-                room[n++] = x;
-                _a.popFront();
-                _b.popFront();
-            }
-            else if (x < y)
-                _a.skipTo(y);
-            else
-                _b.skipTo(x);
-        }
-        return n;
-    }
-
-    override void skipTo(uint n)
-    {
-        _a.skipTo(n);
-        _b.skipTo(n);
-    }
-}
-
-// The numbers of either source, once each
-private final class OrCursor : BatchCursor
-{
-    private Buffered _a, _b;
-
-    this(BatchCursor a, BatchCursor b)
-    {
-        _a = Buffered(a);
-        _b = Buffered(b);
-    }
-
-    override size_t fill(uint[] room)
-    {
-        size_t n;
-        while (n < room.length && (!_a.empty || !_b.empty))
-        {
-            if (_b.empty || (!_a.empty && _a.front < _b.front))
-            {
-                room[n++] = _a.front;
-                _a.popFront();
-            }
-            else
-            {
-                const y = _b.front;
-                room[n++] = y;
-                _b.popFront();
-                if (!_a.empty && _a.front == y)
-                    _a.popFront();
-            }
-        }
-        return n;
-    }
-
-    override void skipTo(uint n)
-    {
-        _a.skipTo(n);
-        _b.skipTo(n);
-    }
-}
-
-// The numbers of the first source the second doesn't have: the second leaps to each number of the first
-private final class MinusCursor : BatchCursor
-{
-    private Buffered _a, _b;
-
-    this(BatchCursor a, BatchCursor b)
-    {
-        _a = Buffered(a);
-        _b = Buffered(b);
-    }
-
-    override size_t fill(uint[] room)
-    {
-        size_t n;
-        while (n < room.length && !_a.empty)
-        {
-            const x = _a.front;
-            _b.skipTo(x);
-            if (_b.empty || _b.front != x)
-                room[n++] = x;
-            _a.popFront();
-        }
-        return n;
-    }
-
-    override void skipTo(uint n)
-    {
-        _a.skipTo(n);
-    }
 }
 
 version (unittest)
@@ -799,15 +524,15 @@ version (unittest)
     import std.range : iota;
     import utils.portable_regex : PortableRegex;
 
-    private immutable log1 = LogRef(DocumentId(1), 1);
+    package immutable log1 = LogRef(DocumentId(1), 1);
 
-    private Predicate has(string text)
+    package Predicate has(string text)
     {
         return Predicate.matching(null, PortableRegex.parse(text, ""));
     }
 
     // The tree evaluated the plain way: a set of numbers at a time, every record decoded for each `where`
-    private uint[] naive(const RecordNode node, Records records, in LogReading reading)
+    package uint[] naive(const RecordNode node, Records records, in LogReading reading)
     {
         final switch (node.kind)
         {
@@ -856,11 +581,12 @@ version (unittest)
     import core.time : Duration, msecs;
 
     // The environment to run trees on `records` on a pool of two threads
-    private struct Env
+    package struct Env
     {
         TaskPool pool;
         NodeScanEnv env;
         shared size_t* decodes; // on the heap: the env is moved after it is made
+        shared size_t* checks;
         bool* stop;
         ScanProgress progress;
 
@@ -869,12 +595,14 @@ version (unittest)
         this(Records records)
         {
             decodes = new shared size_t;
+            checks = new shared size_t;
             stop = new bool;
             pool = new TaskPool(2);
             auto flag = stop;
             progress = new ScanProgress;
             env = NodeScanEnv(records, () => *flag, pool, progress);
             env.decodes = decodes;
+            env.checks = checks;
         }
 
         ~this()
@@ -899,7 +627,7 @@ version (unittest)
         }
     }
 
-    enum bigLog = 3 * scanBlockLength + 777; // four blocks, the last one short
+    package enum bigLog = 3 * scanBlockLength + 777; // four blocks, the last one short
 }
 
 @("scanNode: every record of the reading, from its first to its snapshot")
@@ -1019,10 +747,158 @@ unittest
     uint[] few;
     foreach (i; 0 .. 20)
         few ~= cast(uint)(i * 2500 + 3);
-    const sparse = RecordNode.intersect(RecordNode.of(ComputedRecords(reading, RecordNumbers.of(few))),
-        RecordNode.where(everything, has("line")));
-    assert(env.count(sparse, reading) == 20);
-    assert(*env.decodes < bigLog / 10, "the set leads, the filter looks at its neighbours only: " ~ (*env.decodes).to!string);
+    const set = RecordNode.of(ComputedRecords(reading, RecordNumbers.of(few)));
+    assert(env.count(RecordNode.intersect(set, RecordNode.where(everything, has("line"))), reading) == 20);
+    assert(*env.decodes == 20, "the records of the set alone: " ~ (*env.decodes).to!string);
+
+    *env.decodes = 0;
+    assert(env.count(RecordNode.intersect(set, RecordNode.where(everything, has("40123"))), reading) == 0);
+    assert(*env.decodes == 20, "of a filter that matches next to nothing too: " ~ (*env.decodes).to!string);
+}
+
+@("scanNode: a filter joined with a few records reads those records alone, whatever it finds of them")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([14, 20, 40_123])));
+    const one = RecordNode.where(everything, has("40123")); // one record of the log
+    const some = RecordNode.where(everything, has("0123")); // four
+    const nodes = [
+        RecordNode.intersect(one, few),
+        RecordNode.intersect(few, one),
+        RecordNode.subtract(few, one),
+        RecordNode.intersect(RecordNode.intersect(one, some), few),
+        RecordNode.intersect(few, RecordNode.unite(one, some)),
+        RecordNode.intersect(few, RecordNode.subtract(some, one)),
+        RecordNode.subtract(few, RecordNode.unite(one, some)),
+        RecordNode.intersect(RecordNode.range(one, 15, ulong.max), few),
+        RecordNode.where(RecordNode.intersect(few, one), has("line")),
+        RecordNode.unite(RecordNode.intersect(one, few), RecordNode.subtract(few, some)),
+    ];
+    foreach (i, node; nodes)
+    {
+        const name = "tree " ~ i.to!string;
+        const expected = naive(node, records, reading);
+        *env.decodes = 0;
+        assert(env.count(node, reading) == expected.length, name);
+        assert(*env.decodes <= 3, name ~ ", counted: " ~ (*env.decodes).to!string);
+        *env.decodes = 0;
+        assert(env.scan(node, reading) == expected, name);
+        assert(*env.decodes <= 3, name ~ ", scanned: " ~ (*env.decodes).to!string);
+        const n = expected.length ? 1 : 0;
+        assert(env.scan(node, reading, 1, Direction.forward) == expected[0 .. n], name);
+        assert(env.scan(node, reading, 1, Direction.backward) == expected[$ - n .. $], name);
+    }
+}
+
+@("scanNode: a filter less most of the log reads what is left")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
+    const most = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(0, 39_999)])));
+    const rest = RecordNode.subtract(sevens, most);
+    assert(env.scan(rest, reading) == naive(rest, records, reading));
+    assert(*env.decodes == bigLog - 40_000, (*env.decodes).to!string);
+}
+
+@("scanNode: of two filters joined, the one that settles more records is run first, whichever was written first")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const common = RecordNode.where(everything, has("line"));
+    const rare = RecordNode.where(everything, has("40123"));
+    const nodes = [
+        RecordNode.intersect(common, rare), RecordNode.intersect(rare, common),
+        RecordNode.unite(common, rare), RecordNode.unite(rare, common),
+        RecordNode.subtract(rare, common), RecordNode.intersect(RecordNode.intersect(common, rare), common),
+    ];
+    foreach (i, node; nodes)
+    {
+        const expected = naive(node, records, reading);
+        *env.checks = 0;
+        assert(env.count(node, reading) == expected.length, "tree " ~ i.to!string);
+        assert(*env.checks < bigLog + bigLog / 100, "tree " ~ i.to!string ~ ": " ~ (*env.checks).to!string);
+    }
+}
+
+@("runNode: a shared filter joined with a few records is left in the tree however many times it is used")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([14, 20, 40_123])));
+    const one = RecordNode.where(RecordNode.all(log1), has("40123"));
+    Rebindable!(const RecordNode) tree = RecordNode.intersect(few, one);
+    foreach (i; 0 .. 30)
+        tree = RecordNode.unite(tree, RecordNode.intersect(few, one));
+    assert(runOf(env, tree, reading) == [40_123]);
+    assert(*env.decodes <= 3 && *env.checks <= 3, (*env.decodes).to!string ~ " " ~ (*env.checks).to!string);
+}
+
+@("scanNode: a shared filter reached both as a requirement and as an alternative is run on a record once")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const sevens = RecordNode.where(everything, has("seven"));
+    const ones = RecordNode.where(everything, has("line 1"));
+    const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([14, 21, 28])));
+    const tree = RecordNode.intersect(RecordNode.intersect(few, RecordNode.unite(sevens, ones)), sevens);
+    assert(runOf(env, tree, reading) == [14, 21, 28]);
+    assert(*env.checks == 3, (*env.checks).to!string);
+}
+
+@("runNode: a filter over a set computed and found few leads a shared filter")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const rare = RecordNode.where(everything, has("0123"));
+    const sevens = RecordNode.where(everything, has("seven"));
+    const narrower = RecordNode.where(rare, has("line"));
+    const one = RecordNode.intersect(sevens, narrower);
+    const other = RecordNode.subtract(narrower, sevens);
+    auto cache = new TreeCache;
+    const kept = runOf(env, rare, reading, cache);
+    *env.decodes = 0;
+    assert(countOf(env, one, reading, cache) + countOf(env, other, reading, cache) == kept.length);
+    assert(cache.of(sevens) is null && *env.decodes <= 3 * kept.length, (*env.decodes).to!string);
+}
+
+@("scanNode: filters joined with filters read a record once for them all")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const sevens = RecordNode.where(everything, has("seven"));
+    const ones = RecordNode.where(everything, has("line 1"));
+    const nodes = [
+        RecordNode.intersect(sevens, ones), RecordNode.unite(sevens, ones), RecordNode.subtract(ones, sevens),
+        RecordNode.where(RecordNode.unite(sevens, ones), has("2")),
+        RecordNode.intersect(RecordNode.unite(sevens, ones), RecordNode.subtract(ones, sevens)),
+    ];
+    foreach (i, node; nodes)
+    {
+        *env.decodes = 0;
+        assert(env.scan(node, reading) == naive(node, records, reading), "tree " ~ i.to!string);
+        assert(*env.decodes <= bigLog, "tree " ~ i.to!string ~ ": " ~ (*env.decodes).to!string);
+    }
 }
 
 @("scanNode: in portions, on the pool of the turns: the same records, a turn given back each time")
@@ -1102,65 +978,124 @@ unittest
     assert(env.scan(RecordNode.of(ComputedRecords(reading)), reading).length == 0, "no numbers: nothing");
 }
 
-@("scanNode: random trees of wheres, sets, and, or, minus, slices: the plain evaluation's records, counted, limited")
-unittest
+version (unittest)
 {
     import std.random : Mt19937, uniform;
 
+    // Random trees over the records of `reading`: sets few and long, filters common and rare, ranges, and the trees
+    // made before taken again (shared nodes); with `slices`, slices too
+    private struct RandomTrees
+    {
+        LogReading reading;
+        Mt19937 rng;
+        bool slices;
+        const(RecordNode)[] made;
+
+        const(RecordNode) leaf()
+        {
+            final switch (uniform(0, 5, rng))
+            {
+            case 0:
+                return RecordNode.of(ComputedRecords(reading, RecordNumbers.of(
+                        iota(0, 6).map!(_ => cast(uint) uniform(0, bigLog, rng)).array.sort.uniq.array)));
+            case 1:
+                const from = cast(uint) uniform(0, bigLog - 2000, rng);
+                return RecordNode.of(ComputedRecords(reading,
+                        RecordNumbers.ofRuns([Run(from, from + uniform(0, 1500, rng))])));
+            case 2, 3:
+                return RecordNode.all(log1);
+            case 4: // many runs, as a set of records less a filter's is held
+                const step = cast(uint) uniform(5, 200, rng);
+                return RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns(
+                        iota(0u, cast(uint)(bigLog / step)).map!(i => Run(i * step, i * step + step / 2)).array)));
+            }
+        }
+
+        private Predicate word()
+        {
+            static immutable words = ["seven", "line 1", "line 2", "3", "14", "9 seven", "0123", "40123"];
+            return has(words[uniform(0, words.length, rng)]);
+        }
+
+        const(RecordNode) tree(int depth)
+        {
+            if (depth == 0)
+                return leaf();
+            const node = grown(depth);
+            made ~= node;
+            return node;
+        }
+
+        private const(RecordNode) grown(int depth)
+        {
+            switch (uniform(0, slices ? 9 : 8, rng))
+            {
+            case 0:
+                return RecordNode.where(tree(depth - 1), word);
+            case 1:
+                return RecordNode.intersect(tree(depth - 1), tree(depth - 1));
+            case 2:
+                return RecordNode.unite(tree(depth - 1), tree(depth - 1));
+            case 3:
+                return RecordNode.subtract(tree(depth - 1), tree(depth - 1));
+            case 4:
+                return RecordNode.where(RecordNode.where(tree(depth - 1), word), word);
+            case 5:
+                const from = uniform(0, bigLog, rng);
+                return RecordNode.range(tree(depth - 1), from, from + uniform(0, 30_000, rng));
+            case 6, 7:
+                return made.length ? made[uniform(0, made.length, rng)] : leaf();
+            default:
+                return RecordNode.slice(tree(depth - 1), uniform(0, 20, rng), uniform(0, 200, rng),
+                    uniform(0, 2, rng) == 1);
+            }
+        }
+    }
+}
+
+@("scanNode: random trees of wheres, sets, ranges, and, or, minus: the plain evaluation's records, counted, limited")
+unittest
+{
     auto records = storeOf(bigLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
-    auto rng = Mt19937(20_261_209);
-    auto everything = RecordNode.all(log1);
-    const words = ["seven", "line 1", "line 2", "3", "14", "9 seven"];
-
-    RecordNode leaf()
+    auto trees = RandomTrees(reading, Mt19937(20_261_209));
+    foreach (round; 0 .. 60)
     {
-        final switch (uniform(0, 4, rng))
-        {
-        case 0:
-            return RecordNode.of(ComputedRecords(reading, RecordNumbers.of(
-                    iota(0, 6).map!(_ => cast(uint) uniform(0, bigLog, rng)).array.sort.uniq.array)));
-        case 1:
-            const from = cast(uint) uniform(0, bigLog - 2000, rng);
-            return RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(from, from + uniform(0, 1500, rng))])));
-        case 2, 3:
-            return everything;
-        }
-    }
-
-    RecordNode tree(int depth)
-    {
-        if (depth == 0)
-            return leaf();
-        final switch (uniform(0, 6, rng))
-        {
-        case 0:
-            return RecordNode.where(tree(depth - 1), has(words[uniform(0, words.length, rng)]));
-        case 1:
-            return RecordNode.intersect(tree(depth - 1), tree(depth - 1));
-        case 2:
-            return RecordNode.unite(tree(depth - 1), tree(depth - 1));
-        case 3:
-            return RecordNode.subtract(tree(depth - 1), tree(depth - 1));
-        case 4:
-            return RecordNode.where(RecordNode.where(tree(depth - 1), has(words[uniform(0, words.length, rng)])),
-                has(words[uniform(0, words.length, rng)]));
-        case 5:
-            return leaf();
-        }
-    }
-
-    foreach (round; 0 .. 40)
-    {
-        const node = tree(uniform(1, 4, rng));
+        const node = trees.tree(uniform(1, 4, trees.rng));
         const expected = naive(node, records, reading);
         assert(env.scan(node, reading) == expected, "tree " ~ round.to!string);
         assert(env.count(node, reading) == expected.length, "count of tree " ~ round.to!string);
-        const limit = cast(size_t) uniform(0, 30, rng);
+        const limit = cast(size_t) uniform(0, 30, trees.rng);
         const n = limit < expected.length ? limit : expected.length;
         assert(env.scan(node, reading, limit, Direction.forward) == expected[0 .. n], "first of tree " ~ round.to!string);
         assert(env.scan(node, reading, limit, Direction.backward) == expected[$ - n .. $], "last of tree " ~ round.to!string);
+    }
+}
+
+@("runNode: random trees with slices and shared parts, one cache for them all: the plain evaluation's records")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    LogReading cut = LogReading(log1, 40_000);
+    cut.first = 5000;
+    foreach (reading; [LogReading(log1, records.length), cut])
+    {
+        auto trees = RandomTrees(reading, Mt19937(20_261_210), true);
+        auto cache = new TreeCache;
+        foreach (round; 0 .. 60)
+        {
+            const node = trees.tree(uniform(1, 5, trees.rng));
+            const expected = naive(node, records, reading);
+            const limit = cast(size_t) uniform(1, 30, trees.rng);
+            const n = limit < expected.length ? limit : expected.length;
+            const name = "tree " ~ round.to!string ~ " of " ~ reading.snapshot.to!string;
+            assert(runOf(env, node, reading, cache, limit, Direction.forward) == expected[0 .. n], "first of " ~ name);
+            assert(runOf(env, node, reading, cache, limit, Direction.backward) == expected[$ - n .. $], "last of " ~ name);
+            assert(countOf(env, node, reading, cache) == expected.length, "count of " ~ name);
+            assert(runOf(env, node, reading, cache) == expected, name);
+        }
     }
 }
 
@@ -1280,6 +1215,109 @@ unittest
         s = RecordNode.unite(s, RecordNode.where(s, has("line")));
     assert(runOf(env, s, reading).length == 15);
     assert(countOf(env, s, reading) == 15);
+}
+
+@("runNode: a shared filter joined with a few records is not computed whole: those records are read")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([14, 20, 40_123])));
+    const one = RecordNode.where(everything, has("40123"));
+    const narrower = RecordNode.where(one, has("line"));
+    const tree = RecordNode.unite(RecordNode.intersect(one, few), RecordNode.subtract(few, one));
+    auto cache = new TreeCache;
+    assert(runOf(env, tree, reading, cache) == [14, 20, 40_123]);
+    assert(*env.decodes <= 3, "both uses: " ~ (*env.decodes).to!string);
+    assert(cache.of(one) is null, "a part of it was looked at: nothing of it is kept");
+    *env.decodes = 0;
+    assert(runOf(env, RecordNode.intersect(few, narrower), reading, cache) == [40_123]);
+    assert(*env.decodes <= 3, "a filter of a shared filter: " ~ (*env.decodes).to!string);
+    *env.decodes = 0;
+    assert(countOf(env, RecordNode.intersect(few, one), reading, cache) == 1);
+    assert(*env.decodes <= 3, "counted: " ~ (*env.decodes).to!string);
+
+    // Joined with most of the log, it is computed whole, once
+    *env.decodes = 0;
+    const most = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(0, 40_000)])));
+    assert(runOf(env, RecordNode.intersect(most, one), reading, cache).length == 0);
+    assert(cache.of(one) !is null && *env.decodes == bigLog, (*env.decodes).to!string);
+}
+
+@("runNode: a shared slice joined with a few records is found once: its source is not read to its end")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([0, 7, 20])));
+    const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
+    const first = RecordNode.slice(sevens, 0, 2);
+    const tree = RecordNode.unite(RecordNode.intersect(few, first), RecordNode.subtract(few, first));
+    auto cache = new TreeCache;
+    assert(runOf(env, tree, reading, cache) == [0, 7, 20]);
+    assert(cache.of(sevens) is null, "the slice asked for its first records once");
+}
+
+@("runNode: a shared filter asked about many records time after time is computed whole")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
+    const eighth = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(0, bigLog / 8 - 1)])));
+    const joined = RecordNode.intersect(eighth, sevens);
+    const narrower = RecordNode.where(sevens, has("1"));
+    auto cache = new TreeCache;
+    const expected = naive(joined, records, reading).length;
+    foreach (i; 0 .. 20)
+        assert(countOf(env, joined, reading, cache) == expected);
+    assert(cache.of(sevens) !is null, "asked about more than a quarter of the log by now");
+    assert(*env.decodes <= bigLog + bigLog / 4, "no more than a quarter over one pass: " ~ (*env.decodes).to!string);
+
+    // A filter of a shared filter is charged as well
+    *env.decodes = 0;
+    cache = new TreeCache;
+    const both = RecordNode.intersect(eighth, narrower);
+    const found = naive(both, records, reading).length;
+    foreach (i; 0 .. 20)
+        assert(countOf(env, both, reading, cache) == found);
+    assert(cache.of(sevens) !is null, (*env.decodes).to!string);
+}
+
+@("runNode: a set computed already and found few leads a shared filter, whatever the filter that made it")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const rare = RecordNode.where(everything, has("0123"));
+    const sevens = RecordNode.where(everything, has("seven"));
+    const one = RecordNode.intersect(sevens, rare);
+    const other = RecordNode.subtract(rare, sevens);
+    auto cache = new TreeCache;
+    const kept = runOf(env, rare, reading, cache);
+    *env.decodes = 0;
+    assert(countOf(env, one, reading, cache) + countOf(env, other, reading, cache) == kept.length);
+    assert(cache.of(sevens) is null && *env.decodes == 2 * kept.length, (*env.decodes).to!string);
+}
+
+@("runNode: a tree grown by itself and joined with a few records is run in the time of its nodes")
+unittest
+{
+    auto records = storeOf(100).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([14, 20])));
+    Rebindable!(const RecordNode) s = RecordNode.where(RecordNode.all(log1), has("seven"));
+    foreach (i; 0 .. 60)
+        s = RecordNode.unite(s, RecordNode.where(s, has("line")));
+    assert(runOf(env, RecordNode.intersect(few, s), reading) == [14]);
+    assert(countOf(env, RecordNode.intersect(s, few), reading) == 1);
 }
 
 @("runNode: a tree built on a shorter log finds what was written since")
