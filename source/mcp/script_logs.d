@@ -17,7 +17,7 @@ import log_algebra.evaluation : DescribedLog, OpenedLog;
 import core.time : Duration, MonoTime, msecs;
 import log_algebra.log_ref : LogReading;
 import mcp.agent_scans : AgentScans;
-import mcp.log_zones : LogZones;
+import mcp.log_zones : LogZones, utcText;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.session : ToolResult;
 import std.typecons : Nullable;
@@ -311,9 +311,7 @@ final class ScriptLogs
             if (!zone.isNull)
             {
                 one["timeZoneMinutes"] = zone.get;
-                const minutes = zone.get, magnitude = minutes < 0 ? -minutes : minutes;
-                line ~= format!", its times read by UTC%s%02d:%02d, given by a program"(minutes < 0 ? '-' : '+',
-                    magnitude / 60, magnitude % 60);
+                line ~= ", its times read by " ~ utcText(zone.get) ~ ", given by a program";
             }
             list ~= one;
             addNote(result, line);
