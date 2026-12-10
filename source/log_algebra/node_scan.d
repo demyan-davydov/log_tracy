@@ -5,7 +5,7 @@
 //! stop or progress changed in block_loop is changed here too), so a limit stops the scan after the block that
 //! reached it; the tree is planned once (log_algebra/node_plan) and each block runs the plan (log_algebra/node_block).
 //! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache). A node more than
-//! one node was built on (log_algebra/tree_cache.NodeUses: told by the program, or counted of the trees asked) is
+//! one node was built on (log_algebra/node_uses.NodeUses: told by the program, or counted of the trees asked) is
 //! computed once for them all, unless it reads records and the tree can have a few records
 //! only, or it reads none and may have no room in the cache: then it stays in the tree. A tree of no filter is told by
 //! its numbers alone, no record read, no turn taken.
@@ -22,7 +22,8 @@ import log_algebra.node_plan : BoundNode, Plan, planOf;
 import log_algebra.numbers : RecordNumbers;
 import log_algebra.predicate : compile, Predicate;
 import log_algebra.record_node : NodeKind, readingOf, RecordNode;
-import log_algebra.tree_cache : NodeUses, TreeCache;
+import log_algebra.node_uses : NodeUses;
+import log_algebra.tree_cache : TreeCache;
 import log_core.log_format : ColumnInfo;
 import utils.parallel_scan : Portions, ScanStop, ScanTurns;
 

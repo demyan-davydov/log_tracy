@@ -29,7 +29,7 @@ enum NodeKind
 }
 
 //! A set of records of one log, described. Immutable: a node is shared by every tree built on it, and how many are
-//! is told by the run that builds them (log_algebra/tree_cache.NodeUses)
+//! is told by the run that builds them (log_algebra/node_uses.NodeUses)
 final class RecordNode
 {
     immutable NodeKind kind;
