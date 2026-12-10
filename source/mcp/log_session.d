@@ -436,8 +436,10 @@ unittest
     auto scans = new AgentScans(1);
     scope (exit)
         scans.finish();
+    LogDocument opened; // the log the session opens, to wait for its load
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
-        (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), scans, "/home/u", UTC());
+        (string p, FormatChoice c) { opened = new LogDocument(p, c); return cast(Document) opened; }, scans,
+        "/home/u", UTC());
     int told;
     auto status = new SessionStatus(1, Clock.currTime, () nothrow { ++told; });
     auto sink = new Sink;
@@ -453,6 +455,19 @@ unittest
     assert(status.summary.logs == [SessionLog(cast(uint) log, path)], "the log it holds");
     assert(status.summary.calls == 0, "answered: no call runs");
 
+    // A finding is of records loaded: under load the three lines may not be yet
+    {
+        import core.thread : Thread;
+        import core.time : MonoTime, msecs, seconds;
+
+        const deadline = MonoTime.currTime + 3.seconds;
+        while (!opened.state.loaded && MonoTime.currTime < deadline)
+        {
+            store.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+        assert(opened.state.loaded);
+    }
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"log": ` ~ log.to!string ~ `, "records": "0", "comment": "the first"}}}`);
     assert(status.summary.findings.length == 1 && status.summary.findings[0].comment == "the first"
