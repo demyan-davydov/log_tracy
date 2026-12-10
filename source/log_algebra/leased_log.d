@@ -16,9 +16,12 @@ import log_algebra.clock : axisClock, LogClock;
 import log_algebra.computed_records : ComputedRecords, heldBy;
 import log_algebra.core_error : CoreException;
 import log_algebra.log_ref : LogReading, LogRef;
+import log_algebra.node_scan : NodeScanEnv;
+import log_algebra.tree_cache : TreeCache;
+import log_algebra.record_node : RecordNode;
 import log_algebra.key : CompiledKey, KeyKind;
 import log_algebra.grouping : CompiledGrouping;
-import log_algebra.log_source : Direction, KeyedTime, LogSource, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
+import log_algebra.log_source : Direction, KeyedTime, LogSource, TreeCount, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
     RecordRow, StepCount, TimeCounts, TimedRecord;
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
@@ -27,6 +30,7 @@ import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : TimeKind;
 import std.parallelism : TaskPool;
+import utils.parallel_scan : ScanTurns;
 
 // What a block of LogSource.group folds into: its keys (KeyTable, its memory its own, numbered
 // in the block), the bytes of the key of a record, and with the records asked for, the number
@@ -75,7 +79,7 @@ struct PassGrowth
 //! What an evaluation scans with: given by its caller, the same for all its logs
 struct ScanResources
 {
-    TaskPool pool; //!< the threads of the scans: required, no shared pool by default
+    TaskPool pool; //!< the threads of the scans: required unless `turns` give them, no shared pool by default
     ScanProgress progress; //!< counts the records read by every scan of the evaluation (one read twice, twice; not a share of a base); may be null
     bool delegate() cancelled; //!< called from many threads; once true, it stays true; null: never
     //! told the growth of a pass that builds a value a record or a group (groups, times, marks, rows)
@@ -83,6 +87,10 @@ struct ScanResources
     //! stops the pass as a cancel does (its room taken at once, `reserve`, is counted from the first
     //! block on). Null: no one weighs it
     bool delegate(in PassGrowth growth) grown;
+    //! the turns the scans of the evaluation run in, a portion each, on the pool of the turn (`pool` is not used):
+    //! the scans of AI agents take turns (mcp/agent_scans). Null: no turns, the scans run on `pool` in one go
+    ScanTurns turns;
+    shared(size_t)* decodes; //!< counts the records the trees of the evaluation decode, for a test; null: none
 }
 
 // The bytes `array` holds room for: its capacity, else its length (a slice of another's memory)
@@ -105,7 +113,7 @@ final class LeasedLog : LogSource
     //! @param clock - of the log: one of no reading reads as its first Time column (LogClock.of)
     //! @throws CoreException (internal) for a log of more records than a record number holds
     this(LogRef log, RecordsLease lease, ScanResources resources, LogClock clock = LogClock.init)
-    in (resources.pool !is null, "a pool of its own: no shared one by default")
+    in (resources.pool !is null || resources.turns !is null, "a pool of its own: no shared one by default")
     {
         import log_algebra.core_error : internalFault;
         import log_core.column_lookup : firstTimeColumn;
@@ -161,39 +169,43 @@ final class LeasedLog : LogSource
             throw logClosed(where, "the log was let go by its evaluation", "evaluate again");
     }
 
-    override ComputedRecords scan(const ComputedRecords base, const(LogFilter!wchar) filter, size_t limit,
-        Direction direction, string where)
+    override ComputedRecords scanTree(const RecordNode tree, TreeCache cache, size_t limit, Direction direction,
+        string where)
     {
-        import domain.anchors : Anchors;
-        import domain.index.match_scan : scanMatches;
-        import log_algebra.log_ref : sharedReading;
-        import log_algebra.numbers : RecordNumbers;
-        import std.algorithm.mutation : reverse;
-        import std.exception : assumeUnique;
+        import log_algebra.node_scan : runNode;
 
         checkOpen(where);
         auto lease = _lease; // its own count of the store, while the blocks read
         const records = lease.records;
-        const reading = sharedReading(base.reading, readingOf(records), where);
-        const numbers = heldBy(base.numbers, reading);
-        const n = numbers.length;
-        const backward = direction == Direction.backward;
-        uint[] found;
-        bool full = limit == 0;
-        Anchors anchors;
-        const ended = full || scanMatches!uint(records, 0, n, (size_t p) => numbers.at(backward ? n - 1 - p : p),
-            filter, anchors, stopOf,
-            (size_t done, const(uint)[] block) {
-                const room = limit - found.length;
-                found ~= block.length > room ? block[0 .. room] : block;
-                full = found.length == limit;
-                return !full;
-            }, _resources.pool, _resources.progress);
-        if (!ended && !full) // at the limit it is no error
+        auto env = treeEnv(records);
+        ComputedRecords found;
+        if (!runNode(env, tree, readingOf(records), records.columns, cache is null ? new TreeCache : cache, limit,
+                direction, where, found))
             throw stoppedReading(records, where);
-        if (backward)
-            found.reverse();
-        return ComputedRecords(reading, RecordNumbers.ofSorted(assumeUnique(found)));
+        return found;
+    }
+
+    override TreeCount countTree(const RecordNode tree, TreeCache cache, string where)
+    {
+        import log_algebra.node_scan : countRun;
+
+        checkOpen(where);
+        auto lease = _lease;
+        const records = lease.records;
+        auto env = treeEnv(records);
+        TreeCount found;
+        if (!countRun(env, tree, readingOf(records), records.columns, cache is null ? new TreeCache : cache, where,
+                found.count, found.reading))
+            throw stoppedReading(records, where);
+        return found;
+    }
+
+    // What a tree is run on: the records, and the means of this log's scans
+    private NodeScanEnv treeEnv(const Records records)
+    {
+        auto env = NodeScanEnv(cast() records, stopOf, _resources.pool, _resources.progress, _resources.turns);
+        env.decodes = _resources.decodes;
+        return env;
     }
 
     override ComputedRecords inTimes(const ComputedRecords base, const(TimeInterval)[] intervals, string where)
@@ -234,7 +246,7 @@ final class LeasedLog : LogSource
                     if (inside(ns))
                         acc ~= cast(uint) record;
                 }, stopOf, (size_t, ref uint[] acc) { found ~= acc; return true; }, _resources.pool,
-                _resources.progress))
+                _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return ComputedRecords(reading, N.unite(inSure, RecordNumbers.ofSorted(assumeUnique(found))));
     }
@@ -272,7 +284,7 @@ final class LeasedLog : LogSource
                 }, stopOf, (size_t, ref TimedRecord[] acc) {
                     times ~= acc;
                     return grown(where, 0, roomBytes(times));
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return times;
     }
@@ -334,7 +346,7 @@ final class LeasedLog : LogSource
                     }
                     rows ~= acc.rows;
                     return grown(where, 0, roomBytes(rows) + roomBytes(map) + keys.memoryBytes);
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return MarkedRecords(reading, rows);
     }
@@ -393,7 +405,7 @@ final class LeasedLog : LogSource
                     keylessCount += acc.keylessCount;
                     return grown(where, all.length, all.memoryBytes + roomBytes(map) + roomBytes(keyed)
                         + roomBytes(groupOf) + roomBytes(keyless));
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         // The cells of a key read back from its bytes, once a group: its record not decoded again
         auto groups = new RecordGroup[all.length];
@@ -426,7 +438,7 @@ final class LeasedLog : LogSource
                 stopOf, (size_t, ref GroupTable acc) {
                     all.merge(acc);
                     return grown(where, all.length, all.memoryBytes);
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         auto steps = new StepCount[all.length];
         foreach (i, ref g; all.select(all.length,
@@ -459,7 +471,7 @@ final class LeasedLog : LogSource
                         cellBytes += row.cells.length * Cell.sizeof;
                     rows ~= acc;
                     return grown(where, 0, roomBytes(rows) + cellBytes);
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return rows;
     }
@@ -502,7 +514,7 @@ final class LeasedLog : LogSource
                         one.key = ids[one.key];
                     keyed ~= acc.rows;
                     return grown(where, 0, roomBytes(keyed) + roomBytes(map) + keys.memoryBytes);
-                }, _resources.pool, _resources.progress))
+                }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return keyed;
     }
@@ -699,6 +711,18 @@ version (unittest)
         Cancel cancel;
         Growth growth;
 
+        // A log scanned in portions, on the pool of `turns`
+        this(RecordStore store, ScanTurns turns)
+        {
+            import core.atomic : atomicLoad;
+
+            progress = new ScanProgress;
+            auto flag = cancel = new Cancel;
+            growth = new Growth;
+            this.log = new LeasedLog(testLog, store.lease, ScanResources(null, progress, () => atomicLoad(flag.on),
+                &growth.tell, turns));
+        }
+
         this(RecordStore store, LogRef log = testLog)
         {
             import core.atomic : atomicLoad;
@@ -719,6 +743,25 @@ version (unittest)
     }
 
     // Every record of `log`, one run
+    // The records of `base` with "seven" in their text
+    private const(RecordNode) sevensOf(const ComputedRecords base)
+    {
+        return matchingOf(base, "seven");
+    }
+
+    private const(RecordNode) matchingOf(const ComputedRecords base, string text)
+    {
+        import log_algebra.predicate : Predicate;
+        import utils.portable_regex : PortableRegex;
+
+        return RecordNode.where(RecordNode.of(base), Predicate.matching(null, PortableRegex.parse(text, "")));
+    }
+
+    private const(RecordNode) matchingEvery(const ComputedRecords base)
+    {
+        return matchingOf(base, "00");
+    }
+
     private ComputedRecords allOf(LeasedLog log)
     {
         const reading = log.reading;
@@ -1246,37 +1289,37 @@ unittest
         == CoreErrorKind.cancelled);
 }
 
-@("LeasedLog.scan: the records of a base a filter matches, forward and backward, with or without a limit")
+@("LeasedLog.scanTree: the records of a base a filter matches, forward and backward, with or without a limit")
 unittest
 {
     auto t = TestLog(storeOf(100));
     const all = allOf(t.log);
-    const found = t.log.scan(all, sevens, noLimit, Direction.forward, "scan");
+    const found = t.log.scanTree(sevensOf(all), null, noLimit, Direction.forward, "scan");
     assert(found.numbers.array == multiplesOf7(0, 100));
     assert(found.reading == LogReading(testLog, 100));
-    assert(t.log.scan(all, sevens, 3, Direction.forward, "scan").numbers.array == [0, 7, 14]);
-    assert(t.log.scan(all, sevens, 2, Direction.backward, "scan").numbers.array == [91, 98], "the last ones, in order");
-    assert(t.log.scan(all, sevens, noLimit, Direction.backward, "scan").numbers.array == multiplesOf7(0, 100));
-    assert(t.log.scan(all, sevens, 0, Direction.forward, "scan").numbers.empty);
+    assert(t.log.scanTree(sevensOf(all), null, 3, Direction.forward, "scan").numbers.array == [0, 7, 14]);
+    assert(t.log.scanTree(sevensOf(all), null, 2, Direction.backward, "scan").numbers.array == [91, 98], "the last ones, in order");
+    assert(t.log.scanTree(sevensOf(all), null, noLimit, Direction.backward, "scan").numbers.array == multiplesOf7(0, 100));
+    assert(t.log.scanTree(sevensOf(all), null, 0, Direction.forward, "scan").numbers.empty);
 }
 
-@("LeasedLog.scan: a base of runs or of a set scans only its records")
+@("LeasedLog.scanTree: a base of runs or of a set scans only its records")
 unittest
 {
     auto t = TestLog(storeOf(100));
     const reading = t.log.reading;
     const runs = runsOf(reading, 10, 30, 50, 56);
-    assert(t.log.scan(runs, sevens, noLimit, Direction.forward, "scan").numbers.array == [14, 21, 28, 56]);
+    assert(t.log.scanTree(sevensOf(runs), null, noLimit, Direction.forward, "scan").numbers.array == [14, 21, 28, 56]);
     const set = ComputedRecords(reading, RecordNumbers.of([1, 7, 8, 14, 15]));
-    assert(t.log.scan(set, sevens, noLimit, Direction.forward, "scan").numbers.array == [7, 14]);
+    assert(t.log.scanTree(sevensOf(set), null, noLimit, Direction.forward, "scan").numbers.array == [7, 14]);
     import log_algebra.caveats : Caveated;
     import log_algebra.operations : after, before;
 
     const cut = before(after(Caveated!ComputedRecords(allOf(t.log)), 20), 50).value;
-    assert(t.log.scan(cut, sevens, noLimit, Direction.forward, "scan").numbers.array == [21, 28, 35, 42, 49]);
+    assert(t.log.scanTree(sevensOf(cut), null, noLimit, Direction.forward, "scan").numbers.array == [21, 28, 35, 42, 49]);
 }
 
-@("LeasedLog.scan: a base found when the log was shorter: the result of that length, every number below it")
+@("LeasedLog.scanTree: a base found when the log was shorter: the result of that length, every number below it")
 unittest
 {
     import domain.index.test_store : scanRest;
@@ -1289,50 +1332,50 @@ unittest
     scanRest(store);
     auto later = TestLog(store);
     assert(later.log.reading.snapshot == 50);
-    const found = later.log.scan(base, sevens, noLimit, Direction.forward, "scan");
+    const found = later.log.scanTree(sevensOf(base), null, noLimit, Direction.forward, "scan");
     assert(found.numbers.array == [0, 7, 14] && found.reading.snapshot == 20);
-    assert(later.log.scan(allOf(later.log), sevens, noLimit, Direction.forward, "scan").numbers.array == multiplesOf7(0, 50));
+    assert(later.log.scanTree(sevensOf(allOf(later.log)), null, noLimit, Direction.forward, "scan").numbers.array == multiplesOf7(0, 50));
 }
 
-@("LeasedLog.scan: a limit stops the scan early, and is no cancel")
+@("LeasedLog.scanTree: a limit stops the scan of a computed set early too")
 unittest
 {
     auto t = TestLog(storeOf(8 * scanBlockLength));
-    const found = t.log.scan(allOf(t.log), sevens, 3, Direction.forward, "scan");
+    const found = t.log.scanTree(sevensOf(allOf(t.log)), null, 3, Direction.forward, "scan");
     assert(found.numbers.array == [0, 7, 14]);
     assert(t.progress.positions < 8 * scanBlockLength, "not every record scanned");
 }
 
-@("LeasedLog.scan: a base of another log is a wrong argument, of another generation a log closed")
+@("LeasedLog.scanTree: a base of another log is a wrong argument, of another generation a log closed")
 unittest
 {
     auto t = TestLog(storeOf(20));
     const other = runsOf(LogReading(LogRef(DocumentId(2), 3), 20), 0, 19);
-    assert(errorOf(t.log.scan(other, sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.badArgument);
+    assert(errorOf(t.log.scanTree(sevensOf(other), null, noLimit, Direction.forward, "scan")) == CoreErrorKind.badArgument);
     const older = runsOf(LogReading(LogRef(DocumentId(1), 2), 20), 0, 19);
-    assert(errorOf(t.log.scan(older, sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
+    assert(errorOf(t.log.scanTree(sevensOf(older), null, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
 }
 
-@("LeasedLog.scan: a log closing or lost is closed; a cancel is a cancel")
+@("LeasedLog.scanTree: a log closing or lost is closed; a cancel is a cancel")
 unittest
 {
     auto closing = storeOf(20);
     auto t = TestLog(closing);
     closing.markClosing();
-    assert(errorOf(t.log.scan(allOf(t.log), sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
+    assert(errorOf(t.log.scanTree(sevensOf(allOf(t.log)), null, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
 
     auto source = new TestSource(numberedLines(0, 20));
     auto lost = TestLog(storeOf(source));
     source.lose();
-    assert(errorOf(lost.log.scan(allOf(lost.log), sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
+    assert(errorOf(lost.log.scanTree(sevensOf(allOf(lost.log)), null, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
 
     auto cancelled = TestLog(storeOf(20));
     cancelled.cancel.on = true;
-    assert(errorOf(cancelled.log.scan(allOf(cancelled.log), sevens, noLimit, Direction.forward, "scan"))
+    assert(errorOf(cancelled.log.scanTree(sevensOf(allOf(cancelled.log)), null, noLimit, Direction.forward, "scan"))
         == CoreErrorKind.cancelled);
 }
 
-@("LeasedLog.scan: its errors name the operation of the script that scans")
+@("LeasedLog.scanTree: its errors name the operation of the script that scans")
 unittest
 {
     import std.exception : collectException;
@@ -1341,14 +1384,14 @@ unittest
     auto t = TestLog(storeOf(source));
     const base = allOf(t.log);
     source.lose();
-    auto e = collectException!CoreException(t.log.scan(base, sevens, noLimit, Direction.forward, "first"));
+    auto e = collectException!CoreException(t.log.scanTree(sevensOf(base), null, noLimit, Direction.forward, "first"));
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "first", e.error.where);
     const older = runsOf(LogReading(LogRef(DocumentId(1), 2), 20), 0, 19);
-    e = collectException!CoreException(t.log.scan(older, sevens, noLimit, Direction.forward, "last"));
+    e = collectException!CoreException(t.log.scanTree(sevensOf(older), null, noLimit, Direction.forward, "last"));
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "last", e.error.where);
     auto cancelled = TestLog(storeOf(20));
     cancelled.cancel.on = true;
-    e = collectException!CoreException(cancelled.log.scan(allOf(cancelled.log), sevens, noLimit, Direction.forward,
+    e = collectException!CoreException(cancelled.log.scanTree(sevensOf(allOf(cancelled.log)), null, noLimit, Direction.forward,
         "where"));
     assert(e !is null && e.error.kind == CoreErrorKind.cancelled && e.error.where == "where", e.error.where);
 }
@@ -1361,21 +1404,164 @@ unittest
     auto t = TestLog(storeOf(20));
     const base = allOf(t.log);
     t.log.close();
-    assert(errorOf(t.log.scan(base, sevens, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
+    assert(errorOf(t.log.scanTree(sevensOf(base), null, noLimit, Direction.forward, "scan")) == CoreErrorKind.logClosed);
     auto e = collectException!CoreException(t.log.columns);
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed);
     e = collectException!CoreException(t.log.reading);
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed);
 }
 
-@("LeasedLog.scan: an empty base finds nothing")
+@("LeasedLog.scanTree: an empty base finds nothing")
 unittest
 {
     auto t = TestLog(storeOf(20));
-    assert(t.log.scan(ComputedRecords(t.log.reading, RecordNumbers.init), sevens, noLimit, Direction.forward, "scan")
+    assert(t.log.scanTree(sevensOf(ComputedRecords(t.log.reading, RecordNumbers.init)), null, noLimit,
+        Direction.forward, "scan")
         .numbers.empty);
     auto empty = TestLog(storeOf(0));
-    assert(empty.log.scan(allOf(empty.log), sevens, noLimit, Direction.backward, "scan").numbers.empty);
+    assert(empty.log.scanTree(sevensOf(allOf(empty.log)), null, noLimit, Direction.backward, "scan").numbers.empty);
+}
+
+@("LeasedLog.scanTree: the records of a tree, as the scans of its steps find them; a limit, a direction")
+unittest
+{
+    import log_algebra.predicate : Predicate;
+    import log_algebra.record_node : RecordNode;
+    import utils.portable_regex : PortableRegex;
+
+    auto t = TestLog(storeOf(100));
+    const reading = t.log.reading;
+    const seven = Predicate.matching(null, PortableRegex.parse("seven", ""));
+    const found = RecordNode.where(RecordNode.all(reading.log), seven);
+    const all = t.log.scanTree(found, null, noLimit, Direction.forward, "where");
+    assert(all.numbers.array == multiplesOf7(0, 100) && all.reading == LogReading(testLog, 100));
+    assert(t.log.scanTree(found, null, 3, Direction.forward, "first").numbers.array == [0, 7, 14]);
+    assert(t.log.scanTree(found, null, 2, Direction.backward, "last").numbers.array == [91, 98]);
+    assert(t.log.scanTree(found, null, 0, Direction.forward, "first").numbers.empty);
+    const set = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1, 7, 8, 14, 15])));
+    assert(t.log.scanTree(RecordNode.intersect(set, found), null, noLimit, Direction.forward, "where").numbers.array
+        == [7, 14], "a set leads");
+    assert(t.log.scanTree(RecordNode.subtract(found, set), null, noLimit, Direction.forward, "where").numbers.array[0] == 0);
+}
+
+@("LeasedLog.scanTree, countTree: a tree built on a shorter log is run on all of it, unless a frozen set cuts it")
+unittest
+{
+    import domain.index.test_store : scanRest;
+    import log_algebra.predicate : Predicate;
+    import log_algebra.record_node : RecordNode;
+    import utils.portable_regex : PortableRegex;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto store = storeOf(source);
+    auto early = TestLog(store);
+    const seven = Predicate.matching(null, PortableRegex.parse("seven", ""));
+    const tree = RecordNode.where(RecordNode.all(testLog), seven); // built when it had 20
+    source.write(numberedLines(20, 50));
+    scanRest(store);
+    auto later = TestLog(store);
+    const found = later.log.scanTree(tree, null, noLimit, Direction.forward, "where");
+    assert(found.numbers.array == multiplesOf7(0, 50) && found.reading.snapshot == 50, "what was written since too");
+    const counted = later.log.countTree(tree, null, "count");
+    assert(counted.count == found.numbers.length && counted.reading == found.reading);
+    const frozen = RecordNode.intersect(tree, RecordNode.of(ComputedRecords(LogReading(testLog, 20),
+            RecordNumbers.of([7, 14]))));
+    assert(later.log.countTree(frozen, null, "count").reading.snapshot == 20, "a frozen set: read no further");
+}
+
+@("LeasedLog.scanTree: a limit stops the scan early, and is no cancel")
+unittest
+{
+    import log_algebra.predicate : Predicate;
+    import log_algebra.record_node : RecordNode;
+    import utils.portable_regex : PortableRegex;
+
+    auto t = TestLog(storeOf(8 * scanBlockLength));
+    const seven = Predicate.matching(null, PortableRegex.parse("seven", ""));
+    const tree = RecordNode.where(RecordNode.all(testLog), seven);
+    assert(t.log.scanTree(tree, null, 3, Direction.forward, "first").numbers.array == [0, 7, 14]);
+    assert(t.progress.positions < 8 * scanBlockLength, "not every record scanned");
+}
+
+@("LeasedLog.scanTree, countTree: its errors: another log, a column it hasn't, log closed, lost, cancelled")
+unittest
+{
+    import log_algebra.predicate : Predicate;
+    import log_algebra.record_node : RecordNode;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+    import utils.portable_regex : PortableRegex;
+
+    const seven = Predicate.matching(null, PortableRegex.parse("seven", ""));
+    auto t = TestLog(storeOf(20));
+    foreach (reading; [LogReading(LogRef(DocumentId(2), 3), 20), LogReading(LogRef(DocumentId(1), 2), 20)])
+    {
+        const kind = reading.log.log == DocumentId(2) ? CoreErrorKind.badArgument : CoreErrorKind.logClosed;
+        const tree = RecordNode.where(RecordNode.all(reading.log), seven);
+        assert(errorOf(t.log.scanTree(tree, null, noLimit, Direction.forward, "where")) == kind);
+        assert(errorOf(t.log.countTree(tree, null, "count")) == kind);
+    }
+    const nonsense = RecordNode.where(RecordNode.all(t.log.reading.log),
+        Predicate.condition("no such column", Check.Contains, ModelValue("x")));
+    assert(errorOf(t.log.scanTree(nonsense, null, noLimit, Direction.forward, "where")) == CoreErrorKind.badArgument);
+
+    auto closing = storeOf(20);
+    auto c = TestLog(closing);
+    const tree = RecordNode.where(RecordNode.all(c.log.reading.log), seven);
+    closing.markClosing();
+    assert(errorOf(c.log.scanTree(tree, null, noLimit, Direction.forward, "where")) == CoreErrorKind.logClosed);
+    assert(errorOf(c.log.countTree(tree, null, "count")) == CoreErrorKind.logClosed);
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto lost = TestLog(storeOf(source));
+    const lostTree = RecordNode.where(RecordNode.all(lost.log.reading.log), seven);
+    source.lose();
+    assert(errorOf(lost.log.scanTree(lostTree, null, noLimit, Direction.forward, "where")) == CoreErrorKind.logClosed);
+
+    auto stopped = TestLog(storeOf(20));
+    const stoppedTree = RecordNode.where(RecordNode.all(stopped.log.reading.log), seven);
+    stopped.cancel.on = true;
+    assert(errorOf(stopped.log.scanTree(stoppedTree, null, noLimit, Direction.forward, "where")) == CoreErrorKind.cancelled);
+    assert(errorOf(stopped.log.countTree(stoppedTree, null, "count")) == CoreErrorKind.cancelled);
+
+    auto done = TestLog(storeOf(20));
+    const doneTree = RecordNode.where(RecordNode.all(done.log.reading.log), seven);
+    done.log.close();
+    assert(errorOf(done.log.scanTree(doneTree, null, noLimit, Direction.forward, "where")) == CoreErrorKind.logClosed);
+    assert(errorOf(done.log.countTree(doneTree, null, "count")) == CoreErrorKind.logClosed);
+}
+
+@("LeasedLog.scanTree, countTree: a slice by position inside a tree: its records are run first, to the position it ends at")
+unittest
+{
+    import log_algebra.predicate : Predicate;
+    import log_algebra.record_node : RecordNode;
+    import utils.portable_regex : PortableRegex;
+
+    auto t = TestLog(storeOf(8 * scanBlockLength));
+    const reading = t.log.reading;
+    const seven = Predicate.matching(null, PortableRegex.parse("seven", ""));
+    const sevens_ = RecordNode.where(RecordNode.all(reading.log), seven);
+    const all = multiplesOf7(0, 8 * scanBlockLength);
+    const middle = RecordNode.slice(sevens_, 2, 3);
+    assert(t.log.scanTree(middle, null, noLimit, Direction.forward, "slice").numbers.array == all[2 .. 5]);
+    assert(t.progress.positions < 8 * scanBlockLength, "the scan stopped at the fifth: no more is needed");
+    assert(t.log.countTree(middle, null, "count").count == 3);
+    assert(t.log.scanTree(middle, null, 2, Direction.backward, "last").numbers.array == all[3 .. 5], "a limit on a slice");
+    assert(t.log.scanTree(RecordNode.slice(sevens_, 0, 4), null, noLimit, Direction.forward, "slice").numbers.array
+        == all[0 .. 4]);
+    assert(t.log.scanTree(RecordNode.slice(sevens_, all.length - 1, 99), null, noLimit, Direction.forward, "slice")
+        .numbers.array == all[$ - 1 .. $], "fewer at its end");
+    assert(t.log.scanTree(RecordNode.slice(sevens_, all.length, 5), null, noLimit, Direction.forward, "slice").numbers.empty);
+    assert(t.log.scanTree(RecordNode.slice(sevens_, 1, 0), null, noLimit, Direction.forward, "slice").numbers.empty);
+    const nested = RecordNode.slice(RecordNode.slice(sevens_, 1, 10), 2, 3);
+    assert(t.log.scanTree(nested, null, noLimit, Direction.forward, "slice").numbers.array == all[3 .. 6]);
+    const joined = RecordNode.intersect(RecordNode.unite(RecordNode.slice(sevens_, 0, 2),
+            RecordNode.slice(sevens_, 4, 2)), RecordNode.where(RecordNode.all(reading.log), Predicate.matching(null,
+            PortableRegex.parse("line 7", ""))));
+    assert(t.log.scanTree(joined, null, noLimit, Direction.forward, "where").numbers.array == [7], "slices among others");
+    const behind = RecordNode.subtract(sevens_, RecordNode.slice(sevens_, 0, 3));
+    assert(t.log.scanTree(behind, null, 2, Direction.forward, "first").numbers.array == all[3 .. 5], "a slice subtracted");
 }
 
 version (unittest)
@@ -1425,10 +1611,10 @@ unittest
     static immutable left = [3, 4, 6, 7];
 
     const every = SearchFilter.fromChips([SearchChip("00")]);
-    const found = log.scan(old, every, noLimit, Direction.forward, "x");
+    const found = log.scanTree(matchingEvery(old), null, noLimit, Direction.forward, "x");
     assert(found.numbers.array == left && found.reading.first == 3);
-    assert(log.scan(old, every, 2, Direction.forward, "x").numbers.array == [3, 4]);
-    assert(log.scan(old, every, 3, Direction.backward, "x").numbers.array == [4, 6, 7]);
+    assert(log.scanTree(matchingEvery(old), null, 2, Direction.forward, "x").numbers.array == [3, 4]);
+    assert(log.scanTree(matchingEvery(old), null, 3, Direction.backward, "x").numbers.array == [4, 6, 7]);
     assert(log.inTimes(old, seconds(0, 6), "x").numbers.array == [3, 4, 6]);
     assert(log.timesOf(old, "x").map!(r => r.record).equal(left));
     const key = compileKey(Key.none, log.columns, log.reading.clock, "x");
@@ -1452,7 +1638,7 @@ unittest
     assert(log.edgeTime(old, Direction.forward, ns, "x") && ns == 3 * second);
     const gone = runsOf(old.reading, 0, 2);
     assert(!log.edgeTime(gone, Direction.forward, ns, "x"), "each of its records went");
-    assert(log.scan(gone, every, noLimit, Direction.forward, "x").numbers.empty);
+    assert(log.scanTree(matchingEvery(gone), null, noLimit, Direction.forward, "x").numbers.empty);
 }
 
 @("LeasedLog: a read stopped for the room of its records says so, not that the log is closed")
@@ -1464,7 +1650,7 @@ unittest
     auto t = TestLog(store);
     const every = allOf(t.log);
     store.askRoom(store.records.offsetOf(5));
-    assert(errorOf(t.log.scan(every, sevens, noLimit, Direction.forward, "x")) == CoreErrorKind.roomNeeded);
+    assert(errorOf(t.log.scanTree(sevensOf(every), null, noLimit, Direction.forward, "x")) == CoreErrorKind.roomNeeded);
     auto later = TestLog(store);
     assert(later.log.reading.first == 5, "evaluated again: past it");
 }
@@ -1536,4 +1722,57 @@ unittest
         pool.finish(true);
     auto log = new LeasedLog(testLog, store.lease, ScanResources(pool));
     assert(log.group(allOf(log), groupingOf(log, Grouping.byTemplate()), true, "groupBy").groups.length == 2);
+}
+
+@("LeasedLog: every pass runs in portions when it has turns, the same answers, no turn kept")
+unittest
+{
+    import core.time : Duration;
+    import log_algebra.cells : columnCells;
+    import log_algebra.key : compile, Key;
+    import log_core.log_message : LogMessage;
+    import utils.test_scan_turns : CountedTurns;
+
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+    auto turns = new CountedTurns(pool, Duration.zero);
+
+    size_t takesSince;
+    // That `pass` took turns, and gave every one back
+    void tookTurns(string what)
+    {
+        assert(turns.takes > takesSince && turns.takes == turns.gives && !turns.held, what);
+        takesSince = turns.takes;
+    }
+
+    auto lines = TestLog(storeOf(3 * scanBlockLength), turns);
+    assert(lines.log.scanTree(sevensOf(allOf(lines.log)), null, noLimit, Direction.forward, "scan").numbers.array
+        == multiplesOf7(0, 3 * scanBlockLength), "a scan finds what it finds on a pool");
+    tookTurns("scan");
+    const groups = lines.log.group(allOf(lines.log), groupingOf(lines.log, Grouping.byTemplate()), true, "groupBy");
+    assert(groups.groups.length == 2 && groups.groups[0].count == (3 * scanBlockLength + 6) / 7);
+    tookTurns("group");
+    immutable(Cell)[] rowOf(ref const(LogMessage!wchar) msg) => columnCells(msg, lines.log.columns, LogClock.init);
+    assert(lines.log.rowsOf(allOf(lines.log), &rowOf, "materialize").length == 3 * scanBlockLength);
+    tookTurns("rowsOf");
+
+    auto times = TestLog(canStore([20, 1, 12, noTime, 25, 2, 15]), turns);
+    assert(times.log.timeCounts(allOf(times.log), 10 * second, 0, "histogram").steps
+        == [StepCount(0, 2), StepCount(1, 2), StepCount(2, 2)]);
+    tookTurns("timeCounts");
+    const set = ComputedRecords(times.log.reading, RecordNumbers.of([0, 2, 3]));
+    assert(times.log.timesOf(set, "around") == [TimedRecord(0, 20 * second), TimedRecord(2, 12 * second)]);
+    tookTurns("timesOf");
+    const keyed = times.log.keyedTimesOf(allOf(times.log),
+        compile(Key.none, times.log.columns, times.log.reading.clock, "gapRuns"), "gapRuns");
+    assert(keyed.length == 6);
+    tookTurns("keyedTimesOf");
+    KeyTable!() keys;
+    const key = compile(Key.none, times.log.columns, times.log.reading.clock, "blocks");
+    const marked = times.log.mark(allOf(times.log), [SearchFilter.fromChips([SearchChip("00")])], key, keys, "blocks");
+    assert(marked.rows.length == 6);
+    tookTurns("mark");
+    assert(times.log.inTimes(allOf(times.log), seconds(1, 12), "range").numbers.array.length > 0);
+    tookTurns("inTimes");
 }

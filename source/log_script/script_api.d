@@ -4,18 +4,27 @@
 //! none but by these calls. The times, records and tables and the calls that give them are in
 //! script_kinds; a log (logs(n)), its properties and its zone in script_logs; the sets of a set in script_sets; the
 //! aggregates in script_tables.
+//!
+//! The run's state takes three more cares of its own: the memory of what its trees computed (TreeCache: counted
+//! as the program's, dropped for what it holds), the logs let go before a wait (letLogsGo) and the queries of the
+//! sets saved before, read again on their log as it is now (KeptQueries, keptNode).
 module log_script.script_api;
 
+import core.time : Duration;
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument, CoreError;
-import log_algebra.log_source : LogSources;
+import log_algebra.log_ref : LogRef;
+import log_algebra.log_source : Direction, LogSources, noLimit;
+import log_algebra.tree_cache : NodeUses, TreeCache;
+import log_algebra.record_node : caveatsOf, RecordNode;
 import log_algebra.predicate : Predicate;
 import log_algebra.table : Table;
 import log_algebra.value : Moment, RecordRef;
 import log_algebra.value : EngineValue = Value;
+import log_script.script_result : ScriptResult;
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
@@ -24,7 +33,7 @@ import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMeth
     refusedToJsonMethod, table, timeToJsonMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
-    lastMethod, rankMethod, recordsMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
+    lastMethod, rankMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, duringMethod, durationsMethod,
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
@@ -34,10 +43,11 @@ import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, 
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, withinMethod;
 import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
-    logRecordsMethod, logsFunction, logToJsonMethod, notOfLogMethod, numberMethod, setLogMethod, setOnlyMethods,
+    loadingMethod, logRecordsMethod, logsFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod, logToJsonMethod, notOfLogMethod, numberMethod, setLogMethod, setOnlyMethods,
     setTimeZoneMethod, timeKindMethod, timeZoneMethod;
+import log_script.script_wait : waitFirstMethod;
 import quickjs_ng;
-import std.typecons : Nullable;
+import std.typecons : Nullable, Rebindable;
 import utils.portable_regex : PortableRegex, RegexNode = Node;
 
 //! The name of the error a wrong argument is thrown to the program with
@@ -74,14 +84,68 @@ package struct ScriptRun
     ScriptFaults faults;
     ScriptTally tally;
     ScriptClasses classes;
-    EngineValue delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
+    TreeCache cache; //!< what the run has computed of its sets
+    //! how many nodes each node of the sets the program made is built on (records): past the waits, which replace
+    //! `cache`, given each one
+    NodeUses uses;
+    private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
+    private size_t _cacheKept; // of those, of the numbers snapshot() made sets of: they live on past the cache
+    ScriptResult delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
+    DocumentId delegate(string path) openLog; //!< opens a log (ScriptHost.openLog); may be null
+    bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
+    bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
+    KeptQueries queries; //!< the sets kept as queries the run read (saved)
+    //! the trees of the first or last time since boot of a set (script_kinds.bootEdge), by the set and the column and
+    //! the end: built and counted in `uses` once a set, however often a program asks
+    Rebindable!(const RecordNode)[string][const(RecordNode)] bootEdges;
 }
 
-//! A record set of a program
+//! The sets kept as queries a run read by saved(name), each read once: a memo both ways between a query kept (by
+//! identity: two saved() of one name give one) and the set of the run it was read as. A query cut by a slice is
+//! read as itself: its set is the query, and queryOf gives it back for itself. A set the run returns is kept with the
+//! queries it is built on (queryOf), not with their sets of this run
+package struct KeptQueries
+{
+    //! The steps reading a query adds to it (a union with its numbers kept and the start of what came since):
+    //! a set of a run that read one may be as much deeper than run.limits.setDepth
+    enum steps = 2;
+
+    private Rebindable!(const RecordNode)[const(RecordNode)] _sets; // by the query kept
+    private Rebindable!(const RecordNode)[const(RecordNode)] _queries; // by the set of the run
+
+    //! @returns the set of this run the query kept `query` was read as; null if it was not read yet
+    const(RecordNode) setOf(const RecordNode query)
+    {
+        auto found = query in _sets;
+        return found is null ? null : found.get;
+    }
+
+    //! Notes `set`, the set of this run the query kept `query` is read as
+    void note(const RecordNode query, const RecordNode set)
+    {
+        _sets[query] = set;
+        _queries[set] = query;
+    }
+
+    //! @returns the query kept the set `node` of this run stands for; null if it stands for none
+    const(RecordNode) queryOf(const RecordNode node) const
+    {
+        auto found = node in _queries;
+        return found is null ? null : found.get;
+    }
+
+    //! @returns whether the run read any
+    bool any() const
+    {
+        return _sets.length > 0;
+    }
+}
+
+//! A record set of a program: described, run when a value of it is asked for (force)
 package struct JsRecords
 {
-    Caveated!ComputedRecords set;
+    const(RecordNode) node;
 }
 
 //! A column named: col(id)
@@ -116,19 +180,22 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!setLogMethod("log").method!firstMethod("first").method!lastMethod("last").method!unionMethod("union")
         .method!intersectionMethod("intersection").method!differenceMethod("difference")
         .method!afterMethod("after").method!beforeMethod("before").method!recordsMethod("records")
-        .method!rankMethod("rank").method!timeRangeMethod("timeRange")
+        .method!rankMethod("rank").method!snapshotMethod("snapshot").method!timeRangeMethod("timeRange")
         .method!timeRangeBootMsMethod("timeRangeBootMs").method!groupByMethod("groupBy")
         .method!distinctMethod("distinct").method!topMessagesMethod("topMessages")
         .method!extractMethod("extract").method!histogramMethod("histogram").method!aroundMethod("around")
         .method!withinMethod("within").method!precededByMethod("precededBy").method!followedByMethod("followedBy")
         .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
         .method!clockOffsetsMethod("clockOffsets").method!blocksMethod("blocks").method!gapRunsMethod("gapRuns")
+        .method!waitFirstMethod("waitFirst")
         .method!(refusedToJsonMethod!JsRecords)("toJSON").build();
     auto log = context.defineClass!JsLog("Log");
     log.method!logRecordsMethod("records").method!numberMethod("number").method!logCountMethod("count")
         .method!growingMethod("growing").method!firstRecordNumberMethod("firstRecordNumber")
         .method!columnsMethod("columns").method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
-        .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON");
+        .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON")
+        .method!loadingMethod("loading").method!waitLoadedMethod("waitLoaded")
+        .method!waitRecordsMethod("waitRecords");
     static foreach (op; setOnlyMethods)
         log.method!(notOfLogMethod!op)(op);
     run.classes.log = log.build();
@@ -153,6 +220,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.predicate = context.defineClass!JsPredicate("Predicate")
         .method!andMethod("and").method!orMethod("or").method!notMethod("not").build();
     context.setGlobalFunction!logsFunction("logs");
+    context.setGlobalFunction!openLogFunction("openLog");
     context.setGlobalFunction!colFunction("col");
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
@@ -235,11 +303,10 @@ private Value isTimeComparableFunction(Context context, Value, scope Value[] arg
         {
             auto set = run.classes.records.tryUnwrap(args[i]);
             auto log = run.classes.log.tryUnwrap(args[i]);
-            const id = !set.isNull ? set.get.set.value.reading.log.log : !log.isNull ? log.get.id
+            const id = !set.isNull ? set.get.node.log.log : !log.isNull ? log.get.id
                 : logOf(args[i], op, usage);
-            const reading = run.logs.of(id, op).reading; // the clock now: a set keeps none
-            logs[i] = reading.log;
-            clocks[i] = reading.clock;
+            logs[i] = LogRef(id, 0);
+            clocks[i] = run.logs.outline(id, op).clock; // the clock now: a set keeps none
         }
         return context.make(aligned(logs[0], clocks[0], logs[1], clocks[1]));
     });
@@ -273,53 +340,133 @@ private Value textFunction(Context context, Value, scope Value[] args)
     });
 }
 
-// The value kept under a name, as this run reads it: a set or a record from the log it is of now
-// (rebound), a number, a time, a table as it was
+// The value kept under a name, as this run reads it: a structure of arrays and objects as it was
+// returned, each set and record in it from the log it is of now (rebound), numbers, times, tables of
+// values, windows and texts as they were
 private Value savedFunction(Context context, Value, scope Value[] args)
 {
-    import log_algebra.computed_records : ComputedRecords;
-    import log_algebra.core_error : internalFault;
-    import log_algebra.operations : rebound, reboundRecord;
-    import log_algebra.spans : SpanSet;
-    import log_algebra.value : Number, Real, Scalar;
-    import log_script.script_kinds : spans;
-    import std.sumtype : match;
-
     return guarded(context, "saved", (ref ScriptRun run) {
         const name = stringOf(run, args, 0, 1, "saved", `saved("errors")`);
         if (run.saved is null)
             throw badArgument("saved", "no value is kept: this run has none to read", `saved("name") reads what was kept as name`);
-        auto kept = run.saved(name);
-
-        static Value unkept()
-        {
-            throw internalFault("saved", "a value of this kind can't be read by a program yet");
-        }
-
-        return kept.value.match!(
-            (const ComputedRecords set) => records(context, run, rebound(run.logs,
-                Caveated!ComputedRecords(set, kept.caveats), "saved")),
-            (const Scalar scalar) => scalar.match!((const Number n) => plain(context, run, cast(double) n.value,
-                kept.caveats), (const Real r) => plain(context, run, r.value, kept.caveats),
-                (const Moment m) => run.classes.moment.wrap(context, JsMoment(Caveated!Moment(m, kept.caveats))),
-                (const RecordRef r) => record(context, run, reboundRecord(run.logs,
-                    Caveated!RecordRef(r, kept.caveats), "saved")),
-                _ => unkept()),
-            (const Table t) => table(context, run, rebound(run.logs, Caveated!Table(t, kept.caveats), "saved")),
-            (const SpanSet s) => spans(context, run, rebound(run.logs, Caveated!SpanSet(s, kept.caveats), "saved")),
-            _ => unkept());
+        const kept = run.saved(name);
+        return keptNode(context, run, kept);
     });
+}
+
+// A node of a kept structure as a value of this run
+private Value keptNode(ref Context context, ref ScriptRun run, ref const ScriptResult node)
+{
+    import quickjs_ng;
+
+    if (run.faults.failed || run.stop.requested)
+        return context.make(null); // the run ends by its fault
+    // Those of a string, true or false, an array and an object; a value of the engine carries its own
+    if (node.kind != ScriptResult.Kind.value)
+        run.tally.caveats = run.tally.caveats.join(node.value.caveats);
+    final switch (node.kind)
+    {
+    case ScriptResult.Kind.value:
+        if (node.follows)
+            return keptQuery(context, run, node);
+        return keptValue(context, run, node.value);
+    case ScriptResult.Kind.text:
+        return context.make(node.text);
+    case ScriptResult.Kind.flag:
+        return context.make(cast(bool) node.flag);
+    case ScriptResult.Kind.array:
+        auto array = context.newArray();
+        foreach (i, ref item; node.items)
+            array[i] = keptNode(context, run, item);
+        return array;
+    case ScriptResult.Kind.object:
+        auto object = context.newObject();
+        foreach (i, ref item; node.items)
+        {
+            auto value = keptNode(context, run, item);
+            // Defined, not set: a field named __proto__ is a field
+            const name = node.names[i];
+            const atom = JS_NewAtomLen(context.handle, name.ptr, name.length);
+            if (atom == 0)
+                throw internalError();
+            scope (exit)
+                JS_FreeAtom(context.handle, atom);
+            JS_DefinePropertyValue(context.handle, object.raw, atom, JS_DupValue(context.handle, value.raw),
+                JS_PROP_C_W_E);
+        }
+        return object;
+    }
+}
+
+private Exception internalError()
+{
+    import log_algebra.core_error : internalFault;
+
+    return internalFault("saved", "no memory for the name of a field");
+}
+
+// A set kept with its query, as a set of this run: the records kept, as the log is now, and those of the query written
+// since; a query cut by a slice is found anew (positions move as the log grows). One set for the run however many
+// times it is read
+private Value keptQuery(ref Context context, ref ScriptRun run, ref const ScriptResult kept)
+{
+    import log_algebra.operations : rebound;
+    import std.sumtype : match;
+
+    const query = kept.query.get;
+    if (auto made = run.queries.setOf(query))
+        return records(context, run, made);
+    const set = kept.value.value.match!((const ComputedRecords s) => s, (_) => ComputedRecords.init);
+    // its log as it was: a log read anew since is an error, as for a set kept as a list. The caveats
+    // kept are of all its program asked: the query gives its own, of the records it reads now
+    auto now = rebound(run.logs, Caveated!ComputedRecords(set, Caveats.init), "saved");
+    Rebindable!(const RecordNode) node = query; // a query cut by a slice is found anew as it is
+    if (!query.sliced)
+    {
+        // decided by the query: what came since is read. Its numbers are of the values kept, not made for the run:
+        // a set of the run copies them (computed whole: records) and is held then
+        now.caveats.undecided = false;
+        node = RecordNode.unite(RecordNode.of(now.value, now.caveats),
+            RecordNode.tailOf(query, set.reading.snapshot));
+    }
+    run.queries.note(query, node);
+    return records(context, run, node);
+}
+
+// A value of the engine kept, as a value of this run
+private Value keptValue(ref Context context, ref ScriptRun run, ref const EngineValue stored)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.operations : rebound, reboundRecord;
+    import log_algebra.spans : SpanSet;
+    import log_algebra.time_windows : TimeWindows;
+    import log_algebra.table : NoValue;
+    import log_algebra.value : Number, Real, Scalar;
+    import log_script.script_kinds : spans;
+    import std.sumtype : match;
+
+    return stored.value.match!(
+        (const ComputedRecords set) => records(context, run, rebound(run.logs,
+            Caveated!ComputedRecords(set, stored.caveats), "saved")),
+        (const Scalar scalar) => scalar.match!((const Number n) => plain(context, run, cast(double) n.value,
+            stored.caveats), (const Real r) => plain(context, run, r.value, stored.caveats),
+            (const Moment m) => run.classes.moment.wrap(context, JsMoment(Caveated!Moment(m, stored.caveats))),
+            (const RecordRef r) => record(context, run, reboundRecord(run.logs,
+                Caveated!RecordRef(r, stored.caveats), "saved")),
+            (const NoValue _) => plainNull(context, run, stored.caveats),
+            (_) => context.make(null)),
+        (const Table t) => table(context, run, rebound(run.logs, Caveated!Table(t, stored.caveats), "saved")),
+        (const SpanSet s) => spans(context, run, rebound(run.logs, Caveated!SpanSet(s, stored.caveats), "saved")),
+        (const TimeWindows w) => run.classes.windows.wrap(context, JsWindows(Caveated!TimeWindows(w, stored.caveats))));
 }
 
 private Value sliceMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : slice;
-
     return guarded(context, "slice", (ref ScriptRun run) {
         enum usage = "set.slice(20, 20): the records from position 20, 20 of them";
         if (args.length != 2)
             throw badArgument("slice", "it takes an offset and a limit", usage);
-        return records(context, run, slice(self.set, position(args[0], "slice", "an offset", usage),
+        return records(context, run, RecordNode.slice(self.node, position(args[0], "slice", "an offset", usage),
             position(args[1], "slice", "a limit", usage)));
     });
 }
@@ -373,22 +520,18 @@ package Value plainNull(ref Context context, ref ScriptRun run, const Caveats ca
 
 private Value whereMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.operations : where;
-
     return guarded(context, "where", (ref ScriptRun run) {
         auto of = predicateOf(run, args, "where");
-        return records(context, run, where(run.logs, self.set, of.get.predicate));
+        checkPredicate(run, self.node, of.get.predicate, "where");
+        return records(context, run, RecordNode.where(self.node, of.get.predicate));
     });
 }
 
 private Value countMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.aggregates : count;
-
     return guarded(context, "count", (ref ScriptRun run) {
-        const found = count(self.set);
-        run.tally.caveats = run.tally.caveats.join(found.caveats);
-        return context.make(cast(double) found.value.value);
+        const found = counted(run, self.node, "count");
+        return plain(context, run, cast(double) found.value, found.caveats);
     });
 }
 
@@ -446,17 +589,136 @@ package void hold(ref ScriptRun run, size_t bytes)
             "narrow the sets: filter before, keep fewer of them"));
 }
 
-// The clock the log of `set` is read by now: a set keeps none
-package LogClock clockNow(ref ScriptRun run, const Caveated!ComputedRecords set)
+// The clock the log `log` is read by now: a set keeps none
+package LogClock clockNow(ref ScriptRun run, const LogRef log)
 {
-    return run.logs.of(set.value.reading.log.log, "clock").reading.clock;
+    return run.logs.outline(log.log, "clock").clock;
 }
 
-// The set `set` as a value of the program, its memory counted
+// Refuses a predicate the log of `node` can't take, where it is written: the tree is run later
+package void checkPredicate(ref ScriptRun run, const RecordNode node, const Predicate p, string op)
+{
+    import log_algebra.predicate : compile;
+
+    compile(p, run.logs.outline(node.log.log, op).columns, op);
+}
+
+//! @returns the records of the set `node`, all of them, computed now (kept for the run), with their caveats. `node`
+//! is a value of the program (records()), or the caller counts it in run.uses first: force counts nothing
+package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node, string op)
+{
+    auto source = run.logs.of(node.log.log, op);
+    allowCache(run);
+    const found = source.scanTree(node, run.cache, noLimit, Direction.forward, op);
+    settleCache(run, node);
+    return Caveated!ComputedRecords(found, caveatsOf(node, found.reading));
+}
+
+//! @returns how many records the set `node` has, with its caveats. Their numbers are kept for what is asked next, as
+//!   long as the memory of the program has room for them; past it they are only counted
+package Caveated!size_t counted(ref ScriptRun run, const RecordNode node, string op)
+{
+    auto source = run.logs.of(node.log.log, op);
+    const used = usedBy(run) + ComputedRecords.sizeof;
+    const room = used < run.limits.valueBytes ? (run.limits.valueBytes - used) / uint.sizeof : 0;
+    allowCache(run);
+    const found = source.scanTree(node, run.cache, room < noLimit - 1 ? room + 1 : noLimit, Direction.forward, op);
+    settleCache(run, node);
+    if (found.numbers.length <= room)
+        return Caveated!size_t(found.numbers.length, caveatsOf(node, found.reading));
+    allowCache(run);
+    const all = source.countTree(node, run.cache, op);
+    settleCache(run, node);
+    return Caveated!size_t(all.count, caveatsOf(node, all.reading));
+}
+
+//! @returns the record of the set `node` at the position `k`, none past its end: the scan stops at it
+package Caveated!(Nullable!RecordRef) recordAt(ref ScriptRun run, const RecordNode node, size_t k, string op)
+{
+    auto source = run.logs.of(node.log.log, op);
+    allowCache(run);
+    const found = source.scanTree(node, run.cache, k + 1, Direction.forward, op);
+    settleCache(run, node);
+    Nullable!RecordRef record;
+    if (k < found.numbers.length)
+        record = RecordRef(found.reading.log, found.numbers.at(k));
+    return Caveated!(Nullable!RecordRef)(record, caveatsOf(node, found.reading));
+}
+
+//! @brief Before a wait: the logs are let go (LogSources.release) and what was computed of their sets is
+//! dropped, so the program sees them as they are after it. The memory of what is dropped is given back,
+//! but for the numbers sets of the program were made of (keepNumbers)
+package void letLogsGo(ref ScriptRun run)
+{
+    import std.algorithm.comparison : min;
+
+    run.logs.release();
+    run.cache = freshCache(run);
+    run.tally.bytes -= run._cacheHeld - min(run._cacheKept, run._cacheHeld);
+    run._cacheHeld = 0;
+    run._cacheKept = 0;
+}
+
+//! @returns a new, empty cache for the trees `run` asks of, over the uses its values count
+package TreeCache freshCache(ref ScriptRun run) => new TreeCache(run.uses);
+
+//! @brief Notes that a set of the program is made of the numbers computed of `node` (set.snapshot())
+package void keepNumbers(ref ScriptRun run, const RecordNode node)
+{
+    run._cacheKept += run.cache.lend(node);
+}
+
+// The memory of the program the room of its cache is reckoned from: what is counted (tally) and what the cache took
+// since it was counted (`unheld`: a question that threw before settleCache), but the sets kept for asking again it may
+// drop (`sheddable`, of the bytes of the cache)
+private size_t usedBy(size_t tally, size_t unheld, size_t sheddable) pure nothrow @nogc
+{
+    const used = tally + unheld;
+    return used > sheddable ? used - sheddable : 0;
+}
+
+// usedBy of `run` now
+private size_t usedBy(ref ScriptRun run) => usedBy(run.tally.bytes, run.cache.bytes - run._cacheHeld,
+    run.cache.sheddable());
+
+// Tells the cache of the run what is left of the memory of the program, before a set is computed: the sets it keeps
+// for asking again count as room, settleCache drops them for what is kept now
+private void allowCache(ref ScriptRun run)
+{
+    const most = run.limits.valueBytes, used = usedBy(run);
+    run.cache.allow(used < most ? most - used : 0);
+}
+
+// Counts the memory of the sets the run keeps since the last time. Past the memory of the program the sets kept
+// for asking again are dropped first, but that of `asked`: the program fails only for what it holds
+private void settleCache(ref ScriptRun run, const RecordNode asked)
+{
+    const most = run.limits.valueBytes, grown = run.cache.bytes - run._cacheHeld;
+    if (run.tally.bytes + grown > most)
+        run.cache.shed(run.tally.bytes + grown - most, asked);
+    if (run.cache.bytes >= run._cacheHeld)
+        hold(run, run.cache.bytes - run._cacheHeld);
+    else
+        run.tally.bytes -= run._cacheHeld - run.cache.bytes;
+    run._cacheHeld = run.cache.bytes;
+}
+
+// The set `node` as a value of the program, if it is not built of too many steps
+package Value records(ref Context context, ref ScriptRun run, const RecordNode node)
+{
+    if (node.depth > run.limits.setDepth + (run.queries.any ? KeptQueries.steps : 0))
+        throw badArgument("records", "the set is built of too many steps",
+            "fix it into a set on the way: s = s.snapshot()");
+    hold(run, __traits(classInstanceSize, RecordNode));
+    run.uses.count(node);
+    return run.classes.records.wrap(context, JsRecords(node));
+}
+
+// The computed set `set` as a value of the program, its memory counted
 package Value records(ref Context context, ref ScriptRun run, Caveated!ComputedRecords set)
 {
     hold(run, set.value.numbers.bytes);
-    return run.classes.records.wrap(context, JsRecords(set));
+    return records(context, run, RecordNode.of(set.value, set.caveats));
 }
 
 // The predicate `p` as a value of the program, if within the limits
@@ -510,7 +772,7 @@ private ModelValue valueOf(ref ScriptRun run, ref Value v, string op)
 }
 
 // The string at `at` of a call of `count` arguments
-private string stringOf(ref ScriptRun run, scope Value[] args, size_t at, size_t count, string op, string usage)
+package string stringOf(ref ScriptRun run, scope Value[] args, size_t at, size_t count, string op, string usage)
 {
     if (args.length != count || !args[at].isString)
         throw badArgument(op, "it takes strings", usage);
@@ -682,9 +944,9 @@ unittest
     auto evaluation = new Evaluation(&logs.open, ScanResources(pool, null, () => true));
     scope (exit)
         evaluation.close();
-    const error = errorOf(runScript(`try { logs(1).records().where(col("tag").eq("Net")); } catch (e) {} return 1;`,
+    const error = errorOf(runScript(`try { logs(1).records().where(col("tag").eq("Net")).count(); } catch (e) {} return 1;`,
         ScriptHost(evaluation, new ScriptStop(10.seconds))));
-    assert(error.kind == ScriptErrorKind.cancelled && error.where == "where", error.message);
+    assert(error.kind == ScriptErrorKind.cancelled && error.where == "count", error.message);
 }
 
 @("and, or, not: a predicate past its limits is a wrong argument")
@@ -795,7 +1057,7 @@ version (unittest)
 
         return run(code, limits, 10.seconds, null, (string name) {
             if (auto found = name in kept)
-                return *found;
+                return ScriptResult.of(*found);
             throw badArgument("saved", "nothing is kept as " ~ name, "name it first");
         });
     }
@@ -831,6 +1093,21 @@ unittest
     assert(numberOf(answer) == 43 && answer.value.caveats.trimmed == [DocumentId(2)]);
 }
 
+@("saved: an array and an object give their caveats back")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    ScriptResult object = ScriptResult.objectOf(["any"], [ScriptResult.of(true)]);
+    ScriptResult array = ScriptResult.arrayOf([object]);
+    object.value.caveats = trimmed;
+    array.value.caveats = trimmed;
+    foreach (kept; [object, array])
+    {
+        const outcome = run(`return saved("x");`, ScriptLimits.init, 10.seconds, null, (string) => kept);
+        assert(outcome.ok && outcome.result.value.caveats.trimmed == [DocumentId(2)], outcome.error.message);
+    }
+}
+
 @("saved: the log of a set is asked of the evaluation of the run, once; a program may read two values")
 unittest
 {
@@ -839,7 +1116,7 @@ unittest
     auto t = TestEvaluation(testStores());
     auto kept = keptNet();
     const outcome = runScript(`return saved("a").count() + saved("b").count();`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept));
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => ScriptResult.of(kept)));
     assert(numberOf(outcome) == 4 && t.logs.opened[DocumentId(1)] == 1);
 }
 
@@ -868,7 +1145,7 @@ unittest
     t.logs.readAnew(DocumentId(1));
     auto kept = keptNet();
     const stale = errorOf(runScript(`try { saved("errors"); } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept)));
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => ScriptResult.of(kept))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved" && stale.hint.length, stale.message);
 }
 
@@ -876,7 +1153,7 @@ unittest
 unittest
 {
     auto fault = run(`try { saved("a"); } catch (e) {} return 1;`, ScriptLimits.init, 10.seconds, null,
-        delegate EngineValue(string name) { throw internalFault("saved", "broken"); });
+        delegate ScriptResult(string name) { throw internalFault("saved", "broken"); });
     const error = errorOf(fault);
     assert(error.kind == ScriptErrorKind.internal && error.message == "broken", error.message);
 }
@@ -903,6 +1180,13 @@ version (unittest)
 
         return (SysTime(DateTime(2000, 11, 3, 14, 22, 1), UTC()).toUnixTime!long * 1000 + ms) * 1_000_000;
     }
+}
+
+@("usedBy: the bytes the cache took and nobody counted yet are used too: the room never wraps")
+unittest
+{
+    assert(usedBy(1000, 0, 400) == 600, "what it may drop is room");
+    assert(usedBy(100, 5000, 4000) == 1100, "a question threw: its 5000 bytes not counted, 4000 of them droppable");
 }
 
 @("isTimeComparable: of two logs, by number or by a set of each: one log always; two if both are of UTC")
@@ -953,7 +1237,7 @@ unittest
     t.logs.readAnew(DocumentId(1));
     auto groups = kept["groups"];
     const stale = errorOf(runScript(`try { saved("groups"); } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => groups)));
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => ScriptResult.of(groups))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved", stale.message);
 }
 
@@ -967,7 +1251,7 @@ unittest
     auto t = TestEvaluation(testStores());
     t.logs.readAnew(DocumentId(1));
     const stale = errorOf(runScript(`try { saved("r"); } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => kept["r"])));
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, (string name) => ScriptResult.of(kept["r"]))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "saved", stale.message);
 
     const stream = scalarOf!RecordRef(run(`return logs(2).records().at(0);`));

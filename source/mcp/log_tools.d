@@ -6,7 +6,7 @@
 module mcp.log_tools;
 
 import mcp.jobs : Jobs;
-import mcp.log_zones : LogZones;
+import mcp.log_zones : LogZones, utcText;
 import mcp.logs : goesOn, goneText, LogInfo, SessionLogs, TabInfo, loadProgress, secondsLeft, secondsText;
 import mcp.record_range : rangesData;
 import log_core.log_format : ColumnInfo;
@@ -180,15 +180,11 @@ string summaryText(in LogInfo info)
 // Adds to the summary `result` of the log `info` the zone given to its file, if one was
 private void tellZone(ref ToolResult result, const ref LogInfo info, LogZones zones)
 {
-    import std.format : format;
-
     const zone = zones is null ? Nullable!int.init : zones.of(info.path);
     if (zone.isNull)
         return;
-    const minutes = zone.get, magnitude = minutes < 0 ? -minutes : minutes;
-    result.text ~= format!"\nTime zone: UTC%s%02d:%02d, given in this session by a program (setTimeZone)"(minutes < 0 ? '-' : '+',
-        magnitude / 60, magnitude % 60);
-    result.structured["timeZoneMinutes"] = minutes;
+    result.text ~= "\nTime zone: " ~ utcText(zone.get) ~ ", given in this session by a program (setTimeZone)";
+    result.structured["timeZoneMinutes"] = zone.get;
 }
 
 // The output schema of a log summary
@@ -727,13 +723,13 @@ unittest
     import core.time : msecs;
     import mcp.jobs : Release;
     import std.conv : to;
-    import std.parallelism : TaskPool;
+    import utils.parallel_scan : ScanTurns;
 
     static final class Endless : JobWork
     {
         shared bool sawCancel;
 
-        void run(TaskPool pool, scope bool delegate() cancelled)
+        void run(ScanTurns turns, scope bool delegate() cancelled)
         {
             while (!cancelled())
                 Thread.sleep(1.msecs);

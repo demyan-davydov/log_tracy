@@ -9,6 +9,7 @@ module mcp.script_answer;
 
 import log_algebra.value : EngineValue = Value;
 import log_script.script_error : ScriptError;
+import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
 import mcp.log_tools : realText;
 import mcp.logs : LogInfo;
@@ -32,21 +33,107 @@ struct AnswerShape
     immutable(TimeZone) zone; //!< of its times
 }
 
-//! @returns the answer of `value`, read from `logs`, its times of spans by `clockOf`, the clock the
-//!   run read a log by (that of its evaluation: the answer is written before it is closed); a set's
-//!   rows stop once the run's `stop` is requested, its log closed or the ring of a stream needs their
-//!   room: then the answer is that error
+//! @returns the answer of what a program returned, read from `logs`, its times of spans by `clockOf`,
+//!   the clock the run read a log by (that of its evaluation: the answer is written before it is
+//!   closed); a set's rows stop once the run's `stop` is requested, its log closed or the ring of a
+//!   stream needs their room: then the answer is that error. A structure is written to any depth within
+//!   one budget of characters: past it a set shows no rows, past twice it no more items are listed
+ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope ClockOf clockOf, in AnswerShape shape,
+    ScriptStop stop)
+{
+    import std.json : JSONValue;
+
+    ToolResult answer;
+    final switch (result.kind)
+    {
+    case ScriptResult.Kind.value:
+        answer = leafAnswer(result.value, logs, clockOf, shape, stop);
+        break;
+    case ScriptResult.Kind.text:
+        const text = cutText(result.text, shape.budget);
+        answer = ToolResult(text, JSONValue(["kind": "text", "text": text]));
+        if (text != result.text)
+        {
+            import mcp.session : addNote;
+            import std.format : format;
+
+            answer.structured["truncated"] = true;
+            addNote(answer, format!"Not all of the string is shown: return a later part of it, as s.slice(%s)"(
+                shape.budget));
+        }
+        break;
+    case ScriptResult.Kind.flag:
+        answer = ToolResult(result.flag.to!string, JSONValue(["kind": JSONValue("boolean"),
+            "flag": JSONValue(result.flag)]));
+        break;
+    case ScriptResult.Kind.array:
+    case ScriptResult.Kind.object:
+        answer = structureAnswer(result, logs, clockOf, shape, stop);
+        break;
+    }
+    if (!answer.isError)
+        noteCaveats(answer, result.caveats.join(goneSince(result, logs)), logs);
+    return answer;
+}
+
+// The caveat of the records returned that are gone since the program took them: a stream whose ring took their
+// room while it waited. A set needs none: it is computed as it is returned, and marked by the engine
+private imported!"log_algebra.caveats".Caveats goneSince(const ScriptResult result, const ScriptLogs logs)
+{
+    import log_algebra.caveats : Caveats;
+    import log_algebra.value : RecordRef, Scalar;
+    import std.sumtype : match;
+
+    Caveats gone;
+    result.eachValue((ref const EngineValue one) {
+        one.value.match!((const Scalar s) {
+            s.match!((const RecordRef r) {
+                const log = logs.find(r.log.log);
+                if (log !is null && log.held && r.record < log.lease.records.first)
+                    gone = gone.join(Caveats(null, false, [r.log.log]));
+            }, (_) {});
+        }, (_) {});
+    });
+    return gone;
+}
+
+// The error of a log whose records are to be printed, not leased again after a wait (leaseAgain)
+private ScriptError lostWhileWaiting(imported!"domain.document_id".DocumentId log)
+{
+    import log_script.script_error : ScriptErrorKind;
+
+    return ScriptError(ScriptErrorKind.logClosed, "log " ~ log.toString
+        ~ " was closed or read anew while the program waited, or could not be read just now: its records can't be "
+        ~ "shown", null,
+        "run the program again");
+}
+
+//! ditto, of one value
 ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, scope ClockOf clockOf, in AnswerShape shape,
     ScriptStop stop)
+{
+    return valueAnswer(ScriptResult.of(cast() value), logs, clockOf, shape, stop);
+}
+
+// The answer of one value, without its caveats. One that names records (a set, a record, spans, a table of sets) of
+// a log not held as it was read (closed or read anew while the program waited) is the error of that: its numbers
+// would be shown as of the log now
+private ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, scope ClockOf clockOf,
+    in AnswerShape shape, ScriptStop stop)
 {
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.spans : SpanSet;
     import log_algebra.time_windows : TimeWindows;
     import log_algebra.table : NoValue;
     import log_algebra.table : Table;
-    import log_algebra.value : milliseconds, Moment, Number, Real, RecordRef, Scalar;
+    import log_algebra.value : logsOf, milliseconds, Moment, Number, Real, RecordRef, Scalar;
     import std.json : JSONValue;
     import std.sumtype : match;
+
+    foreach (of; logsOf(value))
+        if (auto log = logs.find(of.log))
+            if (!log.held || log.info.generation != of.generation)
+                return errorAnswer(lostWhileWaiting(of.log), null);
 
     static ToolResult scalar(string text, string kind)
     {
@@ -75,9 +162,156 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, scope Clo
         (const Table t) => tableAnswer(t, shape),
         (const TimeWindows w) => windowsAnswer(w, shape),
         (const SpanSet s) => spansAnswer(s, clockOf, shape));
-    if (!result.isError)
-        noteCaveats(result, value.caveats, logs);
     return result;
+}
+
+// The answer of an array or an object: its text an outline, a line a leaf and the rows of a set under
+// it; its data `parts`, the same structure with the data of each value
+private ToolResult structureAnswer(const ScriptResult result, const ScriptLogs logs, scope ClockOf clockOf,
+    in AnswerShape shape, ScriptStop stop)
+{
+    import std.algorithm.searching : count;
+    import std.array : replace;
+    import std.format : format;
+    import std.string : representation;
+    import std.json : JSONValue;
+
+    size_t used; // characters written, their indentation included
+    bool cut; // some are summaries or left out
+    ToolResult failed;
+
+    static bool container(const ScriptResult node)
+    {
+        return node.kind == ScriptResult.Kind.array || node.kind == ScriptResult.Kind.object;
+    }
+
+    bool leaf(const ScriptResult node, out string text, out JSONValue data)
+    {
+        import log_algebra.table : NoValue;
+        import log_algebra.value : Number, Real, Scalar;
+        import std.sumtype : match;
+
+        final switch (node.kind)
+        {
+        case ScriptResult.Kind.text:
+            const given = cutText(node.text, shape.maxChars);
+            if (given != node.text)
+                cut = true;
+            data = JSONValue(given);
+            text = data.toString;
+            break;
+        case ScriptResult.Kind.flag:
+            data = JSONValue(node.flag);
+            text = node.flag.to!string;
+            break;
+        case ScriptResult.Kind.value:
+            // Numbers and null are written as they are; the others as they are answered alone
+            const plain = node.value.value.match!((const Scalar s) => s.match!((const Number n) {
+                    data = JSONValue(n.value);
+                    text = n.value.to!string;
+                    return true;
+                }, (const Real r) {
+                    data = JSONValue(r.value);
+                    text = realText(r.value);
+                    return true;
+                }, (const NoValue _) {
+                    data = JSONValue(null);
+                    text = "null";
+                    return true;
+                }, _ => false), _ => false);
+            if (plain)
+                break;
+            AnswerShape left = shape;
+            left.budget = used < shape.budget ? shape.budget - used : 0;
+            if (left.budget == 0)
+            {
+                left.rows = 0;
+                cut = true;
+            }
+            auto answer = leafAnswer(node.value, logs, clockOf, left, stop);
+            if (answer.isError)
+            {
+                failed = answer;
+                return false;
+            }
+            text = answer.text;
+            data = answer.structured;
+            break;
+        case ScriptResult.Kind.array:
+        case ScriptResult.Kind.object:
+            assert(false);
+        }
+        used += text.length + 1;
+        return true;
+    }
+
+    // Writes the items of an array or an object `depth` deep, each level indented under the one above;
+    // false once the answer is an error
+    bool write(const ScriptResult node, size_t depth, out string text, out JSONValue data)
+    {
+        const object = node.kind == ScriptResult.Kind.object;
+        if (object)
+            data = JSONValue(string[string].init);
+        else
+            data = JSONValue(JSONValue[].init);
+        if (node.items.length == 0)
+            text = object ? "{}" : "[]";
+        foreach (i, ref item; node.items)
+        {
+            if (used >= 2 * shape.budget)
+            {
+                text ~= format!"%s… %,d more not shown"(i ? "
+" : "", node.items.length - i);
+                cut = true;
+                break;
+            }
+            string name;
+            if (object)
+            {
+                name = cutText(node.names[i], shape.maxChars);
+                if (name != node.names[i])
+                {
+                    cut = true;
+                    if (name in data.object)
+                        name ~= format!" (%s)"(i); // two names cut alike are two still
+                }
+            }
+            const head = object ? name ~ ":" : "-";
+            used += 2 * depth + head.length + 1;
+            string below;
+            JSONValue value;
+            if (container(item) ? !write(item, depth + 1, below, value) : !leaf(item, below, value))
+                return false;
+            if (!container(item))
+                // The rows of a set, indented here; by bytes: a string of the program may not be UTF-8
+                used += 2 * (depth + 1) * below.representation.count('\n');
+            const under = container(item) && item.items.length;
+            text ~= (i ? "
+" : "") ~ head ~ (under ? "
+  " : " ") ~ below.replace("
+", "
+  ");
+            if (object)
+                data.object[name] = value;
+            else
+                data.array ~= value;
+        }
+        return true;
+    }
+
+    string text;
+    JSONValue parts;
+    if (!write(result, 0, text, parts))
+        return failed;
+    JSONValue data = ["kind": JSONValue(result.kind == ScriptResult.Kind.object ? "object" : "array"),
+        "parts": parts];
+    if (cut)
+    {
+        data["truncated"] = true;
+        text ~= "
+Not all is shown: return less, or keep it with `name` and read it in parts with saved(name)";
+    }
+    return ToolResult(text, data);
 }
 
 //! @brief Says in `result`, the answer of a program run to keep its value as `name`, what came of
@@ -158,7 +392,7 @@ ToolResult loadingAnswer(in LogInfo info)
     import std.json : JSONValue;
 
     JSONValue data = ["kind": JSONValue("loading"), "log": JSONValue(cast(long) info.id.toInt), "loading": JSONValue(true)];
-    return notedResult(format!("Log %s is %s. Run the program again once it is loaded, or pass partial: true to "
+    return notedResult(format!("Log %s is %s. Run the program again once it is loaded, wait for it in the program (log.waitLoaded()), or pass partial: true to "
         ~ "read the %,d records loaded so far")(info.id.toInt, loadStatus(info), info.state.records), "", "", data);
 }
 
@@ -223,6 +457,8 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
     const log = logs.find(id);
     if (log is null)
         return errorAnswer(ScriptError(ScriptErrorKind.internal, "the set is of a log the program didn't read"), null);
+    if (!log.held)
+        return errorAnswer(lostWhileWaiting(id), null);
     const records = log.lease.records;
     const count = set.numbers.length;
     JSONValue data = ["kind": JSONValue("records"), "log": JSONValue(cast(long) id.toInt), "count": JSONValue(cast(long) count)];
@@ -243,6 +479,11 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
 
     auto head = format!"%,d record%s of log %s: #%s"(count, count == 1 ? "" : "s", id.toInt, first)
         ~ (count > 1 ? format!" … #%s"(last) : "");
+    if (set.reading.snapshot < records.length) // kept from before the log grew
+    {
+        head ~= format!" (of the records before #%s)"(set.reading.snapshot);
+        data["computedTo"] = cast(long) set.reading.snapshot;
+    }
     if (TimeColumn.find(records.columns, "", axis) == NoTimeColumn.none)
     {
         const firstTime = timeOf(first), lastTime = timeOf(last);
@@ -288,6 +529,8 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
     const log = logs.find(id);
     if (log is null)
         return errorAnswer(ScriptError(ScriptErrorKind.internal, "the record is of a log the program didn't read"), null);
+    if (!log.held)
+        return errorAnswer(lostWhileWaiting(id), null);
     const records = log.lease.records;
     JSONValue data = ["kind": JSONValue("record"), "log": JSONValue(cast(long) id.toInt),
         "record": JSONValue(cast(long) record.record)];
@@ -476,7 +719,11 @@ private ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
     catch (CoreException e)
         return errorAnswer(ScriptError(ScriptErrorKind.internal, e.error.message), null);
     data["log"] = cast(long) log.toInt;
-    const clock = clockOf(log);
+    imported!"log_algebra.clock".LogClock clock;
+    try
+        clock = clockOf(log); // asked anew after a wait: the log may be closed by now
+    catch (CoreException)
+        return errorAnswer(lostWhileWaiting(log), null);
     head ~= format!" of log %s"(log.toInt);
     const sinceBoot = clock.bootTimeOnly;
     head ~= sinceBoot ? " (starts in ms since boot)" : " (UTC)";
@@ -530,7 +777,7 @@ string decimalText(long units, long perUnit)
 }
 
 // `text` cut to `chars` characters at most, an ellipsis at the cut
-string cutText(string text, size_t chars)
+package string cutText(string text, size_t chars)
 {
     import std.utf : count, toUTFindex;
 
@@ -551,7 +798,7 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
     static size_t firstOf(const ScriptLogs logs, imported!"domain.document_id".DocumentId log)
     {
         const read = logs.find(log);
-        return read is null ? 0 : read.lease.records.first;
+        return read is null ? 0 : read.held ? read.lease.records.first : read.from;
     }
 
     if (caveats.trimmed.length == 1)
@@ -570,7 +817,8 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
     }
     if (caveats.undecided)
     {
-        addNote(result, "Records of a growing log were left undecided: run the program again for them");
+        addNote(result, "Records of a growing log were left undecided: ask for them again once it has more records (a value "
+            ~ "kept by name stays as it was: find its records anew)");
         result.structured["undecided"] = true;
     }
 }
@@ -648,6 +896,23 @@ version (unittest)
         assert(stop.requested && stop.reason == reason);
         return stop;
     }
+}
+
+@("valueAnswer: a set read of fewer records than its log has now says so: a value kept from before it grew")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_shorter");
+    scope (exit)
+        f.close();
+    const id = f.open("a.log", cast(const(ubyte)[]) "one\ntwo\nthree\n").to!uint;
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const reading = LogReading(LogRef(DocumentId(id), logs.find(DocumentId(id)).info.generation), 2);
+    const set = EngineValue(Datum(ComputedRecords(reading, RecordNumbers.of([0, 1]))));
+    const answer = valueAnswer(set, logs, clocksOf(logs), shape, stopNever);
+    assert(answer.text.canFind("of the records before #2"), answer.text);
+    assert(answer.structured["computedTo"].integer == 2);
 }
 
 @("valueAnswer: a record set: how many, the first and last records and their times, its rows")
@@ -828,7 +1093,7 @@ unittest
     info.elapsed = 43.seconds;
     const answer = loadingAnswer(info);
     assert(!answer.isError);
-    assert(answer.text == "Log 3 is loading 43%, about 57 s left. Run the program again once it is loaded, or pass "
+    assert(answer.text == "Log 3 is loading 43%, about 57 s left. Run the program again once it is loaded, wait for it in the program (log.waitLoaded()), or pass "
         ~ "partial: true to read the 97,412 records loaded so far", answer.text);
     assert(answer.structured["kind"].str == "loading" && answer.structured["log"].integer == 3
         && answer.structured["loading"].boolean);
@@ -869,6 +1134,44 @@ unittest
     auto answer = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, clocksOf(logs), shape, stopNever);
     noteSaved(answer, "n", Keeping(false, false, "the store is full"));
     assert(answer.text.canFind(`Not kept as "n": the store is full`) && "saved" !in answer.structured.object, answer.text);
+}
+
+@("valueAnswer: a structure keeps to its budget: its indentation counted, a long name cut, a cut string said")
+unittest
+{
+    import log_script.script_result : ScriptResult;
+    import std.array : replicate;
+
+    auto f = ToolFixture.make("script_answer_budget");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    auto answerOf(ScriptResult result, size_t budget = answerBudget) => valueAnswer(result, logs, clocksOf(logs),
+        shape(20, budget), stopNever);
+    ScriptResult numberAt(long n) => ScriptResult.of(EngineValue(Datum(Scalar(Number(n)))));
+
+    ScriptResult[] numbers;
+    foreach (i; 0 .. 5000)
+        numbers ~= numberAt(i);
+    auto deep = ScriptResult.arrayOf(numbers);
+    foreach (level; 0 .. 97)
+        deep = ScriptResult.arrayOf([deep]);
+    const nested = answerOf(deep, 10_000);
+    assert(nested.text.length < 30_000 && nested.structured["truncated"].boolean, nested.text.length.to!string);
+
+    const name = "k".replicate(100_000);
+    const named = answerOf(ScriptResult.objectOf([name, name ~ "2"], [numberAt(1), numberAt(2)]));
+    assert(named.text.length < 2000 && named.structured["truncated"].boolean, named.text.length.to!string);
+    assert(named.structured["parts"].object.length == 2, "two names cut alike are two still");
+
+    const inside = answerOf(ScriptResult.objectOf(["s"], [ScriptResult.of("x".replicate(1000))]));
+    assert(inside.structured["truncated"].boolean, inside.text);
+    const alone = answerOf(ScriptResult.of("x".replicate(100_000)));
+    assert(alone.structured["truncated"].boolean && alone.text.canFind("slice("), "how to read the rest");
+    assert("truncated" !in answerOf(ScriptResult.of("x")).structured.object);
 }
 
 @("valueAnswer: a number with a fraction")

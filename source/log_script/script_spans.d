@@ -11,7 +11,7 @@ import log_algebra.caveats : Caveated;
 import log_algebra.core_error : badArgument;
 import log_algebra.key : Key;
 import log_algebra.spans : SpanSet;
-import log_script.script_api : guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun;
+import log_script.script_api : force, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun;
 import log_script.script_kinds : durationOf, JsSpans, keyOf, spans;
 import quickjs_ng;
 
@@ -40,7 +40,7 @@ package Value blocksMethod(Context context, ref JsRecords self, scope Value[] ar
             if (!limit.isUndefined)
                 maxSpan = durationOf(limit, op, usage);
         }
-        return spans(context, run, blocks(run.logs, self.set, open.get.predicate, close.get.predicate, key,
+        return spans(context, run, blocks(run.logs, force(run, self.node, op), open.get.predicate, close.get.predicate, key,
             maxSpan));
     });
 }
@@ -59,7 +59,7 @@ package Value gapRunsMethod(Context context, ref JsRecords self, scope Value[] a
         auto key = Key.none;
         if (args.length == 2)
             key = optionalKey(context, run, self, optionsOf(args[1], "{key, group, column}", op, usage), op, usage);
-        return spans(context, run, gapRuns(run.logs, self.set, gap, key));
+        return spans(context, run, gapRuns(run.logs, force(run, self.node, op), gap, key));
     });
 }
 
@@ -248,12 +248,12 @@ package Value withinSpans(ref Context context, ref ScriptRun run, ref JsRecords 
     import log_algebra.operations : within;
     import log_script.script_api : records;
 
-    const log = set.set.value.reading.log.log;
+    const log = set.node.log.log;
     foreach (ref reading; given.spans.value.readings)
         if (reading.log.log != log)
             throw badArgument("within", "the spans are of another log: records are within spans of their own log",
                 "logs(2).records().within(spans.windows()): the records of another log in the time of the spans; " ~ usage);
-    return records(context, run, within(set.set, given.spans));
+    return records(context, run, within(force(run, set.node, "within"), given.spans));
 }
 
 // The spans of `self` the engine's `relation` keeps against the spans of the argument
@@ -358,7 +358,7 @@ version (unittest)
     }
 
     // The records of the spans the program returned
-    Interval[] spansOf(ScriptOutcome o)
+    Interval[] spansOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         Interval[] found;
@@ -548,7 +548,7 @@ unittest
     ScriptOutcome runKept(string code)
     {
         auto t = TestEvaluation(logs);
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0, (string name) => kept));
+        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0, (string name) => ScriptResult.of(kept)));
     }
 
     assert(numberOf(runKept(`const s = saved("b"); return s.count() == 3 && s.orphans().count() == 1 ? 1 : 0;`)) == 1);

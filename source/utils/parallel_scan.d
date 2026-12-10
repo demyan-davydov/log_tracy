@@ -1,9 +1,37 @@
 //! Scans a range of positions on a task pool in blocks and delivers what each
 //! block found (parallelScan) or folded into (parallelFold) in the order of the
-//! blocks, as a sequential scan would.
+//! blocks, as a sequential scan would. A scan may run in portions (Portions): it
+//! takes the pool for a turn of ScanTurns at a time, drains the blocks in flight
+//! when its portion ends and gives the turn back, so scans sharing one pool take
+//! turns and none waits for the end of another.
 module utils.parallel_scan;
 
+import core.time : Duration, MonoTime;
 import std.parallelism : TaskPool, taskPool;
+
+//! @brief Who gives a scan the turns to run in: the scans of AI agents take turns, a portion each (mcp/agent_scans).
+//! Called on the thread of the scan, never from two scans' portions nested.
+interface ScanTurns
+{
+    //! @brief Waits for the turn
+    //! @param cancelled - looked at while it waits
+    //! @returns the pool to scan this portion on; null if `cancelled` became true first
+    TaskPool take(scope bool delegate() cancelled);
+
+    //! @brief Gives the turn back, always after a take that gave a pool
+    void give() nothrow;
+
+    //! @returns how long a portion runs, from its take: once it is over, the scan gives the turn back after the
+    //!   block it delivers and takes it again for the rest
+    Duration portion() const nothrow @nogc;
+}
+
+//! The turns of a scan and what stops its wait for them: none, no turns, the scan runs on the pool it was given
+struct Portions
+{
+    ScanTurns turns;
+    bool delegate() cancelled; //!< called while waiting for a turn; null: never
+}
 
 //! Tells a block whether the scan it belongs to has stopped: what the block
 //! finds from then on is never delivered, so it may give up at once
@@ -43,11 +71,34 @@ struct ScanStop
 //! delivered block makes room for the next one, so results held don't grow
 //! with `length` past them, and no thread waits for another while there are
 //! blocks left.
-//! @return false if `deliver` stopped the scan
+//! @param portions - the turns the scan runs in: it takes a turn, scans until the time of a portion is over, gives
+//!   the turn back after the block that passed it and takes it again for the rest, `pool` unused: the turn gives the
+//!   pool. A wait for a turn that `portions.cancelled` ends stops the scan, as `deliver` returning false does. No
+//!   turns: the scan runs on `pool` in one go
+//! @return false if `deliver` stopped the scan, or the wait for a turn was cancelled
 bool parallelScan(T)(size_t length, size_t blockLength,
     scope size_t delegate(size_t lo, size_t hi, T[] found, ScanStop stop) scan,
     scope bool delegate(size_t done, const(T)[] found) deliver,
-    TaskPool pool = null)
+    TaskPool pool = null, Portions portions = Portions.init)
+{
+    if (portions.turns is null)
+        return scanWhole!T(length, blockLength, scan, deliver, pool);
+    bool refused; // by `deliver`: the scan is over, not cut
+    return portioned(length, portions, refused,
+        (size_t from, TaskPool onPool, scope bool delegate(size_t done) timeUp) =>
+            scanWhole!T(length - from, blockLength,
+                (size_t lo, size_t hi, T[] found, ScanStop stop) => scan(from + lo, from + hi, found, stop),
+                (size_t done, const(T)[] found) {
+                    refused = !deliver(from + done, found);
+                    return !refused;
+                }, onPool, (size_t done) => timeUp(from + done)));
+}
+
+// parallelScan on `pool`, no turns
+private bool scanWhole(T)(size_t length, size_t blockLength,
+    scope size_t delegate(size_t lo, size_t hi, T[] found, ScanStop stop) scan,
+    scope bool delegate(size_t done, const(T)[] found) deliver,
+    TaskPool pool, scope bool delegate(size_t done) drain = null)
 {
     import core.memory : GC;
     import std.algorithm.comparison : min;
@@ -74,7 +125,7 @@ bool parallelScan(T)(size_t length, size_t blockLength,
             return n;
         },
         (size_t done, size_t slot, ref size_t n) => deliver(done, room[slot * slotLength .. slot * slotLength + n]),
-        pool);
+        pool, drain);
 }
 
 //! @brief Folds [0, length) in blocks of `blockLength` positions on `pool`: each block
@@ -91,11 +142,31 @@ bool parallelScan(T)(size_t length, size_t blockLength,
 //! stopped or failed) is dropped, overwritten by A.init, and every accumulator left is
 //! destroyed before it returns: an A holding memory of its own frees it in its destructor.
 //! A may be non-copyable: accumulators are only moved.
-//! @return false if `merge` stopped the fold
+//! @param portions - as for parallelScan
+//! @return false if `merge` stopped the fold, or the wait for a turn was cancelled
 bool parallelFold(A)(size_t length, size_t blockLength,
     scope A delegate(size_t lo, size_t hi, ScanStop stop) fold,
     scope bool delegate(size_t done, ref A folded) merge,
-    TaskPool pool = null)
+    TaskPool pool = null, Portions portions = Portions.init)
+{
+    if (portions.turns is null)
+        return foldWhole!A(length, blockLength, fold, merge, pool);
+    bool refused; // by `merge`: the fold is over, not cut
+    return portioned(length, portions, refused,
+        (size_t from, TaskPool onPool, scope bool delegate(size_t done) timeUp) =>
+            foldWhole!A(length - from, blockLength,
+                (size_t lo, size_t hi, ScanStop stop) => fold(from + lo, from + hi, stop),
+                (size_t done, ref A folded) {
+                    refused = !merge(from + done, folded);
+                    return !refused;
+                }, onPool, (size_t done) => timeUp(from + done)));
+}
+
+// parallelFold on `pool`, no turns
+private bool foldWhole(A)(size_t length, size_t blockLength,
+    scope A delegate(size_t lo, size_t hi, ScanStop stop) fold,
+    scope bool delegate(size_t done, ref A folded) merge,
+    TaskPool pool, scope bool delegate(size_t done) drain = null)
 {
     assert(blockLength > 0);
     if (pool is null)
@@ -103,7 +174,67 @@ bool parallelFold(A)(size_t length, size_t blockLength,
     return scanBlocks!A(length, blockLength, inFlightOn(pool, length, blockLength),
         (size_t slot, size_t lo, size_t hi, ScanStop stop) => fold(lo, hi, stop),
         (size_t done, size_t slot, ref A folded) => merge(done, folded),
-        pool);
+        pool, drain);
+}
+
+// The end of a portion of `portion` begun at `start`: MonoTime.max (never) for one that would run past it. `start +
+// portion` alone overflows for a long portion: at 1e9 ticks a second Duration.max is -100 ticks
+private MonoTime deadlineOf(MonoTime start, Duration portion) pure nothrow @nogc
+{
+    // the time left to the clock's end, converted down to hnsecs, overflows nothing
+    return portion >= MonoTime.max - start ? MonoTime.max : start + portion;
+}
+
+@("deadlineOf: a portion longer than the clock can count never ends, a short one ends after its time")
+unittest
+{
+    import core.time : msecs;
+
+    const start = MonoTime.currTime;
+    assert(deadlineOf(start, Duration.max) == MonoTime.max);
+    assert(deadlineOf(MonoTime.max - 10.msecs, 20.msecs) == MonoTime.max);
+    assert(deadlineOf(start, 20.msecs) == start + 20.msecs);
+    assert(deadlineOf(start, Duration.zero) == start);
+}
+
+// A scan of [0, length) in portions: each one takes a turn (`portions.turns`), runs `once` from where the one before
+// ended on the pool of the turn, and gives the turn back, the portion's time over or not. `once(from, pool, timeUp)`
+// scans [from, length), calling timeUp(end) after each block it delivered (`end` is the end of the block in [0, length)).
+// Once it says true, no block is started any more: the ones in flight are delivered, so none is scanned twice (a
+// portion runs over its time by about the blocks in flight), and `once` returns having delivered up to the last of
+// them. The scan is over when the consumer stopped it itself (`refused`), or reached the end, or a turn was refused
+// (the wait was cancelled); only a portion that ran out of time begins another
+private bool portioned(size_t length, Portions portions, ref const bool refused,
+    scope bool delegate(size_t from, TaskPool pool, scope bool delegate(size_t done) timeUp) once)
+{
+    bool never() => false;
+    scope bool delegate() cancelled = portions.cancelled !is null ? portions.cancelled : &never;
+    size_t from = 0;
+    while (from < length)
+    {
+        auto pool = portions.turns.take(cancelled);
+        if (pool is null)
+            return false;
+        bool cut;
+        size_t reached = from;
+        bool whole;
+        {
+            scope (exit)
+                portions.turns.give();
+            const deadline = deadlineOf(MonoTime.currTime, portions.turns.portion);
+            whole = once(from, pool, (size_t done) {
+                reached = done;
+                // Not at the end: the scan is complete then, and its caller has nothing left to wait for
+                if (done < length && MonoTime.currTime >= deadline)
+                    cut = true;
+                return cut;
+            });
+        }
+        if (whole || !cut || refused)
+            return whole;
+        from = reached;
+    }
+    return true;
 }
 
 //! Blocks in flight for each thread
@@ -129,11 +260,14 @@ private size_t blockCountOf(size_t length, size_t blockLength)
 //! each in a slot (< inFlight) a later block reuses once it is delivered. `scan(slot, lo,
 //! hi, stop)` gives the result of a block, `deliver(done, slot, result)` takes it on the
 //! calling thread in the order of the blocks: see parallelScan.
-//! @return false if `deliver` stopped the scan
+//! @param drain - asked after each block delivered, short of the last: true starts no more blocks, and the ones in
+//!   flight are delivered all the same (it is asked after each of them too), then it returns false with the scan not
+//!   complete
+//! @return false if `deliver` stopped the scan, or it drained
 private bool scanBlocks(R)(size_t length, size_t blockLength, size_t inFlight,
     scope R delegate(size_t slot, size_t lo, size_t hi, ScanStop stop) scan,
     scope bool delegate(size_t done, size_t slot, ref R result) deliver,
-    TaskPool pool)
+    TaskPool pool, scope bool delegate(size_t done) drain = null)
 {
     import core.atomic : atomicStore;
     import std.algorithm.comparison : min;
@@ -199,8 +333,11 @@ private bool scanBlocks(R)(size_t length, size_t blockLength, size_t inFlight,
     while (submitted < min(inFlight, blockCount))
         submit();
 
+    bool draining;
     while (delivered < blockCount)
     {
+        if (draining && delivered == submitted)
+            return false; // what was in flight is delivered
         const slot = delivered % inFlight;
         tasks[slot].yieldForce(); // runs it here if no worker took it
         if (failure[slot] !is null)
@@ -210,7 +347,10 @@ private bool scanBlocks(R)(size_t length, size_t blockLength, size_t inFlight,
         ++delivered;
         if (!keepOn)
             return false;
-        if (submitted < blockCount)
+        // Asked after every block, even draining: whoever drains counts how far the blocks delivered went
+        if (drain !is null && delivered < blockCount && drain(done))
+            draining = true;
+        if (!draining && submitted < blockCount)
             submit(); // into the slot just delivered
     }
     return true;
@@ -601,4 +741,268 @@ unittest
             assert(end == "failed");
         assert(atomicLoad(heldAccumulators) == 0, "an accumulator left to the GC: " ~ end);
     }
+}
+
+version (unittest)
+{
+    import core.time : msecs;
+    import utils.test_scan_turns : CountedTurns;
+}
+
+@("parallelScan: in portions it delivers what it does whole, in order, a turn a portion")
+unittest
+{
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+
+    foreach (length; [0, 1, 99, 100, 101, 12_345])
+        foreach (slice; [Duration.zero, 1000.msecs])
+        {
+            auto turns = new CountedTurns(pool, slice);
+            size_t[] all;
+            size_t lastDone = 0;
+            const completed = parallelScan!size_t(length, 100,
+                (size_t lo, size_t hi, size_t[] found, ScanStop stop) {
+                    size_t n = 0;
+                    foreach (i; lo .. hi)
+                        if (i % 3 == 0)
+                            found[n++] = i;
+                    return n;
+                },
+                (size_t done, const(size_t)[] found) {
+                    assert(done > lastDone && (done == length || done % 100 == 0), "in order, ends of blocks");
+                    lastDone = done;
+                    all ~= found;
+                    return true;
+                }, null, Portions(turns));
+            assert(completed && lastDone == length);
+            assert(all == iota(length).filter!(i => i % 3 == 0).array, "the same records as a scan whole");
+            assert(turns.takes == turns.gives && !turns.held, "every turn given back");
+            const blocks = (length + 99) / 100;
+            // A portion of no time delivers the blocks in flight (16 on this pool), a long one is the scan
+            assert(turns.takes == (length == 0 ? 0 : slice == Duration.zero ? (blocks + 15) / 16 : 1),
+                "a portion of no time is the blocks in flight, a long one is the scan");
+        }
+}
+
+@("parallelScan: a portion ends by its time, after the block that passed it")
+unittest
+{
+    import core.time : Duration;
+
+    auto pool = new TaskPool(1);
+    scope (exit)
+        pool.finish(true);
+
+    size_t takesBy(Duration portion)
+    {
+        auto turns = new CountedTurns(pool, portion);
+        size_t count;
+        parallelScan!size_t(40, 1, (size_t lo, size_t hi, size_t[] found, ScanStop stop) => size_t(0),
+            (size_t done, const(size_t)[] found) { ++count; return true; }, null, Portions(turns));
+        assert(count == 40, "every block delivered once, none twice");
+        assert(turns.gives == turns.takes);
+        return turns.takes;
+    }
+
+    // No clock read for the test's sake: a portion over at once ends after its first block, one never over doesn't
+    const atOnce = takesBy(Duration.zero);
+    assert(atOnce >= 2 && atOnce <= 40, "cut after a block that passed the time, each portion a block at least");
+    assert(takesBy(Duration.max) == 1, "the time not passed: one portion");
+}
+
+@("parallelScan: a portion cut gives up no block done or under way: each block is scanned once")
+unittest
+{
+    import core.atomic : atomicOp, atomicLoad;
+    import core.thread : Thread;
+
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+
+    enum blocks = 60;
+    foreach (slice; [Duration.zero, 3.msecs])
+    {
+        auto turns = new CountedTurns(pool, slice);
+        shared size_t[blocks] scans;
+        size_t delivered;
+        const completed = parallelScan!size_t(blocks, 1,
+            (size_t lo, size_t hi, size_t[] found, ScanStop stop) {
+                atomicOp!"+="(scans[lo], 1);
+                Thread.sleep(1.msecs);
+                return 0;
+            },
+            (size_t done, const(size_t)[] found) { ++delivered; return true; }, null, Portions(turns));
+        assert(completed && delivered == blocks);
+        foreach (block; 0 .. blocks)
+            assert(atomicLoad(scans[block]) == 1, "a block was scanned again after a cut");
+        assert(turns.takes > 1 && turns.takes == turns.gives, "it was cut");
+    }
+}
+
+@("parallelFold: a portion cut gives up no block done or under way: each block is folded once")
+unittest
+{
+    import core.atomic : atomicOp, atomicLoad;
+    import core.thread : Thread;
+
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+
+    enum blocks = 60;
+    auto turns = new CountedTurns(pool, Duration.zero);
+    shared size_t[blocks] folds;
+    size_t merged;
+    const completed = parallelFold!size_t(blocks, 1,
+        (size_t lo, size_t hi, ScanStop stop) {
+            atomicOp!"+="(folds[lo], 1);
+            Thread.sleep(1.msecs);
+            return size_t(0);
+        },
+        (size_t done, ref size_t part) { ++merged; return true; }, null, Portions(turns));
+    assert(completed && merged == blocks);
+    foreach (block; 0 .. blocks)
+        assert(atomicLoad(folds[block]) == 1, "a block was folded again after a cut");
+    assert(turns.takes > 1 && turns.takes == turns.gives);
+}
+
+@("parallelScan: deliver returning false ends the scan in its portion, the turn given back")
+unittest
+{
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+
+    auto turns = new CountedTurns(pool, Duration.zero);
+    size_t delivered;
+    const completed = parallelScan!size_t(1000, 10,
+        (size_t lo, size_t hi, size_t[] found, ScanStop stop) => 0,
+        (size_t done, const(size_t)[] found) => ++delivered < 3, null, Portions(turns));
+    assert(!completed);
+    assert(delivered == 3);
+    assert(turns.takes == 1 && turns.gives == 1, "no portion after the stop: it came in the first, drained");
+}
+
+@("parallelScan: a turn refused, because the wait was cancelled, ends the scan with what came before")
+unittest
+{
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+
+    auto turns = new CountedTurns(pool, Duration.zero);
+    turns.refuseFrom = 2;
+    size_t lastDone;
+    const completed = parallelScan!size_t(1000, 10,
+        (size_t lo, size_t hi, size_t[] found, ScanStop stop) => 0,
+        (size_t done, const(size_t)[] found) { lastDone = done; return true; }, null, Portions(turns));
+    assert(!completed);
+    assert(lastDone == 240, "two portions of the 12 blocks in flight, the third never had its turn");
+    assert(turns.takes == 2 && turns.gives == 2);
+}
+
+@("parallelScan: the turn is given back when a block fails")
+unittest
+{
+    import std.exception : assertThrown;
+
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+
+    auto turns = new CountedTurns(pool, Duration.zero);
+    assertThrown!Exception(parallelScan!size_t(100, 10,
+        (size_t lo, size_t hi, size_t[] found, ScanStop stop) {
+            if (lo == 30)
+                throw new Exception("unreadable");
+            return 0;
+        },
+        (size_t done, const(size_t)[] found) => true, null, Portions(turns)));
+    assert(turns.takes == turns.gives && !turns.held);
+}
+
+@("parallelScan: the cancel it is given is what a wait for a turn looks at")
+unittest
+{
+    static final class Waiting : ScanTurns
+    {
+        bool delegate() asked;
+
+        override TaskPool take(scope bool delegate() cancelled)
+        {
+            asked = cast(bool delegate()) cancelled;
+            return null;
+        }
+
+        override void give() nothrow
+        {
+        }
+
+        override Duration portion() const nothrow @nogc => Duration.zero;
+    }
+
+    auto turns = new Waiting;
+    bool seen;
+    bool cancel()
+    {
+        seen = true;
+        return true;
+    }
+
+    parallelScan!size_t(10, 1, (size_t lo, size_t hi, size_t[] found, ScanStop stop) => 0,
+        (size_t done, const(size_t)[] found) => true, null, Portions(turns, &cancel));
+    assert(turns.asked !is null && turns.asked());
+    assert(seen);
+}
+
+@("parallelFold: in portions it merges what it does whole, in order, a turn a portion")
+unittest
+{
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+
+    foreach (length; [0, 1, 99, 100, 101, 12_345])
+        foreach (slice; [Duration.zero, 1000.msecs])
+        {
+            auto turns = new CountedTurns(pool, slice);
+            size_t sum, lastDone = 0;
+            const completed = parallelFold!size_t(length, 100,
+                (size_t lo, size_t hi, ScanStop stop) {
+                    size_t part;
+                    foreach (i; lo .. hi)
+                        part += i;
+                    return part;
+                },
+                (size_t done, ref size_t part) {
+                    assert(done > lastDone, "in order");
+                    lastDone = done;
+                    sum += part;
+                    return true;
+                }, null, Portions(turns));
+            assert(completed && lastDone == length);
+            assert(sum == length * (length - 1) / 2, "the same sum as a fold whole");
+            assert(turns.takes == turns.gives && !turns.held);
+            const blocks = (length + 99) / 100;
+            assert(turns.takes == (length == 0 ? 0 : slice == Duration.zero ? (blocks + 15) / 16 : 1));
+        }
+}
+
+@("parallelFold: merge returning false ends the fold in its portion, the turn given back")
+unittest
+{
+    auto pool = new TaskPool(2);
+    scope (exit)
+        pool.finish(true);
+
+    auto turns = new CountedTurns(pool, Duration.zero);
+    size_t merged;
+    const completed = parallelFold!size_t(1000, 10,
+        (size_t lo, size_t hi, ScanStop stop) => size_t(0),
+        (size_t done, ref size_t part) => ++merged < 3, null, Portions(turns));
+    assert(!completed);
+    assert(merged == 3 && turns.takes == 1 && turns.gives == 1);
 }

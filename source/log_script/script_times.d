@@ -10,7 +10,7 @@ import log_algebra.caveats : Caveated;
 import log_algebra.core_error : badArgument;
 import log_algebra.time_operations : Verdict;
 import log_algebra.value : Elapsed, Moment;
-import log_script.script_api : flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, records, ScriptRun;
+import log_script.script_api : flagOf, force, guarded, JsRecords, optionsOf, plain, plainNull, position, records, ScriptRun;
 import log_script.script_kinds : durationOf, JsMoment, JsWindows, momentOf, table, windows;
 import log_script.script_spans : withinSpans;
 import quickjs_ng;
@@ -28,7 +28,7 @@ package Value aroundMethod(Context context, ref JsRecords self, scope Value[] ar
         if (before.ns == 0 && after.ns == 0)
             throw badArgument(op, "a window of no time: [t - 0, t + 0)",
                 "set.around(0, 0.001): the records of the time of each, as far as a microsecond");
-        return windows(context, run, around(run.logs, self.set, before, after));
+        return windows(context, run, around(run.logs, force(run, self.node, op), before, after));
     });
 }
 
@@ -62,7 +62,7 @@ package Value withinMethod(Context context, ref JsRecords self, scope Value[] ar
         {
             auto given = run.classes.windows.tryUnwrap(args[0]);
             if (!given.isNull)
-                return records(context, run, within(run.logs, self.set, given.get.windows));
+                return records(context, run, within(run.logs, force(run, self.node, op), given.get.windows));
             auto spans = run.classes.spans.tryUnwrap(args[0]);
             if (!spans.isNull)
                 return withinSpans(context, run, self, spans.get, usage);
@@ -123,7 +123,8 @@ private Value neighbours(alias kind)(ref Context context, ref JsRecords self, sc
             if (flagOf(args[2], "undecided", op, usage))
                 which = Verdict.undecided;
         }
-        return records(context, run, kind(run.logs, self.set, other.get.set, dt, which));
+        return records(context, run, kind(run.logs, force(run, self.node, op), force(run, other.get.node, op), dt,
+            which));
     });
 }
 
@@ -138,7 +139,8 @@ package Value clockOffsetsMethod(Context context, ref JsRecords self, scope Valu
         {
             auto other = run.classes.records.tryUnwrap(args[0]);
             if (!other.isNull)
-                return table(context, run, clockOffsets(run.logs, self.set, other.get.set));
+                return table(context, run, clockOffsets(run.logs, force(run, self.node, op),
+                    force(run, other.get.node, op)));
         }
         throw badArgument(op, "it takes a record set", usage);
     });
@@ -206,7 +208,7 @@ version (unittest)
     }
 
     // The windows the program returned, as pairs of ns [from, end) as a program sees them
-    long[2][] windowsOf(ScriptOutcome o)
+    long[2][] windowsOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         long[2][] found;

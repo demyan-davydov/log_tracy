@@ -24,6 +24,7 @@ import mcp.session : CallContext, notedResult, Tool, ToolResult;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 import std.parallelism : TaskPool;
+import utils.parallel_scan : ScanTurns;
 import utils.interval_set : IntervalSet;
 import utils.text_regex : TextRegex;
 
@@ -374,9 +375,9 @@ final class PreparedSearch : ToolWork
         return !_answered;
     }
 
-    //! @brief Scans its range on `pool`, on the calling thread, until its end, its limit,
+    //! @brief Scans its range in portions on `turns`, on the calling thread, until its end, its limit,
     //! `cancelled` or its records closing (finished() tells which)
-    void run(TaskPool pool, scope bool delegate() cancelled)
+    void run(ScanTurns turns, scope bool delegate() cancelled)
     {
         import domain.anchors : Anchors;
         import domain.index.match_scan : scanMatches;
@@ -395,7 +396,7 @@ final class PreparedSearch : ToolWork
                     _scan.scannedTo(done);
                 }
                 return true;
-            }, pool, _looked);
+            }, null, _looked, turns);
         if (ended)
             synchronized (_lock)
                 _scan.ended();
@@ -1455,10 +1456,12 @@ version (unittest)
     // Runs `work` until it has merged some of its scan, not all: as when the ring asks for the room
     private void runPart(ToolWork work, scope size_t delegate() merged)
     {
+        import utils.test_scan_turns : CountedTurns;
+
         auto pool = new TaskPool(1);
         scope (exit)
             pool.finish(true);
-        work.run(pool, () => merged() > 0);
+        work.run(new CountedTurns(pool, Duration.zero), () => merged() > 0);
     }
 }
 

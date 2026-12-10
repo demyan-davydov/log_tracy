@@ -34,6 +34,22 @@ import utils.portable_regex : PortableRegex;
 
 final class OneLog : LogSources
 {
+    import log_algebra.clock : LogClock;
+    import log_algebra.log_source : LogOutline;
+
+    override LogOutline outline(DocumentId, string) => LogOutline(log.columns, log.reading.clock);
+    // Without "override": `bench --against` builds this file against a ref that has other methods
+    string snapshotBy(DocumentId) => "bench";
+
+    void release()
+    {
+    }
+
+    override void reclock(DocumentId, LogClock clock, string)
+    {
+        log.reclock(clock);
+    }
+
     LogSource log;
 
     this(LogSource log)

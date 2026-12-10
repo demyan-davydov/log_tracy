@@ -8,10 +8,15 @@
 //! called on a log is a wrong argument that says so; set.log() is the log of a set.
 module log_script.script_logs;
 
+import log_algebra.log_ref : LogRef;
 import domain.document_id : DocumentId;
 import log_algebra.clock : LogClock;
 import log_algebra.core_error : badArgument;
-import log_script.script_api : guarded, JsRecords, plain, plainNull, records, ScriptRun;
+import log_algebra.record_node : RecordNode;
+import core.time : Duration;
+import log_script.script_api : guarded, JsRecords, letLogsGo, optionsOf, plain, plainNull, position, records,
+    ScriptRun, stringOf;
+import log_script.script_wait : timeoutOf;
 import quickjs_ng;
 import std.typecons : Nullable;
 
@@ -27,8 +32,9 @@ package struct JsLog
 //! The methods of a set a log doesn't have: called on a log, each says its records are records()
 package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "firstBootTimeMs",
     "lastBootTimeMs", "at", "materialize", "first", "last", "union", "intersection", "difference", "after", "before",
-    "rank", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
-    "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns"];
+    "rank", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
+    "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns",
+    "waitFirst"];
 
 package Value logsFunction(Context context, Value, scope Value[] args)
 {
@@ -36,9 +42,65 @@ package Value logsFunction(Context context, Value, scope Value[] args)
         if (args.length != 1)
             throw badArgument("logs", "it takes the number of one log", "logs(1)");
         const id = logOf(args[0], "logs", "logs(1)");
-        run.logs.of(id, "logs"); // read now: a log not open stops the program here, as before
+        run.logs.outline(id, "logs"); // asked now: a log not open stops the program here
         return run.classes.log.wrap(context, JsLog(id));
     });
+}
+
+package Value openLogFunction(Context context, Value, scope Value[] args)
+{
+    return guarded(context, "openLog", (ref ScriptRun run) {
+        enum usage = `openLog("/logs/a.dlt"), or "~/..." for the home folder`;
+        if (run.openLog is null)
+            throw badArgument("openLog", "this run opens no logs", "name a log by its number: logs(1)");
+        const id = run.openLog(stringOf(run, args, 0, 1, "openLog", usage));
+        run.logs.outline(id, "openLog");
+        return run.classes.log.wrap(context, JsLog(id));
+    });
+}
+
+// Whether a log is still loading: false once what it had was split into records
+package Value loadingMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    return guarded(context, "loading", (ref ScriptRun run) {
+        noArguments(args, "loading");
+        return context.make(run.loading !is null && run.loading(self.id));
+    });
+}
+
+package Value waitLoadedMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    return guarded(context, "waitLoaded", (ref ScriptRun run) {
+        enum usage = "logs(1).waitLoaded(), logs(1).waitLoaded({timeout: 30000}): milliseconds, 60000 at most";
+        if (args.length > 1)
+            throw badArgument("waitLoaded", "it takes the options alone", usage);
+        return waited(context, run, self.id, Nullable!size_t.init, args, "waitLoaded", usage);
+    });
+}
+
+package Value waitRecordsMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    return guarded(context, "waitRecords", (ref ScriptRun run) {
+        enum usage = "logs(1).waitRecords(1000), logs(1).waitRecords(1000, {timeout: 30000}): until it has records "
+            ~ "up to #999, milliseconds, 60000 at most";
+        if (args.length < 1 || args.length > 2)
+            throw badArgument("waitRecords", "it takes how many records and the options", usage);
+        const records = Nullable!size_t(position(args[0], "waitRecords", "the count of records", usage));
+        return waited(context, run, self.id, records, args[1 .. $], "waitRecords", usage);
+    });
+}
+
+// Waits for the log by the host. The program's logs are let go for it: after it they are read as they
+// are by then (script_api.letLogsGo)
+private Value waited(Context context, ref ScriptRun run, DocumentId id, Nullable!size_t records,
+    scope Value[] options, string op, string usage)
+{
+    const timeout = timeoutOf(options, op, usage);
+    if (run.waitLog is null)
+        throw badArgument(op, "this run waits for no logs", usage);
+    run.logs.outline(id, op);
+    letLogsGo(run);
+    return context.make(run.waitLog(id, records, timeout));
 }
 
 //! @returns the log a program names by its number, from 1
@@ -57,13 +119,13 @@ package DocumentId logOf(ref Value v, string op, string usage)
 // The records of a log: all of them, or those numbered [from, to)
 package Value logRecordsMethod(Context context, ref JsLog self, scope Value[] args)
 {
-    import log_algebra.operations : all;
     import log_script.script_sets : numbered;
 
     return guarded(context, "records", (ref ScriptRun run) {
         enum usage = "logs(1).records(): all its records; logs(1).records(100, 200): those numbered [100, 200), 200 "
             ~ "excluded";
-        auto whole = all(run.logs, self.id);
+        run.logs.outline(self.id, "records");
+        auto whole = RecordNode.all(LogRef(self.id, 0));
         return records(context, run, args.length == 0 ? whole : numbered(run, whole, args, usage));
     });
 }
@@ -117,7 +179,7 @@ package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
     return guarded(context, "columns", (ref ScriptRun run) {
         noArguments(args, "columns");
         auto written = context.newArray();
-        foreach (i, ref column; run.logs.of(self.id, "columns").columns)
+        foreach (i, ref column; run.logs.outline(self.id, "columns").columns)
         {
             auto item = context.newObject();
             item["id"] = context.make(column.id);
@@ -139,7 +201,7 @@ package Value timeKindMethod(Context context, ref JsLog self, scope Value[] args
 
     return guarded(context, "timeKind", (ref ScriptRun run) {
         noArguments(args, "timeKind");
-        return context.make(timeKindName(run.logs.of(self.id, "timeKind").reading.clock.reading));
+        return context.make(timeKindName(run.logs.outline(self.id, "timeKind").clock.reading));
     });
 }
 
@@ -148,7 +210,7 @@ package Value setLogMethod(Context context, ref JsRecords self, scope Value[] ar
 {
     return guarded(context, "log", (ref ScriptRun run) {
         noArguments(args, "log");
-        return run.classes.log.wrap(context, JsLog(self.set.value.reading.log.log));
+        return run.classes.log.wrap(context, JsLog(self.node.log.log));
     });
 }
 
@@ -169,7 +231,7 @@ package Value logToJsonMethod(Context context, ref JsLog self, scope Value[] arg
 {
     return guarded(context, "toJSON", (ref ScriptRun run) {
         throw badArgument("toJSON", "a log is not written out as JSON",
-            "write out its properties: number(), count(), growing(), firstRecordNumber(), columns(), timeKind()");
+            "write out its properties: number(), count(), growing(), firstRecordNumber(), columns(), timeKind(), loading()");
         return Value.init;
     });
 }
@@ -185,13 +247,13 @@ package Value setTimeZoneMethod(Context context, ref JsLog self, scope Value[] a
             throw badArgument(op, "it takes the zone: minutes east of UTC, or null", usage);
         const minutes = zoneOf(args[0], op, usage);
         const id = self.id;
-        auto log = run.logs.of(id, op);
-        if (!log.reading.clock.takesZone)
-            throw badArgument(op, format!"log %s takes no zone: its time %s"(id.toInt, whyNoZone(log.reading.clock)),
+        const clock = run.logs.outline(id, op).clock;
+        if (!clock.takesZone)
+            throw badArgument(op, format!"log %s takes no zone: its time %s"(id.toInt, whyNoZone(clock)),
                 "a zone is given to a log of a date and a time with a year, of UTC or local");
         if (run.zoneGiven !is null)
             run.zoneGiven(id, minutes);
-        log.reclock(minutes.isNull ? LogClock.init : LogClock.zoned(minutes.get));
+        run.logs.reclock(id, minutes.isNull ? LogClock.init : LogClock.zoned(minutes.get), op);
         return context.make(null);
     });
 }
@@ -203,7 +265,7 @@ package Value timeZoneMethod(Context context, ref JsLog self, scope Value[] args
     return guarded(context, "timeZone", (ref ScriptRun run) {
         if (args.length)
             throw badArgument("timeZone", "it takes no arguments", "logs(1).timeZone()");
-        const zone = run.logs.of(self.id, "timeZone").reading.clock.zoneMinutes;
+        const zone = run.logs.outline(self.id, "timeZone").clock.zoneMinutes;
         return zone.isNull ? plainNull(context, run, Caveats.init) : plain(context, run, zone.get, Caveats.init);
     });
 }
@@ -249,7 +311,7 @@ private string whyNoZone(in LogClock clock)
 
 version (unittest)
 {
-    import core.time : seconds;
+    import core.time : msecs, seconds;
     import log_algebra.evaluation : TestEvaluation;
     import log_algebra.value : Moment;
     import log_script.script_error : ScriptErrorKind;
@@ -273,6 +335,100 @@ version (unittest)
         host.zoneGiven = (DocumentId log, Nullable!int minutes) { *kept ~= Given(log, minutes); };
         return runScript(code, host);
     }
+}
+
+version (unittest)
+{
+    // What a host of the tests was asked of its logs
+    private final class AskedLogs
+    {
+        string[] opened;
+        string[] waited; // "<log> <records, -1: loaded> <timeout ms>"
+        bool answer = true;
+
+        DocumentId open(string path)
+        {
+            import log_algebra.core_error : badArgument;
+
+            if (path == "/none")
+                throw badArgument("openLog", "no file /none");
+            opened ~= path;
+            return DocumentId(1);
+        }
+
+        bool loading(DocumentId log)
+        {
+            return log.toInt == 1;
+        }
+
+        bool wait(DocumentId log, Nullable!size_t records, Duration timeout)
+        {
+            import std.format : format;
+
+            waited ~= format!"%s %s %s"(log.toInt, records.isNull ? -1L : cast(long) records.get, timeout.total!"msecs");
+            return answer;
+        }
+
+        // `code` run over the test logs of `t` with this host
+        ScriptOutcome run(ref TestEvaluation t, string code)
+        {
+            auto host = ScriptHost(t.evaluation, new ScriptStop(5.seconds));
+            host.openLog = &open;
+            host.loading = &loading;
+            host.waitLog = &wait;
+            return runScript(code, host);
+        }
+    }
+}
+
+@("openLog: opens by the host, the log of its number; a path refused may be caught")
+unittest
+{
+    auto t = TestEvaluation(testStores());
+    auto asked = new AskedLogs;
+    auto outcome = asked.run(t, `return openLog("~/a.dlt").number();`);
+    assert(outcome.ok && numberOf(outcome) == 1, outcome.error.message);
+    assert(asked.opened == ["~/a.dlt"] && t.logs.opened.length == 0, "opened by the host, nothing read");
+    outcome = asked.run(t, `try { openLog("/none"); return 0; } catch (e) { return 7; }`);
+    assert(outcome.ok && numberOf(outcome) == 7, outcome.error.message);
+    foreach (code; [`openLog();`, `openLog(1);`, `openLog("a", {});`])
+        assert(errorOf(asked.run(t, code)).kind == ScriptErrorKind.badArgument, code);
+}
+
+@("waitLoaded, waitRecords: the host is asked what to wait for and how long; true or false for the program")
+unittest
+{
+    auto t = TestEvaluation(testStores());
+    auto asked = new AskedLogs;
+    auto outcome = asked.run(t,
+            `const s = logs(1).records(); return logs(1).waitLoaded() && logs(1).waitRecords(10, {timeout: 500}) ? s.count() : -1;`);
+    assert(outcome.ok && numberOf(outcome) == 4, outcome.error.message);
+    assert(asked.waited == ["1 -1 60000", "1 10 500"], "described before the waits, read after them");
+    asked.answer = false;
+    outcome = asked.run(t, `return logs(1).waitLoaded({timeout: 0}) ? 1 : 0;`);
+    assert(outcome.ok && numberOf(outcome) == 0);
+    foreach (code; [`logs(1).waitLoaded({timeout: 60001});`, `logs(1).waitLoaded({timeout: -1});`,
+            `logs(1).waitLoaded(500);`, `logs(1).waitRecords();`, `logs(1).waitRecords(1.5);`])
+        assert(errorOf(asked.run(t, code)).kind == ScriptErrorKind.badArgument, code);
+}
+
+@("waitLoaded: after a value of the log too, which is read anew after the wait")
+unittest
+{
+    auto t = TestEvaluation(testStores());
+    auto asked = new AskedLogs;
+    const outcome = asked.run(t, `const log = logs(1); log.records().count(); log.waitRecords(2); return log.count();`);
+    assert(outcome.ok && numberOf(outcome) == 4, outcome.error.message);
+    assert(asked.waited == ["1 2 60000"] && t.logs.opened == [DocumentId(1): size_t(2)], "leased before and after");
+}
+
+@("loading: true while the log is loading, false once it is loaded")
+unittest
+{
+    auto t = TestEvaluation(testStores());
+    auto asked = new AskedLogs;
+    auto outcome = asked.run(t, `return logs(1).loading() === true && logs(2).loading() === false ? 1 : 0;`);
+    assert(outcome.ok && numberOf(outcome) == 1, outcome.error.message);
 }
 
 @("logs: a log, not a set: its records are records()")

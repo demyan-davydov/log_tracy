@@ -1,17 +1,24 @@
 //! A run of a program of the record sets (runScript): the body of a function of JS run on a
 //! thread and a runtime of its own over the logs of an evaluation, under its limits, answering
-//! one value of the engine or an error (ScriptOutcome). docs/stories/scripts.md.
+//! what it returns (ScriptResult) or an error (ScriptOutcome). docs/stories/scripts.md.
 module log_script.script_run;
 
+import core.time : Duration;
 import domain.document_id : DocumentId;
-import log_algebra.caveats : Caveats;
-import log_algebra.log_source : LogSources;
+import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.computed_records : ComputedRecords;
+import log_algebra.core_error : coreErrorOf;
+import log_algebra.clock : LogClock;
+import log_algebra.log_source : LogOutline, LogSources;
+import log_algebra.tree_cache : NodeUses, TreeCache;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_api : badArgumentName, ScriptRun;
+public import log_script.script_result : ScriptResult;
 public import log_script.script_error : ScriptError, ScriptErrorKind;
 public import log_script.script_limits : ScriptLimits;
 import log_script.script_error : stoppedError;
 import log_script.script_stop : ScriptStop, StopReason;
+import log_script.script_return : ReturnRefused, returnedResult;
 import quickjs_ng;
 import std.typecons : Nullable;
 
@@ -27,19 +34,37 @@ struct ScriptHost
     int priority; //!< of the thread of the script (core.thread.Thread); 0: as it is made
     //! The value kept under a name, for saved(name); null: none is kept. It throws a CoreException:
     //! badArgument for a name nothing is kept under. It is called on the thread of the script
-    EngineValue delegate(string name) saved;
+    ScriptResult delegate(string name) saved;
     //! Keeps the zone a program gave a log (log.setTimeZone; null minutes: as the log says) for the
     //! next programs; null: kept by none. It may throw a CoreException (the log gone). It is
     //! called on the thread of the script, before the log reads its times by the zone
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven;
+    //! Opens the log at a path a program gave (openLog); null: programs of this host open none. It
+    //! throws a CoreException: badArgument for a path that can't be opened. It and the two below are
+    //! called on the thread of the script
+    DocumentId delegate(string path) openLog;
+    //! Whether the log is still loading (log.loading()); null: none is loading
+    bool delegate(DocumentId log) loading;
+    //! Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
+    //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the
+    //! log won't grow any more; null: nothing to wait for. It throws a CoreException for a log gone
+    bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog;
 }
 
-//! What a run gives: a value with the caveats of everything it asked, or an error
+//! What a run gives: what the program returned, with the caveats of everything it asked, or an error
 struct ScriptOutcome
 {
     bool ok;
-    EngineValue value;
+    ScriptResult result;
     ScriptError error;
+
+    //! @returns the value of a program that returned one value of the engine (or a number, or null)
+    EngineValue value() const
+    {
+        assert(!ok || result.kind == ScriptResult.Kind.value, "the program returned no single value");
+        EngineValue copy = result.value;
+        return copy;
+    }
 }
 
 //! @brief Runs `code`, the body of a function, on a thread of its own and waits for it
@@ -67,7 +92,7 @@ ScriptOutcome runScript(string code, ScriptHost host, ScriptLimits limits = Scri
 // The run on this thread: the runtime and every handle of JS live on its stack
 private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits limits)
 {
-    import log_script.script_api : install;
+    import log_script.script_api : freshCache, install;
 
     auto runtime = Runtime.create();
     JS_UpdateStackTop(runtime.handle);
@@ -76,7 +101,12 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     auto context = runtime.createContext();
     auto run = ScriptRun(host.logs, host.stop, limits);
     run.saved = host.saved;
+    run.uses = new NodeUses;
+    run.cache = freshCache(run);
     run.zoneGiven = host.zoneGiven;
+    run.openLog = host.openLog;
+    run.loading = host.loading;
+    run.waitLog = host.waitLog;
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);
     install(context, run);
     auto result = context.tryEval(prefix ~ code ~ "\n})()", "script");
@@ -93,8 +123,30 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
         return failed(run.faults.fault);
     if (host.stop.reason != StopReason.none) // ditto: a promise rejects with the interrupt
         return failed(stoppedError(host.stop));
+    // The sets returned are computed now: under the limits of the program, an error of one of the run
+    ScriptResult returned;
+    try
+        returned = returnedResult(context, run, result);
+    catch (Exception e)
+    {
+        auto refused = cast(ReturnRefused) e;
+        auto js = cast(JSException) e; // a getter of the result threw
+        if (run.faults.failed)
+            return failed(run.faults.fault);
+        if (host.stop.reason != StopReason.none)
+            return failed(stoppedError(host.stop));
+        if (refused !is null)
+            return failed(refused.error);
+        if (js is null)
+            throw e;
+        return failed(thrownError(Thrown(js), code));
+    }
+    if (run.faults.failed)
+        return failed(run.faults.fault);
+    if (host.stop.reason != StopReason.none)
+        return failed(stoppedError(host.stop));
     host.stop.endProgram();
-    return answer(result, run);
+    return ScriptOutcome(true, returned);
 }
 
 private extern (C) int interrupted(JSContext* context, void* opaque) nothrow
@@ -114,7 +166,7 @@ private extern (C) int interrupted(JSContext* context, void* opaque) nothrow
 
 private ScriptOutcome failed(ScriptError error)
 {
-    return ScriptOutcome(false, EngineValue.init, error);
+    return ScriptOutcome(false, ScriptResult.init, error);
 }
 
 // What the program threw: the exception of JS, and what a wrong argument carries
@@ -272,58 +324,6 @@ private void locate(ref ScriptError error, string stack)
         error.column -= cast(int) prefix.length;
 }
 
-// What the program returned as a value of the record sets, with the caveats of all it asked
-private ScriptOutcome answer(ref Value result, ref ScriptRun run)
-{
-    import log_algebra.table : NoValue;
-    import log_algebra.value : Datum, Number, Real, Scalar;
-    import std.format : format;
-    import std.math : abs, floor, isFinite;
-
-    static ScriptOutcome of(Datum datum, Caveats caveats)
-    {
-        return ScriptOutcome(true, EngineValue(datum, caveats));
-    }
-
-    if (result.isNull)
-        return of(Datum(Scalar(NoValue())), run.tally.caveats);
-    if (result.isNumber)
-    {
-        const number = result.to!double;
-        if (number == floor(number) && abs(number) <= 2.0 ^^ 53)
-            return of(Datum(Scalar(Number(cast(long) number))), run.tally.caveats);
-        if (isFinite(number))
-            return of(Datum(Scalar(Real(number))), run.tally.caveats);
-    }
-    auto records = run.classes.records.tryUnwrap(result);
-    if (!records.isNull)
-        return of(Datum(records.get.set.value), records.get.set.caveats.join(run.tally.caveats));
-    auto time = run.classes.moment.tryUnwrap(result);
-    if (!time.isNull)
-        return of(Datum(Scalar(time.get.time.value)), time.get.time.caveats.join(run.tally.caveats));
-    auto record = run.classes.record.tryUnwrap(result);
-    if (!record.isNull)
-        return of(Datum(Scalar(record.get.record.value)), record.get.record.caveats.join(run.tally.caveats));
-    auto table = run.classes.table.tryUnwrap(result);
-    if (!table.isNull)
-        return of(Datum(table.get.table.value), table.get.table.caveats.join(run.tally.caveats));
-    auto windows = run.classes.windows.tryUnwrap(result);
-    if (!windows.isNull)
-        return of(Datum(windows.get.windows.value), windows.get.windows.caveats.join(run.tally.caveats));
-    auto spans = run.classes.spans.tryUnwrap(result);
-    if (!spans.isNull)
-        return of(Datum(spans.get.spans.value), spans.get.spans.caveats.join(run.tally.caveats));
-    auto log = run.classes.log.tryUnwrap(result);
-    if (!log.isNull)
-        return failed(ScriptError(ScriptErrorKind.script, "the program returned a log: no value of the record sets",
-            null, format!"return its records: `return logs(%s).records()`, or one of its properties: count(), timeKind()"(
-            log.get.id.toInt)));
-    return failed(ScriptError(ScriptErrorKind.script,
-        result.isUndefined ? "the program returned nothing" : "what the program returned is no value of the record sets",
-        null, "end it with `return` of one record set, a record, a time, a table, windows of time, spans, a number "
-        ~ "or null"));
-}
-
 version (unittest)
 {
     import core.time : Duration, msecs, seconds;
@@ -362,7 +362,7 @@ version (unittest)
     // 3 of dmesg (since boot), 4 of dmesg -T (a local time with a year)
     // The scans stopped and weighed by the stop of the run, as run_script does
     ScriptOutcome run(string code, ScriptLimits limits = ScriptLimits.init, Duration time = 10.seconds,
-        bool delegate() cancelled = null, EngineValue delegate(string) saved = null)
+        bool delegate() cancelled = null, ScriptResult delegate(string) saved = null)
     {
         auto stop = new ScriptStop(time, cancelled, null, limits);
         auto t = TestEvaluation(testStores(), () => stop.requested, &stop.grown);
@@ -371,7 +371,7 @@ version (unittest)
 
     // A DLT log of 4 records: the time of storage of each 1000 s + n, the time since its ECU started
     // (timestamp, 1/10 000 s) 1.5 s on record 1, 2.25 s on record 2, none on records 0 and 3
-    ScriptOutcome runOnDlt(string code, bool storage = true)
+    ScriptOutcome runOnDlt(string code, bool storage = true, ScriptLimits limits = ScriptLimits.init)
     {
         import core.time : seconds;
         import domain.index.test_store : storeOf, TestSource;
@@ -391,17 +391,17 @@ version (unittest)
             bytes ~= r.bytes();
         }
         auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(cast(string) bytes), new DltFormat(storage))]);
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     }
 
-    long numberOf(ScriptOutcome o)
+    long numberOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Scalar s) => s.match!((Number n) => n.value, _ => long.min),
             _ => long.min);
     }
 
-    size_t[] recordsOf(ScriptOutcome o)
+    size_t[] recordsOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         size_t[] found;
@@ -413,7 +413,7 @@ version (unittest)
     }
 
     // The scalar of the kind T the program returned, or a fault of the test
-    T scalarOf(T)(ScriptOutcome o)
+    T scalarOf(T)(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Scalar s) => s.match!((const T x) => cast(T) x,
@@ -421,7 +421,7 @@ version (unittest)
     }
 
     // The number the program returned, a fraction or a whole one
-    double fractionOf(ScriptOutcome o)
+    double fractionOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Scalar s) => s.match!((const Real r) => r.value,
@@ -429,20 +429,20 @@ version (unittest)
     }
 
     // True if the program returned null
-    bool isNone(ScriptOutcome o)
+    bool isNone(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Scalar s) => s.match!((NoValue _) => true, _ => false), _ => false);
     }
 
     // The table the program returned
-    Table tableOf(ScriptOutcome o)
+    Table tableOf(const ScriptOutcome o)
     {
         assert(o.ok, o.error.message);
         return o.value.value.match!((const Table t) => cast(Table) t, (_) => assert(false, "no table"));
     }
 
-    ScriptError errorOf(ScriptOutcome o)
+    ScriptError errorOf(const ScriptOutcome o)
     {
         assert(!o.ok, "no error");
         return o.error;
@@ -464,6 +464,20 @@ version (unittest)
         {
             throw fault;
         }
+
+        override LogOutline outline(DocumentId, string)
+        {
+            throw fault;
+        }
+
+        override void release()
+        {
+        }
+
+        override void reclock(DocumentId, LogClock, string)
+        {
+            throw fault;
+        }
     }
 }
 
@@ -479,12 +493,81 @@ unittest
 @("runScript: only a value of the record sets is an answer")
 unittest
 {
-    foreach (code; ["const x = 1;", "return 'text';", "return [1];", "return {a: 1};", "return NaN;",
-            "return true;", "return Promise.resolve(1);", "return () => 1;"])
+    foreach (code; ["const x = 1;", "return NaN;", "return Promise.resolve(1);", "return () => 1;",
+            "return new Date(0);", "return new Map();", "return logs(1);", "return col('tag');"])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.script && error.hint.length, code ~ ": " ~ error.message);
     }
+}
+
+@("runScript: any structure of arrays and objects is an answer, the values of the engine in it themselves")
+unittest
+{
+    import log_algebra.value : RecordRef;
+
+    const outcome = run(`const all = logs(1).records();
+        return {total: all.count(), found: [all.at(2), {set: all.slice(0, 2), name: "x", ok: true, no: null}]};`);
+    assert(outcome.ok, outcome.error.message);
+    const result = outcome.result;
+    assert(result.kind == ScriptResult.Kind.object && result.names == ["total", "found"]);
+    assert(result.field("total").value.value.match!((const Scalar s) => s.match!((const Number n) => n.value,
+        (_) => -1L), (_) => -1L) > 0);
+    const found = result.field("found");
+    assert(found.kind == ScriptResult.Kind.array && found.items.length == 2);
+    assert(found.items[0].value.value.match!((const Scalar s) => s.match!((const RecordRef r) => r.record == 2,
+        (_) => false), (_) => false), "a record in an array is a record");
+    const inner = found.items[1];
+    assert(inner.field("set").value.value.match!((const ComputedRecords set) => set.numbers.length == 2,
+        (_) => false), "a set deep inside is computed");
+    assert(inner.field("name").text == "x" && inner.field("ok").flag);
+}
+
+@("runScript: a string, true or an array alone is an answer")
+unittest
+{
+    assert(run("return 'text';").result.text == "text");
+    assert(run("return true;").result.flag);
+    assert(run("return [1, [2]];").result.items.length == 2);
+    assert(run("return {};").result.kind == ScriptResult.Kind.object);
+}
+
+@("runScript: what can't be returned is refused with the path to it, a cycle too")
+unittest
+{
+    const function_ = errorOf(run(`return {a: [1, {b: () => 1}]};`));
+    assert(function_.message.canFind("return.a[1].b"), function_.message);
+    const cycle = errorOf(run(`const a = {list: []}; a.list.push(a); return a;`));
+    assert(cycle.message.canFind("return.list[0]") && cycle.message.canFind("cycle"), cycle.message);
+    const deep = errorOf(run(`let a = []; for (let i = 0; i < 1000; ++i) a = [a]; return a;`));
+    assert(deep.message.canFind("too deep"), deep.message);
+    const set = errorOf(run(`return {bad: logs(1).records().where(col("nope").eq("1"))};`));
+    assert(set.kind == ScriptErrorKind.badArgument, set.message);
+    const getter = errorOf(run(`return {get a() { throw new Error("boom"); }};`));
+    assert(getter.message.canFind("boom"), getter.message);
+    const endless = run(`return {get a() { for (;;) {} }};`, ScriptLimits.init, 200.msecs);
+    assert(!endless.ok && endless.error.kind == ScriptErrorKind.timeout, endless.error.message);
+    // The same object twice is no cycle
+    assert(run(`const one = [1]; return [one, one];`).ok);
+}
+
+@("runScript: only a Date is told to return its toISOString(); a column or a predicate is told of where")
+unittest
+{
+    assert(errorOf(run(`return {d: new Date()};`)).message.canFind("toISOString"));
+    foreach (code; [`return {m: new Set()};`, `return {m: new Map()};`, `return [() => 1];`])
+        assert(!errorOf(run(code)).message.canFind("toISOString"), code);
+    foreach (code; [`return col("tag").eq("Net");`, `return {c: col("tag")};`])
+        assert(errorOf(run(code)).message.canFind("set.where("), errorOf(run(code)).message);
+}
+
+@("runScript: a structure that grows by sharing itself stops at the memory of the program")
+unittest
+{
+    auto limits = ScriptLimits.init;
+    limits.valueBytes = 1 << 20;
+    const error = errorOf(run(`let a = ["x"]; for (let i = 0; i < 60; ++i) a = [a, a]; return a;`, limits));
+    assert(error.kind == ScriptErrorKind.memory, error.message);
 }
 
 @("runScript: an error of JS says its line and column in the program")
@@ -600,14 +683,562 @@ unittest
     {
         override LogSource of(DocumentId, string)
         {
+            throw new Exception("read");
+        }
+
+        override LogOutline outline(DocumentId, string)
+        {
             seen = Thread.getThis.priority;
             throw new Exception("seen");
+        }
+
+        override void release()
+        {
+        }
+
+        override void reclock(DocumentId, LogClock, string)
+        {
         }
     };
     runScript("logs(1).records();", ScriptHost(logs, new ScriptStop(10.seconds), Thread.PRIORITY_MIN));
     assert(seen == Thread.PRIORITY_MIN || Thread.PRIORITY_MIN == 0, format!"%s"(seen));
     const refused = errorOf(runScript("return 1;", ScriptHost(logs, new ScriptStop(10.seconds), int.max)));
     assert(refused.kind == ScriptErrorKind.internal, refused.message);
+}
+
+@("runScript: a description of a log's records reads nothing; its first value takes the snapshot")
+unittest
+{
+    foreach (code; ["logs(1);", `const s = logs(1).records().where(text(re("a"))).slice(0, 2);`,
+            "logs(1).columns(); logs(1).timeKind(); logs(1).records(0, 2);"])
+    {
+        auto t = TestEvaluation(testStores());
+        const outcome = runScript(code ~ " return 1;", ScriptHost(t.evaluation, new ScriptStop(5.seconds)));
+        assert(outcome.ok, code ~ ": " ~ outcome.error.message);
+        assert(t.logs.opened.length == 0, code);
+    }
+    auto t = TestEvaluation(testStores());
+    assert(runScript("return logs(1).records().count();", ScriptHost(t.evaluation, new ScriptStop(5.seconds))).ok);
+    assert(t.logs.opened == [DocumentId(1): size_t(1)]);
+}
+
+@("runScript: after a wait the program sees the log as it is by then; what it had stays")
+unittest
+{
+    import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
+    import std.typecons : Nullable;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto store = storeOf(source);
+    auto t = TestEvaluation([DocumentId(1): store]);
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+        source.write(numberedLines(20, 50));
+        scanRest(store);
+        return true;
+    };
+    // had: 3 of 20; now: 8 of 50, the set counted before the wait read anew
+    const outcome = runScript(`const log = logs(1), s = log.records().where(text(re("seven")));
+        const had = s.count(), all = log.count();
+        log.waitRecords(50);
+        return had * 1000000 + s.count() * 10000 + all * 100 + log.count();`, host);
+    assert(outcome.ok, outcome.error.message);
+    assert(numberOf(outcome) == 3_082_050, format!"%s"(numberOf(outcome)));
+}
+
+@("runScript: a wait gives back the memory of the sets it dropped, not of those snapshot() keeps")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.typecons : Nullable;
+
+    ScriptOutcome waiting(string body_)
+    {
+        auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+        ScriptLimits limits;
+        limits.valueBytes = 40_000; // the 1,714 records of the set take 6,856 bytes: five times, not ten
+        auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+        host.waitLog = (DocumentId, Nullable!size_t, Duration) => true;
+        return runScript(`const log = logs(1), s = log.records().where(text(re("[05]$"))), kept = [];
+            for (let i = 0; i < 10; i++) { ` ~ body_ ~ ` log.waitRecords(1); }
+            return kept.length;`, host, limits);
+    }
+
+    const counted = waiting("s.count();");
+    assert(counted.ok, "counted and dropped by each wait: " ~ counted.error.message);
+    const kept = waiting("kept.push(s.snapshot());");
+    assert(!kept.ok && kept.error.kind == ScriptErrorKind.memory, "ten sets kept: " ~ kept.error.message);
+}
+
+@("runScript: a snapshot of a set kept already takes nothing more of the memory a wait gives back")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.typecons : Nullable;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+    ScriptLimits limits;
+    limits.valueBytes = 40_000;
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) => true;
+    const outcome = runScript(`const log = logs(1), s = log.records().where(text(re("[05]$")));
+        const other = log.records().where(text(re("[16]$"))), old = s.snapshot();
+        log.waitRecords(1);
+        for (let i = 0; i < 10; i++) { old.snapshot(); other.rank(1); log.waitRecords(1); }
+        return old.count();`, host, limits);
+    assert(outcome.ok, outcome.error.message);
+}
+
+@("runScript: a piece of a set kept across a wait does not keep the whole set in memory")
+unittest
+{
+    import core.memory : GC;
+    import domain.index.test_store : storeOf;
+    import std.typecons : Nullable;
+
+    // `s` is some 20 000 records, 80 KB: whole again after each wait, a few of them kept
+    foreach (piece; [`s.before(50)`, `s.slice(0, 8)`, `s.records(0, 50)`])
+    {
+        auto t = TestEvaluation([DocumentId(1): storeOf(100_000)]);
+        ScriptLimits limits;
+        limits.valueBytes = 200_000;
+        auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+        size_t[] used; // of the heap, at each wait
+        host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+            GC.collect();
+            used ~= GC.stats.usedSize;
+            return true;
+        };
+        const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$"))), kept = [];
+            s.count();
+            for (let i = 0; i < 24; i++) {
+                s.at(0); s.at(1);
+                kept.push(` ~ piece ~ `.snapshot());
+                logs(1).waitRecords(1);
+            }
+            return kept.length;`, host, limits);
+        assert(outcome.ok && numberOf(outcome) == 24, piece ~ ": " ~ outcome.error.message);
+        // kept whole, the 20 sets of between would be 1.6 MB
+        assert(used[$ - 1] < used[3] + 600_000, format!"%s: %s bytes more"(piece, used[$ - 1] - used[3]));
+    }
+}
+
+version (unittest)
+{
+    // A log of `lines` numbered lines that grows by `write`, read by the runs of `run`; what a run returns is kept
+    // under its name for the runs after it
+    private struct Growing
+    {
+        import domain.index.record_store : RecordStore;
+        import domain.index.test_store : TestSource;
+
+        TestSource source;
+        RecordStore store;
+        TestEvaluation t;
+        size_t written;
+        ScriptResult[string] kept;
+
+        static Growing of(size_t lines)
+        {
+            import domain.index.test_store : numberedLines, storeOf;
+
+            Growing g;
+            g.source = new TestSource(numberedLines(0, lines));
+            g.store = storeOf(g.source);
+            g.t = TestEvaluation([DocumentId(1): g.store]);
+            g.written = lines;
+            return g;
+        }
+
+        void write(size_t to)
+        {
+            import domain.index.test_store : numberedLines, scanRest;
+
+            source.write(numberedLines(written, to));
+            written = to;
+            scanRest(store);
+        }
+
+        // Runs `code`, keeping its value as `name` if one is given; how many records its run read in `read`
+        ScriptOutcome run(string code, string name = null)
+        {
+            auto outcome = attempt(code);
+            assert(outcome.ok, code ~ ": " ~ outcome.error.message);
+            if (name.length)
+                kept[name] = outcome.result;
+            return outcome;
+        }
+
+        // Runs `code` within `limits`, whatever comes of it; a wait of it writes `grows` lines more first
+        ScriptOutcome attempt(string code, ScriptLimits limits = ScriptLimits.init)
+        {
+            import log_algebra.core_error : badArgument;
+            import std.typecons : Nullable;
+
+            t.evaluation.release(); // a program reads the logs as they are when it starts
+            const before = t.progress.positions;
+            auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits), 0, (string asked) {
+                if (auto found = asked in kept)
+                    return *found;
+                throw badArgument("saved", "nothing is kept as " ~ asked, "name it first");
+            });
+            host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+                write(written + grows);
+                return true;
+            };
+            auto outcome = runScript(code, host, limits);
+            read = t.progress.positions - before;
+            return outcome;
+        }
+
+        size_t read;
+        size_t grows;
+    }
+}
+
+@("saved: a set kept as it was returned goes on with the log: the records written since alone are read")
+unittest
+{
+    auto g = Growing.of(10_000);
+    g.run(`return logs(1).records().where(text(re("seven")));`, "s"); // 1,429 of 10,000
+    g.write(10_100);
+    const now = g.run(`return saved("s").count();`);
+    assert(numberOf(now) == 1443, format!"%s"(numberOf(now))); // of its records only those since are decoded (node_scan)
+    assert(!now.result.value.caveats.undecided, "found as the log is now: nothing undecided");
+    // a snapshot returned is a list of the records it had: it stays so
+    g.run(`return logs(1).records().where(text(re("seven"))).snapshot();`, "old");
+    g.write(10_200);
+    const kept = g.run(`return saved("old").count() * 100000 + logs(1).records().where(text(re("seven")))`
+        ~ `.difference(saved("old")).count();`);
+    assert(numberOf(kept) == 1443 * 100_000 + 15, format!"%s"(numberOf(kept)));
+}
+
+@("saved: a set cut by first, last or slice is found anew as the log is now, not gone on with")
+unittest
+{
+    auto g = Growing.of(100);
+    g.run(`return logs(1).records().last(text(re("seven")), 2);`, "last");
+    g.write(120);
+    assert(recordsOf(g.run(`return saved("last");`)) == [112, 119]);
+}
+
+@("saved: a set read twice by one program is one set: its new records are read once")
+unittest
+{
+    auto g = Growing.of(10_000);
+    g.run(`return logs(1).records().where(text(re("seven")));`, "s");
+    g.write(12_000);
+    const both = g.run(`const a = saved("s"), b = saved("s"); return a.count() + b.count();`);
+    assert(numberOf(both) == 2 * 1715, format!"%s"(numberOf(both)));
+    // the blocks of the log once (of the records kept none decoded: node_scan), not twice
+    assert(g.read <= 12_000 + 64, format!"once: %s read"(g.read));
+}
+
+@("saved: a set found of a set kept is kept as its own query: no numbers of the earlier one in it")
+unittest
+{
+    import log_algebra.record_node : NodeKind, RecordNode;
+
+    auto g = Growing.of(1000);
+    g.run(`return logs(1).records().where(text(re("seven")));`, "s");
+    g.write(1100);
+    const narrower = g.run(`return saved("s").where(text(re("line 1")));`, "t");
+    bool frozen(const RecordNode node) // a set of numbers in it
+    {
+        import std.algorithm.searching : any;
+
+        return node.kind == NodeKind.numbers || node.sources.any!(s => frozen(s));
+    }
+
+    assert(narrower.result.query !is null && !frozen(narrower.result.query));
+    g.write(1200);
+    const expected = g.run(`return logs(1).records().where(text(re("seven"))).where(text(re("line 1"))).count();`);
+    assert(numberOf(g.run(`return saved("t").count();`)) == numberOf(expected));
+    import log_algebra.value : bytesOf;
+
+    assert(narrower.result.bytes > bytesOf(narrower.result.value), "the query weighs too");
+}
+
+@("saved: a set kept with its query carries the caveats of the query alone, not of what its program asked on the way")
+unittest
+{
+    auto g = Growing.of(1000);
+    g.run(`return logs(1).records().snapshot();`, "old");
+    g.write(1100);
+    // the list read of a log grown since is undecided: the set returned is not
+    const found = g.run(`saved("old").count(); return logs(1).records().where(text(re("seven")));`, "s");
+    g.write(1200);
+    const now = g.run(`return saved("s").count();`);
+    assert(numberOf(now) == 172 && !now.result.value.caveats.undecided, "of the query alone");
+}
+
+@("saved: a set kept with its query as deep as a program may build one is read")
+unittest
+{
+    auto g = Growing.of(100);
+    g.run(`let s = logs(1).records(); for (let i = 0; i < 255; ++i) s = s.where(text(re("e"))); return s;`, "deep");
+    g.write(120);
+    assert(numberOf(g.run(`return saved("deep").count();`)) == 120);
+}
+
+@("saved: a node of its query built on twice is read over the records written since alone")
+unittest
+{
+    auto g = Growing.of(20_000);
+    g.run(`const e = logs(1).records().where(text(re("line"))); `
+        ~ `return e.where(text(re("seven"))).union(e.where(text(re("9$"))));`, "s");
+    g.write(20_100);
+    const fresh = g.run(`const e = logs(1).records().where(text(re("line"))); `
+        ~ `return e.where(text(re("seven"))).union(e.where(text(re("9$")))).count();`);
+    const now = g.run(`return saved("s").count();`);
+    assert(numberOf(now) == numberOf(fresh));
+    // e computed apart over the records written since (100), then the tree over the span of the set (20 100):
+    // e is not computed whole for it (40 100)
+    assert(g.read <= 20_100 + 100 + 64, format!"%s read"(g.read));
+}
+
+@("saved: a set kept with its query returned again takes its memory once")
+unittest
+{
+    auto g = Growing.of(10_000);
+    g.run(`return logs(1).records().where(text(re("seven")));`, "s"); // 1,429 records: 5,716 bytes
+    g.write(10_100);
+    ScriptLimits limits;
+    limits.valueBytes = 10_000; // once, not twice
+    const again = g.attempt(`return saved("s");`, limits);
+    assert(again.ok, again.error.message);
+}
+
+@("saved: a set kept with its query built on many times does not copy its numbers kept")
+unittest
+{
+    auto g = Growing.of(10_000);
+    g.run(`return logs(1).records().where(text(re("seven")));`, "s"); // 1,429 records: 5,716 bytes
+    g.write(10_100);
+    ScriptLimits limits;
+    // the patterns, the sets and their steps (some 5,100 bytes), not the numbers kept copied for the cache (5,884),
+    // for which the room is
+    limits.valueBytes = 9_000;
+    const many = g.attempt(`const s = saved("s"); `
+        ~ `return [s.where(text(re("99"))).count(), s.where(text(re("98"))).count(), s.where(text(re("97"))).count()];`,
+        limits);
+    assert(many.ok, many.error.message);
+}
+
+@("waitFirst: a set kept with its query waits for the records written since")
+unittest
+{
+    auto g = Growing.of(100); // the last seven is 98
+    g.run(`return logs(1).records().where(text(re("seven")));`, "s");
+    g.grows = 10; // 105 comes
+    const outcome = g.run(`const r = saved("s").after(98).waitFirst({timeout: 1000}); `
+        ~ `return r === null ? -1 : logs(1).records().rank(r);`);
+    assert(numberOf(outcome) == 105, format!"%s"(numberOf(outcome)));
+}
+
+@("saved: a set kept as a query of a log read anew since is a log closed")
+unittest
+{
+    auto g = Growing.of(100);
+    g.run(`return logs(1).records().where(text(re("seven")));`, "s");
+    import log_algebra.evaluation : Evaluation;
+    import log_algebra.leased_log : ScanResources;
+
+    g.t.logs.readAnew(DocumentId(1));
+    // a program of its own, after the log was read anew
+    auto later = new Evaluation(&g.t.logs.open, ScanResources(g.t.pool, g.t.progress), &g.t.logs.describe);
+    scope (exit)
+        later.close();
+    auto host = ScriptHost(later, new ScriptStop(10.seconds), 0, (string) => g.kept["s"]);
+    const stale = runScript(`try { saved("s"); } catch (e) {} return 1;`, host);
+    assert(!stale.ok && stale.error.kind == ScriptErrorKind.logClosed, stale.error.message);
+}
+
+@("runScript: a set found before a wait is the list it was: what came since is not of it, and is of the rest")
+unittest
+{
+    import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
+    import std.typecons : Nullable;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto store = storeOf(source);
+    auto t = TestEvaluation([DocumentId(1): store]);
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+        source.write(numberedLines(20, 30)); // two more sevens: 21 and 28
+        scanRest(store);
+        return true;
+    };
+    const outcome = runScript(`const all = logs(1).records(), errors = all.where(text(re("seven")));
+        const old = errors.snapshot(), rest = all.difference(old);
+        logs(1).waitRecords(30);
+        return errors.difference(old).count() * 1000000 + rest.count() * 10000 + old.count() * 100
+            + errors.intersection(old).count();`, host);
+    assert(outcome.ok, outcome.error.message);
+    assert(numberOf(outcome) == 2_270_303, format!"%s"(numberOf(outcome)));
+}
+
+@("waitFirst: the first record of a set at once; else the log waited for, only what was written since looked at")
+unittest
+{
+    import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
+    import std.typecons : Nullable;
+
+    auto source = new TestSource(numberedLines(0, 6995));
+    auto store = storeOf(source);
+    auto t = TestEvaluation([DocumentId(1): store]);
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    size_t[] asked; // how many records each wait asked for
+    size_t written = 6995;
+    host.waitLog = (DocumentId, Nullable!size_t records, Duration) {
+        asked ~= records.get;
+        const to = asked.length == 1 ? 7000 : 7010; // no seven first, then 7000 and 7007
+        source.write(numberedLines(written, to));
+        written = to;
+        scanRest(store);
+        return true;
+    };
+    // The last seven of 6995 lines is 6993; `s` is built on twice
+    const outcome = runScript(`const s = logs(1).records().where(text(re("seven"))), head = s.before(7);
+        const now = s.waitFirst();
+        const next = s.after(6993).waitFirst({timeout: 5000});
+        return s.rank(next) * 100 + s.rank(now) + head.count();`, host);
+    assert(outcome.ok, outcome.error.message);
+    assert(numberOf(outcome) == 100_001, format!"%s"(numberOf(outcome)));
+    assert(asked == [6996, 7001], format!"%s"(asked));
+    // The set whole twice before the waits and once after them; between, the 15 lines written. Computed whole at
+    // each wait it would be some 35 000
+    assert(t.progress.positions < 25_000, format!"%s records read"(t.progress.positions));
+}
+
+@("waitFirst: null once the time is out or the log won't grow")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.typecons : Nullable;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    size_t waits;
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+        ++waits;
+        return false;
+    };
+    const none = runScript(`return logs(1).records().where(text(re("nothing"))).waitFirst() === null ? 1 : 0;`, host);
+    assert(none.ok && numberOf(none) == 1 && waits == 1, none.error.message);
+    const late = runScript(`return logs(1).records().where(text(re("nothing"))).waitFirst({timeout: 0}) === null ? 1 : 0;`,
+        host);
+    assert(late.ok && numberOf(late) == 1 && waits == 1, "no time to wait");
+}
+
+@("waitFirst: a set cut by first, last or slice, and one that can't grow, are refused with a hint")
+unittest
+{
+    foreach (set; [`s.first(col("tag").eq("Net"))`, `s.last(col("tag").eq("Net"), 2)`, `s.slice(0, 1)`,
+            `s.difference(s.slice(0, 1))`])
+    {
+        const error = errorOf(run(`const s = logs(1).records(); return ` ~ set ~ `.waitFirst();`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("slice")
+                && error.hint.length, set ~ ": " ~ error.message);
+    }
+    foreach (set; [`s.snapshot()`, `s.before(2)`, `s.records(0, 3)`, `s.snapshot().where(col("tag").eq("Net"))`])
+    {
+        const error = errorOf(run(`const s = logs(1).records(); return ` ~ set ~ `.waitFirst();`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("grow")
+                && error.hint.length, set ~ ": " ~ error.message);
+    }
+    foreach (call; [`waitFirst(100)`, `waitFirst({timeout: 60001})`, `waitFirst({}, 1)`])
+        assert(errorOf(run(`return logs(1).records().` ~ call ~ `;`)).kind == ScriptErrorKind.badArgument, call);
+}
+
+@("runScript: snapshot() counts the memory of its records once")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+    ScriptLimits limits;
+    limits.valueBytes = 12_000; // its 1,714 records take 6,856 bytes: once, not twice
+    const outcome = runScript(`return logs(1).records().where(text(re("[05]$"))).snapshot().count();`,
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    assert(outcome.ok && numberOf(outcome) == 1714, outcome.error.message);
+}
+
+@("runScript: a set past the room of the memory is not kept: asking of it again does not end the program")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    ScriptLimits limits;
+    limits.valueBytes = 4000; // the 1,714 records of the set take 6,856 bytes
+    enum s = `const s = logs(1).records().where(text(re("[05]$")));`;
+    ScriptOutcome of(string program)
+    {
+        auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+        return runScript(s ~ program, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    }
+
+    foreach (program; ["s.count(); return s.count();", "s.at(1500); s.at(1600); return s.count();",
+            `const a = s.where(text(re("line"))), b = s.where(text(re("seven"))); return s.count();`])
+    {
+        const outcome = of(program);
+        assert(outcome.ok && numberOf(outcome) == 1714, program ~ ": " ~ outcome.error.message);
+    }
+    // what the program keeps is still counted
+    const kept = of("s.count(); return s.snapshot().count();");
+    assert(!kept.ok && kept.error.kind == ScriptErrorKind.memory, "a snapshot past the room: " ~ kept.error.message);
+}
+
+@("runScript: the sets counts kept for later make room for a set the program asks for whole")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+    ScriptLimits limits;
+    limits.valueBytes = 40_000; // each count keeps some 860 records, 3,400 bytes: ten fill the room
+    const outcome = runScript(`const all = logs(1).records();
+        for (let d = 0; d < 10; d++) all.where(text(re(d + "$"))).count();
+        return all.where(text(re("[05]$")));`,
+        ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    assert(outcome.ok, "the counts held the room of the set returned: " ~ outcome.error.message);
+    assert(recordsOf(outcome).length == 1714);
+}
+
+@("runScript: a set two values of the program are built on is read once for both, then only its records")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.conv : to;
+
+    enum length = 20_000;
+    auto t = TestEvaluation([DocumentId(1): storeOf(length)]);
+    const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$")));
+        const a = s.where(text(re("1"))), b = s.where(text(re("2")));
+        a.count(); b.count();
+        return s.count();`, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+    assert(outcome.ok, outcome.error.message);
+    const kept = numberOf(outcome);
+    // s whole once, then its records for each; with s not shared each chain would read the log: 2 * length
+    assert(*t.decodes == length + 2 * kept, (*t.decodes).to!string ~ " of " ~ kept.to!string);
+}
+
+@("runScript: a set first() is taken of is built on: a where of it asked next computes it whole")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.conv : to;
+
+    enum length = 20_000;
+    auto t = TestEvaluation([DocumentId(1): storeOf(length)]);
+    const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$")));
+        const f = s.first(text(re("1")), 3); // a value on where(s): s is built on by it
+        s.where(text(re("2"))).count();
+        return s.count();`, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+    assert(outcome.ok, outcome.error.message);
+    const kept = numberOf(outcome);
+    // s shared: whole once, then its records for the where; not counted, the chain would read the log once
+    assert(*t.decodes == length + kept, (*t.decodes).to!string ~ " of " ~ kept.to!string);
 }
 
 @("runScript: a cancelled program stops")

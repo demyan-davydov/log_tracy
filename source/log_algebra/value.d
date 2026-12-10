@@ -9,7 +9,7 @@ module log_algebra.value;
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated;
 import log_algebra.computed_records : ComputedRecords;
-import log_algebra.log_ref : LogRef;
+import log_algebra.log_ref : LogReading, LogRef;
 import log_algebra.spans : SpanSet;
 import log_algebra.table : NoValue, Table;
 import log_algebra.time_windows : TimeWindows;
@@ -70,23 +70,23 @@ Value toValue(T)(const Caveated!T given)
 }
 
 //! @returns the bytes of memory `value` holds: what a place that keeps values counts them by
-//! @throws CoreException (internalFault) for a kind that can't be kept yet: windows (two numbers
-//!   make them again)
 size_t bytesOf(const Value value)
 {
     import log_algebra.log_ref : LogReading;
+    import domain.time_search : TimeInterval;
     import log_algebra.spans : Span;
     import std.sumtype : match;
 
     return value.value.match!((const ComputedRecords set) => set.bytes, (const Scalar _) => Value.sizeof,
         (const Table table) => Value.sizeof + table.bytes,
         (const SpanSet s) => Value.sizeof + s.spans.length * Span.sizeof + s.readings.length * LogReading.sizeof,
-        (_) => cannotKeep!size_t);
+        (const TimeWindows w) => Value.sizeof + w.intervals.length * TimeInterval.sizeof
+            + w.sources.length * LogReading.sizeof);
 }
 
 //! @returns the logs `value` is of, each with the reading of it (generation) its numbers hold
-//!   for, each once: none for a value of its own (a scalar but a record, a table of no sets)
-//! @throws CoreException (internalFault) as bytesOf
+//!   for, each once: none for a value of its own (a scalar but a record, a table of no sets, windows:
+//!   they are times, which hold whatever becomes of the logs that made them)
 immutable(LogRef)[] logsOf(const Value value)
 {
     import std.sumtype : match;
@@ -94,13 +94,28 @@ immutable(LogRef)[] logsOf(const Value value)
     return value.value.match!((const ComputedRecords set) => [set.reading.log].idup,
         (const Scalar s) => s.match!((const RecordRef r) => [r.log].idup, (_) => (immutable(LogRef)[]).init),
         (const Table table) => logsOfCells(table), (const SpanSet s) => logsOfSpans(s),
-        (_) => cannotKeep!(immutable(LogRef)[]));
+        (const TimeWindows _) => (immutable(LogRef)[]).init);
+}
+
+//! @returns the readings of the records `value` holds, each with the snapshot of its log: of a set, of
+//!   spans, of the sets of the cells of a table; none for a scalar (a record is of no snapshot), a table of
+//!   values and windows (times, of no records: the logs they were made of may be gone or read anew)
+const(LogReading)[] readingsOf(const Value value)
+{
+    import log_algebra.table : eachSet;
+    import std.sumtype : match;
+
+    return value.value.match!((const ComputedRecords set) => [set.reading], (const Scalar _) => null,
+        (const Table table) {
+            const(LogReading)[] found;
+            eachSet(table, (ref const ComputedRecords set) { found ~= set.reading; });
+            return found;
+        }, (const SpanSet s) => s.readings, (const TimeWindows _) => null);
 }
 
 //! @returns `value` in memory of its own, to be kept: a cut of a bigger set is no slice of its
 //!   array, nor a set of a cell of a table, nor spans a slice of more; a scalar and a table of
-//!   values are (a table shares only its immutable rows)
-//! @throws CoreException (internalFault) as bytesOf
+//!   values and windows are (they share only what is immutable)
 Value compacted(const Value value)
 {
     import log_algebra.table : withSets;
@@ -110,15 +125,23 @@ Value compacted(const Value value)
     return value.value.match!((const ComputedRecords set) => Value(Datum(set.compacted), value.caveats),
         (const Scalar _) => copy, (const Table table) => Value(Datum(withSets(table,
         (ref const ComputedRecords set) => set.compacted)), value.caveats),
-        (const SpanSet s) => Value(Datum(s.withSpans(s.spans)), value.caveats), (_) => cannotKeep!Value);
+        (const SpanSet s) => Value(Datum(s.withSpans(s.spans)), value.caveats), (const TimeWindows w) => copy);
 }
 
 // The logs of the readings of `spans`, each once (of no spans too: the log they were found in)
 private immutable(LogRef)[] logsOfSpans(const SpanSet spans)
 {
+    return logsOfReadings(spans.readings);
+}
+
+private immutable(LogRef)[] logsOfReadings(const LogReading[] readings)
+{
+    import std.algorithm.searching : canFind;
+
     immutable(LogRef)[] logs;
-    foreach (ref reading; spans.readings)
-        logs ~= reading.log;
+    foreach (ref reading; readings)
+        if (!logs.canFind(reading.log))
+            logs ~= reading.log;
     return logs;
 }
 
@@ -134,13 +157,6 @@ private immutable(LogRef)[] logsOfCells(const Table table)
             logs ~= set.reading.log;
     });
     return logs;
-}
-
-private T cannotKeep(T)()
-{
-    import log_algebra.core_error : internalFault;
-
-    throw internalFault("keep", "a value of this kind can't be kept yet");
 }
 
 // The datum of `value`: a scalar kind as a Scalar, a Nullable without a value as NoValue

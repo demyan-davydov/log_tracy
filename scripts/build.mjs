@@ -797,7 +797,7 @@ export function moduleTestArgs(dubFlags, file, platform) {
 /// a build; another tree (the base of bench, its LFS files not fetched) gets an empty file in
 /// its place, which nothing there loads. `configuration`: the one of dub.sdl to describe, the
 /// program's when not given.
-function dubCompilerFlags(cwd, configuration) {
+export function dubCompilerFlags(cwd, configuration) {
     const library = sciterLibrary(process.platform, process.arch);
     if (cwd === undefined || resolve(cwd) === process.cwd()) checkSciterLibrary(process.arch);
     else if (!existsSync(join(cwd, library))) writeFileSync(join(cwd, library), "");

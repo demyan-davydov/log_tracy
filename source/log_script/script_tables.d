@@ -8,7 +8,8 @@ import log_algebra.core_error : badArgument;
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.grouping : Grouping;
 import log_algebra.table : Cell, CellType, NoValue;
-import log_script.script_api : clockNow, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
+import log_algebra.record_node : RecordNode;
+import log_script.script_api : force, clockNow, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
     textOf;
 import log_script.script_kinds : bootNsOf, columnsOf, keyOf, regexKeyOf, JsMoment, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
@@ -36,7 +37,7 @@ private Value grouped(alias aggregate)(ref Context context, ref JsRecords self, 
 {
     return guarded(context, op, (ref ScriptRun run) {
         const grouping = groupingOf(context, run, self, args, op, usage);
-        return table(context, run, aggregate(run.logs, self.set, grouping));
+        return table(context, run, aggregate(run.logs, force(run, self.node, op), grouping));
     });
 }
 
@@ -63,7 +64,7 @@ package Value topMessagesMethod(Context context, ref JsRecords self, scope Value
                 per = columnsOf(run, self, columns, true, op, usage);
             least = flagOf(args[1], "least", op, usage);
         }
-        return table(context, run, topMessages(run.logs, self.set, n, per, least));
+        return table(context, run, topMessages(run.logs, force(run, self.node, op), n, per, least));
     });
 }
 
@@ -81,8 +82,9 @@ package Value extractMethod(Context context, ref JsRecords self, scope Value[] a
             throw badArgument(op, "it takes a regular expression and its group", usage);
         auto column = args.length == 3 ? optionsOf(args[2], "{column}", op, usage)["column"] : context.undefined;
         const key = regexKeyOf(run, re.get.regex, args[1], column, op, usage);
-        withinTableRows(run, self.set, op);
-        return table(context, run, extract(run.logs, self.set, key));
+        const set = force(run, self.node, op);
+        withinTableRows(run, set, op);
+        return table(context, run, extract(run.logs, set, key));
     });
 }
 
@@ -99,7 +101,8 @@ package Value histogramMethod(Context context, ref JsRecords self, scope Value[]
         if (args.length < 1 || args.length > 2 || !args[0].isNumber)
             throw badArgument(op, "it takes a step of milliseconds and may take {origin}", usage);
         const stepNs = nsOf(args[0].to!double, op, usage);
-        const clock = clockNow(run, self.set);
+        const clock = clockNow(run, self.node.log);
+        const set = force(run, self.node, op);
         Caveated!Moment origin;
         bool given;
         if (args.length == 2)
@@ -116,11 +119,11 @@ package Value histogramMethod(Context context, ref JsRecords self, scope Value[]
         }
         if (!given)
         {
-            const first = firstTime(run.logs, self.set);
+            const first = firstTime(run.logs, set);
             if (!first.value.isNull)
                 origin = Caveated!Moment(first.value.get, Caveats.init);
         }
-        auto counts = histogram(run.logs, self.set, Elapsed(stepNs), origin.value);
+        auto counts = histogram(run.logs, set, Elapsed(stepNs), origin.value);
         return table(context, run, Caveated!Table(counts.value, counts.caveats.join(origin.caveats)));
     });
 }
@@ -188,8 +191,8 @@ private Value cellValue(ref Context context, ref ScriptRun run, ref const Cell c
     }, (string text) {
         run.tally.caveats = run.tally.caveats.join(caveats);
         return context.make(text);
-    }, (ref const ComputedRecords set) => run.classes.records.wrap(context, // counted with the table
-        JsRecords(Caveated!ComputedRecords(set, caveats))));
+    }, (ref const ComputedRecords set) => run.classes.records.wrap(context, // not through records(): its memory is
+        JsRecords(RecordNode.of(set, caveats)))); // counted with the table, and a leaf has no edges for run.uses
 }
 
 package Value sortByMethod(Context context, ref JsTable self, scope Value[] args)
