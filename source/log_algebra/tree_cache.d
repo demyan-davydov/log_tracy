@@ -65,8 +65,8 @@ final class TreeCache
             _uses.count(root);
     }
 
-    //! @brief From now on the cache takes `more` bytes more than it holds, at most: a set past them is not kept,
-    //! unless it is the one runNode was asked for whole
+    //! @brief From now on the cache takes `more` bytes more than it holds, at most (KeptSets.allow): a set past them
+    //! is not kept, unless it is the one runNode was asked for whole
     void allow(size_t more) pure nothrow @nogc => _kept.allow(more);
 
     //! @returns the bytes of the sets kept
@@ -75,12 +75,10 @@ final class TreeCache
     //! @returns the set of `node`, all of it, if one was computed; null if none
     const(ComputedRecords)* of(const RecordNode node) const => _kept.of(node);
 
-    //! @brief Notes that the numbers of the set of `node` are taken for a set that lives on past the cache
-    //! @returns the bytes of the set the first time (as bytes and sheddable count them); 0 after it, and for a set
-    //!   not kept here
+    //! @brief Notes that the numbers of the set of `node` are taken for a set that lives on past the cache (KeptSets.lend)
     size_t lend(const RecordNode node) => _kept.lend(node);
 
-    //! @returns the bytes of the sets kept that shed may drop: all but those lent
+    //! @returns the bytes of the sets kept that shed may drop (KeptSets.sheddable)
     size_t sheddable() const => _kept.sheddable;
 
     //! @brief Drops sets kept, those kept first first (those of the question now last), but `spare` and those lent,
@@ -100,11 +98,10 @@ final class TreeCache
         });
     }
 
-    //! @returns how many numbers a set may have and still be kept; size_t.max: any
+    //! @returns how many numbers a set may have and still be kept (KeptSets.fits)
     package size_t fits() const pure nothrow @nogc => _kept.fits;
 
-    //! @brief Keeps the set of `node`; past the room only if `always`
-    //! @returns false if it was past the room and not kept
+    //! @brief Keeps the set of `node`; past the room only if `always` (KeptSets.keep)
     package bool keep(const RecordNode node, ComputedRecords set, bool always) => _kept.keep(node, set, always);
 
     //! @returns whether the set of `node` is computed whole when a part of it is asked for: a node built on more than
