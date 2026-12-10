@@ -17,6 +17,8 @@
 //!   chain:count-only:P         the same scan, the matches only counted (no set)
 //!   chain:slice5:P             where(P) then slice(0, 5)
 //!   chain:first5:P             first(P, 5)
+//!   chain:tree-count:P         where(P) as a tree, counted (countTree: no number kept)
+//!   chain:tree-scan-count:P    the same tree scanned for its numbers (scanTree), as count() of a program with room
 //!   chain:and:A:B              where(all, allOf(A, B))
 //!   chain:where2:A:B           where(where(all, A), B)
 //!   within:post:P:O:C:K        where(P) then within(blocks of O to C, key K: cols or none)
@@ -441,6 +443,10 @@ string delegate() caseOf(Setup s, string kase)
         case "tree-count":
             return () => format!"%s records"(s.log.countTree(RecordNode.where(RecordNode.all(s.log.reading.log),
                 predicateOf(parts[2])), null, "where").count);
+        // count() of a program with room for the numbers: the set scanned and kept (scanTree), its length told
+        case "tree-scan-count":
+            return () => format!"%s records"(s.log.scanTree(RecordNode.where(RecordNode.all(s.log.reading.log),
+                predicateOf(parts[2])), null, noLimit, Direction.forward, "count").numbers.length);
         case "tree-first5":
             return () {
                 const set = s.log.scanTree(RecordNode.where(RecordNode.all(s.log.reading.log), predicateOf(parts[2])), null, 5,
