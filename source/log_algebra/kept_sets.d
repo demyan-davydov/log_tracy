@@ -11,6 +11,8 @@ import std.typecons : Rebindable;
 //! run alone
 struct KeptSets
 {
+    @disable this(this); // one per cache: a copy would part from it silently
+
     private ComputedRecords[const(RecordNode)] _sets;
     private size_t[const(RecordNode)] _keptAt; // the order the sets were kept in (keep): shed drops the first first
     private size_t _keeps;
@@ -54,7 +56,7 @@ struct KeptSets
     }
 
     //! @brief Drops sets kept, those kept first first, but `spare` and those lent, until `want` bytes are given back
-    //! or none is left to drop; tells `dropped` of each
+    //! or none is left to drop; then tells `dropped` of each, the sets and their bytes as they are after it
     //! @returns the bytes given back
     size_t shed(size_t want, const RecordNode spare, scope void delegate(const RecordNode) dropped)
     {
@@ -71,7 +73,7 @@ struct KeptSets
             if (node !is spare && node !in _lent)
                 byAge ~= Kept(_keptAt[node], Rebindable!(const RecordNode)(node));
         byAge.sort!((a, b) => a.at < b.at);
-        size_t freed;
+        size_t freed, count;
         foreach (kept; byAge)
         {
             if (freed >= want)
@@ -80,9 +82,11 @@ struct KeptSets
             freed += _sets[node].bytes;
             _sets.remove(node);
             _keptAt.remove(node);
-            dropped(node);
+            ++count;
         }
         _bytes -= freed;
+        foreach (kept; byAge[0 .. count])
+            dropped(kept.node.get);
         return freed;
     }
 
