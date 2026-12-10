@@ -9,9 +9,9 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_ref : LogReading;
 import log_algebra.log_source : Direction, noLimit;
 import log_algebra.node_plan : BoundNode, span;
-import log_algebra.node_scan : Asked, computed, NodeScanEnv, positions;
+import log_algebra.node_scan : Asked, computed, NodeScanEnv;
 import log_algebra.node_uses : NodeUses;
-import log_algebra.numbers : RecordNumbers;
+import log_algebra.numbers : positions, RecordNumbers;
 import log_algebra.predicate : compile, Predicate;
 import log_algebra.record_node : NodeKind, RecordNode;
 import log_algebra.node_reading : readingOf;
@@ -43,12 +43,15 @@ package struct Binder
     string where;
     const(NodeUses) uses; // how many nodes each node is built on: the cache's (ofCache), or of the tree bound (alone)
     TreeCache cache; // null: nothing is computed apart
-    NodeScanEnv* env;
-    LogReading current;
-    bool stopped; // a part computed apart stopped: the tree is not to be run
-    // the most sets of no room lying one on another among the parts of the tree (TreeCache.noRoomDepth)
+    NodeScanEnv* env; // where a part apart is run (node_scan computed), and the slices taken this question
+    LogReading current; // the reading of the log now, by which a part apart is computed (`reading` is the tree's)
+    // Set before bound: the most records the tree can have (most of its root): a shared node that reads records is
+    // left in the tree while all the trees it is left in ask few of them. size_t.max: as many as the log has
+    size_t asked = size_t.max;
+    // Told by bound: a part computed apart stopped, the tree is not to be run
+    bool stopped;
+    // Told by bound: the most sets of no room lying one on another among the parts of the tree (TreeCache.noRoomDepth)
     uint noRoomDepth;
-    size_t asked = size_t.max; // the most records the tree can have (most of its root)
     private BoundNode[const(RecordNode)] _bound;
     private size_t[const(RecordNode)] _most;
     private Rebindable!(const RecordNode) _heir; // shared in the place of a union with numbers (computedApart)
@@ -59,7 +62,8 @@ package struct Binder
         return Binder(reading, columns, where, uses);
     }
 
-    // A binder of a run (runNode, countRun): by the uses of `cache`, parts shared computed apart and kept in it
+    // A binder of a run (runNode, countRun): by the uses of `cache`, parts shared computed apart and kept in it, run
+    // in `env` by `current`, the reading of the log now (a part apart is read as far as the log goes, not the tree)
     static Binder ofCache(LogReading reading, const(ColumnInfo)[] columns, string where, TreeCache cache,
         NodeScanEnv* env, LogReading current)
     {
@@ -73,6 +77,7 @@ package struct Binder
     // and binds everything under it, which over a long chain of them takes the square of its length
     package enum tries = 4;
 
+    // The tree of `node` bound, each node once. `root`: the node asked itself, never computed apart; its parts may be
     BoundNode bound(const RecordNode node, bool root)
     {
         if (auto made = node in _bound)
@@ -179,7 +184,7 @@ package struct Binder
                 throw internalFault(where, "a slice is run, not bound");
             // Taken once a question: with no room to keep its source, each tree run apart that has the slice would
             // run the source anew, and a chain of such slices twice as often at each step
-            if (auto taken = node in env._taken)
+            if (auto taken = node in env.sliceTaken)
                 return leaf(*taken);
             const ends = node.offset > size_t.max - node.limit ? size_t.max : node.offset + node.limit;
             ComputedRecords found;
@@ -189,7 +194,7 @@ package struct Binder
             if (!done)
                 stopped = true;
             else // a copy of a slice: the numbers it was taken of are not kept for it
-                env._taken[node] = taken.isPart ? taken.compacted : taken;
+                env.sliceTaken[node] = taken.isPart ? taken.compacted : taken;
             return leaf(taken);
         }
         if (!root && computedApart(node))
