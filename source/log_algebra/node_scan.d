@@ -62,8 +62,7 @@ BoundNode bind(const RecordNode node, in LogReading current, const(ColumnInfo)[]
 {
     auto uses = new NodeUses; // of this tree alone: a chain of wheres is one filter down to a node built on twice in it
     uses.count(node);
-    auto binder = Binder(readingOf(node, current, where), columns, where);
-    binder.own = uses;
+    auto binder = Binder(readingOf(node, current, where), columns, where, uses);
     return binder.bound(node, true);
 }
 
@@ -108,7 +107,7 @@ private bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading 
         found = ComputedRecords(reading, positions(heldBy(known.numbers, reading), 0, limit, backward));
         return true;
     }
-    auto binder = Binder(reading, columns, where, cache, &env, current);
+    auto binder = Binder(reading, columns, where, cache.uses, cache, &env, current);
     binder.asked = binder.most(node);
     const root = binder.bound(node, true);
     if (binder.stopped)
@@ -146,9 +145,9 @@ private bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading 
         cache.noteNoRoom(node, binder.past + 1);
     else if (!complete)
         cache.noteCut(node);
-    else if (!node.isLeaf)
-        cache.keep(node, ComputedRecords(reading, numbers), asked == Asked.byCaller && limit == noLimit,
-            binder.past + 1);
+    else if (!node.isLeaf && !cache.keep(node, ComputedRecords(reading, numbers),
+            asked == Asked.byCaller && limit == noLimit))
+        cache.noteNoRoom(node, binder.past + 1);
     found = ComputedRecords(reading, positions(numbers, 0, limit, backward));
     return true;
 }
@@ -168,7 +167,7 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
     }
     scope (exit)
         env._taken = null;
-    auto binder = Binder(reading, columns, where, cache, &env, current);
+    auto binder = Binder(reading, columns, where, cache.uses, cache, &env, current);
     binder.asked = binder.most(node);
     const root = binder.bound(node, true);
     if (binder.stopped)
@@ -275,19 +274,16 @@ private struct Binder
     LogReading reading;
     const(ColumnInfo)[] columns;
     string where;
+    const(NodeUses) uses; // how many nodes each node is built on: the cache's, or of the tree bound with none (bind)
     TreeCache cache; // null: nothing is computed apart
     NodeScanEnv* env;
     LogReading current;
-    NodeUses own; // with no cache (bind): the uses of the tree bound
     bool stopped; // a part computed apart stopped: the tree is not to be run
     uint past; // the most sets of no room lying one on another among the parts of the tree (TreeCache._big)
     size_t asked = size_t.max; // the most records the tree can have (most of its root)
     private BoundNode[const(RecordNode)] _bound;
     private size_t[const(RecordNode)] _most;
     private Rebindable!(const RecordNode) _heir; // shared in the place of a union with numbers (computedApart)
-
-    // How many nodes each node is built on: the cache's, or the tree's own with none
-    private const(NodeUses) uses() const => cache !is null ? cache.uses : own;
 
     // Few records are this part of the log at most: those of one tree, and of all the trees a node is left in
     private enum fewOf = 16;
@@ -361,7 +357,7 @@ private struct Binder
                 _heir = node.sources[1 - i];
                 return false;
             }
-        if (cache.noRoom(node) > 0)
+        if (cache.noRoomDepth(node) > 0)
         {
             builtOn(node);
             return false;
@@ -373,7 +369,7 @@ private struct Binder
         if (cache.tail)
             return false;
         const length = reading.snapshot > reading.first ? reading.snapshot - reading.first : 0;
-        return cache.askedPast(node, asked, length / fewOf);
+        return !cache.chargeAsked(node, asked, length / fewOf);
     }
 
     // Notes that the tree is built on `node`, a set of no room
@@ -381,7 +377,7 @@ private struct Binder
     {
         import std.algorithm.comparison : max;
 
-        past = max(past, cache.noRoom(node));
+        past = max(past, cache.noRoomDepth(node));
     }
 
     private BoundNode make(const RecordNode node, bool root)
@@ -422,7 +418,7 @@ private struct Binder
                 stopped = true;
                 return leaf(found.numbers);
             }
-            const noRoom = cache.noRoom(node) > 0;
+            const noRoom = cache.noRoomDepth(node) > 0;
             if (!noRoom && found.numbers.length <= fit)
                 return leaf(found.numbers);
             if (noRoom)
@@ -1390,7 +1386,7 @@ unittest
     assert(runOf(env, sevens, reading, cache, 2) == expected[0 .. 2]); // tried whole: past the room
     assert(cache.of(sevens) is null && cache.bytes == 0);
     // noted as past the room: not tried whole again, only the part asked is read
-    assert(cache.noRoom(sevens) > 0);
+    assert(cache.noRoomDepth(sevens) > 0);
     assert(runOf(env, sevens, reading, cache, 3) == expected[0 .. 3]);
     assert(runOf(env, sevens, reading, cache, 3, Direction.backward) == expected[$ - 3 .. $]);
     assert(countOf(env, sevens, reading, cache) == expected.length);

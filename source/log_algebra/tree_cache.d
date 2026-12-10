@@ -1,7 +1,8 @@
-//! What a run has computed of the record sets of its trees (TreeCache), kept for the questions it asks next, and
-//! what the cache decides by: which set is computed whole (wantsWhole), which had no room (noRoom), which node left in
-//! trees was asked about too often (askedPast). The engine (log_algebra/node_scan) notes what it found and asks these;
-//! a source of sets (log_algebra/log_source) passes the cache along without the engine.
+//! What a run has computed of the record sets of its trees (TreeCache), kept for the questions it asks next; what the
+//! cache decides by: which set is computed whole (wantsWhole), which had no room (noRoomDepth), which node left in
+//! trees was asked about too often (chargeAsked); and how many nodes are built on each node (NodeUses), counted by the
+//! program as it makes its values (log_script) or by the cache from the trees asked. The engine (log_algebra/node_scan)
+//! notes what it found and asks these, package-wide; a source of sets (log_algebra/log_source) passes the cache along.
 module log_algebra.tree_cache;
 
 import log_algebra.computed_records : ComputedRecords;
@@ -26,17 +27,26 @@ final class TreeCache
     private NodeUses _uses;
     private bool _countsQuestions; // the uses are the cache's own: each tree asked is counted (noteAsked)
 
-    //! @param uses - how many nodes each node of the trees is built on, of the program that asks (its values counted
-    //!   as it makes them: log_script); null: the cache's own, of the trees it is asked about (noteAsked)
-    this(NodeUses uses = null)
+    //! @brief A cache with uses of its own: each tree asked is counted in them (noteAsked). For questions of no
+    //! program: a node two trees asked are built on is shared
+    this()
     {
-        _countsQuestions = uses is null;
-        _uses = uses is null ? new NodeUses : uses;
+        _countsQuestions = true;
+        _uses = new NodeUses;
     }
 
-    //! @returns a cache for one run over the records written since a wait (a range from there: script_wait): a set
-    //! built on twice stays in the tree, read over those records alone, not computed whole for them
-    static TreeCache ofTail(NodeUses uses = null)
+    //! @brief A cache of a program: the trees asked are not counted, the program counts its values as it makes them
+    //! (log_script): a tree it asks of that is no value is counted by it before
+    //! @param uses - how many nodes each node of the trees of the program is built on
+    this(NodeUses uses)
+    in (uses !is null)
+    {
+        _uses = uses;
+    }
+
+    //! @returns a cache of a program for one run over the records written since a wait (a range from there:
+    //! script_wait): a set built on twice stays in the tree, read over those records alone, not computed whole for them
+    static TreeCache ofTail(NodeUses uses)
     {
         auto cache = new TreeCache(uses);
         cache._tail = true;
@@ -48,7 +58,7 @@ final class TreeCache
 
     //! @brief Notes that the tree of `root` is asked about: counted in the uses if they are the cache's own; those
     //! of a program are counted as it makes its values
-    void noteAsked(const RecordNode root)
+    package void noteAsked(const RecordNode root)
     {
         if (_countsQuestions)
             _uses.count(root);
@@ -117,7 +127,7 @@ final class TreeCache
     }
 
     //! @returns how many numbers a set may have and still be kept; size_t.max: any
-    size_t fits() const pure nothrow @nogc
+    package size_t fits() const pure nothrow @nogc
     {
         if (_most == size_t.max)
             return size_t.max;
@@ -125,57 +135,55 @@ final class TreeCache
         return free > ComputedRecords.sizeof ? (free - ComputedRecords.sizeof) / uint.sizeof : 0;
     }
 
-    //! @brief Keeps the set of `node`; past the room only if `always`. One not kept is noted as of no room, `over`
-    //! (noteNoRoom)
-    void keep(const RecordNode node, ComputedRecords set, bool always, uint over)
+    //! @brief Keeps the set of `node`; past the room only if `always`
+    //! @returns false if it was past the room and not kept
+    package bool keep(const RecordNode node, ComputedRecords set, bool always)
     {
         if (node in _sets)
-            return;
+            return true;
         if (!always && _most != size_t.max && set.bytes > (_most > _bytes ? _most - _bytes : 0))
-        {
-            _big[node] = over;
-            return;
-        }
+            return false;
         _sets[node] = set;
         _bytes += set.bytes;
+        return true;
     }
 
     //! @returns whether the set of `node` is computed whole when a part of it is asked for: a node built on more than
     //!   once (uses), or asked for a part of before (noteCut), unless it had no room (noteNoRoom)
-    bool wantsWhole(const RecordNode node) const
+    package bool wantsWhole(const RecordNode node) const
     {
         return (_uses.builtOnTwice(node) || (node in _cut) !is null) && (node in _big) is null;
     }
 
     //! @brief Notes that a part of the set of `node` was asked for: asked again, it is computed whole (wantsWhole)
-    void noteCut(const RecordNode node)
+    package void noteCut(const RecordNode node)
     {
         _cut[node] = true;
     }
 
     //! @brief Notes that the set of `node` has no room in the cache: it is not computed whole for it again
     //! @param over - how many sets of no room lie one on another in it, itself among them
-    void noteNoRoom(const RecordNode node, uint over)
+    package void noteNoRoom(const RecordNode node, uint over)
     {
         _big[node] = over;
     }
 
     //! @returns how many sets of no room lie one on another in the set of `node`, itself among them; 0 if it had room
-    uint noRoom(const RecordNode node) const => _big.get(node, 0);
+    package uint noRoomDepth(const RecordNode node) const => _big.get(node, 0);
 
     //! @returns whether the cache is for the records written since a wait (ofTail): no shared set computed whole
-    bool tail() const pure nothrow @nogc => _tail;
+    package bool tail() const pure nothrow @nogc => _tail;
 
-    //! @brief Notes that a tree asks for `records` records of `node`, left in trees, unless the trees have asked
-    //! of it more than `few` with them
-    //! @returns true if they have: `node` is computed apart then, nothing noted
-    bool askedPast(const RecordNode node, size_t records, size_t few)
+    //! @brief Charges `node`, left in trees, with `records` records a tree asks of it, if the trees ask no more than
+    //! `few` of it in all with them
+    //! @returns false if they would ask more, nothing charged: `node` is to be computed apart then
+    package bool chargeAsked(const RecordNode node, size_t records, size_t few)
     {
         const before = _asked.get(node, 0);
         if (before + records > few)
-            return true;
+            return false;
         _asked[node] = before + records;
-        return false;
+        return true;
     }
 }
 
@@ -285,11 +293,11 @@ unittest
     auto cache = new TreeCache(uses);
     const set = ComputedRecords(LogReading(log1, 100), RecordNumbers.of([1, 2, 3]));
     foreach (node; [a, b, c])
-        cache.keep(node, set, true, 1);
+        cache.keep(node, set, true);
     cache.lend(c);
     assert(cache.sheddable == set.bytes * 2, "all but the one lent");
     assert(cache.shed(size_t.max, b) == set.bytes);
-    assert(cache.of(a) is null && cache.noRoom(a) > 0 && !cache.wantsWhole(a), "a given way: it stays in the trees");
+    assert(cache.of(a) is null && cache.noRoomDepth(a) > 0 && !cache.wantsWhole(a), "a given way: it stays in the trees");
     assert(cache.of(b) !is null && cache.of(c) !is null, "the one spared, the one lent");
     assert(cache.wantsWhole(b));
 }
