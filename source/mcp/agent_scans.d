@@ -266,7 +266,9 @@ final class AgentScans : ScanTurns
         {
             const me = ++_lastId;
             _queue ~= me;
-            while (_held || _queue[0] != me)
+            // finishing() and a cancel are looked at before the turn is taken too: a turn given back as the server
+            // finishes goes to none
+            for (;;)
             {
                 if (finishing || (cancelled !is null && cancelled()))
                 {
@@ -277,6 +279,8 @@ final class AgentScans : ScanTurns
                     _changed.notifyAll(); // the one behind may be the first now
                     return null;
                 }
+                if (!_held && _queue[0] == me)
+                    break;
                 _changed.wait(waitSlice); // a waiter's cancel isn't signalled: it is looked at this often
             }
             _queue = _queue[1 .. $];
