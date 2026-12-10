@@ -393,7 +393,8 @@ final class ScriptLogs
         return null;
     }
 
-    //! @brief Notes the readings of a value kept that the program read (log_algebra/value, readingsOf):
+    //! @brief Notes the readings of a value kept that the program read as it was kept (a list, a table, spans; not
+    //! a set that goes on with its log: ScriptResult.eachFixed) (log_algebra/value, readingsOf):
     //! mark() names no records of a log past the end of one
     void keptRead(const(LogReading)[] readings)
     {

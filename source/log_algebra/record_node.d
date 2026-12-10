@@ -135,6 +135,39 @@ final class RecordNode
         return tail;
     }
 
+    //! @returns a tree of new nodes that holds the records of `node`: built on by nothing yet, so that a tree kept
+    //!   and run by several programs is counted by each apart (a node built on twice, node_scan). A node `instead`
+    //!   gives another for (not null) is copied as that one, its nodes too; a set of numbers that is a slice of a
+    //!   bigger one (RecordNumbers.isPart) gets numbers of its own, so the copy holds no more than its sets.
+    //!   With `from`, every record of a log (`all`) is its records numbered `from` and on: for a tree with no
+    //!   slice, whose every node takes a record by that record alone, the records of `node` from `from`, each
+    //!   node of the copy reading those alone (a node built on twice too, unlike a range of the whole)
+    static RecordNode copyOf(const RecordNode node,
+        scope const(RecordNode) delegate(const RecordNode) instead = null, ulong from = 0)
+    {
+        RecordNode[const(RecordNode)] made; // a node of many places copied once
+
+        RecordNode copy(const RecordNode n)
+        {
+            if (instead !is null)
+            {
+                if (auto other = instead(n))
+                    return copy(other);
+            }
+            if (auto found = n in made)
+                return *found;
+            const(RecordNode)[] sources;
+            foreach (source; n.sources)
+                sources ~= copy(source);
+            const numbers = n.numbers.isPart ? n.numbers.compacted : n.numbers;
+            auto one = new RecordNode(n.kind, n.log, sources, n.predicate, n.caveats, n.frozen, numbers,
+                n.offset, n.limit, n.backward, n.from, n.to);
+            return made[n] = n.kind == NodeKind.all && from > 0 ? range(one, from, ulong.max) : one;
+        }
+
+        return copy(node);
+    }
+
     //! @returns the records of both `a` and `b`
     //! @throws CoreException: badArgument for sets of different logs, logClosed for different generations
     static RecordNode intersect(const RecordNode a, const RecordNode b)
@@ -162,6 +195,27 @@ final class RecordNode
         sharedReading(LogReading(x), LogReading(y), where);
         return new RecordNode(kind, x, [a, b]);
     }
+}
+
+//! @returns the bytes of memory the tree of `node` holds: its nodes and the numbers of its sets, a node of many
+//!   places once
+size_t bytesOfTree(const RecordNode node)
+{
+    bool[const(RecordNode)] seen;
+    size_t total;
+
+    void add(const RecordNode n)
+    {
+        if (n in seen)
+            return;
+        seen[n] = true;
+        total += __traits(classInstanceSize, RecordNode) + n.sources.length * size_t.sizeof + n.numbers.bytes;
+        foreach (source; n.sources)
+            add(source);
+    }
+
+    add(node);
+    return total;
 }
 
 //! @returns true if records written after the first `snapshot` of the log may be of the set `node`: false for a set of
@@ -376,6 +430,36 @@ unittest
     const one = RecordNode.since(set, 5), two = RecordNode.since(set, 9);
     assert(one.kind == NodeKind.range && one.from == 5 && one.to == ulong.max && one.sources[0] is set);
     assert(!set.shared_ && two.from == 9, "two tails of it: computed as if it had none");
+}
+
+@("RecordNode.copyOf: new nodes of the same records, built on by none; a node given another copied as that one")
+unittest
+{
+    const all_ = RecordNode.all(log1), a = RecordNode.where(all_, word("a"));
+    const kept = RecordNode.of(ComputedRecords(LogReading(log1, 10), RecordNumbers.of([1, 2, 3, 4]).cut(2, 4)));
+    const tree = RecordNode.unite(RecordNode.intersect(a, kept), RecordNode.slice(a, 1, 2, true));
+    assert(a.shared_);
+    const copy = RecordNode.copyOf(tree);
+    assert(copy !is tree && copy.kind == NodeKind.or && copy.depth == tree.depth && !copy.shared_);
+    const copiedA = copy.sources[0].sources[0];
+    assert(copiedA !is a && copiedA is copy.sources[1].sources[0], "a node of two places copied once");
+    assert(copiedA.shared_ && copiedA.predicate == a.predicate);
+    const leaf = copy.sources[0].sources[1];
+    assert(leaf.numbers.array == [2, 3] && !leaf.numbers.isPart && leaf.frozen == kept.frozen);
+    const slice = copy.sources[1];
+    assert(slice.offset == 1 && slice.limit == 2 && slice.backward);
+    const other = RecordNode.copyOf(tree, (const RecordNode n) => n is kept ? all_ : null);
+    assert(other.sources[0].sources[1].kind == NodeKind.all, "kept given all instead");
+}
+
+@("bytesOfTree: its nodes and the numbers of its sets, a node of many places once")
+unittest
+{
+    const kept = RecordNode.of(ComputedRecords(LogReading(log1, 10), RecordNumbers.of([1, 2, 3])));
+    const once = bytesOfTree(kept);
+    assert(once >= 3 * uint.sizeof + __traits(classInstanceSize, RecordNode));
+    const twice = RecordNode.intersect(kept, kept);
+    assert(bytesOfTree(twice) == once + __traits(classInstanceSize, RecordNode) + 2 * size_t.sizeof);
 }
 
 @("RecordNode.sliced: a slice anywhere in the tree")

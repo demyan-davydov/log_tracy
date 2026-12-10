@@ -4,7 +4,8 @@
 //! called under it), within a number and a weight, never dropping one to make room; it knows no
 //! log of the session (a program judges a set against its log when it reads it). The tools
 //! list_values and forget_value are over it. A set and a record are kept by their numbers and
-//! the reading of their log, spans by theirs; a number, a time and a table by their value.
+//! the reading of their log, a set that may gain records with its query too (ScriptResult.follows),
+//! spans by theirs; a number, a time and a table by their value.
 module mcp.script_values;
 
 import log_algebra.value : EngineValue = Value;
@@ -214,7 +215,9 @@ Tool[] scriptValueTools(SessionLogs logs, ScriptValues values)
     Tool list = {
         name: "list_values", title: "List the values kept",
         description: "List the values run_script kept under names (its `name` argument): the name, what it is "
-            ~ "(a record set or a record of a log, spans of a log, a number, a time, a table, windows of time, an array or an object of such values), its size, and whether "
+            ~ "(a record set or a record of a log, spans of a log, a number, a time, a table, windows of time, an array or an object of such values), its size, "
+            ~ "whether a set goes on with its log (it was returned as found, not by snapshot(): `saved(\"name\")` "
+            ~ "reads the records written since too), and whether "
             ~ "a set, a record, spans or a table of sets is stale: its log was closed or read anew, so `saved(\"name\")` no longer reads it, nor an array or an object that holds one. Numbers, times, strings, tables of values and windows of time are never stale. The values themselves are read by a program: "
             ~ "`return saved(\"name\")`.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
@@ -223,7 +226,8 @@ Tool[] scriptValueTools(SessionLogs logs, ScriptValues values)
                 "log": {"type": "integer"}, "count": {"type": "integer"}, "value": {"type": "number"},
                 "parts": {"type": "array", "items": {"type": "string"}},
                 "record": {"type": "integer"}, "utc": {"type": "string"},
-                "bytes": {"type": "integer"}, "stale": {"type": "boolean"}, "why": {"type": "string"}},
+                "bytes": {"type": "integer"}, "stale": {"type": "boolean"}, "why": {"type": "string"},
+                "follows": {"type": "boolean"}},
             "required": ["name", "kind", "bytes"]}},
             "bytes": {"type": "integer"}, "limit": {"type": "integer"},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["values"]}`),
@@ -305,6 +309,11 @@ private ToolResult listValues(SessionLogs logs, ScriptValues values)
             item["log"] = cast(long) log;
             item["count"] = cast(long) count;
             what = format!"%,d record%s of log %s"(count, count == 1 ? "" : "s", log);
+            if (one.value.follows)
+            {
+                item["follows"] = true;
+                what ~= ", goes on with the log";
+            }
         }, (const Scalar s) {
             s.match!((const Number n) {
                 item["kind"] = "number";
@@ -632,6 +641,28 @@ unittest
         && ("stale" !in items[0].object));
     assert(items[1]["kind"].str == "number" && items[1]["value"].integer == 42);
     assert(listed.structured["bytes"].integer == x.values.bytes);
+}
+
+@("list_values: a set kept with its query is said to go on with its log; a list is not")
+unittest
+{
+    import log_algebra.log_ref : LogRef;
+    import log_algebra.record_node : RecordNode;
+
+    auto x = Fixture.make("list_values_follows");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(20).to!uint;
+    const info = x.f.logs.info(log);
+    auto query = ScriptResult.of(setOf(log, info.generation, [1, 2]));
+    query.query = RecordNode.all(LogRef(DocumentId(log), info.generation));
+    x.values.keep("errors", query);
+    x.values.keep("old", setOf(log, info.generation, [1, 2]));
+    const listed = x.call("list_values", `{}`);
+    const items = listed.structured["values"].array;
+    assert(items[0]["follows"].boolean && "follows" !in items[1].object, listed.structured.toString);
+    assert(listed.text.canFind("errors: 2 records of log " ~ log.to!string ~ ", goes on with the log")
+        && !listed.text.canFind("old: 2 records of log " ~ log.to!string ~ ", goes on"), listed.text);
 }
 
 @("list_values: a set of a log closed or read anew is said to be stale")
