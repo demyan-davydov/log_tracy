@@ -276,8 +276,10 @@ ptable  ←  ptable_text  ←  ui
   computed first, once for the run (`TreeCache`), unless it reads records, is no slice and the whole tree
   can have a few records only (a sixteenth of the log at most, in all the trees the node is left in): then
   it stays in the tree, nothing of it cached; a node asked for a part of twice is computed whole; a set past
-  the room of the cache (`TreeCache.allow`: what is left of the program's memory) is not kept and stays in the
-  tree, but for the set asked whole; one of no `where` that may have no room is not computed apart, nor is one
+  the room of the cache (`TreeCache.allow`: what is left of the program's memory, the sets kept for asking again
+  counted as room) is not kept and stays in the tree, but for the set asked whole; past the program's memory the
+  sets kept for asking again are dropped (`TreeCache.shed`, but those lent to `snapshot()` and the one asked),
+  so the cache never ends a program; one of no `where` that may have no room is not computed apart, nor is one
   built on several sets of no room one on another (`Binder.tries`); what a slice took is remembered for the
   one question (`NodeScanEnv`), in the cache's room or not; a
   tree of no `where` is told by its numbers, each node of it made once however many ways it is reached, no record
