@@ -19,7 +19,7 @@ import log_algebra.log_source : Direction, noLimit;
 import log_algebra.node_bind : Binder;
 import log_algebra.node_block : BlockContext, BlockRun;
 import log_algebra.node_plan : BoundNode, Plan, planOf;
-import log_algebra.numbers : RecordNumbers;
+import log_algebra.numbers : positions, RecordNumbers;
 import log_algebra.record_node : NodeKind, RecordNode;
 import log_algebra.node_reading : readingOf;
 import log_algebra.tree_cache : TreeCache;
@@ -40,7 +40,9 @@ struct NodeScanEnv
     shared(size_t)* checks; //!< counts the filters run on records, for a test; null: none
     size_t* joins; //!< counts the sets made of others in a tree of no filter, for a test; null: none
     // What each slice has taken, for one question (runNode, countRun) and the trees run apart for it
-    package RecordNumbers[const(RecordNode)] _taken;
+    //! the numbers each slice of the trees took, for one question (runNode, countRun clear it): node_bind's Binder
+    //! takes a slice once a question by them
+    package RecordNumbers[const(RecordNode)] sliceTaken;
 
     // `cancelled`, or what never is
     private bool delegate() cancel() const
@@ -66,7 +68,7 @@ bool runNode(ref NodeScanEnv env, const RecordNode node, in LogReading current, 
     TreeCache cache, size_t limit, Direction direction, string where, out ComputedRecords found)
 {
     scope (exit)
-        env._taken = null;
+        env.sliceTaken = null;
     cache.noteAsked(node);
     return computed(env, node, current, columns, cache, limit, direction, where, Asked.byCaller, found);
 }
@@ -80,7 +82,12 @@ package enum Asked
     apart
 }
 
-// runNode. A part computed apart that is built on Binder.tries sets of no room is not scanned: noted as one more
+//! @brief Computes the set of `node` read by `current`, as runNode says, for `asked`: the caller of runNode, the source
+//! of a slice, or a part of a tree computed apart (node_bind's Binder calls it then). The tree is bound first (Binder),
+//! its parts computed apart run before it; a part apart built on Binder.tries sets of no room one on another is not
+//! scanned: noted as of no room, one deeper
+//! @param found - the records asked (all, or `limit` from the end of `direction`), of the reading the tree is run by
+//! @return false if the scan stopped before it was done (a cancel, the records lost): `found` is no answer then
 package bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
     TreeCache cache, size_t limit, Direction direction, string where, Asked asked, out ComputedRecords found)
 {
@@ -153,7 +160,7 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
         return true;
     }
     scope (exit)
-        env._taken = null;
+        env.sliceTaken = null;
     auto binder = Binder.ofCache(reading, columns, where, cache, &env, current);
     binder.asked = binder.most(node);
     const root = binder.bound(node, true);
@@ -168,19 +175,6 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
         return true;
     }
     return countNode(env, root, count);
-}
-
-// `limit` numbers of `numbers` from the position `offset`, counted from its start or, `backward`, from its end
-package RecordNumbers positions(const RecordNumbers numbers, size_t offset, size_t limit, bool backward) pure nothrow
-{
-    const length = numbers.length;
-    if (offset >= length || limit == 0)
-        return RecordNumbers.init;
-    const taken = limit < length - offset ? limit : length - offset;
-    if (taken == length)
-        return numbers;
-    const from = backward ? length - offset - taken : offset;
-    return numbers.cut(numbers.at(from), ulong(numbers.at(from + taken - 1)) + 1);
 }
 
 // The numbers of a tree of no filter, told by its sets: no record is read. A node the tree reaches by several ways

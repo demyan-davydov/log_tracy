@@ -235,6 +235,20 @@ struct RecordNumbers
     }
 }
 
+//! @returns `limit` numbers of `numbers` from the position `offset`, counted from its start or, `backward`, from its
+//!   end: a slice of the set by positions, as `numbers` itself when it takes them all
+RecordNumbers positions(const RecordNumbers numbers, size_t offset, size_t limit, bool backward) pure nothrow
+{
+    const length = numbers.length;
+    if (offset >= length || limit == 0)
+        return RecordNumbers.init;
+    const taken = limit < length - offset ? limit : length - offset;
+    if (taken == length)
+        return numbers;
+    const from = backward ? length - offset - taken : offset;
+    return numbers.cut(numbers.at(from), ulong(numbers.at(from + taken - 1)) + 1);
+}
+
 @("RecordNumbers.bytes: what the numbers take, written out or as runs")
 unittest
 {
