@@ -107,7 +107,7 @@ package Value recordsMethod(Context context, ref JsRecords self, scope Value[] a
 //!   records(from, to) of a set or of a log (script_logs)
 //! @throws CoreException (badArgument) for other than two numbers or records of its log, `to`
 //!   not after `from`
-package RecordNode numbered(ref ScriptRun run, RecordNode node, scope Value[] args, string usage)
+package RecordNode numbered(ref ScriptRun run, const RecordNode node, scope Value[] args, string usage)
 {
     if (args.length != 2)
         throw badArgument("records", "it takes no arguments, or from and to: [from, to), to excluded", usage);
