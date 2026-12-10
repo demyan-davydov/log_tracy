@@ -526,7 +526,7 @@ bool scanNode(ref NodeScanEnv env, const BoundNode root, size_t limit, Direction
         return true;
     const backward = direction == Direction.backward;
     const plan = planOf(root);
-    uint[][] pieces; // forward: ascending; backward: the last block first
+    uint[][] pieces; // backward: the blocks taken, the last first (forward: put in `found` at once)
     size_t held;
     bool waitCancelled() => env.records.givesUp(env.cancel);
     const ended = parallelScan!uint(length, scanBlockLength,
@@ -540,19 +540,27 @@ bool scanNode(ref NodeScanEnv env, const BoundNode root, size_t limit, Direction
                 return false;
             const room = limit - held;
             const piece = block.length <= room ? block : backward ? block[$ - room .. $] : block[0 .. room];
-            if (piece.length)
+            if (piece.length && backward)
                 pieces ~= piece.dup;
+            else if (piece.length)
+                found ~= piece;
             held += piece.length;
             return held < limit;
         }, env.pool, Portions(env.turns, &waitCancelled));
     if (!ended && held < limit)
         return false;
     if (backward)
+    {
+        import std.array : uninitializedArray;
+
+        found = uninitializedArray!(uint[])(held);
+        size_t at;
         foreach_reverse (piece; pieces)
-            found ~= piece;
-    else
-        foreach (piece; pieces)
-            found ~= piece;
+        {
+            found[at .. at + piece.length] = piece[];
+            at += piece.length;
+        }
+    }
     return true;
 }
 
