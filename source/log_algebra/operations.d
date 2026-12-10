@@ -5,9 +5,10 @@
 //! tests hold the trees to (docs/stories/record-sets.md, stage 5). An operation over a log asks the evaluation for it
 //! by the document of its values (LogSources) and keeps no state of its own.
 //!
-//! The snapshot invariant: every number of a result is below its snapshot, which is the
-//! shortest of its operands' (a record past it was not judged by all of them), and none is before
-//! its first record, the latest of theirs (those before it are gone: marked). An operation takes
+//! The snapshot invariant: every number of a result is below its snapshot, which is as far as the
+//! result can have records (a set is a list of records: unite takes the longest snapshot of its
+//! operands, intersect the shortest, subtract the first one's; record_node.readingOf), and none is
+//! before its first record, the latest of theirs (those before it are gone: marked). An operation takes
 //! its operands with their caveats and joins them into its result (Caveated).
 module log_algebra.operations;
 
@@ -36,7 +37,9 @@ Caveated!ComputedRecords all(LogSources logs, DocumentId log)
 //! @throws CoreException: badArgument for sets of different logs, logClosed for different generations
 Caveated!ComputedRecords unite(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
 {
-    const reading = sharedReading(a.value.reading, b.value.reading, "unite");
+    const longer = a.value.reading.snapshot >= b.value.reading.snapshot;
+    const reading = reaching(longer ? a.value.reading : b.value.reading,
+        sharedReading(a.value.reading, b.value.reading, "unite"));
     return made(reading, N.unite(heldBy(a.value.numbers, reading), heldBy(b.value.numbers, reading)),
         caveatsBy(a, reading).join(caveatsBy(b, reading)));
 }
@@ -53,7 +56,7 @@ Caveated!ComputedRecords intersect(const Caveated!ComputedRecords a, const Cavea
 //!   takes nothing from them)
 Caveated!ComputedRecords subtract(const Caveated!ComputedRecords a, const Caveated!ComputedRecords b)
 {
-    const reading = sharedReading(a.value.reading, b.value.reading, "subtract");
+    const reading = reaching(a.value.reading, sharedReading(a.value.reading, b.value.reading, "subtract"));
     return made(reading, N.subtract(heldBy(a.value.numbers, reading), b.value.numbers),
         caveatsBy(a, reading).join(b.caveats));
 }
@@ -239,6 +242,14 @@ Caveated!(Nullable!RecordRef) reboundRecord(LogSources logs, const Caveated!Reco
     return Caveated!(Nullable!RecordRef)(record, caveats);
 }
 
+// `reading` as far as it goes, from the first record the two operands share, of no clock
+private LogReading reaching(LogReading reading, in LogReading shared_) pure nothrow @nogc
+{
+    reading.first = shared_.first;
+    reading.clock = shared_.clock;
+    return reading;
+}
+
 // A set of `numbers` of the reading `reading` with the caveats `caveats`
 private Caveated!ComputedRecords made(in LogReading reading, RecordNumbers numbers, const Caveats caveats)
 {
@@ -276,7 +287,7 @@ version (unittest)
     }
 }
 
-@("unite, intersect, subtract, complement: sets of one log, every number below the shorter snapshot")
+@("unite, intersect, subtract, complement: sets of one log, a set a list of its records, cut by no other")
 unittest
 {
     const a = set(100, 1, 2, 3, 50), b = set(100, 2, 3, 4);
@@ -285,11 +296,13 @@ unittest
     assert(subtract(a, b).value.numbers.array == [1, 50]);
     assert(complement(b, a).value.numbers.array == [1, 50]);
 
+    // `early` found when the log had 10 records
     const early = set(10, 2, 5), base = set(100, 1, 2, 5, 9, 20, 60);
     const rest = complement(early, base);
-    assert(rest.value.reading.snapshot == 10, "the shorter snapshot");
-    assert(rest.value.numbers.array == [1, 9], "nothing past it: it wasn't judged");
-    assert(unite(early, base).value.numbers.array == [1, 2, 5, 9]);
+    assert(rest.value.numbers.array == [1, 9, 20, 60] && rest.value.reading.snapshot == 100, "what it lacks");
+    assert(unite(early, base).value.numbers.array == [1, 2, 5, 9, 20, 60] && unite(base, early).value.reading.snapshot == 100);
+    assert(intersect(base, early).value.numbers.array == [2, 5] && intersect(base, early).value.reading.snapshot == 10);
+    assert(subtract(early, base).value.reading.snapshot == 10, "of its own records alone");
 }
 
 @("unite: sets of different logs are a wrong argument, of different generations a log closed")

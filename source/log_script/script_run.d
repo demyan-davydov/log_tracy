@@ -469,7 +469,9 @@ version (unittest)
             throw fault;
         }
 
-        override string snapshotBy(DocumentId) => null;
+        override void release()
+        {
+        }
 
         override void reclock(DocumentId, LogClock, string)
         {
@@ -689,7 +691,9 @@ unittest
             throw new Exception("seen");
         }
 
-        override string snapshotBy(DocumentId) => null;
+        override void release()
+        {
+        }
 
         override void reclock(DocumentId, LogClock, string)
         {
@@ -717,6 +721,204 @@ unittest
     assert(t.logs.opened == [DocumentId(1): size_t(1)]);
 }
 
+@("runScript: after a wait the program sees the log as it is by then; what it had stays")
+unittest
+{
+    import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
+    import std.typecons : Nullable;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto store = storeOf(source);
+    auto t = TestEvaluation([DocumentId(1): store]);
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+        source.write(numberedLines(20, 50));
+        scanRest(store);
+        return true;
+    };
+    // had: 3 of 20; now: 8 of 50, the set counted before the wait read anew
+    const outcome = runScript(`const log = logs(1), s = log.records().where(text(re("seven")));
+        const had = s.count(), all = log.count();
+        log.waitRecords(50);
+        return had * 1000000 + s.count() * 10000 + all * 100 + log.count();`, host);
+    assert(outcome.ok, outcome.error.message);
+    assert(numberOf(outcome) == 3_082_050, format!"%s"(numberOf(outcome)));
+}
+
+@("runScript: a wait gives back the memory of the sets it dropped, not of those snapshot() keeps")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.typecons : Nullable;
+
+    ScriptOutcome waiting(string body_)
+    {
+        auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+        ScriptLimits limits;
+        limits.valueBytes = 40_000; // the 1,714 records of the set take 6,856 bytes: five times, not ten
+        auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+        host.waitLog = (DocumentId, Nullable!size_t, Duration) => true;
+        return runScript(`const log = logs(1), s = log.records().where(text(re("[05]$"))), kept = [];
+            for (let i = 0; i < 10; i++) { ` ~ body_ ~ ` log.waitRecords(1); }
+            return kept.length;`, host, limits);
+    }
+
+    const counted = waiting("s.count();");
+    assert(counted.ok, "counted and dropped by each wait: " ~ counted.error.message);
+    const kept = waiting("kept.push(s.snapshot());");
+    assert(!kept.ok && kept.error.kind == ScriptErrorKind.memory, "ten sets kept: " ~ kept.error.message);
+}
+
+@("runScript: a snapshot of a set kept already takes nothing more of the memory a wait gives back")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.typecons : Nullable;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+    ScriptLimits limits;
+    limits.valueBytes = 40_000;
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) => true;
+    const outcome = runScript(`const log = logs(1), s = log.records().where(text(re("[05]$")));
+        const other = log.records().where(text(re("[16]$"))), old = s.snapshot();
+        log.waitRecords(1);
+        for (let i = 0; i < 10; i++) { old.snapshot(); other.rank(1); log.waitRecords(1); }
+        return old.count();`, host, limits);
+    assert(outcome.ok, outcome.error.message);
+}
+
+@("runScript: a piece of a set kept across a wait does not keep the whole set in memory")
+unittest
+{
+    import core.memory : GC;
+    import domain.index.test_store : storeOf;
+    import std.typecons : Nullable;
+
+    // `s` is some 20 000 records, 80 KB: whole again after each wait, a few of them kept
+    foreach (piece; [`s.before(50)`, `s.slice(0, 8)`, `s.records(0, 50)`])
+    {
+        auto t = TestEvaluation([DocumentId(1): storeOf(100_000)]);
+        ScriptLimits limits;
+        limits.valueBytes = 200_000;
+        auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+        size_t[] used; // of the heap, at each wait
+        host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+            GC.collect();
+            used ~= GC.stats.usedSize;
+            return true;
+        };
+        const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$"))), kept = [];
+            s.count();
+            for (let i = 0; i < 24; i++) {
+                s.at(0); s.at(1);
+                kept.push(` ~ piece ~ `.snapshot());
+                logs(1).waitRecords(1);
+            }
+            return kept.length;`, host, limits);
+        assert(outcome.ok && numberOf(outcome) == 24, piece ~ ": " ~ outcome.error.message);
+        // kept whole, the 20 sets of between would be 1.6 MB
+        assert(used[$ - 1] < used[3] + 600_000, format!"%s: %s bytes more"(piece, used[$ - 1] - used[3]));
+    }
+}
+
+@("runScript: a set found before a wait is the list it was: what came since is not of it, and is of the rest")
+unittest
+{
+    import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
+    import std.typecons : Nullable;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto store = storeOf(source);
+    auto t = TestEvaluation([DocumentId(1): store]);
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+        source.write(numberedLines(20, 30)); // two more sevens: 21 and 28
+        scanRest(store);
+        return true;
+    };
+    const outcome = runScript(`const all = logs(1).records(), errors = all.where(text(re("seven")));
+        const old = errors.snapshot(), rest = all.difference(old);
+        logs(1).waitRecords(30);
+        return errors.difference(old).count() * 1000000 + rest.count() * 10000 + old.count() * 100
+            + errors.intersection(old).count();`, host);
+    assert(outcome.ok, outcome.error.message);
+    assert(numberOf(outcome) == 2_270_303, format!"%s"(numberOf(outcome)));
+}
+
+@("waitFirst: the first record of a set at once; else the log waited for, only what was written since looked at")
+unittest
+{
+    import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
+    import std.typecons : Nullable;
+
+    auto source = new TestSource(numberedLines(0, 6995));
+    auto store = storeOf(source);
+    auto t = TestEvaluation([DocumentId(1): store]);
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    size_t[] asked; // how many records each wait asked for
+    size_t written = 6995;
+    host.waitLog = (DocumentId, Nullable!size_t records, Duration) {
+        asked ~= records.get;
+        const to = asked.length == 1 ? 7000 : 7010; // no seven first, then 7000 and 7007
+        source.write(numberedLines(written, to));
+        written = to;
+        scanRest(store);
+        return true;
+    };
+    // The last seven of 6995 lines is 6993; `s` is built on twice
+    const outcome = runScript(`const s = logs(1).records().where(text(re("seven"))), head = s.before(7);
+        const now = s.waitFirst();
+        const next = s.after(6993).waitFirst({timeout: 5000});
+        return s.rank(next) * 100 + s.rank(now) + head.count();`, host);
+    assert(outcome.ok, outcome.error.message);
+    assert(numberOf(outcome) == 100_001, format!"%s"(numberOf(outcome)));
+    assert(asked == [6996, 7001], format!"%s"(asked));
+    // The set whole twice before the waits and once after them; between, the 15 lines written. Computed whole at
+    // each wait it would be some 35 000
+    assert(t.progress.positions < 25_000, format!"%s records read"(t.progress.positions));
+}
+
+@("waitFirst: null once the time is out or the log won't grow")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import std.typecons : Nullable;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
+    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    size_t waits;
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+        ++waits;
+        return false;
+    };
+    const none = runScript(`return logs(1).records().where(text(re("nothing"))).waitFirst() === null ? 1 : 0;`, host);
+    assert(none.ok && numberOf(none) == 1 && waits == 1, none.error.message);
+    const late = runScript(`return logs(1).records().where(text(re("nothing"))).waitFirst({timeout: 0}) === null ? 1 : 0;`,
+        host);
+    assert(late.ok && numberOf(late) == 1 && waits == 1, "no time to wait");
+}
+
+@("waitFirst: a set cut by first, last or slice, and one that can't grow, are refused with a hint")
+unittest
+{
+    foreach (set; [`s.first(col("tag").eq("Net"))`, `s.last(col("tag").eq("Net"), 2)`, `s.slice(0, 1)`,
+            `s.difference(s.slice(0, 1))`])
+    {
+        const error = errorOf(run(`const s = logs(1).records(); return ` ~ set ~ `.waitFirst();`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("slice")
+                && error.hint.length, set ~ ": " ~ error.message);
+    }
+    foreach (set; [`s.snapshot()`, `s.before(2)`, `s.records(0, 3)`, `s.snapshot().where(col("tag").eq("Net"))`])
+    {
+        const error = errorOf(run(`const s = logs(1).records(); return ` ~ set ~ `.waitFirst();`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("grow")
+                && error.hint.length, set ~ ": " ~ error.message);
+    }
+    foreach (call; [`waitFirst(100)`, `waitFirst({timeout: 60001})`, `waitFirst({}, 1)`])
+        assert(errorOf(run(`return logs(1).records().` ~ call ~ `;`)).kind == ScriptErrorKind.badArgument, call);
+}
+
 @("runScript: snapshot() counts the memory of its records once")
 unittest
 {
@@ -728,6 +930,31 @@ unittest
     const outcome = runScript(`return logs(1).records().where(text(re("[05]$"))).snapshot().count();`,
         ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     assert(outcome.ok && numberOf(outcome) == 1714, outcome.error.message);
+}
+
+@("runScript: a set past the room of the memory is not kept: asking of it again does not end the program")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    ScriptLimits limits;
+    limits.valueBytes = 4000; // the 1,714 records of the set take 6,856 bytes
+    enum s = `const s = logs(1).records().where(text(re("[05]$")));`;
+    ScriptOutcome of(string program)
+    {
+        auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+        return runScript(s ~ program, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    }
+
+    foreach (program; ["s.count(); return s.count();", "s.at(1500); s.at(1600); return s.count();",
+            `const a = s.where(text(re("line"))), b = s.where(text(re("seven"))); return s.count();`])
+    {
+        const outcome = of(program);
+        assert(outcome.ok && numberOf(outcome) == 1714, program ~ ": " ~ outcome.error.message);
+    }
+    // what the program keeps is still counted
+    const kept = of("s.count(); return s.snapshot().count();");
+    assert(!kept.ok && kept.error.kind == ScriptErrorKind.memory, "a snapshot past the room: " ~ kept.error.message);
 }
 
 @("runScript: a cancelled program stops")

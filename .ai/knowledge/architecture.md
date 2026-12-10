@@ -238,9 +238,10 @@ ptable  ←  ptable_text  ←  ui
   `LogOpener` (a lease taken with the time summary asked for, its generation and the clock the
   caller keeps for the log, `OpenedLog`; it throws only a `CoreException`), held to `close()`
   by the owner
-  of the evaluation: one snapshot per log for every operation; before it, a log is described once
-  (`LogDescriber`, `outline`), its clock may be given (`reclock`), `snapshotBy` tells what took the
-  snapshot; `TestEvaluation` for the
+  of the evaluation: one snapshot per log for every operation until `release`, which lets every log go
+  before a wait of the program (the next `of` reads it as it is by then; one read anew since is
+  `logClosed`); before a lease a log is described once
+  between releases (`LogDescriber`, `outline`), its clock may be given (`reclock`); `TestEvaluation` for the
   unittests), `leased_log` (`LeasedLog`: a `RecordsLease` taken with its generation by the
   caller, scanned by `scanMatches` (by time: `TimeSearch.spanRuns` and `foldTimes`, records of
   runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own (or `turns`: the scans of AI agents run in
@@ -258,8 +259,11 @@ ptable  ←  ptable_text  ←  ui
   computed set, frozen, with its reading and caveats), `where`, and, or, minus, `range` (numbered
   [from, to)) and `slice` (`limit` records by position, from its start or end: a barrier). A node knows
   its log and generation only, so a tree runs on a later reading of its log and finds what was written
-  since, unless a frozen set cuts it (`readingOf`); `caveatsOf` says what the operations over computed
-  sets would have marked in the result) and the run of a tree: `node_scan` (`bind` to the reading and the
+  since. A frozen set is a list of records and cuts nothing but itself: the reading of a tree goes as far
+  as it can have records (`readingOf`: and the less, or the more, minus the first side); `caveatsOf` says
+  what the operations over computed sets would have marked in the result, and the records gone of a frozen
+  set asked as it is or cut. For a wait: `since` (a tail that doesn't count as built on its set, run with
+  `TreeCache.ofTail`, which computes no shared set whole), `mayGain` and `sliced` (what can be waited for)) and the run of a tree: `node_scan` (`bind` to the reading and the
   columns, a chain of `where` bound as one filter, then `scanNode` (all numbers, or the first or last few)
   and `countNode` over blocks of the numbers; the stretch the numbers of a tree can be in is run only),
   `node_plan` (a bound tree, `BoundNode`, planned once: the candidates, the numbers it can have by its sets
@@ -271,13 +275,19 @@ ptable  ←  ptable_text  ←  ui
   `runNode` / `countRun` are what a run asks: a node more than one node was built on and a slice are
   computed first, once for the run (`TreeCache`), unless it reads records, is no slice and the whole tree
   can have a few records only (a sixteenth of the log at most, in all the trees the node is left in): then
-  it stays in the tree, nothing of it cached; a node asked for a part of twice is computed whole; a
-  tree of no `where` is told by its numbers, no record read and no turn taken), `operations` (eager: run at once
+  it stays in the tree, nothing of it cached; a node asked for a part of twice is computed whole; a set past
+  the room of the cache (`TreeCache.allow`: what is left of the program's memory) is not kept and stays in the
+  tree, but for the set asked whole; one of no `where` that may have no room is not computed apart, nor is one
+  built on several sets of no room one on another (`Binder.tries`); what a slice took is remembered for the
+  one question (`NodeScanEnv`), in the cache's room or not; a
+  tree of no `where` is told by its numbers, each node of it made once however many ways it is reached, no record
+  read and no turn taken), `operations` (eager: run at once
   over computed values, what a script's set is once computed; no state of their own:
   `rebound` (a set kept from an earlier evaluation as this one reads its log: another generation
   is `logClosed`, another clock is none (a set keeps no clock), the records before the first left are cut and marked, undecided if the log may have
   grown past it), `all` (one run) asks the `LogSources` for the log it is given; the algebra of one log, `within`, `below` / `after` / `before`, slices and positions
-  are pure; every number of a result below the shortest snapshot of its operands),
+  are pure; a set is a list: unite takes the longest snapshot of its operands, intersect the shortest,
+  subtract the first one's),
   `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
   `col.<id>` a field, typed by the kind of the column (a time since boot a duration), times on the axis by the clock, read back
   from the bytes of a key, `keyCells`: `column_key` is the one writer of values as shown), `grouping`
@@ -378,8 +388,12 @@ ptable  ←  ptable_text  ←  ui
   opened it (`ScriptHost.openLog`): the log is asked about at once (`LogSources.outline`, a log
   not open stops the program there) but not leased: a description takes only its columns and
   clock (`LogOutline`, a node of a log not read is of no generation), the snapshot is taken by the
-  first value (`LogSources.of`, `snapshotBy`); until then `log.waitLoaded` / `waitRecords`
-  (`ScriptHost.waitLog`), and `log.loading` (`ScriptHost.loading`); its records are `log.records()` (or `records(from, to)`,
+  first value (`LogSources.of`); `log.waitLoaded` / `waitRecords`
+  (`ScriptHost.waitLog`), and `log.loading` (`ScriptHost.loading`). Every wait of a program, these and
+  `set.waitFirst` (`script_wait`, which then looks at the records written since only), first lets the logs
+  go and drops what was computed of their sets (`script_api.letLogsGo`): the program sees them anew after
+  it, the values it has stay (a `snapshot()` that is a slice of a bigger set's numbers
+  (`RecordNumbers.isPart`) is a copy of its own, so that set is let go); its records are `log.records()` (or `records(from, to)`,
   one check with `set.records` in `script_sets.numbered`), its properties its methods (`number`,
   `count` as `records().count()`, `growing`, `firstRecordNumber`, `columns` and `timeKind` written
   as `get_columns` writes them: `log_core/log_format.columnKindName`, `log_core/log_message.timeKindName`),
@@ -443,11 +457,16 @@ ptable  ←  ptable_text  ←  ui
   scans taking turns by portions, its time counted from its admission; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
   the `LogOpener` and `LogDescriber` of its evaluation over `SessionLogs.leaseForTime` /
   `describe`; what a program opens (`openPath`, `maxOpenedByProgram`, the logs named in every
-  answer by `noteOpened`) and waits for (`wait`: polls `SessionLogs.info`, at most
-  `AgentScans.maxWaiting` runs at once, `AgentScans.waiting`); a log waited for its records is
+  answer by `noteOpened`) and waits for (`wait`: lets its leases go, so the run holds nothing of a
+  stream meanwhile, polls `SessionLogs.info`, one wait of a log a poll at most; up to
+  `AgentScans.maxWaiting` waiting runs leave their places among the admitted to others and go on at once after, so
+  for a while that many more run, `AgentScans.waiting`); a log waited for its records is
   read as far as loaded; the errors of the session told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
-  for the answer; `yields`: the ring of a stream read needs its room back, asked by the stop of
+  for the answer (a log not read again after a wait is leased for it by `leaseAgain`, its range of the
+  answer still what the program computed over; what names records of a log closed or read anew meanwhile (a set, a
+  record, spans, a table of sets) is `logClosed`, `mcp/script_answer`; one read again that grew meanwhile is said up to where it was read
+  first, `beforeWaitTo`); `yields`: the ring of a stream read needs its room back, asked by the stop of
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
   a log still loading stops the program at its first value unless `partial` or waited for its records; each log read by the
   zone given to its file in the session, `mcp/log_zones` (`LogZones`, one per session, by path;

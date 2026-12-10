@@ -72,8 +72,40 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
         break;
     }
     if (!answer.isError)
-        noteCaveats(answer, result.caveats, logs);
+        noteCaveats(answer, result.caveats.join(goneSince(result, logs)), logs);
     return answer;
+}
+
+// The caveat of the records returned that are gone since the program took them: a stream whose ring took their
+// room while it waited. A set needs none: it is computed as it is returned, and marked by the engine
+private imported!"log_algebra.caveats".Caveats goneSince(const ScriptResult result, const ScriptLogs logs)
+{
+    import log_algebra.caveats : Caveats;
+    import log_algebra.value : RecordRef, Scalar;
+    import std.sumtype : match;
+
+    Caveats gone;
+    result.eachValue((ref const EngineValue one) {
+        one.value.match!((const Scalar s) {
+            s.match!((const RecordRef r) {
+                const log = logs.find(r.log.log);
+                if (log !is null && log.held && r.record < log.lease.records.first)
+                    gone = gone.join(Caveats(null, false, [r.log.log]));
+            }, (_) {});
+        }, (_) {});
+    });
+    return gone;
+}
+
+// The error of a log whose records are to be printed, not leased again after a wait (leaseAgain)
+private ScriptError lostWhileWaiting(imported!"domain.document_id".DocumentId log)
+{
+    import log_script.script_error : ScriptErrorKind;
+
+    return ScriptError(ScriptErrorKind.logClosed, "log " ~ log.toString
+        ~ " was closed or read anew while the program waited, or could not be read just now: its records can't be "
+        ~ "shown", null,
+        "run the program again");
 }
 
 //! ditto, of one value
@@ -83,7 +115,9 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, scope Clo
     return valueAnswer(ScriptResult.of(cast() value), logs, clockOf, shape, stop);
 }
 
-// The answer of one value, without its caveats
+// The answer of one value, without its caveats. One that names records (a set, a record, spans, a table of sets) of
+// a log not held as it was read (closed or read anew while the program waited) is the error of that: its numbers
+// would be shown as of the log now
 private ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, scope ClockOf clockOf,
     in AnswerShape shape, ScriptStop stop)
 {
@@ -92,9 +126,14 @@ private ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, sc
     import log_algebra.time_windows : TimeWindows;
     import log_algebra.table : NoValue;
     import log_algebra.table : Table;
-    import log_algebra.value : milliseconds, Moment, Number, Real, RecordRef, Scalar;
+    import log_algebra.value : logsOf, milliseconds, Moment, Number, Real, RecordRef, Scalar;
     import std.json : JSONValue;
     import std.sumtype : match;
+
+    foreach (of; logsOf(value))
+        if (auto log = logs.find(of.log))
+            if (!log.held || log.info.generation != of.generation)
+                return errorAnswer(lostWhileWaiting(of.log), null);
 
     static ToolResult scalar(string text, string kind)
     {
@@ -418,6 +457,8 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
     const log = logs.find(id);
     if (log is null)
         return errorAnswer(ScriptError(ScriptErrorKind.internal, "the set is of a log the program didn't read"), null);
+    if (!log.held)
+        return errorAnswer(lostWhileWaiting(id), null);
     const records = log.lease.records;
     const count = set.numbers.length;
     JSONValue data = ["kind": JSONValue("records"), "log": JSONValue(cast(long) id.toInt), "count": JSONValue(cast(long) count)];
@@ -488,6 +529,8 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
     const log = logs.find(id);
     if (log is null)
         return errorAnswer(ScriptError(ScriptErrorKind.internal, "the record is of a log the program didn't read"), null);
+    if (!log.held)
+        return errorAnswer(lostWhileWaiting(id), null);
     const records = log.lease.records;
     JSONValue data = ["kind": JSONValue("record"), "log": JSONValue(cast(long) id.toInt),
         "record": JSONValue(cast(long) record.record)];
@@ -676,7 +719,11 @@ private ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
     catch (CoreException e)
         return errorAnswer(ScriptError(ScriptErrorKind.internal, e.error.message), null);
     data["log"] = cast(long) log.toInt;
-    const clock = clockOf(log);
+    imported!"log_algebra.clock".LogClock clock;
+    try
+        clock = clockOf(log); // asked anew after a wait: the log may be closed by now
+    catch (CoreException)
+        return errorAnswer(lostWhileWaiting(log), null);
     head ~= format!" of log %s"(log.toInt);
     const sinceBoot = clock.bootTimeOnly;
     head ~= sinceBoot ? " (starts in ms since boot)" : " (UTC)";
@@ -751,7 +798,7 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
     static size_t firstOf(const ScriptLogs logs, imported!"domain.document_id".DocumentId log)
     {
         const read = logs.find(log);
-        return read is null ? 0 : read.lease.records.first;
+        return read is null ? 0 : read.held ? read.lease.records.first : read.from;
     }
 
     if (caveats.trimmed.length == 1)

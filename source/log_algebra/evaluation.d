@@ -1,6 +1,7 @@
 //! An evaluation of a program of the record sets: the logs it reads, each leased once, when it
-//! is first asked for, and held until the owner of the evaluation lets them go. One lease per
-//! log gives every operation of the evaluation the same snapshot of it. The leases are taken
+//! is first asked for, and held until the owner of the evaluation lets them go or a wait of the
+//! program does (release). One lease per log gives every operation between two waits the same
+//! snapshot of it. The leases are taken
 //! by the caller's opener (with their generation, on the thread of the store); the scans run
 //! on the resources the evaluation is given.
 module log_algebra.evaluation;
@@ -46,7 +47,7 @@ struct DescribedLog
 //! asked for too, and throws as it does
 alias LogDescriber = DescribedLog delegate(DocumentId log);
 
-//! @brief The logs of one evaluation, each leased once. Used by one thread; its scans run in
+//! @brief The logs of one evaluation, each leased once between releases. Used by one thread; its scans run in
 //! parallel on its resources. Its owner closes it on every path (`scope (exit) close()`):
 //! a lease left to the GC is never let go (its finalizer can't), and the store of the log,
 //! its mapped file and its offsets stay open until the process ends
@@ -56,9 +57,9 @@ final class Evaluation : LogSources
     private ScanResources _resources;
     private LeasedLog[DocumentId] _logs;
     private LogDescriber _describe;
-    private DescribedLog[DocumentId] _described; // asked once: its columns don't change within a reading
-    private string[DocumentId] _takenBy; // the operation that leased each log
+    private DescribedLog[DocumentId] _described; // asked once between releases: after a wait the log may be another
     private LogClock[DocumentId] _clocks; // given by reclock: kept for the lease to come
+    private uint[DocumentId] _generations; // of the logs let go (release): what was found of them is of these
     private bool _closed;
 
     //! @param describe - null: a log is described by its lease, taken then
@@ -96,9 +97,15 @@ final class Evaluation : LogSources
         }
     }
 
-    override string snapshotBy(DocumentId log)
+    override void release()
     {
-        return _takenBy.get(log, null);
+        foreach (id, leased; _logs)
+        {
+            _generations[id] = leased.reading.log.generation;
+            leased.close();
+        }
+        _logs = null;
+        _described = null; // a log only described may be read anew in another format meanwhile: its new columns
     }
 
     override void reclock(DocumentId log, LogClock clock, string where)
@@ -122,6 +129,10 @@ final class Evaluation : LogSources
             auto opened = _open(log);
             if (opened.log.log != log)
                 throw internalFault(where, "log " ~ log.toString ~ " was opened as log " ~ opened.log.log.toString);
+            if (auto generation = log in _generations)
+                if (*generation != opened.log.generation)
+                    throw logClosed(where, "the log was read anew while the program waited: what it found of it no "
+                        ~ "longer holds", "run the program again");
             // A log too long for record numbers throws here: `opened` lets the lease go
             leased = new LeasedLog(opened.log, opened.lease, _resources, opened.clock);
         }
@@ -133,7 +144,6 @@ final class Evaluation : LogSources
         if (auto clock = log in _clocks)
             leased.reclock(*clock);
         _logs[log] = leased;
-        _takenBy[log] = where;
         return leased;
     }
 
@@ -144,7 +154,6 @@ final class Evaluation : LogSources
         foreach (leased; _logs.byValue)
             leased.close();
         _logs = null;
-        _takenBy = null;
         _described = null;
         _closed = true;
     }
@@ -256,9 +265,8 @@ unittest
 
     auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
     const before = t.evaluation.outline(DocumentId(1), "where");
-    assert(before.columns.length && t.logs.opened.length == 0 && t.evaluation.snapshotBy(DocumentId(1)) is null);
-    auto leased = t.evaluation.of(DocumentId(1), "count");
-    assert(t.evaluation.snapshotBy(DocumentId(1)) == "count");
+    assert(before.columns.length && t.logs.opened.length == 0);
+    t.evaluation.of(DocumentId(1), "count");
     assert(t.evaluation.outline(DocumentId(1), "where") == before);
 }
 
@@ -325,6 +333,64 @@ unittest
     assert(found.reading.snapshot == 20 && found.numbers.array == [0, 7, 14]);
     auto later = TestEvaluation([DocumentId(1): store]);
     assert(all(later.evaluation, DocumentId(1)).value.reading.snapshot == 50);
+}
+
+@("Evaluation.release: the logs are let go; the next of reads each as it is by then")
+unittest
+{
+    import domain.index.test_store : numberedLines, scanRest, storeOf, TestSource;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import std.exception : collectException;
+
+    auto source = new TestSource(numberedLines(0, 20));
+    auto store = storeOf(source);
+    auto t = TestEvaluation([DocumentId(1): store]);
+    t.evaluation.reclock(DocumentId(1), LogClock.zoned(120), "setTimeZone");
+    auto early = t.evaluation.of(DocumentId(1), "count");
+    source.write(numberedLines(20, 50));
+    scanRest(store);
+    t.evaluation.release();
+    assert(t.logs.opened == [DocumentId(1): size_t(1)], "nothing is leased by letting go");
+    auto later = t.evaluation.of(DocumentId(1), "count");
+    assert(later.reading.snapshot == 50 && t.logs.opened == [DocumentId(1): size_t(2)]);
+    assert(later.reading.clock.zoneMinutes == 120, "the clock given stays");
+    auto e = collectException!CoreException(early.reading);
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed, "the source given before is closed");
+}
+
+@("Evaluation.release: a log is described anew after it; the clock given stays")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10), DocumentId(2): storeOf(10)]);
+    t.evaluation.reclock(DocumentId(2), LogClock.zoned(120), "setTimeZone");
+    t.evaluation.outline(DocumentId(1), "columns");
+    t.evaluation.outline(DocumentId(2), "columns");
+    // what the log is may change while the program waits: its columns and clock are asked again
+    t.logs.clocks[DocumentId(1)] = LogClock.zoned(60);
+    t.logs.clocks[DocumentId(2)] = LogClock.zoned(60);
+    t.evaluation.release();
+    assert(t.evaluation.outline(DocumentId(1), "timeZone").clock.zoneMinutes == 60);
+    assert(t.evaluation.outline(DocumentId(2), "timeZone").clock.zoneMinutes == 120, "the clock given stays");
+    assert(t.logs.described == 4);
+}
+
+@("Evaluation.release: a log read anew since is closed: what was found of it no longer holds")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import std.exception : collectException;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10), DocumentId(2): storeOf(10)]);
+    t.evaluation.of(DocumentId(1), "count");
+    t.evaluation.release();
+    t.logs.readAnew(DocumentId(1));
+    t.logs.readAnew(DocumentId(2));
+    auto e = collectException!CoreException(t.evaluation.of(DocumentId(1), "where"));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.where == "where", "read before");
+    assert(t.evaluation.of(DocumentId(2), "where").reading.snapshot == 10, "one not read before is taken as it is");
 }
 
 @("Evaluation.close: its logs let go are closed, for the operation that asks; again: nothing")

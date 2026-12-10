@@ -13,9 +13,10 @@ import domain.document_id : DocumentId;
 import log_algebra.clock : LogClock;
 import log_algebra.core_error : badArgument;
 import log_algebra.record_node : RecordNode;
-import core.time : Duration, msecs, seconds;
-import log_script.script_api : guarded, JsRecords, optionsOf, plain, plainNull, position, records, ScriptRun,
-    stringOf;
+import core.time : Duration;
+import log_script.script_api : guarded, JsRecords, letLogsGo, optionsOf, plain, plainNull, position, records,
+    ScriptRun, stringOf;
+import log_script.script_wait : timeoutOf;
 import quickjs_ng;
 import std.typecons : Nullable;
 
@@ -32,7 +33,8 @@ package struct JsLog
 package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "firstBootTimeMs",
     "lastBootTimeMs", "at", "materialize", "first", "last", "union", "intersection", "difference", "after", "before",
     "rank", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
-    "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns"];
+    "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns",
+    "waitFirst"];
 
 package Value logsFunction(Context context, Value, scope Value[] args)
 {
@@ -44,9 +46,6 @@ package Value logsFunction(Context context, Value, scope Value[] args)
         return run.classes.log.wrap(context, JsLog(id));
     });
 }
-
-//! The longest one wait of a program for a log
-private enum Duration longestWait = 60.seconds;
 
 package Value openLogFunction(Context context, Value, scope Value[] args)
 {
@@ -91,31 +90,16 @@ package Value waitRecordsMethod(Context context, ref JsLog self, scope Value[] a
     });
 }
 
-// Waits for the log by the host, only before a value of it is asked for: after it the log is read
-// as it was then
+// Waits for the log by the host. The program's logs are let go for it: after it they are read as they
+// are by then (script_api.letLogsGo)
 private Value waited(Context context, ref ScriptRun run, DocumentId id, Nullable!size_t records,
     scope Value[] options, string op, string usage)
 {
-    import std.format : format;
-
-    Duration timeout = longestWait;
-    if (options.length)
-    {
-        auto given = optionsOf(options[0], "{timeout}", op, usage)["timeout"];
-        if (!given.isUndefined)
-        {
-            const ms = position(given, op, "the timeout in milliseconds", usage);
-            if (ms > longestWait.total!"msecs")
-                throw badArgument(op, "a wait is 60000 milliseconds at most", usage);
-            timeout = ms.msecs;
-        }
-    }
+    const timeout = timeoutOf(options, op, usage);
     if (run.waitLog is null)
         throw badArgument(op, "this run waits for no logs", usage);
-    if (const by = run.logs.snapshotBy(id))
-        throw badArgument(op, format!"log %s was read already, by %s: waiting would change nothing of it"(id.toInt,
-            by), "wait before the first value of the log is asked for");
     run.logs.outline(id, op);
+    letLogsGo(run);
     return context.make(run.waitLog(id, records, timeout));
 }
 
@@ -327,6 +311,7 @@ private string whyNoZone(in LogClock clock)
 
 version (unittest)
 {
+    import core.time : msecs, seconds;
     import log_algebra.evaluation : TestEvaluation;
     import log_algebra.value : Moment;
     import log_script.script_error : ScriptErrorKind;
@@ -418,25 +403,23 @@ unittest
     auto outcome = asked.run(t,
             `const s = logs(1).records(); return logs(1).waitLoaded() && logs(1).waitRecords(10, {timeout: 500}) ? s.count() : -1;`);
     assert(outcome.ok && numberOf(outcome) == 4, outcome.error.message);
-    assert(asked.waited == ["1 -1 60000", "1 10 500"], "described before the wait, read after it");
+    assert(asked.waited == ["1 -1 60000", "1 10 500"], "described before the waits, read after them");
     asked.answer = false;
-    auto unread = TestEvaluation(testStores()); // a run of its own: the first read its log
-    outcome = asked.run(unread, `return logs(1).waitLoaded({timeout: 0}) ? 1 : 0;`);
+    outcome = asked.run(t, `return logs(1).waitLoaded({timeout: 0}) ? 1 : 0;`);
     assert(outcome.ok && numberOf(outcome) == 0);
     foreach (code; [`logs(1).waitLoaded({timeout: 60001});`, `logs(1).waitLoaded({timeout: -1});`,
             `logs(1).waitLoaded(500);`, `logs(1).waitRecords();`, `logs(1).waitRecords(1.5);`])
-        assert(errorOf(asked.run(unread, code)).kind == ScriptErrorKind.badArgument, code);
+        assert(errorOf(asked.run(t, code)).kind == ScriptErrorKind.badArgument, code);
 }
 
-@("waitLoaded: after the first value of the log it is refused, naming what read it")
+@("waitLoaded: after a value of the log too, which is read anew after the wait")
 unittest
 {
     auto t = TestEvaluation(testStores());
     auto asked = new AskedLogs;
-    const error = errorOf(asked.run(t, `logs(1).records().count(); logs(1).waitRecords(10);`));
-    assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitRecords" && error.message.canFind("count")
-            && error.hint.length, error.message);
-    assert(asked.waited.length == 0);
+    const outcome = asked.run(t, `const log = logs(1); log.records().count(); log.waitRecords(2); return log.count();`);
+    assert(outcome.ok && numberOf(outcome) == 4, outcome.error.message);
+    assert(asked.waited == ["1 2 60000"] && t.logs.opened == [DocumentId(1): size_t(2)], "leased before and after");
 }
 
 @("loading: true while the log is loading, false once it is loaded")

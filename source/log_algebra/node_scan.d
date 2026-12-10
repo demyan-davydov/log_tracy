@@ -5,7 +5,8 @@
 //! reached it; the tree is planned once (log_algebra/node_plan) and each block runs the plan (log_algebra/node_block).
 //! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache). A node more than
 //! one node was built on is computed once for them all, unless it reads records and the tree can have a few records
-//! only: then it stays in the tree. A tree of no filter is told by its numbers alone, no record read, no turn taken.
+//! only, or it reads none and may have no room in the cache: then it stays in the tree. A tree of no filter is told by
+//! its numbers alone, no record read, no turn taken.
 //! The blocks read through Records only, from the threads of the pool: the caller keeps the log open until it returns.
 module log_algebra.node_scan;
 
@@ -35,6 +36,9 @@ struct NodeScanEnv
     ScanTurns turns; //!< the run goes in portions (utils/parallel_scan); null: in one go on `pool`
     shared(size_t)* decodes; //!< counts the records decoded, for a test; null: none
     shared(size_t)* checks; //!< counts the filters run on records, for a test; null: none
+    size_t* joins; //!< counts the sets made of others in a tree of no filter, for a test; null: none
+    // What each slice has taken, for one question (runNode, countRun) and the trees run apart for it
+    private RecordNumbers[const(RecordNode)] _taken;
 
     // `cancelled`, or what never is
     private bool delegate() cancel() const
@@ -54,8 +58,31 @@ final class TreeCache
 {
     private ComputedRecords[const(RecordNode)] _sets;
     private bool[const(RecordNode)] _cut; // asked for a part of: computed whole when asked again
+    // found past the room, or built on such too many times over: not computed whole for the cache again. The count
+    // of such sets lying one on another, itself among them
+    private uint[const(RecordNode)] _big;
     private size_t[const(RecordNode)] _asked; // the records a node left in trees was asked about so far
     private size_t _bytes;
+    private size_t _most = size_t.max; // the bytes the sets kept may take (allow)
+
+    private bool _tail;
+    private bool[const(RecordNode)] _lent; // the sets whose numbers live on past the cache (lend)
+
+    //! @returns a cache for one run over the records written since a wait (RecordNode.since): a set built on
+    //! twice stays in the tree, read over those records alone, not computed whole for them
+    static TreeCache ofTail()
+    {
+        auto cache = new TreeCache;
+        cache._tail = true;
+        return cache;
+    }
+
+    //! @brief From now on the cache takes `more` bytes more than it holds, at most: a set past them is not kept,
+    //! unless it is the one runNode was asked for whole
+    void allow(size_t more) pure nothrow @nogc
+    {
+        _most = more > size_t.max - _bytes ? size_t.max : _bytes + more;
+    }
 
     //! @returns the bytes of the sets kept
     size_t bytes() const pure nothrow @nogc => _bytes;
@@ -63,10 +90,36 @@ final class TreeCache
     //! @returns the set of `node`, all of it, if one was computed; null if none
     const(ComputedRecords)* of(const RecordNode node) const => node in _sets;
 
-    private void keep(const RecordNode node, ComputedRecords set)
+    //! @brief Notes that the numbers of the set of `node` are taken for a set that lives on past the cache
+    //! @returns their bytes the first time; 0 after it, and for a set not kept here
+    size_t lend(const RecordNode node)
+    {
+        auto set = node in _sets;
+        if (set is null || node in _lent)
+            return 0;
+        _lent[node] = true;
+        return set.numbers.bytes;
+    }
+
+    // How many numbers a set may have and still be kept; size_t.max: any
+    private size_t fits() const pure nothrow @nogc
+    {
+        if (_most == size_t.max)
+            return size_t.max;
+        const free = _most > _bytes ? _most - _bytes : 0;
+        return free > ComputedRecords.sizeof ? (free - ComputedRecords.sizeof) / uint.sizeof : 0;
+    }
+
+    // Keeps the set of `node`; past the room only if `always`. One not kept is noted in _big as `over`
+    private void keep(const RecordNode node, ComputedRecords set, bool always, uint over)
     {
         if (node in _sets)
             return;
+        if (!always && _most != size_t.max && set.bytes > (_most > _bytes ? _most - _bytes : 0))
+        {
+            _big[node] = over;
+            return;
+        }
         _sets[node] = set;
         _bytes += set.bytes;
     }
@@ -84,13 +137,34 @@ BoundNode bind(const RecordNode node, in LogReading current, const(ColumnInfo)[]
 
 //! @brief Computes the set of `node` read by `current`: all of it, or the first `limit` records (`forward`) or the
 //! last (`backward`). A node of the tree built on more than once and a slice are computed first, each once for the
-//! run (`cache`, in which the whole set of `node` is kept too); a node asked for a part of twice is computed whole
+//! run (`cache`, in which the whole set of `node` is kept too); a node asked for a part of twice is computed whole.
+//! A set past the room of the cache (TreeCache.allow) is not kept and is read for what is asked of it, but for the
+//! whole set of `node` asked for (`limit` of noLimit), which is kept whatever its size
 //! @param found - the records, of the reading the tree is run by (readingOf)
 //! @return false if the scan stopped before it was done, as scanNode
 //! @throws CoreException: as bind
 bool runNode(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
     TreeCache cache, size_t limit, Direction direction, string where, out ComputedRecords found)
 {
+    scope (exit)
+        env._taken = null;
+    return computed(env, node, current, columns, cache, limit, direction, where, Asked.byCaller, found);
+}
+
+// What a set is computed for: for the caller of runNode (its whole set, if asked, is the caller's to account for:
+// kept whatever its size), as the source of a slice, or as a part of a tree apart from it
+private enum Asked
+{
+    byCaller,
+    bySlice,
+    apart
+}
+
+// runNode. A part computed apart that is built on Binder.tries sets of no room is not scanned: noted as one more
+private bool computed(ref NodeScanEnv env, const RecordNode node, in LogReading current, const(ColumnInfo)[] columns,
+    TreeCache cache, size_t limit, Direction direction, string where, Asked asked, out ComputedRecords found)
+{
+    import std.algorithm.comparison : max;
     import std.exception : assumeUnique;
 
     const reading = readingOf(node, current, where);
@@ -105,23 +179,42 @@ bool runNode(ref NodeScanEnv env, const RecordNode node, in LogReading current, 
     const root = binder.bound(node, true);
     if (binder.stopped)
         return false;
-    const whole = limit == noLimit || node.shared_ || (node in cache._cut) !is null;
+    if (asked == Asked.apart && root.filtered && binder.past >= Binder.tries)
+    {
+        cache._big[node] = binder.past + 1;
+        return true;
+    }
+    const whole = limit == noLimit
+        || ((node.shared_ || (node in cache._cut) !is null) && (node in cache._big) is null);
+    size_t most = limit; // the records the scan stops at
+    if (whole && limit != noLimit)
+    {
+        // all of it, for the cache: no further than tells it has no room
+        const fit = cache.fits;
+        most = fit == size_t.max ? noLimit : max(limit, fit + 1);
+    }
     RecordNumbers numbers;
     bool complete = true;
     if (!root.filtered)
-        numbers = numbersOf(root);
+    {
+        if (!numbersOf(env, root, numbers))
+            return false;
+    }
     else
     {
         uint[] scanned;
-        if (!scanNode(env, root, whole ? noLimit : limit, direction, scanned))
+        if (!scanNode(env, root, most, direction, scanned))
             return false;
-        complete = whole || scanned.length < limit;
+        complete = most == noLimit || scanned.length < most;
         numbers = RecordNumbers.ofSorted(assumeUnique(scanned));
     }
-    if (!complete)
+    if (!complete && whole)
+        cache._big[node] = binder.past + 1;
+    else if (!complete)
         cache._cut[node] = true;
     else if (!node.isLeaf)
-        cache.keep(node, ComputedRecords(reading, numbers));
+        cache.keep(node, ComputedRecords(reading, numbers), asked == Asked.byCaller && limit == noLimit,
+            binder.past + 1);
     found = ComputedRecords(reading, positions(numbers, 0, limit, backward));
     return true;
 }
@@ -138,6 +231,8 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
         count = heldBy(known.numbers, reading).length;
         return true;
     }
+    scope (exit)
+        env._taken = null;
     auto binder = Binder(reading, columns, where, cache, &env, current);
     binder.asked = binder.most(node);
     const root = binder.bound(node, true);
@@ -145,7 +240,10 @@ bool countRun(ref NodeScanEnv env, const RecordNode node, in LogReading current,
         return false;
     if (!root.filtered)
     {
-        count = numbersOf(root).length;
+        RecordNumbers numbers;
+        if (!numbersOf(env, root, numbers))
+            return false;
+        count = numbers.length;
         return true;
     }
     return countNode(env, root, count);
@@ -164,35 +262,79 @@ private RecordNumbers positions(const RecordNumbers numbers, size_t offset, size
     return numbers.cut(numbers.at(from), ulong(numbers.at(from + taken - 1)) + 1);
 }
 
-// The numbers of a tree of no filter, told by its sets: no record is read
-private RecordNumbers numbersOf(const BoundNode node) pure nothrow
+// The numbers of a tree of no filter, told by its sets: no record is read. A node the tree reaches by several ways
+// is made once, its numbers let go after the last use. False once stopped (a cancel, the records asked for back)
+private bool numbersOf(ref NodeScanEnv env, const BoundNode root, out RecordNumbers found)
 {
     import N = log_algebra.numbers;
 
-    final switch (node.kind)
+    uint[const(BoundNode)] uses; // how many times each node is yet to be asked for
+    void count(const BoundNode node)
     {
-    case NodeKind.all:
-        return ComputedRecords.allBelow(node.reading, node.reading.snapshot).numbers;
-    case NodeKind.numbers:
-        return node.numbers;
-    case NodeKind.range:
-        return numbersOf(node.sources[0]).cut(node.from, node.to);
-    case NodeKind.and:
-        return N.intersect(numbersOf(node.sources[0]), numbersOf(node.sources[1]));
-    case NodeKind.or:
-        return N.unite(numbersOf(node.sources[0]), numbersOf(node.sources[1]));
-    case NodeKind.minus:
-        return N.subtract(numbersOf(node.sources[0]), numbersOf(node.sources[1]));
-    case NodeKind.where:
-    case NodeKind.slice:
-        assert(false, "a filter reads records; a slice is not bound");
+        if (++uses.require(node, 0) == 1)
+            foreach (source; node.sources)
+                count(source);
     }
+
+    RecordNumbers[const(BoundNode)] kept; // of the nodes to be asked for again
+    bool stopped;
+    RecordNumbers of(const BoundNode node)
+    {
+        if (auto made = node in kept)
+        {
+            auto result = *made;
+            if (--uses[node] == 0)
+                kept.remove(node);
+            return result;
+        }
+        stopped = stopped || env.records.givesUp(env.cancel);
+        if (stopped)
+            return RecordNumbers.init;
+        if (env.joins !is null && node.sources.length)
+            ++*env.joins;
+        RecordNumbers result;
+        final switch (node.kind)
+        {
+        case NodeKind.all:
+            result = ComputedRecords.allBelow(node.reading, node.reading.snapshot).numbers;
+            break;
+        case NodeKind.numbers:
+            result = node.numbers;
+            break;
+        case NodeKind.range:
+            result = of(node.sources[0]).cut(node.from, node.to);
+            break;
+        case NodeKind.and:
+            const a = of(node.sources[0]);
+            result = N.intersect(a, of(node.sources[1]));
+            break;
+        case NodeKind.or:
+            const a = of(node.sources[0]);
+            result = N.unite(a, of(node.sources[1]));
+            break;
+        case NodeKind.minus:
+            const a = of(node.sources[0]);
+            result = N.subtract(a, of(node.sources[1]));
+            break;
+        case NodeKind.where:
+        case NodeKind.slice:
+            assert(false, "a filter reads records; a slice is not bound");
+        }
+        if (--uses[node] > 0)
+            kept[node] = result;
+        return result;
+    }
+
+    count(root);
+    found = of(root);
+    return !stopped;
 }
 
 // Binds the nodes of a tree to one reading, each once. With a cache, what is computed apart (a slice, a node built
 // on more than once) is run first (runNode) and stands in the bound tree as its numbers. A shared node that reads
 // records is left in the tree instead if the whole tree can have a few records only: computing it whole would read
-// the log for those few. Left so for more than a few records in all, it is computed whole after all
+// the log for those few. Left so for more than a few records in all, it is computed whole after all. One that reads none stays
+// in the tree if its numbers may have no room in the cache
 private struct Binder
 {
     LogReading reading;
@@ -202,12 +344,17 @@ private struct Binder
     NodeScanEnv* env;
     LogReading current;
     bool stopped; // a part computed apart stopped: the tree is not to be run
+    uint past; // the most sets of no room lying one on another among the parts of the tree (TreeCache._big)
     size_t asked = size_t.max; // the most records the tree can have (most of its root)
     private BoundNode[const(RecordNode)] _bound;
     private size_t[const(RecordNode)] _most;
 
     // Few records are this part of the log at most: those of one tree, and of all the trees a node is left in
     private enum fewOf = 16;
+
+    // A set built on this many sets of no room, one on another, is not computed apart: each such try reads records
+    // and binds everything under it, which over a long chain of them takes the square of its length
+    private enum tries = 4;
 
     BoundNode bound(const RecordNode node, bool root)
     {
@@ -265,14 +412,31 @@ private struct Binder
     {
         if (cache is null || !node.shared_ || node.isLeaf)
             return false;
+        if ((node in cache._big) !is null)
+        {
+            builtOn(node);
+            return false;
+        }
+        // one that may be past the room stays in the tree, where it is made once (numbersOf, node_plan): computed
+        // apart and not kept, each such node would be bound and made anew for every one built on it
         if (!node.reads)
-            return true;
+            return most(node) <= cache.fits;
+        if (cache._tail)
+            return false;
         const length = reading.snapshot > reading.first ? reading.snapshot - reading.first : 0;
         const before = cache._asked.get(node, 0);
         if (before + asked > length / fewOf)
             return true;
         cache._asked[node] = before + asked;
         return false;
+    }
+
+    // Notes that the tree is built on `node`, a set of no room
+    private void builtOn(const RecordNode node)
+    {
+        import std.algorithm.comparison : max;
+
+        past = max(past, cache._big[node]);
     }
 
     private BoundNode make(const RecordNode node, bool root)
@@ -288,19 +452,37 @@ private struct Binder
         {
             if (cache is null)
                 throw internalFault(where, "a slice is run, not bound");
+            // Taken once a question: with no room to keep its source, each tree run apart that has the slice would
+            // run the source anew, and a chain of such slices twice as often at each step
+            if (auto taken = node in env._taken)
+                return leaf(*taken);
             const ends = node.offset > size_t.max - node.limit ? size_t.max : node.offset + node.limit;
             ComputedRecords found;
-            if (node.limit != 0 && !runNode(*env, node.sources[0], current, columns, cache, ends,
-                    node.backward ? Direction.backward : Direction.forward, where, found))
+            const done = node.limit == 0 || computed(*env, node.sources[0], current, columns, cache, ends,
+                node.backward ? Direction.backward : Direction.forward, where, Asked.bySlice, found);
+            auto taken = positions(found.numbers, node.offset, node.limit, node.backward);
+            if (!done)
                 stopped = true;
-            return leaf(positions(found.numbers, node.offset, node.limit, node.backward));
+            else // a copy of a slice: the numbers it was taken of are not kept for it
+                env._taken[node] = taken.isPart ? taken.compacted : taken;
+            return leaf(taken);
         }
         if (!root && computedApart(node))
         {
+            const fit = cache.fits;
             ComputedRecords found;
-            if (!runNode(*env, node, current, columns, cache, noLimit, Direction.forward, where, found))
+            if (!computed(*env, node, current, columns, cache, fit == size_t.max ? noLimit : fit + 1,
+                    Direction.forward, where, Asked.apart, found))
+            {
                 stopped = true;
-            return leaf(found.numbers);
+                return leaf(found.numbers);
+            }
+            const noRoom = (node in cache._big) !is null;
+            if (!noRoom && found.numbers.length <= fit)
+                return leaf(found.numbers);
+            if (noRoom)
+                builtOn(node);
+            // past the room: left in the tree, never a part of it as the whole
         }
         auto result = new BoundNode;
         result.kind = node.kind;
@@ -1202,6 +1384,171 @@ unittest
     assert(cache.of(sevens) !is null, "asked again: all of it");
     *env.decodes = 0;
     assert(runOf(env, sevens, reading, cache, 3, Direction.backward) == expected[$ - 3 .. $] && *env.decodes == 0);
+}
+
+@("runNode: a set past the room of the cache is not kept; asked again, only the part asked is read")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
+    const expected = naive(sevens, records, reading);
+    auto cache = new TreeCache;
+    cache.allow(1000); // far fewer than its records
+    assert(runOf(env, sevens, reading, cache, 1) == expected[0 .. 1]);
+    assert(runOf(env, sevens, reading, cache, 2) == expected[0 .. 2]); // tried whole: past the room
+    assert(cache.of(sevens) is null && cache.bytes == 0);
+    // noted as past the room: not tried whole again, only the part asked is read
+    assert((sevens in cache._big) !is null);
+    assert(runOf(env, sevens, reading, cache, 3) == expected[0 .. 3]);
+    assert(runOf(env, sevens, reading, cache, 3, Direction.backward) == expected[$ - 3 .. $]);
+    assert(countOf(env, sevens, reading, cache) == expected.length);
+    assert(runOf(env, sevens, reading, cache) == expected, "asked whole: kept whatever its size");
+    assert(cache.of(sevens) !is null && cache.bytes > 1000);
+}
+
+@("runNode: a shared set past the room of the cache stays in the tree: never a part of it for the whole")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const ones = RecordNode.where(RecordNode.all(log1), has("line 1"));
+    const some = RecordNode.where(ones, has("seven"));
+    const others = RecordNode.where(ones, has("2"));
+    const both = RecordNode.unite(some, others);
+    foreach (room; [0, 8, 100, 1000, 100_000])
+    {
+        auto cache = new TreeCache;
+        cache.allow(room);
+        assert(countOf(env, both, reading, cache) == naive(both, records, reading).length, room.to!string);
+        assert(runOf(env, some, reading, cache, 5) == naive(some, records, reading)[0 .. 5], room.to!string);
+        assert(countOf(env, others, reading, cache) == naive(others, records, reading).length, room.to!string);
+        assert(cache.bytes <= room, "within the room: " ~ cache.bytes.to!string);
+    }
+}
+
+@("countRun: a set of no filter joined with itself over and over is made once a join, with room in the cache or none")
+unittest
+{
+    auto records = storeOf(100).records;
+    auto env = Env(records);
+    auto joins = new size_t;
+    env.env.joins = joins;
+    const reading = LogReading(log1, records.length);
+    const evens = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([0u, 2, 4, 6])));
+    const sixth = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([6u])));
+    enum depth = 16;
+    foreach (room; [size_t(0), size_t.max])
+    {
+        Rebindable!(const RecordNode) s = RecordNode.subtract(evens, sixth);
+        foreach (i; 0 .. depth)
+            s = RecordNode.unite(s, s);
+        auto cache = new TreeCache;
+        if (room != size_t.max)
+            cache.allow(room);
+        *joins = 0;
+        assert(countOf(env, s, reading, cache) == 3);
+        assert(*joins <= 2 * (depth + 1), (*joins).to!string);
+        assert(cache.bytes <= room);
+        assert(runOf(env, s, reading, cache) == [0, 2, 4]);
+    }
+}
+
+@("countRun: a cancel stops the count of a set of no filter")
+unittest
+{
+    auto records = storeOf(100).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const evens = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([0u, 2, 4])));
+    const all = RecordNode.unite(evens, RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1u]))));
+    *env.stop = true;
+    size_t count;
+    LogReading of;
+    assert(!countRun(env.env, all, reading, records.columns, new TreeCache, "test", count, of));
+    ComputedRecords found;
+    assert(!runNode(env.env, all, reading, records.columns, new TreeCache, noLimit, Direction.forward, "test", found));
+}
+
+@("runNode: sets of no room built one on another are not each tried: little more is run than with room")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    size_t[2] runs; // of the filters, with room in the cache and without
+    foreach (i, room; [size_t.max, size_t(1000)])
+    {
+        Rebindable!(const RecordNode) s = RecordNode.where(RecordNode.all(log1), has("line"));
+        foreach (step; 0 .. 40)
+            s = RecordNode.unite(RecordNode.where(s, has("seven")), RecordNode.where(s, has("line")));
+        auto cache = new TreeCache;
+        if (room != size_t.max)
+            cache.allow(room);
+        *env.checks = 0;
+        assert(countOf(env, s, reading, cache) == bigLog);
+        runs[i] = *env.checks;
+    }
+    assert(runs[1] < 2 * runs[0], runs.to!string);
+}
+
+@("runNode: a set sliced at each step of a chain, with no room, is taken once a question, not twice as often a step")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const old = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1, 2])));
+    enum depth = 10;
+    foreach (shape; ["slice", "difference", "first"])
+    {
+        size_t[2] runs; // of the filters, with room in the cache and without
+        size_t[2] counted;
+        uint[][2] ends;
+        foreach (i, room; [size_t.max, size_t(1000)])
+        {
+            Rebindable!(const RecordNode) s = RecordNode.where(RecordNode.all(log1), has("line"));
+            foreach (step; 0 .. depth)
+            {
+                const taken = shape == "first" ? RecordNode.slice(RecordNode.where(s, has("seven")), 0, 1)
+                    : RecordNode.slice(s, 0, 1);
+                s = RecordNode.unite(shape == "difference" ? RecordNode.subtract(s, old)
+                        : RecordNode.where(s, has("line")), taken);
+            }
+            auto cache = new TreeCache;
+            if (room != size_t.max)
+                cache.allow(room);
+            *env.checks = 0;
+            counted[i] = countOf(env, s, reading, cache);
+            runs[i] = *env.checks;
+            ends[i] = runOf(env, s, reading, cache, 5, Direction.backward);
+        }
+        assert(counted[0] == counted[1] && ends[0] == ends[1], shape);
+        // a source with no room is run again for each slice of it, over a tree of its steps: as the square of the
+        // chain at most. Taken anew by each tree run apart, it was some 3 600 times the log here
+        assert(runs[1] < depth * depth * bigLog, shape ~ ": " ~ runs.to!string);
+    }
+}
+
+@("runNode: a set that fits, built on one of no room, is kept all the same")
+unittest
+{
+    auto records = storeOf(bigLog).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const big = RecordNode.where(RecordNode.all(log1), has("line"));
+    const other = RecordNode.where(big, has("seven")); // two are built on big
+    const small = RecordNode.where(big, has("line 7777"));
+    const a = RecordNode.where(small, has("seven")), b = RecordNode.where(small, has("1"));
+    auto cache = new TreeCache;
+    cache.allow(1000);
+    assert(countOf(env, a, reading, cache) == naive(a, records, reading).length);
+    assert(cache.of(big) is null && cache.of(small) !is null);
+    *env.decodes = 0;
+    assert(countOf(env, b, reading, cache) == naive(b, records, reading).length);
+    assert(*env.decodes <= cache.of(small).numbers.length, "its records alone: " ~ (*env.decodes).to!string);
 }
 
 @("runNode: a tree grown by itself, many times over, is run in the time of its nodes")

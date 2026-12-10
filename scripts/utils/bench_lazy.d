@@ -69,7 +69,12 @@ final class OneLog : LogSources
     import log_algebra.log_source : LogOutline;
 
     override LogOutline outline(DocumentId, string) => LogOutline(log.columns, log.reading.clock);
-    override string snapshotBy(DocumentId) => "bench";
+    // Without "override": `bench --against` builds this file against a ref that has other methods
+    string snapshotBy(DocumentId) => "bench";
+
+    void release()
+    {
+    }
 
     override void reclock(DocumentId, LogClock clock, string)
     {

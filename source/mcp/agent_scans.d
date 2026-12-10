@@ -2,7 +2,8 @@
 //! window indexes and filters on, and the turns they take on it: a run (a program, a job) scans
 //! in portions, one portion of the pool at a time of every session, in the order they asked, so an
 //! agent never slows the window down much and a short question doesn't wait for a long scan. At most
-//! defaultMaxRuns runs are admitted at once, and maxWaiting of them wait for a log at once
+//! defaultMaxRuns runs are admitted at once; up to maxWaiting of those waiting for a log leave
+//! their places to others meanwhile and go on at once after (waiting), so for a while that many more may run
 //! (docs/stories/mcp.md, «Потоки: правила»; docs/experiments/2026-12-09-scan-queue.md). Made
 //! once by whoever makes the sessions and given to the tools that scan; finished at the exit,
 //! once the sessions have stopped: it cancels the runs and refuses the others. While a run is
@@ -70,7 +71,7 @@ final class AgentScans : ScanTurns
     private ulong _lastId; // of the waits for a turn: a number each
     private ulong[] _queue; // the waits for a turn, in the order they began
     private size_t _active; // the runs admitted
-    private size_t _waiting; // those of them that wait for a log
+    private size_t _waiting; // those of them that wait for a log and have left their places
     private shared bool _finishing; // set before the runs end: they see it at once
     private bool _finished;
     private Holders _fullSpeed;
@@ -174,43 +175,45 @@ final class AgentScans : ScanTurns
         return true;
     }
 
-    //! The most runs that wait for a log at once: a waiting run keeps its place among the admitted, the others
-    //! stay for those that scan
+    //! The most waiting runs that leave their places to others at once; the others wait in their own. So at most
+    //! defaultMaxRuns + maxWaiting runs hold the memory of a program
     enum size_t maxWaiting = 2;
 
-    //! @brief Runs `wait`, a wait of an admitted run for a log, once fewer than maxWaiting wait. It takes no turn
-    //! @param cancelled - checked while it waits for a place: once true it leaves without running `wait`
-    //! @returns true if `wait` ran
-    bool waiting(scope void delegate() wait, scope bool delegate() cancelled)
+    //! @brief Runs `wait`, a wait of an admitted run for a log, at once. While fewer than maxWaiting have, the run
+    //! leaves its place to another meanwhile. It goes on as soon as `wait` ends, whether a place is free or not:
+    //! no run starts until fewer than maxRuns run again. It takes no turn
+    //! @throws what `wait` throws, the place taken again
+    void waiting(scope void delegate() wait)
     {
+        bool left;
         synchronized (_lock)
         {
-            while (_waiting >= maxWaiting)
+            assert(_active > _waiting, "a run waits: admitted, and not waiting already");
+            if (_waiting < maxWaiting)
             {
-                if (cancelled())
-                    return false;
-                _changed.wait(waitSlice);
+                ++_waiting;
+                left = true;
+                _changed.notifyAll();
             }
-            ++_waiting;
         }
         scope (exit)
-            stopWaiting();
+            if (left)
+                comeBack();
         wait();
-        return true;
     }
 
-    // In a cleanup: plain calls only (ldc for Windows breaks on a synchronized block there)
-    private void stopWaiting() nothrow
+    // Takes the place again after a wait that left it
+    private void comeBack() nothrow
     {
-        _lock.lock_nothrow();
-        --_waiting;
         try
-            _changed.notifyAll();
+            synchronized (_lock)
+            {
+                --_waiting;
+                _changed.notifyAll();
+            }
         catch (Exception)
         {
-            // a waiter looks again every waitSlice
         }
-        _lock.unlock_nothrow();
     }
 
     //! @brief Runs `scan` as a run that holds the turn from its start to its end, on the pool of the turn: for what
@@ -321,7 +324,7 @@ final class AgentScans : ScanTurns
         refuseIfFinishing();
         synchronized (_lock)
         {
-            while (_active >= _maxRuns)
+            while (_active - _waiting >= _maxRuns)
             {
                 if (cancelled !is null && cancelled())
                     return false;
@@ -474,19 +477,96 @@ unittest
     scanning.join();
 }
 
-@("AgentScans.waiting: two runs wait at once; a third waits for a place until cancelled")
+@("AgentScans.waiting: a run waiting for a log leaves its place to another, and goes on at once when it is over")
 unittest
 {
-    auto scans = new AgentScans(AgentPool.init);
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+
+    auto scans = new AgentScans(1);
     scope (exit)
         scans.finish();
-    bool never() => false;
-    bool third, inside;
-    assert(scans.waiting({
-        assert(scans.waiting({ third = scans.waiting({ inside = true; }, () => true); }, &never));
-    }, &never));
-    assert(!third && !inside);
-    assert(scans.waiting({ inside = true; }, &never) && inside, "the places were given back");
+    scans.maxRuns = 1;
+    shared bool waits, over, back, done, holding, release, otherLeft, newRan;
+
+    // true once `flag` is set; false after `time` without it
+    static bool comes(ref shared bool flag, Duration time = 2.seconds)
+    {
+        const deadline = MonoTime.currTime + time;
+        while (!atomicLoad(flag) && MonoTime.currTime < deadline)
+            Thread.sleep(1.msecs);
+        return atomicLoad(flag);
+    }
+
+    auto waiter = new Thread({
+        scans.run((ScanTurns turns) {
+            scans.waiting({
+                atomicStore(waits, true);
+                comes(over);
+            });
+            atomicStore(back, true);
+            comes(done, 10.seconds);
+        });
+    }).start();
+    assert(comes(waits));
+    auto other = new Thread({
+        const until = MonoTime.currTime + 2.seconds;
+        scans.run((ScanTurns turns) {
+            atomicStore(holding, true);
+            comes(release, 5.seconds);
+            atomicStore(otherLeft, true);
+        }, () => MonoTime.currTime > until);
+    }).start();
+    const admitted = comes(holding);
+    atomicStore(over, true);
+    const returned = comes(back);
+    const atOnce = !atomicLoad(otherLeft);
+    auto fresh = new Thread({ scans.run((ScanTurns turns) { atomicStore(newRan, true); }); }).start();
+    atomicStore(release, true);
+    comes(otherLeft);
+    Thread.sleep(50.msecs);
+    const before = atomicLoad(newRan);
+    atomicStore(done, true);
+    foreach (thread; [waiter, other, fresh])
+        thread.join();
+    assert(admitted, "the place was left to it");
+    assert(returned && atOnce, "it goes on though no place is free");
+    assert(!before, "it holds a place again: a new run waits for it");
+    assert(atomicLoad(newRan));
+}
+
+@("AgentScans.waiting: past the places of the waits a run still waits, in its own place")
+unittest
+{
+    import core.atomic : atomicLoad, atomicOp, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    shared size_t inside;
+    shared bool done;
+    Thread[] waiters;
+    foreach (i; 0 .. AgentScans.maxWaiting + 1)
+        waiters ~= new Thread({
+            scans.run((ScanTurns turns) {
+                scans.waiting({
+                    atomicOp!"+="(inside, 1);
+                    while (!atomicLoad(done))
+                        Thread.sleep(1.msecs);
+                });
+            });
+        }).start();
+    const deadline = MonoTime.currTime + 2.seconds;
+    while (atomicLoad(inside) <= AgentScans.maxWaiting && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    const all = atomicLoad(inside);
+    atomicStore(done, true);
+    foreach (waiter; waiters)
+        waiter.join();
+    assert(all == AgentScans.maxWaiting + 1, "every one looks at what it waits for");
 }
 
 @("AgentScans: a scan waiting for its turn leaves the queue once cancelled")

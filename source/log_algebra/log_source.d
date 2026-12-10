@@ -238,16 +238,18 @@ interface LogSources
     //! @throws CoreException: as of()
     LogOutline outline(DocumentId log, string where);
 
-    //! @returns the operation that took the snapshot of the log `log` (the first of() of it); null if none has
-    string snapshotBy(DocumentId log);
+    //! @brief Lets every log go, before a wait: the next of() of each reads it anew, as it is by then (a later
+    //! snapshot, what is gone of its head gone), and the next outline() of each asks again. The LogSources given
+    //! before are closed. Not while a scan runs
+    void release();
 
     //! @brief Reads the times of the log `log` by `clock` from now on (LogSource.reclock), its snapshot taken or not
     //! @throws CoreException: as of(), when the snapshot is taken
     void reclock(DocumentId log, LogClock clock, string where);
 
-    //! @returns the log `log` as this evaluation reads it: the same reading for every operation
+    //! @returns the log `log` as this evaluation reads it: the same reading for every operation until release()
     //! @param where - the operation that asks, named by its errors
-    //! @throws CoreException: logClosed for a log no longer there or the evaluation over;
+    //! @throws CoreException: logClosed for a log no longer there, read anew since it was let go, or the evaluation over;
     //!   cancelled
     LogSource of(DocumentId log, string where);
 }

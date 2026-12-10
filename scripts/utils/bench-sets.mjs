@@ -111,19 +111,35 @@ programs.push(
 
 // A build running as an MCP server over the log, with the sets kept
 async function start(binary) {
-    const child = spawn(binary, ["--mcp", "--headless"], { stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(binary, ["--mcp", "--headless"], { stdio: ["pipe", "pipe", "pipe"] });
     const waiting = new Map();
+    // A build that ends or never starts answers nothing: say which, instead of waiting for it
+    let errors = "", gone;
+    const lost = (why) => {
+        gone = new Error(`${binary} ${why}${errors && `:\n${errors}`}`);
+        for (const { fail } of waiting.values())
+            fail(gone);
+        waiting.clear();
+    };
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => { errors = (errors + chunk).slice(-2000); });
+    child.on("error", (e) => lost(`didn't start: ${e.message}`));
+    child.on("close", (code, signal) => lost(`ended with ${signal ?? `code ${code}`}`));
+    child.stdin.on("error", () => {}); // told by "close"
     let buffer = "", id = 0;
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
         buffer += chunk;
         for (let end; (end = buffer.indexOf("\n")) >= 0; buffer = buffer.slice(end + 1)) {
             const message = JSON.parse(buffer.slice(0, end));
-            waiting.get(message.id)?.(message);
+            waiting.get(message.id)?.done(message);
+            waiting.delete(message.id);
         }
     });
-    const ask = (method, params) => new Promise((done) => {
-        waiting.set(++id, done);
+    const ask = (method, params) => new Promise((done, fail) => {
+        if (gone)
+            return fail(gone);
+        waiting.set(++id, { done, fail });
         child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     });
     const call = async (name, argumentsOf) => (await ask("tools/call", { name, arguments: argumentsOf })).result;

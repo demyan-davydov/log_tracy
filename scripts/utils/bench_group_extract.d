@@ -24,6 +24,11 @@ import log_algebra.predicate : compile, Predicate;
 import log_core.byte_source : FileSource;
 import utils.portable_regex : PortableRegex;
 
+// A ref before the lazy sets has LeasedLog.scan and no trees: `bench --against` builds this file there too
+enum hasTrees = __traits(hasMember, LeasedLog, "scanTree");
+static if (hasTrees)
+    import log_algebra.record_node : RecordNode;
+
 void main(string[] args)
 {
     const path = args[1];
@@ -67,18 +72,28 @@ void main(string[] args)
 
     const idRe = PortableRegex.parse(`id=(\d+)`);
     const failedRe = PortableRegex.parse(`(failed)`);
-    const idFilter = compile(Predicate.matching("payload", PortableRegex.parse(`id=\d+`)), columns, "where");
-    const failedFilter = compile(Predicate.matching("payload", PortableRegex.parse(`failed`)), columns, "where");
+    const idPredicate = Predicate.matching("payload", PortableRegex.parse(`id=\d+`));
+    const failedPredicate = Predicate.matching("payload", PortableRegex.parse(`failed`));
+
+    // The records of the whole log that `predicate` matches
+    ComputedRecords matching(const Predicate predicate)
+    {
+        static if (hasTrees)
+            return log.scanTree(RecordNode.where(RecordNode.of(all), predicate), null, noLimit, Direction.forward,
+                "where");
+        else
+            return log.scan(all, compile(predicate, columns, "where"), noLimit, Direction.forward, "where");
+    }
     const byId = compile(Grouping.byExtract(idRe, 1), columns, reading.clock, "groupBy");
     const byTemplate = compile(Grouping.byTemplate(), columns, reading.clock, "topMessages");
 
     size_t found, groups;
     writefln("where id=\\d+ (one regex): %s ms", best({
-        found = log.scan(all, idFilter, noLimit, Direction.forward, "where").numbers.length;
+        found = matching(idPredicate).numbers.length;
     }));
     writefln("  answer: %s records", found);
     writefln("where failed: %s ms", best({
-        found = log.scan(all, failedFilter, noLimit, Direction.forward, "where").numbers.length;
+        found = matching(failedPredicate).numbers.length;
     }));
     writefln("  answer: %s records", found);
     writefln("group by extract id, no records (distinct): %s ms", best({
@@ -94,7 +109,7 @@ void main(string[] args)
     }));
     writefln("  answer: %s groups", groups);
     writefln("where failed, then group by extract id (two passes): %s ms", best({
-        const base = log.scan(all, failedFilter, noLimit, Direction.forward, "where");
+        const base = matching(failedPredicate);
         groups = log.group(base, byId, true, "groupBy").groups.length;
     }));
     writefln("  answer: %s groups", groups);
