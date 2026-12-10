@@ -113,17 +113,24 @@ final class TreeCache
     {
         import std.algorithm.sorting : sort;
 
-        Rebindable!(const RecordNode)[size_t] byAge; // by the order kept in
+        static struct Kept
+        {
+            size_t at; // the order it was kept in
+            Rebindable!(const RecordNode) node;
+        }
+
+        Kept[] byAge;
         foreach (node, _; _sets)
             if (node !is spare && node !in _lent)
-                byAge[_keptAt[node]] = node;
+                byAge ~= Kept(_keptAt[node], Rebindable!(const RecordNode)(node));
+        byAge.sort!((a, b) => a.at < b.at);
         size_t freed;
         const(RecordNode)[] dropped;
-        foreach (age; byAge.keys.sort)
+        foreach (kept; byAge)
         {
             if (freed >= want)
                 break;
-            const node = byAge[age].get;
+            const node = kept.node.get;
             freed += _sets[node].bytes;
             dropped ~= node;
         }

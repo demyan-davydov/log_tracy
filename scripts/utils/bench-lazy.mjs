@@ -60,7 +60,7 @@ export function cases(series) {
     const add = (s, log, name) => list.push({ series: s, log, name });
     if (series.includes("chains")) {
         for (const p of ["rare", "mid", "freq", "regex"]) {
-            for (const kind of ["count-numbers", "count-only", "slice5", "first5", "tree-count", "tree-slice5", "tree-first5"]) add("chains", "dlt", `chain:${kind}:${p}`);
+            for (const kind of ["count-numbers", "count-only", "slice5", "first5", "tree-count", "tree-scan-count", "tree-slice5", "tree-first5"]) add("chains", "dlt", `chain:${kind}:${p}`);
         }
         for (const p of ["rare-level", "mid-level", "freq-level"]) {
             for (const kind of ["count-numbers", "count-only"]) add("chains", "dlt", `chain:${kind}:${p}`);
