@@ -771,25 +771,27 @@ unittest
 @("parallelScan: a portion ends by its time, after the block that passed it")
 unittest
 {
-    import core.thread : Thread;
+    import core.time : Duration;
 
     auto pool = new TaskPool(1);
     scope (exit)
         pool.finish(true);
 
-    // Two blocks pass the time of a portion whatever the load of the machine; the rest take next to none of it
-    auto turns = new CountedTurns(pool, 20.msecs);
-    size_t count;
-    parallelScan!size_t(40, 1,
-        (size_t lo, size_t hi, size_t[] found, ScanStop stop) {
-            if (lo == 10 || lo == 30)
-                Thread.sleep(40.msecs);
-            return 0;
-        },
-        (size_t done, const(size_t)[] found) { ++count; return true; }, null, Portions(turns));
-    assert(count == 40, "every block delivered once, none twice");
-    assert(turns.takes >= 2, "cut after a block that passed the time");
-    assert(turns.takes < 40, "not at every block");
+    size_t takesBy(Duration portion)
+    {
+        auto turns = new CountedTurns(pool, portion);
+        size_t count;
+        parallelScan!size_t(40, 1, (size_t lo, size_t hi, size_t[] found, ScanStop stop) => size_t(0),
+            (size_t done, const(size_t)[] found) { ++count; return true; }, null, Portions(turns));
+        assert(count == 40, "every block delivered once, none twice");
+        assert(turns.gives == turns.takes);
+        return turns.takes;
+    }
+
+    // No clock read for the test's sake: a portion over at once ends after its first block, one never over doesn't
+    const atOnce = takesBy(Duration.zero);
+    assert(atOnce >= 2 && atOnce <= 40, "cut after a block that passed the time, each portion a block at least");
+    assert(takesBy(Duration.max) == 1, "the time not passed: one portion");
 }
 
 @("parallelScan: a portion cut gives up no block done or under way: each block is scanned once")
