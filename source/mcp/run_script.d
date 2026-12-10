@@ -630,7 +630,7 @@ unittest
     const stream = timedStream(f);
     const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return had === 10 && log.count() === 20 ? log.records().at(15) : 'no';";
-    const result = whileWaiting(f, Fixture.program(program), stream, () => growTimed(f, stream));
+    const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.text.startsWith("Record #15 of log " ~ stream), result.text);
     assert(result.text.canFind("can0"), result.text);
     const ranges = result.structured["ranges"].array;
@@ -646,7 +646,7 @@ unittest
     const stream = timedStream(f);
     const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return had;";
-    const result = whileWaiting(f, Fixture.program(program), stream, () => growTimed(f, stream));
+    const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.structured["value"].integer == 10, result.text);
     const ranges = result.structured["ranges"].array;
     assert(ranges.length == 1 && ranges[0]["to"].integer == 10 && ranges[0]["now"]["to"].integer == 20,
@@ -663,7 +663,7 @@ unittest
     const stream = timedStream(f);
     const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); log.firstRecordNumber(); return had;";
-    const result = whileWaiting(f, Fixture.program(program), stream, () => growTimed(f, stream));
+    const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.structured["value"].integer == 10, result.text);
     const range = result.structured["ranges"].array[0];
     assert(range["to"].integer == 20 && "beforeWaitTo" in range.object && range["beforeWaitTo"].integer == 10,
@@ -680,7 +680,7 @@ unittest
     const stream = timedStream(f);
     const program = "const log = logs(" ~ stream ~ "), old = log.records().snapshot(); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return old;";
-    const result = whileWaiting(f, Fixture.program(program), stream, () {
+    const result = whileWaiting(f, Fixture.program(program), () {
         assert(f.trimStream(stream, 5) == 5, "the waiting program holds it");
         growTimed(f, stream);
     });
@@ -698,7 +698,7 @@ unittest
     const stream = timedStream(f);
     const program = "const log = logs(" ~ stream ~ "), first = log.records().at(0); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return first;";
-    const result = whileWaiting(f, Fixture.program(program), stream, () {
+    const result = whileWaiting(f, Fixture.program(program), () {
         assert(f.trimStream(stream, 5) == 5);
         growTimed(f, stream);
     });
@@ -717,7 +717,7 @@ unittest
     const stream = timedStream(f);
     const program = "const first = logs(" ~ text ~ ").records().at(0), log = logs(" ~ stream ~ "); "
         ~ "log.setTimeZone(0); log.waitRecords(20, {timeout: 5000}); return first;";
-    const result = whileWaiting(f, Fixture.program(program), stream, () {
+    const result = whileWaiting(f, Fixture.program(program), () {
         f.logs.close(text.to!uint);
         growTimed(f, stream);
     });
@@ -737,7 +737,7 @@ unittest
     const stream = timedStream(f);
     const program = `const s = saved("b"), log = logs(` ~ stream ~ `); log.setTimeZone(0); `
         ~ `log.waitRecords(20, {timeout: 5000}); return s;`;
-    const result = whileWaiting(f, Fixture.program(program), stream, () {
+    const result = whileWaiting(f, Fixture.program(program), () {
         f.logs.close(a.to!uint);
         growTimed(f, stream);
     });
@@ -768,7 +768,7 @@ unittest
         const program = `const old = logs(` ~ a ~ `), spans = old.records().blocks(text(re("AA")), text(re("BB"))), `
             ~ `table = old.records().groupBy(re("#(..)"), 1), first = old.records().at(0), log = logs(` ~ stream ~ `); `
             ~ `log.setTimeZone(0); log.waitRecords(20, {timeout: 5000}); return ` ~ returned ~ `;`;
-        const result = whileWaiting(f, Fixture.program(program), stream, () {
+        const result = whileWaiting(f, Fixture.program(program), () {
             auto before = f.store.replace(DocumentId(a.to!uint),
                 new LogDocument(buildPath(f.folder, "a.log"), FormatChoice.init));
             destroy(before);
@@ -795,7 +795,7 @@ unittest
     const stream = timedStream(f);
     const program = "const log = logs(" ~ stream ~ "), s = log.records(), seen = s.at(s.count() - 1); "
         ~ "log.setTimeZone(0); return s.after(seen).waitFirst({timeout: 5000});";
-    const came = whileWaiting(f, Fixture.program(program), stream, () => growTimed(f, stream));
+    const came = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!came.isError && came.text.startsWith("Record #10 of log " ~ stream), came.text);
     assert(came.structured["ranges"].array[0]["to"].integer == 20, came.structured.toString);
     const none = f.call(Fixture.program(`return logs(` ~ stream ~ `).records().after(19).waitFirst({timeout: 300});`));
@@ -913,22 +913,18 @@ version (unittest)
 
     // Runs `program` on a thread of its own and does `meanwhile` while it waits: it gives the stream a zone
     // right before its wait, which marks it
-    private ToolResult whileWaiting(ref Fixture f, string program, string stream, scope void delegate() meanwhile)
+    private ToolResult whileWaiting(ref Fixture f, string program, scope void delegate() meanwhile)
     {
         import core.thread : Thread;
 
         f.settings.time = 20.seconds;
-        const path = f.logs.info(stream.to!uint).path;
         ToolResult result;
         auto call = new Thread({ result = f.call(program); });
         call.start();
-        while (f.zones.of(path).isNull && call.isRunning)
-            Thread.sleep(1.msecs);
-        if (!f.zones.of(path).isNull)
-        {
-            Thread.sleep(100.msecs); // into the wait
+        while (f.scans.waitingForLogs == 0 && call.isRunning)
+            Thread.sleep(1.msecs); // into the wait: its logs let go
+        if (call.isRunning)
             meanwhile();
-        }
         call.join();
         return result;
     }
