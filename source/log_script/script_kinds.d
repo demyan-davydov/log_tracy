@@ -186,6 +186,7 @@ private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, const RecordNode se
     {
         const made = RecordNode.slice(bootRange(run, set, column, 0, most, op), 0, 1, !first);
         run.uses.count(made); // built on `set` as a value of the program would be
+        hold(run, 2 * __traits(classInstanceSize, RecordNode)); // its two nodes live as long as the run
         run.bootEdges.require(set)[end] = made;
         tree = end in run.bootEdges[set];
     }
@@ -527,6 +528,24 @@ unittest
     assert(fractionOf(run(`return logs(3).records().lastBootTimeMs() - logs(3).records().firstBootTimeMs();`)) == 750);
     assert(isNone(run(`return logs(1).records().firstBootTimeMs();`)) && isNone(run(`return logs(3).records().slice(0, 0).lastBootTimeMs();`)));
     assert(errorOf(run(`return logs(3).records().firstBootTimeMs(1);`)).where == "firstBootTimeMs");
+}
+
+@("firstBootTimeMs: the trees it keeps for the run count in the memory of values")
+unittest
+{
+    import log_algebra.record_node : RecordNode;
+    import std.format : format;
+
+    enum sets = 50, node = __traits(classInstanceSize, RecordNode);
+    ScriptLimits limits;
+    limits.valueBytes = 2 * sets * node; // the sets alone fit; with a tree of two nodes kept for each, they don't
+    enum code = `const all = logs(1).records(), sets = [];
+        for (let i = 0; i < %d; ++i) sets.push(all.slice(0, i + 1));
+        %s
+        return 1;`;
+    assert(numberOf(runOnDlt(format!code(sets, ""), true, limits)) == 1);
+    const error = errorOf(runOnDlt(format!code(sets, "for (const s of sets) s.firstBootTimeMs();"), true, limits));
+    assert(error.kind == ScriptErrorKind.memory, error.message);
 }
 
 @("firstBootTimeMs: of DLT, by its timestamp: the first and the last record with one")
