@@ -1,16 +1,80 @@
-//! The answer of one value of a program for the model, by its kind (mcp/script_answer valueAnswer): a record set
-//! (how many, its first and last records and their times, its first rows), a record and its row, a table and its first
-//! rows, windows of time and spans, the first of them; each within the rows and the budget of characters of its shape.
+//! The answer of one value of a program for the model, by its kind (leafAnswer, for mcp/script_answer valueAnswer): a
+//! number, a time, null, a record set (how many, its first and last records and their times, its first rows), a record
+//! and its row, a table and its first rows, windows of time and spans, the first of them; each within the rows and the
+//! budget of characters of its shape. One that names records of a log the run no longer holds is that error.
 module mcp.script_answer_kinds;
 
+import log_algebra.value : EngineValue = Value;
 import log_script.script_error : ScriptError;
 import log_script.script_stop : ScriptStop;
 import mcp.record_range : recordsText;
-import mcp.script_answer : AnswerShape, ClockOf, cutText, errorAnswer, lostWhileWaiting;
+import mcp.log_tools : realText;
+import mcp.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
 import mcp.script_logs : ScriptLogs;
 import mcp.session : ToolResult;
 import utils.iso_time : isoUtcText;
 import std.conv : to;
+
+// The error of a log whose records are to be printed, not leased again after a wait (leaseAgain)
+private ScriptError lostWhileWaiting(imported!"domain.document_id".DocumentId log)
+{
+    import log_script.script_error : ScriptErrorKind;
+
+    return ScriptError(ScriptErrorKind.logClosed, "log " ~ log.toString
+        ~ " was closed or read anew while the program waited, or could not be read just now: its records can't be "
+        ~ "shown", null,
+        "run the program again");
+}
+
+// The answer of one value, without its caveats. One that names records (a set, a record, spans, a table of sets) of
+// a log not held as it was read (closed or read anew while the program waited) is the error of that: its numbers
+// would be shown as of the log now
+package ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, scope ClockOf clockOf,
+    in AnswerShape shape, ScriptStop stop)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.spans : SpanSet;
+    import log_algebra.time_windows : TimeWindows;
+    import log_algebra.table : NoValue;
+    import log_algebra.table : Table;
+    import log_algebra.value : logsOf, milliseconds, Moment, Number, Real, RecordRef, Scalar;
+    import std.json : JSONValue;
+    import std.sumtype : match;
+
+    foreach (of; logsOf(value))
+        if (auto log = logs.find(of.log))
+            if (!log.held || log.info.generation != of.generation)
+                return errorAnswer(lostWhileWaiting(of.log), null);
+
+    static ToolResult scalar(string text, string kind)
+    {
+        return ToolResult(text, JSONValue(["kind": kind]));
+    }
+
+    auto result = value.value.match!(
+        (const ComputedRecords set) => setAnswer(set, logs, shape, stop),
+        (const Scalar s) => s.match!((const Number n) {
+            auto answer = scalar(n.value.to!string, "number");
+            answer.structured["value"] = n.value;
+            return answer;
+        }, (const Real r) {
+            auto answer = scalar(realText(r.value), "number");
+            answer.structured["value"] = r.value;
+            return answer;
+        }, (const Moment m) {
+            const utc = isoUtcText(m.ns);
+            auto answer = scalar(utc ~ " (UTC; " ~ decimalText(m.ns, 1_000_000) ~ " ms since 1970)", "time");
+            answer.structured["utc"] = utc;
+            answer.structured["ms"] = milliseconds(m.ns);
+            return answer;
+        }, (const RecordRef r) => recordAnswer(r, logs, shape, stop),
+            (const NoValue _) => scalar("null (no value)", "null"),
+            _ => cannotShow()),
+        (const Table t) => tableAnswer(t, shape),
+        (const TimeWindows w) => windowsAnswer(w, shape),
+        (const SpanSet s) => spansAnswer(s, clockOf, shape));
+    return result;
+}
 
 // The answer of a record set: how many, the first and last ones and their times, its first rows
 ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecords set, const ScriptLogs logs,

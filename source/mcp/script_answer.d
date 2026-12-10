@@ -10,15 +10,13 @@ import log_algebra.value : EngineValue = Value;
 import log_script.script_error : ScriptError;
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
-import mcp.log_tools : realText;
 import mcp.logs : LogInfo;
 import mcp.record_text : answerBudget;
 import mcp.script_logs : ScriptLogs;
 import mcp.script_values : Keeping;
-import mcp.script_answer_kinds : decimalText, recordAnswer, setAnswer, spansAnswer, tableAnswer, windowsAnswer;
+import mcp.script_answer_kinds : leafAnswer;
 import mcp.script_answer_structure : structureAnswer;
 import mcp.session : ToolResult;
-import utils.iso_time : isoUtcText;
 import std.datetime.timezone : TimeZone;
 
 //! The clock a run read the log `log` by (LogClock), read as its time column
@@ -97,72 +95,11 @@ private imported!"log_algebra.caveats".Caveats goneSince(const ScriptResult resu
     return gone;
 }
 
-// The error of a log whose records are to be printed, not leased again after a wait (leaseAgain)
-package ScriptError lostWhileWaiting(imported!"domain.document_id".DocumentId log)
-{
-    import log_script.script_error : ScriptErrorKind;
-
-    return ScriptError(ScriptErrorKind.logClosed, "log " ~ log.toString
-        ~ " was closed or read anew while the program waited, or could not be read just now: its records can't be "
-        ~ "shown", null,
-        "run the program again");
-}
-
 //! ditto, of one value
 ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, scope ClockOf clockOf, in AnswerShape shape,
     ScriptStop stop)
 {
     return valueAnswer(ScriptResult.of(cast() value), logs, clockOf, shape, stop);
-}
-
-// The answer of one value, without its caveats. One that names records (a set, a record, spans, a table of sets) of
-// a log not held as it was read (closed or read anew while the program waited) is the error of that: its numbers
-// would be shown as of the log now
-package ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, scope ClockOf clockOf,
-    in AnswerShape shape, ScriptStop stop)
-{
-    import log_algebra.computed_records : ComputedRecords;
-    import log_algebra.spans : SpanSet;
-    import log_algebra.time_windows : TimeWindows;
-    import log_algebra.table : NoValue;
-    import log_algebra.table : Table;
-    import log_algebra.value : logsOf, milliseconds, Moment, Number, Real, RecordRef, Scalar;
-    import std.json : JSONValue;
-    import std.sumtype : match;
-
-    foreach (of; logsOf(value))
-        if (auto log = logs.find(of.log))
-            if (!log.held || log.info.generation != of.generation)
-                return errorAnswer(lostWhileWaiting(of.log), null);
-
-    static ToolResult scalar(string text, string kind)
-    {
-        return ToolResult(text, JSONValue(["kind": kind]));
-    }
-
-    auto result = value.value.match!(
-        (const ComputedRecords set) => setAnswer(set, logs, shape, stop),
-        (const Scalar s) => s.match!((const Number n) {
-            auto answer = scalar(n.value.to!string, "number");
-            answer.structured["value"] = n.value;
-            return answer;
-        }, (const Real r) {
-            auto answer = scalar(realText(r.value), "number");
-            answer.structured["value"] = r.value;
-            return answer;
-        }, (const Moment m) {
-            const utc = isoUtcText(m.ns);
-            auto answer = scalar(utc ~ " (UTC; " ~ decimalText(m.ns, 1_000_000) ~ " ms since 1970)", "time");
-            answer.structured["utc"] = utc;
-            answer.structured["ms"] = milliseconds(m.ns);
-            return answer;
-        }, (const RecordRef r) => recordAnswer(r, logs, shape, stop),
-            (const NoValue _) => scalar("null (no value)", "null"),
-            _ => cannotShow()),
-        (const Table t) => tableAnswer(t, shape),
-        (const TimeWindows w) => windowsAnswer(w, shape),
-        (const SpanSet s) => spansAnswer(s, clockOf, shape));
-    return result;
 }
 
 //! @brief Says in `result`, the answer of a program run to keep its value as `name`, what came of
