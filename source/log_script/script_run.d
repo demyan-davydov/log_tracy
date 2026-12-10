@@ -10,7 +10,7 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : coreErrorOf;
 import log_algebra.clock : LogClock;
 import log_algebra.log_source : LogOutline, LogSources;
-import log_algebra.tree_cache : TreeCache;
+import log_algebra.tree_cache : NodeUses, TreeCache;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_api : badArgumentName, ScriptRun;
 public import log_script.script_result : ScriptResult;
@@ -101,7 +101,8 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     auto context = runtime.createContext();
     auto run = ScriptRun(host.logs, host.stop, limits);
     run.saved = host.saved;
-    run.cache = new TreeCache;
+    run.uses = new NodeUses;
+    run.cache = new TreeCache(run.uses);
     run.zoneGiven = host.zoneGiven;
     run.openLog = host.openLog;
     run.loading = host.loading;

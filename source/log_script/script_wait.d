@@ -1,5 +1,6 @@
 //! A program waiting for records: set.waitFirst({timeout}), the first record of a set, waited for if it has
-//! none yet. Each time the log has grown only what was written since is looked at (RecordNode.since); the
+//! none yet. Each time the log has grown only what was written since is looked at (a range from there, never
+//! counted as built on the set: TreeCache.ofTail); the
 //! program's logs are let go while it waits (script_api.letLogsGo). The timeout of every wait of a program
 //! is read here (timeoutOf): log.waitLoaded and log.waitRecords are of script_logs.
 module log_script.script_wait;
@@ -84,8 +85,9 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
 private Caveated!(Nullable!RecordRef) firstSince(ref ScriptRun run, const RecordNode node, size_t from, string op)
 {
     auto source = run.logs.of(node.log.log, op);
-    const tail = RecordNode.since(node, from);
-    const found = source.scanTree(tail, TreeCache.ofTail, 1, Direction.forward, op);
+    // asked again and again, never a value: not counted as built on `node`, which stays as before the wait
+    const tail = RecordNode.range(node, from, ulong.max);
+    const found = source.scanTree(tail, TreeCache.ofTail(run.uses), 1, Direction.forward, op);
     Nullable!RecordRef record_;
     if (found.numbers.length)
         record_ = RecordRef(found.reading.log, found.numbers.at(0));

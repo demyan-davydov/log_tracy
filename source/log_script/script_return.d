@@ -111,10 +111,10 @@ private struct Walk
                 const found = force(*run, node, "return");
                 auto result = leaf(Datum(found.value), found.caveats);
                 // A set that may gain records goes on with its log when kept (saved): its query goes with it. A set
-                // of this run read of a query kept (saved) is copied as that query, so the query of one found of it
+                // of this run read of a query kept (saved) is rebuilt as that query, so the query of one found of it
                 // holds no numbers of this run
                 if (mayGain(node, found.value.reading.snapshot))
-                    result.query = RecordNode.copyOf(node, (const RecordNode n) => run.queries.queryOf(n));
+                    result.query = RecordNode.rebuiltWith(node, (const RecordNode n) => run.queries.queryOf(n));
                 return result;
             }
             catch (Exception e)

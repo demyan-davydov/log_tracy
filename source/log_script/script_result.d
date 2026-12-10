@@ -31,8 +31,8 @@ struct ScriptResult
     //! value of a set that may gain records (log_algebra/record_node.mayGain: one returned as it was described, a
     //! slice too): the query it was found by, to go on with as its log grows (saved; one with a slice is found anew);
     //! null for a list of records (a snapshot(), a set of an operation computed at once) and other values. Kept by a
-    //! session and read by its programs at once: never built on, a copy is (RecordNode.copyOf), as building on a
-    //! node counts its uses
+    //! session and read by its programs at once: its nodes are immutable, and the uses each program counts are its
+    //! own (NodeUses)
     Rebindable!(const RecordNode) query;
     string text;
     bool flag;
@@ -159,7 +159,7 @@ struct ScriptResult
         {
             EngineValue own = valueCompacted(value);
             auto copy = of(own);
-            copy.query = query; // its sets of numbers have their own already (RecordNode.copyOf)
+            copy.query = query; // its sets of numbers have their own already (RecordNode.rebuiltWith)
             return copy;
         }
         ScriptResult copy;
