@@ -126,7 +126,7 @@ struct TimedRecord
 struct TreeCount
 {
     size_t count;
-    LogReading reading; //!< the reading the tree was run by (record_node.readingOf)
+    LogReading reading; //!< the reading the tree was run by (node_reading.readingOf)
 }
 
 //! @brief A log as the record sets see it. A scan reads the records of one reading of the log,
@@ -145,7 +145,7 @@ interface LogSource
 
     //! @returns the records of the tree `tree` (log_algebra/record_node), up to `limit` of them from its start
     //!   (`forward`) or from its end (`backward`), found by running the tree (node_scan.runNode); their reading the
-    //!   one the tree is run by (record_node.readingOf)
+    //!   one the tree is run by (node_reading.readingOf)
     //! @param cache - what the run has computed of its trees; null: nothing is kept
     //! @param where - the operation of the script that runs the tree, named by its errors
     //! @throws CoreException: badArgument for a tree of another log or a predicate the log can't take; logClosed

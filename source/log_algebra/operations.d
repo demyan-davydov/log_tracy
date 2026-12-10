@@ -8,7 +8,7 @@
 //!
 //! The snapshot invariant: every number of a result is below its snapshot, which is as far as the
 //! result can have records (a set is a list of records: unite takes the longest snapshot of its
-//! operands, intersect the shortest, subtract the first one's; record_node.readingOf), and none is
+//! operands, intersect the shortest, subtract the first one's; node_reading.readingOf), and none is
 //! before its first record, the latest of theirs (those before it are gone: marked). An operation takes
 //! its operands with their caveats and joins them into its result (Caveated).
 module log_algebra.operations;
@@ -448,7 +448,8 @@ version (unittest)
         string op = "where")
     {
         import log_algebra.log_source : Direction, noLimit;
-        import log_algebra.record_node : caveatsOf, RecordNode;
+        import log_algebra.record_node : RecordNode;
+        import log_algebra.node_reading : caveatsOf;
 
         auto source = logs.of(base.value.reading.log.log, op);
         auto node = RecordNode.where(RecordNode.of(base.value, base.caveats), p);
