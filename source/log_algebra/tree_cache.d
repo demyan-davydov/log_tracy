@@ -89,7 +89,9 @@ final class TreeCache
     }
 
     //! @brief Drops sets kept, in no order, but `spare` and those lent, until `want` bytes are given back or none is
-    //! left to drop: what is kept is only for asking again, and it gives way to what is asked now
+    //! left to drop: what is kept is only for asking again, and it gives way to what is asked now. A set dropped is
+    //! noted as of no room (noteNoRoom): it stays in the trees, else two sets that fit one at a time would be
+    //! computed whole by turns, the log read again at each question
     //! @returns the bytes given back
     size_t shed(size_t want, const RecordNode spare)
     {
@@ -105,7 +107,11 @@ final class TreeCache
             dropped ~= node;
         }
         foreach (node; dropped)
+        {
             _sets.remove(node);
+            if (node !in _big)
+                _big[node] = 1;
+        }
         _bytes -= freed;
         return freed;
     }
@@ -263,3 +269,28 @@ unittest
     uses.count(tree);
     assert(uses.builtOnTwice(a) && uses.builtOnTwice(all));
 }
+
+@("TreeCache.shed: a set dropped is of no room from then on, not computed whole again; those lent and the one spared stay")
+unittest
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.log_ref : LogReading;
+    import log_algebra.numbers : RecordNumbers;
+
+    auto uses = new NodeUses;
+    const all = RecordNode.all(log1);
+    const a = RecordNode.where(all, has("a")), b = RecordNode.where(all, has("b")), c = RecordNode.where(all, has("c"));
+    foreach (on; [a, a, b, b, c, c])
+        uses.count(RecordNode.where(on, has("x"))); // two on each: shared
+    auto cache = new TreeCache(uses);
+    const set = ComputedRecords(LogReading(log1, 100), RecordNumbers.of([1, 2, 3]));
+    foreach (node; [a, b, c])
+        cache.keep(node, set, true, 1);
+    cache.lend(c);
+    assert(cache.sheddable == set.bytes * 2, "all but the one lent");
+    assert(cache.shed(size_t.max, b) == set.bytes);
+    assert(cache.of(a) is null && cache.noRoom(a) > 0 && !cache.wantsWhole(a), "a given way: it stays in the trees");
+    assert(cache.of(b) !is null && cache.of(c) !is null, "the one spared, the one lent");
+    assert(cache.wantsWhole(b));
+}
+
