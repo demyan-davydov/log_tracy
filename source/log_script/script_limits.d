@@ -19,6 +19,7 @@ struct ScriptLimits
     //! groups (keys, steps of time) one pass of the engine may find: those of count_by (mcp/counts, maxGroupsDefault)
     size_t passGroups = 1_000_000;
     //! bytes one pass of the engine may build (PassGrowth), apart from valueBytes: a peak of a run is
-    //! its values, one pass and what is made of the pass after it
+    //! its values, one pass and what is made of the pass after it. A pass may weigh what it is about to
+    //! build too: the group of each record of a set before it reads one (LeasedLog.group)
     size_t passBytes = 256 << 20;
 }

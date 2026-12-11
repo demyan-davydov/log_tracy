@@ -4,8 +4,9 @@
 //! columns. Checked when made, resolved against the columns of a log by compile
 //! (CompiledGrouping): the bytes of the key of a record (log_core/column_key: the values as they
 //! are shown, its cells read back from them by log_algebra/cells.keyCells, once per group). The
-//! groups of a set, their numbers laid out by group from the group of each of its records
-//! (groupNumbers): a pure function, the fold that gives the groups is the log's
+//! records of the groups of a set laid out by group from the group of each of its positions
+//! (groupNumbers, keylessNumbers; GroupMark: no key, not decoded): pure functions, the fold that
+//! gives the groups is the log's
 //! (LogSource.group). What groupBy, distinct, topMessages and extract stand on.
 module log_algebra.grouping;
 
@@ -169,54 +170,74 @@ final class CompiledGrouping
     }
 }
 
-//! @returns the numbers of the records of each group of `chosen` (distinct numbers of groups,
-//!   below `groupCount`), in its order: `records` (ascending) are of the groups `groupOf` (one
-//!   each); the records of the groups not chosen left out. One buffer for all, each group a
-//!   slice of it: 4 bytes a record
-RecordNumbers[] groupNumbers(const(uint)[] records, const(uint)[] groupOf, const(uint)[] chosen,
-    size_t groupCount) pure nothrow
-in (records.length == groupOf.length)
+//! What the group of a position of a set (RecordGroups.groupAt) is when it is no group: numbers of groups are below
+//! `undecoded`
+enum GroupMark : uint
 {
-    auto placeOf = new size_t[groupCount]; // the place of a group in `chosen`, by its number
+    noKey = uint.max, //!< the record has no key: a group of an expression not found
+    undecoded = uint.max - 1, //!< the record could not be decoded: of no group, nor of the records without a key
+}
+
+//! @returns the numbers of the records of each group of `chosen` (distinct numbers of groups,
+//!   below `groupCount`), in its order: `numbers` are of a set, `groupAt` the group of each of
+//!   its positions or a GroupMark; the records of the groups not chosen, and the marked ones, left
+//!   out. One buffer for all, each group a slice of it: 4 bytes a record
+RecordNumbers[] groupNumbers(RecordNumbers numbers, const(uint)[] groupAt, const(uint)[] chosen,
+    size_t groupCount) pure nothrow
+in (numbers.length == groupAt.length)
+{
+    auto placeOf = new uint[groupCount]; // the place of a group in `chosen`, by its number
     placeOf[] = notChosen;
     foreach (i, g; chosen)
     {
         assert(g < groupCount, "a group chosen that is not there");
-        placeOf[g] = i;
+        placeOf[g] = cast(uint) i;
     }
-    return laidOut!(g => placeOf[g])(records, groupOf, chosen.length);
+    return laidOut!(g => g < groupCount ? placeOf[g] : notChosen)(numbers, groupAt, chosen.length);
 }
 
 //! @returns ditto, of every group of `groupCount`, by its number
-RecordNumbers[] groupNumbers(const(uint)[] records, const(uint)[] groupOf, size_t groupCount) pure nothrow
-in (records.length == groupOf.length)
+RecordNumbers[] groupNumbers(RecordNumbers numbers, const(uint)[] groupAt, size_t groupCount) pure nothrow
+in (numbers.length == groupAt.length)
 {
-    return laidOut!(g => size_t(g))(records, groupOf, groupCount);
+    return laidOut!(g => g < groupCount ? g : notChosen)(numbers, groupAt, groupCount);
 }
 
-private enum size_t notChosen = size_t.max;
+//! @returns the records of `numbers` whose positions `groupAt` marks GroupMark.noKey, in order
+RecordNumbers keylessNumbers(RecordNumbers numbers, const(uint)[] groupAt) pure nothrow
+in (numbers.length == groupAt.length)
+{
+    return laidOut!(g => g == GroupMark.noKey ? 0 : notChosen)(numbers, groupAt, 1)[0];
+}
 
-// The records laid out by the places `placeOf` gives their groups (notChosen: left out), `places` of them
-private RecordNumbers[] laidOut(alias placeOf)(const(uint)[] records, const(uint)[] groupOf, size_t places)
+private enum uint notChosen = uint.max;
+
+// The records of `numbers` laid out by the places `placeOf` gives the groups of their positions (notChosen: left
+// out), `places` of them
+private RecordNumbers[] laidOut(alias placeOf)(RecordNumbers numbers, const(uint)[] groupAt, size_t places)
 {
     import std.exception : assumeUnique;
 
     auto starts = new size_t[places + 1]; // first a count a place, then where each starts
-    foreach (g; groupOf)
+    foreach (g; groupAt)
         if (placeOf(g) != notChosen)
             ++starts[placeOf(g) + 1];
     foreach (i; 1 .. starts.length)
         starts[i] += starts[i - 1];
     auto buffer = new uint[starts[$ - 1]];
     auto next = starts[0 .. $ - 1].dup;
-    foreach (k, g; groupOf)
+    auto record = numbers.cursor; // the record of each position, beside its group
+    foreach (g; groupAt)
+    {
         if (placeOf(g) != notChosen)
-            buffer[next[placeOf(g)]++] = records[k];
+            buffer[next[placeOf(g)]++] = record.front;
+        record.popFront();
+    }
     immutable all = assumeUnique(buffer);
-    auto numbers = new RecordNumbers[places];
+    auto laid = new RecordNumbers[places];
     foreach (i; 0 .. places)
-        numbers[i] = RecordNumbers.ofSorted(all[starts[i] .. starts[i + 1]]);
-    return numbers;
+        laid[i] = RecordNumbers.ofSorted(all[starts[i] .. starts[i + 1]]);
+    return laid;
 }
 
 version (unittest)
@@ -364,31 +385,58 @@ unittest
     }
 }
 
-@("groupNumbers: the records of each chosen group, in the order of the groups and of their numbers")
-unittest
+version (unittest)
 {
-    immutable uint[] records = [1, 4, 5, 9, 12, 20];
-    immutable uint[] groupOf = [0, 1, 0, 0, 2, 1];
-    const all = groupNumbers(records, groupOf, [0, 1, 2], 3);
-    assert(all.length == 3);
-    assert(all[0].array == [1, 5, 9] && all[1].array == [4, 20] && all[2].array == [12]);
-    const some = groupNumbers(records, groupOf, [1], 3);
-    assert(some.length == 1 && some[0].array == [4, 20], "the records of the groups not chosen left out");
-    const reversed = groupNumbers(records, groupOf, [2, 0], 3);
-    assert(reversed[0].array == [12] && reversed[1].array == [1, 5, 9], "in the order chosen");
-    assert(groupNumbers(records, groupOf, [3], 4)[0].empty, "a group without records");
-    assert(groupNumbers(null, null, [0], 1)[0].empty && groupNumbers(records, groupOf, null, 3).length == 0);
+    import log_algebra.numbers : Run;
+
+    // A set and the group of each of its positions: records 1, 4, 5, 9, 12, 20, 21, 30 in groups 0, 1, 0, 0, 2, 1,
+    // no key, not decoded; the numbers written out, or as runs
+    private immutable uint[] someRecords = [1, 4, 5, 9, 12, 20, 21, 30];
+    private immutable uint[] someGroups = [0, 1, 0, 0, 2, 1, GroupMark.noKey, GroupMark.undecoded];
+
+    private RecordNumbers[] bothForms()
+    {
+        return [RecordNumbers.of(someRecords), RecordNumbers.ofRuns([Run(1, 1), Run(4, 5), Run(9, 9), Run(12, 12),
+            Run(20, 21), Run(30, 30)])];
+    }
 }
 
-@("groupNumbers: the records of every group, by the number of the group")
+@("groupNumbers: the records of each chosen group, in the order of the groups and of their numbers; marks left out")
 unittest
 {
-    immutable uint[] records = [1, 4, 5, 9, 12, 20];
-    immutable uint[] groupOf = [0, 1, 0, 0, 2, 1];
-    const all = groupNumbers(records, groupOf, 4);
-    assert(all.length == 4);
-    assert(all[0].array == [1, 5, 9] && all[1].array == [4, 20] && all[2].array == [12] && all[3].empty);
-    assert(groupNumbers(null, null, 0).length == 0);
+    foreach (numbers; bothForms)
+    {
+        const all = groupNumbers(numbers, someGroups, [0, 1, 2], 3);
+        assert(all.length == 3);
+        assert(all[0].array == [1, 5, 9] && all[1].array == [4, 20] && all[2].array == [12], "no key, not decoded: none");
+        const some = groupNumbers(numbers, someGroups, [1], 3);
+        assert(some.length == 1 && some[0].array == [4, 20], "the records of the groups not chosen left out");
+        const reversed = groupNumbers(numbers, someGroups, [2, 0], 3);
+        assert(reversed[0].array == [12] && reversed[1].array == [1, 5, 9], "in the order chosen");
+        assert(groupNumbers(numbers, someGroups, [3], 4)[0].empty, "a group without records");
+        assert(groupNumbers(numbers, someGroups, null, 3).length == 0);
+    }
+    assert(groupNumbers(RecordNumbers.init, null, [0], 1)[0].empty);
+}
+
+@("groupNumbers: the records of every group, by the number of the group; marks left out")
+unittest
+{
+    foreach (numbers; bothForms)
+    {
+        const all = groupNumbers(numbers, someGroups, 4);
+        assert(all.length == 4);
+        assert(all[0].array == [1, 5, 9] && all[1].array == [4, 20] && all[2].array == [12] && all[3].empty);
+    }
+    assert(groupNumbers(RecordNumbers.init, null, 0).length == 0);
+}
+
+@("keylessNumbers: the records marked of no key, not those not decoded")
+unittest
+{
+    foreach (numbers; bothForms)
+        assert(keylessNumbers(numbers, someGroups).array == [21]);
+    assert(keylessNumbers(RecordNumbers.init, null).empty);
 }
 
 @("CompiledGrouping: the cells of a key of broken UTF-16 are written with U+FFFD, not refused")

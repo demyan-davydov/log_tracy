@@ -49,7 +49,7 @@ bool scanMatches(T)(Records records, size_t from, size_t to, scope size_t delega
         (size_t lo, size_t hi, T[] found, ScanStop stop) {
             size_t n = 0;
             // A stop: this block is never delivered (givesUp is checked again before)
-            eachDecoded!((size_t record, ref const(LogMessage!wchar) msg) {
+            eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
                 if (anchors.has(record) || filter.matches(msg))
                     found[n++] = cast(T) record;
             })(records, from, lo, hi, messageAt, cancelled, stop, progress);
