@@ -120,12 +120,12 @@ private string description(Duration time, size_t tableRows)
         ~ "question, branch inside it and return everything you need at once ({total: s.count(), first: s.at(0), "
         ~ "top: s.topMessages(5)}); return when your judgement is needed. Calls are "
         ~ "synchronous, no await; no network or console, and no files but the logs it opens. "
-        ~ format!"It runs for %s at most, sharing the threads of the scans with the searches of all agents.\n"(timeText(time))
+        ~ format!"It runs for %s at most, sharing the threads of the scans with the programs of all agents.\n"(timeText(time))
         ~ "  logs(n)                    the log n (the id open_log and list_logs give): not a set; its records are "
         ~ "log.records(), all of them (log.records(from, to): those numbered [from, to), to excluded). Its properties: "
         ~ "number(), count() (how many records it has), growing() (more may come: a stream, a file written on "
-        ~ "or not read whole), firstRecordNumber() (of a stream, those before it are gone), columns() (as "
-        ~ "get_columns writes them: id, title, kind, time, values of a level or an enumeration), timeKind() (absolute, local, localnoyear, sinceboot, "
+        ~ "or not read whole), firstRecordNumber() (of a stream, those before it are gone), columns() ("
+        ~ "each with its id, title, kind, time, values of a level or an enumeration), timeKind() (absolute, local, localnoyear, sinceboot, "
         ~ "none), timeZone(), setTimeZone(minutes)\n"
         ~ "  openLog(\"/path/a.dlt\")      opens a log as open_log does, ~/ for the home folder: any log file of this "
         ~ "machine; it stays in the session, the answer names it with its id. A program opens 8 at most\n"
@@ -157,7 +157,7 @@ private string description(Duration time, size_t tableRows)
         ~ "read, not the log\n"
         ~ "  set.where(predicate)       the records of a set a predicate matches\n"
         ~ "  set.count()                how many records a set has: a plain number\n"
-        ~ "  col(\"id\")                  a column (get_columns tells the ids), with\n"
+        ~ "  col(\"id\")                  a column (log.columns() tells the ids), with\n"
         ~ "    .eq(v, {ignoreCase}), .contains(v, {ignoreCase}), .range(min, max), .matches(re(...))\n"
         ~ "  text(re(...))              a regular expression in the text of the record\n"
         ~ "  re(\"pattern\", \"flags\")     a regular expression of the portable dialect; flags i, s, m\n"
@@ -267,12 +267,12 @@ private string description(Duration time, size_t tableRows)
         ~ "isTimeComparable); times and tables found before stay as they were, sets hold. The zone is of the file "
         ~ "for the task, saved with its fields (a program whose fields are not saved keeps none); other tasks, "
         ~ "sessions and the app don't see it. A log written in UTC may take one "
-        ~ "too (a device that wrote its local time); one without a year or of a time since boot may not. Other "
-        ~ "tools (read_records, search, time_range) still write the time as the log does. Ask the user the zone, "
+        ~ "too (a device that wrote its local time); one without a year or of a time since boot may not. The rows of "
+        ~ "records in answers still write the time as the log does. Ask the user the zone, "
         ~ "don't guess it\n"
         ~ "  log.timeZone()             the zone of the log in minutes east of UTC: 0 for a log written in "
         ~ "UTC; null if none is given to a log of a local time, or it can't take one\n"
-        ~ "The times of records are written as other tools write them: in the zone of the user with its offset (a "
+        ~ "The times of records are written in the zone of the user with its offset (a "
         ~ "local time of a log, of no zone, without one); a time of a program and the times of a table in UTC, its durations in milliseconds. "
         ~ "A record set has no length or index: count() it, narrow it with where(), page it with slice(). The "
         ~ "answer of a set is its count, its first and last records, its records as intervals (for add_finding) and the "
@@ -1849,8 +1849,19 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
-    foreach (word; [".setTimeZone(", ".timeZone()", "minutes east of UTC", "read_records"])
+    foreach (word; [".setTimeZone(", ".timeZone()", "minutes east of UTC"])
         assert(tool.description.canFind(word), word);
+}
+
+@("run_script: its description names none of the tools that read records: a program reads them")
+unittest
+{
+    auto f = Fixture.make("description_tools");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search,"])
+        assert(!tool.description.canFind(going), going);
 }
 
 @("run_script: its description tells the spans: blocks, gapRuns, their methods, windows joined, kept by numbers")
