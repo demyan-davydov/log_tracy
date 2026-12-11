@@ -60,8 +60,20 @@ immutable(Cell)[] columnCells(ref const(LogMessage!wchar) msg, const(ColumnInfo)
     return keyCells(key.bytes);
 }
 
+//! @returns a rough weight of what keyCells makes of a key of `fields` columns (none: a template, one cell) and
+//!   `keyBytes` bytes, to weigh it before it is made: its array of cells, appended to one by one (room for two a
+//!   field at most, in a block of the GC: a power of two), and its texts (no more bytes than the key has)
+size_t keyCellsWeight(size_t fields, size_t keyBytes) pure nothrow @nogc
+{
+    import core.bitop : bsr;
+
+    const room = 2 * (fields > 0 ? fields : 1) * Cell.sizeof;
+    return (size_t(1) << (bsr(room - 1) + 1)) + keyBytes;
+}
+
 //! @returns the cells of the bytes of a key (log_core/column_key): a key is the values as they
-//!   are shown, so its cells are read back from it, its record not decoded again
+//!   are shown, so its cells are read back from it, its record not decoded again. Its memory:
+//!   keyCellsWeight
 immutable(Cell)[] keyCells(const(ubyte)[] bytes)
 {
     import log_algebra.table : NoValue;
@@ -275,4 +287,25 @@ unittest
     msg.beginRecord(); // the fields a record hasn't: no value
     writeColumnsKey(key, msg, testColumns, clock.offset);
     assert(keyCells(key.bytes) == columnCells(msg, testColumns, clock));
+}
+
+@("keyCellsWeight: no less than the cells of a key and the room of their array")
+unittest
+{
+    import core.memory : GC;
+    import log_core.column_key : KeyBytes, writeColumnsKey;
+
+    LogMessage!wchar msg;
+    msg.beginRecord();
+    msg.setText(0, "TAG");
+    {
+        auto builder = msg.payloadBuilder();
+        builder.appendUtf8("a payload of some length");
+    }
+    KeyBytes key;
+    writeColumnsKey(key, msg, testColumns, 0);
+    const cells = keyCells(key.bytes);
+    assert(cells.length == testColumns.length);
+    assert(keyCellsWeight(testColumns.length, key.bytes.length) >= GC.sizeOf(cells.ptr) + key.bytes.length / 2,
+        "the array as the GC holds it, and texts of at most the bytes of the key");
 }

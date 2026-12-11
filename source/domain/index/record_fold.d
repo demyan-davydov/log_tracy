@@ -1,7 +1,9 @@
 //! foldRecords: the records of a range of positions decoded in parallel blocks
 //! (utils/parallel_scan) and folded, each block into an accumulator of its own, the
 //! accumulators merged in the order of the blocks: a count by a value, the first and the
-//! last record of a group, without decoding the range again on one thread. It reads the
+//! last record of a group, without decoding the range again on one thread; foldRecordsAt
+//! tells the fold the position of each record too, for a caller that writes something at each
+//! position (the group of each record of a set: log_algebra/leased_log). It reads the
 //! records through Records only, from the threads of the pool, so the caller keeps them
 //! open until it returns (a lease, or the holder's own scan).
 module domain.index.record_fold;
@@ -42,6 +44,20 @@ bool foldRecords(A)(Records records, size_t from, size_t to, scope size_t delega
     scope bool delegate() cancelled, scope bool delegate(size_t done, ref A acc) merge, TaskPool pool = null,
     ScanProgress progress = null, ScanTurns turns = null)
 {
+    return foldRecordsAt!A(records, from, to, messageAt,
+        (ref A acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) { fold(acc, record, msg); },
+        cancelled, merge, pool, progress, turns);
+}
+
+//! @brief Folds the records of the positions [from, to) as foldRecords does, `fold(acc, position, record, msg)`
+//! told the position of each too (absolute, in [from, to)): a block may write the caller's memory of its own
+//! positions, which the merge of the block and of those after it sees (utils/parallel_scan.parallelFold). The
+//! `done` of `merge` is absolute too: the part of a block is [the `done` before, `done`), from `from` on
+bool foldRecordsAt(A)(Records records, size_t from, size_t to, scope size_t delegate(size_t position) messageAt,
+    scope void delegate(ref A acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) fold,
+    scope bool delegate() cancelled, scope bool delegate(size_t done, ref A acc) merge, TaskPool pool = null,
+    ScanProgress progress = null, ScanTurns turns = null)
+{
     import domain.index.block_loop : eachDecoded;
     import utils.parallel_scan : parallelFold, ScanStop;
 
@@ -51,8 +67,9 @@ bool foldRecords(A)(Records records, size_t from, size_t to, scope size_t delega
         (size_t lo, size_t hi, ScanStop stop) {
             A acc;
             // A stop: this block is never merged (givesUp is checked again before)
-            eachDecoded!((size_t record, ref const(LogMessage!wchar) msg) { fold(acc, record, msg); })(records, from,
-                lo, hi, messageAt, cancelled, stop, progress);
+            eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+                fold(acc, position, record, msg);
+            })(records, from, lo, hi, messageAt, cancelled, stop, progress);
             return acc;
         },
         (size_t done, ref A acc) => !records.givesUp(cancelled) && merge(from + done, acc), pool,
@@ -121,6 +138,52 @@ unittest
     const expected = iota(from, to).filter!(i => i % 7 == 0).array;
     assert(completed && lastDone == to);
     assert(all.count == expected.length && all.first == expected[0] && all.last == expected[$ - 1]);
+}
+
+@("foldRecordsAt: the fold is told the position of each record, absolute; a block may write at its own positions")
+unittest
+{
+    enum lines = 3 * scanBlockLength + 5;
+    auto records = storeOf(lines).records;
+    const from = 3, to = lines - 2;
+    auto recordAt = new uint[to]; // of the caller: each block writes the record of its positions
+    size_t lastDone = from;
+    bool sawAll = true;
+    const completed = foldRecordsAt!size_t(records, from, to, (size_t p) => to - 1 - p + from,
+        (ref size_t acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+            recordAt[position] = cast(uint) record;
+            ++acc;
+        },
+        () => false,
+        (size_t done, ref size_t acc) {
+            foreach (p; lastDone .. done)
+                sawAll &= recordAt[p] == to - 1 - p + from;
+            lastDone = done;
+            return true;
+        });
+    assert(completed && lastDone == to);
+    assert(sawAll, "the record of each position at that position, seen by the merge of its block");
+}
+
+@("foldRecordsAt: a record that can't be decoded is not folded, its position left as the caller wrote it")
+unittest
+{
+    import domain.index.test_store : unreadableStoreOf;
+
+    enum lines = 2 * scanBlockLength + 7;
+    auto records = unreadableStoreOf(lines).records;
+    auto folded = new bool[lines];
+    size_t count;
+    const completed = foldRecordsAt!size_t(records, 0, lines, (size_t p) => p,
+        (ref size_t acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+            folded[position] = true;
+            ++acc;
+        },
+        () => false, (size_t done, ref size_t acc) { count += acc; return true; });
+    assert(completed);
+    foreach (p, f; folded)
+        assert(f == (p % 10 != 3), "the unreadable ones, of a number ending in 3, not folded");
+    assert(count == lines - (lines + 6) / 10);
 }
 
 @("foldRecords: the progress counts the blocks folded to their end in any order, before the first is merged")

@@ -2,7 +2,8 @@
 // a process of its own (`log_tracy --mcp --headless` of an optimized build with the debug code, over stdio), its logs
 // opened and loaded, the footprint of the process sampled before and while one program runs
 // (`footprint`: phys_footprint, the dirty memory without the clean pages of the mapped log).
-// The plan and the results: docs/experiments/2026-12-04-script-passes-memory.md.
+// The plan and the results: docs/experiments/2026-12-04-script-passes-memory.md; the pairs P* of a counting
+// tool and the program giving the same: docs/experiments/2026-12-11-count-tools-vs-programs.md.
 // `node scripts/utils/script-passes.mjs --help` for the options.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -19,12 +20,13 @@ const usage = `Measures the memory of the passes of run_script programs on big l
   --log2 <file>  the second log, of the programs across logs (default: build/bench/passes-2.dlt)
   --program <f>  the program (default: build/<platform>-<arch>-plain/log_tracy: an optimized build
                  with the debug code, where --mcp --headless is; see the experiment note)
+  --repeat <n>   runs each scenario n times (default 1): the median of the seconds and of the pass
   --list         the scenarios
   --help         this text
 
 Takes the program as it is: build it first (the experiment note tells how). No scenario named: all.
 The table goes to stdout and to build/script-passes.md, the stderr of the processes to
-build/script-passes.log.`;
+build/script-passes.log, the answer of each scenario (its last run) to build/script-passes/<id>.json.`;
 
 // The scenarios: a program (logs(1), logs(2) are the two logs) or a call of a tool, and the logs it needs
 const scenarios = [
@@ -35,7 +37,21 @@ const scenarios = [
     { id: "A4", logs: 1, script: `return logs(1).records().distinct("app").count();`, what: "distinct of app" },
     { id: "A5", logs: 1, script: `return logs(1).records().slice(0, 900000).groupBy("payload").count();`,
         what: "groupBy of payload below the limit of groups" },
+    { id: "A6", logs: 1, script: `return logs(1).records().slice(0, 900000).distinct("payload").count();`,
+        what: "distinct of payload below the limit of groups" },
     { id: "K1", logs: 1, tool: ["count_by", { group_by: "payload" }], what: "count_by of payload (1M groups at most)" },
+    // A counting tool (Pn-tool) and the program giving the same (Pn-script)
+    ...pair("P1", "count_by of app", ["count_by", { group_by: "app" }], `return logs(1).records().groupBy("app");`),
+    ...pair("P2", "count_by of level", ["count_by", { group_by: "level" }], `return logs(1).records().groupBy("level");`),
+    ...pair("P3", "count_by of app of the errors",
+        ["count_by", { group_by: "app", filter: { include: [{ column: "level", check: "equals", value: "error" }] } }],
+        `return logs(1).records().where(col("level").eq("error")).groupBy("app");`),
+    ...pair("P4", "count_by of steps of 1 s", ["count_by", { group_by: "time:1s" }],
+        `return logs(1).records().histogram(1000, {origin: 0});`),
+    ...pair("P5", "top_messages of [0, 900000)", ["top_messages", { from: 0, to: 900000, limit: 10 }],
+        `return logs(1).records(0, 900000).topMessages(10);`),
+    ...pair("P6", "top_messages per app of [0, 900000)", ["top_messages", { from: 0, to: 900000, limit: 10, per: ["app"] }],
+        `return logs(1).records(0, 900000).topMessages(10, {per: "app"});`),
     { id: "T1", logs: 1, script: `return logs(1).records().around(0, 1).count();`, what: "around" },
     { id: "T2", logs: 2, script: `return logs(2).records().within(logs(1).records().around(1000, 1000)).count();`, what: "within across logs" },
     { id: "T3", logs: 2, script: `return logs(1).records().notFollowedBy(logs(2).records(), 1000).count();`, what: "notFollowedBy" },
@@ -46,6 +62,11 @@ const scenarios = [
     { id: "S3", logs: 1, script: `return logs(1).records().blocks(text(re("a")), text(re("e")), {key: "app"}).count();`,
         what: "blocks by a key" },
 ];
+
+/// Two scenarios of one question: the tool and the program
+function pair(id, what, tool, script) {
+    return [{ id: `${id}-tool`, logs: 1, tool, what }, { id: `${id}-script`, logs: 1, script, what: `${what}: the program` }];
+}
 
 /// A client of the process over its stdio
 class Client {
@@ -181,8 +202,8 @@ async function measure(program, scenario, paths, logStream) {
         if (after !== null && after > peak) peak = after;
         const said = answer.error ? `refused: ${answer.text.split("\n")[0]}`
             : answer.data?.value !== undefined ? String(answer.data.value) : answer.text.split("\n")[0];
-        return { id: scenario.id, what: scenario.what, records: records.join(" + "), load: loadSeconds.toFixed(1),
-            before: mb(before), peak: mb(peak), pass: mb(peak - before), seconds: seconds.toFixed(1), said };
+        return { id: scenario.id, what: scenario.what, records: records.join(" + "), load: loadSeconds,
+            before: before, peak: peak, pass: peak - before, seconds, said, chars: answer.text.length, answer };
     } finally {
         child.stdin.end();
         const killer = setTimeout(() => child.kill("SIGKILL"), 30000);
@@ -198,11 +219,13 @@ async function main() {
     const root = resolve(fileURLToPath(import.meta.url), "../../..");
     const paths = [resolve("build/bench/passes-1.dlt"), resolve("build/bench/passes-2.dlt")];
     let program = null;
+    let repeat = 1;
     const named = [];
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] === "--log1") paths[0] = resolve(argv[++i]);
         else if (argv[i] === "--log2") paths[1] = resolve(argv[++i]);
         else if (argv[i] === "--program") program = resolve(argv[++i]);
+        else if (argv[i] === "--repeat") repeat = Math.max(1, Number(argv[++i]) || 1);
         else if (argv[i].startsWith("--")) throw new BuildError(`unknown option ${argv[i]}: see --help`);
         else named.push(argv[i]);
     }
@@ -211,18 +234,26 @@ async function main() {
     program ??= join(targetPath({ release: false, arch: null }).replace(/-debug\/?$/, "-plain"),
         programName(process.platform));
     const chosen = named.length ? scenarios.filter((s) => named.includes(s.id)) : scenarios;
-    mkdirSync("build", { recursive: true });
+    mkdirSync("build/script-passes", { recursive: true });
     const log = [];
-    const head = "| | What | Records | Load s | Before MB | Peak MB | Pass MB | Seconds | Answer |\n|---|---|---|---|---|---|---|---|---|";
+    const head = "| | What | Records | Load s | Before MB | Peak MB | Pass MB | Seconds | Chars | Answer |\n|---|---|---|---|---|---|---|---|---|---|";
+    const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
     console.log(head);
     const rows = [];
     for (const scenario of chosen) {
         let row;
         try {
-            const r = await measure(program, scenario, paths, log);
-            row = `| ${r.id} | ${r.what} | ${r.records} | ${r.load} | ${r.before} | ${r.peak} | ${r.pass} | ${r.seconds} | ${r.said} |`;
+            const runs = [];
+            for (let k = 0; k < repeat; k++) runs.push(await measure(program, scenario, paths, log));
+            const r = runs[runs.length - 1];
+            const seconds = runs.map((x) => x.seconds);
+            const spread = repeat > 1 ? ` (${seconds.map((x) => x.toFixed(1)).join(", ")})` : "";
+            row = `| ${r.id} | ${r.what} | ${r.records} | ${median(runs.map((x) => x.load)).toFixed(1)} | ${mb(r.before)} `
+                + `| ${mb(median(runs.map((x) => x.peak)))} | ${mb(median(runs.map((x) => x.pass)))} `
+                + `| ${median(seconds).toFixed(1)}${spread} | ${r.chars} | ${r.said} |`;
+            writeFileSync(`build/script-passes/${scenario.id}.json`, JSON.stringify(r.answer, null, 1));
         } catch (e) {
-            row = `| ${scenario.id} | ${scenario.what} | | | | | | | FAILED: ${e.message} |`;
+            row = `| ${scenario.id} | ${scenario.what} | | | | | | | | FAILED: ${e.message} |`;
         }
         console.log(row);
         rows.push(row);

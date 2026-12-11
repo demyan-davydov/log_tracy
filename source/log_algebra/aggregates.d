@@ -5,14 +5,16 @@
 //! (extract); the values of some columns of a page of records (materialize); and the shaping
 //! of a table for output (sortBy, slice). Each reads the log of its set once (LogSource.group,
 //! timeCounts, edgeTime, rowsOf); a table keeps the caveats of the set (docs/stories/
-//! record-sets.md, section 15).
+//! record-sets.md, section 15). Memory: distinct by its groups (a key, its cells); groupBy, topMessages and
+//! extract the group of each record of the set too (4 bytes a record), groupBy its records laid out by group
+//! (4 more), topMessages the records and the cells of its n groups alone (docs/experiments/2026-12-11-count-tools-vs-programs.md).
 module log_algebra.aggregates;
 
 import log_algebra.caveats : Caveated, caveatsBy;
 import log_algebra.computed_records : ComputedRecords;
-import log_algebra.grouping : Grouping;
+import log_algebra.grouping : GroupMark, Grouping;
 import log_algebra.key : Key;
-import log_algebra.log_source : LogSources;
+import log_algebra.log_source : GroupKeep, LogSources, RecordGroup;
 import log_algebra.spans : SpanSet;
 import log_algebra.table : Table;
 import log_algebra.value : Elapsed, Moment, Number;
@@ -37,31 +39,31 @@ Caveated!Number count(const Caveated!SpanSet s)
 //! @throws CoreException: badArgument for a grouping the log can't take; logClosed; cancelled
 Caveated!Table groupBy(LogSources logs, const Caveated!ComputedRecords a, const Grouping grouping)
 {
-    return grouped("groupBy", logs, a, grouping, true);
+    return grouped("groupBy", logs, a, grouping, GroupKeep.records);
 }
 
 //! @returns a row a group: the cells of its key, `count`; no records kept; ditto
 Caveated!Table distinct(LogSources logs, const Caveated!ComputedRecords a, const Grouping grouping)
 {
-    return grouped("distinct", logs, a, grouping, false);
+    return grouped("distinct", logs, a, grouping, GroupKeep.counts);
 }
 
 // The groups of `a`, with their records or not
 private Caveated!Table grouped(string op, LogSources logs, const Caveated!ComputedRecords a, const Grouping grouping,
-    bool withRecords)
+    GroupKeep keep)
 {
-    import log_algebra.grouping : compile, groupNumbers;
-    import log_algebra.numbers : RecordNumbers;
+    import log_algebra.grouping : compile, groupNumbers, keylessNumbers;
     import log_algebra.table : Cell, CellType, Field, NoValue, TableBuilder;
 
     auto source = logs.of(a.value.reading.log.log, op);
     const compiled = compile(grouping, source.columns, source.reading.clock, op);
-    const groups = source.group(a.value, compiled, withRecords, op);
+    const groups = source.group(a.value, compiled, keep, op);
+    const withRecords = keep == GroupKeep.records;
     auto fields = compiled.fields ~ Field("count", CellType.integer);
     if (withRecords)
         fields ~= Field("records", CellType.records);
     auto builder = TableBuilder(fields.idup);
-    const numbers = withRecords ? groupNumbers(groups.keyedRecords, groups.groupOf, groups.groups.length) : null;
+    const numbers = withRecords ? groupNumbers(groups.numbers, groups.groupAt, groups.groups.length) : null;
     // Rows made not to be changed: the builder takes them without a copy
     foreach (i, ref g; groups.groups)
     {
@@ -75,7 +77,7 @@ private Caveated!Table grouped(string op, LogSources logs, const Caveated!Comput
         row[] = Cell(NoValue());
         row ~= Cell(cast(long) groups.keyless);
         if (withRecords)
-            row ~= Cell(ComputedRecords(groups.reading, RecordNumbers.ofSorted(groups.keylessRecords)));
+            row ~= Cell(ComputedRecords(groups.reading, keylessNumbers(groups.numbers, groups.groupAt)));
         builder.addRow(row);
     }
     return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
@@ -113,14 +115,18 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
         throw badArgument(op, "the column " ~ twice ~ " is named twice", "name each column of the sender once");
     auto source = logs.of(a.value.reading.log.log, op);
     const compiled = compile(Grouping.byTemplate(per), source.columns, source.reading.clock, op);
-    const groups = source.group(a.value, compiled, true, op);
-    // The numbers of the groups, in the order of their first records: a stable sort keeps it for a tie
-    auto chosen = allGroups(groups.groups.length);
+    uint[] chosen; // the n groups, chosen while the pass still has their keys: theirs alone get cells
+    const groups = source.group(a.value, compiled, GroupKeep.records, op, (const(RecordGroup)[] found) {
+        // The numbers of the groups, in the order of their first records: a stable sort keeps it for a tie
+        chosen = allGroups(found.length);
+        chosen.sort!((x, y) => least ? found[x].count < found[y].count : found[x].count > found[y].count,
+            SwapStrategy.stable);
+        if (chosen.length > n)
+            chosen = chosen[0 .. n];
+        return chosen;
+    });
     const all = groups.groups;
-    chosen.sort!((x, y) => least ? all[x].count < all[y].count : all[x].count > all[y].count, SwapStrategy.stable);
-    if (chosen.length > n)
-        chosen = chosen[0 .. n];
-    const numbers = groupNumbers(groups.keyedRecords, groups.groupOf, chosen, all.length);
+    const numbers = groupNumbers(groups.numbers, groups.groupAt, chosen, all.length);
     auto builder = TableBuilder((compiled.fields ~ [Field("count", CellType.integer), Field("records",
         CellType.records)]).idup);
     foreach (i, id; chosen)
@@ -167,11 +173,16 @@ private Caveated!Table extracted(LogSources logs, const Caveated!ComputedRecords
     enum op = "extract";
     auto source = logs.of(a.value.reading.log.log, op);
     const compiled = compile(byValue, source.columns, source.reading.clock, op);
-    const groups = source.group(a.value, compiled, true, op);
+    const groups = source.group(a.value, compiled, GroupKeep.records, op);
     static immutable fields = [Field("record", CellType.integer), Field("value", CellType.text)];
     auto builder = TableBuilder(fields);
-    foreach (i, record; groups.keyedRecords) // in the order of their numbers; a row not copied by the builder
-        builder.addRow([immutable Cell(long(record)), groups.groups[groups.groupOf[i]].cells[0]]);
+    auto record = groups.numbers.cursor; // the record of each position, beside its group
+    foreach (g; groups.groupAt) // in the order of their numbers; a row not copied by the builder
+    {
+        if (g < GroupMark.undecoded)
+            builder.addRow([immutable Cell(long(record.front)), groups.groups[g].cells[0]]);
+        record.popFront();
+    }
     return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
 }
 

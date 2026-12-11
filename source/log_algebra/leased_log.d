@@ -21,7 +21,7 @@ import log_algebra.tree_cache : TreeCache;
 import log_algebra.record_node : RecordNode;
 import log_algebra.key : CompiledKey, KeyKind;
 import log_algebra.grouping : CompiledGrouping;
-import log_algebra.log_source : Direction, KeyedTime, LogSource, TreeCount, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
+import log_algebra.log_source : CelledGroups, Direction, GroupKeep, KeyedTime, LogSource, TreeCount, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
     RecordRow, StepCount, TimeCounts, TimedRecord;
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
@@ -33,16 +33,14 @@ import std.parallelism : TaskPool;
 import utils.parallel_scan : ScanTurns;
 
 // What a block of LogSource.group folds into: its keys (KeyTable, its memory its own, numbered
-// in the block), the bytes of the key of a record, and with the records asked for, the number
-// of the key of each record
+// in the block), the bytes of the key of a record, how many have none (the group of each
+// position is written in the caller's array, not here)
 private struct GroupFold
 {
     import log_core.column_key : KeyBytes;
 
     KeyTable!() table;
     KeyBytes key; // of the record being folded: a buffer reused
-    uint[] keyed, keyless;
-    uint[] keys; // of each record of `keyed`: its number in `table`
     size_t keylessCount;
 }
 
@@ -73,7 +71,10 @@ struct PassGrowth
 {
     string where; //!< the operation of the script the pass is of
     size_t groups; //!< the keys or the steps of time it has found; 0 for a pass of no groups
-    size_t bytes; //!< of what it has built since it began: a rough count, the room of its arrays and tables
+    //! of what it has built since it began, or is about to build at once (before its fold, after it): a rough count,
+    //! the room of its arrays and tables
+    size_t bytes;
+    bool ofRecords; //!< `bytes` are what it keeps a record of its set, told before it reads one
 }
 
 //! What an evaluation scans with: given by its caller, the same for all its logs
@@ -84,8 +85,9 @@ struct ScanResources
     bool delegate() cancelled; //!< called from many threads; once true, it stays true; null: never
     //! told the growth of a pass that builds a value a record or a group (groups, times, marks, rows)
     //! after each block it merges, on the thread that runs the pass, one pass at a time; false
-    //! stops the pass as a cancel does (its room taken at once, `reserve`, is counted from the first
-    //! block on). Null: no one weighs it
+    //! stops the pass as a cancel does. A pass may tell it before its fold what it is about to take, and
+    //! after it what it is about to make (LogSource.group): false then stops it before it takes it; the
+    //! room another pass takes at once (`reserve`) is counted from its first block on. Null: no one weighs it
     bool delegate(in PassGrowth growth) grown;
     //! the turns the scans of the evaluation run in, a portion each, on the pool of the turn (`pool` is not used):
     //! the scans of AI agents take turns (mcp/agent_scans). Null: no turns, the scans run on `pool` in one go
@@ -351,13 +353,16 @@ final class LeasedLog : LogSource
         return MarkedRecords(reading, rows);
     }
 
-    override RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, bool withRecords,
-        string where)
+    override RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, GroupKeep keep,
+        string where, scope CelledGroups celled = null)
     {
-        import domain.index.record_fold : foldRecords;
-        import log_algebra.cells : keyCells;
+        import domain.index.record_fold : foldRecordsAt;
+        import log_algebra.cells : keyCells, keyCellsWeight;
+        import log_algebra.grouping : GroupMark;
         import log_algebra.log_ref : sharedReading;
+        import log_algebra.numbers : RecordNumbers;
         import log_core.log_message : LogMessage;
+        import std.array : uninitializedArray;
         import std.exception : assumeUnique;
 
         checkOpen(where);
@@ -365,57 +370,75 @@ final class LeasedLog : LogSource
         auto records = lease.records;
         const reading = sharedReading(set.reading, readingOf(records), where);
         const numbers = heldBy(set.numbers, reading);
+        const withRecords = keep == GroupKeep.records;
+        // What it is about to take, before it takes it: a set too big is refused unread
+        if (withRecords && !grown(where, 0, numbers.length * uint.sizeof, true))
+            throw stoppedReading(records, where);
+        // The group of each position: a block writes its own positions with the numbers of its keys, its merge
+        // turns them into those of `all`; a record not decoded keeps its mark
+        uint[] groupAt;
+        if (withRecords)
+        {
+            groupAt = uninitializedArray!(uint[])(numbers.length);
+            groupAt[] = GroupMark.undecoded;
+        }
         KeyTable!() all; // numbered by first records: blocks merge in order, keys numbered as they come
         uint[] map; // the numbers in `all` of the keys of a block; reused
-        uint[] keyed, keyless, groupOf;
         size_t keylessCount;
-        if (!foldRecords!GroupFold(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
-                (ref GroupFold acc, size_t record, ref const(LogMessage!wchar) msg) {
+        size_t merged = 0; // the positions merged so far: where the part of the next block begins
+        if (!foldRecordsAt!GroupFold(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
+                (ref GroupFold acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
                     if (!grouping.keyOf(msg, acc.key))
                     {
                         ++acc.keylessCount;
                         if (withRecords)
-                        {
-                            if (acc.keyless.capacity == 0)
-                                acc.keyless.reserve(scanBlockLength);
-                            acc.keyless ~= cast(uint) record;
-                        }
+                            groupAt[position] = GroupMark.noKey;
                         return;
                     }
                     bool fresh;
                     const id = acc.table.add(acc.key.bytes, record, fresh);
                     if (withRecords)
-                    {
-                        if (acc.keys.capacity == 0) // a block at once: not one allocation a record from every thread
-                        {
-                            acc.keyed.reserve(scanBlockLength);
-                            acc.keys.reserve(scanBlockLength);
-                        }
-                        acc.keyed ~= cast(uint) record;
-                        acc.keys ~= id;
-                    }
+                        groupAt[position] = id;
                 }, stopOf,
-                (size_t, ref GroupFold acc) {
+                (size_t done, ref GroupFold acc) {
                     const ids = mergedKeys(all, acc.table, map);
-                    foreach (ref id; acc.keys) // the numbers of the block in all of them
-                        id = ids[id];
-                    keyed ~= acc.keyed;
-                    groupOf ~= acc.keys;
-                    keyless ~= acc.keyless;
+                    assert(all.length <= GroupMark.undecoded, "a number of a group taken for a mark");
+                    if (withRecords)
+                        foreach (ref g; groupAt[merged .. done]) // its part in the numbers of all
+                            if (g < GroupMark.undecoded)
+                                g = ids[g];
+                    merged = done;
                     keylessCount += acc.keylessCount;
-                    return grown(where, all.length, all.memoryBytes + roomBytes(map) + roomBytes(keyed)
-                        + roomBytes(groupOf) + roomBytes(keyless));
+                    return grown(where, all.length, all.memoryBytes + roomBytes(map) + roomBytes(groupAt));
                 }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
-        // The cells of a key read back from its bytes, once a group: its record not decoded again
         auto groups = new RecordGroup[all.length];
         foreach (i, ref g; groups)
+            g = RecordGroup(all.count(cast(uint) i), cast(uint) all.first(cast(uint) i));
+        // The cells of the groups chosen, read back from the bytes of their keys while the keys are here: weighed
+        // before they are made
+        const chosen = celled is null ? null : celled(groups);
+        void eachChosen(scope void delegate(uint id) visit) // all of them, with no choice
         {
-            const id = cast(uint) i;
-            g = RecordGroup(all.count(id), cast(uint) all.first(id), keyCells(all.bytes(id)));
+            if (celled is null)
+                foreach (i; 0 .. groups.length)
+                    visit(cast(uint) i);
+            else
+                foreach (id; chosen)
+                {
+                    assert(id < groups.length, "a group chosen that is not there");
+                    visit(id);
+                }
         }
-        return RecordGroups(reading, groups, keylessCount, assumeUnique(keyed), assumeUnique(groupOf),
-            assumeUnique(keyless));
+
+        size_t cellBytes;
+        eachChosen((uint id) { cellBytes += keyCellsWeight(grouping.fields.length, all.bytes(id).length); });
+        if (!grown(where, all.length, all.memoryBytes + roomBytes(map) + roomBytes(groupAt) + roomBytes(groups)
+                + cellBytes))
+            throw stoppedReading(records, where);
+        eachChosen((uint id) { groups[id].cells = keyCells(all.bytes(id)); });
+        return RecordGroups(reading, groups, keylessCount, withRecords ? numbers : RecordNumbers.init,
+            assumeUnique(groupAt));
     }
 
     override TimeCounts timeCounts(const ComputedRecords set, long step, long origin, string where)
@@ -594,10 +617,10 @@ final class LeasedLog : LogSource
     }
 
     // Tells the growth of the pass `where`; false: it has to stop (ScanResources.grown)
-    private bool grown(string where, size_t groups, size_t bytes)
+    private bool grown(string where, size_t groups, size_t bytes, bool ofRecords = false)
     {
         auto grown = _resources.grown;
-        return grown is null || grown(PassGrowth(where, groups, bytes));
+        return grown is null || grown(PassGrowth(where, groups, bytes, ofRecords));
     }
 
     // Whether the evaluation was cancelled
@@ -974,7 +997,7 @@ unittest
 version (unittest)
 {
     import log_algebra.clock : LogClock;
-    import log_algebra.grouping : compile, CompiledGrouping, Grouping, groupNumbers;
+    import log_algebra.grouping : compile, CompiledGrouping, GroupMark, Grouping, groupNumbers, keylessNumbers;
 
     // A grouping of plain lines by template or by the word "seven"
     private const(CompiledGrouping) groupingOf(LeasedLog log, Grouping grouping)
@@ -990,20 +1013,20 @@ version (unittest)
     }
 }
 
-@("LeasedLog.group: groups by their first records, the cells of the key read from it, the records of each")
+@("LeasedLog.group: groups by their first records, the cells of the key read from it, the group of each position")
 unittest
 {
     auto t = TestLog(storeOf(3 * scanBlockLength)); // several blocks merged
-    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), true, "groupBy");
+    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.records, "groupBy");
     assert(groups.reading == t.log.reading && groups.groups.length == 2 && groups.keyless == 0);
     const seven = groups.groups[0], plain = groups.groups[1];
     assert(seven.first == 0 && textOf(seven.cells[0]) == "line # seven", "record 0 is a seven");
     assert(plain.first == 1 && textOf(plain.cells[0]) == "line #");
     const n = 3 * scanBlockLength;
     assert(seven.count == (n + 6) / 7 && plain.count == n - seven.count);
-    assert(groups.keyedRecords.length == n && groups.groupOf.length == n);
-    assert(groups.groupOf[0] == 0 && groups.groupOf[1] == 1 && groups.groupOf[7] == 0, "the group of each record");
-    const numbers = groupNumbers(groups.keyedRecords, groups.groupOf, [0], groups.groups.length);
+    assert(groups.numbers.length == n && groups.groupAt.length == n);
+    assert(groups.groupAt[0] == 0 && groups.groupAt[1] == 1 && groups.groupAt[7] == 0, "the group of each position");
+    const numbers = groupNumbers(groups.numbers, groups.groupAt, [0], groups.groups.length);
     assert(numbers[0].length == seven.count && numbers[0].at(1) == 7);
 }
 
@@ -1017,7 +1040,7 @@ unittest
     const n = 3 * scanBlockLength;
     auto t = TestLog(storeOf(n));
     const byTens = groupingOf(t.log, Grouping.byExtract(PortableRegex.parse(`line (\d+)\d{4}`), 1));
-    const groups = t.log.group(allOf(t.log), byTens, true, "groupBy");
+    const groups = t.log.group(allOf(t.log), byTens, GroupKeep.records, "groupBy");
     assert(groups.keyless == 10_000 && groups.groups.length == 4);
     foreach (i, ref g; groups.groups)
     {
@@ -1026,10 +1049,10 @@ unittest
         assert(textOf(g.cells[0]) == (i + 1).to!string && g.first == (i + 1) * 10_000, "by their first records");
         assert(g.count == (i < 3 ? 10_000 : n - 40_000));
     }
-    assert(groups.keyedRecords.length == n - 10_000 && groups.keyedRecords[0] == 10_000);
-    foreach (k, record; groups.keyedRecords)
-        assert(groups.groupOf[k] == record / 10_000 - 1, "one number a group, in every block");
-    const numbers = groupNumbers(groups.keyedRecords, groups.groupOf, [1], groups.groups.length);
+    assert(groups.groupAt.length == n);
+    foreach (k, g; groups.groupAt)
+        assert(g == (k < 10_000 ? GroupMark.noKey : k / 10_000 - 1), "one number a group, in every block");
+    const numbers = groupNumbers(groups.numbers, groups.groupAt, [1], groups.groups.length);
     assert(numbers[0].length == 10_000 && numbers[0].at(0) == 20_000 && numbers[0].at(9_999) == 29_999);
 }
 
@@ -1040,14 +1063,33 @@ unittest
 
     auto t = TestLog(storeOf(30));
     const byWord = groupingOf(t.log, Grouping.byExtract(PortableRegex.parse(`(seven)`), 1));
-    const groups = t.log.group(allOf(t.log), byWord, true, "groupBy");
+    const groups = t.log.group(allOf(t.log), byWord, GroupKeep.records, "groupBy");
     assert(groups.groups.length == 1 && groups.groups[0].count == 5 && textOf(groups.groups[0].cells[0]) == "seven");
-    assert(groups.keyless == 25 && groups.keylessRecords.length == 25 && groups.keylessRecords[0] == 1);
-    assert(groups.keyedRecords == [0, 7, 14, 21, 28]);
-    const counts = t.log.group(allOf(t.log), byWord, false, "distinct");
+    const keyless = keylessNumbers(groups.numbers, groups.groupAt);
+    assert(groups.keyless == 25 && keyless.length == 25 && keyless.at(0) == 1);
+    assert(groupNumbers(groups.numbers, groups.groupAt, 1)[0].array == [0, 7, 14, 21, 28]);
+    const counts = t.log.group(allOf(t.log), byWord, GroupKeep.counts, "distinct");
     assert(counts.groups.length == 1 && counts.groups[0].count == 5 && counts.keyless == 25);
-    assert(counts.keyedRecords.length == 0 && counts.groupOf.length == 0 && counts.keylessRecords.length == 0,
-        "no memory a record");
+    assert(counts.numbers.empty && counts.groupAt.length == 0, "no memory a record");
+}
+
+@("LeasedLog.group: a record that can't be decoded is of no group nor of those without a key, its position marked")
+unittest
+{
+    import domain.index.test_store : unreadableStoreOf;
+    import utils.portable_regex : PortableRegex;
+
+    auto t = TestLog(unreadableStoreOf(30)); // 3, 13 and 23 unreadable
+    const byWord = groupingOf(t.log, Grouping.byExtract(PortableRegex.parse(`(seven)`), 1));
+    const groups = t.log.group(allOf(t.log), byWord, GroupKeep.records, "groupBy");
+    assert(groups.groups.length == 1 && groups.groups[0].count == 5 && groups.keyless == 22, "30 - 5 - 3");
+    foreach (p; [3, 13, 23])
+        assert(groups.groupAt[p] == GroupMark.undecoded);
+    const keyless = keylessNumbers(groups.numbers, groups.groupAt);
+    assert(keyless.length == 22 && keyless.at(2) == 4, "1, 2, 4: the unreadable 3 left out");
+    assert(groupNumbers(groups.numbers, groups.groupAt, 1)[0].array == [0, 7, 14, 21, 28]);
+    const counts = t.log.group(allOf(t.log), byWord, GroupKeep.counts, "distinct");
+    assert(counts.groups[0].count == 5 && counts.keyless == 22, "counted alike without the records");
 }
 
 @("LeasedLog.group: a set written out, below its snapshot; another generation, cancelled as for a scan")
@@ -1058,14 +1100,31 @@ unittest
     LogReading shorter = t.log.reading;
     shorter.snapshot = 10;
     const set = ComputedRecords(shorter, RecordNumbers.of([2, 7, 9]));
-    const groups = t.log.group(set, byTemplate, true, "groupBy");
+    const groups = t.log.group(set, byTemplate, GroupKeep.records, "groupBy");
     assert(groups.reading.snapshot == 10 && groups.groups.length == 2 && groups.groups[0].first == 2);
-    assert(groups.keyedRecords == [2, 7, 9]);
+    assert(groups.numbers.array == [2, 7, 9] && groups.groupAt == [0, 1, 0], "a position a record of the set");
     LogReading anew = t.log.reading;
     ++anew.log.generation;
-    assert(errorOf(t.log.group(ComputedRecords.allBelow(anew, 30), byTemplate, true, "x")) == CoreErrorKind.logClosed);
+    assert(errorOf(t.log.group(ComputedRecords.allBelow(anew, 30), byTemplate, GroupKeep.records, "x"))
+        == CoreErrorKind.logClosed);
     t.cancel.on = true;
-    assert(errorOf(t.log.group(allOf(t.log), byTemplate, true, "x")) == CoreErrorKind.cancelled);
+    assert(errorOf(t.log.group(allOf(t.log), byTemplate, GroupKeep.records, "x")) == CoreErrorKind.cancelled);
+}
+
+@("LeasedLog.group: the cells of the groups chosen alone, the choice made of the groups whole, once")
+unittest
+{
+    auto t = TestLog(storeOf(3 * scanBlockLength));
+    size_t calls;
+    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.counts, "topMessages",
+        (const(RecordGroup)[] all) {
+            ++calls;
+            assert(all.length == 2 && all[0].count + all[1].count == 3 * scanBlockLength, "after the whole fold");
+            assert(all[0].cells.length == 0 && all[1].cells.length == 0, "no cells made yet");
+            return [uint(1)];
+        });
+    assert(calls == 1 && groups.groups.length == 2);
+    assert(groups.groups[0].cells.length == 0 && textOf(groups.groups[1].cells[0]) == "line #", "the chosen one only");
 }
 
 @("LeasedLog.timeCounts: the records of a set a step of time from an origin, in order; those without a time apart")
@@ -1622,7 +1681,7 @@ unittest
     assert(log.mark(old, [every], key, keys, "x").rows.map!(r => r.record).equal(left));
     assert(log.keyedTimesOf(old, key, "x").map!(r => r.record).equal(left));
     const groups = log.group(old, compileGrouping(Grouping.byTemplate(null), log.columns, log.reading.clock, "x"),
-        true, "x");
+        GroupKeep.records, "x");
     assert(groups.groups.length == 1 && groups.groups[0].count == 4 && groups.groups[0].first == 3);
     size_t counted;
     foreach (step; log.timeCounts(old, second, 0, "x").steps)
@@ -1663,9 +1722,18 @@ unittest
     import log_core.log_message : LogMessage;
 
     auto t = TestLog(storeOf(3 * scanBlockLength)); // 3 blocks: 3 reports
-    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), true, "groupBy");
-    assert(t.growth.told("groupBy", 3) && t.growth.reports[$ - 1].groups == groups.groups.length);
-    assert(t.growth.reports[$ - 1].bytes >= 3 * scanBlockLength * 2 * uint.sizeof, "a record and its group a record");
+    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.records, "groupBy");
+    // Before the fold, after each of the 3 blocks, after the fold
+    assert(t.growth.told("groupBy", 5) && t.growth.reports[$ - 1].groups == groups.groups.length);
+    assert(t.growth.reports[0].groups == 0 && t.growth.reports[0].bytes == 3 * scanBlockLength * uint.sizeof,
+        "before the fold: the group of each record it is about to keep");
+    assert(t.growth.reports[0].ofRecords && !t.growth.reports[1].ofRecords && !t.growth.reports[$ - 1].ofRecords,
+        "the report of the records of the set alone said so");
+    assert(t.growth.reports[$ - 1].bytes >= t.growth.reports[$ - 2].bytes
+        + groups.groups.length * (RecordGroup.sizeof + Cell.sizeof), "after the fold: the groups and their cells");
+    t.growth.reports = null;
+    t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.counts, "distinct");
+    assert(t.growth.told("distinct", 4), "nothing a record taken: no report before the fold");
     t.growth.reports = null;
     const columns = t.log.columns;
     immutable(Cell)[] rowOf(ref const(LogMessage!wchar) msg)
@@ -1704,10 +1772,19 @@ unittest
 unittest
 {
     auto t = TestLog(storeOf(3 * scanBlockLength));
-    t.growth.refused = 0;
-    assert(errorOf(t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), true, "groupBy"))
+    t.growth.refused = 1;
+    assert(errorOf(t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.records, "groupBy"))
         == CoreErrorKind.cancelled);
-    assert(t.growth.reports.length == 1, "no block merged after it");
+    assert(t.growth.reports.length == 2, "no block merged after it");
+    t.growth.reports = null;
+    t.growth.refused = 0;
+    assert(errorOf(t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.records, "groupBy"))
+        == CoreErrorKind.cancelled);
+    assert(t.growth.reports.length == 1 && t.growth.reports[0].groups == 0, "refused before the fold: no block merged");
+    t.growth.reports = null;
+    t.growth.refused = 4;
+    assert(errorOf(t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.records, "groupBy"))
+        == CoreErrorKind.cancelled, "refused after the fold, before the cells");
     auto timed = TestLog(canStore([1, 2, 4]));
     timed.growth.refused = 0;
     assert(errorOf(timed.log.timesOf(allOf(timed.log), "around")) == CoreErrorKind.cancelled, "its only block");
@@ -1721,7 +1798,8 @@ unittest
     scope (exit)
         pool.finish(true);
     auto log = new LeasedLog(testLog, store.lease, ScanResources(pool));
-    assert(log.group(allOf(log), groupingOf(log, Grouping.byTemplate()), true, "groupBy").groups.length == 2);
+    assert(log.group(allOf(log), groupingOf(log, Grouping.byTemplate()), GroupKeep.records, "groupBy").groups.length
+        == 2);
 }
 
 @("LeasedLog: every pass runs in portions when it has turns, the same answers, no turn kept")
@@ -1750,7 +1828,8 @@ unittest
     assert(lines.log.scanTree(sevensOf(allOf(lines.log)), null, noLimit, Direction.forward, "scan").numbers.array
         == multiplesOf7(0, 3 * scanBlockLength), "a scan finds what it finds on a pool");
     tookTurns("scan");
-    const groups = lines.log.group(allOf(lines.log), groupingOf(lines.log, Grouping.byTemplate()), true, "groupBy");
+    const groups = lines.log.group(allOf(lines.log), groupingOf(lines.log, Grouping.byTemplate()), GroupKeep.records,
+        "groupBy");
     assert(groups.groups.length == 2 && groups.groups[0].count == (3 * scanBlockLength + 6) / 7);
     tookTurns("group");
     immutable(Cell)[] rowOf(ref const(LogMessage!wchar) msg) => columnCells(msg, lines.log.columns, LogClock.init);

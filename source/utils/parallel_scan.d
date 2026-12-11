@@ -132,11 +132,15 @@ private bool scanWhole(T)(size_t length, size_t blockLength,
 //! into an accumulator of its own, merged on the calling thread in the order of the
 //! blocks, as a sequential fold would see them (the first and the last of something stay
 //! so). `fold(lo, hi, stop)` runs concurrently for different blocks, must only read
-//! shared state and returns what the block folded into; a long block checks `stop()` now
+//! shared state, except the caller's memory of its own positions [lo, hi), which it may
+//! write, and returns what the block folded into; a long block checks `stop()` now
 //! and then, as for parallelScan. `merge(done, folded)` runs on the calling thread, one
 //! block at a time in their order, as soon as the block and the ones before it are
 //! folded; `done` is the end of the block. It may take what `folded` holds (it is the
 //! block's own). It returns false to stop the fold: no block after it is merged then.
+//! The caller's memory a block writes: `merge(done, folded)` sees what the blocks up to
+//! `done` wrote; what a block not merged wrote is undefined; once parallelFold returns
+//! (complete, stopped or failed) no block writes.
 //! The blocks in flight are as for parallelScan: what is held is an accumulator per block
 //! in flight, whatever `length`. The accumulator of a block that is not merged (the fold
 //! stopped or failed) is dropped, overwritten by A.init, and every accumulator left is
@@ -740,6 +744,48 @@ unittest
         catch (Exception)
             assert(end == "failed");
         assert(atomicLoad(heldAccumulators) == 0, "an accumulator left to the GC: " ~ end);
+    }
+}
+
+@("parallelFold: blocks write the caller's memory at their positions, the merge sees it to done, none writes after")
+unittest
+{
+    import core.atomic : atomicLoad, atomicOp;
+    import core.thread : Thread;
+    import core.time : msecs;
+
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+
+    foreach (end; ["complete", "stopped", "failed"])
+    {
+        enum length = 2_000;
+        auto written = new uint[length]; // of the caller: each block writes its own positions
+        shared int running = 0;
+        size_t merged;
+        bool sawAll = true;
+        try
+            parallelFold!size_t(length, 100,
+                (size_t lo, size_t hi, ScanStop stop) {
+                    atomicOp!"+="(running, 1);
+                    foreach (i; lo .. hi)
+                        written[i] = cast(uint) i + 1;
+                    Thread.sleep(1.msecs); // the later blocks are still writing when the fold ends
+                    atomicOp!"-="(running, 1);
+                    return hi - lo;
+                },
+                (size_t done, ref size_t folded) {
+                    foreach (i; 0 .. done)
+                        sawAll &= written[i] == i + 1;
+                    if (end == "failed" && ++merged == 5)
+                        throw new Exception("broken");
+                    return end != "stopped" || ++merged < 5;
+                }, pool);
+        catch (Exception)
+            assert(end == "failed");
+        assert(sawAll, "the merge sees what the blocks up to done wrote: " ~ end);
+        assert(atomicLoad(running) == 0, "a block still writes after the fold returned: " ~ end);
     }
 }
 

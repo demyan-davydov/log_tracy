@@ -1284,7 +1284,15 @@ unittest
     bytes.passBytes = 16;
     const times = errorOf(run(`return logs(2).records().around(0, 1);`, bytes));
     assert(times.kind == ScriptErrorKind.memory && times.where == "around", times.message);
-    assert(times.message.startsWith("one pass took more than "), times.message);
+    assert(times.message.startsWith("one pass would take more than "), times.message);
+    import std.algorithm.searching : canFind;
+
+    ScriptLimits aRecord; // below the group of each record of the log: refused before the pass
+    aRecord.passBytes = uint.sizeof;
+    const records = errorOf(run(`return logs(1).records().groupBy("tag");`, aRecord));
+    assert(records.kind == ScriptErrorKind.memory && records.where == "groupBy", records.message);
+    assert(records.message.startsWith("one pass would take more than ") && records.hint.canFind("distinct()"),
+        "the group of each record weighed before the pass: " ~ records.hint);
 }
 
 @("runScript: the same passes within their limits run")

@@ -166,6 +166,47 @@ RecordStore storeOf(size_t lines)
     return storeOf(new TestSource(numberedLines(0, lines)));
 }
 
+//! Lines of plain text, but one that starts with "unreadable" is not decoded: a record a format finds and can't read
+final class UnreadableLines : imported!"log_core.text.text_format".TextFormat
+{
+    import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
+    import log_core.log_message : LogMessage, TimeKind;
+
+    private static immutable ColumnInfo[] _columns = [ColumnInfo("payload", "Text", ColumnKind.Payload)];
+
+    this() pure nothrow @nogc @safe
+    {
+        super(false);
+    }
+
+    override FormatInfo info() const pure nothrow @nogc => FormatInfo("unreadable", "Unreadable lines", "TXT");
+
+    override const(ColumnInfo)[] columns() const pure nothrow @nogc => _columns;
+
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+        => false;
+
+    protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
+    {
+        import std.algorithm.searching : startsWith;
+
+        msg.beginRecord();
+        return !text.startsWith("unreadable") && decodeAsPlainText(msg, text);
+    }
+}
+
+//! @returns a store of `lines` lines as storeOf(size_t) writes them, but those of a number ending in 3 unreadable
+//!   (UnreadableLines): "unreadable <i>"
+RecordStore unreadableStoreOf(size_t lines)
+{
+    import std.format : format;
+
+    string text;
+    foreach (i; 0 .. lines)
+        text ~= i % 10 == 3 ? format!"unreadable %s\n"(i) : numberedLines(i, i + 1);
+    return storeOf(new TestSource(text), new UnreadableLines());
+}
+
 //! @returns the lines `from` to `to` (excluded) as storeOf(size_t) writes them
 string numberedLines(size_t from, size_t to)
 {

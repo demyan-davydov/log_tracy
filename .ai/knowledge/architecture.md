@@ -225,8 +225,11 @@ ptable  ←  ptable_text  ←  ui
   log's own time: `inTimes` (windows in order and apart, else `internalFault`), `timesOf`
   (`TimedRecord`), `group` (`RecordGroups`: one fold, keys told apart by their bytes in a
   `KeyTable` a block, merged in order into one: groups numbered by their first records, the cells
-  of a key read back from its bytes once a group after the fold (`cells.keyCells`), the group of
-  each record (`groupOf`) only if the records are asked for), `timeCounts` (`TimeCounts`: the records of a set a step of time from
+  of a key read back from its bytes after the fold (`cells.keyCells`) of the groups the caller
+  chooses (`CelledGroups`: `topMessages` its first n; null: all), with `GroupKeep.records` the
+  group of each position of the set (`groupAt`, a `grouping.GroupMark` for no key or not decoded)
+  in one array the blocks write at their positions (`foldRecordsAt`) and their merges renumber),
+  `timeCounts` (`TimeCounts`: the records of a set a step of time from
   an origin, `utils/time_steps.stepOf`, by `foldTimes` into a `GroupTable`, no record decoded;
   those without a time a count), `rowsOf` (`RecordRow`: a row of cells a record of a set, made
   by a delegate on the threads of a fold from the record decoded, given in the order of the
@@ -249,7 +252,9 @@ ptable  ←  ptable_text  ←  ui
   progress, cancel, and `grown`: the passes that build a value a record or a group (`group`,
   `timeCounts`, `timesOf`, `keyedTimesOf`, `mark`, `rowsOf`) tell it their growth (`PassGrowth`:
   groups, rough bytes) after each block, on the thread of the pass, and stop as for a cancel on
-  false. The engine keeps no limit: the caller weighs the growth (`ScriptStop.grown`); a scan holds its own copy of the lease; a scan cut short is no error at
+  false; `group` tells too before the fold what it is about to take (4 bytes a record, `ofRecords`: the refusal
+  then suggests `distinct()`) and after it the cells it is about to make (`cells.keyCellsWeight`): what the pass builds itself, not what its caller makes of it
+  (the layout of `groupNumbers`, the rows of a table). The engine keeps no limit: the caller weighs the growth (`ScriptStop.grown`); a scan holds its own copy of the lease; a scan cut short is no error at
   its limit, `logClosed` for records lost or closing or the log let go by `close`, `roomNeeded` for a
   lease asked for its room (`Records.yields`), else `cancelled`), `predicate` (`Predicate`, a description: and, or, not over conditions
   (`ModelCondition`) and regexes of the portable dialect, checked when made and again by
@@ -301,8 +306,8 @@ ptable  ←  ptable_text  ←  ui
   (`Grouping`: by columns, a group of an expression (a `Key` in one role) or the template of the
   text with the columns of a sender `per`, checked when made; `compile` → `CompiledGrouping`:
   `keyOf`, the bytes of the key of a record, and the fields of its cells; `groupNumbers`, the
-  records of the groups chosen (or of all) laid out by the numbers of their groups, one buffer,
-  pure),
+  records of the groups chosen (or of all) laid out from the group of each position of a set and
+  its numbers, one buffer, and `keylessNumbers`, pure),
   `aggregates` (`count` of records or spans, the log not read; `groupBy` / `distinct` by a
   `Grouping` (rows by first records, the records without a key a last row of no key; `distinct`
   keeps no records), `topMessages` (templates, the most or the least, ties by first records, the
@@ -1211,7 +1216,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   - `foldRecords` (`record_fold`): the parallel fold of a range over `Records`, for another
     reader (a count by a value, the first and the last record of a group): each block folds
     into an accumulator of its own, merged in the order of the blocks (`parallelFold` of
-    `utils/parallel_scan`), so nothing is decoded again on one thread. A reader apart from
+    `utils/parallel_scan`), so nothing is decoded again on one thread; `foldRecordsAt` tells the
+    fold the position of each record too, and a block may write the caller's memory of its own
+    positions, which the merges of it and the blocks after it see (the contract of `parallelFold`:
+    no block writes once it returns). A reader apart from
     the window scans and folds on a pool of its own: on the shared one its blocks queue
     before those of an index, and closing a document waits for its index's scan;
   - `ProgressReporter` (`progress`): publishes the `PassProgress` of a pass, throttled;

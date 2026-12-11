@@ -28,6 +28,16 @@ import utils.portable_regex : PortableRegex;
 enum hasTrees = __traits(hasMember, LeasedLog, "scanTree");
 static if (hasTrees)
     import log_algebra.record_node : RecordNode;
+// A ref before GroupKeep tells group whether to keep the records by a bool
+enum hasGroupKeep = __traits(compiles, { import log_algebra.log_source : GroupKeep; });
+static if (hasGroupKeep)
+{
+    import log_algebra.log_source : GroupKeep;
+
+    enum counts = GroupKeep.counts, withRecords = GroupKeep.records;
+}
+else
+    enum counts = false, withRecords = true;
 
 void main(string[] args)
 {
@@ -97,25 +107,25 @@ void main(string[] args)
     }));
     writefln("  answer: %s records", found);
     writefln("group by extract id, no records (distinct): %s ms", best({
-        groups = log.group(all, byId, false, "distinct").groups.length;
+        groups = log.group(all, byId, counts, "distinct").groups.length;
     }));
     writefln("  answer: %s groups", groups);
     writefln("group by extract id, with records (groupBy): %s ms", best({
-        groups = log.group(all, byId, true, "groupBy").groups.length;
+        groups = log.group(all, byId, withRecords, "groupBy").groups.length;
     }));
     writefln("  answer: %s groups", groups);
     writefln("group by template, with records (topMessages): %s ms", best({
-        groups = log.group(all, byTemplate, true, "topMessages").groups.length;
+        groups = log.group(all, byTemplate, withRecords, "topMessages").groups.length;
     }));
     writefln("  answer: %s groups", groups);
     writefln("where failed, then group by extract id (two passes): %s ms", best({
         const base = matching(failedPredicate);
-        groups = log.group(base, byId, true, "groupBy").groups.length;
+        groups = log.group(base, byId, withRecords, "groupBy").groups.length;
     }));
     writefln("  answer: %s groups", groups);
     writefln("group by extract (failed) on all, with records: %s ms", best({
-        groups = log.group(all, compile(Grouping.byExtract(failedRe, 1), columns, reading.clock, "groupBy"), true,
-            "groupBy").groups.length;
+        groups = log.group(all, compile(Grouping.byExtract(failedRe, 1), columns, reading.clock, "groupBy"),
+            withRecords, "groupBy").groups.length;
     }));
     writefln("  answer: %s groups", groups);
 }
