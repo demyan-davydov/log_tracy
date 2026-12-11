@@ -110,8 +110,7 @@ ptable  ←  ptable_text  ←  ui
   are grouped by: `column_key` (the bytes of a key, `KeyBytes`: the values of some columns, or the
   template of the text and the values of the sender, as they are shown, a tag before each value
   and a length before each text, `writeColumnsKey` / `writeMessageKey`; two keys are equal when
-  their bytes are, the hash of the bytes only picks a place; `columnsKey` / `messageKey`: that
-  hash, of a buffer of each thread), the values of a condition as a model writes them:
+  their bytes are, the hash of the bytes only picks a place), the values of a condition as a model writes them:
   `condition_values`, the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
@@ -129,9 +128,9 @@ ptable  ←  ptable_text  ←  ui
   given with); stores of records in memory for the tests of readers (`domain/index/test_store`,
   unittests only: a source that grows and may be lost, `RingMemory` of a stream's ring, `storeOf`); the time of a record in a time column
   (`domain/time_column`: `TimeColumn.find` by id or the first Time column, `log_core/column_lookup.firstTimeColumn`, why there is none
-  as `NoTimeColumn`; `mcp/time_text.timeColumnOf` turns that into the model's error); the search
+  as `NoTimeColumn`); the search
   of records by their time (`domain/time_search.TimeSearch`: in order or not, the first record at
-  or past a time, the runs of records that may hold a span, `RecordRun`; on the axis, the first
+  or past a time; on the axis, the first
   Time column, `axis`: `edgeTime` (of the first or the last record with a time of a run, `Edge`:
   its whole blocks by the summary, the records around them by `timeOf`), and `spanRuns`,
   the runs holding windows of time (`TimeInterval`, both of its times in: a window [from, end) is
@@ -140,7 +139,7 @@ ptable  ←  ptable_text  ←  ui
   cross a window; without a summary all to check: no sample trusted), over the time summary
   of the records when it is of the column asked (`Records.timeBlocks`, the times by
   `Records.timeOf`, no decoding), over a sample and decoded records otherwise. What reads
-  records by time (`mcp/time_range`, the record sets) calls it. `Records.growing` of a lease:
+  records by time (the record sets) calls it. `Records.growing` of a lease:
   more records could come after these when it was taken (bytes not split yet, a source not
   complete), taken by `RecordStore.lease` on the holder's thread, which polls the source: the
   one definition of a growing log. Knows formats only through `LogFormat`,
@@ -399,11 +398,10 @@ ptable  ←  ptable_text  ←  ui
   timestamp of DLT, read by a `where` of the column (and a slice for the first or the last) and one cell
   of `materialize`, no operation of its own; `timeRangeBootMs` likewise, [from, to), both bounds up to whole units of the column),
   `isTimeComparable(a, b)` (`log_algebra/clock.aligned`; `LogClock.utc`). Time slices given by
-  two times (`timeRange`, `timeRangeBootMs`, `timeWindow`, the tool `time_range`) and the windows
-  of `around` are [from, to), and so are slices by record numbers (`records(from, to)`, `from` and
-  `to` of `search`, `count_by`, `top_messages` and of the answer of `time_range`): one rule in the
-  whole API. Lists of records, in and out (`read_records`, `add_finding`, `list_findings`, the ids
-  of `search`, "Selected:" of `list_logs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
+  two times (`timeRange`, `timeRangeBootMs`, `timeWindow`) and the windows
+  of `around` are [from, to), and so are slices by record numbers (`records(from, to)`): one rule in the
+  whole API. Lists of records, in and out (`add_finding`, `list_findings`, the intervals of a record set
+  answered, "Selected:" of `list_logs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
   interval is written half-open, inside it stays closed; the dash and `[a, b]` are refused with
   the form to write). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
@@ -420,8 +418,8 @@ ptable  ←  ptable_text  ←  ui
   it, the values it has stay (a `snapshot()` that is a slice of a bigger set's numbers
   (`RecordNumbers.isPart`) is a copy of its own, so that set is let go); its records are `log.records()` (or `records(from, to)`,
   one check with `set.records` in `script_sets.numbered`), its properties its methods (`number`,
-  `count` as `records().count()`, `growing`, `firstRecordNumber`, `columns` and `timeKind` written
-  as `get_columns` writes them: `log_core/log_format.columnKindName`, `log_core/log_message.timeKindName`),
+  `count` as `records().count()`, `growing`, `firstRecordNumber`, `columns` (with the `values` of a level
+  or an enumeration) and `timeKind`, named by `log_core/log_format.columnKindName`, `log_core/log_message.timeKindName`),
   and a method of a set called on it a wrong argument that says `records()` (`setOnlyMethods`, held to
   the class of a set by a test); `set.log()` is the log of a set; a log returned or written as
   JSON is refused. `log.setTimeZone(minutes)` gives the log the zone its times are written in
@@ -469,8 +467,8 @@ ptable  ←  ptable_text  ←  ui
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
   surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
-  (`mcp/log_tools`, `mcp/read_records`, `mcp/search`, `mcp/time_range`, `mcp/counts` with
-  `count_by` and `top_messages`, `mcp/attachments` (the files sent in a log: listed by
+  (`mcp/log_tools`: `open_log`, `list_logs`, `close_log`; the records are read by the programs of
+  `run_script` alone; `mcp/attachments` (the files sent in a log: listed by
   `Document.attachments`, read on the call's thread through `Document.openAttachment` (a hold of
   the log from the start of each file, closed once read), their kind by `utils/file_kind`, a log by
   `formats/registry.detectStructuredFormat`; saved by `utils/whole_file`), `mcp/findings`
@@ -513,15 +511,15 @@ ptable  ←  ptable_text  ←  ui
   error, what the program wrote and the zones it gave are saved at once by `TaskFields.commit` (versions the same,
   the task not closed, the limit kept) or none (`mcp/script_answer.noteSaving` says which; `noteRest` how to read
   the rest of a field returned as it is). `create_task`, `list_tasks` (stale by `logsOf`: a set, a record or a
-  table of sets of a log closed or read anew) and `close_task` are `mcp/task_tools`; the records a scanning
-  tool selects, `mcp/record_range` (`RecordQuery.last` is the `to` given less one; `recordsText`
-  writes a slice of records as `[#from, #to)`), with its query compiled into the rules of the filters by
-  `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
+  table of sets of a log closed or read anew) and `close_task` are `mcp/task_tools`; records named in answers,
+  `mcp/record_range` (`recordsText` writes a slice of records as `[#from, #to)`, `rangesData` intervals as
+  `[[from, to], ...]`); arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
-  written and read back by `mcp/time_text` (a time of the axis as UTC for the answers of
+  written by `mcp/time_text` (a time of the axis as UTC for the answers of
   `run_script` is `utils/iso_time.isoUtcText`, which `Time.toJSON` of a program calls too, and an
-  absolute time of `timeText` is written by `utils/iso_time` as well: one writer, so the model reads one time one way; the rules and the search of a tab of the user
-  written as such a query: `rulesQuery`, `markersQuery`, `chipsQuery`); the state of the app
+  absolute time of `timeText` is written by `utils/iso_time` as well: one writer, so the model reads one time one way; the rules, markers and search of a tab of the user
+  told in words by `mcp/tab_words`: `rulesText`, `markersText`, `chipsText`, a program filtering as the tab does
+  with its own `where`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
   records selected, given by the window, read on the store's thread only while shared (but
   `rememberedLog`, which is no state of the user): a tab's id is a log of `SessionLogs`, the same
@@ -591,39 +589,18 @@ ptable  ←  ptable_text  ←  ui
   (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
   endpoint file, then the tabs and the store close.
   The store's thread calls nothing of `SessionLogs` but `closeAll` after `refuse`: a call holds
-  its lock while it waits for the store. A long scan is a job (`mcp/jobs`: opaque key, bounded
-  `await` of a call, cancelled by `close_log`, a new generation, idleness, the end, a call
-  cancelled; stopped and let go when the ring needs its room (`JobWork.yields`): its call answers
-  what was found, `stopped` in the data, or `logs.roomError` if nothing was); its thread waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
+  its lock while it waits for the store. A program waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
   the settings: half the cores, the lowest priority, full speed by default), the scans of every
   session taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
-  admitted at once (`maxRuns`; up to 2 more while runs wait for a log: `AgentScans.maxWaiting`, above). `mcp/run_script` is no job: its program is a run of its own, its call waiting;
-  a scan of a run takes a turn per portion, so a short question doesn't wait for a long scan. A call asks its
-  job the same way in every tool (`mcp/job_call.callJob`: pick up or prepare and start, wait,
-  errors, answer); the work of a job is a `ToolWork` with a lock of its own over what it found:
-  `PreparedSearch` (numbers found, keyed by `SearchQuery.scanKey`, answered from any start
-  within it: a continuation picks it up, not once it is `behind` the records of a growing log), `PreparedCount` (a count: records folded by
-  `domain/index/record_fold` into tables of groups, `utils/group_table`, a group by
-  `log_core/column_key` or a step of time (`utils/time_steps.stepOf`), keyed by the count
-  and its whole range; one count of a session at a time, `Jobs.cancelUnheld`; a count of all
-  of a range that may go on (`PreparedRange.openEnd`: the log loads, a stream goes on) leaves its table, when its job goes, in the session's
-  `CountStates` (two at most, by `CountQuery.stateKey`: the key but `partial`), and the next
-  count of the key, once more is loaded, takes it and counts only the records after it; its
-  `fits` compares with the records loaded taken by the call before any lock), `SpanScan`
-  (time_range scanned exactly: a time since boot, a duration column, a log out of order, or
-  with long runs without a time and no summary; only the runs of records `TimeSearch.crossing`
-  gives, runs closer than a block of a scan joined, the records with a time of the blocks
-  skipped merged in as outside; a moment in order is a binary search on the call's thread, no
-  job. time_range asks for the summary of the log: a call before it is built goes by a sample).
+  admitted at once (`maxRuns`; up to 2 more while runs wait for a log: `AgentScans.maxWaiting`, above): its program is
+  a run of its own, its call waiting; a scan of a run takes a turn per portion, so a short question doesn't wait for a
+  long scan. No call goes on in the background: what does not end in the call's time answers an error (MCP tasks of
+  the protocol, later: `docs/backlog.md`).
+
   `mcp/log_session.LogSession` makes the parts of one session and ends them in order (refuse
-  the calls waiting for the store, end the calls, end the jobs, let what the counts left go,
-  let the logs go); `close_log` cancels the jobs of the log, then forgets its count states. Locks: not
-  `SessionLogs`' while calling `Jobs`, not `Jobs`' while calling the store or letting a lease
-  go; the one nesting is `Jobs` → the lock of a job's work (a pickup's `fits`), a leaf;
-  `add_finding` reads `SessionLogs`, then adds to `Findings`, never one under the other;
-  `CountStates`' lock is a leaf, taken outside `Jobs`' (a work's close, a count's seed).
-  An ended job waits on its own thread to be picked up, at most the idle time.
+  the calls waiting for the store, end the calls, let the logs go). Locks: `add_finding` reads `SessionLogs`, then
+  adds to `Findings`, never one under the other.
   `newLogServer` makes the server of this machine (home folder, zone, the instructions for the
   model). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
   its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and
@@ -644,7 +621,7 @@ ptable  ←  ptable_text  ←  ui
   `app.mjs` (drives a copy of the app through the debug channel), `mcp-smoke.mjs` (the MCP
   adapter over stdio, as a client), `screenshot.mjs`,
   i18n extraction, benchmarks (`bench_rows.d`, `bench_index.d`, those of the record sets:
-  `bench_exact_keys.d`, `bench_group_extract.d`, `bench_key_bytes.d`). They run from the project
+  `bench_exact_keys.d`, `bench_group_extract.d`, `bench_time_summary.d`). They run from the project
   root wherever they are called from (`gen-log` runs the generator in the caller's folder:
   the path of a log is the user's). The pure part of `build.mjs` is tested by
   `tests/js/build-script.test.mjs`, the filter of `--brief` by `tests/js/build-output-filter.test.mjs`; Linux and Windows `dist` were not tried on those systems
@@ -1228,7 +1205,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     block of the summary folded from the times of its records, `Records.timeOf`, in parallel,
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
-    the MCP tools time_range and run_script ask it with their lease, `SessionLogs.leaseForTime`), and only in a
+    the MCP tool run_script asks it with its lease, `SessionLogs.leaseForTime`), and only in a
     pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
     `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
     document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the

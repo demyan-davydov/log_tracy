@@ -1299,9 +1299,9 @@ unittest
     t.host.share(true);
     assert(t.state()["sharing"].boolean && t.host.takeChanged(), "said, marked");
     assert(post(port, id, list).canFind("Tabs of the user"));
-    const columns = post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name":`
-        ~ ` "get_columns", "arguments": {"log": ` ~ tabId.to!string ~ `}}}`);
-    assert(!columns.canFind("isError"), columns);
+    const attachments = post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name":`
+        ~ ` "list_attachments", "arguments": {"log": ` ~ tabId.to!string ~ `}}}`);
+    assert(!attachments.canFind("isError"), attachments);
     waitFor(() => t.host.sessionsJson().canFind(`"path":"` ~ log));
     assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the session holds the tab");
 

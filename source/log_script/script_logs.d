@@ -1,6 +1,6 @@
 //! The logs of a program: logs(n) gives the log n (Log), not a set of its records. Its records
 //! are records() (or records(from, to): numbered [from, to)), and its properties are its methods:
-//! number, count, growing, firstRecordNumber, columns (as get_columns writes them), timeKind and
+//! number, count, growing, firstRecordNumber, columns (id, title, kind, time, values), timeKind and
 //! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
 //! UTC; null: as the log says), timeZone() reads it. The host notes it for the task of the run, which keeps it for
 //! its next programs if the run's fields are saved (ScriptHost.zoneGiven), and the log reads its times by it from then on (LogSource.reclock); what
@@ -169,7 +169,7 @@ package Value firstRecordNumberMethod(Context context, ref JsLog self, scope Val
     });
 }
 
-// The columns of a log as get_columns writes them (mcp/log_tools): id, title, kind, the time of a
+// The columns of a log: id, title, kind, the time of a
 // time column, the values of a level or an enumeration
 package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
 {
@@ -204,7 +204,7 @@ package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
     });
 }
 
-// How a log reads its time, as get_columns writes the time of a column: absolute, local,
+// How a log reads its time: absolute, local,
 // localnoyear, sinceboot, none (a log of no time)
 package Value timeKindMethod(Context context, ref JsLog self, scope Value[] args)
 {
@@ -522,7 +522,7 @@ unittest
     assert(numberOf(run(`return logs(2).growing() ? 1 : 0;`)) == 1, "a stream");
 }
 
-@("columns: of a log as get_columns writes them: id, title, kind; the time of a time column")
+@("columns: of a log: id, title, kind; the time of a time column")
 unittest
 {
     const code = `const c = logs(1).columns(); const t = c.find(x => x.kind === "time");`
@@ -532,7 +532,7 @@ unittest
     assert(numberOf(run(code)) > 3);
 }
 
-@("columns: the values of a level or an enumeration, as get_columns writes them")
+@("columns: the values of a level or an enumeration")
 unittest
 {
     const code = `const level = logs(1).columns().find(x => x.kind === "level");`
@@ -540,7 +540,7 @@ unittest
     assert(run(code).result.text == "fatal,error,warn,info,debug,verbose|true", run(code).result.text);
 }
 
-@("timeKind: how a log reads its time, as get_columns writes it")
+@("timeKind: how a log reads its time")
 unittest
 {
     foreach (log, expected; ["1": "localnoyear", "2": "absolute", "3": "sinceboot", "4": "local"])

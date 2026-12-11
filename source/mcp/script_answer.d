@@ -11,11 +11,10 @@ import log_script.script_error : ScriptError;
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
 import mcp.logs : LogInfo;
-import mcp.record_text : answerBudget;
 import mcp.script_logs : ScriptLogs;
 import mcp.script_answer_kinds : leafAnswer;
 import mcp.script_answer_structure : structureAnswer;
-import mcp.session : ToolResult;
+import mcp.session : answerBudget, ToolResult;
 import std.datetime.timezone : TimeZone;
 
 //! The clock a run read the log `log` by (LogClock), read as its time column

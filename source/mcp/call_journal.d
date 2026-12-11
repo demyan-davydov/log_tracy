@@ -189,8 +189,8 @@ unittest
     CallJournal journal;
     const t = Clock.currTime;
     journal.started("1", "open_log", `path="/a.log"`, t);
-    journal.started("2", "search", `log=1, regex="x"`, t);
-    journal.started("3", "read_records", "log=1", t);
+    journal.started("2", "run_script", `task="q", script="return 1;"`, t);
+    journal.started("3", "list_logs", null, t);
     journal.ended("1", CallState.done, null, t + 30.msecs);
     journal.ended("2", CallState.failed, "no log with id 1\nmore", t + 5.msecs);
     journal.ended("9", CallState.done, null, t); // no such call
@@ -214,7 +214,7 @@ unittest
     CallJournal journal;
     const t = Clock.currTime;
     foreach (i; 0 .. CallJournal.capacity + 5)
-        journal.started(i.to!string, "search", null, t);
+        journal.started(i.to!string, "list_logs", null, t);
     const e = journal.entries;
     assert(e.length == CallJournal.capacity);
     assert(e[0].id == 6 && e[$ - 1].id == CallJournal.capacity + 5, "the oldest went");

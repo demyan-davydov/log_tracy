@@ -84,7 +84,7 @@ logic needs in types.
 - Never change a format's `id`: settings refer to it.
 - ldc for Windows (`check-windows`) aborts with "Broken module found" on a `synchronized`
   block inside `scope (exit)` / `scope (failure)`: lock there with a `nothrow` helper
-  (`lock_nothrow`, `unlock_nothrow`), as `mcp/jobs` does.
+  (`lock_nothrow`, `unlock_nothrow`), as `mcp/session` does.
 - `scanRecords` must keep resuming and leaving an incomplete last record for a later call.
 - A pointer `in` gives into a map (built-in AA or `ptable/memory` `HashMap`) is not valid after anything adds to the map:
   it may grow and move its slots. Copy the value out first (`RowCache.entry`: a segfault on a long drag up, 2026-11-18).

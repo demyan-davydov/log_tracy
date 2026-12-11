@@ -11,7 +11,6 @@ module log_core.column_key;
 
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
-import utils.hash64 : KeyHash;
 
 //! The tags of the values of a key
 enum KeyTag : ubyte
@@ -158,27 +157,6 @@ void writeMessageKey(ref KeyBytes key, ref const(LogMessage!wchar) msg, const(Co
     writeValues(key, msg, columns, timeOffset);
 }
 
-//! @returns the hash of the key of the values of `columns` of the record `msg` (a buffer of the
-//!   thread its own); any thread
-KeyHash columnsKey(ref const(LogMessage!wchar) msg, const(ColumnInfo)[] columns)
-{
-    import utils.hash64 : hashOf;
-
-    static KeyBytes scratch; // of each thread
-    writeColumnsKey(scratch, msg, columns);
-    return hashOf(scratch.bytes);
-}
-
-//! @returns the hash of the key of the template of the text of `msg` and of `columns`; ditto
-KeyHash messageKey(ref const(LogMessage!wchar) msg, const(ColumnInfo)[] columns)
-{
-    import utils.hash64 : hashOf;
-
-    static KeyBytes scratch;
-    writeMessageKey(scratch, msg, columns);
-    return hashOf(scratch.bytes);
-}
-
 // The values of `columns` of `msg`, appended to `key`
 private void writeValues(ref KeyBytes key, ref const(LogMessage!wchar) msg, const(ColumnInfo)[] columns,
     long timeOffset)
@@ -322,46 +300,6 @@ version (unittest)
         builder.appendUtf8(text);
         builder.storePayload();
     }
-
-    private KeyHash keyOf(string a, string b, long pid, LogLevel level, const(ColumnInfo)[] columns)
-    {
-        LogMessage!wchar msg;
-        make(msg, a, b, pid, level, "text");
-        return columnsKey(msg, columns);
-    }
-}
-
-@("columnsKey: the same values the same key, other values another")
-unittest
-{
-    const ab = testColumns[0 .. 2];
-    assert(keyOf("x", "y", 1, LogLevel.Info, ab) == keyOf("x", "y", 2, LogLevel.Warn, ab), "other columns don't count");
-    assert(keyOf("x", "y", 1, LogLevel.Info, ab) != keyOf("x", "z", 1, LogLevel.Info, ab));
-    assert(keyOf("ab", "c", 1, LogLevel.Info, ab) != keyOf("a", "bc", 1, LogLevel.Info, ab), "texts split otherwise");
-    assert(keyOf("x", "y", 7, LogLevel.Info, testColumns[2 .. 3]) != keyOf("x", "y", 8, LogLevel.Info, testColumns[2 .. 3]));
-}
-
-@("columnsKey: values of different kinds hash apart")
-unittest
-{
-    const pid = testColumns[2 .. 3], level = testColumns[3 .. 4];
-    assert(keyOf("x", "y", LogLevel.Warn, LogLevel.Warn, pid) != keyOf("x", "y", LogLevel.Warn, LogLevel.Warn, level));
-}
-
-@("messageKey: the same message with other numbers, by the same columns, has the same key")
-unittest
-{
-    LogMessage!wchar msg;
-    const a = testColumns[0 .. 1];
-    make(msg, "x", "y", 1, LogLevel.Info, "Retry 3 of 5 for id=48716");
-    const first = messageKey(msg, a);
-    make(msg, "x", "z", 2, LogLevel.Info, "Retry 4 of 5 for id=1");
-    assert(messageKey(msg, a) == first);
-    make(msg, "q", "y", 1, LogLevel.Info, "Retry 3 of 5 for id=48716");
-    assert(messageKey(msg, a) != first, "another value of the column");
-    make(msg, "x", "y", 1, LogLevel.Info, "Gave up after 5");
-    assert(messageKey(msg, a) != first, "another message");
-    assert(messageKey(msg, null) != 0);
 }
 
 version (unittest)
@@ -455,11 +393,9 @@ unittest
     assert(ka.bytes != kb.bytes, "no sender: another key");
 }
 
-@("KeyBytes: cleared, written again from the start; columnsKey, messageKey: the hash of the bytes")
+@("KeyBytes: cleared, written again from the start")
 unittest
 {
-    import utils.hash64 : hashOf;
-
     LogMessage!wchar msg;
     make(msg, "x", "y", 1, LogLevel.Info, "Retry 3");
     KeyBytes key;
@@ -467,9 +403,10 @@ unittest
     const first = key.bytes.idup;
     writeColumnsKey(key, msg, testColumns[0 .. 2]);
     assert(key.bytes == first, "cleared before it writes");
-    assert(columnsKey(msg, testColumns[0 .. 2]) == hashOf(first));
     writeMessageKey(key, msg, testColumns[0 .. 1]);
-    assert(messageKey(msg, testColumns[0 .. 1]) == hashOf(key.bytes));
+    const message = key.bytes.idup;
+    writeMessageKey(key, msg, testColumns[0 .. 1]);
+    assert(key.bytes == message && message != first);
 }
 
 @("writeColumnsKey: a number of an enum without a label written without allocating, once the buffer has grown")

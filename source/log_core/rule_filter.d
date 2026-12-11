@@ -298,31 +298,6 @@ private long parseNumber(ref const(ColumnInfo) column, string text)
 //! rule editor write them
 immutable string[] levelNames = ["none", "fatal", "error", "warn", "info", "debug", "verbose"];
 
-//! @returns the checks a condition on a column of `kind` may make, for a writer of
-//!   conditions to offer (the MCP tools); compileCondition refuses the others. The rule editor
-//!   of the window keeps its own list (resources/rule-form.js)
-immutable(Check)[] checksOf(ColumnKind kind) pure nothrow @nogc @safe
-{
-    static immutable texts = [Check.Equals, Check.Contains, Check.Regex];
-    static immutable numbers = [Check.Equals, Check.Range];
-    static immutable labels = [Check.Equals];
-    final switch (kind)
-    {
-    case ColumnKind.Time:
-        return null;
-    case ColumnKind.Text:
-    case ColumnKind.Payload:
-        return texts;
-    case ColumnKind.Enum:
-        return labels;
-    case ColumnKind.Level:
-    case ColumnKind.Integer:
-    case ColumnKind.Hex:
-    case ColumnKind.Duration:
-        return numbers;
-    }
-}
-
 //! @brief A level typed for the level column: its name (any case) or its number
 //! @throws Exception if it isn't one
 private long parseLevel(ref const(ColumnInfo) column, string text)
@@ -1130,30 +1105,6 @@ unittest
     assert(error.text == "no column \"{column}\" in this log");
     assert(english(error) == "no column \"nosuch\" in this log");
     assert(conditionErrors(testColumns, r)[0] == error);
-}
-
-@("checksOf: the checks a column takes are those compileCondition accepts")
-unittest
-{
-    import std.algorithm.searching : canFind;
-    import std.traits : EnumMembers;
-
-    foreach (kind; EnumMembers!ColumnKind)
-    {
-        auto column = ColumnInfo("c", "C", kind, 0);
-        column.labels = ["on", "off"];
-        foreach (check; EnumMembers!Check)
-        {
-            auto condition = Condition("c", check);
-            condition.text = kind == ColumnKind.Enum ? "on" : kind == ColumnKind.Level ? "info" : "1";
-            condition.min = 1;
-            condition.max = 2;
-            auto rule = FilterRule("r", RuleKind.Include, true, "", [condition]);
-            const accepted = ruleError([column], rule).empty;
-            assert(accepted == checksOf(kind).canFind(check), kind.stringof);
-        }
-    }
-    assert(checksOf(ColumnKind.Time).length == 0);
 }
 
 @("regexCondition: a regular expression compiled by the caller, on a text column")

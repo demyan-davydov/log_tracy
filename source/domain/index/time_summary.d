@@ -40,15 +40,6 @@ struct TimeBlock
     }
 }
 
-//! Records [begin, end) of a log in a row to look at, and the records with a time skipped
-//! before them: all of them outside the span asked (TimeSummary.crossing, TimeSearch.crossing)
-struct RecordRun
-{
-    size_t begin;
-    size_t end;
-    size_t outsideBefore; //!< records with a time between the run before (or the start) and this one
-}
-
 //! @brief The full blocks of a summary a reader of some records reads (TimeSummary.blocks), or
 //! none (TimeBlocks.init: the records have no summary). Read from any thread, as the records
 struct TimeBlocks
@@ -96,12 +87,6 @@ struct TimeBlocks
     size_t firstReaching(long t, bool after) const pure nothrow @nogc
     {
         return _summary is null ? 0 : _summary.firstReaching(_length, t, after);
-    }
-
-    //! TimeSummary.crossing of the blocks
-    RecordRun[] crossing(long from, long to, out size_t outsideAfter) const pure nothrow
-    {
-        return _summary is null ? null : _summary.crossing(_length, from, to, outsideAfter);
     }
 }
 
@@ -244,31 +229,6 @@ struct TimeSummary
         return low;
     }
 
-    //! @returns the runs of the records of blocks [0, blocks) a record of which may have a
-    //!   time in [from, to] (TimeBlock.crosses), in order, and in `outsideAfter` the records
-    //!   with a time of the blocks after the last run
-    RecordRun[] crossing(size_t blocks, long from, long to, out size_t outsideAfter) const pure nothrow
-    {
-        const length = _options.blockLength;
-        RecordRun[] runs;
-        size_t skipped; // records with a time since the last run
-        foreach (i; 0 .. blocks)
-        {
-            const b = _blocks[i];
-            if (!b.crosses(from, to))
-                skipped += b.timed;
-            else if (runs.length && runs[$ - 1].end == i * length)
-                runs[$ - 1].end += length;
-            else
-            {
-                runs ~= RecordRun(i * length, (i + 1) * length, skipped);
-                skipped = 0;
-            }
-        }
-        outsideAfter = skipped;
-        return runs;
-    }
-
     //! Forgets every block: usable again if it was built for a column
     void clear() nothrow @nogc
     {
@@ -370,20 +330,6 @@ unittest
     assert(summary.firstReaching(5, 9, true) == 5, "none");
     assert(summary.firstReaching(3, 7, false) == 3, "none among the blocks asked");
     assert(summary.firstReaching(0, 0, false) == 0);
-}
-
-@("TimeSummary.crossing: runs of the records of the blocks that may hold a time of a range, the timed records skipped")
-unittest
-{
-    auto summary = summaryOf(2);
-    fill(summary, [1, 9, 3, 4, none, none, 20, 21, 5, none, 30, 2, 40, 41]);
-    size_t after;
-    assert(summary.crossing(6, 4, 6, after) == [RecordRun(0, 4, 0), RecordRun(8, 12, 2)],
-        "2 records with a time in block 3 before the second run; a block of no time has none");
-    assert(after == 0);
-    assert(summary.crossing(7, 4, 6, after) == [RecordRun(0, 4, 0), RecordRun(8, 12, 2)] && after == 2);
-    assert(summary.crossing(7, 100, 200, after) == [] && after == 11);
-    assert(summary.crossing(3, 0, 100, after) == [RecordRun(0, 4, 0)] && after == 0);
 }
 
 @("TimeSummary.usable: built for a column, until a block can't be kept")

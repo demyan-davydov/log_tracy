@@ -127,8 +127,8 @@ a frame now, and a table whose window did not move gives the column host what it
 
 ## Counts of an AI agent: `mcp` step 5 (2026-11-12)
 
-The counts of `count_by` and `top_messages` (`mcp/counts`: a fold of the records into tables
-of groups, `utils/group_table`) on the pool of the agent (half the cores), and the window's
+The counts of `count_by` and `top_messages` (tools gone since 2026-12-11, with their module: a program's
+`groupBy` and `topMessages` count now; a fold of the records into tables of groups, `utils/group_table`) on the pool of the agent (half the cores), and the window's
 filter and search on the shared pool while such a count runs again and again:
 
 ```sh
@@ -279,7 +279,7 @@ line parsed per record).
 
 The pass of the summary itself (a store loaded, then `foldTimeBlocks` of all its full blocks on
 the shared pool, the best of 5): DLT 1 GB, 2 183 blocks, 13 ms; logcat 512 MB, 1 265 blocks,
-55 ms. Paid once a reader by time asks (the MCP tool time_range), then by the new blocks only.
+55 ms. Paid once a reader by time asks (then the MCP tool time_range, now the record sets of a program), then by the new blocks only.
 
 Stage 7 of the record sets folds the blocks through `foldTimes` (`domain/index/time_scan`), the
 fold of the times of records it shares with the reads by time of the engine: two calls through

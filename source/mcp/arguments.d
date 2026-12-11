@@ -75,30 +75,6 @@ struct Arguments
         return value is null ? default_ : smaller(integerOf(name, *value, min, long.max), most);
     }
 
-    //! @returns the array of strings `name`, null if it wasn't given
-    //! @throws ToolError if it is not an array of strings
-    string[] strings(string name) const
-    {
-        import std.json : JSONType;
-
-        const value = valueOf(name);
-        if (value is null)
-            return null;
-        string[] items;
-        if (value.type == JSONType.array)
-            foreach (ref item; value.array)
-            {
-                if (item.type != JSONType.string)
-                    goto wrong;
-                items ~= item.str;
-            }
-        else
-            goto wrong;
-        return items;
-    wrong:
-        throw new ToolError(`argument "` ~ name ~ `" must be an array of strings`);
-    }
-
     //! @returns the path argument `name`, resolved (resolvePath)
     //! @param home - the home folder of the user, for a path starting with ~
     //! @throws ToolError if it is missing, not a string or can't be resolved
@@ -231,11 +207,6 @@ unittest
     assert(args.flag("reverse", false) && !args.flag("other", false));
     assert(args.capped("limit", 50, 1, 10) == 10 && args.capped("limit", 50, 1, 500) == 20);
     assert(args.capped("other", 50, 1, 500) == 50);
-    const lists = parseJSON(`{"columns": ["time", "payload"], "bad": [1], "one": "time"}`);
-    auto listArgs = Arguments(lists, ["columns", "bad", "one", "none"]);
-    assert(listArgs.strings("columns") == ["time", "payload"] && listArgs.strings("none") is null);
-    assert(errorOf(() { listArgs.strings("bad"); }) == `argument "bad" must be an array of strings`);
-    assert(errorOf(() { listArgs.strings("one"); }) == `argument "one" must be an array of strings`);
 }
 
 @("Arguments: each mistake says what to send")

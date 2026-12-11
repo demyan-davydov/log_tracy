@@ -2934,6 +2934,28 @@ MCP (а) — потом, вместе с поддержкой текущей в�
 «как пишет лог». `open_log` — «для программ `run_script`»; сводка лога — «`logs(n).columns()` describes them»;
 `add_finding` — интервалы «как дает ответ о наборе». Описание `list_logs` и фильтры вкладок словами — вместе с
 их кодом на шаге 6 (`rulesQuery`, `markersQuery`, `chipsQuery`).
+**Шаги 6–8, удаление** (2026-12-11, ведет компилятор). Фильтры, маркеры и поиск вкладки в `list_logs` — словами
+(`mcp/tab_words`: `rulesText`, `markersText`, `chipsText`; условие — `app is "PLAY"`, `level from fatal to warn`,
+«records where …, except those where …»), в данных — строки; программа фильтрует, как вкладка, своим `where()`.
+Удалены `mcp/search`, `mcp/read_records`, `mcp/counts`, `mcp/time_range`, `mcp/jobs`, `mcp/job_call`, инструмент
+`get_columns` и `checksOf` (его звали только фильтры MCP); `LogServer` без `wait`, `maxGroups`, `idle`, сессия —
+без заданий и состояний счетов, `close_log` только закрывает лог. От `mcp/record_range` остались `recordsText` и
+`rangesData`, от `mcp/time_text` — запись времени, от `mcp/record_text` — строка записи и обрезка. Тесты
+переписаны на программы: конец сессии во время программы, ждущей очереди сканов (`log_session`), сессии по трубам и
+по HTTP (`headless`), вкладка, взятая по id (`mcp_window`, `list_logs`). `mcp-smoke` без `search` и `count_by`;
+`script-passes` меряет только программы P1–P6 (пары с инструментами — в заметке замера); `bench_index` говорит,
+что свертку не меряет, когда `mcp/counts` в дереве нет; `bench_time_summary` считает записи промежутка сам.
+Тесты слов вкладки писались вместе с кодом, а не до него. Переписанные тесты сессии, HTTP и окна — охрана от
+регрессий: до правки они упасть не могли, ведь проверяют то же поведение другим вызовом.
+
+Ревью удаления по линзам (правила, архитектура, ясность), 2026-12-11: хвосты убраны. Модуль слов вкладки
+переименован из `mcp/query` в `mcp/tab_words`, `conditionText` в нем закрыт, тест правил разделен на тесты правил и
+маркеров. Удален код без вызывающих: `unreadableError` и `roomError` (`mcp/logs`), `charCount` и проверки
+суррогатов (`mcp/record_text`), `Arguments.strings`, предел `maxGroups` в `GroupTable.merge`, `columnsKey` и
+`messageKey` (`log_core/column_key`) с замером `bench_key_bytes`, поиск по времени для `time_range`
+(`TimeSearch.crossing`, `TimeSummary.crossing`, `RecordRun`) со случаями `search` и `scan-all` стенда
+`bench_time_summary` (остался `build`). `answerBudget` переехал в `mcp/session`: его берут ответы программ и
+`list_findings`. Исправлены комментарии о заданиях и имена тестов.
 
 ## План: память группировки (2026-12-11, после ревью, принят и сделан)
 

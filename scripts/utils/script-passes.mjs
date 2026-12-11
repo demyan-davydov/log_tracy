@@ -2,8 +2,8 @@
 // a process of its own (`log_tracy --mcp --headless` of an optimized build with the debug code, over stdio), its logs
 // opened and loaded, the footprint of the process sampled before and while one program runs
 // (`footprint`: phys_footprint, the dirty memory without the clean pages of the mapped log).
-// The plan and the results: docs/experiments/2026-12-04-script-passes-memory.md; the pairs P* of a counting
-// tool and the program giving the same: docs/experiments/2026-12-11-count-tools-vs-programs.md.
+// The plan and the results: docs/experiments/2026-12-04-script-passes-memory.md; the programs P* that give
+// what the counting tools gave (gone since; the pairs measured: docs/experiments/2026-12-11-count-tools-vs-programs.md).
 // `node scripts/utils/script-passes.mjs --help` for the options.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -28,7 +28,7 @@ Takes the program as it is: build it first (the experiment note tells how). No s
 The table goes to stdout and to build/script-passes.md, the stderr of the processes to
 build/script-passes.log, the answer of each scenario (its last run) to build/script-passes/<id>.json.`;
 
-// The scenarios: a program (logs(1), logs(2) are the two logs) or a call of a tool, and the logs it needs
+// The scenarios: a program (logs(1), logs(2) are the two logs) and the logs it needs
 const scenarios = [
     { id: "C1", logs: 1, script: `return logs(1).records().where(text(re("zzzz_none"))).count();`, what: "a pass, nothing built" },
     { id: "A1", logs: 1, script: `return logs(1).records().groupBy("payload").count();`, what: "groupBy of payload" },
@@ -39,19 +39,16 @@ const scenarios = [
         what: "groupBy of payload below the limit of groups" },
     { id: "A6", logs: 1, script: `return logs(1).records().slice(0, 900000).distinct("payload").count();`,
         what: "distinct of payload below the limit of groups" },
-    { id: "K1", logs: 1, tool: ["count_by", { group_by: "payload" }], what: "count_by of payload (1M groups at most)" },
-    // A counting tool (Pn-tool) and the program giving the same (Pn-script)
-    ...pair("P1", "count_by of app", ["count_by", { group_by: "app" }], `return logs(1).records().groupBy("app");`),
-    ...pair("P2", "count_by of level", ["count_by", { group_by: "level" }], `return logs(1).records().groupBy("level");`),
-    ...pair("P3", "count_by of app of the errors",
-        ["count_by", { group_by: "app", filter: { include: [{ column: "level", check: "equals", value: "error" }] } }],
-        `return logs(1).records().where(col("level").eq("error")).groupBy("app");`),
-    ...pair("P4", "count_by of steps of 1 s", ["count_by", { group_by: "time:1s" }],
-        `return logs(1).records().histogram(1000, {origin: 0});`),
-    ...pair("P5", "top_messages of [0, 900000)", ["top_messages", { from: 0, to: 900000, limit: 10 }],
-        `return logs(1).records(0, 900000).topMessages(10);`),
-    ...pair("P6", "top_messages per app of [0, 900000)", ["top_messages", { from: 0, to: 900000, limit: 10, per: ["app"] }],
-        `return logs(1).records(0, 900000).topMessages(10, {per: "app"});`),
+    // The programs that give what the counting tools gave (count_by, top_messages: gone since; their pairs were measured
+    // in the experiment note)
+    { id: "P1-script", logs: 1, script: `return logs(1).records().groupBy("app");`, what: "groupBy of app" },
+    { id: "P2-script", logs: 1, script: `return logs(1).records().groupBy("level");`, what: "groupBy of level" },
+    { id: "P3-script", logs: 1, script: `return logs(1).records().where(col("level").eq("error")).groupBy("app");`,
+        what: "groupBy of app of the errors" },
+    { id: "P4-script", logs: 1, script: `return logs(1).records().histogram(1000, {origin: 0});`, what: "histogram of 1 s" },
+    { id: "P5-script", logs: 1, script: `return logs(1).records(0, 900000).topMessages(10);`, what: "topMessages of [0, 900000)" },
+    { id: "P6-script", logs: 1, script: `return logs(1).records(0, 900000).topMessages(10, {per: "app"});`,
+        what: "topMessages per app of [0, 900000)" },
     { id: "T1", logs: 1, script: `return logs(1).records().around(0, 1).count();`, what: "around" },
     { id: "T2", logs: 2, script: `return logs(2).records().within(logs(1).records().around(1000, 1000)).count();`, what: "within across logs" },
     { id: "T3", logs: 2, script: `return logs(1).records().notFollowedBy(logs(2).records(), 1000).count();`, what: "notFollowedBy" },
@@ -62,11 +59,6 @@ const scenarios = [
     { id: "S3", logs: 1, script: `return logs(1).records().blocks(text(re("a")), text(re("e")), {key: "app"}).count();`,
         what: "blocks by a key" },
 ];
-
-/// Two scenarios of one question: the tool and the program
-function pair(id, what, tool, script) {
-    return [{ id: `${id}-tool`, logs: 1, tool, what }, { id: `${id}-script`, logs: 1, script, what: `${what}: the program` }];
-}
 
 /// A client of the process over its stdio
 class Client {
@@ -192,9 +184,7 @@ async function measure(program, scenario, paths, logStream) {
             }
         })();
         const started = Date.now();
-        const answer = scenario.tool
-            ? await client.call(scenario.tool[0], { log: ids[0], ...scenario.tool[1] })
-            : await client.call("run_script", { ...task, script: scenario.script });
+        const answer = await client.call("run_script", { ...task, script: scenario.script });
         const seconds = (Date.now() - started) / 1000;
         sampling = false;
         await sampler;
@@ -215,7 +205,7 @@ async function measure(program, scenario, paths, logStream) {
 async function main() {
     const argv = process.argv.slice(2);
     if (argv.includes("--help")) return console.log(usage);
-    if (argv.includes("--list")) return scenarios.forEach((s) => console.log(`${s.id}  ${s.what}: ${s.script ?? s.tool[0]}`));
+    if (argv.includes("--list")) return scenarios.forEach((s) => console.log(`${s.id}  ${s.what}: ${s.script}`));
     const root = resolve(fileURLToPath(import.meta.url), "../../..");
     const paths = [resolve("build/bench/passes-1.dlt"), resolve("build/bench/passes-2.dlt")];
     let program = null;
