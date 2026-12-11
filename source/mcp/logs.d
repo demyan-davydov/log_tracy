@@ -1812,10 +1812,9 @@ unittest
     assert(collectException!NotShared(tabs.rules(tab.docId)).msg.canFind("not shared"));
     state.share(true);
     assert(tabs.rules(tab.docId) == sets);
-    assert(tabs.selection(tab.docId, 0).intervals == [Interval(3, 5)] && state.parts == [[0, SessionTabs.selectionPart]],
+    assert(tabs.selection(tab.docId).intervals == [Interval(3, 5)] && state.parts == [SessionTabs.intervalsLimit],
         "the selection of that tab read");
-    assert(tabs.selection(tab.docId, 4, 9).intervals == [Interval(4, 5)] && state.parts[$ - 1] == [4, 9],
-        "from the record given");
+    assert(tabs.selection(tab.docId, 9).intervals == [Interval(3, 5)] && state.parts[$ - 1] == 9, "so many at most");
     assert(state.asked.canFind!(n => n != 0) == false, "no other tab's selection read");
     assert(tabs.anchors(tab.docId) == [2, 7]);
     assert(collectException!NoSuchLog(tabs.rules(DocumentId(id + 50))).msg == "no tab of the user has log "

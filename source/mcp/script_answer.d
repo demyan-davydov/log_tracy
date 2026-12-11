@@ -322,14 +322,6 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
             caveats.unaligned.map!(log => log.toInt)));
         result.structured["unaligned"] = caveats.unaligned.map!(log => JSONValue(cast(long) log.toInt)).array;
     }
-    if (caveats.partGiven.length)
-    {
-        // Of the engine: records that came in part; here only a selection of a tab does (tab(id).selected())
-        addNote(result, format!"Log%s %-(%s, %): only the first part of the records selected in the tab was read; "(
-            caveats.partGiven.length == 1 ? "" : "s", caveats.partGiven.map!(log => log.toInt))
-            ~ "list_tabs tells how many are selected, tab(id).selectedIndexes(s.next) reads them all, a part at a time");
-        result.structured["partGiven"] = caveats.partGiven.map!(log => JSONValue(cast(long) log.toInt)).array;
-    }
     if (caveats.undecided)
     {
         addNote(result, "Records of a growing log were left undecided: ask for them again once it has more records (a field "
@@ -531,13 +523,6 @@ unittest
     const two = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
     assert(notesOf(two).length == 2 && two.text.canFind("Log " ~ id.to!string ~ ": Records before #0"), two.text);
     assert(two.structured["trimmed"].array.length == 2 && "goneBefore" !in two.structured.object);
-
-    caveats = Caveats.init;
-    caveats.partGiven = [DocumentId(7)];
-    const part = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
-    assert(notesOf(part).length == 1 && part.text.canFind("Log 7: only the first part of the records selected in the "
-        ~ "tab was read") && part.text.canFind("selectedIndexes(s.next)"), part.text);
-    assert(part.structured["partGiven"].array == [JSONValue(7)]);
 }
 
 @("valueAnswer: rows stopped (the ring of a stream, a cancel) are the error, not a cut answer")

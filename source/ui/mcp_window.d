@@ -533,9 +533,9 @@ private final class WindowAppState : AppState
         return all;
     }
 
-    bool selection(uint log, size_t fromRecord, size_t max, out SharedSelection part)
+    bool selection(uint log, size_t max, out SharedSelection part)
     {
-        return source !is null && source.selection(log, fromRecord, max, part);
+        return source !is null && source.selection(log, max, part);
     }
 }
 
@@ -1261,7 +1261,7 @@ unittest
             return all;
         }
 
-        bool selection(uint id, size_t fromRecord, size_t max, out SharedSelection part)
+        bool selection(uint id, size_t max, out SharedSelection part)
         {
             return false;
         }

@@ -48,9 +48,10 @@ interface McpTabs
     //!   none
     McpTab[] tabs(size_t selected);
 
-    //! @brief The records selected in the tab of the document `id`, a part (mcp/app_state AppState.selection)
+    //! @brief The records selected in the tab of the document `id`, `max` intervals at most (mcp/app_state
+    //!   AppState.selection)
     //! @returns false if there is no such tab
-    bool selection(uint id, size_t fromRecord, size_t max, out SharedSelection part);
+    bool selection(uint id, size_t max, out SharedSelection part);
 }
 
 //! @brief The MCP server of the window as the session sees it. On the window's thread

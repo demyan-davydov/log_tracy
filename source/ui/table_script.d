@@ -70,26 +70,24 @@ struct PickedRecords
     size_t current; /// the record of the current row
 }
 
-/// @brief The records of the rows `ranges` (rows picked, sorted) from the row `fromRow` on as intervals, at most `max`
+/// @brief The records of the rows `ranges` (rows picked, sorted) as intervals, at most `max`
 /// of them: the rows after those are counted (unread). The records of a view rise with its rows (DocumentView), so rows
 /// `a` to `b` are a run of records that follow one another when their records are as far apart as they are: a run is
 /// found by steps of 1, 2, 4... and then by halves, a few asks for a short one and a long one alike
 /// @param rows - the rows of the table: those picked past them are none
 /// @param recordOf - finds the record of a row, cheaply; false for a row gone with the head of the log (those before
 ///   the first left)
-PickedRecords pickedRecordsOf(const(RowRange)[] ranges, size_t fromRow, size_t rows, size_t max,
+PickedRecords pickedRecordsOf(const(RowRange)[] ranges, size_t rows, size_t max,
     scope bool delegate(size_t row, out size_t record) recordOf)
 {
-    import std.algorithm.comparison : max_ = max, min;
+    import std.algorithm.comparison : min;
 
     PickedRecords picked;
     foreach (i, whole; ranges)
     {
         if (whole.first >= rows)
             break;
-        if (whole.last < fromRow)
-            continue;
-        const range = RowRange(max_(whole.first, fromRow), min(whole.last, rows - 1));
+        const range = RowRange(whole.first, min(whole.last, rows - 1));
         size_t row = range.first;
         while (row <= range.last)
         {
@@ -155,23 +153,6 @@ private size_t runEnd(size_t row, size_t record, size_t last, scope bool delegat
     return low;
 }
 
-/// @returns the first of the rows `rows` whose record is `record` or after it (the records rise with the rows; rows with
-///   none, gone with the head of the log, are before), by halves; `rows` if there is none
-size_t firstRowFrom(size_t record, size_t rows, scope bool delegate(size_t row, out size_t record) recordOf)
-{
-    size_t low = 0, high = rows;
-    while (low < high)
-    {
-        const middle = low + (high - low) / 2;
-        size_t found;
-        if (recordOf(middle, found) && found >= record)
-            high = middle;
-        else
-            low = middle + 1;
-    }
-    return low;
-}
-
 // The first row of `from` to `last` with a record, those without one before those with it; false if none has
 private bool firstWith(size_t from, size_t last, scope bool delegate(size_t row, out size_t record) recordOf,
     out size_t found)
@@ -190,24 +171,7 @@ private bool firstWith(size_t from, size_t last, scope bool delegate(size_t row,
     return low <= last;
 }
 
-@("firstRowFrom: the first row of a record from the one given on, by halves; rows gone before; past the rows if none")
-unittest
-{
-    const size_t[] shown = [3, 5, 9, 12]; // the records of the rows; rows 0 and 1 gone with the head
-    bool recordOf(size_t row, out size_t record)
-    {
-        if (row < 2 || row - 2 >= shown.length)
-            return false;
-        record = shown[row - 2];
-        return true;
-    }
-
-    assert(firstRowFrom(0, 6, &recordOf) == 2 && firstRowFrom(5, 6, &recordOf) == 3);
-    assert(firstRowFrom(6, 6, &recordOf) == 4, "of the first record after it");
-    assert(firstRowFrom(13, 6, &recordOf) == 6 && firstRowFrom(0, 0, &recordOf) == 0, "none: past the rows");
-}
-
-@("pickedRecordsOf: the records of the rows picked from a row on as intervals, adjacent ones joined; past `max` intervals the rows counted")
+@("pickedRecordsOf: the records of the rows picked as intervals, adjacent ones joined; past `max` intervals the rows counted")
 unittest
 {
     import utils.interval_set : Interval;
@@ -223,24 +187,20 @@ unittest
         return true;
     }
 
-    const all = pickedRecordsOf([RowRange(0, 9)], 0, 10, 100, &recordOf);
+    const all = pickedRecordsOf([RowRange(0, 9)], 10, 100, &recordOf);
     assert(all == PickedRecords([Interval(0, 2), Interval(5, 8), Interval(20, 21), Interval(30, 30)], 0));
-    assert(pickedRecordsOf([RowRange(0, 9)], 0, 10, 2, &recordOf) == PickedRecords([Interval(0, 2), Interval(5, 8)], 3),
+    assert(pickedRecordsOf([RowRange(0, 9)], 10, 2, &recordOf) == PickedRecords([Interval(0, 2), Interval(5, 8)], 3),
         "rows 7 to 9 not walked: counted");
-    assert(pickedRecordsOf([RowRange(0, 9)], 5, 10, 9, &recordOf) == PickedRecords([Interval(7, 8), Interval(20, 21),
-        Interval(30, 30)], 0), "from the row 5 on: the rows before it neither walked nor counted");
-    assert(pickedRecordsOf([RowRange(0, 2), RowRange(6, 7)], 4, 10, 9, &recordOf) == PickedRecords([Interval(8, 8),
-        Interval(20, 20)], 0));
-    assert(pickedRecordsOf([RowRange(5, 6), RowRange(7, 7)], 0, 10, 9, &recordOf)
+    assert(pickedRecordsOf([RowRange(5, 6), RowRange(7, 7)], 10, 9, &recordOf)
         == PickedRecords([Interval(7, 8), Interval(20, 20)], 0));
-    assert(pickedRecordsOf([RowRange(1, 2), RowRange(4, 5)], 0, 10, 9, &recordOf)
+    assert(pickedRecordsOf([RowRange(1, 2), RowRange(4, 5)], 10, 9, &recordOf)
         == PickedRecords([Interval(1, 2), Interval(6, 7)], 0));
-    assert(pickedRecordsOf([RowRange(2, 2), RowRange(3, 3)], 0, 10, 1, &recordOf) == PickedRecords([Interval(2, 2)], 1));
-    assert(pickedRecordsOf([RowRange(8, 12), RowRange(14, 15)], 0, 10, 9, &recordOf)
+    assert(pickedRecordsOf([RowRange(2, 2), RowRange(3, 3)], 10, 1, &recordOf) == PickedRecords([Interval(2, 2)], 1));
+    assert(pickedRecordsOf([RowRange(8, 12), RowRange(14, 15)], 10, 9, &recordOf)
         == PickedRecords([Interval(21, 21), Interval(30, 30)], 0), "rows past the last: none");
-    assert(pickedRecordsOf([RowRange(0, 0), RowRange(14, 15)], 0, 10, 0, &recordOf) == PickedRecords(null, 1),
+    assert(pickedRecordsOf([RowRange(0, 0), RowRange(14, 15)], 10, 0, &recordOf) == PickedRecords(null, 1),
         "rows not walked past the last: not counted");
-    assert(pickedRecordsOf(null, 0, 10, 4, &recordOf) == PickedRecords.init);
+    assert(pickedRecordsOf(null, 10, 4, &recordOf) == PickedRecords.init);
 
     bool headGone(size_t row, out size_t record) // the rows before 4 gone with the head of a stream
     {
@@ -249,9 +209,9 @@ unittest
         return row >= 4;
     }
 
-    assert(pickedRecordsOf([RowRange(0, 9)], 0, 1000, 9, &headGone) == PickedRecords([Interval(4, 9)], 0));
+    assert(pickedRecordsOf([RowRange(0, 9)], 1000, 9, &headGone) == PickedRecords([Interval(4, 9)], 0));
     asked = 0;
-    assert(pickedRecordsOf([RowRange(0, 999_999)], 0, 1_000_000, 9, &headGone)
+    assert(pickedRecordsOf([RowRange(0, 999_999)], 1_000_000, 9, &headGone)
         == PickedRecords([Interval(4, 999_999)], 0));
     assert(asked < 100, "a long run of records found by steps and halves, not row by row");
     bool apart(size_t row, out size_t record) // no two rows' records adjacent: each row an interval
@@ -262,7 +222,7 @@ unittest
     }
 
     asked = 0;
-    assert(pickedRecordsOf([RowRange(0, 999_999)], 0, 1_000_000, 1000, &apart).records.length == 1000);
+    assert(pickedRecordsOf([RowRange(0, 999_999)], 1_000_000, 1000, &apart).records.length == 1000);
     assert(asked < 4000, "a short run costs a few asks, not the halves of the rest of the range");
 }
 
@@ -288,10 +248,10 @@ interface TableControl
     /// The current row, the one the other table follows, as JSON `{"row": item, "id": message}`; `null` if no row is picked
     wstring currentRow();
 
-    /// The records of the rows picked from the record `fromRecord` on, `max` intervals of them at most (pickedRecordsOf),
+    /// The records of the rows picked, `max` intervals of them at most (pickedRecordsOf),
     /// and the record of the current row; of the window (not of the script): the rows move as the head of a stream's
     /// log goes, the records don't
-    PickedRecords pickedRecords(size_t fromRecord, size_t max);
+    PickedRecords pickedRecords(size_t max);
 
     /// The row of the message `message`, -1 if the table shows none; `nearest`: else of the first message after it the table shows,
     /// else its last row (Go to Message), -1 for no rows. The rows are the table's: the head of a stream's log gone, they are the
@@ -541,7 +501,7 @@ version (unittest)
         wstring rowHeight(size_t index) { calls ~= "rowHeight " ~ index.to!string; return "16"w; }
         void pickRow(size_t row) { calls ~= "pickRow " ~ row.to!string; }
         void reveal(size_t row, bool smooth) { calls ~= "reveal " ~ row.to!string ~ " " ~ smooth.to!string; }
-        PickedRecords pickedRecords(size_t fromRecord, size_t max) { return PickedRecords.init; }
+        PickedRecords pickedRecords(size_t max) { return PickedRecords.init; }
         wstring currentRow() { calls ~= "currentRow"; return `{"row":3,"id":30}`w; }
         long rowOf(size_t message, bool nearest) { calls ~= "rowOf " ~ message.to!string ~ " " ~ nearest.to!string; return 7; }
         void scrollTo(size_t row, size_t column, double dy, double dx, bool smooth)

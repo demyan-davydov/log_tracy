@@ -155,18 +155,18 @@ final class LogTables
             _chosen[*doc] = id;
     }
 
-    /// The records picked from the record `fromRecord` on, `max` intervals at most, in the table of the document `doc`
+    /// The records picked, `max` intervals at most, in the table of the document `doc`
     /// the user chose a row in last; in each of its tables while none is (no row chosen yet, the table gone)
-    PickedRecords[] pickedIn(int doc, size_t fromRecord, size_t max)
+    PickedRecords[] pickedIn(int doc, size_t max)
     {
         if (auto id = doc in _chosen)
             if (auto table = _tables.get(*id))
-                return [table.pickedRecords(fromRecord, max)];
+                return [table.pickedRecords(max)];
         PickedRecords[] all;
         foreach (id, shown; _docs)
             if (shown == doc)
                 if (auto table = _tables.get(id)) // null: gone
-                    all ~= table.pickedRecords(fromRecord, max);
+                    all ~= table.pickedRecords(max);
         return all;
     }
 
@@ -316,9 +316,9 @@ unittest
     {
         size_t record;
         this(size_t record) { this.record = record; }
-        override PickedRecords pickedRecords(size_t fromRecord, size_t max)
+        override PickedRecords pickedRecords(size_t max)
         {
-            return PickedRecords([Interval(record, record)], max + fromRecord);
+            return PickedRecords([Interval(record, record)], max);
         }
     }
 
@@ -328,19 +328,19 @@ unittest
     tables.attached(2, gone, OverKinds.init, 3);
     tables.attached(3, new Picked(7), OverKinds.init, 4);
     tables.detached(gone);
-    assert(tables.pickedIn(3, 2, 9) == [PickedRecords([Interval(5, 5)], 11)], "from the record and the most asked");
+    assert(tables.pickedIn(3, 9) == [PickedRecords([Interval(5, 5)], 9)], "the most asked");
     auto search = new Picked(8);
     tables.attached(4, search, OverKinds.init, 3);
-    assert(tables.pickedIn(3, 0, 9).length == 2, "no row chosen yet: both tables");
+    assert(tables.pickedIn(3, 9).length == 2, "no row chosen yet: both tables");
     tables.chosen(4);
-    assert(tables.pickedIn(3, 0, 9) == [PickedRecords([Interval(8, 8)], 9)],
+    assert(tables.pickedIn(3, 9) == [PickedRecords([Interval(8, 8)], 9)],
         "the table the user chose a row in last: the other may keep picks it could not follow");
     tables.chosen(1);
-    assert(tables.pickedIn(3, 0, 9) == [PickedRecords([Interval(5, 5)], 9)]);
+    assert(tables.pickedIn(3, 9) == [PickedRecords([Interval(5, 5)], 9)]);
     tables.detached(main);
-    assert(tables.pickedIn(3, 0, 9) == [PickedRecords([Interval(8, 8)], 9)], "the table chosen gone: those left");
+    assert(tables.pickedIn(3, 9) == [PickedRecords([Interval(8, 8)], 9)], "the table chosen gone: those left");
     tables.documentClosed(3);
-    assert(tables.pickedIn(3, 0, 9).length == 0 && tables.pickedIn(4, 0, 1).length == 1);
+    assert(tables.pickedIn(3, 9).length == 0 && tables.pickedIn(4, 1).length == 1);
 }
 
 @("LogTables: the look the script sends is the look every table has; the names of the least widths are a JSON array")

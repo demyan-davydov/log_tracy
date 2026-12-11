@@ -48,9 +48,9 @@ import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMet
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, withinMethod;
 import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
     idMethod, loadingMethod, logRecordsMethod, openLogByIdFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod,
-    logToJsonMethod, notOfLogMethod, setLogMethod, setOnlyMethods, setTimeZoneMethod, timeKindMethod, timeZoneMethod;
-import log_script.script_tabs : JsTab, TabHost, tabActiveIndexMethod, tabAnchorsMethod, tabFilterMethod, tabFunction,
-    tabSelectedIndexesMethod, tabSelectedMethod, tabToJsonMethod;
+    logToJsonMethod, notOfLogMethod, recordsAtMethod, setLogMethod, setOnlyMethods, setTimeZoneMethod, timeKindMethod, timeZoneMethod;
+import log_script.script_tabs : JsTab, TabHost, tabActiveIndexMethod, tabAnchorIndexesMethod, tabFilterMethod,
+    tabFunction, TabPart, tabSelectedIndexesMethod, tabToJsonMethod;
 import log_script.script_wait : waitFirstMethod;
 import quickjs_ng;
 import std.typecons : Nullable, Rebindable;
@@ -102,6 +102,8 @@ package struct ScriptRun
     DocumentId delegate(string path, string format) openLog; //!< opens a log (ScriptHost.openLog); may be null
     DocumentId delegate(DocumentId id) openLogById; //!< takes a log by its id (ScriptHost.openLogById); may be null
     TabHost tabs; //!< the tabs of the user (ScriptHost.tabs); may be null
+    //! the records selected and anchored in the tabs, each as first read in the run (script_tabs): a snapshot
+    TabPart[DocumentId] tabSelections, tabAnchors;
     bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
     KeptQueries queries; //!< the sets kept as queries the run read (the fields of its task)
@@ -158,7 +160,8 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!waitFirstMethod("waitFirst")
         .method!(refusedToJsonMethod!JsRecords)("toJSON").build();
     auto log = context.defineClass!JsLog("Log");
-    log.method!logRecordsMethod("records").method!idMethod("id").method!logCountMethod("count")
+    log.method!logRecordsMethod("records").method!recordsAtMethod("recordsAt").method!idMethod("id")
+        .method!logCountMethod("count")
         .method!growingMethod("growing").method!firstRecordNumberMethod("firstRecordNumber")
         .method!columnsMethod("columns").method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
         .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON")
@@ -188,10 +191,8 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.predicate = context.defineClass!JsPredicate("Predicate")
         .method!andMethod("and").method!orMethod("or").method!notMethod("not").build();
     run.classes.tab = context.defineClass!JsTab("Tab").method!tabFilterMethod("filter")
-        .method!tabSelectedMethod("selected").method!tabSelectedIndexesMethod("selectedIndexes")
-        .method!tabActiveIndexMethod("activeIndex")
-        .method!tabAnchorsMethod("anchors")
-        .method!tabToJsonMethod("toJSON").build();
+        .method!tabSelectedIndexesMethod("selectedIndexes").method!tabAnchorIndexesMethod("anchorIndexes")
+        .method!tabActiveIndexMethod("activeIndex").method!tabToJsonMethod("toJSON").build();
     context.setGlobalFunction!openLogFunction("openLog");
     context.setGlobalFunction!openLogByIdFunction("openLogById");
     context.setGlobalFunction!tabFunction("tab");

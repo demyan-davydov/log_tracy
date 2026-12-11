@@ -81,8 +81,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   never saved; the focus stays on it); the records selected are asked of the
   log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs: intervals of records, a row's record
   found without reading it (`DocumentView.recordAt`), the end of a run of rows by steps 1, 2, 4… then halves
-  (`pickedRecordsOf`), the tables of one tab joined (`selectedRecords`); a part at a time, from a record on
-  (`AppSession.sharedSelection`, `SharedSelection.more`): only the rows of the part are walked.
+  (`pickedRecordsOf`), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
+  (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `SharedSelection.hasMore`): only
+  the rows of those are walked.
   Its parts: the filters, `FilterPanel` (`filter-panel.js`, chips on the Filters page,
   `.filter-page`; the tab's mark: `active` of `DocumentFilters.toJson`, decided by the
   backend with the predicates the view and the rows use),

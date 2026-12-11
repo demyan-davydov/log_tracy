@@ -20,20 +20,18 @@ struct Caveats
     immutable(DocumentId)[] unaligned; //!< logs related by their time while their clocks are not aligned, in order
     bool undecided; //!< an operation the value was made of left records undecided (a growing log)
     immutable(DocumentId)[] trimmed; //!< logs whose earlier records were gone when the value was made of them, in order
-    immutable(DocumentId)[] partGiven; //!< logs of which the records a value was made of came in part (more were asked
-                                       //!< for than the source gives at once), in order
 
     //! @returns true if there are none
     bool empty() const pure nothrow @nogc
     {
-        return unaligned.length == 0 && !undecided && trimmed.length == 0 && partGiven.length == 0;
+        return unaligned.length == 0 && !undecided && trimmed.length == 0;
     }
 
     //! @returns the caveats of both
     Caveats join(const Caveats other) const pure nothrow
     {
         return Caveats(joined(unaligned, other.unaligned), undecided || other.undecided,
-            joined(trimmed, other.trimmed), joined(partGiven, other.partGiven));
+            joined(trimmed, other.trimmed));
     }
 
     // The logs of both, each in order, once each and in order
