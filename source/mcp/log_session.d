@@ -61,16 +61,14 @@ LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocumen
 //! What the server tells the model of its tools in `initialize`
 enum string serverInstructions = "Log Tracy reads log files of any size (DLT, logcat, syslog, "
     ~ "plain text and others) without loading them into the conversation. Open a log by its absolute path "
-    ~ "with open_log, then use its id: get_columns tells its columns, read_records reads records by "
-    ~ "number, search finds records by regex or by column filters, count_by and top_messages give an "
-    ~ "overview, time_range turns a time span into record numbers, list_attachments and save_attachment "
-    ~ "handle the files sent inside a DLT log. Record numbers are positions in the log, the same in every "
-    ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the "
-    ~ "findings in the app, and list_findings recalls them later. A long search or count answers what it "
-    ~ "has so far: call it again with the same arguments to go on. A question a few calls would answer may be one "
-    ~ "program of run_script over the record sets of the logs, run in a task of the question (create_task): what "
-    ~ "its programs keep is in the fields of the task. Once the user shares the state of the app, "
-    ~ "list_logs shows the user's tabs too: their logs, filters, search and the records selected.";
+    ~ "with open_log, then ask about it with run_script: a short program over the record sets of the logs reads, "
+    ~ "finds, counts, groups and relates records by time, one program a question, everything it needs returned "
+    ~ "at once. It runs in a task of the question (create_task; list_tasks, close_task): what its programs keep "
+    ~ "is in the fields of the task. Record numbers are positions in the log, the same in every answer; give "
+    ~ "them to the user as they are. Note what you find with add_finding: the user sees the findings in the "
+    ~ "app, and list_findings recalls them later. list_attachments and save_attachment handle the files sent "
+    ~ "inside a DLT log; close_log lets a log go. Once the user shares the state of the app, list_logs shows "
+    ~ "the user's tabs too: their logs, filters, search and the records selected.";
 
 //! @brief One session over the logs: give it the messages received (receive), end it once
 //! the connection ends (end)
@@ -346,6 +344,11 @@ unittest
     assert(server.info.instructions.canFind("open_log") && server.info.instructions.canFind("add_finding")
         && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
         && server.info.instructions.canFind("create_task"));
+    foreach (tool; ["list_tasks", "close_task", "close_log", "list_attachments", "save_attachment", "list_findings"])
+        assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
+    foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",
+            "call it again"])
+        assert(!server.info.instructions.canFind(going), "records are read by programs alone: " ~ going);
     version (Windows)
         assert(server.home == environment.get("USERPROFILE", ""));
     else

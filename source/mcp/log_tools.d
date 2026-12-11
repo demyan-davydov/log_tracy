@@ -25,7 +25,8 @@ Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log
 
     Tool openLog = {
         name: "open_log", title: "Open a log",
-        description: "Open a log file (DLT, logcat, syslog, plain text and other formats) to read and search it. "
+        description: "Open a log file (DLT, logcat, syslog, plain text and other formats) for the programs of "
+            ~ "run_script to read. "
             ~ "Returns the id of the log, which the other tools take, and its summary: size, format, how far it "
             ~ "has loaded, its columns. Opening the same path again gives the same log. A large log loads in the "
             ~ "background: the other tools answer what is loaded or how long is left. A log in an archive (zip, tar, "
@@ -165,7 +166,8 @@ string summaryText(in LogInfo info)
     if (info.state.firstRecord > 0)
         text ~= "\n" ~ goneText(info.state.firstRecord);
     if (info.columns.length)
-        text ~= format!"\nColumns: %-(%s, %) (get_columns describes them)"(info.columns.map!(c => c.id));
+        text ~= format!"\nColumns: %-(%s, %) (logs(%s).columns() describes them)"(info.columns.map!(c => c.id),
+            info.id.toInt);
     if (info.state.attachments)
         text ~= format!"\nAttachments: %s (list_attachments lists them)"(info.state.attachments);
     return text;
@@ -518,7 +520,7 @@ unittest
     info.elapsed = 12.seconds;
     assert(summaryText(info) == "Log 3: case2.dlt (/logs/case2.dlt), 95.4 MB, format DLT (dlt)\n"
         ~ "Loading: 37%, 97,412 records so far, 12 s elapsed, about 20 s left\n"
-        ~ "Columns: time, payload (get_columns describes them)\n"
+        ~ "Columns: time, payload (logs(3).columns() describes them)\n"
         ~ "Attachments: 1 (list_attachments lists them)");
 }
 
@@ -613,6 +615,18 @@ unittest
     assert(collectException!ToolError(call(f.tools, "open_log", `{"path": "logs/a.log"}`)).msg.canFind("relative"));
     assert(collectException!ToolError(call(f.tools, "open_log", `{}`)).msg == `missing argument "path"`);
     assert(collectException!ToolError(call(f.tools, "close_log", `{"log": 9}`)).msg.canFind("no log with id 9"));
+}
+
+@("open_log: its description sends the reading of a log to run_script")
+unittest
+{
+    import std.algorithm.searching : canFind, find;
+
+    auto f = Fixture.make();
+    scope (exit)
+        f.store.closeAll();
+    const open = f.tools.find!(t => t.name == "open_log")[0];
+    assert(open.description.canFind("run_script") && !open.description.canFind("search it"), open.description);
 }
 
 @("get_columns: each column with its kind, values and the checks a filter can make on it")
