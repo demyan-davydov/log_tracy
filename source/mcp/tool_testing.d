@@ -41,6 +41,43 @@ version (unittest)
         }
     }
 
+    //! @returns a DLT log that sends 4 files: an LZ4 file of 7 bytes in 3 packets (record 1); a file whose start is
+    //!   not in the log (serial 9, record 7); a whole file of no bytes (record 8); a file of 3 packets of which 2
+    //!   came (record 10)
+    ubyte[] attachmentsLog(string firstName = "logs/a.tar.lz4")
+    {
+        import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+
+        ubyte[] data = buildDltMessage();
+        data ~= VerboseArgs().str("FLST").u32(7).str(firstName).u32(7).str("Mon Nov  3 10:19:51 2025\n").u32(3)
+            .u32(3).str("FLST").record();
+        data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([0x04, 0x22, 0x4D]).str("FLDA").record();
+        data ~= buildDltMessage();
+        data ~= VerboseArgs().str("FLDA").u32(7).u32(2).raw([0x18, 5, 6]).str("FLDA").record();
+        data ~= VerboseArgs().str("FLDA").u32(7).u32(3).raw([7, 0, 0]).str("FLDA").record();
+        data ~= VerboseArgs().str("FLFI").u32(7).str("FLFI").record();
+        data ~= VerboseArgs(false).str("FLDA").u32(9).u32(5).raw([1]).str("FLDA").record();
+        data ~= VerboseArgs().str("FLST").u32(8).str("empty").u32(0).str("today").u32(0).u32(3).str("FLST").record();
+        data ~= VerboseArgs().str("FLFI").u32(8).str("FLFI").record();
+        data ~= VerboseArgs().str("FLST").u32(6).str("part.bin").u32(9).str("today").u32(3).u32(3).str("FLST").record();
+        data ~= VerboseArgs().str("FLDA").u32(6).u32(1).raw([1, 2, 3]).str("FLDA").record();
+        data ~= VerboseArgs().str("FLDA").u32(6).u32(2).raw([4, 5, 6]).str("FLDA").record();
+        return data;
+    }
+
+    //! @returns a DLT log that sends, in one packet, the file `name`: `inner`, a log of its own
+    ubyte[] nestedLog(const(ubyte)[] inner, string name = "inner.dlt")
+    {
+        import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+
+        ubyte[] data = buildDltMessage();
+        data ~= VerboseArgs().str("FLST").u32(1).str(name).u32(cast(uint) inner.length).str("today").u32(1)
+            .u32(4096).str("FLST").record();
+        data ~= VerboseArgs().str("FLDA").u32(1).u32(1).raw(inner).str("FLDA").record();
+        data ~= VerboseArgs().str("FLFI").u32(1).str("FLFI").record();
+        return data;
+    }
+
     //! The parts of a session the tools run over, and a folder for its logs
     struct ToolFixture
     {
@@ -48,6 +85,7 @@ version (unittest)
         SessionLogs logs;
         AgentScans scans;
         string folder;
+        string attachments; // where the files sent in logs opened as logs are written: in `folder`
         GrowingSources growing; // the logs over a source in memory: opened over these, not the file
 
         //! The task the logs of the fixture are opened for: a task of no session's tasks, so a program takes them by
@@ -67,7 +105,13 @@ version (unittest)
             import std.path : buildPath;
             import std.process : thisProcessID;
 
+            import mcp.attachment_files : AttachmentFiles;
+
             ToolFixture f;
+            f.folder = buildPath(tempDir, "mcp_" ~ name ~ "_test_" ~ thisProcessID.to!string);
+            mkdirRecurse(f.folder);
+            auto files = new AttachmentFiles(buildPath(f.folder, "attachments"), thisProcessID, 0);
+            f.attachments = files.folder;
             f.store = new DocumentStore;
             auto growing = new GrowingSources;
             f.growing = growing;
@@ -75,15 +119,13 @@ version (unittest)
                 import formats.plain_text : PlainTextFormat;
 
                 if (auto source = path in growing.byPath)
-                    return cast(Document) new GrowingDocument(*source);
+                    return cast(Document) new GrowingDocument(*source, growing.formats.get(path, null));
                 if (auto ring = path in growing.rings)
                     return cast(Document) new LogDocument(*ring, growing.streamFormat !is null
                         ? growing.streamFormat : new PlainTextFormat(), 1); // a trim cuts by a byte
                 return cast(Document) new LogDocument(path, choice, origin);
-            });
+            }, null, null, files);
             f.scans = new AgentScans(2);
-            f.folder = buildPath(tempDir, "mcp_" ~ name ~ "_test_" ~ thisProcessID.to!string);
-            mkdirRecurse(f.folder);
             return f;
         }
 
@@ -188,6 +230,23 @@ version (unittest)
             const id = logs.open(path, null, owner).id.toInt;
             waitRecords(id, lines);
             return id.to!string;
+        }
+
+        //! @returns the id of a log of `bytes`, `records` records of `format`, whose load is not over (as openGrowing)
+        uint openGrowing(const(ubyte)[] bytes, size_t records, LogFormat format)
+        {
+            import std.file : write;
+            import std.path : buildPath;
+
+            const path = buildPath(folder, "growing.dlt");
+            write(path, "");
+            auto source = new GrowingSource(1 << 20);
+            source.write(cast(string) bytes.idup);
+            growing.byPath[path] = source;
+            growing.formats[path] = format;
+            const id = logs.open(path, null, owner).id.toInt;
+            waitRecords(id, records);
+            return id;
         }
 
         //! @returns the id, as text, of a stream of `lines` lines (testLines), loaded: it keeps
@@ -419,6 +478,7 @@ version (unittest)
     final class GrowingSources
     {
         GrowingSource[string] byPath;
+        LogFormat[string] formats; // of a log of byPath not of plain text
         RingMemory[string] rings;
         LogFormat streamFormat; // of the next stream opened; null: plain text
     }
@@ -429,11 +489,12 @@ version (unittest)
     {
         private GrowingSource _source;
 
-        this(GrowingSource source)
+        //! @param format - of its records; null: plain text
+        this(GrowingSource source, LogFormat format = null)
         {
             import formats.plain_text : PlainTextFormat;
 
-            super(source, new PlainTextFormat());
+            super(source, format !is null ? format : new PlainTextFormat());
             _source = source;
         }
 

@@ -143,6 +143,14 @@ private string description(Duration time, size_t tableRows)
         ~ "or not read whole), firstRecordNumber() (of a stream, those before it are gone), columns() ("
         ~ "each with its id, title, kind, time, values of a level or an enumeration), timeKind() (absolute, local, localnoyear, sinceboot, "
         ~ "none), timeZone(), setTimeZone(minutes)\n"
+        ~ "  log.attachments()          the files sent inside a log (DLT; [] for other formats): an array of {id, name, "
+        ~ "date, size, packets, received, inTurn, state (complete, incomplete: packets missing, sending: the log still "
+        ~ "loads, failed: the sender reported error and osError), record and lastRecord (the records that carried it: "
+        ~ "log.recordsAt([{first: a.record, end: a.lastRecord + 1}])), serial, kind (\"LZ4 archive\"), logFormat (the "
+        ~ "format that reads it as a log)}, a field left out when not known. Its first bytes are read for its kind\n"
+        ~ "  log.openAttachment(id)     the file of that id as a log of the task, its format detected (or "
+        ~ "openAttachment(id, \"dlt\")): a log with all its methods, counted in the 8 a program opens; another format is another log; an "
+        ~ "archive (one file compressed by gzip is none) or a file still sending is refused, an incomplete one is its bytes up to its first missing packet\n"
         ~ "  log.waitLoaded({timeout})  waits until a log is loaded; log.waitRecords(n, {timeout}) until it has records "
         ~ "up to #n-1 (a stream, a log loading). timeout in milliseconds, 60000 "
         ~ "at most and by default. true: it did; false: the time ran out, or the log won't grow any more. "
@@ -459,6 +467,7 @@ package final class ScriptRunner
         host.openLog = &scriptLogs.openPath;
         host.openLogById = &scriptLogs.openById;
         host.tabs = scriptLogs;
+        host.attachments = scriptLogs;
         host.loading = &scriptLogs.loading;
         host.waitLog = &scriptLogs.wait;
         const outcome = runScript(script, host, _settings.limits);
@@ -2097,4 +2106,237 @@ unittest
     const again = f.call(Fixture.program(`return task.b.orphans().starts();`));
     assert(!again.isError && again.structured["count"].integer == 1 && again.structured["first"].integer == 2,
         again.text);
+}
+
+@("run_script: log.attachments() lists the files sent in a log, an object each with the fields known; [] of a text log")
+unittest
+{
+    import mcp.tool_testing : attachmentsLog;
+    import std.conv : to;
+
+    auto f = Fixture.make("attachments");
+    scope (exit)
+        f.close();
+    const id = f.openComplete("a.dlt", attachmentsLog()).to!string;
+    const listed = f.call(Fixture.program(`return JSON.stringify(openLogById(` ~ id ~ `).attachments());`));
+    assert(!listed.isError, listed.text);
+    const text = valueLine(listed);
+    assert(text == `[{"id":0,"name":"logs/a.tar.lz4","date":"Mon Nov  3 10:19:51 2025","size":7,"packets":3,`
+        ~ `"received":3,"inTurn":3,"state":"complete","record":1,"lastRecord":6,"serial":7,"kind":"LZ4 archive"},`
+        ~ `{"id":1,"received":1,"inTurn":0,"state":"incomplete","record":7,"lastRecord":7,"serial":9},`
+        ~ `{"id":2,"name":"empty","date":"today","size":0,"packets":0,"received":0,"inTurn":0,"state":"complete",`
+        ~ `"record":8,"lastRecord":9,"serial":8},`
+        ~ `{"id":3,"name":"part.bin","date":"today","size":9,"packets":3,"received":2,"inTurn":2,"state":"incomplete",`
+        ~ `"record":10,"lastRecord":12,"serial":6}]`, text);
+
+    const records = f.call(Fixture.program(`const log = openLogById(` ~ id ~ `), a = log.attachments()[0]; `
+        ~ `return log.recordsAt([{first: a.record, end: a.lastRecord + 1}]).count();`));
+    assert(!records.isError && valueLine(records) == "6", "its start, its packets, a record between, its end: "
+        ~ records.text);
+
+    const kept = f.call(Fixture.program(`task.files = openLogById(` ~ id ~ `).attachments(); return 1;`));
+    assert(!kept.isError, kept.text);
+    const read = f.call(Fixture.program(`return task.files.filter(a => a.state === "complete").map(a => a.id);`));
+    assert(!read.isError && read.text.startsWith("- 0\n- 2"), "the array kept: " ~ read.text);
+
+    const text_ = f.openText(3);
+    const none = f.call(Fixture.program(`return openLogById(` ~ text_ ~ `).attachments().length;`));
+    assert(!none.isError && valueLine(none) == "0", none.text);
+}
+
+@("run_script: log.openAttachment(id) opens a file that is a log as a log of the task, the answer names where it came from")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs;
+
+    auto f = Fixture.make("open_attachment");
+    scope (exit)
+        f.close();
+    const id = f.open("outer.dlt", nestedLog(buildDltMessage() ~ buildDltMessage() ~ buildDltMessage())).to!string;
+    const result = f.call(Fixture.program(`const inner = openLogById(` ~ id ~ `).openAttachment(0); `
+        ~ `task.inner = inner; return inner.id();`));
+    assert(!result.isError, result.text);
+    const innerId = valueLine(result).to!uint;
+    const deadline = MonoTime.currTime + 3000.msecs;
+    while (!f.logs.info(innerId).state.loaded && MonoTime.currTime < deadline)
+    {
+        f.store.dispatchEvents(); // its load is followed from there
+        Thread.sleep(1.msecs);
+    }
+    const counted = f.call(Fixture.program(`return task.inner.records().count();`));
+    assert(!counted.isError && valueLine(counted) == "3", counted.text);
+    const opened = result.structured["opened"].array;
+    assert(opened.length == 1 && opened[0]["attachmentOf"]["logId"].integer == id.to!long
+        && opened[0]["attachmentOf"]["id"].integer == 0 && opened[0]["attachmentOf"]["whole"].boolean, result.text);
+    assert(result.text.canFind(": attachment 0 of log " ~ id ~ ", "), result.text); // named so, not by its file
+
+    const again = f.call(Fixture.program(`return task.inner.id() === openLogById(` ~ id ~ `).openAttachment(0).id();`));
+    assert(!again.isError && valueLine(again) == "true", "one log of the file: " ~ again.text);
+}
+
+@("run_script: log.openAttachment refuses a file not in the log, without its start, an archive; an incomplete one is said so")
+unittest
+{
+    import mcp.tool_testing : attachmentsLog;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    auto f = Fixture.make("open_attachment_refused");
+    scope (exit)
+        f.close();
+    const id = f.openComplete("a.dlt", attachmentsLog()).to!string;
+    const missing = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(9);`));
+    assert(missing.isError && missing.text.canFind("log " ~ id ~ " has no attachment 9; its attachments: [0, 4)"),
+        missing.text);
+    const headless = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(1);`));
+    assert(headless.isError && headless.text.canFind("attachment 1 of log " ~ id ~ " can't be read"), headless.text);
+    const archive = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(0);`));
+    assert(archive.isError && archive.text.canFind("is an archive (LZ4 archive): it can't be opened as a log"),
+        archive.text);
+
+    // Its 6 bytes of 9 came: read as plain text, the answer says how much of it there is
+    const part = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(3).id();`));
+    assert(!part.isError, part.text);
+    assert(part.text.canFind("attachment 3 of log " ~ id ~ ", incomplete: bytes [0, 6) of 9"), part.text);
+    assert(!part.structured["opened"][0]["attachmentOf"]["whole"].boolean);
+}
+
+@("run_script: the description tells log.attachments() and log.openAttachment(id)")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    const text = description(10.seconds, 1000);
+    assert(text.canFind("log.attachments()") && text.canFind("log.openAttachment(id)"), text);
+}
+
+@("run_script: the files of a log still loading: a file whose end hasn't come is sending, refused; the answer says so")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+    import mcp.tool_testing : attachmentsLog;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    auto f = Fixture.make("attachments_loading");
+    scope (exit)
+        f.close();
+    const id = f.openGrowing(attachmentsLog(), 13, new DltFormat()).to!string;
+    const listed = f.call(Fixture.program(`return openLogById(` ~ id ~ `).attachments().map(a => a.state).join(",");`));
+    // The file without its start may still get its end while the log loads
+    assert(!listed.isError && valueLine(listed) == "complete,sending,complete,sending", listed.text);
+    assert(listed.structured["whileLoading"].array.length == 1
+        && listed.structured["whileLoading"][0].integer == id.to!long, listed.text);
+    assert(listed.text.canFind("Log " ~ id ~ ": its attachments listed while"), listed.text);
+
+    const sending = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(3);`));
+    assert(sending.isError && sending.text.canFind("attachment 3 of log " ~ id ~ " is still sending: 2 of 3 packets "
+        ~ "so far; log.waitLoaded() first"), sending.text);
+}
+
+@("run_script: a file sent in a log opened as a log counts in the 8 logs a program opens")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import std.file : write;
+    import std.json : JSONValue;
+    import std.path : buildPath;
+
+    auto f = Fixture.make("attachment_limit");
+    scope (exit)
+        f.close();
+    const id = f.open("outer.dlt", nestedLog(buildDltMessage())).to!string;
+    string code;
+    foreach (i; 0 .. 8)
+    {
+        const path = buildPath(f.folder, i.to!string ~ ".log");
+        write(path, "one\n");
+        code ~= `openLog(` ~ JSONValue(path).toString ~ `); `;
+    }
+    const refused = f.call(Fixture.program(code ~ `return openLogById(` ~ id ~ `).openAttachment(0).id();`));
+    assert(refused.isError && refused.text.canFind("a program opens at most 8 logs"), refused.text);
+}
+
+@("run_script: a file sent in a log that no format reads is refused; a log sent in a log sent in a log opens")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    auto f = Fixture.make("attachment_nested");
+    scope (exit)
+        f.close();
+    const innermost = buildDltMessage() ~ buildDltMessage() ~ buildDltMessage();
+    const id = f.open("outer.dlt", nestedLog(nestedLog(innermost))).to!string;
+    const nested = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(0).openAttachment(0)`
+        ~ `.records().count();`));
+    assert(!nested.isError && valueLine(nested) == "3", nested.text);
+
+    ubyte[] png = cast(ubyte[]) "\x89PNG\r\n\x1A\n".dup;
+    png ~= new ubyte[64]; // zeros: not a text
+    const pic = f.open("pic.dlt", nestedLog(png, "shot.png")).to!string;
+    const refused = f.call(Fixture.program(`return openLogById(` ~ pic ~ `).openAttachment(0);`));
+    assert(refused.isError && refused.text.canFind("attachment 0 of log " ~ pic ~ " (PNG image) is not a log a format "
+        ~ "reads"), refused.text);
+}
+
+@("run_script: a log sent compressed by gzip in a log opens as a log")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.conv : to;
+    import utils.archive.samples : gzipped;
+
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs;
+
+    auto f = Fixture.make("attachment_gz");
+    scope (exit)
+        f.close();
+    const id = f.open("outer.dlt", nestedLog(gzipped(buildDltMessage() ~ buildDltMessage()), "trace.dlt.gz"))
+        .to!string;
+    const opened = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(0).id();`));
+    assert(!opened.isError, opened.text);
+    const inner = valueLine(opened);
+    const deadline = MonoTime.currTime + 3000.msecs;
+    while (!f.logs.info(inner.to!uint).state.loaded && MonoTime.currTime < deadline)
+    {
+        f.store.dispatchEvents(); // its load is followed from there
+        Thread.sleep(1.msecs);
+    }
+    const counted = f.call(Fixture.program(`return openLogById(` ~ inner ~ `).records().count();`));
+    assert(!counted.isError && valueLine(counted) == "2", counted.text);
+}
+
+@("run_script: files listed while a log loads are noted so though its records were read once loaded; saved, said so")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+    import mcp.tool_testing : attachmentsLog;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    auto f = Fixture.make("attachments_listed_then_read");
+    scope (exit)
+        f.close();
+    const id = f.openGrowing(attachmentsLog(), 13, new DltFormat()).to!string;
+    const program = "const log = openLogById(" ~ id ~ "), files = log.attachments(); "
+        ~ "log.waitLoaded({timeout: 5000}); log.count(); task.files = files; return files.length;";
+    const result = whileWaiting(f, Fixture.program(program), () => f.endLoad(id));
+    assert(!result.isError, result.text);
+    assert(result.text.canFind("Log " ~ id ~ ": its attachments listed while"), result.text);
+    assert(result.text.canFind("This run listed the files sent in log " ~ id ~ " while it was loading"), result.text);
+    assert(!result.text.canFind("This run read log " ~ id), "its records were read once loaded: " ~ result.text);
 }

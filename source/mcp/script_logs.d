@@ -1,6 +1,8 @@
 //! ScriptLogs: the logs of one run of a program (mcp/run_script), opened for the engine as it
 //! asks for them (open: a log_algebra/evaluation.LogOpener over SessionLogs.leaseForTime), those the program opens
-//! (openPath, openById) held for the task of the run, and the tabs of the user as the program reads them (TabHost), each
+//! (openPath, openById, and the files sent in a log opened as logs: openAttachment) held for the task of the run, the
+//! files sent in a log as the program lists them (AttachmentHost: their kinds by their first bytes, read a few at a
+//! time) and the tabs of the user as the program reads them (TabHost), each
 //! with a lease of its own beside the evaluation's, for the answer to read. A wait of the program
 //! lets them go, so that it holds nothing of a stream meanwhile (the waits: mcp/log_waits); a log read again takes the lease's
 //! place, and one not read again is leased for the answer alone (leaseAgain). A log still loading
@@ -22,8 +24,11 @@ import mcp.agent_scans : AgentScans;
 import mcp.log_waits : LogWaits;
 import mcp.log_zones : GivenZone, GivenZones, LogZones, utcText;
 import log_core.rule_filter : FilterSet;
+import log_script.script_attachments : AttachedFile, AttachmentHost;
 import log_script.script_tabs : TabHost, TabPart;
 import mcp.session_tabs : SessionTabs;
+import mcp.log_summary : attachedData;
+import mcp.logs : attachedText;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.task_id : TaskId;
 import utils.interval_set : Interval;
@@ -35,6 +40,7 @@ struct LoadingRead
 {
     LogInfo info;
     size_t from, to;
+    bool filesOnly; //!< only its files were listed (attachments): the records it had then, none read
 }
 
 //! A log a run read: as it was when last read, and its records
@@ -56,6 +62,14 @@ enum RunEnd
     timedOut, //!< with an error, past its time
 }
 
+// A file sent in a log a program opened (openAttachment), with the format asked
+private struct AttachmentAsked
+{
+    DocumentId log;
+    size_t file;
+    string format;
+}
+
 //! The most logs one program may open (openLog)
 enum size_t maxOpenedByProgram = 8;
 
@@ -65,7 +79,7 @@ version (unittest) package shared size_t zonesGiven;
 
 //! @brief The logs of one run. Not thread-safe but yields(): the thread of the script opens them,
 //! the thread of the call reads them once the script's has ended
-final class ScriptLogs : TabHost
+final class ScriptLogs : TabHost, AttachmentHost
 {
     // The records of the logs opened, for yields(): replaced whole as a log opens, never changed
     private static final class Watched
@@ -84,6 +98,9 @@ final class ScriptLogs : TabHost
     private LogInfo[uint] _described; // the logs the program named, as they were then
     private LogInfo[] _byProgram; // those it opened (openLog), as they were then, in that order
     private string[2][] _asked; // the path and format of each openLog that gave a log: asked again, the same log
+    private AttachmentAsked[] _askedFiles; // each file sent in a log the program opened: asked again, the same log
+    private LoadingRead[] _listedLoading; // the logs whose files the program listed while they loaded
+    version (unittest) package void delegate() beforeKinds; // called before the files of a batch are opened
     private LogReading[uint] _keptTo; // of the values kept it read: of each log the reading of the shortest snapshot
     private string _home;
     private LogWaits _waits; // the waits for logs and what loading() said last
@@ -235,6 +252,103 @@ final class ScriptLogs : TabHost
 
     private enum tabUsage = "the id of a tab of the user, as list_tabs gives it";
 
+    //! The files the log keeps an index of read in one go on the store's thread for their kinds (attachments)
+    enum size_t kindsAtOnce = 64;
+
+    //! The files sent in a log of the session (AttachmentHost.attachments): their kinds by their first bytes, read
+    //! kindsAtOnce files at a time. Once `stopped`, those read so far: the run stops, its program gets none of them
+    //! (log_script guarded makes the stop its error). A log loading is noted as listed while loading (whileLoading)
+    AttachedFile[] attachments(DocumentId log, scope bool delegate() stopped)
+    {
+        import domain.attachment_kind : AttachmentKind, attachmentKindHead;
+        import domain.attachments : readAttachment;
+        import log_algebra.core_error : badArgument;
+        import std.algorithm.comparison : min;
+        import std.conv : to;
+        import std.format : fmt = format;
+        import utils.ui_text : UiTextException;
+
+        LogInfo info;
+        const list = served(log, () => _logs.attachments(log.toInt, info, _cancelled));
+        if (!info.state.loaded)
+            _listedLoading ~= LoadingRead(info, info.state.firstRecord, info.state.records, true);
+        auto files = new AttachedFile[list.length];
+        for (size_t from = 0; from < list.length; from += kindsAtOnce)
+        {
+            if (stopped())
+                return files[0 .. from]; // the run stops: what it got is no answer
+            version (unittest)
+                if (beforeKinds !is null)
+                    beforeKinds();
+            const end = min(list.length, from + kindsAtOnce);
+            size_t[] ids;
+            foreach (ref a; list[from .. end])
+                ids ~= a.id;
+            string[] refusals;
+            LogInfo now;
+            auto opened = served(log, () => _logs.openAttachments(log.toInt, ids, refusals, now, _cancelled));
+            scope (exit)
+                foreach (file; opened)
+                    if (file !is null)
+                        file.close();
+            if (now.generation != info.generation) // the ids are of another reading now: its files are others
+                throw badArgument("attachments", fmt!("log %s was read anew from its file meanwhile: list its "
+                    ~ "attachments again")(log.toInt), "log.attachments() again");
+            foreach (k, ref a; list[from .. end])
+            {
+                const(ubyte)[] head;
+                if (auto file = opened[k])
+                {
+                    opened[k] = null; // closed by readAttachment
+                    try
+                        head = readAttachment(file, attachmentKindHead);
+                    catch (UiTextException)
+                    {
+                        // unread: its kind by its name alone
+                    }
+                }
+                const kind = AttachmentKind(a, head);
+                AttachedFile file = {id: a.id, name: a.name, date: a.date,
+                    sizeKnown: a.started, size: a.size,
+                    packets: a.packets, received: a.received, inTurn: a.inTurn, state: a.state.to!string,
+                    record: a.record, lastRecord: a.lastRecord, hasSerial: a.hasSerial, serial: a.serial,
+                    error: a.error, osError: a.osError, kind: kind.kind, logFormat: kind.logFormat};
+                files[from + k] = file;
+            }
+        }
+        return files;
+    }
+
+    //! The file `file` sent in the log `log` opened as a log for the task of the run (AttachmentHost.openAttachment,
+    //! SessionLogs.openAttachedLog): named in the answer as a log the program opened, counted in maxOpenedByProgram
+    DocumentId openAttachment(DocumentId log, size_t file, string format, scope bool delegate() stopped)
+    {
+        import log_algebra.core_error : badArgument, logClosed;
+        import mcp.logs : NoSuchLog;
+        import std.algorithm.searching : canFind;
+        import std.format : fmt = format;
+
+        enum where = "openAttachment", usage = "the id of a file of log.attachments(); its format is detected as "
+            ~ "openLog(path) detects it, or log.openAttachment(id, format)";
+        if (format !is null)
+            knownFormat(format);
+        const ask = AttachmentAsked(log, file, format);
+        if (_byProgram.length >= maxOpenedByProgram && !_askedFiles.canFind(ask))
+            throw badArgument(where, fmt!"a program opens at most %s logs"(maxOpenedByProgram),
+                "keep the logs in fields of the task: task.inner = log.openAttachment(0); another program may open more");
+        LogInfo info = asked(where, usage, () {
+            try
+                return _logs.openAttachedLog(log.toInt, file, format, _task,
+                    () => stopped() || (_cancelled !is null && _cancelled()));
+            catch (NoSuchLog e) // let go meanwhile: closed, not a wrong argument
+                throw logClosed(where, e.msg, "list_tasks tells the logs of the tasks");
+        });
+        if (!_askedFiles.canFind(ask))
+            _askedFiles ~= ask;
+        noteByProgram(info);
+        return info.id;
+    }
+
     // What `ask` gives of the session, its refusals as errors of the engine: a wrong argument the program may catch,
     // a store that didn't serve as cancelled
     private T asked(T)(string where, string usage, scope T delegate() ask)
@@ -316,8 +430,11 @@ final class ScriptLogs : TabHost
             const zone = zoneOf(info.path);
             JSONValue one = ["logId": JSONValue(cast(long) info.id.toInt), "path": JSONValue(info.path),
                 "records": JSONValue(cast(long) info.state.records)];
-            string line = format!"Opened log %s: %s, %s"(info.id.toInt, info.path,
+            string line = format!"Opened log %s: %s, %s"(info.id.toInt, info.attachedFrom.isSet
+                ? attachedText(info.attachedFrom) : info.path,
                 info.state.loaded ? format!"%,d records"(info.state.records) : loadStatus(info));
+            if (info.attachedFrom.isSet)
+                one["attachmentOf"] = attachedData(info.attachedFrom);
             if (!info.state.loaded)
                 one["loading"] = true;
             if (!zone.isNull)
@@ -378,13 +495,19 @@ final class ScriptLogs : TabHost
     }
 
     //! @returns the logs the program read while they were loading, each as it was at its last read so and the records
-    //!   read then, in the order opened: one read again once loaded too (what the program got before stays of then)
+    //!   read then, in the order opened: one read again once loaded too (what the program got before stays of then);
+    //!   after them those whose files alone it listed while they loaded (attachments), with the records they had then
     const(LoadingRead)[] whileLoading() const
     {
+        import std.algorithm.searching : canFind;
+
         const(LoadingRead)[] all;
         foreach (ref opened; _opened)
             if (!opened.loading.isNull)
                 all ~= opened.loading.get;
+        foreach (ref listed; _listedLoading) // its files listed, its records not read
+            if (!all.canFind!(read => read.info.id == listed.info.id))
+                all ~= listed;
         return all;
     }
 
@@ -549,6 +672,17 @@ final class ScriptLogs : TabHost
             if (shorter)
                 addNote(result, format!("Log %s: before it waited the program read it up to #%s: what it got then "
                     ~ "covers no record from there on")(id, opened.firstTo));
+        }
+        bool[uint] listedSaid; // a log listed twice: noted once
+        foreach (ref listed; _listedLoading)
+        {
+            const read = find(listed.info.id); // read while loading too: its own note says how far
+            if ((read is null || read.loading.isNull) && !(listed.info.id.toInt in listedSaid))
+            {
+                listedSaid[listed.info.id.toInt] = true;
+                addNote(result, format!"Log %s: its attachments listed %s"(listed.info.id.toInt, howFar(listed.info))
+                    ~ (willLoad(listed.info) ? "; log.waitLoaded() first to list all of them" : ""));
+            }
         }
         if (answered)
             foreach (id; _keptTo.keys.sort)
@@ -1226,4 +1360,60 @@ unittest
     auto late = ToolResult("error", JSONValue(string[string].init), true);
     logs.mark(late, RunEnd.timedOut);
     assert(late.text.canFind("the log is still loading: run again once it is loaded"), late.text);
+}
+
+@("ScriptLogs.attachments: given up once stopped, before the first bytes of a file are read")
+unittest
+{
+    import mcp.task_id : TaskId;
+    import mcp.tool_testing : attachmentsLog;
+
+    auto f = ToolFixture.make("script_logs_attachments_stop");
+    scope (exit)
+        f.close();
+    const id = f.openComplete("a.dlt", attachmentsLog());
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    scope (exit)
+        logs.close();
+    assert(logs.attachments(DocumentId(id), () => false).length == 4);
+    assert(logs.attachments(DocumentId(id), () => true).length == 0, "the run stops: no file read");
+}
+
+@("ScriptLogs.attachments: the log read anew between two reads of the files refuses the list; a log let go is closed")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs;
+    import domain.log_document : LogDocument;
+    import log_algebra.core_error : CoreErrorKind, CoreException;
+    import log_core.log_format : FormatChoice;
+    import mcp.task_id : TaskId;
+    import mcp.tool_testing : attachmentsLog;
+    import std.algorithm.searching : canFind;
+    import std.exception : collectException;
+
+    auto f = ToolFixture.make("script_logs_attachments_anew");
+    scope (exit)
+        f.close();
+    const id = f.openComplete("a.dlt", attachmentsLog());
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    scope (exit)
+        logs.close();
+    logs.beforeKinds = {
+        auto old = f.store.replace(DocumentId(id), new LogDocument(f.logs.info(id).path, FormatChoice.init));
+        destroy(old);
+        const deadline = MonoTime.currTime + 3000.msecs;
+        while (!f.logs.info(id).state.loaded && MonoTime.currTime < deadline)
+        {
+            f.store.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+    };
+    auto e = collectException!CoreException(logs.attachments(DocumentId(id), () => false));
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.msg.canFind("was read anew from its file "
+        ~ "meanwhile: list its attachments again"), e is null ? "none" : e.msg);
+    logs.beforeKinds = null;
+
+    auto closed = collectException!CoreException(logs.openAttachment(DocumentId(id + 50), 0, null, () => false));
+    assert(closed !is null && closed.error.kind == CoreErrorKind.logClosed, closed is null ? "none" : closed.msg);
 }

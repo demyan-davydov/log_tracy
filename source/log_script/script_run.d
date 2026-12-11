@@ -23,6 +23,7 @@ import log_script.script_error : stoppedError;
 import log_script.script_stop : ScriptStop, StopReason;
 import log_script.script_return : ReturnRefused, returnedResult;
 import log_script.script_task : returnedField, taskWrites;
+import log_script.script_attachments : AttachmentHost;
 import log_script.script_tabs : TabHost;
 import quickjs_ng;
 import std.typecons : Nullable;
@@ -53,6 +54,8 @@ struct ScriptHost
     DocumentId delegate(DocumentId id) openLogById;
     //! The tabs of the user (tab(id)); null: there are none to read
     TabHost tabs;
+    //! The files sent in the logs (log.attachments(), log.openAttachment(id)); null: none are read
+    AttachmentHost attachments;
     //! Whether the log is still loading (log.loading()); null: none is loading
     bool delegate(DocumentId log) loading;
     //! Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
@@ -131,6 +134,7 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     run.openLog = host.openLog;
     run.openLogById = host.openLogById;
     run.tabs = host.tabs;
+    run.attachments = host.attachments;
     run.loading = host.loading;
     run.waitLog = host.waitLog;
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);

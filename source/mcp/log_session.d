@@ -32,6 +32,9 @@ struct LogServer
     immutable(TimeZone) zone; // of the times of the answers
     AppState state; // of the app, with the tabs of the window, while the user shares it; null: none
     ScriptSettings script; // what the programs of run_script run under
+    // The folder of the folders of the processes where the files sent in logs opened as logs are written
+    // (mcp/attachment_files); null: no session opens them
+    string attachmentsRoot;
 }
 
 //! @brief The server over the logs of `store` as it runs on this machine: the home folder of
@@ -48,9 +51,19 @@ LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocumen
         const home = environment.get("USERPROFILE", "");
     else
         const home = environment.get("HOME", "");
-    return LogServer(ServerInfo("log-tracy", version_, serverInstructions), store, storeThread, open, scans, home,
-        LocalTime());
+    import mcp.attachment_files : attachmentsRoot, sweepAttachmentFolders;
+    import std.process : thisProcessID;
+
+    const root = attachmentsRoot();
+    sweepAttachmentFolders(root, thisProcessID); // left by a process that ended badly
+    auto server = LogServer(ServerInfo("log-tracy", version_, serverInstructions), store, storeThread, open, scans,
+        home, LocalTime());
+    server.attachmentsRoot = root;
+    return server;
 }
+
+// Sessions made in this process: the number of the folder of the next one's attachments
+private shared size_t sessionsMade;
 
 //! What the server tells the model of its tools in `initialize`
 enum string serverInstructions = "Log Tracy reads log files of any size (DLT, logcat, syslog, "
@@ -60,8 +73,8 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
     ~ "(create_task; list_tasks, close_task): the logs it opens are the task's, what its programs keep is in the "
     ~ "fields of the task, and close_task lets both go. Record numbers are positions in the log, the same in every "
     ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the findings in "
-    ~ "the app, and list_findings recalls them later. list_attachments and save_attachment handle the files sent "
-    ~ "inside a DLT log. Once the user shares the state of the app, list_tabs shows the user's tabs: their logs, "
+    ~ "the app, and list_findings recalls them later. A program lists the files sent inside a DLT log with "
+    ~ "log.attachments() and opens one that is a log with log.openAttachment(id). Once the user shares the state of the app, list_tabs shows the user's tabs: their logs, "
     ~ "filters, search, the records selected and anchored; a program takes one by its id (openLogById, tab).";
 
 //! @brief One session over the logs: give it the messages received (receive), end it once
@@ -80,13 +93,18 @@ final class LogSession
     //! @param status - kept up to date with the session; null: none
     this(LogServer server, MessageSink sink, StartCall startCall = null, SessionStatus status = null)
     {
-        import mcp.attachments : attachmentTools;
+        import core.atomic : atomicFetchAdd;
+        import mcp.attachment_files : AttachmentFiles;
         import mcp.findings : findingTools;
         import mcp.run_script : runScriptTool, ScriptSession;
         import mcp.tab_tools : tabTools;
         import mcp.task_tools : taskTools;
 
-        _logs = new SessionLogs(server.store, server.storeThread, server.open, null, server.state);
+        import std.process : thisProcessID;
+
+        auto files = server.attachmentsRoot.length ? new AttachmentFiles(server.attachmentsRoot, thisProcessID,
+            atomicFetchAdd(sessionsMade, 1)) : null;
+        _logs = new SessionLogs(server.store, server.storeThread, server.open, null, server.state, files);
         _findings = new Findings;
         _fields = new TaskFields;
         _tasks = new ScriptTasks(_fields);
@@ -110,7 +128,7 @@ final class LogSession
             sink = new StatusSink(sink, this);
         }
         auto tools = tabTools(_logs)
-            ~ attachmentTools(_logs, server.home) ~ findingTools(_logs, _findings)
+            ~ findingTools(_logs, _findings)
             ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_tasks, _fields), server.home) ~ taskTools(_logs, _tasks, _fields);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
@@ -293,10 +311,10 @@ unittest
         Thread.sleep(1.msecs);
     }
     // A call waiting for the store's thread, which doesn't pump any more
-    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "list_attachments",
-        "arguments": {"logId": ` ~ log ~ `}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add_finding",
+        "arguments": {"logId": ` ~ log ~ `, "records": "1", "comment": "a line"}}}`);
     Thread.sleep(20.msecs);
-    assert(atomicLoad(sink.sent) == 3, "the program and list_attachments wait");
+    assert(atomicLoad(sink.sent) == 3, "the program and add_finding wait");
 
     const started = MonoTime.currTime;
     session.end(); // on the store's thread, nothing pumped
@@ -324,8 +342,11 @@ unittest
     assert(server.info.instructions.canFind("openLog") && server.info.instructions.canFind("add_finding")
         && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
         && server.info.instructions.canFind("create_task"));
-    foreach (tool; ["list_tasks", "close_task", "list_tabs", "list_attachments", "save_attachment", "list_findings"])
+    foreach (tool; ["list_tasks", "close_task", "list_tabs", "list_findings", "log.attachments()", "log.openAttachment"])
         assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
+    assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
+        "the files sent in a log are read by programs");
+    assert(server.attachmentsRoot.length, "its sessions open attachments");
     foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",
             "call it again"])
         assert(!server.info.instructions.canFind(going), "records are read by programs alone: " ~ going);
@@ -376,8 +397,8 @@ unittest
     synchronized (sink)
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
-    assert(names == ["add_finding", "close_task", "create_task", "list_attachments", "list_findings", "list_tabs",
-        "list_tasks", "remove_finding", "run_script", "save_attachment"], names.to!string);
+    assert(names == ["add_finding", "close_task", "create_task", "list_findings", "list_tabs", "list_tasks",
+        "remove_finding", "run_script"], names.to!string);
 }
 
 @("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")
