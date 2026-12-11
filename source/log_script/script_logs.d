@@ -169,12 +169,13 @@ package Value firstRecordNumberMethod(Context context, ref JsLog self, scope Val
     });
 }
 
-// The columns of a log as get_columns writes them (mcp/log_tools): id, title, kind, and the time of a
-// time column
+// The columns of a log as get_columns writes them (mcp/log_tools): id, title, kind, the time of a
+// time column, the values of a level or an enumeration
 package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
 {
     import log_core.log_format : ColumnKind, columnKindName;
     import log_core.log_message : timeKindName;
+    import log_core.rule_filter : levelNames;
 
     return guarded(context, "columns", (ref ScriptRun run) {
         noArguments(args, "columns");
@@ -187,6 +188,16 @@ package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
             item["kind"] = context.make(columnKindName(column.kind));
             if (column.kind == ColumnKind.Time)
                 item["time"] = context.make(timeKindName(column.timeKind));
+            // The values a level or an enumeration takes, by name
+            const values = column.kind == ColumnKind.Level ? levelNames[1 .. $]
+                : column.kind == ColumnKind.Enum ? column.labels : null;
+            if (values.length)
+            {
+                auto names = context.newArray();
+                foreach (k, name; values)
+                    names[k] = context.make(name);
+                item["values"] = names;
+            }
             written[i] = item;
         }
         return written;
@@ -519,6 +530,14 @@ unittest
         ~ ` return [Array.isArray(c), tag !== undefined && tag.title.length > 0, t.time === "localnoyear",`
         ~ ` tag.time === undefined].every(x => x) ? c.length : -1;`;
     assert(numberOf(run(code)) > 3);
+}
+
+@("columns: the values of a level or an enumeration, as get_columns writes them")
+unittest
+{
+    const code = `const level = logs(1).columns().find(x => x.kind === "level");`
+        ~ ` return level.values.join(",") + "|" + (logs(1).columns().find(x => x.id === "tag").values === undefined);`;
+    assert(run(code).result.text == "fatal,error,warn,info,debug,verbose|true", run(code).result.text);
 }
 
 @("timeKind: how a log reads its time, as get_columns writes it")

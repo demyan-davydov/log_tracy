@@ -15,7 +15,7 @@ import mcp.agent_scans : AgentScans;
 import mcp.logs : SessionLogs;
 import mcp.record_text : answerBudget;
 import log_script.script_run : ScriptOutcome;
-import mcp.script_answer : Saving;
+import mcp.script_answer : AnswerShape, Saving;
 import mcp.log_zones : GivenZone;
 import mcp.script_tasks : ScriptTasks, TaskRun;
 import mcp.task_fields : TaskFields;
@@ -47,6 +47,10 @@ enum size_t maxScriptBytes = 64 << 10;
 //! The most rows of a record set a call may ask for
 enum size_t maxRows = 200;
 
+//! The most characters of a text value of a record or a row an answer may be asked to show (max_chars): as
+//! read_records reads one record whole
+enum size_t maxValueChars = 20_000;
+
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
 //!   what its programs keep between calls in `session`: the tasks, their fields and zones of files
@@ -67,7 +71,9 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "partial": {"type": "boolean", "default": false,
                 "description": "Read a log still loading as far as it is loaded"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 20,
-                "description": "The most records of a set to show"}},
+                "description": "The most records of a set to show"},
+            "max_chars": {"type": "integer", "minimum": 1, "maximum": 20000, "default": 300,
+                "description": "The most characters of a text value of a record or a row shown; the rest is cut"}},
             "required": ["task", "script"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["records", "record", "table", "time", "windows", "spans", "number",
@@ -119,7 +125,7 @@ private string description(Duration time, size_t tableRows)
         ~ "log.records(), all of them (log.records(from, to): those numbered [from, to), to excluded). Its properties: "
         ~ "number(), count() (how many records it has), growing() (more may come: a stream, a file written on "
         ~ "or not read whole), firstRecordNumber() (of a stream, those before it are gone), columns() (as "
-        ~ "get_columns writes them: id, title, kind, time), timeKind() (absolute, local, localnoyear, sinceboot, "
+        ~ "get_columns writes them: id, title, kind, time, values of a level or an enumeration), timeKind() (absolute, local, localnoyear, sinceboot, "
         ~ "none), timeZone(), setTimeZone(minutes)\n"
         ~ "  openLog(\"/path/a.dlt\")      opens a log as open_log does, ~/ for the home folder: any log file of this "
         ~ "machine; it stays in the session, the answer names it with its id. A program opens 8 at most\n"
@@ -269,7 +275,8 @@ private string description(Duration time, size_t tableRows)
         ~ "The times of records are written as other tools write them: in the zone of the user with its offset (a "
         ~ "local time of a log, of no zone, without one); a time of a program and the times of a table in UTC, its durations in milliseconds. "
         ~ "A record set has no length or index: count() it, narrow it with where(), page it with slice(). The "
-        ~ "answer of a set is its count, its first and last records and the first `limit` of them. Examples:\n"
+        ~ "answer of a set is its count, its first and last records, its records as intervals (for add_finding) and the "
+        ~ "first `limit` of them, a long text cut at `max_chars` (300): read one record whole with a larger one. Examples:\n"
         ~ "  return logs(1).records().where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
         ~ "  const net = logs(1).records().where(col(\"tag\").eq(\"Net\"));\n"
         ~ "  return net.where(text(re(\"retry\"))).count();\n"
@@ -347,13 +354,14 @@ package final class ScriptRunner
         import mcp.session : ToolError;
         import std.format : format;
 
-        auto args = Arguments(arguments, ["task", "script", "partial", "limit"]);
+        auto args = Arguments(arguments, ["task", "script", "partial", "limit", "max_chars"]);
         const task = args.text("task");
         const script = args.text("script");
         if (script.length > maxScriptBytes)
             throw new ToolError(format!"the program is too long: %,d bytes, at most %,d"(script.length,
                 maxScriptBytes));
         const rows = cast(size_t) args.capped("limit", _settings.rows, 1, maxRows);
+        const maxChars = cast(size_t) args.capped("max_chars", AnswerShape.init.maxChars, 1, maxValueChars);
         const partial = args.flag("partial", false);
 
         _session.tasks.check(task); // a name no task has is told at once, not after the queue
@@ -363,7 +371,7 @@ package final class ScriptRunner
             auto run = _session.tasks.begin(task); // admitted: a task closed while the call waited is none
             scope (exit)
                 _session.tasks.end(run);
-            result = runAdmitted(turns, run, script, partial, rows, cancelled);
+            result = runAdmitted(turns, run, script, partial, rows, maxChars, cancelled);
         },
             () => cancelled() || MonoTime.currTime >= queueEnd);
         if (ran)
@@ -376,7 +384,7 @@ package final class ScriptRunner
 
     // The program `script` run as a run of the agent scans (admitted, its scans in portions on `turns`),
     // its logs and its evaluation let go once its answer is written
-    private ToolResult runAdmitted(ScanTurns turns, TaskRun task, string script, bool partial, size_t rows,
+    private ToolResult runAdmitted(ScanTurns turns, TaskRun task, string script, bool partial, size_t rows, size_t maxChars,
         bool delegate() cancelled)
     {
         import log_algebra.evaluation : Evaluation;
@@ -423,7 +431,7 @@ package final class ScriptRunner
         }
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
             throw new ToolError("the server is stopping: the program was cancelled");
-        const shape = AnswerShape(rows, AnswerShape.init.maxChars, _settings.budget, _zone);
+        const shape = AnswerShape(rows, maxChars, _settings.budget, _zone);
         if (outcome.ok)
             scriptLogs.leaseAgain(); // those a wait let go, for their records to be printed
         auto result = outcome.ok ? valueAnswer(outcome.result, scriptLogs,
@@ -1013,6 +1021,20 @@ unittest
     assert(result.text.startsWith("3 records of log " ~ id ~ ": #5 … #7"), result.text);
     assert(result.text.canFind("\n#5 | line 5 of the test log") && result.text.canFind("1 more"), result.text);
     assert(result.structured["shown"].integer == 2 && result.structured["more"].integer == 1);
+}
+
+@("run_script: max_chars cuts a text value of a row, 300 by default")
+unittest
+{
+    auto f = Fixture.make("chars");
+    scope (exit)
+        f.close();
+    const id = f.openText(10);
+    const program = `return logs(` ~ id ~ `).records().records(5, 6);`;
+    assert(f.call(Fixture.program(program)).text.canFind("line 5 of the test log"));
+    const cut = f.call(Fixture.program(program, `"max_chars": 6`));
+    assert(!cut.isError && cut.text.canFind("line 5") && !cut.text.canFind("of the test log"), cut.text);
+    assert(errorOf({ f.call(Fixture.program("return 1;", `"max_chars": 0`)); }) !is null);
 }
 
 @("run_script: an error of the program says where, with the line of the program")

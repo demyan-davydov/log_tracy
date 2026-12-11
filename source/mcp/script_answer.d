@@ -422,6 +422,24 @@ unittest
     assert(data["firstTime"].str.canFind("14:22:01.121"));
 }
 
+@("valueAnswer: a record set gives its records as intervals, as add_finding takes them")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_ranges");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const apart = valueAnswer(setOf(logs, id, [0, 1, 3]), logs, clocksOf(logs), shape(1), stopNever);
+    assert(apart.text.canFind("\nRecords: [0, 2), 3"), apart.text);
+    assert(apart.structured["ranges"].toString == "[[0,2],[3,4]]" && "rangesMore" !in apart.structured);
+    const whole = valueAnswer(setOf(logs, id, [1, 2, 3]), logs, clocksOf(logs), shape(1), stopNever);
+    assert(!whole.text.canFind("Records:"), "one interval: #1 … #3 says it");
+    assert(whole.structured["ranges"].toString == "[[1,4]]");
+}
+
 @("valueAnswer: an empty set; rows past the budget go to more")
 unittest
 {
