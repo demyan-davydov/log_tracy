@@ -452,8 +452,11 @@ final class SessionLogs
         catch (ToolError e)
         {
             _files.remove(path);
+            import std.array : replace;
+
+            // Named by its name, not the file it was written to
             throw new ToolError(format!"attachment %s of log %s%s is not a log a format reads: %s"(file, parent,
-                kind.kind.length ? " (" ~ kind.kind ~ ")" : "", e.msg));
+                kind.kind.length ? " (" ~ kind.kind ~ ")" : "", e.msg.replace(path, attachedName(path))));
         }
         foreach (ref entry; _logs)
             if (entry.hold.docId == opened.id)

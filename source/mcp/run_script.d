@@ -2288,7 +2288,8 @@ unittest
     const pic = f.open("pic.dlt", nestedLog(png, "shot.png")).to!string;
     const refused = f.call(Fixture.program(`return openLogById(` ~ pic ~ `).openAttachment(0);`));
     assert(refused.isError && refused.text.canFind("attachment 0 of log " ~ pic ~ " (PNG image) is not a log a format "
-        ~ "reads"), refused.text);
+        ~ "reads: can't open shot.png: "), refused.text);
+    assert(!refused.text.canFind(f.attachments), "named by its name, not the file it was written to: " ~ refused.text);
 }
 
 @("run_script: a log sent compressed by gzip in a log opens as a log")
