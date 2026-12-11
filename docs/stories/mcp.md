@@ -490,6 +490,9 @@ Attachments: 1 (use list_attachments)
   по записям.
 
 ### Файлы в логе: list_attachments, save_attachment
+Заменено этапом 5 истории `scripts` (2026-12-11): список — `log.attachments()` в программе, вложенный лог —
+`log.openAttachment(id)`; оба инструмента удалены. Ниже — как было.
+
 Файлы, переданные внутри лога (`file-transfer.md`; пока только DLT, у других форматов список
 пуст с объяснением).
 

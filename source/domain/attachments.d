@@ -29,6 +29,7 @@ struct Attachment
     string date; // as the writer wrote it, without the spaces and line feeds around it
     ulong size; // bytes, 0 if unknown
     uint packets; // 0 if unknown
+    bool started; // its start is in the log: size and packets are known, 0 too
     size_t received; // packets, in turn or not
     size_t inTurn; // packets from the first one: what can be saved
     AttachmentState state;
@@ -63,6 +64,7 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, in
     }
     if (t.started)
     {
+        a.started = true;
         a.size = t.size;
         a.packets = t.packets;
     }
@@ -457,4 +459,15 @@ unittest
     auto cancelled = new Packets;
     assert(readAttachment(cancelled, size_t.max, () => cancelled.written >= 1) == [1, 2, 3]);
     assert(cancelled.closed);
+}
+
+@("attachmentOf: its start in the log tells its size and packets, 0 too; without it they are not known")
+unittest
+{
+    const opening = startMessage();
+    auto t = transfer(true, false, false, 0, 0, 0);
+    t.size = 0;
+    assert(attachmentOf(0, t, opening, TransferMessage.init, true).started, "a start of an empty file: size 0 known");
+    assert(!attachmentOf(0, transfer(false, false, false, 1, 1), TransferMessage.init, TransferMessage.init, true)
+        .started);
 }

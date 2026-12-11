@@ -168,8 +168,10 @@ void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] wh
     // What the run read while loading (ScriptLogs.whileLoading): the fields it saved may be of it
     if (saving.written.length)
         foreach (ref read; whileLoading)
-            addNote(result, format!("This run read log %s while it was loading (records [#%s, #%s)): the fields it "
-                ~ "saved may be of what it had then")(read.info.id.toInt, read.from, read.to));
+            addNote(result, read.filesOnly ? format!("This run listed the files sent in log %s while it was loading "
+                ~ "(it had records [#%s, #%s) then): the fields it saved may be of the files it had then")(
+                read.info.id.toInt, read.from, read.to) : format!("This run read log %s while it was loading (records "
+                ~ "[#%s, #%s)): the fields it saved may be of what it had then")(read.info.id.toInt, read.from, read.to));
     if (isObject)
         result.structured["saved"] = JSONValue(["task": JSONValue(saving.task), "fields": JSONValue(saving.written),
             "deleted": JSONValue(saving.deleted), "zones": JSONValue(saving.zoned)]);

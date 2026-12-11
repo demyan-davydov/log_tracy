@@ -3,12 +3,16 @@
 //! on one thread (the window's, or the core's own without a window): every call to it goes through a StoreThread
 //! (mcp/store_thread), and only holding and short reads run there; the files are resolved here. A program of a task
 //! opens a file (open) or takes a document by its id (take): a log of another task, or the document of a tab of the
-//! user while the user shares the state of the app (mcp/app_state); nothing is taken otherwise. A log is held until
-//! every task that holds it is closed (release): sharing tells the model what the user has open, not which documents
-//! a task may keep, so sharing off lets nothing go. The tabs are read by mcp/session_tabs (userTabs), on the same
-//! store's thread; a log is looked at here without holding it (look, for findings and attachments).
+//! user while the user shares the state of the app (mcp/app_state), or opens a file sent in a log of the session as a
+//! log (openAttachedLog: written to a file of the session, mcp/attachment_files, the log knowing where it came from,
+//! AttachedFrom); nothing is taken otherwise. A log is held until every task that holds it is closed (release):
+//! sharing tells the model what the user has open, not which documents a task may keep, so sharing off lets nothing
+//! go; the file of an attachment goes with its log. The tabs are read by mcp/session_tabs (userTabs), on the same
+//! store's thread; a log is looked at here without holding it (look, for findings). The files sent in a log are read
+//! of a log of the session only (attachments, openAttachments).
 //! And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that it was read
-//! anew (SessionLogs.markSaid), that records asked for are gone (markGone).
+//! anew (SessionLogs.markSaid), that records asked for are gone (markGone); and why a file sent in a log still
+//! sending is not opened yet (sendingText, in the words of a program: only a program opens one).
 module mcp.logs;
 
 import core.time : Duration, MonoTime;
@@ -19,7 +23,9 @@ import domain.document_store : DocumentHold, DocumentStore;
 import domain.index.record_store : RecordsLease;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo;
 import mcp.app_state : AppState, SharedTab;
-public import mcp.log_info : LogInfo, NoSuchLog, NotShared; // what the callers of SessionLogs get of it
+import domain.attachment_kind : AttachmentKind;
+import mcp.attachment_files : AttachmentFiles;
+public import mcp.log_info : AttachedFrom, attachedName, attachedText, LogInfo, NoSuchLog, NotShared; // what the callers of SessionLogs get of it
 import mcp.session_tabs : SessionTabs;
 import mcp.session : ToolError, ToolResult;
 import mcp.session_status : SessionLog;
@@ -151,6 +157,18 @@ string secondsText(double seconds)
     return whole < 60 ? format!"%s s"(whole) : format!"%s min %s s"(whole / 60, whole % 60);
 }
 
+//! @returns why the file `a` of the log `log`, still sending while the log loads, isn't opened yet: how much of it came,
+//!   and what to wait for: the load of the log, or more of a `stream` (it loads never)
+string sendingText(in Attachment a, uint log, bool stream = false)
+{
+    import std.format : format;
+
+    const came = a.packets ? format!"%,d of %,d packets"(a.inTurn, a.packets) : format!"%,d packets"(a.received);
+    const wait = stream ? format!"a stream sends the rest later: log.waitRecords(%s) waits for more of it, then try again"(
+        a.lastRecord + 2) : "log.waitLoaded() first";
+    return format!"attachment %s of log %s is still sending: %s so far; %s"(a.id, log, came, wait);
+}
+
 //! @brief The logs of one session. Thread-safe: the calls of a session run on threads of
 //! their own. The store only through the StoreThread, its own lock held meanwhile: the
 //! store's thread calls nothing of it but closeAll() after refuse(), or it would wait for a
@@ -166,6 +184,7 @@ final class SessionLogs
     private DocumentStore _store;
     private StoreThread _thread;
     private OpenDocument _open;
+    private AttachmentFiles _files; // where openAttachedLog writes the files; null: it opens none
     private MonoTime delegate() _now;
     private Entry[] _logs; // in the order they were opened
     private SessionTabs _tabs; // of the user: read there, taken here (take)
@@ -187,6 +206,7 @@ final class SessionLogs
         uint generation; // of the document when the session last looked at it
         FileStamp stamp; // of the file when it was opened
         TaskId[] owners; // the tasks that hold it: never empty while it is a log of the session
+        AttachedFrom from; // of a file sent in a log: where it came from; its path is the file written, removed with it
     }
 
     // What happened last to an id that is no log of the session (indexOf tells it so)
@@ -201,13 +221,16 @@ final class SessionLogs
         Reason reason;
         string task;
         string path; // of the log
+        AttachedFrom from; // of a file sent in a log: opened again from it, not by its path
     }
 
     //! @param state - of the app, with the tabs of the window; null: none
+    //! @param files - where the files sent in logs opened as logs are written (openAttachedLog); null: none are
     this(DocumentStore store, StoreThread thread, OpenDocument open, MonoTime delegate() now = null,
-        AppState state = null)
+        AppState state = null, AttachmentFiles files = null)
     {
         _store = store;
+        _files = files;
         _thread = thread;
         _open = open;
         _tabs = new SessionTabs(state, store, (scope void delegate() work, scope bool delegate() cancelled) {
@@ -246,14 +269,20 @@ final class SessionLogs
     //! @throws ToolError if the file can't be opened, with why, or `owner` was let go (TaskReleased)
     LogInfo open(string path, string formatId, TaskId owner, scope bool delegate() cancelled = null)
     {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return openLocked(path, formatId, owner, cancelled);
+    }
+
+    // open, under the lock
+    private LogInfo openLocked(string path, string formatId, TaskId owner, scope bool delegate() cancelled)
+    {
         import std.file : exists, isDir;
         import utils.archive.archive : archiveKindAt, holdsFiles;
         import utils.archive.archive_path : archiveMemberPath, diskFileOf;
         import utils.ui_text : english, uiTextOf;
 
-        _lock.lock();
-        scope (exit)
-            _lock.unlock();
         checkOwner(owner);
         const choice = FormatChoice(formatId);
         if (const at = takeStored(path, choice, owner, cancelled)) // read so already: read once
@@ -292,6 +321,149 @@ final class SessionLogs
         _logs ~= Entry(hold, path, _now(), generation, stamp, [owner]);
         tellChanged();
         return infoOf(_logs[$ - 1]);
+    }
+
+    //! @brief Opens the file `file` sent in the log `parent` (a log of the session) as a log for the task `owner`: its
+    //! bytes as far as they came in turn written to a file of the session (AttachmentFiles), opened as open opens a
+    //! file, its format detected (`formatId` null) or picked. The same file of the same reading of the parent (its
+    //! generation) in the same format is one log: a later call, of this task or another, takes it; another format is
+    //! another log, as open opens a file in another format. The file goes with the log (release)
+    //! @param cancelled - stops the writing (nothing is left) and the waits for the store's thread
+    //! @throws NoSuchLog if `parent` is no log of the session; StoreRefused if the store's thread didn't serve or the
+    //!   call was cancelled (the writing too); ToolError if the file is not in it, is still sending, can't be read (its
+    //!   start is not in the log), is an archive (told by its first bytes: it isn't written whole) or a log no format
+    //!   reads, the parent was read anew meanwhile, or `owner` was let go
+    LogInfo openAttachedLog(uint parent, size_t file, string formatId, TaskId owner,
+        scope bool delegate() cancelled = null)
+    {
+        import domain.attachment_kind : AttachmentKind, attachmentKindHead;
+        import domain.attachments : AttachmentState;
+        import std.exception : ErrnoException;
+        import std.file : FileException;
+        import std.format : format;
+        import utils.ui_text : UiTextException;
+
+        if (_files is null)
+            throw new ToolError("this session opens no attachments");
+        Attachment a;
+        uint generation;
+        {
+            _lock.lock();
+            scope (exit)
+                _lock.unlock();
+            checkOwner(owner);
+            Attachment[] list;
+            const info = infoOf(_logs[indexOf(parent)], (Document doc) { list = doc.attachments(); }, cancelled);
+            a = fileOf(list, parent, file);
+            if (a.state == AttachmentState.sending)
+                throw new ToolError(sendingText(a, parent, goesOn(info)));
+            generation = info.generation;
+            if (const at = attachedAt(DocumentId(parent), generation, file, formatId))
+            {
+                addOwner(_logs[at - 1], owner);
+                return infoOf(_logs[at - 1], null, cancelled);
+            }
+        }
+
+        // Written with no lock held: a file may be large
+        string[] refusals;
+        LogInfo now;
+        auto bytes = openAttachments(parent, [file], refusals, now, cancelled)[0];
+        if (bytes !is null && now.generation != generation) // read anew meanwhile: its file `file` is another
+        {
+            bytes.close();
+            throw new ToolError(format!"log %s was read anew from its file meanwhile: list its attachments again"(
+                parent));
+        }
+        if (bytes is null)
+            throw new ToolError(format!"attachment %s of log %s can't be read: %s"(file, parent, refusals[0]));
+        static final class IsArchive : Exception
+        {
+            this() pure nothrow @safe
+            {
+                super("an archive");
+            }
+        }
+
+        ubyte[] head; // its first bytes tell its kind
+        bool kindKnown; // told by a whole head: an archive stops the writing there
+        ulong written;
+        string path;
+        try
+        {
+            scope (exit)
+                bytes.close();
+            path = _files.write(a, (scope write) {
+                bytes.write((const(ubyte)[] chunk) {
+                    if (head.length < attachmentKindHead)
+                        head ~= chunk[0 .. (attachmentKindHead - head.length < chunk.length
+                            ? attachmentKindHead - head.length : chunk.length)];
+                    if (!kindKnown && head.length >= attachmentKindHead)
+                    {
+                        kindKnown = true;
+                        if (AttachmentKind(a, head).archive)
+                            throw new IsArchive; // nothing is kept
+                    }
+                    write(chunk);
+                    written += chunk.length;
+                }, cancelled);
+                if (cancelled !is null && cancelled()) // stopped before its end: nothing is kept
+                    throw new StoreRefused(StoreRefusal.cancelled, "the call was cancelled");
+            });
+        }
+        catch (IsArchive)
+            throw archiveRefused(file, parent, AttachmentKind(a, head));
+        catch (UiTextException e)
+            throw new ToolError(format!"attachment %s of log %s can't be read: %s"(file, parent, e.msg));
+        catch (FileException e)
+            throw new ToolError(format!"attachment %s of log %s can't be written to a file: %s"(file, parent, e.msg));
+        catch (ErrnoException e)
+            throw new ToolError(format!"attachment %s of log %s can't be written to a file: %s"(file, parent, e.msg));
+        const kind = AttachmentKind(a, head);
+        if (kind.archive) // shorter than a head: written whole
+        {
+            _files.remove(path);
+            throw archiveRefused(file, parent, kind);
+        }
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        if (const at = attachedAt(DocumentId(parent), generation, file, formatId)) // another run opened it meanwhile
+        {
+            _files.remove(path);
+            checkOwner(owner);
+            addOwner(_logs[at - 1], owner);
+            return infoOf(_logs[at - 1], null, cancelled);
+        }
+        LogInfo opened;
+        try
+            opened = openLocked(path, formatId, owner, cancelled);
+        catch (TaskReleased e)
+        {
+            _files.remove(path);
+            throw e;
+        }
+        catch (StoreRefused e) // the app busy, the call cancelled: not a word of the file
+        {
+            _files.remove(path);
+            throw e;
+        }
+        catch (ToolError e)
+        {
+            _files.remove(path);
+            throw new ToolError(format!"attachment %s of log %s%s is not a log a format reads: %s"(file, parent,
+                kind.kind.length ? " (" ~ kind.kind ~ ")" : "", e.msg));
+        }
+        foreach (ref entry; _logs)
+            if (entry.hold.docId == opened.id)
+            {
+                entry.from = AttachedFrom(DocumentId(parent), generation, file, a.state == AttachmentState.complete,
+                    written, a.size, formatId.length ? formatId : null);
+                opened.attachedFrom = entry.from;
+            }
+        tellChanged(); // named as a file of its log now
+        return opened;
     }
 
     //! @brief The document `id` for the task `owner`, exactly that one: a log a task of the session holds, or the
@@ -338,8 +510,8 @@ final class SessionLogs
             if (entry.owners.length)
                 continue;
             gone = LogInfo(entry.hold.docId, entry.path) ~ gone; // the store isn't asked: it may be busy
-            letGo(entry.hold);
-            _gone[entry.hold.docId.toInt] = Gone(Gone.Reason.released, name, entry.path);
+            letGo(entry);
+            _gone[entry.hold.docId.toInt] = Gone(Gone.Reason.released, name, entry.path, entry.from);
             _tabs.forget(entry.hold.docId); // what happened to it last: let go
             _logs = _logs.remove(i);
         }
@@ -439,32 +611,29 @@ final class SessionLogs
         return found;
     }
 
-    //! @returns the files sent in the log `id` found so far (Document.attachments), and the log at
-    //!   the same moment; `carriesFiles`: its format may send files at all. The log is as of look
-    //! @throws NoSuchLog as look
-    Attachment[] attachments(uint id, out LogInfo info, out bool carriesFiles)
+    //! @returns the files sent in the log `id` of the session found so far (Document.attachments; none of a format
+    //!   that carries none), and the log at the same moment
+    //! @param cancelled - stops the wait for the store's thread (StoreRefused); null: never
+    //! @throws NoSuchLog if the session has no such log
+    Attachment[] attachments(uint id, out LogInfo info, scope bool delegate() cancelled = null)
     {
-        import log_core.log_format : TransferringFormat;
-
         Attachment[] list;
-        bool carries;
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        info = onLooked(id, (Document doc) {
-            carries = cast(const TransferringFormat) doc.format() !is null;
-            list = doc.attachments();
-        });
-        carriesFiles = carries;
+        info = infoOf(_logs[indexOf(id)], (Document doc) { list = doc.attachments(); }, cancelled);
         return list;
     }
 
     //! @brief Opens the files `files` of the log `id` to be read on this thread
-    //! (Document.openAttachment): each holds the log from its start till it is closed. The log is as of look
+    //! (Document.openAttachment): their bytes, not logs (openAttachedLog). Each holds the log from its start till it
+    //! is closed
     //! @returns each file opened, null for one that can't be: `refusals` tells why (the text of
-    //!   its UiTextException). close() each once read
-    //! @throws NoSuchLog as look
-    AttachmentBytes[] openAttachments(uint id, const(size_t)[] files, out string[] refusals)
+    //!   its UiTextException). close() each once read. `info`: the log then (its generation: the reading the ids are of)
+    //! @param cancelled - stops the wait for the store's thread (StoreRefused); null: never
+    //! @throws NoSuchLog if the session has no log `id`
+    AttachmentBytes[] openAttachments(uint id, const(size_t)[] files, out string[] refusals, out LogInfo info,
+        scope bool delegate() cancelled = null)
     {
         import utils.ui_text : UiTextException;
 
@@ -477,7 +646,7 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        onLooked(id, (Document doc) {
+        info = infoOf(_logs[indexOf(id)], (Document doc) {
             foreach (i, file; files)
             {
                 try
@@ -485,7 +654,7 @@ final class SessionLogs
                 catch (UiTextException e)
                     why[i] = e.msg;
             }
-        });
+        }, cancelled);
         refusals = why;
         return opened;
     }
@@ -510,10 +679,12 @@ final class SessionLogs
             _lock.unlock();
         foreach (ref entry; _logs)
         {
-            letGo(entry.hold);
+            letGo(entry);
             _gone[entry.hold.docId.toInt] = Gone(Gone.Reason.ended);
         }
         _logs = null;
+        if (_files !is null)
+            _files.removeAll(); // what is still open (a log let go later, on Windows) a later start sweeps
         tellChanged();
     }
 
@@ -529,7 +700,7 @@ final class SessionLogs
             scope (exit)
                 _lock.unlock();
             const at = indexOf(id);
-            letGo(_logs[at].hold);
+            letGo(_logs[at]);
             _gone[id] = Gone(Gone.Reason.ended);
             _logs = _logs.remove(at);
             tellChanged();
@@ -562,6 +733,38 @@ final class SessionLogs
     SessionTabs userTabs()
     {
         return _tabs;
+    }
+
+    // Under the lock: 1 + the index in _logs of the log of the file `file` of `parent` read as of `generation`, in
+    // the format `formatId` (null: detected); 0 if none
+    private size_t attachedAt(DocumentId parent, uint generation, size_t file, string formatId)
+    {
+        foreach (i, ref entry; _logs)
+            if (entry.from.isSet && entry.from.parent == parent && entry.from.generation == generation
+                && entry.from.file == file && entry.from.format == (formatId.length ? formatId : null))
+                return i + 1;
+        return 0;
+    }
+
+    // The refusal of a file that is an archive
+    private static ToolError archiveRefused(size_t file, uint parent, in AttachmentKind kind)
+    {
+        import std.format : format;
+
+        return new ToolError(format!"attachment %s of log %s is an archive (%s): it can't be opened as a log"(file,
+            parent, kind.kind));
+    }
+
+    // The file `file` of the files `list` of the log `parent`
+    private static Attachment fileOf(Attachment[] list, uint parent, size_t file)
+    {
+        import std.format : format;
+
+        const first = list.length ? list[0].id : 0;
+        if (file < first || file - first >= list.length)
+            throw new ToolError(list.length ? format!"log %s has no attachment %s; its attachments: [%s, %s)"(parent,
+                file, first, first + list.length) : format!"log %s has no attachments"(parent));
+        return list[file - first];
     }
 
     // Under the lock: refuses a task let go
@@ -676,14 +879,24 @@ final class SessionLogs
     // it has the time
     // An error of a document as it closes is swallowed, now or later: nobody is left to tell, and the caller's answer
     // and the logs it lets go after this one are not to be lost to it
-    private void letGo(DocumentHold hold)
+    // The file of an attachment is removed once the store closed its document: not while a tab still reads it.
+    // `entry` is read only: the caller takes it out of _logs
+    private void letGo(const ref Entry entry)
     {
         import core.atomic : atomicLoad;
+
+        auto hold = entry.hold;
+        const file = entry.from.isSet ? entry.path : null;
+        auto files = _files;
 
         void close() nothrow
         {
             try
+            {
                 _store.release(hold);
+                if (file.length && !_store.isOpen(hold.docId))
+                    files.remove(file);
+            }
             catch (Exception)
             {
             }
@@ -702,7 +915,16 @@ final class SessionLogs
             return;
         SessionLog[] logs;
         foreach (ref entry; _logs)
-            logs ~= SessionLog(entry.hold.docId.toInt, entry.path);
+        {
+            string name = entry.path;
+            if (entry.from.isSet) // a file of a log: named so, not by the file it was written to
+                try
+                    name = attachedText(entry.from);
+                catch (Exception)
+                {
+                }
+            logs ~= SessionLog(entry.hold.docId.toInt, name);
+        }
         onChanged(logs);
     }
 
@@ -724,6 +946,10 @@ final class SessionLogs
             final switch (gone.reason)
             {
             case Gone.Reason.released:
+                if (gone.from.isSet)
+                    return new NoSuchLog(id, format!("log %s (%s) was let go when task \"%s\" was closed; open it "
+                        ~ "again from its log: openLogById(%s).openAttachment(%s)")(id, attachedText(gone.from),
+                        gone.task, gone.from.parent.toInt, gone.from.file));
                 return new NoSuchLog(id, format!"log %s was let go when task \"%s\" was closed; %s"(id, gone.task,
                     isStreamAddress(gone.path) ? "a stream is taken again from a tab of the user (list_tabs, openLogById)"
                     : "open it again by its path"));
@@ -791,6 +1017,7 @@ final class SessionLogs
         info.elapsed = _now() - entry.openedAt;
         info.renumbered = info.generation != entry.generation;
         info.owners = entry.owners.idup;
+        info.attachedFrom = entry.from;
         return info;
     }
 }
@@ -1770,8 +1997,7 @@ unittest
     assert(looked.id == tab.docId && looked.path == path && looked.owners.length == 0 && looked.columns.length);
     assert(store.holders(tab.docId) == 1 && logs.list.length == 0, "nothing held");
     LogInfo info;
-    bool carries;
-    assert(logs.attachments(id, info, carries).length == 0 && info.id == tab.docId && !carries);
+    assert(errorOf({ logs.attachments(id, info); }).canFind("no log with id"), "the files of a log of the session only");
 
     const opened = logs.open(other, null, taskA);
     state.share(false);
@@ -1820,4 +2046,190 @@ unittest
     assert(collectException!NoSuchLog(tabs.rules(DocumentId(id + 50))).msg == "no tab of the user has log "
         ~ (id + 50).to!string ~ ": see list_tabs");
     assert(logs.list.length == 0 && store.holders(tab.docId) == 1, "nothing held");
+}
+
+@("SessionLogs.openAttachedLog: a file that is a log opened for a task, once for every task; its file goes with it")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.algorithm.searching : startsWith;
+    import std.file : exists;
+
+    auto f = ToolFixture.make("open_attached");
+    scope (exit)
+        f.close();
+    const inner = buildDltMessage() ~ buildDltMessage() ~ buildDltMessage();
+    const parent = f.open("outer.dlt", nestedLog(inner));
+    const opened = f.logs.openAttachedLog(parent, 0, null, taskA);
+    assert(opened.id.toInt != parent && opened.format.id == "dlt", opened.format.id);
+    assert(opened.path.startsWith(f.attachments) && exists(opened.path), opened.path);
+    const from = opened.attachedFrom;
+    assert(from.isSet && from.parent.toInt == parent && from.file == 0 && from.whole && from.bytes == inner.length
+        && from.size == inner.length);
+    assert(f.logs.info(opened.id.toInt).attachedFrom.isSet, "the log knows where it came from");
+
+    const again = f.logs.openAttachedLog(parent, 0, null, taskB);
+    assert(again.id == opened.id && again.owners == [taskA, taskB], "one log of the file");
+    f.logs.release(taskA, "a");
+    assert(exists(opened.path), "held by the other task");
+    f.logs.release(taskB, "b");
+    assert(!exists(opened.path), "let go: its file removed");
+}
+
+@("SessionLogs.openAttachedLog: refused for a file not in the log, without its start, an archive, no log; a log of no task")
+unittest
+{
+    import mcp.tool_testing : attachmentsLog, ToolFixture;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import std.file : dirEntries, exists, SpanMode;
+    import std.range : walkLength;
+
+    auto f = ToolFixture.make("open_attached_refused");
+    scope (exit)
+        f.close();
+    const log = f.openComplete("a.dlt", attachmentsLog());
+    const id = log.to!string;
+    assert(errorOf({ f.logs.openAttachedLog(log, 4, null, taskA); }) == "log " ~ id
+        ~ " has no attachment 4; its attachments: [0, 4)");
+    assert(errorOf({ f.logs.openAttachedLog(log, 1, null, taskA); }).canFind("attachment 1 of log " ~ id
+        ~ " can't be read:"));
+    assert(errorOf({ f.logs.openAttachedLog(log, 0, null, taskA); }) == "attachment 0 of log " ~ id
+        ~ " is an archive (LZ4 archive): it can't be opened as a log");
+    assert(errorOf({ f.logs.openAttachedLog(999, 0, null, taskA); }).canFind("no log with id 999"));
+    assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
+    assert(f.logs.list.length == 1);
+}
+
+@("SessionLogs.openAttachedLog: a writing cancelled leaves no file and opens no log")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.exception : collectException;
+    import std.file : dirEntries, exists, SpanMode;
+    import std.range : walkLength;
+
+    auto f = ToolFixture.make("open_attached_cancel");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
+    // The store's thread of the fixture runs every work at once: the writing is what the cancel stops
+    auto e = collectException!StoreRefused(f.logs.openAttachedLog(parent, 0, null, taskA, () => true));
+    assert(e !is null && e.why == StoreRefusal.cancelled && e.msg == "the call was cancelled", "a cancel, not a word of "
+        ~ "the file");
+    assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
+    assert(f.logs.list.length == 1, "no log opened");
+}
+
+@("sendingText: how much of a file still sending came")
+unittest
+{
+    Attachment a;
+    a.id = 2;
+    a.inTurn = 32_590;
+    a.received = 32_590;
+    a.packets = 116_681;
+    assert(sendingText(a, 3) == "attachment 2 of log 3 is still sending: 32,590 of 116,681 packets so far; "
+        ~ "log.waitLoaded() first", sendingText(a, 3));
+    a.packets = 0; // its start is not in the log
+    a.received = 3;
+    assert(sendingText(a, 3) == "attachment 2 of log 3 is still sending: 3 packets so far; log.waitLoaded() first");
+    a.lastRecord = 40;
+    assert(sendingText(a, 3, true) == "attachment 2 of log 3 is still sending: 3 packets so far; a stream sends "
+        ~ "the rest later: log.waitRecords(42) waits for more of it, then try again", sendingText(a, 3, true));
+}
+
+@("SessionLogs.openAttachedLog: an archive longer than a head is refused by its first bytes, not written whole")
+unittest
+{
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.algorithm.searching : canFind;
+    import std.file : dirEntries, exists, SpanMode;
+    import std.range : walkLength;
+
+    auto f = ToolFixture.make("open_attached_archive");
+    scope (exit)
+        f.close();
+    auto archive = new ubyte[20_000];
+    archive[0 .. 4] = [0x04, 0x22, 0x4D, 0x18]; // LZ4
+    const parent = f.open("outer.dlt", nestedLog(archive));
+    assert(errorOf({ f.logs.openAttachedLog(parent, 0, null, taskA); }).canFind("is an archive (LZ4 archive)"));
+    assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
+}
+
+@("SessionLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the files of the session")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs;
+    import domain.log_document : LogDocument;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.file : exists;
+
+    auto f = ToolFixture.make("open_attached_anew");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage() ~ buildDltMessage()));
+    const first = f.logs.openAttachedLog(parent, 0, null, taskA);
+    auto old = f.store.replace(DocumentId(parent), new LogDocument(f.logs.info(parent).path, FormatChoice.init));
+    destroy(old);
+    const deadline = MonoTime.currTime + 3000.msecs;
+    while (!f.logs.info(parent).state.loaded && MonoTime.currTime < deadline)
+    {
+        f.store.dispatchEvents();
+        Thread.sleep(1.msecs);
+    }
+    const second = f.logs.openAttachedLog(parent, 0, null, taskA);
+    assert(second.id != first.id && second.path != first.path, "another reading of the parent, another file");
+    assert(second.attachedFrom.generation == first.attachedFrom.generation + 1);
+
+    f.logs.closeAll();
+    assert(!exists(f.attachments), "the folder of the session goes with it");
+}
+
+@("SessionLogs.openAttachedLog: another format of the file is another log, as openLog opens a file in another format")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+
+    auto f = ToolFixture.make("open_attached_format");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage() ~ buildDltMessage()));
+    const detected = f.logs.openAttachedLog(parent, 0, null, taskA);
+    const text = f.logs.openAttachedLog(parent, 0, "text", taskA);
+    assert(text.id != detected.id && text.format.id == "text" && detected.format.id == "dlt", text.format.id);
+    assert(f.logs.openAttachedLog(parent, 0, "text", taskA).id == text.id, "asked so again: the same log");
+    assert(f.logs.openAttachedLog(parent, 0, null, taskA).id == detected.id);
+}
+
+@("SessionLogs.openAttachedLog: the logs told to the app and a log let go are named as files of a log, not by path")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.session_status : SessionLog;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    auto f = ToolFixture.make("open_attached_named");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
+    string[] told;
+    f.logs.onChanged = (const(SessionLog)[] logs) nothrow {
+        told = null;
+        foreach (log; logs)
+            told ~= log.path;
+    };
+    const opened = f.logs.openAttachedLog(parent, 0, null, taskA);
+    assert(told.canFind("attachment 0 of log " ~ parent.to!string), told.to!string);
+    f.logs.release(taskA, "a");
+    const why = errorOf({ f.logs.info(opened.id.toInt); });
+    assert(why.canFind("(attachment 0 of log " ~ parent.to!string ~ ")") && why.canFind("openLogById("
+        ~ parent.to!string ~ ").openAttachment(0)") && !why.canFind("by its path"), why);
 }

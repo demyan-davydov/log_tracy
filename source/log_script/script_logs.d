@@ -3,7 +3,8 @@
 //! user, a log of a task); the host holds each for the task of the run (ScriptHost.openLog, openLogById). Its records
 //! are records() (or records(from, to): numbered [from, to); recordsAt(intervals): those of an array of {first, end},
 //! as tab(id).selectedIndexes() gives them), and its properties are its methods:
-//! id, count, growing, firstRecordNumber, columns (id, title, kind, time, values), timeKind and
+//! id, count, growing, firstRecordNumber, columns (id, title, kind, time, values), timeKind (its files sent,
+//! attachments and openAttachment, are script_attachments') and
 //! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
 //! UTC; null: as the log says), timeZone() reads it. The host notes it for the task of the run, which keeps it for
 //! its next programs if the run's fields are saved (ScriptHost.zoneGiven), and the log reads its times by it from then on (LogSource.reclock); what

@@ -3,7 +3,8 @@
 //! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in
 //! script_kinds; a log (openLog, openLogById), its properties and its zone in script_logs; the sets of a set in script_sets; the
-//! aggregates in script_tables.
+//! aggregates in script_tables; the files sent in a log (log.attachments(), log.openAttachment(id)) in
+//! script_attachments.
 //!
 //! The run's state takes two more cares of its own: the memory of what its trees computed (TreeCache: counted
 //! as the program's, dropped for what it holds) and the logs let go before a wait (letLogsGo). The task of the run,
@@ -49,6 +50,7 @@ import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMet
 import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
     idMethod, loadingMethod, logRecordsMethod, openLogByIdFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod,
     logToJsonMethod, notOfLogMethod, recordsAtMethod, setLogMethod, setOnlyMethods, setTimeZoneMethod, timeKindMethod, timeZoneMethod;
+import log_script.script_attachments : AttachmentHost, attachmentsMethod, openAttachmentMethod;
 import log_script.script_tabs : JsTab, TabHost, tabActiveIndexMethod, tabAnchorIndexesMethod, tabFilterMethod,
     tabFunction, TabPart, tabSelectedIndexesMethod, tabToJsonMethod;
 import log_script.script_wait : waitFirstMethod;
@@ -102,6 +104,7 @@ package struct ScriptRun
     DocumentId delegate(string path, string format) openLog; //!< opens a log (ScriptHost.openLog); may be null
     DocumentId delegate(DocumentId id) openLogById; //!< takes a log by its id (ScriptHost.openLogById); may be null
     TabHost tabs; //!< the tabs of the user (ScriptHost.tabs); may be null
+    AttachmentHost attachments; //!< the files sent in the logs (ScriptHost.attachments); may be null
     //! the records selected and anchored in the tabs, each as first read in the run (script_tabs): a snapshot
     TabPart[DocumentId] tabSelections, tabAnchors;
     bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
@@ -166,7 +169,8 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!columnsMethod("columns").method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
         .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON")
         .method!loadingMethod("loading").method!waitLoadedMethod("waitLoaded")
-        .method!waitRecordsMethod("waitRecords");
+        .method!waitRecordsMethod("waitRecords").method!attachmentsMethod("attachments")
+        .method!openAttachmentMethod("openAttachment");
     static foreach (op; setOnlyMethods)
         log.method!(notOfLogMethod!op)(op);
     run.classes.log = log.build();

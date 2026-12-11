@@ -1,10 +1,11 @@
 //! The summary of a log as the model reads it (summaryText) and as data (logData, logSchema): what it is, its
-//! format, how far it loaded, its columns; one line of it for a log inside a structure (logLine). The answers of
+//! format, how far it loaded, its columns; one line of it for a log inside a structure (logLine), a file sent in
+//! another log named as such (log_info.attachedText), with where it came from as data (attachedData). The answers of
 //! programs that return a log (mcp/script_answer) and list_tabs (mcp/tab_tools) give it; also the texts of numbers
 //! and sizes the answers share (realText, bytesText). In English, for the model.
 module mcp.log_summary;
 
-import mcp.logs : goesOn, goneText, LogInfo, loadProgress, secondsLeft, secondsText;
+import mcp.logs : AttachedFrom, attachedName, attachedText, goesOn, goneText, LogInfo, loadProgress, secondsLeft, secondsText;
 import std.json : JSONValue;
 
 //! @returns the summary of a log as the model reads it: what it is, how far it loaded, its
@@ -16,8 +17,11 @@ string summaryText(in LogInfo info)
     import std.path : baseName;
     import utils.ui_text : english;
 
-    auto text = format!"Log %s: %s (%s), %s, format %s (%s)"(info.id.toInt, info.path.baseName, info.path,
-        bytesText(info.state.totalBytes), info.format.name, info.format.id);
+    // A file sent in a log: by where it came from, not the file it was written to
+    const attached = info.attachedFrom.isSet;
+    auto text = format!"Log %s: %s (%s), %s, format %s (%s)"(info.id.toInt, attached ? attachedText(info.attachedFrom)
+        : info.path.baseName, attached ? attachedName(info.path) : info.path, bytesText(info.state.totalBytes),
+        info.format.name, info.format.id);
     if (info.state.sourceLost)
         text ~= "\nLost: the file can't be read any more";
     else if (!info.state.error.empty)
@@ -39,7 +43,7 @@ string summaryText(in LogInfo info)
     if (info.columns.length)
         text ~= format!"\nColumns: %-(%s, %) (log.columns() describes them)"(info.columns.map!(c => c.id));
     if (info.state.attachments)
-        text ~= format!"\nAttachments: %s (list_attachments lists them)"(info.state.attachments);
+        text ~= format!"\nAttachments: %s (log.attachments() lists them)"(info.state.attachments);
     return text;
 }
 
@@ -60,6 +64,8 @@ JSONValue logSchema()
         "error": {"type": "string"},
         "columns": {"type": "array", "items": {"type": "string"}},
         "attachments": {"type": "integer"}, "renumbered": {"type": "boolean"},
+        "attachmentOf": {"type": "object", "properties": {"logId": {"type": "integer"}, "id": {"type": "integer"},
+            "whole": {"type": "boolean"}}},
         "notes": {"type": "array", "items": {"type": "string"}}},
         "required": ["kind", "logId", "path", "status", "records"]}`);
 }
@@ -74,8 +80,10 @@ JSONValue logData(const ref LogInfo info)
     import utils.ui_text : english;
 
     JSONValue data = ["kind": JSONValue("log"), "logId": JSONValue(cast(long) info.id.toInt)];
-    data["name"] = info.path.baseName;
+    data["name"] = info.attachedFrom.isSet ? attachedText(info.attachedFrom) : info.path.baseName;
     data["path"] = info.path;
+    if (info.attachedFrom.isSet)
+        data["attachmentOf"] = attachedData(info.attachedFrom);
     data["bytes"] = cast(long) info.state.totalBytes;
     data["format"] = ["id": info.format.id, "name": info.format.name];
     data["status"] = info.state.sourceLost ? "lost" : !info.state.error.empty ? "failed"
@@ -103,9 +111,18 @@ string logLine(in LogInfo info)
     import std.format : format;
     import std.path : baseName;
 
-    return format!"log %s: %s, format %s, %s records%s"(info.id.toInt, info.path.baseName, info.format.id,
-        grouped(info.state.records), info.state.loaded ? "" : " so far");
+    return format!"log %s: %s, format %s, %s records%s"(info.id.toInt, info.attachedFrom.isSet
+        ? attachedText(info.attachedFrom) : info.path.baseName, info.format.id, grouped(info.state.records),
+        info.state.loaded ? "" : " so far");
 }
+
+//! @returns where a log that is a file sent in another came from, as data: `{logId, id, whole}`, the pair of attachedText
+JSONValue attachedData(in AttachedFrom from)
+{
+    return JSONValue(["logId": JSONValue(cast(long) from.parent.toInt), "id": JSONValue(cast(long) from.file),
+        "whole": JSONValue(from.whole)]);
+}
+
 
 //! @returns the short data of the log `info`, the pair of logLine: its id, path, format, records, and loading while
 //!   it loads
@@ -115,6 +132,8 @@ JSONValue logLineData(in LogInfo info)
         "format": JSONValue(info.format.id), "records": JSONValue(cast(long) info.state.records)];
     if (!info.state.loaded)
         data["loading"] = true;
+    if (info.attachedFrom.isSet)
+        data["attachmentOf"] = attachedData(info.attachedFrom);
     return data;
 }
 
@@ -179,7 +198,7 @@ unittest
     assert(summaryText(info) == "Log 3: case2.dlt (/logs/case2.dlt), 95.4 MB, format DLT (dlt)\n"
         ~ "Loading: 37%, 97,412 records so far, 12 s elapsed, about 20 s left\n"
         ~ "Columns: time, payload (log.columns() describes them)\n"
-        ~ "Attachments: 1 (list_attachments lists them)");
+        ~ "Attachments: 1 (log.attachments() lists them)");
 }
 
 @("summaryText: a log loaded, lost or failed")
@@ -257,4 +276,39 @@ unittest
 {
     assert(realText(2.5) == "2.5" && realText(0.1) == "0.1" && realText(-3) == "-3");
     assert(realText(174_884.86010742188) == "174884.86010742188");
+}
+
+@("logLine: a log that is a file sent in another is named so, and how much of it there is")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import std.algorithm.searching : canFind;
+
+    LogInfo info;
+    info.id = DocumentId(7);
+    info.path = "/tmp/log-tracy-attachments/1/0/0-inner.dlt";
+    info.attachedFrom = AttachedFrom(DocumentId(3), 1, 4, true, 9, 9);
+    assert(logLine(info).canFind("log 7: attachment 4 of log 3, format"), logLine(info));
+    assert(logLineData(info)["attachmentOf"]["logId"].integer == 3);
+    info.attachedFrom.whole = false;
+    info.attachedFrom.bytes = 6;
+    assert(attachedText(info.attachedFrom) == "attachment 4 of log 3, incomplete: bytes [0, 6) of 9");
+    info.attachedFrom.size = 0;
+    assert(attachedText(info.attachedFrom) == "attachment 4 of log 3, incomplete: bytes [0, 6)");
+}
+
+@("summaryText, logData: a log that is a file sent in another is named so, not by the file it was written to")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import std.algorithm.searching : canFind, startsWith;
+
+    LogInfo info;
+    info.id = DocumentId(7);
+    info.path = "/tmp/log-tracy-attachments-501/1/0/12-inner.dlt";
+    info.attachedFrom = AttachedFrom(DocumentId(3), 1, 4, true, 9, 9);
+    const text = summaryText(info);
+    assert(text.startsWith("Log 7: attachment 4 of log 3 (inner.dlt), ") && !text.canFind("/tmp/"), text);
+    const data = logData(info);
+    assert(data["name"].str == "attachment 4 of log 3" && data["attachmentOf"]["id"].integer == 4, data.toString);
 }

@@ -3866,3 +3866,270 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 - `reached` убран из `LogWaits.wait`: читателя не осталось.
 - Не делалось: пометка в данных, что последнее чтение лога было полным (п. 5 ревью), и явный затвор первого
   прохода в тестовом потоке (п. 7).
+
+## План этапа 5: вложения в программе (2026-12-11, после ревью, принят)
+
+### Что сейчас
+
+Файлы, переданные в логе (`file-transfer.md`, пока только DLT), модель видит инструментами
+`list_attachments(logId, start, limit)` и `save_attachment(logId, id, path, overwrite)` (`mcp/attachments`).
+Список берется у документа (`SessionLogs.attachments` → `Document.attachments`, без захвата: `look`), вид файла
+(`kind`: «LZ4 archive») и формат лога внутри (`logFormat`) — по первым 4 КБ каждого файла (`KindOf`,
+`headOf`: `SessionLogs.openAttachments` на потоке хранилища, чтение на потоке вызова). Вложенный лог модель
+читала так: `save_attachment`, затем `openLog(path)`. Окно открывать вложение как лог не умеет.
+
+### Что видит модель
+
+**`log.attachments()`** — массив обычных объектов JS, объект на файл, в порядке каталога; модель обходит его
+средствами JS (`filter`, `find`, `map`). Лог формата без файлов (текст, logcat, pcap) — пустой массив; описание
+называет форматы, которые несут файлы (DLT). Поля и когда поле есть (иначе его у объекта нет — не 0 и не
+пустая строка):
+
+| Поле | Есть |
+|---|---|
+| `id` | всегда: номер в каталоге документа (у потока, чье кольцо отпустило первые файлы, — не с 0) |
+| `name` | имя пришло (начало файла в логе) |
+| `date` | дата пришла и не пуста после обрезки пробелов |
+| `size`, `packets` | известны: `packets`, или `size`, или `state == complete` (как `attachmentLine` сейчас) |
+| `received`, `inTurn` | всегда: пакетов пришло всего и подряд с первого |
+| `state` | всегда: `sending`, `complete`, `incomplete`, `failed` |
+| `record`, `lastRecord` | всегда: запись, открывшая файл, и последняя, которую он взял |
+| `serial` | `hasSerial` |
+| `error`, `osError` | `state == failed` |
+| `kind` | вид узнан по голове или имени («LZ4 archive») |
+| `logFormat` | голова читается структурным форматом: его id (как `openLog(path, format)` и `list_tabs`) — подсказка, открытие решает само (ниже) |
+
+Записи файла: `log.recordsAt([{first: a.record, end: a.lastRecord + 1}])`. Лог, который еще грузится: список
+как есть сейчас, недошедший файл — `sending`; это чтение незагруженного лога (этап 4): заметка «as far as it
+was loaded…» и `whileLoading`. Массив сохраняется в поле задачи компактно (`packedArray`).
+
+**`log.openAttachment(id)`, `log.openAttachment(id, format)`** — вложенный лог как лог задачи (`JsLog`), как
+`openLog(path)` и `openLog(path, format)`: все методы, держится задачей до `close_task`, кладется в поле, у него
+свои `attachments()` (вложение во вложенном работает так же). Считается в `maxOpenedByProgram` (8 логов за
+программу), как `openLog`. Без формата формат определяется при открытии, как у `openLog(path)` (по 64 КБ
+головы, `detectionHeadSize`), а не по `logFormat` из списка: текстовый лог открывается как текст.
+
+Отказы (`badArgument` у ошибки аргумента, остальные — ошибки лога, как у `openLog`):
+- нет файла: «log 3 has no attachment 9; its attachments: [0, 5)» (лог без файлов: «log 3 has no
+  attachments»);
+- лог не задачи — как у любого метода лога, не открытого программой или задачей;
+- файл еще передается: «attachment 4 of log 3 is still sending: 2 of 5 packets so far; log.waitLoaded()
+  first»;
+- начала файла нет в логе: «attachment 4 of log 3 can't be read: its start is not in the log»;
+- не лог: отказ открытия, как `openLog` его дает, с видом файла: «attachment 4 of log 3 (PNG image) is not a log
+  a format reads: …»;
+- архив (вид файла — архив: `tar.lz4`, zip): «attachment 4 of log 3 is an archive (LZ4 archive): it can't
+  be opened as a log». Ограничение сознательное (решение 5).
+
+Неполный файл (`incomplete`, `failed`) открывается с начала до первого потерянного пакета. Ответ запуска
+говорит это у лога: в тексте строка лога «Log 7: attachment 4 of log 3, incomplete: bytes [0, K) of S», в
+данных у элемента `opened[]` — `"attachmentOf": {"logId": 3, "id": 4, "whole": false}`. `list_tasks`
+показывает лог вложения так же: «attachment 4 of log 3» (неполный — с пометкой), без пути временного файла.
+
+Описание `run_script`: `log.attachments()` и `log.openAttachment(id)` в перечне методов лога. Сводка лога
+(`mcp/log_summary`): «Attachments: 3 (log.attachments() lists them)». Инструкции сервера (`mcp/log_session`) —
+то же вместо «list_attachments and save_attachment».
+
+### Как открывается вложение (`mcp`)
+
+- **Временные файлы — модуль `mcp/attachment_files`** (`AttachmentFiles`): папка процесса
+  `<tempDir>/log-tracy-attachments/<pid>/`, в ней папка сессии; запись файла (`utils/whole_file`: отмененная
+  запись не оставляет файла), удаление, уборка при старте сервера — папок
+  процессов, которых нет (`utils/process_alive`, как `mcp/endpoint_file`), чужие живые процессы не трогаются.
+  Имя файла — `<id>-<имя из лога>`: `fileNameOf` и `isDeviceName` переезжают сюда из `mcp/attachments` (имя
+  для любой системы; расширение — подсказка определению формата). `LogServer` создает его и дает
+  `SessionLogs` конструктором.
+- **Одна операция в `SessionLogs`**: `LogInfo openAttachedLog(uint parent, size_t file, string formatId,
+  TaskId owner, scope bool delegate() cancelled)` (в D имя другое, чем у `openAttachments`, который дает байты,
+  и `Document.openAttachment`). Шаги, против гонки двух запусков, как у владельцев:
+  1. под замком: лог `parent` — лог сессии (`indexOf`, не `onLooked`: вкладку, не взятую задачей, нет);
+     найти запись с тем же происхождением — ключ (родитель `DocumentId`, его `generation`, `file`); есть —
+     `take` для `owner`, готово;
+  2. без замка: открыть байты (`openAttachments`), записать файл (`AttachmentFiles`);
+  3. под замком: снова поискать по ключу; нашелся (другой запуск успел) — удалить свой файл и взять готовый;
+     нет — `open(path, formatId, owner)` и записать происхождение в `Entry`.
+  Тот же ключ — «тот же файл той же версии лога»: лог перечитан заново (`generation` другой) — новый файл.
+- **Происхождение — поле `Entry`** (`AttachedFrom`: родитель, `generation`, `file`, путь временного файла,
+  `whole`): из него `list_tasks` и `ScriptLogs.mark` пишут «attachment N of log M».
+- **Удаление файла**: в замыкании `letGo` на потоке хранилища, после `_store.release`, если хранилище документ
+  больше не держит (`!_store.isOpen`) — иначе (пользователь держит?) файл остается до конца сессии; так же в
+  `closeAll`. Конец сессии удаляет папку сессии, что не удалилось (на Windows открытый файл не удаляется) —
+  уберет следующий старт.
+- **Список вложений только у лога задачи**: `SessionLogs.attachments(id, owner)` и `openAttachments` через
+  `indexOf`, не `onLooked`; `carriesFiles` уходит (пустой массив и так). `look` остается для находок.
+
+### `log_script`
+
+- `log_script/script_attachments` (новый): методы `attachments` и `openAttachment` у `JsLog`. Своя структура
+  файла `AttachedFile` (поля таблицы выше, `kind`, `logFormat`; флаги «есть» для необязательных), как
+  `TabPart` у `script_tabs`: `log_script` не зависит от `domain/attachments`.
+- Хост — интерфейс `AttachmentHost` в `ScriptRun` (как `TabHost`: `log_script` не знает MCP):
+  - `AttachedFile[] attachments(DocumentId log, scope bool delegate() stopped)` — хост читает головы пачками
+    и проверяет `stopped` между файлами; остановлен — бросает, как любое чтение остановленного запуска;
+  - `DocumentId openAttachment(DocumentId log, size_t file, string format, scope bool delegate() stopped)`.
+  Нет хоста — `badArgument` «this run reads no attachments», как у `tab`.
+- Голова для `kind` и `logFormat` — по-прежнему 4 КБ (`kindHead`): для вида и подсказки хватает, а 64 КБ на
+  каждый из тысяч файлов потока — заметно; открытие определяет формат само по 64 КБ.
+
+### Вид файла (`domain/attachment_kind`, новый)
+
+`KindOf` из `mcp/attachments` → `AttachmentKind` (`kind`, `logFormat` — id формата) с конструктором
+`(Attachment, head)`: `utils/file_kind` и `formats/registry.detectStructuredFormat`. Свой модуль, а не
+`domain/attachments`: тот по `//!` свободен от форматов и файлов.
+
+### Модули и документы
+
+- Удаляется `mcp/attachments` (инструменты, `sendingText`, тесты; `fileNameOf`, `isDeviceName` — в
+  `mcp/attachment_files`). `utils/whole_file` остается.
+- `mcp/script_logs`: реализует `AttachmentHost`; чтение списка вложений отмечается как чтение лога
+  `[firstRecord, count)` на тот момент (для `whileLoading`); `mark` пишет строку вложения; `//!`.
+- `mcp/logs`: `openAttachedLog`, `AttachedFrom` в `Entry`, удаление в `letGo`/`closeAll`, `attachments`/
+  `openAttachments` по `indexOf` и `owner`; `//!` модуля (третий путь взять лог в задачу; происхождение).
+- `mcp/log_session`: регистрация, `AttachmentFiles`, инструкции; тесты списка инструментов (стр. 327, 379) и
+  очереди (стр. 296: вместо `list_attachments` — `list_findings`).
+- `mcp/log_summary` и его тест (стр. 182); `mcp/task_tools` (`list_tasks`: лог вложения); `mcp/run_script`:
+  описание, `attachmentOf` в схеме `opened[]`.
+- `//!`: `log_script/script_api` (поле `attachments` в `ScriptRun`, перечень модулей),
+  `log_script/script_logs` (перечень методов лога).
+- `.ai/knowledge/architecture.md`: стр. 484–486 (`mcp/attachments` → `mcp/attachment_files`, хост), 543
+  (вложения читаются только у лога задачи; `openAttachment` — третий путь взять лог), `domain/attachment_kind`.
+- `docs/stories/mcp.md` («Файлы в логе» — заменено этапом 5).
+
+### Тесты (первыми, с заглушками — падать при запуске)
+
+`domain/attachment_kind`: тесты вида из `mcp/attachments` (LZ4, вложенный DLT — id формата).
+
+`mcp/attachment_files`: имя файла (тесты `fileNameOf`); запись, отмененная запись без файла;
+уборка при старте: папка мертвого pid удаляется, живого — нет.
+
+`log_script/script_attachments` (хост-заглушка):
+- `attachments()`: поля и их наличие по таблице, порядок, пустой массив; аргумент — `badArgument`; массив в
+  поле задачи читается обратно;
+- `openAttachment(id)`, `(id, format)`: лог хоста; без аргумента, лишний, не число — `badArgument`; девятый лог
+  программы — отказ `maxOpenedByProgram`;
+- без хоста — отказ у обоих.
+
+`mcp/logs`: `openAttachedLog` — повтор берет тот же `Entry`; перечитанный лог — новый файл; два запуска разом —
+один документ, лишний файл удален; `release` закрытой задачи и `closeAll` удаляют файл; вкладка, не взятая
+задачей, — отказ.
+
+`mcp/run_script` (DLT с файлами, `attachmentsLog` из теста `mcp/attachments`):
+- `attachments()` — объекты как в данных прежнего `list_attachments` (`kind`, `logFormat` вложенного DLT);
+- `recordsAt` по `record`/`lastRecord` дает записи файла;
+- `openAttachment` вложенного DLT: записи читаются, `list_tasks` показывает «attachment 0 of log N»,
+  `close_task` удаляет файл; вложение во вложенном;
+- отказы: неизвестный id, `sending`, без начала, не лог (картинка), архив; неполный файл — строка в тексте и
+  `attachmentOf.whole == false`;
+- остановка: предел времени во время чтения голов — ошибка предела, не список; во время записи файла — файла
+  нет;
+- загружающийся лог: `sending`, `whileLoading`;
+- нет инструментов `list_attachments`, `save_attachment`; описание упоминает оба метода.
+
+Проверка: `node scripts/test.mjs`, отладочная сборка, `mcp-smoke`, ревью; на реальном клиенте — DLT с файлами:
+список, записи одного файла, вложенный лог, лог во время загрузки.
+
+### Решения пользователя (2026-12-11)
+
+1. Головы всех файлов читаются в `attachments()` (`kind`, `logFormat`), с проверкой остановки между файлами.
+2. Лог формата без файлов — пустой массив.
+3. Массив объектов JS, не таблица: сортировать и резать таблицу движка тут незачем (пользователь); в поле
+   задачи массив и так сохраняется компактно.
+4. `log.openAttachment(id)` — в этом этапе: без него удаление `save_attachment` отнимает у модели вложенные
+   логи.
+
+### Ревью плана (архитектура и ясность, 2026-12-11)
+
+Учтено выше: `log_script` не берет `domain/attachments` (своя `AttachedFile`); открытие вложения — одна
+операция `SessionLogs` с повторной проверкой, происхождение в `Entry` (иначе два запуска открыли бы два
+документа); временные файлы — свой модуль, папка процесса по pid, уборка только мертвых; удаление файла
+после закрытия документа на потоке хранилища; формат вложения определяет открытие (у `logFormat` было имя
+формата, а `open` ждет id; голова 4 КБ против 64 КБ определения); остановка — делегат у метода хоста; список
+вложений только у лога задачи; `openAttachment` считается в `maxOpenedByProgram`; таблица полей; тексты всех
+отказов; ключ «той же версии»; где заметка о неполном файле; `fileNameOf` не удаляется, а переезжает;
+`KindOf` → `domain/attachment_kind`; разные имена в D для байтов и лога; правки `//!` и документов; тесты по
+методам.
+
+### Решения пользователя по ревью (2026-12-11)
+
+5. Архив во вложении — отказ `openAttachment`. Позже, возможно, вернется сохранение вложения (например, во
+   временную папку), тогда архив откроется путем внутри него.
+6. Предела на место временных файлов нет.
+
+### Ход работы: этап 5 (2026-12-11)
+
+Сделано по плану, тесты рядом с кодом каждого модуля:
+- `domain/attachment_kind` (`AttachmentKind`: вид, архив по `utils/file_type`, id формата);
+- `mcp/attachment_files` (`AttachmentFiles`, `sweepAttachmentFolders`, `fileNameOf` переехал сюда);
+- `log_script/script_attachments` (`AttachedFile`, `AttachmentHost`, методы `attachments`, `openAttachment`);
+- `mcp/logs`: `openAttachedLog` (поиск под замком → запись без замка → повторный поиск под замком), `AttachedFrom`
+  в `Entry` и `LogInfo` (`mcp/log_info`), удаление файла в `letGo` после закрытия документа, папка сессии в
+  `closeAll`; `attachments`/`openAttachments` — только логи сессии (`indexOf`), `carriesFiles` убран;
+- `mcp/script_logs`: `ScriptLogs` — `AttachmentHost`; головы по `kindsAtOnce` (64) файлов за заход на поток
+  хранилища; `openAttachment` считается в `maxOpenedByProgram`; список вложений незагруженного лога —
+  `whileLoading` и заметка «its attachments listed as far as it was loaded»; лог вложения в ответе —
+  «Opened log N: attachment F of log P» и `attachmentOf` в `opened[]`;
+- `mcp/log_summary`: `attachedText`, `logLine`/`logLineData` (так `list_tasks` и ответ с логом называют лог
+  вложения, `attachmentOf` в данных);
+- `mcp/log_session`: `LogServer.attachmentsRoot`, уборка при `newLogServer`, папка на сессию; инструкции;
+- `mcp/attachments` удален; `mcp/tool_testing`: `attachmentsLog`, `nestedLog`, папка вложений у `ToolFixture`.
+
+Отличия от плана: формат открытия — `formatId` как у `openLog`; лог вложения в тестовой обвязке остается
+«загружающимся» (события хранилища там не прокачиваются), тесты на это не опираются. Неполный файл без
+формата лога (6 байт без нулей) открывается как простой текст — так же, как `openLog` такого файла.
+
+Не покрыто тестами: список вложений лога, который еще грузится (`sending`, `whileLoading`); два запуска,
+открывающие одно вложение одновременно (повторный поиск под замком); новый файл для перечитанного родителя
+(`generation`).
+
+Проверки: 3680 D-тестов, JS-тесты, проверка `.ai`, отладочная сборка, `mcp-smoke` — зеленые. Ревью и проверка
+на реальном клиенте — впереди.
+
+### Ревью этапа 5 и правки (2026-12-11)
+
+Ракурсы: правила, архитектура, ясность, производительность и потоки. Красных флагов нет. Исправлено:
+- архив отказывается по первым 4 КБ во время записи (`IsArchive` из `fill`: `writeWhole` не оставляет файла), а
+  не после записи целиком; файл короче головы — как раньше, после;
+- `StoreRefused` из `openLocked` больше не превращается в «not a log»; отмена записи — `StoreRefused(cancelled)`,
+  программа видит `cancelled`, не `badArgument`;
+- поколение родителя сверяется после `openAttachments` (теперь отдает `LogInfo` и принимает `cancelled`):
+  перечитанный между шагами родитель — отказ «read anew meanwhile: list its attachments again»;
+- отмена доходит до ожидания потока хранилища при чтении байтов (`openAttachments(…, cancelled)`);
+- подсказка `openAttachment` не требует `logFormat`; `attachedData` рядом с `attachedText` (одна форма
+  `attachmentOf`); `_askedFiles` вместо ключа-строки в `_asked`; `//!` `attachments` (что при остановке),
+  `whileLoading`, `letGo(const ref)`, `cancelled`, `sendingText` в `//!` `mcp/logs`;
+- тесты: список и отказ `sending` у загружающегося лога (`ToolFixture.openGrowing` с форматом), предел 8 логов,
+  «не лог» (картинка), вложение во вложенном, архив длиннее головы, перечитанный родитель — новый файл,
+  `closeAll` удаляет папку, `ScriptLogs.attachments` при остановке; отмена записи — тип `StoreRefused`;
+- `architecture.md`: `script_attachments` в описании `log_script`, модули в карте «Files sent in a log».
+
+Замечено при тестах: у загружающегося лога файл без начала — `sending` (его конец еще может прийти), а
+картинка с именем `.dlt` открывается как DLT по расширению — так же, как `openLog` такого файла.
+
+Отложено в `docs/backlog.md` («Вложения в программе: отложенное из этапа 5»): цена чтения голов, полный список
+ради одного файла, Windows, вынос кода из больших классов, гонка двух запусков без теста, решения 5 и 6.
+
+### Ревью кода (xhigh) и правки (2026-12-11)
+
+Десять находок; исправлены все:
+- `.gz` с одним файлом (`trace.dlt.gz`) больше не отказывается как архив: `openLog` его читает
+  (`AttachmentKind.archive` без `ArchiveKind.gz`); tar.gz, zip, tar.lz4 — по-прежнему отказ;
+- папка копий своя у пользователя: `<temp>/log-tracy-attachments-<uid>` (на Linux `/tmp` общий), `ownRoot`
+  делает ее 0700 и отказывает, если это ссылка или папка чужого пользователя; файлы 0600
+  (`writeWholeOwnerOnly`); уборка не трогает чужой корень;
+- формат входит в ключ открытого вложения (`AttachedFrom.format`): `openAttachment(0, "text")` после
+  `openAttachment(0)` — другой лог, как у `openLog`;
+- `attachments()` сверяет поколение лога в каждой пачке: перечитанный лог — отказ «read anew meanwhile»;
+- вложенный лог называется «attachment N of log M» и в сводке (`summaryText`, `logData` с `attachmentOf`),
+  в панели статуса (`tellChanged` после `from`), в тексте отпущенного лога (совет
+  `openLogById(P).openAttachment(F)`, а не «по пути»); `attachedText` переехал в `mcp/log_info`;
+- заметка «attachments listed while…» есть и когда записи лога прочитаны уже после загрузки;
+  `noteSaving` для такого лога пишет «listed the files», а не «read records» (`LoadingRead.filesOnly`);
+- у потока отказ `sending` советует `log.waitRecords(n)`, а не `waitLoaded()`;
+- родитель, отпущенный посреди `openAttachment`, — `logClosed`, а не ошибка аргумента;
+- `sizeKnown` — по `Attachment.started` (начало файла в логе). Оказалось, что пустой файл (0 пакетов)
+  становится `complete` сразу, так что описанный в находке случай не возникает; правка оставлена как более
+  прямая;
+- `fileNameOf` режет имя до 200 байт (расширение сохраняется, не посреди символа UTF-8).
+
+Попутно: тест `openAttachment` считал записи вложенного лога, который еще грузился, и проходил по удаче
+времени; теперь ждет загрузки со стороны теста.

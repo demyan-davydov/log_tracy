@@ -420,7 +420,10 @@ ptable  ←  ptable_text  ←  ui
   `SessionTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
   `tabAnchors`: a snapshot), and `activeIndex()` the record of the current row (`TabHost.current`); numbers
   only, the log not taken. `log.recordsAt(intervals)` (`script_logs`) makes any intervals a set of the log, a
-  balanced union of ranges (a selection cut is told by `hasMore` of the array alone, no caveat follows the set). The log is asked about at once (`LogSources.outline`, a log
+  balanced union of ranges (a selection cut is told by `hasMore` of the array alone, no caveat follows the set).
+  `script_attachments`: `log.attachments()` (an array of plain objects, `AttachedFile`, the fields known only) and
+  `log.openAttachment(id)` (a log of the task) through `AttachmentHost` (`ScriptHost.attachments`), as `script_tabs`
+  through `TabHost`: `log_script` knows no catalog of a document and no MCP. The log is asked about at once (`LogSources.outline`, a log
   not open stops the program there) but not leased: a description takes only its columns and
   clock (`LogOutline`, a node of a log not read is of no generation), the snapshot is taken by the
   first value (`LogSources.of`); `log.waitLoaded` / `waitRecords`
@@ -481,10 +484,20 @@ ptable  ←  ptable_text  ←  ui
   surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
   (`SessionLogs`: each log with the tasks that hold it, let go by `close_task` once no run of the task goes on,
-  `SessionLogs.release`); `mcp/log_summary` writes the summary of a log, `mcp/tab_tools` the tool `list_tabs`; `mcp/attachments` (the files sent in a log: listed by
-  `Document.attachments`, read on the call's thread through `Document.openAttachment` (a hold of
-  the log from the start of each file, closed once read), their kind by `utils/file_kind`, a log by
-  `formats/registry.detectStructuredFormat`; saved by `utils/whole_file`), `mcp/findings`
+  `SessionLogs.release`); `mcp/log_summary` writes the summary of a log, `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
+  a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
+  `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
+  first bytes read through `Document.openAttachment` (`SessionLogs.openAttachments`: a hold of the log from the start
+  of each file, closed once read) for their kind (`domain/attachment_kind`: `utils/file_kind`, an archive by
+  `utils/file_type`, one file compressed by gzip none: `utils/archive` reads it, a log by
+  `formats/registry.detectStructuredFormat`); one opened as a log
+  (`SessionLogs.openAttachedLog`: the third way a task takes a log, beside `open` and `take`) is written by
+  `mcp/attachment_files` (a folder of the process and the session under a root of the user's alone in the temp
+  folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
+  and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
+  reading of its parent and a format; named by `attachedText`, not its file, in every text and the status);
+  its file goes once the store closed it;
+  `mcp/findings`
   (the notes of the model: `Findings` per session, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
   session opened it, so it leads to that reading after the log is let go), `mcp/run_script`
@@ -540,8 +553,8 @@ ptable  ←  ptable_text  ←  ui
   what both tell of a log, `LogInfo`, `NoSuchLog`, `NotShared`, in `mcp/log_info`; the selection of the table the user
   chose a row in last, `LogTables.chosen`):
   a tab's id is a log of `SessionLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
-  task's till the task is closed; findings and attachments look at a tab without taking it
-  (`SessionLogs.look`). Sharing tells the model what the user has open, not which documents a task may keep:
+  task's till the task is closed; findings look at a tab without taking it
+  (`SessionLogs.look`); the files sent in a log are read of a log of the session only. Sharing tells the model what the user has open, not which documents a task may keep:
   sharing off, a tab closed or moved to another format lets no log of a task go. Why an id is no log (let go
   with its task, or a tab `list_tabs` showed that is a tab no more) is what happened to it last, and
   `NoSuchLog` says so); what their tests
@@ -1403,7 +1416,10 @@ the one place. The tests make their archives with `utils/archive/samples`.
   packet `utils/file_type` (it knows nothing of logs), its text for the DOM `ui/attachment_text`
   (decoded), read in the background by `ui/attachment_text_read` (`AppSession.startAttachmentText`), every text of a log for the DOM `ui/dom_text` (cleaned as the table's text:
   `ptable_text/safetext`); in the script
-  `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info)
+  `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info). For a program of MCP:
+  `log_script/script_attachments` (`AttachmentHost`), `mcp/script_logs` (`ScriptLogs` the host),
+  `domain/attachment_kind` (the kind and the format of a file by its first bytes), `SessionLogs.openAttachedLog`
+  and `mcp/attachment_files` (a file opened as a log, written to the temp folder)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)
 - Looking inside the running app (builds with `--debug-channel`): `ui/debug_channel`, `ui/debug_protocol`,
   `resources/debug-eval.js`, the client `scripts/utils/app.mjs` (`.ai/workflows/preview-ui.md`)
