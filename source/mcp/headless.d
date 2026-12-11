@@ -66,7 +66,7 @@ private void runStore(OpenDocument open, string version_, void delegate(string) 
         scans.finish();
     auto endSessions = begin(newLogServer(store, queue, open, scans, version_), &end);
     scope (exit)
-        endSessions(); // refuses the calls waiting for this thread, ends the calls and the jobs
+        endSessions(); // refuses the calls waiting for this thread, ends the calls
     while (!atomicLoad(ended) && (stopped is null || !stopped()))
     {
         queue.pump(period);
@@ -211,7 +211,7 @@ unittest
     assert(messageSummary(`not json`) == "8 bytes");
 }
 
-@("serveHeadless: a session over pipes answers, opens and searches a log, ends at the end of the input")
+@("serveHeadless: a session over pipes answers, opens a log and finds its errors by a program, ends at the end of the input")
 unittest
 {
     import core.thread : Thread;
@@ -259,8 +259,10 @@ unittest
     const opened = parseJSON(ask(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open_log", "arguments": {"path": "`
         ~ path ~ `"}}}`));
     const log = opened["result"]["structuredContent"]["log"].integer.to!string;
-    const found = ask(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search", "arguments": {"log": `
-        ~ log ~ `, "regex": "ERROR"}}}`);
+    ask(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
+        ~ ` "goal": "the errors"}}}`);
+    const found = ask(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
+        ~ `"task": "q", "script": "return logs(` ~ log ~ `).records().where(text(re(\"ERROR\")));"}}}`);
     assert(found.canFind("#42"), found);
 
     input.writeEnd.close(); // the client is done
@@ -348,7 +350,7 @@ unittest
     input.writeEnd.close();
 }
 
-@("serveHttp: a session over HTTP opens and searches a log; told to stop, it ends")
+@("serveHttp: a session over HTTP opens a log and finds its errors by a program; told to stop, it ends")
 unittest
 {
     import core.atomic : atomicLoad, atomicStore;
@@ -422,8 +424,10 @@ unittest
     const opened = parseJSON(bodyOf(post(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open_log",
         "arguments": {"path": "` ~ path ~ `"}}}`, session)));
     const log = opened["result"]["structuredContent"]["log"].integer.to!string;
-    const found = post(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search", "arguments": {"log": `
-        ~ log ~ `, "regex": "ERROR"}}}`, session);
+    post(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
+        ~ ` "goal": "the errors"}}}`, session);
+    const found = post(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
+        ~ `"task": "q", "script": "return logs(` ~ log ~ `).records().where(text(re(\"ERROR\")));"}}}`, session);
     assert(found.canFind("#42"), found);
 
     atomicStore(stop, true);

@@ -16,7 +16,7 @@ struct ScriptLimits
     size_t predicateDepth = 64; //!< its depth
     size_t setDepth = 256; //!< steps a set is built of before it is fixed (snapshot): its tree is run by recursion
     size_t tableRows = 1000; //!< of a table a program makes of a set (materialize)
-    //! groups (keys, steps of time) one pass of the engine may find: those of count_by (mcp/counts, maxGroupsDefault)
+    //! groups (keys, steps of time) one pass of the engine may find: a million
     size_t passGroups = 1_000_000;
     //! bytes one pass of the engine may build (PassGrowth), apart from valueBytes: a peak of a run is
     //! its values, one pass and what is made of the pass after it. A pass may weigh what it is about to

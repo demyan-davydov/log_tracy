@@ -1,40 +1,27 @@
-//! Measures the time summary of the records (docs/backlog.md, «Сводка времени: что осталось»): the
-//! cost of the pass that builds it by the size of its block (TimeSummaryOptions.blockLength), and
-//! what a search of a span of time costs over it: the runs TimeSearch.crossing leaves to scan, their
-//! records, the scan of them as mcp/time_range.SpanScan does it (one foldRecords a run, in turn), by
-//! the gap that merges close runs (mergeGap). The log is its own, a candump file of RUNS runs
-//! of RUN_LENGTH records, the time of each run from 0 again (a time since the start of a program run
-//! several times: the span is in every run, the worst case of a scan by runs), written once into
-//! the temp folder; the log argument of `bench` is not read. One case a process, the best of 3,
-//! GC.collect before each; what it found on its line "answer:", which `bench` checks is the same on
-//! both sides.
+//! Measures the pass that builds the time summary of the records (docs/backlog.md, «Сводка времени:
+//! что осталось») by the size of its block (TimeSummaryOptions.blockLength). The log is its own, a
+//! candump file of RUNS runs of RUN_LENGTH records, the time of each run from 0 again (a time since
+//! the start of a program run several times), written once into the temp folder; the log argument
+//! of `bench` is not read. The best of 3, GC.collect before each; what it built on its line
+//! "answer:", which `bench` checks is the same on both sides. (The search of a span over the
+//! summary it measured too went with the tool time_range.)
 //!
-//! node scripts/build.mjs bench --bench time-summary --against <rev> <log> <case> [blockLength] [mergeGap] [threads]
+//! node scripts/build.mjs bench --bench time-summary --against <rev> <log> [build] [blockLength] [threads]
 //!
-//! Cases: build (the pass of the summary), search (crossing and the scan of its runs), scan-all (the
-//! scan of every record, with no summary: what the search is to beat). blockLength: 4096 by default
-//! (the options' own), mergeGap: 16384 (scanBlockLength), the threads of the pool: all but one.
+//! blockLength: 4096 by default (the options' own), the threads of the pool: all but one.
 import core.time : MonoTime;
 import std.conv : to;
 import std.parallelism : TaskPool, totalCPUs;
-import std.algorithm.iteration : map, sum;
 import std.stdio : writefln;
 
-import domain.index.match_scan : scanBlockLength;
-import domain.index.record_fold : foldRecords;
-import domain.index.record_store : RecordStore, Records;
+import domain.index.record_store : RecordStore;
 import domain.index.time_scan : foldTimeBlocks;
 import domain.index.time_summary : TimeBlock, TimeSummaryOptions;
-import domain.time_search : RecordRun, TimeSearch;
 import formats.can.candump : CandumpFormat;
 import log_core.byte_source : FileSource;
-import log_core.log_message : LogMessage;
-import mcp.time_range : SpanFound;
-import mcp.time_text : timeColumnOf;
 
 enum size_t runs = 8; // the runs of the log
 enum size_t runLength = 1_000_000; // records of a run, a second each
-enum long spanFrom = 400_000, spanTo = 409_999; // seconds in every run: 1% of it
 
 // The log, written once: `runs` runs of `runLength` lines, the second of a line its place in its run
 string logPath()
@@ -94,75 +81,29 @@ void main(string[] args)
 {
     import core.memory : GC;
 
-    const kase = args.length > 2 ? args[2] : "search";
+    const kase = args.length > 2 ? args[2] : "build";
+    if (kase != "build")
+        throw new Exception("the one case is build (search and scan-all went with the tool time_range)");
     const blockLength = args.length > 3 ? args[3].to!size_t : TimeSummaryOptions.init.blockLength;
-    const mergeGap = args.length > 4 ? args[4].to!size_t : scanBlockLength;
-    const threads = args.length > 5 ? args[5].to!size_t : totalCPUs - 1;
+    const threads = args.length > 4 ? args[4].to!size_t : totalCPUs - 1;
     const path = logPath();
     auto pool = new TaskPool(threads);
     scope (exit)
         pool.finish(true);
 
     long least = long.max;
-    string answer, scanned;
+    string answer;
     foreach (_; 0 .. 3)
     {
         auto store = load(path, blockLength);
         GC.collect();
-        MonoTime at = MonoTime.currTime;
-        final switch (kase)
-        {
-        case "build":
-            const range = summarize(store, pool);
-            answer = "blocks " ~ ((range[1] - range[0]) / blockLength).to!string;
-            break;
-        case "search":
-        case "scan-all":
-            summarize(store, pool); // the pass: timed by "build" alone
-            at = MonoTime.currTime;
-            const records = store.records;
-            const column = timeColumnOf(records.columns, null, 1);
-            const search = TimeSearch(records, column);
-            const long[2] spanNs = [spanFrom * 1_000_000_000 + 1_700_000_000L * 1_000_000_000,
-                spanTo * 1_000_000_000 + 1_700_000_000L * 1_000_000_000];
-            const toScan = kase == "search" ? search.crossing(spanNs[0], spanNs[1], mergeGap)
-                : [RecordRun(0, records.length)];
-            const found = scan(records, column, toScan, spanNs, pool);
-            answer = found.count.to!string ~ " in the span";
-            scanned = toScan.length.to!string ~ " runs, " ~ toScan.map!(r => r.end - r.begin).sum.to!string ~ " records";
-            break;
-        }
+        const at = MonoTime.currTime;
+        const range = summarize(store, pool);
+        answer = "blocks " ~ ((range[1] - range[0]) / blockLength).to!string;
         const ms = (MonoTime.currTime - at).total!"msecs";
         if (ms < least)
             least = ms;
     }
-    writefln("%s, block %s, gap %s, %s threads: %s ms", kase, blockLength, mergeGap, threads, least);
-    if (scanned.length)
-        writefln("  scanned: %s", scanned);
+    writefln("%s, block %s, %s threads: %s ms", kase, blockLength, threads, least);
     writefln("  answer: %s", answer);
 }
-
-// SpanFound over `runs` of `records`, one foldRecords a run, as mcp/time_range.SpanScan does
-SpanFound scan(Records records, TimeColumnT column, const(RecordRun)[] runs, const long[2] span, TaskPool pool)
-{
-    SpanFound all;
-    foreach (run; runs)
-    {
-        foldRecords!SpanFound(records, run.begin, run.end, (size_t p) => p,
-            (ref SpanFound acc, size_t record, ref const(LogMessage!wchar) msg) {
-                long time;
-                if (column.timeOf(msg, time))
-                    acc.add(record, time >= span[0] && time <= span[1]);
-            },
-            () => false,
-            (size_t done, ref SpanFound block) {
-                all.merge(block);
-                return true;
-            }, pool);
-    }
-    return all;
-}
-
-import domain.time_column : TimeColumn;
-
-alias TimeColumnT = TimeColumn;

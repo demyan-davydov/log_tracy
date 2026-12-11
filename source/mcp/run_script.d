@@ -1,8 +1,8 @@
 //! The tool run_script: a program of the record sets (log_script) over the logs of the session,
 //! run while the call waits, under a time of its own counted from its admission to the agent scans
 //! (mcp/agent_scans), its scans taking turns by portions; its logs opened, waited for and read as it
-//! names them (mcp/script_logs), its answer written before they are let go (mcp/script_answer). Not a
-//! job of mcp/jobs: a program answers whole or not at all (docs/stories/scripts.md, stage 2). It runs in a task
+//! names them (mcp/script_logs), its answer written before they are let go (mcp/script_answer). A program
+//! answers whole or not at all (docs/stories/scripts.md, stage 2). It runs in a task
 //! (mcp/script_tasks): its fields read through TaskReads, which notes the versions seen; what it wrote to them and the
 //! zones it gave its logs are saved at once after an answer with no error, or none (TaskFields.commit, save), the
 //! answer saying which.
@@ -13,7 +13,7 @@ import log_script.script_result : ScriptResult;
 import log_script.script_limits : ScriptLimits;
 import mcp.agent_scans : AgentScans;
 import mcp.logs : SessionLogs;
-import mcp.record_text : answerBudget;
+import mcp.session : answerBudget;
 import log_script.script_run : ScriptOutcome;
 import mcp.script_answer : AnswerShape, Saving;
 import mcp.log_zones : GivenZone;
@@ -30,7 +30,7 @@ struct ScriptSettings
     Duration queue = 30.seconds; //!< the longest a call waits for that turn
     ScriptLimits limits; //!< of memory, stack, strings, predicates
     size_t rows = 20; //!< of a record set shown, unless the call says
-    size_t budget = answerBudget; //!< characters of the rows of an answer, as of a search
+    size_t budget = answerBudget; //!< characters of the rows of an answer (mcp/session)
 }
 
 //! What the programs of one session keep between their calls: their tasks, each with its fields and its zones of
@@ -47,8 +47,8 @@ enum size_t maxScriptBytes = 64 << 10;
 //! The most rows of a record set a call may ask for
 enum size_t maxRows = 200;
 
-//! The most characters of a text value of a record or a row an answer may be asked to show (max_chars): as
-//! read_records reads one record whole
+//! The most characters of a text value of a record or a row an answer may be asked to show (max_chars); a program
+//! reads one whole by materialize
 enum size_t maxValueChars = 20_000;
 
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans

@@ -1,5 +1,5 @@
 //! What the tests of the tools over logs share (unittest builds only): a session's logs over
-//! a store, the agent scans and the jobs, its own folder of logs written by the test
+//! a store, the agent scans, its own folder of logs written by the test
 //! (ToolFixture); the turn of the agent scans held by a test (TurnHeld); the message of a
 //! ToolError (errorOf).
 module mcp.tool_testing;
@@ -9,7 +9,6 @@ version (unittest)
     import core.time : Duration, msecs, seconds;
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
-    import mcp.jobs : Jobs;
     import mcp.logs : SessionLogs;
     import mcp.session : ToolResult;
     import domain.document : DocumentState;
@@ -26,7 +25,6 @@ version (unittest)
         DocumentStore store;
         SessionLogs logs;
         AgentScans scans;
-        Jobs jobs;
         string folder;
         GrowingSources growing; // the logs over a source in memory: opened over these, not the file
 
@@ -57,7 +55,6 @@ version (unittest)
                 return cast(Document) new LogDocument(path, choice);
             });
             f.scans = new AgentScans(2);
-            f.jobs = new Jobs(f.scans);
             f.folder = buildPath(tempDir, "mcp_" ~ name ~ "_test_" ~ thisProcessID.to!string);
             mkdirRecurse(f.folder);
             return f;
@@ -67,7 +64,6 @@ version (unittest)
         {
             import std.file : rmdirRecurse;
 
-            jobs.end();
             scans.finish();
             store.closeAll();
             rmdirRecurse(folder);

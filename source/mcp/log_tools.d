@@ -1,11 +1,10 @@
-//! The tools over the logs of a session that open, list, describe and close them: open_log,
-//! list_logs, close_log, get_columns (docs/stories/mcp.md, «Инструменты»); list_logs gives the
-//! tabs of the user too while the user shares the state of the app («Этап 11»): their filters
-//! and search as the filter of search (mcp/query), the records selected. Their texts are for
+//! The tools over the logs of a session that open, list and close them: open_log, list_logs,
+//! close_log (docs/stories/mcp.md, «Инструменты»); list_logs gives the tabs of the user too while
+//! the user shares the state of the app («Этап 11»): their filters, markers and search in words
+//! (mcp/tab_words), the records selected. Their texts are for
 //! the model, in English; the same answers as data match their output schemas.
 module mcp.log_tools;
 
-import mcp.jobs : Jobs;
 import mcp.logs : goesOn, goneText, LogInfo, SessionLogs, TabInfo, loadProgress, secondsLeft, secondsText;
 import mcp.record_range : rangesData;
 import log_core.log_format : ColumnInfo;
@@ -13,11 +12,9 @@ import mcp.session : Tool, ToolResult;
 import std.json : JSONValue;
 import utils.interval_set : Interval;
 
-//! @returns the tools over the logs of `logs`; closing a log cancels its jobs of `jobs`, then
-//!   tells `closed`
+//! @returns the tools over the logs of `logs`: open, list and close them
 //! @param home - the home folder of the user, for paths starting with ~
-//! @param closed - told of a log closed: what the session keeps of it goes; null: nobody
-Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log) closed = null)
+Tool[] logTools(SessionLogs logs, string home)
 {
     import mcp.arguments : Arguments;
     import mcp.session : CallContext, ToolAnnotations, ToolResult;
@@ -49,8 +46,8 @@ Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log
         description: "List the logs open in this session with their ids and summaries: format, how far each "
             ~ "has loaded, its columns. While the user shares the state of the app, also the user's tabs: the id "
             ~ "of each tab is the id of its log for the other tools (the records numbered as the user sees them), "
-            ~ "its filters and search as the filter of search (pass them to search as they are), the records the "
-            ~ "user selected.",
+            ~ "its filters, markers and search in words (a program filters as the tab does with its own where()), "
+            ~ "the records the user selected.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: listSchema,
         annotations: ToolAnnotations(true, false, true),
@@ -104,36 +101,10 @@ Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log
             auto args = Arguments(arguments, ["log"]);
             const id = cast(uint) args.integer("log", 1, uint.max);
             logs.close(id);
-            jobs.cancelLog(id); // after: never under the lock of the logs (docs/stories/mcp.md, step 4)
-            if (closed !is null)
-                closed(id);
             return ToolResult("Log " ~ id.to!string ~ " closed");
         },
     };
-    Tool getColumns = {
-        name: "get_columns", title: "Describe the columns of a log",
-        description: "Describe the columns of a log: the id of each (the filters of search name columns by it), "
-            ~ "what it holds, its values for a level or an enumeration, and the checks a filter can make on it "
-            ~ "(equals, contains, regex, range).",
-        inputSchema: parseJSON(`{"type": "object", "properties": {"log": {"type": "integer",
-            "description": "Id of the log"}}, "required": ["log"]}`),
-        outputSchema: parseJSON(`{"type": "object", "properties": {"log": {"type": "integer"},
-            "columns": {"type": "array", "items": {"type": "object", "properties": {
-                "id": {"type": "string"}, "title": {"type": "string"}, "kind": {"type": "string"},
-                "checks": {"type": "array", "items": {"type": "string"}},
-                "time": {"type": "string"}, "unitsPerSecond": {"type": "integer"},
-                "values": {"type": "array", "items": {"type": "string"}}},
-                "required": ["id", "title", "kind", "checks"]}}}, "required": ["log", "columns"]}`),
-        annotations: ToolAnnotations(true, false, true),
-        run: (const JSONValue arguments, CallContext context) {
-            auto args = Arguments(arguments, ["log"]);
-            const info = logs.info(cast(uint) args.integer("log", 1, uint.max));
-            auto result = columnsResult(info);
-            logs.markSaid(result, info);
-            return result;
-        },
-    };
-    return [openLog, listLogs, closeLog, getColumns];
+    return [openLog, listLogs, closeLog];
 }
 
 //! @returns the summary of a log as the model reads it: what it is, how far it loaded, its
@@ -184,9 +155,9 @@ private JSONValue listSchema()
     schema["properties"]["logs"] = JSONValue(["type": JSONValue("array"), "items": logSchema]);
     auto tab = logSchema;
     tab["properties"]["active"] = JSONValue(["type": "boolean"]);
-    tab["properties"]["filter"] = JSONValue(["type": "object"]);
+    tab["properties"]["filter"] = JSONValue(["type": "string"]);
     tab["properties"]["markers"] = JSONValue(["type": "array"]);
-    tab["properties"]["search"] = JSONValue(["type": "object"]);
+    tab["properties"]["search"] = JSONValue(["type": "string"]);
     tab["properties"]["selected"] = parseJSON(`{"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}`);
     tab["properties"]["selectedCount"] = JSONValue(["type": "integer"]);
     schema["properties"]["tabs"]["items"] = tab;
@@ -196,19 +167,18 @@ private JSONValue listSchema()
 // A tab of the user as the model reads it: its log, then what the user has in it
 private string tabText(const ref TabInfo tab)
 {
-    import mcp.query : chipsQuery, markersQuery, rulesQuery;
+    import mcp.tab_words : chipsText, markersText, rulesText;
     import std.format : format;
     import utils.interval_set : intervalsText;
 
     auto text = "Tab: " ~ summaryText(tab.info) ~ (tab.tab.active ? "\nShown: the tab the user looks at" : "");
-    const filter = rulesQuery(tab.info.columns, tab.tab.filters);
-    text ~= filter.isNull ? "\nFilter: none, every record shown"
-        : "\nFilter (the records the tab shows; give it to search as filter): " ~ filter.toString;
-    foreach (marker; markersQuery(tab.info.columns, tab.tab.filters).array)
-        text ~= format!"\nMarker %s (%s): %s"(marker["name"].str, marker["color"].str, marker["conditions"].toString);
-    const search = chipsQuery(tab.info.columns, tab.tab.search);
-    if (!search.isNull)
-        text ~= "\nSearch of the tab (give it to search as filter): " ~ search.toString;
+    const filter = rulesText(tab.info.columns, tab.tab.filters);
+    text ~= filter is null ? "\nFilter: none, every record shown" : "\nFilter (the records the tab shows): " ~ filter;
+    foreach (marker; markersText(tab.info.columns, tab.tab.filters))
+        text ~= format!"\nMarker %s (%s): %s"(marker.name, marker.color, marker.conditions);
+    const search = chipsText(tab.info.columns, tab.tab.search);
+    if (search !is null)
+        text ~= "\nSearch of the tab (what it highlights): " ~ search;
     if (tab.tab.selected.length)
     {
         text ~= format!"\nSelected: %s (%s records)"(intervalsText(tab.tab.selected), grouped(tab.tab.selectedCount));
@@ -228,18 +198,20 @@ private size_t countOf(const(Interval)[] intervals)
 
 private JSONValue tabData(const ref TabInfo tab)
 {
-    import mcp.query : chipsQuery, markersQuery, rulesQuery;
+    import mcp.tab_words : chipsText, markersText, rulesText;
 
     auto data = logData(tab.info);
     data["active"] = tab.tab.active;
-    const filter = rulesQuery(tab.info.columns, tab.tab.filters);
-    if (!filter.isNull)
+    const filter = rulesText(tab.info.columns, tab.tab.filters);
+    if (filter !is null)
         data["filter"] = filter;
-    const markers = markersQuery(tab.info.columns, tab.tab.filters);
-    if (markers.array.length)
+    JSONValue[] markers;
+    foreach (marker; markersText(tab.info.columns, tab.tab.filters))
+        markers ~= JSONValue(["name": marker.name, "color": marker.color, "conditions": marker.conditions]);
+    if (markers.length)
         data["markers"] = markers;
-    const search = chipsQuery(tab.info.columns, tab.tab.search);
-    if (!search.isNull)
+    const search = chipsText(tab.info.columns, tab.tab.search);
+    if (search !is null)
         data["search"] = search;
     data["selected"] = rangesData(tab.tab.selected);
     data["selectedCount"] = cast(long) tab.tab.selectedCount;
@@ -298,86 +270,6 @@ private JSONValue logData(const ref LogInfo info)
     return data;
 }
 
-// The columns of a log, as text and data
-private ToolResult columnsResult(const ref LogInfo info)
-{
-    import log_core.log_format : ColumnKind, columnKindName;
-    import log_core.log_message : TimeKind, timeKindName;
-    import log_core.rule_filter : checksOf, levelNames;
-    import mcp.session : ToolResult;
-    import std.algorithm.iteration : map;
-    import std.array : array;
-    import std.conv : to;
-    import std.format : format;
-    import std.uni : toLower;
-
-    auto text = format!"Log %s (%s), %s columns:"(info.id.toInt, info.format.name, info.columns.length);
-    JSONValue[] items;
-    foreach (const ref column; info.columns)
-    {
-        const checks = checksOf(column.kind).map!(c => c.to!string.toLower).array;
-        JSONValue item = ["id": column.id, "title": column.title, "kind": columnKindName(column.kind)];
-        item["checks"] = checks;
-        string what;
-        final switch (column.kind)
-        {
-        case ColumnKind.Time:
-            what = timeText(column);
-            item["time"] = timeKindName(column.timeKind);
-            break;
-        case ColumnKind.Level:
-            what = format!"level: %-(%s, %) (1 = fatal to 6 = verbose: a range is by these numbers)"(levelNames[1 .. $]);
-            item["values"] = levelNames[1 .. $].dup;
-            break;
-        case ColumnKind.Payload:
-            what = "the text of the record";
-            break;
-        case ColumnKind.Text:
-            what = "text";
-            break;
-        case ColumnKind.Integer:
-            what = "integer";
-            break;
-        case ColumnKind.Hex:
-            what = "integer, written in hex";
-            break;
-        case ColumnKind.Duration:
-            what = column.timeKind == TimeKind.SinceBoot // the timestamp of DLT: of each ECU its own
-                ? format!"seconds since its device started (to 1/%s s), of each device its own"(column.unitsPerSecond)
-                : format!"duration in seconds (to 1/%s s)"(column.unitsPerSecond);
-            item["unitsPerSecond"] = column.unitsPerSecond;
-            break;
-        case ColumnKind.Enum:
-            what = format!"one of: %-(%s, %)"(column.labels);
-            item["values"] = column.labels.dup;
-            break;
-        }
-        text ~= format!"\n%s (%s): %s; "(column.id, column.title, what);
-        text ~= checks.length ? format!"checks: %-(%s, %)"(checks) : "can't be filtered";
-        items ~= item;
-    }
-    return ToolResult(text, JSONValue(["log": JSONValue(cast(long) info.id.toInt), "columns": JSONValue(items)]));
-}
-
-private string timeText(const ref ColumnInfo column)
-{
-    import log_core.log_message : TimeKind;
-
-    final switch (column.timeKind)
-    {
-    case TimeKind.None:
-        return "time";
-    case TimeKind.Absolute:
-        return "date and time, local with the UTC offset";
-    case TimeKind.Local:
-        return "date and time as the log wrote them, zone unknown";
-    case TimeKind.LocalNoYear:
-        return "date and time as the log wrote them, without the year, zone unknown";
-    case TimeKind.SinceBoot:
-        return "seconds since the device started";
-    }
-}
-
 // 97412 → "97,412"
 private string grouped(ulong n)
 {
@@ -422,8 +314,6 @@ package string bytesText(ulong bytes)
 
 version (unittest)
 {
-    import mcp.agent_scans : AgentScans;
-    import mcp.jobs : JobWork, Jobs;
     import mcp.session : CallContext, ToolResult;
 
     private ToolResult call(Tool[] tools, string name, string arguments = `{}`)
@@ -467,7 +357,6 @@ version (unittest)
 
         DocumentStore store;
         SessionLogs logs;
-        Jobs jobs;
         Tool[] tools;
 
         static Fixture make(AppState state = null)
@@ -481,8 +370,7 @@ version (unittest)
             f.store = new DocumentStore;
             f.logs = new SessionLogs(f.store, new DirectStoreThread,
                 (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice), null, state);
-            f.jobs = new Jobs(new AgentScans(1));
-            f.tools = logTools(f.logs, f.jobs, "/home/u");
+            f.tools = logTools(f.logs, "/home/u");
             return f;
         }
 
@@ -629,117 +517,7 @@ unittest
     assert(open.description.canFind("run_script") && !open.description.canFind("search it"), open.description);
 }
 
-@("get_columns: each column with its kind, values and the checks a filter can make on it")
-unittest
-{
-    import std.algorithm.searching : canFind;
-    import std.conv : to;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-
-    auto f = Fixture.make();
-    scope (exit)
-        f.store.closeAll();
-    const path = writeLog("c.dlt", testDlt(10));
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    const id = call(f.tools, "open_log", `{"path": "` ~ path ~ `"}`).structured["log"].integer;
-
-    const columns = call(f.tools, "get_columns", `{"log": ` ~ id.to!string ~ `}`);
-    assert(!columns.isError);
-    assert(columns.text.canFind("\necu (Ecu): text; checks: equals, contains, regex"));
-    assert(columns.text.canFind("\nlevel (Level): level: fatal, error, warn, info, debug, verbose"));
-    assert(columns.text.canFind("\ntime (Time): date and time, local with the UTC offset; can't be filtered"));
-    assert(columns.text.canFind("\npayload (Payload): the text of the record; checks: equals, contains, regex"));
-    assert(columns.text.canFind("\ntimestamp (Timestamp): seconds since its device started (to 1/10000 s), "
-        ~ "of each device its own"), columns.text);
-
-    auto items = columns.structured["columns"].array;
-    assert(columns.structured["log"].integer == id && items.length > 5);
-    assert(items[0]["id"].str == "time" && items[0]["kind"].str == "time" && items[0]["checks"].array.length == 0);
-    bool sawLevel;
-    foreach (item; items)
-        if (item["id"].str == "level")
-        {
-            sawLevel = true;
-            assert(item["values"].array.length == 6 && item["checks"].array.length == 2);
-        }
-    assert(sawLevel);
-}
-
-@("close_log: the jobs of the log are cancelled")
-unittest
-{
-    import core.atomic : atomicLoad, atomicStore;
-    import core.thread : Thread;
-    import core.time : msecs;
-    import mcp.jobs : Release;
-    import std.conv : to;
-    import utils.parallel_scan : ScanTurns;
-
-    static final class Endless : JobWork
-    {
-        shared bool sawCancel;
-
-        void run(ScanTurns turns, scope bool delegate() cancelled)
-        {
-            while (!cancelled())
-                Thread.sleep(1.msecs);
-            atomicStore(sawCancel, true);
-        }
-
-        void close()
-        {
-        }
-
-        bool closing()
-        {
-            return false;
-        }
-
-        bool yields()
-        {
-            return false;
-        }
-    }
-
-    auto f = Fixture.make();
-    scope (exit)
-        f.store.closeAll();
-    const id = call(f.tools, "open_log", `{"path": "` ~ writeLog("jobs.dlt", testDlt(3)) ~ `"}`).structured["log"].integer;
-    auto work = new Endless;
-    f.jobs.release(f.jobs.start("k", cast(uint) id, f.logs.info(cast(uint) id).generation, work, (JobWork w) => true),
-        Release.keep);
-    call(f.tools, "close_log", `{"log": ` ~ id.to!string ~ `}`);
-    assert(f.jobs.length == 0);
-    foreach (_; 0 .. 3000)
-        if (!atomicLoad(work.sawCancel))
-            Thread.sleep(1.msecs);
-    assert(atomicLoad(work.sawCancel));
-    f.jobs.end();
-}
-
-@("close_log: whom the session tells of a log closed is told, after its jobs are cancelled")
-unittest
-{
-    import std.conv : to;
-
-    auto f = Fixture.make();
-    scope (exit)
-        f.store.closeAll();
-    uint[] told;
-    size_t jobsThen = size_t.max;
-    auto tools = logTools(f.logs, f.jobs, "/home/u", (uint log) {
-        told ~= log;
-        jobsThen = f.jobs.length;
-    });
-    const id = call(tools, "open_log", `{"path": "` ~ writeLog("told.dlt", testDlt(3)) ~ `"}`).structured["log"].integer;
-    call(tools, "close_log", `{"log": ` ~ id.to!string ~ `}`);
-    assert(told == [cast(uint) id] && jobsThen == 0);
-    f.jobs.end();
-}
-
-@("list_logs: the tabs of the user while shared: their logs, filters and search as a query, the records selected; a hint while not")
+@("list_logs: the tabs of the user while shared: their logs, filters and search in words, the records selected; a hint while not")
 unittest
 {
     import domain.log_document : LogDocument;
@@ -786,19 +564,20 @@ unittest
     assert(listed.text.canFind("Tabs of the user (shared by the user):\nTab: Log " ~ id.to!string ~ ": tab.log"),
         listed.text);
     assert(listed.text.canFind("\nShown: the tab the user looks at"));
-    assert(listed.text.canFind(`"exclude":[[{"check":"contains","column":"payload","ignore_case":true,"value":"crash"}]]`));
-    assert(listed.text.canFind("\nMarker mark (#00ff00): "));
-    assert(listed.text.canFind(`Search of the tab (give it to search as filter): {"include":[[{"check":"contains"`));
+    assert(listed.text.canFind(`Filter (the records the tab shows): every record, except those where payload contains`
+        ~ ` "crash" (any case)`), listed.text);
+    assert(listed.text.canFind("\nMarker mark (#00ff00): payload contains \"crash\" (any case)"));
+    assert(listed.text.canFind(`Search of the tab (what it highlights): records where payload contains "two"`));
     assert(listed.text.canFind("\nSelected: [1, 3) (2 records)"), listed.text);
     auto data = listed.structured["tabs"][0];
     assert(data["log"].integer == id && data["active"].boolean && data["records"].integer == 3);
-    assert(data["filter"]["exclude"].array.length == 1 && data["markers"].array.length == 1);
-    assert(data["search"]["include"].array.length == 1 && data["selected"][0][1].integer == 3
+    assert(data["filter"].str.canFind("except those where") && data["markers"][0]["name"].str == "mark");
+    assert(data["search"].str.canFind(`"two"`) && data["selected"][0][1].integer == 3
         && data["selectedCount"].integer == 2);
     assert(listed.structured["logs"].array.length == 0, "listing doesn't take the tab");
 
-    const read = call(f.tools, "get_columns", `{"log": ` ~ id.to!string ~ `}`);
-    assert(!read.isError, "its id is a log of the session: " ~ read.text);
+    const closed = call(f.tools, "close_log", `{"log": ` ~ id.to!string ~ `}`);
+    assert(!closed.isError, "its id is a log of the session: " ~ closed.text);
 }
 
 @("summaryText: a stream goes on once its first pass is over, its records gone are said")

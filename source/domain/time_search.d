@@ -3,14 +3,13 @@
 //! time summary of the records (domain/index/time_summary) when it is of the column, the
 //! records read by their time alone (Records.timeOf); over a sample and the decoded records
 //! otherwise. Of a stream whose head went (Records.first) only the records left are read and
-//! found; it has no summary. What reads records by time (the MCP tool time_range, the record
+//! found; it has no summary. What reads records by time (the record
 //! sets) calls it.
 module domain.time_search;
 
 import domain.index.match_scan : scanBlockLength;
 import domain.index.record_store : Records;
 import domain.index.time_summary : TimeBlock, TimeBlocks;
-public import domain.index.time_summary : RecordRun;
 import domain.time_column : TimeColumn;
 
 //! @brief The records of a log by their time in a column. Read from any thread, as the
@@ -159,37 +158,6 @@ struct TimeSearch
         return true;
     }
 
-    //! @brief The runs of records, in order, that may hold a time in [from, to]: by the summary,
-    //! its blocks that do (TimeBlock.crosses) and the records after them; else all of those left.
-    //! The records with a time the summary skips after the last run are an empty run at the
-    //! end (RecordRun.outsideBefore)
-    //! @param mergeGap - runs this many records apart or closer are one: the records between
-    //!   them are scanned, not skipped (a short run alone would be a block of a scan alone)
-    RecordRun[] crossing(long from, long to, size_t mergeGap = scanBlockLength) const pure nothrow
-    {
-        const n = _records.length;
-        if (!summarized)
-            return _records.first == n ? null : [RecordRun(_records.first, n)];
-        RecordRun[] runs;
-        void add(RecordRun run)
-        {
-            if (runs.length && run.begin - runs[$ - 1].end <= mergeGap)
-                runs[$ - 1].end = run.end; // the records between are scanned: none is skipped
-            else
-                runs ~= run;
-        }
-
-        size_t skipped;
-        foreach (run; _blocks.crossing(from, to, skipped))
-            add(run);
-        const tail = tailStart;
-        if (tail < n)
-            add(RecordRun(tail, n, skipped));
-        else if (skipped != 0)
-            runs ~= RecordRun(n, n, skipped);
-        return runs;
-    }
-
     //! @brief The runs of records, in order, that hold every record with a time in one of
     //! `windows` (in order, apart): a run `sure` has only such records; the others are checked
     //! record by record. Exact only: by the summary of records in order (inOrder by it, once),
@@ -198,7 +166,8 @@ struct TimeSearch
     //! records after the blocks; without the summary all the records (a sample that says the
     //! records are in order is not trusted). Of the axis only (axis())
     //! @param sampled - called before each record read: it may throw to stop
-    //! @param mergeGap - out of order, runs this many records apart or closer are one (crossing)
+    //! @param mergeGap - out of order, runs this many records apart or closer are one: the records
+    //!   between them are scanned, not skipped (a short run alone would be a block of a scan alone)
     TimeRun[] spanRuns(const(TimeInterval)[] windows, scope void delegate() sampled,
         size_t mergeGap = scanBlockLength) const
     {
@@ -487,40 +456,6 @@ unittest
     assert(reads <= 1, "the record after the blocks");
 }
 
-@("TimeSearch.crossing: the runs of the blocks that may hold the span and the records after them")
-unittest
-{
-    const search = searchOf([1, 9, 3, 4, none, none, 20, 21, 5, none, 30, 2, 40, 41, 3]);
-    assert(search.crossing(4 * second, 6 * second, 0) == [RecordRun(0, 4, 0), RecordRun(8, 12, 2),
-        RecordRun(14, 15, 2)], "the records after the blocks are a run of their own");
-    const ended = searchOf([1, 9, 20, 21, 5]);
-    assert(ended.crossing(4 * second, 6 * second, 0) == [RecordRun(0, 2, 0), RecordRun(4, 5, 2)]);
-    const joined = searchOf([1, 9, 3, 4, 5]);
-    assert(joined.crossing(4 * second, 6 * second, 0) == [RecordRun(0, 5, 0)], "a run goes on with them");
-    const all = searchOf([1, 2, 3, 4]);
-    assert(all.crossing(10 * second, 20 * second, 0) == [RecordRun(4, 4, 4)],
-        "the records with a time skipped after the last run: an empty run at the end");
-    const last = searchOf([1, 9, 20, 21]);
-    assert(last.crossing(4 * second, 6 * second, 0) == [RecordRun(0, 2, 0), RecordRun(4, 4, 2)]);
-}
-
-@("TimeSearch.crossing: runs closer than mergeGap records are one, the records between scanned")
-unittest
-{
-    const search = searchOf([1, 9, 3, 4, none, none, 20, 21, 5, none, 30, 2, 40, 41, 3]);
-    assert(search.crossing(4 * second, 6 * second, 4) == [RecordRun(0, 15, 0)],
-        "the gaps of 4 and 2 records are scanned: their records counted there, not skipped");
-    assert(search.crossing(4 * second, 6 * second, 3) == [RecordRun(0, 4, 0), RecordRun(8, 15, 2)]);
-    assert(search.crossing(4 * second, 6 * second) == [RecordRun(0, 15, 0)], "a block of a scan by default");
-}
-
-@("TimeSearch.crossing: without the summary, all of the records")
-unittest
-{
-    const search = searchOf([1, 9, 3, 4, 20], false);
-    assert(search.crossing(4 * second, 6 * second) == [RecordRun(0, 5, 0)]);
-}
-
 @("TimeSearch: a summary that leaves more than summaryTail records after its blocks is not used")
 unittest
 {
@@ -691,11 +626,10 @@ unittest
     assert(first(7, true) == 7, "none: the length");
 }
 
-@("TimeSearch.crossing, spanRuns: of a stream whose head went, all of the records left")
+@("TimeSearch.spanRuns: of a stream whose head went, all of the records left")
 unittest
 {
     const search = trimmedSearchOf([1, 2, 3, 4, 5], 2);
-    assert(search.crossing(1 * second, 3 * second) == [RecordRun(2, 5)]);
     assert(search.spanRuns([TimeInterval(1 * second, 3 * second)], () {}) == [TimeRun(2, 5, false)]);
 }
 
@@ -738,7 +672,6 @@ unittest
     long time;
     assert(search.inOrder(10, () { ++reads; }));
     assert(search.firstReaching(0, false, found, () { ++reads; }) && found == 1);
-    assert(search.crossing(0, long.max) is null);
     assert(search.spanRuns([TimeInterval(0, long.max)], () { ++reads; }) is null);
     assert(!search.edgeTime(0, 1, Edge.first, time, () { ++reads; }));
     assert(reads == 0);

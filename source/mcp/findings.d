@@ -259,7 +259,7 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
 private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONValue arguments)
 {
     import mcp.arguments : Arguments;
-    import mcp.record_text : answerBudget;
+    import mcp.session : answerBudget;
     import std.format : format;
 
     auto args = Arguments(arguments, ["log", "after"]);

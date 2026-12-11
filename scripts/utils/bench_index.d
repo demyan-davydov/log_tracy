@@ -15,7 +15,8 @@
 //!   --search-only  no filter rounds
 //!   --regex=R      one more chip, a regular expression ignoring case; repeated for
 //!                  more: a record matching none tries each chip in turn
-//!   --fold=G       a count of an AI agent (mcp/counts) over the whole log first, a few
+//!   --fold=G       only on an older tree that has mcp/counts (gone with count_by):
+//!                  a count of an AI agent over the whole log first, a few
 //!                  rounds on a pool of half the cores: G is a column id (count_by) or
 //!                  "templates" (top_messages); with the groups counted and the memory
 //!   --agent-fold=G the filters and searches run while that count runs again and again on
@@ -131,6 +132,10 @@ void main(string[] args)
 
     writefln("offsets: %s records in %.1f ms", index.messageCount, msSince(start));
 
+    static if (!hasCounts)
+        if (fold.length || agentFold.length)
+            writefln("fold: not measured: this tree has no mcp/counts (count_by is gone; the groupBy of a program: "
+                ~ "scripts/utils/script-passes.mjs)");
     static if (hasCounts)
     {
         import core.atomic : atomicLoad, atomicOp, atomicStore;
@@ -211,7 +216,7 @@ void main(string[] args)
     summarize("search", times);
 }
 
-// The counts of an AI agent (mcp/counts), where the tree measured has them
+// The counts of an AI agent (mcp/counts, gone with count_by), where the tree measured has them: an older one
 enum hasCounts = __traits(compiles, { import mcp.counts : Grouping; });
 
 static if (hasCounts)

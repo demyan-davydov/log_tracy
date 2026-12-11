@@ -8,7 +8,8 @@
 //! tells the model what the user has open, not which documents it may keep, so sharing off lets
 //! nothing go (no more than a tab closed or moved to another format).
 //! And what every tool says of a log besides its own answer: how far it has loaded
-//! (loadStatus), that it was read anew (SessionLogs.markSaid), that it can't be read any more.
+//! (loadStatus), that it was read anew (SessionLogs.markSaid), that records asked for are gone
+//! (markGone).
 module mcp.logs;
 
 import core.time : Duration, MonoTime;
@@ -92,24 +93,6 @@ string renumberedNote(in LogInfo info)
 
     return info.renumbered ? format!("Note: log %s was read anew from its file; its records may be numbered "
         ~ "otherwise than in earlier answers")(info.id.toInt) : null;
-}
-
-//! @returns the error of a log whose records can't be read any more while a tool reads them
-ToolError unreadableError(uint id)
-{
-    import std.format : format;
-
-    return new ToolError(format!"log %s can't be read any more: it was closed or its file was lost"(id));
-}
-
-//! @returns the error of a call that had nothing to answer when the ring of its stream needed the
-//!   room of the records it read (Records.yields)
-ToolError roomError(uint id)
-{
-    import std.format : format;
-
-    return new ToolError(format!("log %s: the stream needed the room of the records being read before there was "
-        ~ "anything to answer. Call again: its earlier records are going")(id));
 }
 
 //! @returns what is said of a stream whose ring let the records before `first` go; they keep

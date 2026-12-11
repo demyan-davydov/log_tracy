@@ -1,5 +1,5 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
-// stdio as a client would: initialize, the list of tools, a log opened, searched and counted,
+// stdio as a client would: initialize, the list of tools, a log opened and listed till it loads,
 // programs of run_script over it (a number, a record set, a time, a table, fields of a task kept and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram, windows of time and the records within them, runs by gaps as spans kept and read again, the task listed and closed), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
@@ -168,10 +168,6 @@ async function main(options) {
             await new Promise((done) => setTimeout(done, 200));
         }
         console.log(`loaded in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-        const found = await client.call("search", { log: id, regex: "error", ignore_case: true, limit: 3, mode: "ids" });
-        console.log(`search: ${found.text.split("\n")[0]}`);
-        const counted = await client.call("count_by", { log: id, group_by: "level" });
-        console.log(`count_by: ${counted.text.split("\n").slice(0, 3).join(" | ")}`);
         const made = await client.call("create_task", { name: "smoke", goal: "a smoke test of the programs" });
         if (made.data.name !== "smoke") throw new Error(`create_task made no task: ${made.text}`);
         const script = (args) => client.call("run_script", { task: "smoke", ...args });
