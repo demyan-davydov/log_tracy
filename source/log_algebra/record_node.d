@@ -50,6 +50,14 @@ final class RecordNode
     immutable bool reads; //!< some node of the tree is a `where`: its records have to be read
     immutable bool sliced; //!< some node of the tree is a slice: records written later move what it takes
 
+    //! @returns the hash of the node by its identity, as Object's (== is identity too). Declared for a const node: a
+    //!   map whose values are Rebindable!(const RecordNode) hashes them so; Object's, of a mutable one, made every build
+    //!   warn
+    override size_t toHash() const @trusted nothrow
+    {
+        return cast(size_t) cast(const void*) this;
+    }
+
     private this(NodeKind kind, in LogRef log, const(RecordNode)[] sources, in Predicate predicate = Predicate.init,
         in Caveats caveats = Caveats.init, in LogReading frozen = LogReading.init,
         in RecordNumbers numbers = RecordNumbers.init, size_t offset = 0, size_t limit = 0, bool backward = false,
