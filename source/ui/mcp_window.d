@@ -20,7 +20,7 @@ import mcp.session_status : SessionSummary;
 import std.datetime.date : DateTime;
 import std.datetime.systime : SysTime;
 import std.datetime.timezone : UTC;
-import mcp.app_state : AppState, SharedTab;
+import mcp.app_state : AppState, SharedSelection, SharedTab;
 import ui.mcp_control : McpControl, McpFinding, McpTab, McpTabs;
 import utils.posted_work : Poster;
 import utils.ui_text : UiText;
@@ -523,19 +523,19 @@ private final class WindowAppState : AppState
         return atomicLoad(on);
     }
 
-    SharedTab[] tabs(bool selection)
+    SharedTab[] tabs(size_t selected)
     {
         SharedTab[] all;
         if (source is null)
             return all;
-        foreach (t; source.tabs(selection))
-            all ~= SharedTab(t.id, t.path, t.active, t.filters, t.search, t.selected, t.selectedCount);
+        foreach (t; source.tabs(selected))
+            all ~= SharedTab(t.id, t.path, t.active, t.filters, t.search, t.selection);
         return all;
     }
 
-    uint rememberedLog(string path)
+    bool selection(uint log, size_t fromRecord, size_t max, out SharedSelection part)
     {
-        return source is null ? 0 : source.rememberedLog(path);
+        return source !is null && source.selection(log, fromRecord, max, part);
     }
 }
 
@@ -771,7 +771,7 @@ unittest
 unittest
 {
     import domain.document : Document;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import mcp.endpoint_file : Endpoint, findEndpoint;
     import std.algorithm.searching : canFind, startsWith;
     import std.conv : to;
@@ -791,7 +791,7 @@ unittest
         loop.end();
     enum token = "0123456789abcdef0123456789abcdef";
     string[] logged;
-    auto mcp = WindowMcp.start(new DocumentStore, &loop.post, (string p, FormatChoice c) => cast(Document) null, "9.9.9",
+    auto mcp = WindowMcp.start(new DocumentStore, &loop.post, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) null, "9.9.9",
         McpSettings(McpEnabled.yes, 0, token), path, (string line) nothrow { synchronized logged ~= line; });
     assert(mcp !is null && mcp.port != 0, "serving");
 
@@ -833,7 +833,7 @@ unittest
 unittest
 {
     import domain.document : Document;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.algorithm.searching : any, canFind;
     import std.conv : to;
     import std.file : exists, tempDir;
@@ -853,7 +853,7 @@ unittest
     scope (exit)
         loop.end();
     string[] logged;
-    auto mcp = WindowMcp.start(new DocumentStore, &loop.post, (string p, FormatChoice c) => cast(Document) null, "1",
+    auto mcp = WindowMcp.start(new DocumentStore, &loop.post, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) null, "1",
         McpSettings(McpEnabled.yes, port, "token"), path, (string line) nothrow { logged ~= line; });
     assert(mcp is null, "no server");
     assert(!exists(path), "no file: another program has the port");
@@ -866,13 +866,13 @@ version (unittest)
     private struct HostFixture
     {
         import domain.document : Document;
-        import log_core.log_format : FormatChoice;
+        import log_core.log_format : ChoiceOrigin, FormatChoice;
 
         TestLoop loop;
         WindowMcpHost host;
         string folder, path;
 
-        static HostFixture make(string name, Document delegate(string, FormatChoice) open = null)
+        static HostFixture make(string name, Document delegate(string, FormatChoice, ChoiceOrigin) open = null)
         {
             import std.conv : to;
             import std.file : mkdirRecurse, tempDir;
@@ -885,7 +885,7 @@ version (unittest)
             t.path = buildPath(t.folder, "mcp-endpoint.json");
             t.loop = new TestLoop;
             t.host = new WindowMcpHost(new DocumentStore, &t.loop.post,
-                open !is null ? open : delegate(string p, FormatChoice c) => cast(Document) null, "1", t.path, "/bin/log_tracy", false,
+                open !is null ? open : delegate(string p, FormatChoice c, ChoiceOrigin o) => cast(Document) null, "1", t.path, "/bin/log_tracy", false,
                 (string line) nothrow {});
             return t;
         }
@@ -1173,14 +1173,14 @@ unittest
 {
     import domain.document : Document;
     import domain.log_document : LogDocument;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.algorithm.searching : canFind;
     import std.file : write;
     import std.json : parseJSON;
     import std.path : buildPath;
     import utils.file_stamp : fileStamp;
 
-    auto t = HostFixture.make("findings", (string p, FormatChoice c) => cast(Document) new LogDocument(p, c));
+    auto t = HostFixture.make("findings", (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o));
     scope (exit)
         t.end();
     const log = buildPath(t.folder, "a.log");
@@ -1189,11 +1189,13 @@ unittest
     const port = cast(ushort) t.state()["port"].integer;
     const id = startSession(port);
     post(port, id, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
-    const opened = post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open_log",`
-        ~ ` "arguments": {"path": "` ~ log ~ `"}}}`);
-    assert(opened.canFind(`\"log\": 1`) || opened.canFind(`"log":1`), opened);
-    waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "add_finding",`
-        ~ ` "arguments": {"log": 1, "records": "[1, 3)", "comment": "here"}}}`).canFind("isError"));
+    post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",`
+        ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
+    const opened = post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"task": "q", "script": "return openLog(\"` ~ log ~ `\");"}}}`);
+    assert(opened.canFind(`\"logId\": 1`) || opened.canFind(`"logId":1`), opened);
+    waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
+        ~ ` "arguments": {"logId": 1, "records": "[1, 3)", "comment": "here"}}}`).canFind("isError"));
 
     const found = t.host.findings(1);
     assert(found.length == 1 && found[0].id == 1 && found[0].path == log && found[0].comment == "here"
@@ -1202,18 +1204,18 @@ unittest
     assert(t.host.findings(7).length == 0, "no such session");
 
     const journal = parseJSON(t.host.journalJson(1)).array;
-    assert(journal.length >= 2 && journal[0]["tool"].str == "open_log" && journal[0]["state"].str == "done"
-        && journal[0]["arguments"].str.canFind("a.log") && journal[$ - 1]["tool"].str == "add_finding", journal.to!string);
+    assert(journal.length >= 3 && journal[1]["tool"].str == "run_script" && journal[1]["state"].str == "done"
+        && journal[1]["arguments"].str.canFind("openLog") && journal[$ - 1]["tool"].str == "add_finding", journal.to!string);
     assert(journal[0]["started"].integer > 0 && journal[0]["took"].integer >= 0);
     assert(t.host.journalJson(7) == "[]");
 
     // Of another log: its id and generation differ, each in its place
     const other = buildPath(t.folder, "b.log");
     write(other, "one\n");
-    post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "open_log",`
-        ~ ` "arguments": {"path": "` ~ other ~ `"}}}`);
-    waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add_finding",`
-        ~ ` "arguments": {"log": 2, "records": "0", "comment": "there"}}}`).canFind("isError"));
+    post(port, id, `{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"task": "q", "script": "return openLog(\"` ~ other ~ `\");"}}}`);
+    waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "add_finding",`
+        ~ ` "arguments": {"logId": 2, "records": "0", "comment": "there"}}}`).canFind("isError"));
     const second = t.host.findings(1)[1];
     assert(second.path == other && second.log == 2 && second.generation == 1, second.to!string);
 }
@@ -1238,13 +1240,13 @@ unittest
     assert(!t.host.forgetSession(2), "it goes on");
 }
 
-@("WindowMcpHost: the user shares the tabs: list_logs shows them, their ids are logs; turned off, the tabs aren't told, a log taken stays")
+@("WindowMcpHost: the user shares the tabs: list_tabs shows them, a program takes one by its id; turned off, the tabs aren't told, a log taken stays")
 unittest
 {
     import domain.document : Document;
     import domain.document_store : DocumentStore;
     import domain.log_document : LogDocument;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.algorithm.searching : canFind;
     import std.file : write;
     import std.json : parseJSON;
@@ -1254,18 +1256,18 @@ unittest
     {
         McpTab[] all;
 
-        McpTab[] tabs(bool selection)
+        McpTab[] tabs(size_t selected)
         {
             return all;
         }
 
-        uint rememberedLog(string path)
+        bool selection(uint id, size_t fromRecord, size_t max, out SharedSelection part)
         {
-            return 0;
+            return false;
         }
     }
 
-    auto t = HostFixture.make("sharing", (string p, FormatChoice c) => cast(Document) new LogDocument(p, c));
+    auto t = HostFixture.make("sharing", (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o));
     scope (exit)
         t.end();
     const log = buildPath(t.folder, "tab.log");
@@ -1292,16 +1294,18 @@ unittest
     const port = cast(ushort) t.state()["port"].integer;
     const id = startSession(port);
     post(port, id, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
-    enum list = `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_logs"}}`;
+    enum list = `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_tabs"}}`;
     assert(post(port, id, list).canFind("not shared with you"));
 
     t.host.takeChanged();
     t.host.share(true);
     assert(t.state()["sharing"].boolean && t.host.takeChanged(), "said, marked");
     assert(post(port, id, list).canFind("Tabs of the user"));
-    const attachments = post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name":`
-        ~ ` "list_attachments", "arguments": {"log": ` ~ tabId.to!string ~ `}}}`);
-    assert(!attachments.canFind("isError"), attachments);
+    post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_task",`
+        ~ ` "arguments": {"name": "q", "goal": "the tab"}}}`);
+    const taken = post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"task": "q", "script": "return openLogById(` ~ tabId.to!string ~ `).id();"}}}`);
+    assert(!taken.canFind("isError"), taken);
     waitFor(() => t.host.sessionsJson().canFind(`"path":"` ~ log));
     assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the session holds the tab");
 

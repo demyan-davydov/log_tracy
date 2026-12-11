@@ -218,7 +218,7 @@ unittest
     import core.time : MonoTime, seconds;
     import domain.document : Document;
     import domain.log_document : LogDocument;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.algorithm.searching : canFind;
     import std.conv : to;
     import std.file : remove, tempDir, write;
@@ -238,7 +238,7 @@ unittest
     string[] logged;
     shared bool served;
     auto server = new Thread({
-        serveHeadless(input.readEnd, output.writeEnd, (string p, FormatChoice c) => cast(Document) new LogDocument(p, c),
+        serveHeadless(input.readEnd, output.writeEnd, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o),
             "9.9.9", (string line) { synchronized logged ~= line; });
         output.writeEnd.close(); // the end of the answers for the reader below
         import core.atomic : atomicStore;
@@ -256,13 +256,11 @@ unittest
 
     const init = parseJSON(ask(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`));
     assert(init["result"]["serverInfo"]["version"].str == "9.9.9");
-    const opened = parseJSON(ask(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open_log", "arguments": {"path": "`
-        ~ path ~ `"}}}`));
-    const log = opened["result"]["structuredContent"]["log"].integer.to!string;
-    ask(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
+    ask(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
         ~ ` "goal": "the errors"}}}`);
-    const found = ask(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
-        ~ `"task": "q", "script": "return logs(` ~ log ~ `).records().where(text(re(\"ERROR\")));"}}}`);
+    const found = ask(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
+        ~ `"task": "q", "script": "const log = openLog(\"` ~ path ~ `\"); log.waitLoaded(); `
+        ~ `return log.records().where(text(re(\"ERROR\")));"}}}`);
     assert(found.canFind("#42"), found);
 
     input.writeEnd.close(); // the client is done
@@ -288,14 +286,14 @@ unittest
     import core.thread : Thread;
     import core.time : MonoTime, seconds;
     import domain.document : Document;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.algorithm.searching : canFind;
     import std.process : pipe;
 
     auto input = pipe(), output = pipe();
     shared bool served;
     auto server = new Thread({
-        serveHeadless(input.readEnd, output.writeEnd, (string p, FormatChoice c) => cast(Document) null, "1",
+        serveHeadless(input.readEnd, output.writeEnd, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) null, "1",
             (string line) { throw new Exception("the log is gone"); });
         atomicStore(served, true);
     });
@@ -317,7 +315,7 @@ unittest
     import core.thread : Thread;
     import core.time : MonoTime, seconds;
     import domain.document : Document;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.process : pipe;
 
     version (Posix)
@@ -331,7 +329,7 @@ unittest
     auto input = pipe(), output = pipe();
     shared bool served;
     auto server = new Thread({
-        serveHeadless(input.readEnd, output.writeEnd, (string p, FormatChoice c) => cast(Document) null, "1");
+        serveHeadless(input.readEnd, output.writeEnd, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) null, "1");
         import core.atomic : atomicStore;
 
         atomicStore(served, true);
@@ -358,7 +356,7 @@ unittest
     import core.time : MonoTime, msecs, seconds;
     import domain.document : Document;
     import domain.log_document : LogDocument;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.algorithm.searching : canFind, countUntil, find;
     import std.conv : to;
     import std.file : remove, tempDir, write;
@@ -381,7 +379,7 @@ unittest
     shared ushort port;
     enum token = "0123456789abcdef0123456789abcdef";
     auto server = new Thread({
-        serveHttp(0, token, (string p, FormatChoice c) => cast(Document) new LogDocument(p, c), "9.9.9",
+        serveHttp(0, token, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o), "9.9.9",
             () => atomicLoad(stop), (ushort listened) { atomicStore(port, listened); });
         atomicStore(served, true);
     });
@@ -421,13 +419,11 @@ unittest
     const session = named[0 .. named.countUntil("\r\n")].strip;
     assert(session.length == 32, first);
 
-    const opened = parseJSON(bodyOf(post(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open_log",
-        "arguments": {"path": "` ~ path ~ `"}}}`, session)));
-    const log = opened["result"]["structuredContent"]["log"].integer.to!string;
-    post(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
+    post(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
         ~ ` "goal": "the errors"}}}`, session);
-    const found = post(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
-        ~ `"task": "q", "script": "return logs(` ~ log ~ `).records().where(text(re(\"ERROR\")));"}}}`, session);
+    const found = post(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
+        ~ `"task": "q", "script": "const log = openLog(\"` ~ path ~ `\"); log.waitLoaded(); `
+        ~ `return log.records().where(text(re(\"ERROR\")));"}}}`, session);
     assert(found.canFind("#42"), found);
 
     atomicStore(stop, true);

@@ -5,7 +5,8 @@
 //! answers whole or not at all (docs/stories/scripts.md, stage 2). It runs in a task
 //! (mcp/script_tasks): its fields read through TaskReads, which notes the versions seen; what it wrote to them and the
 //! zones it gave its logs are saved at once after an answer with no error, or none (TaskFields.commit, save), the
-//! answer saying which.
+//! answer saying which. The last run of a task closed meanwhile lets the task's logs go as it ends
+//! (ScriptTasks.end, SessionLogs.release).
 module mcp.run_script;
 
 import core.time : Duration, minutes, seconds;
@@ -79,7 +80,7 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "kind": {"type": "string", "enum": ["records", "record", "table", "time", "windows", "spans", "number",
                 "null", "text", "boolean", "array", "object", "loading", "error"]},
             "text": {"type": "string"}, "flag": {"type": "boolean"}, "parts": {}, "truncated": {"type": "boolean"},
-            "log": {"type": "integer"}, "count": {"type": "integer"}, "first": {"type": "integer"},
+            "logId": {"type": "integer"}, "count": {"type": "integer"}, "first": {"type": "integer"},
             "last": {"type": "integer"}, "firstTime": {"type": "string"}, "lastTime": {"type": "string"},
             "records": {"type": "array", "items": {"type": "object"}}, "shown": {"type": "integer"},
             "more": {"type": "integer"}, "value": {"type": "number"}, "loading": {"type": "boolean"},
@@ -111,7 +112,7 @@ private string description(Duration time, size_t tableRows)
 {
     import std.format : format;
 
-    return "Run a short JavaScript program over the logs open in this session and get one answer. It runs in a task "
+    return "Run a short JavaScript program over logs and get one answer. It runs in a task "
         ~ "(create_task first, one a question): `task` in the program is the task's object, its fields kept between "
         ~ "its programs (see below). The program "
         ~ "is the body of a function: it ends with `return` of what you need: a record set, a record, a time, a "
@@ -121,14 +122,26 @@ private string description(Duration time, size_t tableRows)
         ~ "top: s.topMessages(5)}); return when your judgement is needed. Calls are "
         ~ "synchronous, no await; no network or console, and no files but the logs it opens. "
         ~ format!"It runs for %s at most, sharing the threads of the scans with the programs of all agents.\n"(timeText(time))
-        ~ "  logs(n)                    the log n (the id open_log and list_logs give): not a set; its records are "
+        ~ "  openLog(\"/path/a.dlt\")      opens a log file of this machine, its format detected, ~/ for the home "
+        ~ "folder; openLog(path, \"text\") in the format of that id (a format list_tabs or the answer of a log names). "
+        ~ "The log is the task's from then on, until close_task: keep it in a field (task.ecu = openLog(path)) "
+        ~ "and the later programs read task.ecu. A file already open in the session (as a log of a task, or a tab) in the format asked is "
+        ~ "not read again. A program opens 8 at most; the answer names them with their ids\n"
+        ~ "  openLogById(7)             the log of that id: a tab of the user (list_tabs, numbered as the user sees "
+        ~ "it), or a log of a task (log.id()); it becomes this task's too\n"
+        ~ "  tab(7)                     a tab of the user while shared: tab(7).filter() the predicate of its "
+        ~ "filter, as the tab shows records (openLogById(7).records().where(tab(7).filter())); tab(7).selected(), "
+        ~ "tab(7).anchors() the records the user selected, anchored, as a set, the log becoming this task's (a long "
+        ~ "selection: its first part, said so); tab(7).selectedIndexes() the intervals selected, {first, end} each, "
+        ~ "a part at a time: while s.more, tab(7).selectedIndexes(s.next) the next (s.count: the records from s.from "
+        ~ "on; the user may change the selection between parts); tab(7).activeIndex() the record of the row the user "
+        ~ "picked last, or null. selectedIndexes and activeIndex give numbers only: the log is not taken\n"
+        ~ "  a log                      not a set; its records are "
         ~ "log.records(), all of them (log.records(from, to): those numbered [from, to), to excluded). Its properties: "
-        ~ "number(), count() (how many records it has), growing() (more may come: a stream, a file written on "
+        ~ "id(), count() (how many records it has), growing() (more may come: a stream, a file written on "
         ~ "or not read whole), firstRecordNumber() (of a stream, those before it are gone), columns() ("
         ~ "each with its id, title, kind, time, values of a level or an enumeration), timeKind() (absolute, local, localnoyear, sinceboot, "
         ~ "none), timeZone(), setTimeZone(minutes)\n"
-        ~ "  openLog(\"/path/a.dlt\")      opens a log as open_log does, ~/ for the home folder: any log file of this "
-        ~ "machine; it stays in the session, the answer names it with its id. A program opens 8 at most\n"
         ~ "  log.waitLoaded({timeout})  waits until a log is loaded; log.waitRecords(n, {timeout}) until it has records "
         ~ "up to #n-1 (a stream, a log loading), which is then read as far as loaded. timeout in milliseconds, 60000 "
         ~ "at most and by default. true: it did; false: the time ran out, or the log won't grow any more. "
@@ -223,8 +236,8 @@ private string description(Duration time, size_t tableRows)
         ~ "time t itself; those that overlap or touch joined\n"
         ~ "  timeWindow(from, to)       one window of time, [from, to): to excluded; a time as in timeRange\n"
         ~ "  set.within(windows)        the records of a set (of any log) with a time in the windows, by the clock of "
-        ~ "its log: logs(2).records().within(logs(1).records().where(text(re(\"restart\"))).around(5000, 5000)) "
-        ~ "the records of log 2 within 5 s of a restart in log 1\n"
+        ~ "its log: other.records().within(log.records().where(text(re(\"restart\"))).around(5000, 5000)) "
+        ~ "the records of the other log within 5 s of a restart in log\n"
         ~ "  windows.count(), windows.at(k) how many windows; the window k, {from, to} of times ([from, to): to "
         ~ "excluded), or null\n"
         ~ "  x.precededBy(y, dtMs), x.followedBy(y, dtMs) the records of x with a record of y (a set of any log) at "
@@ -238,7 +251,7 @@ private string description(Duration time, size_t tableRows)
         ~ "  set.blocks(open, close, {key, group, column, maxSpanMs}) spans: the blocks of the log of a set from a "
         ~ "record open matches to one close matches (predicates as where takes), nested ones deeper; key as groupBy "
         ~ "takes it pairs records of one value (a regular expression is looked for in both): "
-        ~ "logs(1).records().blocks(text(re(\"req id=\")), text(re(\"resp id=\")), {key: re(\"id=(\\\\d+)\"), group: 1, "
+        ~ "log.records().blocks(text(re(\"req id=\")), text(re(\"resp id=\")), {key: re(\"id=(\\\\d+)\"), group: 1, "
         ~ "maxSpanMs: 2000}).overLimit() the requests answered after 2 s\n"
         ~ "  set.gapRuns(gapMs, {key, group, column}) spans: the runs of records of a set with at most gapMs between "
         ~ "neighbours (with a key, of each value apart)\n"
@@ -256,7 +269,7 @@ private string description(Duration time, size_t tableRows)
         ~ "contain one, lie within one (t of any log)\n"
         ~ "  set.within(spans)          the records of a set within spans of its log, by their numbers\n"
         ~ "  spans.windows()            their windows of time, the last record of each in, those that overlap or touch "
-        ~ "joined: logs(2).records().within(sessions.windows()) the records of log 2 during any of the sessions "
+        ~ "joined: other.records().within(sessions.windows()) the records of the other log during any of the sessions "
         ~ "(during each: walk sessions.at(k) and timeWindow(start, +start + duration + 0.001)). Of a log whose clock goes back, within(spans) and "
         ~ "within(spans.windows()) of it differ\n"
         ~ "Of a log still written an unclosed block may close and a run go on: the answer says so.\n"
@@ -277,26 +290,27 @@ private string description(Duration time, size_t tableRows)
         ~ "A record set has no length or index: count() it, narrow it with where(), page it with slice(). The "
         ~ "answer of a set is its count, its first and last records, its records as intervals (for add_finding) and the "
         ~ "first `limit` of them, a long text cut at `max_chars` (300): read one record whole with a larger one. Examples:\n"
-        ~ "  return logs(1).records().where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
-        ~ "  const net = logs(1).records().where(col(\"tag\").eq(\"Net\"));\n"
+        ~ "  return task.log = openLog(\"/logs/a.dlt\");\n"
+        ~ "  return task.log.records().where(col(\"level\").eq(\"error\").and(text(re(\"timeout\", \"i\"))));\n"
+        ~ "  const net = task.log.records().where(col(\"tag\").eq(\"Net\"));\n"
         ~ "  return net.where(text(re(\"retry\"))).count();\n"
-        ~ "  const crash = logs(1).records().first(text(re(\"FATAL\"))).at(0);\n"
-        ~ "  return logs(1).records().before(crash).last(col(\"level\").eq(\"error\"), 5);\n"
+        ~ "  const crash = task.log.records().first(text(re(\"FATAL\"))).at(0);\n"
+        ~ "  return task.log.records().before(crash).last(col(\"level\").eq(\"error\"), 5);\n"
         ~ "The fields of the task: task.errors = set keeps a value for the later programs of the task, read as "
         ~ "task.errors (`return task.errors.slice(20, 20);`, task.errors.where(...)); return task.errors = set to "
         ~ "see it too. The fields are saved as the program ends, all at once, only if it ended well and its "
         ~ "answer is no error; else none is. A field assigned before it is read is saved; one read is saved if it "
         ~ "changed, in place too (task.list.push(x)); delete task.x or task.x = undefined deletes it; null is a "
         ~ "value. Sets of the fields are found as the program ends, within its time. A value no field keeps "
-        ~ "(a function, a log: keep its path and openLog it again, a cycle) saves none of them, the answer says "
+        ~ "(a function, a cycle) saves none of them, the answer says "
         ~ "why. Two programs of a task that read and write the same field at once: the later is told to run "
         ~ "again. The fields of a task are not another's. "
         ~ "A set kept as found goes on with its log: read again it gives its records "
         ~ "and those written since, the new ones alone read (cut by first, last or slice, it is found anew). "
         ~ "To compare with later, keep a list: `task.old = errors.snapshot()` stays the records it had, so "
         ~ "`errors.difference(task.old)` is what came since. A list, a record, spans and a table with record "
-        ~ "sets (groupBy, topMessages) are kept by their numbers; every set goes stale when its log is closed or "
-        ~ "read anew (reading the field then fails: find the records "
+        ~ "sets (groupBy, topMessages) are kept by their numbers, a log by its id; every set goes stale when its log "
+        ~ "is let go or read anew (reading the field then fails: find the records "
         ~ "again); spans of a log still written are marked as such when read: find them again. A number, a time and a "
         ~ "table of values, a string and windows of time are kept by their value and outlive the log. An array or "
         ~ "an object is kept as it was: read again with its sets and records, it fails "
@@ -370,7 +384,8 @@ package final class ScriptRunner
         const ran = _scans.run((ScanTurns turns) {
             auto run = _session.tasks.begin(task); // admitted: a task closed while the call waited is none
             scope (exit)
-                _session.tasks.end(run);
+                if (_session.tasks.end(run)) // the last run of a task closed meanwhile: its answer has read its logs
+                    _logs.release(run.id, run.name);
             result = runAdmitted(turns, run, script, partial, rows, maxChars, cancelled);
         },
             () => cancelled() || MonoTime.currTime >= queueEnd);
@@ -402,7 +417,7 @@ package final class ScriptRunner
         ScriptLogs scriptLogs;
         auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing, null, _settings.limits,
             () => scriptLogs !is null && scriptLogs.yields);
-        scriptLogs = new ScriptLogs(_logs, task.zones, partial, () => stop.requested, _home, _scans);
+        scriptLogs = new ScriptLogs(_logs, task.id, task.zones, partial, () => stop.requested, _home, _scans);
         scope (exit)
             scriptLogs.close();
         // No counter of the records read: nothing tells the progress of a program
@@ -420,6 +435,8 @@ package final class ScriptRunner
         auto host = ScriptHost(evaluation, stop, _scans.threadPriority, TaskHost(&fields.names, &fields.read));
         host.zoneGiven = &scriptLogs.giveZone;
         host.openLog = &scriptLogs.openPath;
+        host.openLogById = &scriptLogs.openById;
+        host.tabs = scriptLogs;
         host.loading = &scriptLogs.loading;
         host.waitLog = &scriptLogs.wait;
         const outcome = runScript(script, host, _settings.limits);
@@ -507,7 +524,7 @@ package final class ScriptRunner
 // saved (TaskFields.commit). On the thread of the script while it runs, of the call after it
 private struct TaskReads
 {
-    import mcp.task_fields : TaskId;
+    import mcp.task_id : TaskId;
 
     private TaskFields _fields;
     private TaskId _task;
@@ -660,7 +677,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(text(re("line 1[0-2] "))).count();`));
+    const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().where(text(re("line 1[0-2] "))).count();`));
     assert(!result.isError && valueLine(result) == "3", result.text);
     assert(result.structured["kind"].str == "number" && result.structured["value"].integer == 3);
 }
@@ -672,7 +689,7 @@ unittest
     import std.json : JSONValue;
     import std.path : buildPath;
 
-    auto f = Fixture.make("open_log");
+    auto f = Fixture.make("open_limit");
     scope (exit)
         f.close();
     const path = buildPath(f.folder, "opened.log");
@@ -683,7 +700,7 @@ unittest
     assert(!result.isError, result.text);
     const opened = result.structured["opened"].array;
     assert(opened.length == 1 && opened[0]["path"].str == path, result.structured.toString);
-    const id = opened[0]["log"].integer;
+    const id = opened[0]["logId"].integer;
     assert(result.text.canFind("Opened log " ~ id.to!string ~ ": " ~ path), result.text);
     assert(f.logs.info(cast(uint) id).path == path, "it stays in the session");
 }
@@ -721,6 +738,10 @@ unittest
             ~ `openLog(p[0]); openLog(p[8]); return 0;`));
     assert(result.isError && result.structured["error"]["message"].str.canFind("8"), result.text);
     assert(result.structured["opened"].array.length == 8, "those opened are named in an error too");
+    const formats = f.call(Fixture.program(`const p = [` ~ paths ~ `]; for (let i = 0; i < 8; i++) openLog(p[i]); `
+            ~ `openLog(p[0], "dlt"); return 0;`));
+    assert(formats.isError && formats.structured["error"]["message"].str.canFind("8"),
+        "a file opened in another format is another log: the ninth, " ~ formats.text);
 }
 
 @("run_script: waiting on a loading log: false once the time is out; its records, once as many as asked, are read")
@@ -730,11 +751,11 @@ unittest
     scope (exit)
         f.close();
     const id = f.openLoading(20);
-    const timed = f.call(Fixture.program(`return logs(` ~ id ~ `).waitLoaded({timeout: 100}) ? 1 : 0;`));
+    const timed = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitLoaded({timeout: 100}) ? 1 : 0;`));
     assert(!timed.isError && timed.structured["value"].integer == 0, timed.text);
-    const part = f.call(Fixture.program(`return logs(` ~ id ~ `).loading() === true ? 1 : 0;`));
+    const part = f.call(Fixture.program(`return openLogById(` ~ id ~ `).loading() === true ? 1 : 0;`));
     assert(!part.isError && part.structured["value"].integer == 1, part.text);
-    const enough = f.call(Fixture.program(`const log = logs(` ~ id ~ `); const s = log.records(); `
+    const enough = f.call(Fixture.program(`const log = openLogById(` ~ id ~ `); const s = log.records(); `
             ~ `return log.waitRecords(20, {timeout: 1000}) ? s.count() : -1;`));
     assert(!enough.isError && enough.structured["value"].integer == 20, enough.text);
     assert(enough.structured["partial"].boolean, "read as far as loaded, and said so");
@@ -750,7 +771,7 @@ unittest
         f.close();
     const id = f.openText(10);
     const at = MonoTime.currTime;
-    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).waitRecords(1000, {timeout: 50000}) ? 1 : 0;`));
+    const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(1000, {timeout: 50000}) ? 1 : 0;`));
     assert(!result.isError && result.structured["value"].integer == 0, result.text);
     assert(MonoTime.currTime - at < 10.seconds);
 }
@@ -762,10 +783,10 @@ unittest
     scope (exit)
         f.close();
     const id = f.openStream(10);
-    const none = f.call(Fixture.program(`return logs(` ~ id ~ `).waitRecords(20, {timeout: 100}) ? 1 : 0;`));
+    const none = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeout: 100}) ? 1 : 0;`));
     assert(!none.isError && none.structured["value"].integer == 0, none.text);
     f.growStream(id, 10, 20);
-    const came = f.call(Fixture.program(`return logs(` ~ id ~ `).waitRecords(20, {timeout: 1000}) ? 1 : 0;`));
+    const came = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeout: 1000}) ? 1 : 0;`));
     assert(!came.isError && came.structured["value"].integer == 1, came.text);
 }
 
@@ -776,7 +797,7 @@ unittest
     scope (exit)
         f.close();
     const stream = timedStream(f);
-    const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
+    const program = "const log = openLogById(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return had === 10 && log.count() === 20 ? log.records().at(15) : 'no';";
     const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.text.startsWith("Record #15 of log " ~ stream), result.text);
@@ -795,7 +816,7 @@ unittest
         f.close();
     f.call(Fixture.program(`task.x = 1; return 1;`));
     const stream = timedStream(f);
-    const program = "const seen = task.x, log = logs(" ~ stream ~ "); log.count(); log.setTimeZone(60); "
+    const program = "const seen = task.x, log = openLogById(" ~ stream ~ "); log.count(); log.setTimeZone(60); "
         ~ "log.waitRecords(20, {timeout: 5000}); return seen;";
     const result = whileWaiting(f, Fixture.program(program), () {
         auto run = f.tasks.begin("t");
@@ -818,10 +839,10 @@ unittest
         f.close();
     f.call(Fixture.program(`task.x = 1; return 1;`));
     const stream = timedStream(f);
-    const program = "const log = logs(" ~ stream ~ "); log.count(); log.setTimeZone(60); "
+    const program = "const log = openLogById(" ~ stream ~ "); log.count(); log.setTimeZone(60); "
         ~ "log.waitRecords(20, {timeout: 5000}); return task.x;";
     const result = whileWaiting(f, Fixture.program(program), () {
-        assert(f.tasks.close("t"));
+        assert(f.tasks.close("t").found);
         growTimed(f, stream);
     });
     assert(result.isError && result.text.canFind("closed") && !result.text.canFind("another run"), result.text);
@@ -834,7 +855,7 @@ unittest
     scope (exit)
         f.close();
     const stream = timedStream(f);
-    const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
+    const program = "const log = openLogById(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return had;";
     const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.structured["value"].integer == 10, result.text);
@@ -851,7 +872,7 @@ unittest
     scope (exit)
         f.close();
     const stream = timedStream(f);
-    const program = "const log = logs(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
+    const program = "const log = openLogById(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); log.firstRecordNumber(); return had;";
     const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.structured["value"].integer == 10, result.text);
@@ -868,7 +889,7 @@ unittest
     scope (exit)
         f.close();
     const stream = timedStream(f);
-    const program = "const log = logs(" ~ stream ~ "), old = log.records().snapshot(); log.setTimeZone(0); "
+    const program = "const log = openLogById(" ~ stream ~ "), old = log.records().snapshot(); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return old;";
     const result = whileWaiting(f, Fixture.program(program), () {
         assert(f.trimStream(stream, 5) == 5, "the waiting program holds it");
@@ -879,6 +900,29 @@ unittest
         result.structured.toString);
 }
 
+@("run_script: a task closed while its program waits keeps its logs for the answer, let go once the run ends")
+unittest
+{
+    import mcp.task_fields : Released;
+    import mcp.task_id : TaskId;
+
+    auto f = Fixture.make("closed_while_running");
+    scope (exit)
+        f.close();
+    const stream = timedStream(f);
+    const program = "const log = openLogById(" ~ stream ~ "); log.setTimeZone(0); "
+        ~ "log.waitRecords(20, {timeout: 5000}); return log.records();";
+    bool idle = true;
+    const result = whileWaiting(f, Fixture.program(program), () {
+        f.logs.release(ToolFixture.owner, "the fixture"); // the task alone holds it
+        idle = f.tasks.close("t").releaseLogsNow;
+        growTimed(f, stream);
+    });
+    assert(!idle, "closed while its program ran");
+    assert(!result.isError && result.text.startsWith("20 records of log " ~ stream), result.text);
+    assert(f.logs.list.length == 0, "let go as the run ended");
+}
+
 @("run_script: a record taken before a wait and gone since is said to be gone")
 unittest
 {
@@ -886,7 +930,7 @@ unittest
     scope (exit)
         f.close();
     const stream = timedStream(f);
-    const program = "const log = logs(" ~ stream ~ "), first = log.records().at(0); log.setTimeZone(0); "
+    const program = "const log = openLogById(" ~ stream ~ "), first = log.records().at(0); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return first;";
     const result = whileWaiting(f, Fixture.program(program), () {
         assert(f.trimStream(stream, 5) == 5);
@@ -905,10 +949,10 @@ unittest
         f.close();
     const text = f.openText(5);
     const stream = timedStream(f);
-    const program = "const first = logs(" ~ text ~ ").records().at(0), log = logs(" ~ stream ~ "); "
+    const program = "const first = openLogById(" ~ text ~ ").records().at(0), log = openLogById(" ~ stream ~ "); "
         ~ "log.setTimeZone(0); log.waitRecords(20, {timeout: 5000}); return first;";
     const result = whileWaiting(f, Fixture.program(program), () {
-        f.logs.close(text.to!uint);
+        f.logs.letGoForTest(text.to!uint);
         growTimed(f, stream);
     });
     assert(result.isError && result.structured["error"]["kind"].str == "logClosed"
@@ -923,12 +967,12 @@ unittest
         f.close();
     const a = f.open("a.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#AA\n(1700000002.500000) can0 123#BB\n")
         .to!string;
-    f.call(Fixture.program(`return task.b = logs(` ~ a ~ `).records().blocks(text(re("AA")), text(re("BB")));`));
+    f.call(Fixture.program(`return task.b = openLogById(` ~ a ~ `).records().blocks(text(re("AA")), text(re("BB")));`));
     const stream = timedStream(f);
-    const program = `const s = task.b, log = logs(` ~ stream ~ `); log.setTimeZone(0); `
+    const program = `const s = task.b, log = openLogById(` ~ stream ~ `); log.setTimeZone(0); `
         ~ `log.waitRecords(20, {timeout: 5000}); return s;`;
     const result = whileWaiting(f, Fixture.program(program), () {
-        f.logs.close(a.to!uint);
+        f.logs.letGoForTest(a.to!uint);
         growTimed(f, stream);
     });
     assert(result.isError && result.structured["error"]["kind"].str == "logClosed"
@@ -955,8 +999,8 @@ unittest
         const a = f.open("a.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#AA\n(1700000002.500000) can0 123#BB\n")
             .to!string;
         const stream = timedStream(f);
-        const program = `const old = logs(` ~ a ~ `), spans = old.records().blocks(text(re("AA")), text(re("BB"))), `
-            ~ `table = old.records().groupBy(re("#(..)"), 1), first = old.records().at(0), log = logs(` ~ stream ~ `); `
+        const program = `const old = openLogById(` ~ a ~ `), spans = old.records().blocks(text(re("AA")), text(re("BB"))), `
+            ~ `table = old.records().groupBy(re("#(..)"), 1), first = old.records().at(0), log = openLogById(` ~ stream ~ `); `
             ~ `log.setTimeZone(0); log.waitRecords(20, {timeout: 5000}); return ` ~ returned ~ `;`;
         const result = whileWaiting(f, Fixture.program(program), () {
             auto before = f.store.replace(DocumentId(a.to!uint),
@@ -983,12 +1027,12 @@ unittest
     scope (exit)
         f.close();
     const stream = timedStream(f);
-    const program = "const log = logs(" ~ stream ~ "), s = log.records(), seen = s.at(s.count() - 1); "
+    const program = "const log = openLogById(" ~ stream ~ "), s = log.records(), seen = s.at(s.count() - 1); "
         ~ "log.setTimeZone(0); return s.after(seen).waitFirst({timeout: 5000});";
     const came = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!came.isError && came.text.startsWith("Record #10 of log " ~ stream), came.text);
     assert(came.structured["ranges"].array[0]["to"].integer == 20, came.structured.toString);
-    const none = f.call(Fixture.program(`return logs(` ~ stream ~ `).records().after(19).waitFirst({timeout: 300});`));
+    const none = f.call(Fixture.program(`return openLogById(` ~ stream ~ `).records().after(19).waitFirst({timeout: 300});`));
     assert(!none.isError && none.structured["kind"].str == "null", none.structured.toString);
     assert(none.structured["ranges"].array[0]["to"].integer == 20, "looked as far as that");
 }
@@ -1004,7 +1048,7 @@ unittest
     const id = f.openText(10);
     const at = MonoTime.currTime;
     const result = f.call(Fixture.program(
-            `return logs(` ~ id ~ `).records().where(text(re("nothing"))).waitFirst({timeout: 50000});`));
+            `return openLogById(` ~ id ~ `).records().where(text(re("nothing"))).waitFirst({timeout: 50000});`));
     assert(!result.isError && result.structured["kind"].str == "null", result.text);
     assert(MonoTime.currTime - at < 10.seconds);
 }
@@ -1016,7 +1060,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).records().where(text(re("line [5-7] ")));`, `"limit": 2`));
+    const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().where(text(re("line [5-7] ")));`, `"limit": 2`));
     assert(!result.isError, result.text);
     assert(result.text.startsWith("3 records of log " ~ id ~ ": #5 … #7"), result.text);
     assert(result.text.canFind("\n#5 | line 5 of the test log") && result.text.canFind("1 more"), result.text);
@@ -1030,7 +1074,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(10);
-    const program = `return logs(` ~ id ~ `).records().records(5, 6);`;
+    const program = `return openLogById(` ~ id ~ `).records().records(5, 6);`;
     assert(f.call(Fixture.program(program)).text.canFind("line 5 of the test log"));
     const cut = f.call(Fixture.program(program, `"max_chars": 6`));
     assert(!cut.isError && cut.text.canFind("line 5") && !cut.text.canFind("of the test log"), cut.text);
@@ -1048,7 +1092,7 @@ unittest
     assert(syntax.isError && syntax.structured["error"]["kind"].str == "script"
         && syntax.structured["error"]["line"].integer == 1 && syntax.structured["error"]["code"].str == "return 1 +;",
         syntax.text);
-    const column = f.call(Fixture.program("const all = logs(" ~ id ~ ").records();\nreturn all.where(col(\"nope\").eq(\"x\"));"));
+    const column = f.call(Fixture.program("const all = openLogById(" ~ id ~ ").records();\nreturn all.where(col(\"nope\").eq(\"x\"));"));
     const error = column.structured["error"];
     assert(column.isError && error["kind"].str == "badArgument" && error["where"].str == "where"
         && error["line"].integer == 2 && error["hint"].str.canFind("payload"), column.text);
@@ -1074,12 +1118,12 @@ unittest
         f.close();
     const id = f.openText(100);
     f.settings.limits.passGroups = 10;
-    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`));
+    const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`));
     const error = result.structured["error"];
     assert(result.isError && error["kind"].str == "memory" && error["where"].str == "groupBy", result.text);
     assert(result.text.canFind("more than 10 groups in one pass"), result.text);
     f.settings.limits.passGroups = 100;
-    assert(!f.call(Fixture.program(`return logs(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`)).isError);
+    assert(!f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`)).isError);
 }
 
 @("run_script: a program cancelled with its call stops")
@@ -1092,7 +1136,7 @@ unittest
         f.close();
     const stream = f.openStream(10);
     const started = MonoTime.currTime;
-    const result = f.call(Fixture.program("logs(" ~ stream ~ ").count(); for (;;);"),
+    const result = f.call(Fixture.program("openLogById(" ~ stream ~ ").count(); for (;;);"),
         () => MonoTime.currTime - started > 50.msecs);
     assert(result.isError && result.structured["error"]["kind"].str == "cancelled", result.text);
     assert(f.trimStream(stream, 5) == 5, "its leases let go");
@@ -1103,7 +1147,7 @@ version (unittest)
     // The answer of `program`, run on another thread, the ring of the stream `stream` asking the
     // room of its records before 5 once the program has given the stream a zone; the ring cut
     // after the call. The store of the fixture works on the thread that asks it
-    // (DirectStoreThread), and this one asks the room: `program` opens all its logs (logs(id))
+    // (DirectStoreThread), and this one asks the room: `program` opens all its logs (openLogById(id))
     // before it gives the zone, which touches no store, so that the two never touch it at once.
     // The zone given is seen by the count of them (script_logs.zonesGiven)
     // A stream of 10 records with a time a zone may be given to (candump)
@@ -1174,7 +1218,7 @@ unittest
     scope (exit)
         f.close();
     const stream = timedStream(f);
-    const program = "const s = logs(" ~ stream ~ "); s.count(); s.setTimeZone(0); for (;;);";
+    const program = "const s = openLogById(" ~ stream ~ "); s.count(); s.setTimeZone(0); for (;;);";
     const result = roomAsked(f, Fixture.program(program), stream);
     assert(result.isError && result.structured["error"]["kind"].str == "roomNeeded", result.text);
     assert(result.text.canFind("run the program again"), result.text);
@@ -1188,7 +1232,7 @@ unittest
         f.close();
     const text = f.openText(2000);
     const stream = timedStream(f);
-    const program = "const t = logs(" ~ text ~ "), s = logs(" ~ stream ~ "); s.count(); s.setTimeZone(0); "
+    const program = "const t = openLogById(" ~ text ~ "), s = openLogById(" ~ stream ~ "); s.count(); s.setTimeZone(0); "
         ~ `for (;;) t.records().where(text(re("line"))).count();`;
     const result = roomAsked(f, Fixture.program(program), stream);
     assert(result.isError && result.structured["error"]["kind"].str == "roomNeeded", result.text);
@@ -1247,11 +1291,11 @@ unittest
     scope (exit)
         f.close();
     const id = f.openLoading(20);
-    const program = Fixture.program(`return logs(` ~ id ~ `).count();`);
+    const program = Fixture.program(`return openLogById(` ~ id ~ `).count();`);
     const loading = f.call(program);
     assert(!loading.isError && loading.structured["kind"].str == "loading"
         && loading.text.startsWith("Log " ~ id ~ " is loading"), loading.text);
-    const partial = f.call(Fixture.program(`return logs(` ~ id ~ `).count();`, `"partial": true`));
+    const partial = f.call(Fixture.program(`return openLogById(` ~ id ~ `).count();`, `"partial": true`));
     assert(partial.text.startsWith("20\nLog " ~ id ~ ": computed over records [#0, #20), as far as it was loaded"), partial.text);
     assert(partial.structured["partial"].boolean);
 }
@@ -1263,7 +1307,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openStream(5);
-    const result = f.call(Fixture.program(`return logs(` ~ id ~ `).count();`));
+    const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).count();`));
     assert(result.text == "5\nLog " ~ id ~ ": computed over records [#0, #5), a stream: more may come", result.text);
 }
 
@@ -1323,7 +1367,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const first = f.call(Fixture.program(`return task.tens = logs(` ~ id ~ `).records().where(text(re("line [1-4]. ")));`, `"limit": 2`));
+    const first = f.call(Fixture.program(`return task.tens = openLogById(` ~ id ~ `).records().where(text(re("line [1-4]. ")));`, `"limit": 2`));
     assert(!first.isError && first.structured["saved"]["fields"].array[0].str == "tens"
         && first.structured["saved"]["task"].str == "t" && first.text.canFind(`Saved in task "t": tens`), first.text);
     assert(first.text.canFind(`task.tens.slice(2, 2)`), "how to read the rest: " ~ first.text);
@@ -1339,10 +1383,10 @@ unittest
     assert(rest.text.canFind(`The rest of the set: task.tens.slice(5, 5)`) && !rest.text.canFind("Saved"), rest.text);
     const narrower = f.call(Fixture.program(`return task.twenties = task.tens.where(text(re("line 2.")));`));
     assert(narrower.structured["count"].integer == 10 && f.fieldsOf == ["tens", "twenties"], narrower.text);
-    const again = f.call(Fixture.program(`return task.tens = logs(` ~ id ~ `).records().where(text(re("line 5. ")));`));
+    const again = f.call(Fixture.program(`return task.tens = openLogById(` ~ id ~ `).records().where(text(re("line 5. ")));`));
     assert(again.text.canFind(`Saved in task "t": tens`) && f.fieldsOf == ["tens", "twenties"], again.text);
     assert(valueLine(f.call(Fixture.program(`return task.tens.count();`))) == "10", "the new one is read");
-    const refused = f.call(Fixture.program(`task.f = () => 1; return task.more = logs(` ~ id ~ `).records();`, `"limit": 2`));
+    const refused = f.call(Fixture.program(`task.f = () => 1; return task.more = openLogById(` ~ id ~ `).records();`, `"limit": 2`));
     assert(refused.text.canFind("Fields not saved") && !refused.text.canFind("task.more.slice("),
         "no rest of a field not saved: " ~ refused.text);
     const gone = f.call(Fixture.program(`delete task.twenties; return 1;`));
@@ -1403,7 +1447,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openStream(3);
-    f.call(Fixture.program(`return task.s = logs(` ~ id ~ `).records().where(text(re("line")));`));
+    f.call(Fixture.program(`return task.s = openLogById(` ~ id ~ `).records().where(text(re("line")));`));
     f.growStream(id, 3, 10);
     const count = f.call(Fixture.program(`return task.s.count();`));
     assert(valueLine(count) == "10" && count.text.canFind("Log " ~ id ~ ": computed over records [#0, #10)")
@@ -1418,12 +1462,12 @@ unittest
     scope (exit)
         f.close();
     const id = f.openStream(3);
-    f.call(Fixture.program(`return task.s = logs(` ~ id ~ `).records().snapshot();`));
+    f.call(Fixture.program(`return task.s = openLogById(` ~ id ~ `).records().snapshot();`));
     f.growStream(id, 3, 10);
     const count = f.call(Fixture.program(`return task.s.count();`));
     assert(count.text.canFind("Log " ~ id ~ ": computed over records [#0, #3); it has [#0, #10) now"), count.text);
     assert(count.structured["ranges"][0]["to"].integer == 3, count.structured.toString);
-    const mixed = f.call(Fixture.program(`return task.s.count() + logs(` ~ id ~ `).count();`));
+    const mixed = f.call(Fixture.program(`return task.s.count() + openLogById(` ~ id ~ `).count();`));
     assert(mixed.text.canFind("computed over records [#0, #3)"), "the smaller end: " ~ mixed.text);
     f.trimStream(id, 5);
     const gone = f.call(Fixture.program(`return task.s.count();`));
@@ -1440,12 +1484,12 @@ unittest
         f.close();
     const timed = f.open("w.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n(1700000010.000000) can0 124#01\n")
         .to!string;
-    const kept = f.call(Fixture.program(`return task.w = logs(` ~ timed ~ `).records().around(0, 1000);`));
+    const kept = f.call(Fixture.program(`return task.w = openLogById(` ~ timed ~ `).records().around(0, 1000);`));
     assert(!kept.isError, kept.text);
     const alone = f.call(Fixture.program(`return task.w.count();`));
     assert(!alone.isError && !alone.text.canFind("computed over") && "ranges" !in alone.structured.object, alone.text);
     const other = f.openText(5);
-    const mixed = f.call(Fixture.program(`return logs(` ~ other ~ `).count() + task.w.count();`));
+    const mixed = f.call(Fixture.program(`return openLogById(` ~ other ~ `).count() + task.w.count();`));
     assert(!mixed.isError && mixed.structured["ranges"].array.length == 1, mixed.text);
 }
 
@@ -1456,11 +1500,11 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(5);
-    const failed = f.call(Fixture.program(`logs(` ~ id ~ `).count(); throw new Error("no");`));
+    const failed = f.call(Fixture.program(`openLogById(` ~ id ~ `).count(); throw new Error("no");`));
     assert(failed.isError && !failed.text.canFind("computed over") && "ranges" !in failed.structured.object,
         failed.text);
     const loading = f.openLoading(20);
-    const partial = f.call(Fixture.program(`logs(` ~ loading ~ `).count(); throw new Error("no");`, `"partial": true`));
+    const partial = f.call(Fixture.program(`openLogById(` ~ loading ~ `).count(); throw new Error("no");`, `"partial": true`));
     assert(partial.isError && !partial.text.canFind("computed over") && partial.text.canFind("as far as it was loaded")
         && partial.structured["partial"].boolean, partial.text);
 }
@@ -1496,14 +1540,14 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const number = f.call(Fixture.program(`return task.total = logs(` ~ id ~ `).count();`));
+    const number = f.call(Fixture.program(`return task.total = openLogById(` ~ id ~ `).count();`));
     assert(number.text.canFind(`Saved in task "t": total`), number.text);
     assert(f.call(Fixture.program(`return task.total + 1;`)).text == "101");
 
     const none = f.call(Fixture.program(`task.nothing = null; return 1;`));
     assert(!none.isError && f.fieldsOf == ["total", "nothing"], none.text);
     assert(valueLine(f.call(Fixture.program(`return task.nothing === null ? 1 : 0;`))) == "1");
-    const wrong = f.call(Fixture.program(`return task.bad = logs(` ~ id ~ `).records().where(col("nope").eq("x"));`));
+    const wrong = f.call(Fixture.program(`return task.bad = openLogById(` ~ id ~ `).records().where(col("nope").eq("x"));`));
     assert(wrong.isError && f.fieldsOf == ["total", "nothing"], "an error leaves nothing");
     f.settings.time = 100.msecs;
     const late = f.call(Fixture.program(`task.endless = 1; for (;;);`));
@@ -1512,7 +1556,7 @@ unittest
     const refused = f.call(Fixture.program(`task.more = 1; task.helper = () => 1; return 5;`));
     assert(!refused.isError && valueLine(refused) == "5" && refused.text.canFind("Fields not saved: task.helper is a function")
         && refused.structured["notSaved"].str.length && f.fieldsOf == ["total", "nothing"], refused.text);
-    const answerFailed = f.call(Fixture.program(`task.cut = 1; return logs(` ~ id ~ `).records().where(col("nope").eq(1)).count();`));
+    const answerFailed = f.call(Fixture.program(`task.cut = 1; return openLogById(` ~ id ~ `).records().where(col("nope").eq(1)).count();`));
     assert(answerFailed.isError && f.fieldsOf == ["total", "nothing"], "an answer that is an error saves nothing");
 }
 
@@ -1558,14 +1602,14 @@ unittest
     scope (exit)
         f.close();
     const closing = f.openText(10);
-    f.call(Fixture.program(`return task.gone = logs(` ~ closing ~ `).records();`));
-    f.logs.close(closing.to!uint);
+    f.call(Fixture.program(`return task.gone = openLogById(` ~ closing ~ `).records();`));
+    f.logs.letGoForTest(closing.to!uint);
     const closed = f.call(Fixture.program(`try { return task.gone; } catch (e) { return 1; }`));
     assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed"
         && closed.structured["error"]["hint"].str.length, closed.text);
 
     const reread = f.openText(10);
-    f.call(Fixture.program(`return task.old = logs(` ~ reread ~ `).records().where(text(re("line 1")));`));
+    f.call(Fixture.program(`return task.old = openLogById(` ~ reread ~ `).records().where(text(re("line 1")));`));
     auto old = f.store.replace(DocumentId(reread.to!uint), new LogDocument(buildPath(f.folder, "text.log"), FormatChoice.init));
     destroy(old);
     {
@@ -1648,13 +1692,13 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(20);
-    const groups = f.call(Fixture.program(`return task.groups = logs(` ~ id ~ `).records().groupBy(re("line ([0-9])"), 1);`));
+    const groups = f.call(Fixture.program(`return task.groups = openLogById(` ~ id ~ `).records().groupBy(re("line ([0-9])"), 1);`));
     assert(!groups.isError && groups.text.startsWith("Table of 10 rows: value | count | records")
         && groups.text.canFind("\n1 | 11 | 11 records: #1 … #19") && groups.text.canFind(`Saved in task "t": groups`), groups.text);
     assert(groups.structured["rows"][1]["records"]["count"].integer == 11);
     const read = f.call(Fixture.program(`return task.groups.at(1).records.count();`));
     assert(valueLine(read) == "11", read.text);
-    f.logs.close(id.to!uint);
+    f.logs.letGoForTest(id.to!uint);
     const gone = f.call(Fixture.program(`return task.groups;`));
     assert(gone.isError && gone.structured["error"]["kind"].str == "logClosed", gone.text);
 }
@@ -1678,22 +1722,22 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const record = f.call(Fixture.program(`return task.seventh = logs(` ~ id ~ `).records().at(7);`));
+    const record = f.call(Fixture.program(`return task.seventh = openLogById(` ~ id ~ `).records().at(7);`));
     assert(!record.isError && record.text.startsWith("Record #7 of log " ~ id) && record.text.canFind("line 7 of the test log")
         && record.text.canFind(`Saved in task "t": seventh`), record.text);
     assert(f.call(Fixture.program(`return task.seventh;`)).structured["record"].integer == 7);
 
-    const table = f.call(Fixture.program(`return task.rows = logs(` ~ id ~ `).records().slice(10, 5).materialize();`,
+    const table = f.call(Fixture.program(`return task.rows = openLogById(` ~ id ~ `).records().slice(10, 5).materialize();`,
         `"limit": 2`));
     assert(!table.isError && table.text.startsWith("Table of 5 rows: record") && table.structured["shown"].integer == 2
         && table.text.canFind(`task.rows.slice(2, 2)`), table.text);
     const page = f.call(Fixture.program(`return task.rows.slice(2, 2);`));
     assert(page.structured["count"].integer == 2 && page.structured["rows"][0]["record"].integer == 12, page.text);
 
-    const ratio = f.call(Fixture.program(`return task.ratio = logs(` ~ id ~ `).count() / 8;`));
+    const ratio = f.call(Fixture.program(`return task.ratio = openLogById(` ~ id ~ `).count() / 8;`));
     assert(ratio.text.startsWith("12.5") && f.call(Fixture.program(`return task.ratio * 2;`)).text == "25", ratio.text);
 
-    f.logs.close(id.to!uint);
+    f.logs.letGoForTest(id.to!uint);
     const gone = f.call(Fixture.program(`return task.seventh;`));
     assert(gone.isError && gone.structured["error"]["kind"].str == "logClosed", gone.text);
     assert(f.call(Fixture.program(`return task.rows.slice(0, 1);`)).structured["count"].integer == 1,
@@ -1707,7 +1751,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(1500);
-    const refused = f.call(Fixture.program(`return logs(` ~ id ~ `).records().materialize();`));
+    const refused = f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().materialize();`));
     assert(refused.isError && refused.structured["error"]["kind"].str == "badArgument"
         && refused.text.canFind("slice("), refused.text);
 }
@@ -1723,13 +1767,13 @@ unittest
         f.close();
     f.zone = new immutable SimpleTimeZone(2.hours);
     const id = f.open("a.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n(1700000001.500000) can0 124#01\n");
-    const set = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).records();`));
+    const set = f.call(Fixture.program(`return openLogById(` ~ id.to!string ~ `).records();`));
     assert(!set.isError && set.text.canFind("2023-11-15T00:13:20.000+02:00"), set.text);
-    const record = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).records().at(1);`));
+    const record = f.call(Fixture.program(`return openLogById(` ~ id.to!string ~ `).records().at(1);`));
     assert(record.text.canFind("00:13:21.500+02:00"), record.text);
-    const time = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).records().firstTimeUtc();`));
+    const time = f.call(Fixture.program(`return openLogById(` ~ id.to!string ~ `).records().firstTimeUtc();`));
     assert(time.text.startsWith("2023-11-14T22:13:20.000+00:00"), time.text);
-    const table = f.call(Fixture.program(`return logs(` ~ id.to!string ~ `).records().materialize(["time"]);`));
+    const table = f.call(Fixture.program(`return openLogById(` ~ id.to!string ~ `).records().materialize(["time"]);`));
     assert(table.text.canFind("2023-11-14T22:13:20.000+00:00"), table.text);
 }
 
@@ -1747,12 +1791,12 @@ unittest
     scope (exit)
         f.close();
     const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
-    const given = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(120); return logs(` ~ id ~ `).records().firstTimeUtc();`));
+    const given = f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(120); return openLogById(` ~ id ~ `).records().firstTimeUtc();`));
     assert(!given.isError && given.text.startsWith("2025-11-03T12:22:01.000+00:00"), given.text);
-    assert(f.call(Fixture.program(`return logs(` ~ id ~ `).timeZone();`)).text == "120");
+    assert(f.call(Fixture.program(`return openLogById(` ~ id ~ `).timeZone();`)).text == "120");
     assert(f.zonesOf.of(f.logs.info(id.to!uint).path).get == 120, "by the path of its file, in the task");
     assert(given.text.canFind(`Saved in task "t": the zone of ` ~ f.logs.info(id.to!uint).path), given.text);
-    assert(f.call(Fixture.program(`return logs(` ~ id ~ `).records().firstTimeUtc();`)).text.startsWith("2025-11-03T12:22:01.000+00:00"));
+    assert(f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().firstTimeUtc();`)).text.startsWith("2025-11-03T12:22:01.000+00:00"));
 }
 
 @("run_script: a log opened with a zone its task gave its file reads its time by it; null lets it go")
@@ -1766,10 +1810,10 @@ unittest
         f.close();
     f.zonesOf.give(buildPath(f.folder, "wall.log"), Nullable!int(-60));
     const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
-    assert(valueLine(f.call(Fixture.program(`return logs(` ~ id ~ `).timeZone();`))) == "-60");
+    assert(valueLine(f.call(Fixture.program(`return openLogById(` ~ id ~ `).timeZone();`))) == "-60");
     const utc = f.open("can.log", cast(const(ubyte)[]) "(1700000000.000000) can0 123#00\n").to!string;
     assert(valueLine(f.call(Fixture.program(`return isTimeComparable(` ~ id ~ `, ` ~ utc ~ `) ? 1 : 0;`))) == "1");
-    assert(valueLine(f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(null); return isTimeComparable(` ~ id ~ `, ` ~ utc
+    assert(valueLine(f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(null); return isTimeComparable(` ~ id ~ `, ` ~ utc
         ~ `) ? 1 : 0;`))) == "0");
     assert(f.zonesOf.of(buildPath(f.folder, "wall.log")).isNull);
 }
@@ -1781,8 +1825,8 @@ unittest
     scope (exit)
         f.close();
     const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
-    assert(!f.call(Fixture.program(`return task.all = logs(` ~ id ~ `).records();`)).isError);
-    assert(!f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(60); return null;`)).isError);
+    assert(!f.call(Fixture.program(`return task.all = openLogById(` ~ id ~ `).records();`)).isError);
+    assert(!f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(60); return null;`)).isError);
     const again = f.call(Fixture.program(`return task.all.count();`));
     assert(!again.isError && valueLine(again) == "2", again.text);
 }
@@ -1794,7 +1838,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.open("logcat.log", cast(const(ubyte)[]) "11-03 14:22:01.120  1234  1250 I Net: connected\n").to!string;
-    const refused = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(60); return 1;`));
+    const refused = f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(60); return 1;`));
     assert(refused.isError && refused.structured["error"]["kind"].str == "badArgument"
         && refused.text.canFind("no year"), refused.text);
     assert(f.zonesOf.of(f.logs.info(id.to!uint).path).isNull);
@@ -1808,16 +1852,16 @@ unittest
         f.close();
     const id = f.open("wall.log", cast(const(ubyte)[]) wallClockLog).to!string;
     const path = f.logs.info(id.to!uint).path;
-    const failed = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(120); throw new Error("no");`));
+    const failed = f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(120); throw new Error("no");`));
     assert(failed.isError && f.zonesOf.of(path).isNull, failed.text);
-    const refused = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(120); task.f = () => 1; return 1;`));
+    const refused = f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(120); task.f = () => 1; return 1;`));
     assert(refused.text.canFind("Fields not saved") && f.zonesOf.of(path).isNull, "nor of fields not saved: " ~ refused.text);
-    f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(120); return 1;`));
+    f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(120); return 1;`));
     f.tasks.create("other", "another question");
-    const other = f.call(Fixture.programIn("other", `return logs(` ~ id ~ `).timeZone();`));
+    const other = f.call(Fixture.programIn("other", `return openLogById(` ~ id ~ `).timeZone();`));
     assert(valueLine(other) == "null (no value)", other.text);
-    assert(valueLine(f.call(Fixture.program(`return logs(` ~ id ~ `).timeZone();`))) == "120");
-    const letGo = f.call(Fixture.program(`logs(` ~ id ~ `).setTimeZone(null); return logs(` ~ id ~ `).timeZone();`));
+    assert(valueLine(f.call(Fixture.program(`return openLogById(` ~ id ~ `).timeZone();`))) == "120");
+    const letGo = f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(null); return openLogById(` ~ id ~ `).timeZone();`));
     assert(letGo.text.startsWith("null (no value)") && f.zonesOf.of(path).isNull, "null in the run over the zone of the task: "
         ~ letGo.text);
 }
@@ -1826,7 +1870,7 @@ unittest
 unittest
 {
     const text = description(10.seconds, 1000);
-    foreach (word; ["the log n", "not a set", "log.records()", "log.records(from, to)", "count()", "growing()",
+    foreach (word; ["openLog(", "openLogById(", "tab(", "not a set", "log.records()", "log.records(from, to)", "count()", "growing()",
             "firstRecordNumber()", "columns()", "timeKind()", "set.log()"])
         assert(text.canFind(word), word);
     assert(!text.canFind("every record of log n"));
@@ -1888,14 +1932,14 @@ unittest
         .to!string;
     const b = f.open("b.log", cast(const(ubyte)[])("(1700000001.000000) can0 200#00\n(1700000005.000000) can0 201#00\n"
         ~ "(1700000011.500000) can0 202#00\n")).to!string;
-    const near = f.call(Fixture.program(`return logs(` ~ b ~ `).records().within(logs(` ~ a ~ `).records().around(0, 2000));`));
+    const near = f.call(Fixture.program(`return openLogById(` ~ b ~ `).records().within(openLogById(` ~ a ~ `).records().around(0, 2000));`));
     assert(!near.isError && near.structured["count"].integer == 2 && !near.text.canFind("not aligned"), near.text);
-    const after = f.call(Fixture.program(`return logs(` ~ a ~ `).records().notFollowedBy(logs(` ~ b ~ `).records(), 1000);`));
+    const after = f.call(Fixture.program(`return openLogById(` ~ a ~ `).records().notFollowedBy(openLogById(` ~ b ~ `).records(), 1000);`));
     assert(after.structured["count"].integer == 1, after.text);
-    const windows = f.call(Fixture.program(`return task.w = logs(` ~ a ~ `).records().around(0, 2000);`));
+    const windows = f.call(Fixture.program(`return task.w = openLogById(` ~ a ~ `).records().around(0, 2000);`));
     assert(!windows.isError && windows.text.startsWith("2 windows of time")
         && windows.structured["saved"]["fields"][0].str == "w", windows.text);
-    const again = f.call(Fixture.program(`return logs(` ~ b ~ `).records().within(task.w);`));
+    const again = f.call(Fixture.program(`return openLogById(` ~ b ~ `).records().within(task.w);`));
     assert(!again.isError && again.structured["count"].integer == 2, again.text);
 }
 
@@ -1907,7 +1951,7 @@ unittest
         f.close();
     const a = f.open("a.log", cast(const(ubyte)[])("(1700000000.000000) can0 123#00\n(1700000010.000000) can0 124#01\n"))
         .to!string;
-    const first = f.call(Fixture.program(`const all = logs(` ~ a ~ `).records();
+    const first = f.call(Fixture.program(`const all = openLogById(` ~ a ~ `).records();
         return task.s = {total: all.count(), list: [{first: all.at(0), set: all}], name: "x"};`));
     assert(!first.isError, first.text);
     const parts = first.structured["parts"];
@@ -1931,7 +1975,7 @@ unittest
         f.close();
     const a = f.open("a.log", cast(const(ubyte)[])("(1700000000.000000) can0 123#00\n(1700000010.000000) can0 124#01\n"))
         .to!string;
-    const answer = f.call(Fixture.program(`const all = logs(` ~ a ~ `).records();
+    const answer = f.call(Fixture.program(`const all = openLogById(` ~ a ~ `).records();
         return Array.from({length: 100}, () => all);`));
     assert(!answer.isError, answer.text);
     assert(answer.structured["truncated"].boolean && answer.structured["parts"].array.length < 10
@@ -1946,16 +1990,16 @@ unittest
         f.close();
     const a = f.open("a.log", cast(const(ubyte)[]) ("(1700000000.000000) can0 123#AA\n(1700000002.500000) can0 123#BB\n"
         ~ "(1700000003.000000) can0 123#BB\n")).to!string;
-    const blocks = f.call(Fixture.program(`return task.b = logs(` ~ a ~ `).records().blocks(text(re("AA")), text(re("BB")));`));
+    const blocks = f.call(Fixture.program(`return task.b = openLogById(` ~ a ~ `).records().blocks(text(re("AA")), text(re("BB")));`));
     assert(!blocks.isError && blocks.text.startsWith("2 spans of log " ~ a ~ " (UTC)")
         && blocks.text.canFind("[#0, #2) | 2023-11-14T22:13:20.000+00:00 | 2500 ms | closed | 0")
         && blocks.text.canFind(`Saved in task "t": b`), blocks.text);
     assert(blocks.structured["kind"].str == "spans" && blocks.structured["saved"]["fields"][0].str == "b");
-    const zoned = f.call(Fixture.program(`logs(` ~ a ~ `).setTimeZone(120); return logs(` ~ a
+    const zoned = f.call(Fixture.program(`openLogById(` ~ a ~ `).setTimeZone(120); return openLogById(` ~ a
         ~ `).records().blocks(text(re("AA")), text(re("BB")));`));
     assert(!zoned.isError && zoned.text.canFind("[#0, #2) | 2023-11-14T20:13:20.000+00:00"), "by the zone given: "
         ~ zoned.text);
-    f.call(Fixture.program(`logs(` ~ a ~ `).setTimeZone(null); return 0;`));
+    f.call(Fixture.program(`openLogById(` ~ a ~ `).setTimeZone(null); return 0;`));
     const again = f.call(Fixture.program(`return task.b.orphans().starts();`));
     assert(!again.isError && again.structured["count"].integer == 1 && again.structured["first"].integer == 2,
         again.text);

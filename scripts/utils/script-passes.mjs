@@ -28,7 +28,8 @@ Takes the program as it is: build it first (the experiment note tells how). No s
 The table goes to stdout and to build/script-passes.md, the stderr of the processes to
 build/script-passes.log, the answer of each scenario (its last run) to build/script-passes/<id>.json.`;
 
-// The scenarios: a program (logs(1), logs(2) are the two logs) and the logs it needs
+// The scenarios: a program (logs(1), logs(2) are the two logs: of a build of open_log, or fields of the task) and the
+// logs it needs
 const scenarios = [
     { id: "C1", logs: 1, script: `return logs(1).records().where(text(re("zzzz_none"))).count();`, what: "a pass, nothing built" },
     { id: "A1", logs: 1, script: `return logs(1).records().groupBy("payload").count();`, what: "groupBy of payload" },
@@ -151,21 +152,39 @@ async function measure(program, scenario, paths, logStream) {
         const tools = await client.ask("tools/list", {});
         const task = tools.tools.some((tool) => tool.name === "create_task") ? { task: "passes" } : {};
         if (task.task) await client.call("create_task", { name: "passes", goal: "the memory of the passes of programs" });
-        const ids = [];
         let records = [];
-        for (const path of paths.slice(0, scenario.logs)) {
-            const opened = await client.call("open_log", { path });
+        const needed = paths.slice(0, scenario.logs);
+        // A build of open_log opens the logs by the tool; a later one by a program, kept in fields of the task
+        const byTool = tools.tools.some((tool) => tool.name === "open_log");
+        const program = (script, more = {}) => client.call("run_script", { ...task, script, ...more });
+        if (byTool) {
+            for (const path of needed) {
+                const opened = await client.call("open_log", { path });
+                if (opened.error) throw new Error(opened.text);
+            }
+        } else {
+            const opened = await program(needed.map((path, i) => `task.l${i + 1} = openLog(${JSON.stringify(path)});`)
+                .join(" ") + " return 1;");
             if (opened.error) throw new Error(opened.text);
-            ids.push(opened.data.log);
         }
         const loading = Date.now();
-        for (;;) { // the same path again tells how far each has loaded
+        for (;;) { // how far each has loaded
             records = [];
             let loaded = true;
-            for (const path of paths.slice(0, scenario.logs)) {
-                const again = await client.call("open_log", { path });
-                loaded &&= again.data.status === "loaded";
-                records.push(again.data.records);
+            if (byTool) {
+                for (const path of needed) {
+                    const again = await client.call("open_log", { path }); // the same path again tells it
+                    loaded &&= again.data.status === "loaded";
+                    records.push(again.data.records);
+                }
+            } else {
+                const logs = needed.map((_, i) => `task.l${i + 1}`);
+                const waited = await program(`return [${logs.join(", ")}].every((l) => l.waitLoaded());`);
+                loaded = waited.data?.flag === true;
+                if (loaded) {
+                    const counted = await program(`return [${logs.map((l) => `${l}.count()`).join(", ")}];`);
+                    records = counted.data.parts;
+                }
             }
             if (loaded) break;
             if (Date.now() - loading > 10 * 60000) throw new Error("the logs didn't load in 10 minutes");
@@ -184,7 +203,10 @@ async function measure(program, scenario, paths, logStream) {
             }
         })();
         const started = Date.now();
-        const answer = await client.call("run_script", { ...task, script: scenario.script });
+        // logs(n) of a scenario: of the build of open_log itself, else the log of the task's field
+        const script = byTool ? scenario.script
+            : `const logs = (n) => [${needed.map((_, i) => `task.l${i + 1}`).join(", ")}][n - 1];\n${scenario.script}`;
+        const answer = await client.call("run_script", { ...task, script });
         const seconds = (Date.now() - started) / 1000;
         sampling = false;
         await sampler;

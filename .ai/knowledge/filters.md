@@ -70,7 +70,10 @@
   `RegexSet` joins its expressions with those of the window.
   `TextRegex.capture` gives a group of the first match, or not found if the group took no part.
   The engine of the record sets (`docs/stories/record-sets.md`) takes only this dialect; the
-  filters of the window still take the engine's own syntax.
+  filters of the window still take the engine's own syntax. One exception: `tab(id).filter()` of a program
+  (`Predicate.rules`) is the filter of a tab as the window compiles it (`RuleFilter.compile`), its regular
+  expressions in the window's dialect, so that a program keeps the records the tab shows; a rule switched on
+  that the log can't take refuses it (`ruleError`).
 - The filters of the main view are rules, the same for every format
   (`log_core/rule_filter`):
   - a `FilterRule` (include / exclude / marker) is a set of `Condition`s on **column ids** of

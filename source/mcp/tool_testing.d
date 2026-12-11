@@ -15,7 +15,8 @@ version (unittest)
     import domain.index.test_store : RingMemory;
     import domain.log_document : LogDocument;
     import log_core.byte_source : ByteSource;
-    import log_core.log_format : LogFormat;
+    import log_core.log_format : FormatChoice, LogFormat;
+    import mcp.task_id : TaskId;
     import std.parallelism : TaskPool;
     import utils.parallel_scan : ScanTurns;
 
@@ -28,12 +29,16 @@ version (unittest)
         string folder;
         GrowingSources growing; // the logs over a source in memory: opened over these, not the file
 
+        //! The task the logs of the fixture are opened for: a task of no session's tasks, so a program takes them by
+        //! id as it takes a log of another task (openLogById)
+        enum TaskId owner = TaskId(1_000_000);
+
         //! @param name - names the folder of the logs, apart from other tests
         static ToolFixture make(string name)
         {
             import domain.document : Document;
             import domain.log_document : LogDocument;
-            import log_core.log_format : FormatChoice;
+            import log_core.log_format : ChoiceOrigin;
             import mcp.store_thread : DirectStoreThread;
             import std.conv : to;
             import std.file : mkdirRecurse, tempDir;
@@ -44,7 +49,7 @@ version (unittest)
             f.store = new DocumentStore;
             auto growing = new GrowingSources;
             f.growing = growing;
-            f.logs = new SessionLogs(f.store, new DirectStoreThread, (string path, FormatChoice choice) {
+            f.logs = new SessionLogs(f.store, new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
                 import formats.plain_text : PlainTextFormat;
 
                 if (auto source = path in growing.byPath)
@@ -52,7 +57,7 @@ version (unittest)
                 if (auto ring = path in growing.rings)
                     return cast(Document) new LogDocument(*ring, growing.streamFormat !is null
                         ? growing.streamFormat : new PlainTextFormat(), 1); // a trim cuts by a byte
-                return cast(Document) new LogDocument(path, choice);
+                return cast(Document) new LogDocument(path, choice, origin);
             });
             f.scans = new AgentScans(2);
             f.folder = buildPath(tempDir, "mcp_" ~ name ~ "_test_" ~ thisProcessID.to!string);
@@ -79,7 +84,7 @@ version (unittest)
 
             const path = buildPath(folder, name);
             write(path, bytes);
-            const id = logs.open(path).id.toInt;
+            const id = logs.open(path, null, owner).id.toInt;
             const deadline = MonoTime.currTime + 3000.msecs;
             while (!logs.info(id).state.loaded && MonoTime.currTime < deadline)
             {
@@ -135,7 +140,7 @@ version (unittest)
 
             const path = buildPath(folder, name);
             write(path, bytes);
-            const id = logs.open(path).id.toInt;
+            const id = logs.open(path, null, owner).id.toInt;
             const deadline = MonoTime.currTime + 3000.msecs;
             while (logs.info(id).state.records < records && MonoTime.currTime < deadline)
                 Thread.sleep(1.msecs);
@@ -158,7 +163,7 @@ version (unittest)
             auto source = new GrowingSource(1 << 20);
             source.write(testLines(lines));
             growing.byPath[path] = source;
-            const id = logs.open(path).id.toInt;
+            const id = logs.open(path, null, owner).id.toInt;
             waitRecords(id, lines);
             return id.to!string;
         }
@@ -183,7 +188,7 @@ version (unittest)
             ring.write(bytes);
             growing.rings[path] = ring;
             growing.streamFormat = format;
-            const id = logs.open(path).id.toInt;
+            const id = logs.open(path, null, owner).id.toInt;
             waitStream(id, records);
             return id.to!string;
         }

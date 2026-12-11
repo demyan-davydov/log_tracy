@@ -262,14 +262,14 @@ version (unittest)
         {
             import domain.document : Document;
             import domain.document_store : DocumentStore;
-            import log_core.log_format : FormatChoice;
+            import log_core.log_format : ChoiceOrigin, FormatChoice;
             import mcp.log_session : newLogServer;
             import mcp.store_thread : DirectStoreThread;
 
             TestServer t;
             t.scans = new AgentScans(1);
             auto logServer = newLogServer(new DocumentStore, new DirectStoreThread,
-                (string path, FormatChoice choice) => cast(Document) null, t.scans, "9.9.9");
+                (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, t.scans, "9.9.9");
             settings.token = token;
             t.server = new McpServer(logServer, settings, null, changed);
             return t;

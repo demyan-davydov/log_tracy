@@ -23,6 +23,7 @@ import log_script.script_error : stoppedError;
 import log_script.script_stop : ScriptStop, StopReason;
 import log_script.script_return : ReturnRefused, returnedResult;
 import log_script.script_task : returnedField, taskWrites;
+import log_script.script_tabs : TabHost;
 import quickjs_ng;
 import std.typecons : Nullable;
 
@@ -42,16 +43,33 @@ struct ScriptHost
     //! next programs of its task, kept with its fields; null: kept by none. It may throw a CoreException (the log gone). It is
     //! called on the thread of the script, before the log reads its times by the zone
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven;
-    //! Opens the log at a path a program gave (openLog); null: programs of this host open none. It
-    //! throws a CoreException: badArgument for a path that can't be opened. It and the two below are
-    //! called on the thread of the script
-    DocumentId delegate(string path) openLog;
+    //! Opens the log at a path a program gave (openLog), its format detected (`format` null) or the format of that
+    //! id; null: programs of this host open none. It throws a CoreException: badArgument for a path that can't be
+    //! opened. It and those below are called on the thread of the script
+    DocumentId delegate(string path, string format) openLog;
+    //! Takes the log of an id a program gave (openLogById): a tab of the user, a log of a task; null: programs of
+    //! this host take none by id. It throws a CoreException: badArgument for an id it may not take, logClosed for
+    //! one let go
+    DocumentId delegate(DocumentId id) openLogById;
+    //! The tabs of the user (tab(id)); null: there are none to read
+    TabHost tabs;
     //! Whether the log is still loading (log.loading()); null: none is loading
     bool delegate(DocumentId log) loading;
     //! Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
     //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the
     //! log won't grow any more; null: nothing to wait for. It throws a CoreException for a log gone
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog;
+}
+
+version (unittest)
+{
+    //! @returns the host of a test: every log of `logs` taken by its id as it is (openLogById)
+    package ScriptHost testHost(LogSources logs, ScriptStop stop, int priority = 0, TaskHost task = TaskHost.init)
+    {
+        auto host = ScriptHost(logs, stop, priority, task);
+        host.openLogById = (DocumentId id) => id;
+        return host;
+    }
 }
 
 //! What a run gives: what the program returned, with the caveats of everything it asked, and what it wrote to its
@@ -111,6 +129,8 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     run.cache = freshCache(run);
     run.zoneGiven = host.zoneGiven;
     run.openLog = host.openLog;
+    run.openLogById = host.openLogById;
+    run.tabs = host.tabs;
     run.loading = host.loading;
     run.waitLog = host.waitLog;
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);
@@ -380,7 +400,7 @@ version (unittest)
     {
         auto stop = new ScriptStop(time, cancelled, null, limits);
         auto t = TestEvaluation(testStores(), () => stop.requested, &stop.grown);
-        return runScript(code, ScriptHost(t.evaluation, stop, 0, task), limits);
+        return runScript(code, testHost(t.evaluation, stop, 0, task), limits);
     }
 
     // A DLT log of 4 records: the time of storage of each 1000 s + n, the time since its ECU started
@@ -405,7 +425,7 @@ version (unittest)
             bytes ~= r.bytes();
         }
         auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(cast(string) bytes), new DltFormat(storage))]);
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+        return runScript(code, testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     }
 
     long numberOf(const ScriptOutcome o)
@@ -508,7 +528,7 @@ unittest
 unittest
 {
     foreach (code; ["const x = 1;", "return NaN;", "return Promise.resolve(1);", "return () => 1;",
-            "return new Date(0);", "return new Map();", "return logs(1);", "return col('tag');"])
+            "return new Date(0);", "return new Map();", "return col('tag');"])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.script && error.hint.length, code ~ ": " ~ error.message);
@@ -520,7 +540,7 @@ unittest
 {
     import log_algebra.value : RecordRef;
 
-    const outcome = run(`const all = logs(1).records();
+    const outcome = run(`const all = openLogById(1).records();
         return {total: all.count(), found: [all.at(2), {set: all.slice(0, 2), name: "x", ok: true, no: null}]};`);
     assert(outcome.ok, outcome.error.message);
     const result = outcome.result;
@@ -555,7 +575,7 @@ unittest
     assert(cycle.message.canFind("return.list[0]") && cycle.message.canFind("cycle"), cycle.message);
     const deep = errorOf(run(`let a = []; for (let i = 0; i < 1000; ++i) a = [a]; return a;`));
     assert(deep.message.canFind("too deep"), deep.message);
-    const set = errorOf(run(`return {bad: logs(1).records().where(col("nope").eq("1"))};`));
+    const set = errorOf(run(`return {bad: openLogById(1).records().where(col("nope").eq("1"))};`));
     assert(set.kind == ScriptErrorKind.badArgument, set.message);
     const getter = errorOf(run(`return {get a() { throw new Error("boom"); }};`));
     assert(getter.message.canFind("boom"), getter.message);
@@ -602,13 +622,13 @@ unittest
     const global = errorOf(run(`return timeWindow(new Date(2), new Date(1));`));
     assert(global.where == "timeWindow" && global.line == 1 && global.column == 8,
         format!"%s:%s"(global.line, global.column));
-    const method = errorOf(run("const s = logs(1).records();\nreturn s.slice(s.count(), -1);"));
+    const method = errorOf(run("const s = openLogById(1).records();\nreturn s.slice(s.count(), -1);"));
     assert(method.where == "slice" && method.line == 2 && method.column == 10,
         format!"%s:%s"(method.line, method.column));
     const lines = errorOf(run("return timeWindow(\n  new Date(2),\n  new Date(1));"));
     assert(lines.line == 1 && lines.column == 8, format!"%s:%s"(lines.line, lines.column));
-    const nested = errorOf(run(`return logs(1).records().slice(logs(1).records().slice(0, 1).count(), -1);`));
-    assert(nested.line == 1 && nested.column == 26, format!"the outer one: %s:%s"(nested.line, nested.column));
+    const nested = errorOf(run(`return openLogById(1).records().slice(openLogById(1).records().slice(0, 1).count(), -1);`));
+    assert(nested.line == 1 && nested.column == 33, format!"the outer one: %s:%s"(nested.line, nested.column));
 }
 
 @("offsetOf: the offset of a line and a column of a program, in bytes; -1 outside it")
@@ -682,7 +702,7 @@ unittest
     MonoTime at = MonoTime.currTime;
     auto t = TestEvaluation(testStores());
     auto stop = new ScriptStop(5.seconds, null, () => at);
-    assert(runScript("return 1;", ScriptHost(t.evaluation, stop)).ok);
+    assert(runScript("return 1;", testHost(t.evaluation, stop)).ok);
     at += 10.seconds;
     assert(!stop.requested);
 }
@@ -714,25 +734,25 @@ unittest
         {
         }
     };
-    runScript("logs(1).records();", ScriptHost(logs, new ScriptStop(10.seconds), Thread.PRIORITY_MIN));
+    runScript("openLogById(1).records();", testHost(logs, new ScriptStop(10.seconds), Thread.PRIORITY_MIN));
     assert(seen == Thread.PRIORITY_MIN || Thread.PRIORITY_MIN == 0, format!"%s"(seen));
-    const refused = errorOf(runScript("return 1;", ScriptHost(logs, new ScriptStop(10.seconds), int.max)));
+    const refused = errorOf(runScript("return 1;", testHost(logs, new ScriptStop(10.seconds), int.max)));
     assert(refused.kind == ScriptErrorKind.internal, refused.message);
 }
 
 @("runScript: a description of a log's records reads nothing; its first value takes the snapshot")
 unittest
 {
-    foreach (code; ["logs(1);", `const s = logs(1).records().where(text(re("a"))).slice(0, 2);`,
-            "logs(1).columns(); logs(1).timeKind(); logs(1).records(0, 2);"])
+    foreach (code; ["openLogById(1);", `const s = openLogById(1).records().where(text(re("a"))).slice(0, 2);`,
+            "openLogById(1).columns(); openLogById(1).timeKind(); openLogById(1).records(0, 2);"])
     {
         auto t = TestEvaluation(testStores());
-        const outcome = runScript(code ~ " return 1;", ScriptHost(t.evaluation, new ScriptStop(5.seconds)));
+        const outcome = runScript(code ~ " return 1;", testHost(t.evaluation, new ScriptStop(5.seconds)));
         assert(outcome.ok, code ~ ": " ~ outcome.error.message);
         assert(t.logs.opened.length == 0, code);
     }
     auto t = TestEvaluation(testStores());
-    assert(runScript("return logs(1).records().count();", ScriptHost(t.evaluation, new ScriptStop(5.seconds))).ok);
+    assert(runScript("return openLogById(1).records().count();", testHost(t.evaluation, new ScriptStop(5.seconds))).ok);
     assert(t.logs.opened == [DocumentId(1): size_t(1)]);
 }
 
@@ -745,14 +765,14 @@ unittest
     auto source = new TestSource(numberedLines(0, 20));
     auto store = storeOf(source);
     auto t = TestEvaluation([DocumentId(1): store]);
-    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    auto host = testHost(t.evaluation, new ScriptStop(10.seconds));
     host.waitLog = (DocumentId, Nullable!size_t, Duration) {
         source.write(numberedLines(20, 50));
         scanRest(store);
         return true;
     };
     // had: 3 of 20; now: 8 of 50, the set counted before the wait read anew
-    const outcome = runScript(`const log = logs(1), s = log.records().where(text(re("seven")));
+    const outcome = runScript(`const log = openLogById(1), s = log.records().where(text(re("seven")));
         const had = s.count(), all = log.count();
         log.waitRecords(50);
         return had * 1000000 + s.count() * 10000 + all * 100 + log.count();`, host);
@@ -771,9 +791,9 @@ unittest
         auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
         ScriptLimits limits;
         limits.valueBytes = 40_000; // the 1,714 records of the set take 6,856 bytes: five times, not ten
-        auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+        auto host = testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
         host.waitLog = (DocumentId, Nullable!size_t, Duration) => true;
-        return runScript(`const log = logs(1), s = log.records().where(text(re("[05]$"))), kept = [];
+        return runScript(`const log = openLogById(1), s = log.records().where(text(re("[05]$"))), kept = [];
             for (let i = 0; i < 10; i++) { ` ~ body_ ~ ` log.waitRecords(1); }
             return kept.length;`, host, limits);
     }
@@ -793,9 +813,9 @@ unittest
     auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
     ScriptLimits limits;
     limits.valueBytes = 40_000;
-    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+    auto host = testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
     host.waitLog = (DocumentId, Nullable!size_t, Duration) => true;
-    const outcome = runScript(`const log = logs(1), s = log.records().where(text(re("[05]$")));
+    const outcome = runScript(`const log = openLogById(1), s = log.records().where(text(re("[05]$")));
         const other = log.records().where(text(re("[16]$"))), old = s.snapshot();
         log.waitRecords(1);
         for (let i = 0; i < 10; i++) { old.snapshot(); other.rank(1); log.waitRecords(1); }
@@ -816,19 +836,19 @@ unittest
         auto t = TestEvaluation([DocumentId(1): storeOf(100_000)]);
         ScriptLimits limits;
         limits.valueBytes = 200_000;
-        auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
+        auto host = testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits));
         size_t[] used; // of the heap, at each wait
         host.waitLog = (DocumentId, Nullable!size_t, Duration) {
             GC.collect();
             used ~= GC.stats.usedSize;
             return true;
         };
-        const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$"))), kept = [];
+        const outcome = runScript(`const s = openLogById(1).records().where(text(re("[05]$"))), kept = [];
             s.count();
             for (let i = 0; i < 24; i++) {
                 s.at(0); s.at(1);
                 kept.push(` ~ piece ~ `.snapshot());
-                logs(1).waitRecords(1);
+                openLogById(1).waitRecords(1);
             }
             return kept.length;`, host, limits);
         assert(outcome.ok && numberOf(outcome) == 24, piece ~ ": " ~ outcome.error.message);
@@ -891,7 +911,7 @@ version (unittest)
 
             t.evaluation.release(); // a program reads the logs as they are when it starts
             const before = t.progress.positions;
-            auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits), 0, taskOf(kept.dup));
+            auto host = testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits), 0, taskOf(kept.dup));
             host.waitLog = (DocumentId, Nullable!size_t, Duration) {
                 write(written + grows);
                 return true;
@@ -910,15 +930,15 @@ version (unittest)
 unittest
 {
     auto g = Growing.of(10_000);
-    g.run(`return logs(1).records().where(text(re("seven")));`, "s"); // 1,429 of 10,000
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 1,429 of 10,000
     g.write(10_100);
     const now = g.run(`return task.s.count();`);
     assert(numberOf(now) == 1443, format!"%s"(numberOf(now))); // of its records only those since are decoded (node_scan)
     assert(!now.result.value.caveats.undecided, "found as the log is now: nothing undecided");
     // a snapshot returned is a list of the records it had: it stays so
-    g.run(`return logs(1).records().where(text(re("seven"))).snapshot();`, "old");
+    g.run(`return openLogById(1).records().where(text(re("seven"))).snapshot();`, "old");
     g.write(10_200);
-    const kept = g.run(`return task.old.count() * 100000 + logs(1).records().where(text(re("seven")))`
+    const kept = g.run(`return task.old.count() * 100000 + openLogById(1).records().where(text(re("seven")))`
         ~ `.difference(task.old).count();`);
     assert(numberOf(kept) == 1443 * 100_000 + 15, format!"%s"(numberOf(kept)));
 }
@@ -927,7 +947,7 @@ unittest
 unittest
 {
     auto g = Growing.of(100);
-    g.run(`return logs(1).records().last(text(re("seven")), 2);`, "last");
+    g.run(`return openLogById(1).records().last(text(re("seven")), 2);`, "last");
     g.write(120);
     assert(recordsOf(g.run(`return task.last;`)) == [112, 119]);
 }
@@ -936,7 +956,7 @@ unittest
 unittest
 {
     auto g = Growing.of(10_000);
-    g.run(`return logs(1).records().where(text(re("seven")));`, "s");
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s");
     g.write(12_000);
     const both = g.run(`const a = task.s, b = task.s; return a.count() + b.count();`);
     assert(numberOf(both) == 2 * 1715, format!"%s"(numberOf(both)));
@@ -950,7 +970,7 @@ unittest
     import log_algebra.record_node : NodeKind, RecordNode;
 
     auto g = Growing.of(1000);
-    g.run(`return logs(1).records().where(text(re("seven")));`, "s");
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s");
     g.write(1100);
     const narrower = g.run(`return task.s.where(text(re("line 1")));`, "t");
     bool frozen(const RecordNode node) // a set of numbers in it
@@ -962,7 +982,7 @@ unittest
 
     assert(narrower.result.query !is null && !frozen(narrower.result.query));
     g.write(1200);
-    const expected = g.run(`return logs(1).records().where(text(re("seven"))).where(text(re("line 1"))).count();`);
+    const expected = g.run(`return openLogById(1).records().where(text(re("seven"))).where(text(re("line 1"))).count();`);
     assert(numberOf(g.run(`return task.t.count();`)) == numberOf(expected));
     import log_algebra.value : bytesOf;
 
@@ -973,10 +993,10 @@ unittest
 unittest
 {
     auto g = Growing.of(1000);
-    g.run(`return logs(1).records().snapshot();`, "old");
+    g.run(`return openLogById(1).records().snapshot();`, "old");
     g.write(1100);
     // the list read of a log grown since is undecided: the set returned is not
-    const found = g.run(`task.old.count(); return logs(1).records().where(text(re("seven")));`, "s");
+    const found = g.run(`task.old.count(); return openLogById(1).records().where(text(re("seven")));`, "s");
     g.write(1200);
     const now = g.run(`return task.s.count();`);
     assert(numberOf(now) == 172 && !now.result.value.caveats.undecided, "of the query alone");
@@ -986,7 +1006,7 @@ unittest
 unittest
 {
     auto g = Growing.of(100);
-    g.run(`let s = logs(1).records(); for (let i = 0; i < 255; ++i) s = s.where(text(re("e"))); return s;`, "deep");
+    g.run(`let s = openLogById(1).records(); for (let i = 0; i < 255; ++i) s = s.where(text(re("e"))); return s;`, "deep");
     g.write(120);
     assert(numberOf(g.run(`return task.deep.count();`)) == 120);
 }
@@ -995,10 +1015,10 @@ unittest
 unittest
 {
     auto g = Growing.of(20_000);
-    g.run(`const e = logs(1).records().where(text(re("line"))); `
+    g.run(`const e = openLogById(1).records().where(text(re("line"))); `
         ~ `return e.where(text(re("seven"))).union(e.where(text(re("9$"))));`, "s");
     g.write(20_100);
-    const fresh = g.run(`const e = logs(1).records().where(text(re("line"))); `
+    const fresh = g.run(`const e = openLogById(1).records().where(text(re("line"))); `
         ~ `return e.where(text(re("seven"))).union(e.where(text(re("9$")))).count();`);
     const now = g.run(`return task.s.count();`);
     assert(numberOf(now) == numberOf(fresh));
@@ -1011,7 +1031,7 @@ unittest
 unittest
 {
     auto g = Growing.of(10_000);
-    g.run(`return logs(1).records().where(text(re("seven")));`, "s"); // 1,429 records: 5,716 bytes
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 1,429 records: 5,716 bytes
     g.write(10_100);
     ScriptLimits limits;
     limits.valueBytes = 10_000; // once, not twice
@@ -1023,7 +1043,7 @@ unittest
 unittest
 {
     auto g = Growing.of(10_000);
-    g.run(`return logs(1).records().where(text(re("seven")));`, "s"); // 1,429 records: 5,716 bytes
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 1,429 records: 5,716 bytes
     g.write(10_100);
     ScriptLimits limits;
     // the patterns, the sets and their steps (some 5,100 bytes), not the numbers kept copied for the cache (5,884),
@@ -1039,10 +1059,10 @@ unittest
 unittest
 {
     auto g = Growing.of(100); // the last seven is 98
-    g.run(`return logs(1).records().where(text(re("seven")));`, "s");
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s");
     g.grows = 10; // 105 comes
     const outcome = g.run(`const r = task.s.after(98).waitFirst({timeout: 1000}); `
-        ~ `return r === null ? -1 : logs(1).records().rank(r);`);
+        ~ `return r === null ? -1 : openLogById(1).records().rank(r);`);
     assert(numberOf(outcome) == 105, format!"%s"(numberOf(outcome)));
 }
 
@@ -1050,7 +1070,7 @@ unittest
 unittest
 {
     auto g = Growing.of(100);
-    g.run(`return logs(1).records().where(text(re("seven")));`, "s");
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s");
     import log_algebra.evaluation : Evaluation;
     import log_algebra.leased_log : ScanResources;
 
@@ -1059,7 +1079,7 @@ unittest
     auto later = new Evaluation(&g.t.logs.open, ScanResources(g.t.pool, g.t.progress), &g.t.logs.describe);
     scope (exit)
         later.close();
-    auto host = ScriptHost(later, new ScriptStop(10.seconds), 0, taskOf(["s": g.kept["s"]]));
+    auto host = testHost(later, new ScriptStop(10.seconds), 0, taskOf(["s": g.kept["s"]]));
     const stale = runScript(`try { task.s; } catch (e) {} return 1;`, host);
     assert(!stale.ok && stale.error.kind == ScriptErrorKind.logClosed, stale.error.message);
 }
@@ -1073,15 +1093,15 @@ unittest
     auto source = new TestSource(numberedLines(0, 20));
     auto store = storeOf(source);
     auto t = TestEvaluation([DocumentId(1): store]);
-    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    auto host = testHost(t.evaluation, new ScriptStop(10.seconds));
     host.waitLog = (DocumentId, Nullable!size_t, Duration) {
         source.write(numberedLines(20, 30)); // two more sevens: 21 and 28
         scanRest(store);
         return true;
     };
-    const outcome = runScript(`const all = logs(1).records(), errors = all.where(text(re("seven")));
+    const outcome = runScript(`const all = openLogById(1).records(), errors = all.where(text(re("seven")));
         const old = errors.snapshot(), rest = all.difference(old);
-        logs(1).waitRecords(30);
+        openLogById(1).waitRecords(30);
         return errors.difference(old).count() * 1000000 + rest.count() * 10000 + old.count() * 100
             + errors.intersection(old).count();`, host);
     assert(outcome.ok, outcome.error.message);
@@ -1097,7 +1117,7 @@ unittest
     auto source = new TestSource(numberedLines(0, 6995));
     auto store = storeOf(source);
     auto t = TestEvaluation([DocumentId(1): store]);
-    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    auto host = testHost(t.evaluation, new ScriptStop(10.seconds));
     size_t[] asked; // how many records each wait asked for
     size_t written = 6995;
     host.waitLog = (DocumentId, Nullable!size_t records, Duration) {
@@ -1109,7 +1129,7 @@ unittest
         return true;
     };
     // The last seven of 6995 lines is 6993; `s` is built on twice
-    const outcome = runScript(`const s = logs(1).records().where(text(re("seven"))), head = s.before(7);
+    const outcome = runScript(`const s = openLogById(1).records().where(text(re("seven"))), head = s.before(7);
         const now = s.waitFirst();
         const next = s.after(6993).waitFirst({timeout: 5000});
         return s.rank(next) * 100 + s.rank(now) + head.count();`, host);
@@ -1128,15 +1148,15 @@ unittest
     import std.typecons : Nullable;
 
     auto t = TestEvaluation([DocumentId(1): storeOf(10)]);
-    auto host = ScriptHost(t.evaluation, new ScriptStop(10.seconds));
+    auto host = testHost(t.evaluation, new ScriptStop(10.seconds));
     size_t waits;
     host.waitLog = (DocumentId, Nullable!size_t, Duration) {
         ++waits;
         return false;
     };
-    const none = runScript(`return logs(1).records().where(text(re("nothing"))).waitFirst() === null ? 1 : 0;`, host);
+    const none = runScript(`return openLogById(1).records().where(text(re("nothing"))).waitFirst() === null ? 1 : 0;`, host);
     assert(none.ok && numberOf(none) == 1 && waits == 1, none.error.message);
-    const late = runScript(`return logs(1).records().where(text(re("nothing"))).waitFirst({timeout: 0}) === null ? 1 : 0;`,
+    const late = runScript(`return openLogById(1).records().where(text(re("nothing"))).waitFirst({timeout: 0}) === null ? 1 : 0;`,
         host);
     assert(late.ok && numberOf(late) == 1 && waits == 1, "no time to wait");
 }
@@ -1147,18 +1167,18 @@ unittest
     foreach (set; [`s.first(col("tag").eq("Net"))`, `s.last(col("tag").eq("Net"), 2)`, `s.slice(0, 1)`,
             `s.difference(s.slice(0, 1))`])
     {
-        const error = errorOf(run(`const s = logs(1).records(); return ` ~ set ~ `.waitFirst();`));
+        const error = errorOf(run(`const s = openLogById(1).records(); return ` ~ set ~ `.waitFirst();`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("slice")
                 && error.hint.length, set ~ ": " ~ error.message);
     }
     foreach (set; [`s.snapshot()`, `s.before(2)`, `s.records(0, 3)`, `s.snapshot().where(col("tag").eq("Net"))`])
     {
-        const error = errorOf(run(`const s = logs(1).records(); return ` ~ set ~ `.waitFirst();`));
+        const error = errorOf(run(`const s = openLogById(1).records(); return ` ~ set ~ `.waitFirst();`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("grow")
                 && error.hint.length, set ~ ": " ~ error.message);
     }
     foreach (call; [`waitFirst(100)`, `waitFirst({timeout: 60001})`, `waitFirst({}, 1)`])
-        assert(errorOf(run(`return logs(1).records().` ~ call ~ `;`)).kind == ScriptErrorKind.badArgument, call);
+        assert(errorOf(run(`return openLogById(1).records().` ~ call ~ `;`)).kind == ScriptErrorKind.badArgument, call);
 }
 
 @("runScript: snapshot() counts the memory of its records once")
@@ -1169,8 +1189,8 @@ unittest
     auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
     ScriptLimits limits;
     limits.valueBytes = 12_000; // its 1,714 records take 6,856 bytes: once, not twice
-    const outcome = runScript(`return logs(1).records().where(text(re("[05]$"))).snapshot().count();`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    const outcome = runScript(`return openLogById(1).records().where(text(re("[05]$"))).snapshot().count();`,
+        testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     assert(outcome.ok && numberOf(outcome) == 1714, outcome.error.message);
 }
 
@@ -1180,12 +1200,12 @@ unittest
     import domain.index.test_store : storeOf;
 
     ScriptLimits limits;
-    limits.valueBytes = 4000; // the 1,714 records of the set take 6,856 bytes
-    enum s = `const s = logs(1).records().where(text(re("[05]$")));`;
+    limits.valueBytes = 4500; // the 1,714 records of the set take 6,856 bytes; the predicates of the program fit
+    enum s = `const s = openLogById(1).records().where(text(re("[05]$")));`;
     ScriptOutcome of(string program)
     {
         auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
-        return runScript(s ~ program, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+        return runScript(s ~ program, testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     }
 
     foreach (program; ["s.count(); return s.count();", "s.at(1500); s.at(1600); return s.count();",
@@ -1207,10 +1227,10 @@ unittest
     auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
     ScriptLimits limits;
     limits.valueBytes = 40_000; // each count keeps some 860 records, 3,400 bytes: ten fill the room
-    const outcome = runScript(`const all = logs(1).records();
+    const outcome = runScript(`const all = openLogById(1).records();
         for (let d = 0; d < 10; d++) all.where(text(re(d + "$"))).count();
         return all.where(text(re("[05]$")));`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+        testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     assert(outcome.ok, "the counts held the room of the set returned: " ~ outcome.error.message);
     assert(recordsOf(outcome).length == 1714);
 }
@@ -1223,10 +1243,10 @@ unittest
 
     enum length = 20_000;
     auto t = TestEvaluation([DocumentId(1): storeOf(length)]);
-    const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$")));
+    const outcome = runScript(`const s = openLogById(1).records().where(text(re("[05]$")));
         const a = s.where(text(re("1"))), b = s.where(text(re("2")));
         a.count(); b.count();
-        return s.count();`, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+        return s.count();`, testHost(t.evaluation, new ScriptStop(10.seconds)));
     assert(outcome.ok, outcome.error.message);
     const kept = numberOf(outcome);
     // s whole once, then its records for each; with s not shared each chain would read the log: 2 * length
@@ -1241,10 +1261,10 @@ unittest
 
     enum length = 20_000;
     auto t = TestEvaluation([DocumentId(1): storeOf(length)]);
-    const outcome = runScript(`const s = logs(1).records().where(text(re("[05]$")));
+    const outcome = runScript(`const s = openLogById(1).records().where(text(re("[05]$")));
         const f = s.first(text(re("1")), 3); // a value on where(s): s is built on by it
         s.where(text(re("2"))).count();
-        return s.count();`, ScriptHost(t.evaluation, new ScriptStop(10.seconds)));
+        return s.count();`, testHost(t.evaluation, new ScriptStop(10.seconds)));
     assert(outcome.ok, outcome.error.message);
     const kept = numberOf(outcome);
     // s shared: whole once, then its records for the where; not counted, the chain would read the log once
@@ -1271,25 +1291,25 @@ unittest
 {
     ScriptLimits groups;
     groups.passGroups = 1;
-    const byTag = errorOf(run(`return logs(1).records().groupBy("tag");`, groups));
+    const byTag = errorOf(run(`return openLogById(1).records().groupBy("tag");`, groups));
     assert(byTag.kind == ScriptErrorKind.memory && byTag.where == "groupBy", byTag.message);
     assert(byTag.message == "more than 1 groups in one pass: the engine stopped it" && byTag.hint.length > 0);
-    const steps = errorOf(run(`return logs(2).records().histogram(1);`, groups));
+    const steps = errorOf(run(`return openLogById(2).records().histogram(1);`, groups));
     assert(steps.kind == ScriptErrorKind.memory && steps.where == "histogram", steps.message);
-    const caught = errorOf(run(`try { logs(1).records().groupBy("tag"); } catch (e) {} return 1;`, groups));
+    const caught = errorOf(run(`try { openLogById(1).records().groupBy("tag"); } catch (e) {} return 1;`, groups));
     assert(caught.kind == ScriptErrorKind.memory, "past every catch");
     import std.algorithm.searching : startsWith;
 
     ScriptLimits bytes;
     bytes.passBytes = 16;
-    const times = errorOf(run(`return logs(2).records().around(0, 1);`, bytes));
+    const times = errorOf(run(`return openLogById(2).records().around(0, 1);`, bytes));
     assert(times.kind == ScriptErrorKind.memory && times.where == "around", times.message);
     assert(times.message.startsWith("one pass would take more than "), times.message);
     import std.algorithm.searching : canFind;
 
     ScriptLimits aRecord; // below the group of each record of the log: refused before the pass
     aRecord.passBytes = uint.sizeof;
-    const records = errorOf(run(`return logs(1).records().groupBy("tag");`, aRecord));
+    const records = errorOf(run(`return openLogById(1).records().groupBy("tag");`, aRecord));
     assert(records.kind == ScriptErrorKind.memory && records.where == "groupBy", records.message);
     assert(records.message.startsWith("one pass would take more than ") && records.hint.canFind("distinct()"),
         "the group of each record weighed before the pass: " ~ records.hint);
@@ -1298,8 +1318,8 @@ unittest
 @("runScript: the same passes within their limits run")
 unittest
 {
-    assert(run(`return logs(1).records().groupBy("tag");`).ok && run(`return logs(2).records().histogram(1);`).ok);
-    assert(run(`return logs(2).records().around(0, 1);`).ok);
+    assert(run(`return openLogById(1).records().groupBy("tag");`).ok && run(`return openLogById(2).records().histogram(1);`).ok);
+    assert(run(`return openLogById(2).records().around(0, 1);`).ok);
 }
 
 @("runScript: a recursion without end is an error of the program, on a thread of enough stack")

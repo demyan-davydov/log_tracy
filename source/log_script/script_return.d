@@ -178,12 +178,7 @@ private struct Walk
             return leaf(Datum(spans.get.spans.value), spans.get.spans.caveats);
         auto log = run.classes.log.tryUnwrap(v);
         if (!log.isNull)
-            throw new ReturnRefused(ScriptError(ScriptErrorKind.script,
-                path ~ " is a log: no value of the record sets", null, reading == Reading.field
-                ? format!"a field keeps no log: keep its path and open it again, openLog(path), or its records, `logs(%s).records()`"(
-                    log.get.id.toInt)
-                : format!"return its records: `logs(%s).records()`, or one of its properties: count(), timeKind()"(
-                log.get.id.toInt)));
+            return ScriptResult.ofLog(log.get.id);
         return containerOf(v, path);
     }
 
@@ -303,6 +298,7 @@ package struct Snapshot
         table,
         windows,
         spans,
+        log,
         array,
         object,
         other, //!< what a field can't keep: never the same
@@ -436,6 +432,13 @@ private bool classBits(ref ScriptRun run, ref Value v, out Snapshot.Kind kind, o
         bits = bitsOf(spans.get);
         return true;
     }
+    auto log = run.classes.log.tryUnwrap(v);
+    if (!log.isNull)
+    {
+        kind = Kind.log;
+        bits = bitsOf(log.get);
+        return true;
+    }
     return false;
 }
 
@@ -454,7 +457,7 @@ package bool unchanged(ref Context context, ref ScriptRun run, ref const Snapsho
         return v.isNumber && v.to!double == snapshot.number;
     case Kind.text:
         return v.isString && v.to!string == snapshot.text;
-    case Kind.records, Kind.moment, Kind.record, Kind.table, Kind.windows, Kind.spans:
+    case Kind.records, Kind.moment, Kind.record, Kind.table, Kind.windows, Kind.spans, Kind.log:
         Kind kind;
         const(ubyte)[] bits;
         return classBits(run, v, kind, bits) && kind == snapshot.kind && bits == snapshot.bits;

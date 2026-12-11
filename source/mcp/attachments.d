@@ -1,5 +1,6 @@
 //! The tools over the files sent in a log (docs/stories/mcp.md, «Файлы в логе»):
-//! list_attachments lists them, what each is and how much of it the log has;
+//! list_attachments lists them, what each is and how much of it the log has (a log of a task or a tab of the user,
+//! taken by neither: SessionLogs.attachments, openAttachments);
 //! save_attachment writes one to a file, whole or not at all (utils/whole_file). Both read
 //! the bytes of a file on the thread of the call, opened on the store's thread
 //! (Document.openAttachment: the log held from the start of the file till it is closed).
@@ -26,13 +27,13 @@ Tool[] attachmentTools(SessionLogs logs, string home)
             ~ "reported an error), the record that started it and what kind of file it is. The content is "
             ~ "not shown: save_attachment writes a file to disk.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "log": {"type": "integer", "description": "Id of the log"},
+            "logId": {"type": "integer", "description": "Id of the log: of a task (log.id() of a program) or of a tab of the user (list_tabs)"},
             "start": {"type": "integer", "minimum": 0, "default": 0, "description": "First attachment id to list"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100,
                 "description": "The most attachments to list"}},
-            "required": ["log"]}`),
+            "required": ["logId"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {
-            "log": {"type": "integer"}, "total": {"type": "integer"}, "loading": {"type": "boolean"},
+            "logId": {"type": "integer"}, "total": {"type": "integer"}, "loading": {"type": "boolean"},
             "carriesFiles": {"type": "boolean"},
             "attachments": {"type": "array", "items": {"type": "object", "properties": {
                 "id": {"type": "integer"}, "name": {"type": "string"}, "date": {"type": "string"},
@@ -43,7 +44,7 @@ Tool[] attachmentTools(SessionLogs logs, string home)
                 "required": ["id", "name", "state", "record"]}},
             "next": {"type": "integer"}, "renumbered": {"type": "boolean"},
             "notes": {"type": "array", "items": {"type": "string"}}},
-            "required": ["log", "total", "loading", "carriesFiles", "attachments"]}`),
+            "required": ["logId", "total", "loading", "carriesFiles", "attachments"]}`),
         annotations: ToolAnnotations(true, false, true),
         run: (const JSONValue arguments, CallContext context) => listAttachments(logs, arguments,
             () => context.cancelled),
@@ -53,20 +54,20 @@ Tool[] attachmentTools(SessionLogs logs, string home)
         description: "Save a file sent inside a log (an id from list_attachments) to disk. path is an absolute "
             ~ "file path (~/ for the home folder) or an existing folder, where the file takes its name from the "
             ~ "log. An existing file is replaced only with overwrite: true. An incomplete file is saved from its "
-            ~ "start up to its first missing packet, and the answer says so. A file saved that is a log can be "
-            ~ "opened with open_log.",
+            ~ "start up to its first missing packet, and the answer says so. A file saved that is a log a program "
+            ~ "opens: openLog(path).",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "log": {"type": "integer", "description": "Id of the log"},
+            "logId": {"type": "integer", "description": "Id of the log: of a task (log.id() of a program) or of a tab of the user (list_tabs)"},
             "id": {"type": "integer", "minimum": 0, "description": "Id of the attachment (list_attachments)"},
             "path": {"type": "string", "description": "Absolute path of the file to write, or of a folder"},
             "overwrite": {"type": "boolean", "default": false, "description": "Replace a file that exists"}},
-            "required": ["log", "id", "path"]}`),
+            "required": ["logId", "id", "path"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {
-            "log": {"type": "integer"}, "id": {"type": "integer"}, "path": {"type": "string"},
+            "logId": {"type": "integer"}, "id": {"type": "integer"}, "path": {"type": "string"},
             "bytes": {"type": "integer"}, "whole": {"type": "boolean"}, "size": {"type": "integer"},
             "kind": {"type": "string"}, "logFormat": {"type": "string"}, "renumbered": {"type": "boolean"},
             "notes": {"type": "array", "items": {"type": "string"}}},
-            "required": ["log", "id", "path", "bytes", "whole"]}`),
+            "required": ["logId", "id", "path", "bytes", "whole"]}`),
         annotations: ToolAnnotations(false, true, true),
         run: (const JSONValue arguments, CallContext context) => saveAttachment(logs, home, arguments,
             () => context.cancelled, (double done, double total) { context.progress(done, total); }),
@@ -83,8 +84,8 @@ private ToolResult listAttachments(SessionLogs logs, const JSONValue arguments, 
     import std.algorithm.comparison : max, min;
     import std.format : format;
 
-    auto args = Arguments(arguments, ["log", "start", "limit"]);
-    const id = cast(uint) args.integer("log", 1, uint.max);
+    auto args = Arguments(arguments, ["logId", "start", "limit"]);
+    const id = cast(uint) args.integer("logId", 1, uint.max);
     const start = cast(size_t) args.integer("start", 0, 0, long.max);
     const limit = cast(size_t) args.capped("limit", 100, 1, 1000);
     LogInfo info;
@@ -94,7 +95,7 @@ private ToolResult listAttachments(SessionLogs logs, const JSONValue arguments, 
     // By id: the files of a stream whose ring let go of the first ones begin past 0
     const first = total ? list[0].id : 0;
 
-    JSONValue data = ["log": JSONValue(cast(long) id), "total": JSONValue(cast(long) total),
+    JSONValue data = ["logId": JSONValue(cast(long) id), "total": JSONValue(cast(long) total),
         "loading": JSONValue(!info.state.loaded || info.state.expectsMore), "carriesFiles": JSONValue(carriesFiles),
         "attachments": JSONValue(JSONValue[].init)];
     string text, rows, tail;
@@ -190,7 +191,7 @@ private string attachmentLine(in Attachment a, in KindOf kind)
         a.packets || a.size || a.state == AttachmentState.complete ? format!"%,d bytes"(a.size) : "size unknown",
         trimmed(a.date).length ? trimmed(a.date) : "date unknown", stateText(a), a.record);
     if (kind.logFormat.length)
-        line ~= format!" | a %s log: save it and open it with open_log"(kind.logFormat);
+        line ~= format!" | a %s log: save it and open it with openLog(path)"(kind.logFormat);
     else if (kind.kind.length)
         line ~= " | " ~ kind.kind;
     return line;
@@ -262,8 +263,8 @@ package ToolResult saveAttachment(SessionLogs logs, string home, const JSONValue
     import utils.ui_text : UiTextException;
     import utils.whole_file : writeWhole;
 
-    auto args = Arguments(arguments, ["log", "id", "path", "overwrite"]);
-    const log = cast(uint) args.integer("log", 1, uint.max);
+    auto args = Arguments(arguments, ["logId", "id", "path", "overwrite"]);
+    const log = cast(uint) args.integer("logId", 1, uint.max);
     const id = cast(size_t) args.integer("id", 0, long.max);
     auto path = args.path("path", home);
     const overwrite = args.flag("overwrite", false);
@@ -343,8 +344,8 @@ package ToolResult saveAttachment(SessionLogs logs, string home, const JSONValue
     if (kind.kind.length)
         text ~= " (" ~ kind.kind ~ ")";
     if (kind.logFormat.length)
-        text ~= format!"\nIt is a %s log: open_log opens it"(kind.logFormat);
-    JSONValue data = ["log": JSONValue(cast(long) log), "id": JSONValue(cast(long) id), "path": JSONValue(path),
+        text ~= format!"\nIt is a %s log: a program opens it, openLog(path)"(kind.logFormat);
+    JSONValue data = ["logId": JSONValue(cast(long) log), "id": JSONValue(cast(long) id), "path": JSONValue(path),
         "bytes": JSONValue(cast(long) written), "whole": JSONValue(whole)];
     if (a.size)
         data["size"] = JSONValue(cast(long) a.size);
@@ -477,7 +478,7 @@ unittest
     scope (exit)
         x.f.close();
     const log = x.f.openComplete("a.dlt", attachmentsLog()).to!string;
-    const r = x.call("list_attachments", `{"log": ` ~ log ~ `}`);
+    const r = x.call("list_attachments", `{"logId": ` ~ log ~ `}`);
     assert(!r.isError);
     assert(r.text.canFind("Log " ~ log ~ ": 4 attachments"), r.text);
     assert(r.text.canFind("#0 | logs/a.tar.lz4 | 7 bytes | Mon Nov  3 10:19:51 2025 | complete, 3 of 3 packets | record #1 | LZ4 archive"), r.text);
@@ -491,7 +492,7 @@ unittest
     assert(first["record"].integer == 1 && first["kind"].str == "LZ4 archive" && first["date"].str == "Mon Nov  3 10:19:51 2025");
     assert(data["attachments"][1]["serial"].integer == 9);
 
-    const page = x.call("list_attachments", `{"log": ` ~ log ~ `, "start": 1, "limit": 2}`);
+    const page = x.call("list_attachments", `{"logId": ` ~ log ~ `, "start": 1, "limit": 2}`);
     assert(page.structured["attachments"].array.length == 2 && page.structured["next"].integer == 3);
     assert(page.text.canFind("More: start=3"), page.text);
     assert(!page.text.canFind("#0 |") && page.text.canFind("#2 |") && !page.text.canFind("#3 |"));
@@ -507,14 +508,14 @@ unittest
     scope (exit)
         x.f.close();
     const text = x.f.openText(3);
-    const r = x.call("list_attachments", `{"log": ` ~ text ~ `}`);
+    const r = x.call("list_attachments", `{"logId": ` ~ text ~ `}`);
     assert(r.text.canFind("Log " ~ text ~ " has no attachments: format") && r.text.canFind("doesn't carry files"), r.text);
     assert(!r.structured["carriesFiles"].boolean && r.structured["total"].integer == 0);
 
     const dlt = x.f.open("plain.dlt", buildDltMessage() ~ buildDltMessage()).to!string;
-    const none = x.call("list_attachments", `{"log": ` ~ dlt ~ `}`);
+    const none = x.call("list_attachments", `{"logId": ` ~ dlt ~ `}`);
     assert(none.text == "Log " ~ dlt ~ " has no attachments", none.text);
-    assert(errorOf({ x.call("list_attachments", `{"log": 99}`); }).canFind("no log with id 99"));
+    assert(errorOf({ x.call("list_attachments", `{"logId": 99}`); }).canFind("no log with id 99"));
 }
 
 @("save_attachment: to a file, to a folder by its name in the log; an existing file only with overwrite")
@@ -530,31 +531,31 @@ unittest
         x.f.close();
     const log = x.f.openComplete("a.dlt", attachmentsLog()).to!string;
     const target = buildPath(x.f.folder, "out.lz4");
-    const r = x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 0, "path": "` ~ target ~ `"}`);
+    const r = x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 0, "path": "` ~ target ~ `"}`);
     assert(!r.isError);
     assert(cast(const(ubyte)[]) read(target) == [0x04, 0x22, 0x4D, 0x18, 5, 6, 7]);
     assert(r.text.canFind("Saved attachment 0 of log " ~ log ~ " to " ~ target ~ ": 7 bytes, the whole file (LZ4 archive)"), r.text);
     assert(r.structured["bytes"].integer == 7 && r.structured["whole"].boolean && r.structured["path"].str == target);
 
-    assert(errorOf({ x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 0, "path": "` ~ target ~ `"}`); })
+    assert(errorOf({ x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 0, "path": "` ~ target ~ `"}`); })
         .canFind("exists: pass overwrite: true to replace it"));
     write(target, "old");
-    x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 2, "path": "` ~ target ~ `", "overwrite": true}`);
+    x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 2, "path": "` ~ target ~ `", "overwrite": true}`);
     assert(read(target).length == 0, "replaced by the file of no bytes");
 
     const folder = buildPath(x.f.folder, "saved");
     mkdir(folder);
-    const intoFolder = x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 0, "path": "` ~ folder ~ `"}`);
+    const intoFolder = x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 0, "path": "` ~ folder ~ `"}`);
     assert(exists(buildPath(folder, "a.tar.lz4")), "named by the last part of its name in the log");
     assert(intoFolder.structured["path"].str == buildPath(folder, "a.tar.lz4"));
 
-    const home = x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 0, "path": "~/home.lz4"}`);
+    const home = x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 0, "path": "~/home.lz4"}`);
     assert(exists(buildPath(x.f.folder, "home.lz4")), "~ is the home folder");
 
-    assert(errorOf({ x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 0, "path": "rel/a.bin"}`); }).canFind("relative"));
-    assert(errorOf({ x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 0, "path": "`
+    assert(errorOf({ x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 0, "path": "rel/a.bin"}`); }).canFind("relative"));
+    assert(errorOf({ x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 0, "path": "`
         ~ buildPath(x.f.folder, "no", "such", "a.bin") ~ `"}`); }).canFind("doesn't exist"));
-    assert(errorOf({ x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 4, "path": "` ~ target ~ `"}`); })
+    assert(errorOf({ x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 4, "path": "` ~ target ~ `"}`); })
         .canFind("log " ~ log ~ " has no attachment 4; its attachments: [0, 4)"));
 }
 
@@ -571,13 +572,13 @@ unittest
         x.f.close();
     const log = x.f.openComplete("a.dlt", attachmentsLog()).to!string;
     const part = buildPath(x.f.folder, "part.bin");
-    const r = x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 3, "path": "` ~ part ~ `"}`);
+    const r = x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 3, "path": "` ~ part ~ `"}`);
     assert(cast(const(ubyte)[]) read(part) == [1, 2, 3, 4, 5, 6]);
     assert(r.text.canFind("6 of 9 bytes: the file is incomplete, packets [3, 4) are not in the log"), r.text);
     assert(!r.structured["whole"].boolean && r.structured["size"].integer == 9);
 
     const none = buildPath(x.f.folder, "none.bin");
-    assert(errorOf({ x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 1, "path": "` ~ none ~ `"}`); })
+    assert(errorOf({ x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 1, "path": "` ~ none ~ `"}`); })
         .canFind("doesn't have the start of this file"));
     assert(!exists(none) && !partLeft(x.f.folder));
 }
@@ -596,20 +597,20 @@ unittest
     const target = buildPath(x.f.folder, "a.lz4");
     bool cancelled;
     assert(errorOf({
-        saveAttachment(x.f.logs, x.f.folder, parseJSON(`{"log": ` ~ log ~ `, "id": 0, "path": "` ~ target ~ `"}`),
+        saveAttachment(x.f.logs, x.f.folder, parseJSON(`{"logId": ` ~ log ~ `, "id": 0, "path": "` ~ target ~ `"}`),
             () => cancelled, (double done, double total) {});
     }) is null);
     assert(exists(target));
     cancelled = true;
     const again = buildPath(x.f.folder, "b.lz4");
     assert(errorOf({
-        saveAttachment(x.f.logs, x.f.folder, parseJSON(`{"log": ` ~ log ~ `, "id": 0, "path": "` ~ again ~ `"}`),
+        saveAttachment(x.f.logs, x.f.folder, parseJSON(`{"logId": ` ~ log ~ `, "id": 0, "path": "` ~ again ~ `"}`),
             () => cancelled, (double done, double total) {});
     }) == "the call was cancelled");
     assert(!exists(again) && !partLeft(x.f.folder));
 }
 
-@("save_attachment: a log saved from a log is said to open with open_log")
+@("save_attachment: a log saved from a log is said to open with openLog")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -627,10 +628,10 @@ unittest
     data ~= VerboseArgs().str("FLDA").u32(1).u32(1).raw(inner).str("FLDA").record();
     data ~= VerboseArgs().str("FLFI").u32(1).str("FLFI").record();
     const log = x.f.open("outer.dlt", data).to!string;
-    const listed = x.call("list_attachments", `{"log": ` ~ log ~ `}`);
-    assert(listed.text.canFind("a DLT log: save it and open it with open_log"), listed.text);
-    const r = x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 0, "path": "` ~ x.f.folder ~ `"}`);
-    assert(r.text.canFind("It is a DLT log: open_log opens it"), r.text);
+    const listed = x.call("list_attachments", `{"logId": ` ~ log ~ `}`);
+    assert(listed.text.canFind("a DLT log: save it and open it with openLog(path)"), listed.text);
+    const r = x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 0, "path": "` ~ x.f.folder ~ `"}`);
+    assert(r.text.canFind("It is a DLT log: a program opens it, openLog(path)"), r.text);
 }
 
 @("sendingText: how much of the file came and how long the load has left")
@@ -699,9 +700,9 @@ unittest
     scope (exit)
         x.f.close();
     const log = x.f.openComplete("a.dlt", attachmentsLog()).to!string;
-    assert(notesOf(x.call("list_attachments", `{"log": ` ~ log ~ `, "start": 1, "limit": 2}`)) == ["Log " ~ log
+    assert(notesOf(x.call("list_attachments", `{"logId": ` ~ log ~ `, "start": 1, "limit": 2}`)) == ["Log " ~ log
         ~ ": 4 attachments, shown [#1, #3)", "More: start=3"]);
-    const saved = notesOf(x.call("save_attachment", `{"log": ` ~ log ~ `, "id": 3, "path": "`
+    const saved = notesOf(x.call("save_attachment", `{"logId": ` ~ log ~ `, "id": 3, "path": "`
         ~ buildPath(x.f.folder, "part.bin") ~ `"}`));
     assert(saved.length == 1 && saved[0].canFind("the file is incomplete, packets [3, 4) are not in the log"), saved[0]);
 }

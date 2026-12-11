@@ -372,7 +372,7 @@ version (unittest)
     private Counted counted()
     {
         Counted c;
-        c.fields = ["s": run(`return logs(1).records().where(col("tag").eq("Net"));`).result,
+        c.fields = ["s": run(`return openLogById(1).records().where(col("tag").eq("Net"));`).result,
             "n": run(`return 7;`).result, "arr": run(`return [1, 2];`).result, "o": run(`return {k: 1};`).result];
         return c;
     }
@@ -463,7 +463,7 @@ unittest
 {
     auto c = counted();
     foreach (code, what; ["task.n = 1; task.helper = () => 1; return 5;": "task.helper is a function",
-            "task.l = logs(1); return 5;": "task.l is a log", "const a = []; a.push(a); task.c = a; return 5;": "in itself",
+            "const a = []; a.push(a); task.c = a; return 5;": "in itself",
             "task.d = {when: new Date()}; return 5;": "task.d.when is a Date",
             `Object.defineProperty(task, "g", {get() { return 1; }, enumerable: true}); return 5;`: "task.g is a getter"])
     {
@@ -477,6 +477,22 @@ unittest
         task.after = 2; delete task.o; return 5;`);
     assert(getter.writes.refused.canFind("task.g") && namesOf(getter.writes) == ["n", "after", "-o"],
         "a getter refuses too, the fields written still named: " ~ namesOf(getter.writes).to!string);
+}
+
+@("task: a log is kept as a field and read back as the log; given back the same it is not written")
+unittest
+{
+    import domain.document_id : DocumentId;
+
+    auto c = counted();
+    const kept = c.run(`task.l = openLogById(2); return 5;`);
+    assert(numberOf(kept) == 5 && namesOf(kept.writes) == ["l"] && kept.writes.writes[0].value.kind == ScriptResult.Kind.log
+        && kept.writes.writes[0].value.log == DocumentId(2), kept.writes.refused);
+    c.fields["l"] = cast() kept.writes.writes[0].value;
+    assert(numberOf(c.run(`return task.l.id();`)) == 2);
+    assert(numberOf(c.run(`return task.l.records().count();`)) > 0, "read as the log");
+    assert(c.run(`task.l = task.l; return 1;`).writes.writes.length == 0);
+    assert(namesOf(c.run(`task.l = openLogById(3); return 1;`).writes) == ["l"], "another log");
 }
 
 @("task: a field gone since the run began is asked of the host once, its error told at every touch")

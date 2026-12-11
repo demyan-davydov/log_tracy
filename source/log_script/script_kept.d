@@ -1,6 +1,6 @@
 //! The values kept before, as a run reads them back (a field of its task, script_task): a structure of arrays and
 //! objects as it was written, each set and record of it on its log as it is now (rebound), numbers, times, tables,
-//! windows and texts as they were; a set kept with its query read as the records kept and those of the query written
+//! windows and texts as they were, a log as a Log of the run (a log let go stops the program as it is read); a set kept with its query read as the records kept and those of the query written
 //! since, one set for the run however many times it is read (KeptQueries)
 module log_script.script_kept;
 
@@ -77,6 +77,11 @@ package Value keptNode(ref Context context, ref ScriptRun run, ref const ScriptR
         return context.make(node.text);
     case ScriptResult.Kind.flag:
         return context.make(cast(bool) node.flag);
+    case ScriptResult.Kind.log:
+        import log_script.script_logs : JsLog;
+
+        run.logs.outline(node.log, op); // asked now: a log let go stops the program here
+        return run.classes.log.wrap(context, JsLog(node.log));
     case ScriptResult.Kind.array:
         auto array = context.newArray();
         foreach (i, ref item; node.items)
@@ -180,13 +185,13 @@ version (unittest)
     import log_algebra.caveats : Caveats;
     import log_algebra.core_error : internalFault;
     import log_algebra.value : Datum, Number, Scalar;
-    import log_script.script_run : ScriptHost;
+    import log_script.script_run : testHost;
     import log_script.script_task : taskOf;
 
     // What a program of the test logs found: a set of log 1, the Net records 0 and 1
     private EngineValue keptNet()
     {
-        return run(`return logs(1).records().where(col("tag").eq("Net"));`).value;
+        return run(`return openLogById(1).records().where(col("tag").eq("Net"));`).value;
     }
 
     // The task of the fields `kept`
@@ -209,7 +214,7 @@ version (unittest)
 unittest
 {
     auto kept = ["errors": keptNet()];
-    assert(recordsOf(runSaved(`return task.errors;`, kept)) == [0, 1], "no logs(1).records() in this program");
+    assert(recordsOf(runSaved(`return task.errors;`, kept)) == [0, 1], "no openLogById(1).records() in this program");
     assert(numberOf(runSaved(`return task.errors.count();`, kept)) == 2);
     assert(recordsOf(runSaved(`return task.errors.where(col("level").eq("warn"));`, kept)) == [1]);
     assert(recordsOf(runSaved(`return task.errors.slice(1, 5);`, kept)) == [1]);
@@ -220,10 +225,10 @@ unittest
 unittest
 {
     auto kept = ["net": keptNet()];
-    enum disk = `logs(1).records().where(col("tag").eq("Disk"))`;
+    enum disk = `openLogById(1).records().where(col("tag").eq("Disk"))`;
     assert(recordsOf(runSaved(`return task.net.union(` ~ disk ~ `);`, kept)) == [0, 1, 2, 3]);
-    assert(recordsOf(runSaved(`return logs(1).records().difference(task.net);`, kept)) == [2, 3]);
-    assert(recordsOf(runSaved(`return task.net.intersection(logs(1).records().after(0));`, kept)) == [1]);
+    assert(recordsOf(runSaved(`return openLogById(1).records().difference(task.net);`, kept)) == [2, 3]);
+    assert(recordsOf(runSaved(`return task.net.intersection(openLogById(1).records().after(0));`, kept)) == [1]);
 }
 
 @("keptNode: a number, its caveats kept with the answer")
@@ -258,7 +263,7 @@ unittest
     auto t = TestEvaluation(testStores());
     auto kept = keptNet();
     const outcome = runScript(`return task.a.count() + task.b.count();`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["a": kept, "b": kept])));
+        testHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["a": kept, "b": kept])));
     assert(numberOf(outcome) == 4 && t.logs.opened[DocumentId(1)] == 1);
 }
 
@@ -285,7 +290,7 @@ unittest
     t.logs.readAnew(DocumentId(1));
     auto kept = keptNet();
     const stale = errorOf(runScript(`try { task.errors; } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["errors": kept]))));
+        testHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["errors": kept]))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "task.errors" && stale.hint.length, stale.message);
 }
 
@@ -313,8 +318,8 @@ unittest
 {
     const trimmed = Caveats(null, false, [DocumentId(2)]);
     auto kept = ["t": EngineValue(Datum(Scalar(Moment(logcatTime(120)))), trimmed),
-        "f": run(`return 2.5;`).value, "rows": run(`return logs(1).records().materialize(["tag"]);`).value];
-    const elapsed = runSaved(`return logs(1).records().lastTimeUtc() - task.t;`, kept);
+        "f": run(`return 2.5;`).value, "rows": run(`return openLogById(1).records().materialize(["tag"]);`).value];
+    const elapsed = runSaved(`return openLogById(1).records().lastTimeUtc() - task.t;`, kept);
     assert(numberOf(elapsed) == 3 && elapsed.value.caveats.trimmed == [DocumentId(2)]);
     assert(scalarOf!Moment(runSaved(`return task.t;`, kept)).ns == logcatTime(120));
     assert(fractionOf(runSaved(`return task.f * 2;`, kept)) == 5);
@@ -326,14 +331,14 @@ unittest
 {
     import log_algebra.evaluation : TestEvaluation;
 
-    auto kept = ["groups": run(`return logs(1).records().groupBy("tag");`).value];
+    auto kept = ["groups": run(`return openLogById(1).records().groupBy("tag");`).value];
     assert(recordsOf(runSaved(`return task.groups.at(1).records;`, kept)) == [2, 3]);
     assert(recordsOf(runSaved(`return task.groups.at(0).records.where(col("level").eq("warn"));`, kept)) == [1]);
     auto t = TestEvaluation(testStores());
     t.logs.readAnew(DocumentId(1));
     auto groups = kept["groups"];
     const stale = errorOf(runScript(`try { task.groups; } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["groups": groups]))));
+        testHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["groups": groups]))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "task.groups", stale.message);
 }
 
@@ -342,15 +347,15 @@ unittest
 {
     import log_algebra.evaluation : TestEvaluation;
 
-    auto kept = ["r": run(`return logs(1).records().at(2);`).value];
+    auto kept = ["r": run(`return openLogById(1).records().at(2);`).value];
     assert(scalarOf!RecordRef(runSaved(`return task.r;`, kept)).record == 2);
     auto t = TestEvaluation(testStores());
     t.logs.readAnew(DocumentId(1));
     const stale = errorOf(runScript(`try { task.r; } catch (e) {} return 1;`,
-        ScriptHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["r": kept["r"]]))));
+        testHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["r": kept["r"]]))));
     assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "task.r", stale.message);
 
-    const stream = scalarOf!RecordRef(run(`return logs(2).records().at(0);`));
+    const stream = scalarOf!RecordRef(run(`return openLogById(2).records().at(0);`));
     auto gone = ["g": EngineValue(Datum(Scalar(RecordRef(stream.log, stream.record - 1))))];
     const none = runSaved(`return task.g;`, gone);
     assert(isNone(none) && none.value.caveats.trimmed == [DocumentId(2)]);
