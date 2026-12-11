@@ -350,7 +350,10 @@ ptable  ←  ptable_text  ←  ui
   function on a thread and a runtime of its own, answering what it returns with the
   caveats of all it asked, or a `ScriptError`), `script_result` (`ScriptResult`: any structure of
   arrays and objects, its leaves values of the engine, texts and booleans; what is answered, kept
-  and read back as a field of the task; its weight, logs and compaction; a set that may gain records carries the
+  and read back as a field of the task; its weight, logs and compaction; `packed`: a field keeps each array and
+  object of plain values (`isPlain`: texts, booleans, null, numbers) as one node of JSON, `packedArray` or
+  `packedObject`, written by `script_result` alone (the names in their order) and parsed by `script_kept`, never in
+  an answer; a set that may gain records carries the
   query it was found by, `RecordNode.rebuiltWith` of its tree with the queries kept it was built on in place of their
   sets of the run), `script_return` (reads what the
   program returned into it before the program ends, its sets computed; refuses what can't be a
@@ -513,7 +516,8 @@ ptable  ←  ptable_text  ←  ui
   is `ScriptSession`: its tasks, `mcp/script_tasks` (`ScriptTasks`: a task of a question, its name, goal and zones;
   a run holds it from `begin`, after its admission, to `end`; closed, its name is free once its last run ends), and
   their fields, `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
-  with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a set kept
+  with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
+  packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept
   compacted (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
   logs it is of), a set that may gain records with its query too (`ScriptResult.follows`, its weight
   `bytesOfTree`); it knows no log: a set or a record is judged when read). `run_script` takes a `task`; its

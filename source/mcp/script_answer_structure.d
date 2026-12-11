@@ -92,6 +92,9 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
         case ScriptResult.Kind.array:
         case ScriptResult.Kind.object:
             assert(false);
+        case ScriptResult.Kind.packedArray:
+        case ScriptResult.Kind.packedObject:
+            assert(false, "only a field kept is packed, never what a program returns");
         }
         used += text.length + 1;
         return true;

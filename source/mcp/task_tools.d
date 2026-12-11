@@ -327,11 +327,14 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
         what = "log " ~ field.value.log.toString;
         break;
     case ScriptResult.Kind.array:
+    case ScriptResult.Kind.packedArray:
+        const count = field.value.length;
         item["kind"] = "array";
-        item["count"] = cast(long) field.value.items.length;
-        what = format!"array of %,d"(field.value.items.length);
+        item["count"] = cast(long) count;
+        what = format!"array of %,d"(count);
         break;
     case ScriptResult.Kind.object:
+    case ScriptResult.Kind.packedObject:
         item["kind"] = "object";
         item["count"] = cast(long) field.value.names.length;
         auto first = field.value.names.take(fieldsListed).map!(n => cutText(n, fieldChars)).array;
@@ -343,6 +346,7 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
     }
     // Stale: its numbers are of a log closed, or read anew since; of an array or an object, one such number
     // fails the reading of the whole
+    // (a packed one is plain, ScriptResult.isPlain: no number of a log in it, never stale)
     const whole = field.value.kind == ScriptResult.Kind.array || field.value.kind == ScriptResult.Kind.object;
     foreach (log; of)
     {
@@ -610,6 +614,26 @@ unittest
     const item = listed.structured["tasks"][0]["fields"][0];
     assert(item["parts"].array.length == 10 && item["count"].integer == 500, item.toString);
     assert(listed.text.length < 800 && listed.text.canFind("field9, … 490 more"), listed.text);
+}
+
+@("list_tasks: an array and an object of plain values, kept packed, are named with their items and names in order")
+unittest
+{
+    auto x = Fixture.make("list_tasks_packed");
+    scope (exit)
+        x.f.close();
+    ScriptResult[] items;
+    foreach (i; 0 .. 7)
+        items ~= ScriptResult.objectOf(["first", "end"], [numberOf(i * 10), numberOf(i * 10 + 3)]);
+    x.put("t", "sel", ScriptResult.arrayOf(items));
+    x.put("t", "o", ScriptResult.objectOf(["b", "a"], [numberOf(1), numberOf(2)]));
+    const listed = x.call("list_tasks", `{}`);
+    const fields = listed.structured["tasks"][0]["fields"];
+    assert(fields[0]["kind"].str == "array" && fields[0]["count"].integer == 7 && fields[0]["bytes"].integer < 1024,
+        fields.toString);
+    assert(fields[1]["kind"].str == "object" && fields[1]["count"].integer == 2
+        && fields[1]["parts"][0].str == "b" && fields[1]["parts"][1].str == "a", fields.toString);
+    assert(listed.text.canFind("sel: array of 7") && listed.text.canFind("o: object of b, a"), listed.text);
 }
 
 @("list_tasks: a table of sets is of the log of its sets, stale when it is closed; spans likewise")

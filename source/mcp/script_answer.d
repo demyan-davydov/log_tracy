@@ -72,6 +72,9 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
     case ScriptResult.Kind.object:
         answer = structureAnswer(result, logs, clockOf, shape, stop);
         break;
+    case ScriptResult.Kind.packedArray:
+    case ScriptResult.Kind.packedObject:
+        assert(false, "only a field kept is packed, never what a program returns");
     }
     if (!answer.isError)
         noteCaveats(answer, result.caveats.join(goneSince(result, logs)), logs);
