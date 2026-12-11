@@ -1,5 +1,6 @@
 //! The values kept before, as a run reads them back (a field of its task, script_task): a structure of arrays and
-//! objects as it was written, each set and record of it on its log as it is now (rebound), numbers, times, tables,
+//! objects as it was written (one of plain values packed as JSON: parsed, its caveats going to those of the run),
+//! each set and record of it on its log as it is now (rebound), numbers, times, tables,
 //! windows and texts as they were, a log as a Log of the run (a log let go stops the program as it is read); a set kept with its query read as the records kept and those of the query written
 //! since, one set for the run however many times it is read (KeptQueries)
 module log_script.script_kept;
@@ -103,6 +104,10 @@ package Value keptNode(ref Context context, ref ScriptRun run, ref const ScriptR
                 JS_PROP_C_W_E);
         }
         return object;
+    case ScriptResult.Kind.packedArray:
+    case ScriptResult.Kind.packedObject:
+        // JSON.parse defines the fields as its own, in their order: __proto__ is a field
+        return context.parseJSON(node.json, op);
     }
 }
 
@@ -184,7 +189,7 @@ version (unittest)
     import domain.document_id : DocumentId;
     import log_algebra.caveats : Caveats;
     import log_algebra.core_error : internalFault;
-    import log_algebra.value : Datum, Number, Scalar;
+    import log_algebra.value : Datum, Number, Real, Scalar;
     import log_script.script_run : testHost;
     import log_script.script_task : taskOf;
 
@@ -253,6 +258,79 @@ unittest
         const outcome = run(`return task.x;`, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]));
         assert(outcome.ok && outcome.result.value.caveats.trimmed == [DocumentId(2)], outcome.error.message);
     }
+}
+
+@("keptNode: a packed field is read as the arrays, objects, numbers and texts written, the names in their order")
+unittest
+{
+    import log_algebra.value : Real;
+    import log_algebra.table : NoValue;
+
+    auto number(long n) => ScriptResult.of(EngineValue(Datum(Scalar(Number(n)))));
+    auto inner = ScriptResult.objectOf(["b", "a", "__proto__"], [number(1), ScriptResult.of("x\"\n"),
+        number(2)]);
+    auto kept = ScriptResult.arrayOf([inner, ScriptResult.of(true),
+        ScriptResult.of(EngineValue(Datum(Scalar(NoValue())))),
+        ScriptResult.of(EngineValue(Datum(Scalar(Real(0.5))))), ScriptResult.arrayOf(null)]).packed;
+    assert(kept.kind == ScriptResult.Kind.packedArray);
+    const code = `const x = task.x; const o = x[0];
+        return Object.keys(o).join() === "b,a,__proto__" && o.b === 1 && o.a === "x\"\n" && o.__proto__ === 2
+            && Object.getPrototypeOf(o) === Object.prototype && x[1] === true && x[2] === null && x[3] === 0.5
+            && Array.isArray(x[4]) && x[4].length === 0 && x.length === 5 ? 1 : 0;`;
+    assert(numberOf(run(code, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]))) == 1);
+    auto object = ScriptResult.objectOf(["n"], [number(3)]).packed;
+    assert(numberOf(run(`return task.o.n;`, ScriptLimits.init, 10.seconds, null, taskOf(["o": object]))) == 3);
+}
+
+@("keptNode: a packed field gives its caveats back; read alone, it is not written; changed in place, it is")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    auto kept = ScriptResult.arrayOf([ScriptResult.of(EngineValue(Datum(Scalar(Number(1))), trimmed))]).packed;
+    assert(kept.kind == ScriptResult.Kind.packedArray);
+    const read = run(`return task.x[0] + 1;`, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]));
+    assert(numberOf(read) == 2 && read.value.caveats.trimmed == [DocumentId(2)]);
+    assert(read.writes.writes.length == 0, "read alone");
+    const pushed = run(`task.x.push(2); return 0;`, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]));
+    assert(pushed.ok && pushed.writes.writes.length == 1 && pushed.writes.writes[0].value.items.length == 2);
+}
+
+@("keptNode: the numbers of a packed field are the same doubles read back, -0 a zero (a guard of the JSON written)")
+unittest
+{
+    auto fraction(double n) => ScriptResult.of(EngineValue(Datum(Scalar(Real(n)))));
+    auto kept = ScriptResult.arrayOf([fraction(0.1), fraction(1.0 / 3), fraction(-2.5e-300), fraction(1e300),
+        fraction(1.7976931348623157e308), fraction(double.min_normal), fraction(123456.789)]).packed;
+    assert(kept.kind == ScriptResult.Kind.packedArray);
+    const code = `const x = task.x; return x[0] === 0.1 && x[1] === 1 / 3 && x[2] === -2.5e-300 && x[3] === 1e300
+        && x[4] === Number.MAX_VALUE && x[5] === 2.2250738585072014e-308 && x[6] === 123456.789 ? 1 : 0;`;
+    assert(numberOf(run(code, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]))) == 1, kept.json);
+    const zero = run(`task.z = [-0]; return 0;`, ScriptLimits.init, 10.seconds, null, taskOf(null));
+    assert(zero.ok && zero.writes.writes[0].value.packed.json == `[0]`);
+}
+
+@("keptNode: a field a program writes after reading a log with caveats (a stream trimmed) is packed, its caveats kept")
+unittest
+{
+    const written = run(`task.x = [openLogById(2).records().count(), {a: "b"}]; return 0;`, ScriptLimits.init,
+        10.seconds, null, taskOf(null));
+    assert(written.ok && written.writes.writes.length == 1, written.error.message);
+    const value = written.writes.writes[0].value;
+    assert(value.items[0].value.caveats.trimmed.length == 1, "each number has the caveats of the run");
+    const packed = value.packed;
+    assert(packed.kind == ScriptResult.Kind.packedArray && packed.value.caveats.trimmed.length == 1, packed.json);
+}
+
+@("keptNode: a string of a program with a lone surrogate is kept unpacked and read back as it was")
+unittest
+{
+    const written = run(`task.x = ["\uD800", "ok"]; return 0;`, ScriptLimits.init, 10.seconds, null, taskOf(null));
+    assert(written.ok, written.error.message);
+    auto packed = written.writes.writes[0].value.packed;
+    assert(packed.kind == ScriptResult.Kind.array && packed.items[0].kind == ScriptResult.Kind.text, "not UTF-8");
+    const read = run(`return task.x[0] === "\uD800" && task.x[1] === "ok" ? 1 : 0;`, ScriptLimits.init, 10.seconds,
+        null, taskOf(["x": packed]));
+    assert(numberOf(read) == 1);
 }
 
 @("keptNode: the log of a set is asked of the evaluation of the run, once; a program may read two values")

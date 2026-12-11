@@ -500,7 +500,7 @@ package final class ScriptRunner
             commit.versions = fields.versions.dup;
         foreach (ref write; outcome.writes.writes)
         {
-            commit.writes ~= FieldWrite(write.name, write.deleted, cast() write.value); // compacted: a copy
+            commit.writes ~= FieldWrite(write.name, write.deleted, cast() write.value); // commit packs and copies it
             if (write.name !in commit.versions)
                 commit.versions[write.name] = fields.startVersion(write.name);
             (write.deleted ? saving.deleted : saving.written) ~= write.name;
@@ -1406,6 +1406,28 @@ unittest
         "no rest of a field not saved: " ~ refused.text);
     const gone = f.call(Fixture.program(`delete task.twenties; return 1;`));
     assert(gone.text.canFind(`Saved in task "t": deleted twenties`) && f.fieldsOf == ["tens"], gone.text);
+}
+
+@("run_script: intervals kept in a field weigh under a kilobyte and give the same records to a later program")
+unittest
+{
+    import mcp.task_fields : TaskField;
+
+    auto f = Fixture.make("packed_field");
+    scope (exit)
+        f.close();
+    const id = f.openText(100);
+    const kept = f.call(Fixture.program(`task.sel = [0, 10, 20, 30, 40, 50, 60].map(n => ({first: n, end: n + 3}));
+        return openLogById(` ~ id ~ `).recordsAt(task.sel).count();`));
+    assert(!kept.isError && valueLine(kept) == "21" && kept.text.canFind(`Saved in task "t": sel`), kept.text);
+    auto run = f.tasks.begin("t");
+    TaskField sel;
+    assert(f.fields.read(run.id, "sel", sel));
+    f.tasks.end(run);
+    assert(sel.bytes < 1024, "packed: " ~ sel.bytes.to!string);
+    const again = f.call(Fixture.program(`return openLogById(` ~ id ~ `).recordsAt(task.sel).count() === 21
+        && task.sel[6].end === 63 ? 1 : 0;`));
+    assert(valueLine(again) == "1", again.text);
 }
 
 @("run_script: the task is asked for: one there is none of says the tasks and how to create one")

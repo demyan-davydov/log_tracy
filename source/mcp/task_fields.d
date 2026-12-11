@@ -3,8 +3,9 @@
 //! of a session, so its limits (a number of fields and their bytes) are of the session. A run commits all
 //! it wrote at once (commit), checked against the versions of the fields it read or wrote blind: a field
 //! another run changed meanwhile refuses the whole commit, and so does a limit or a task let go; nothing
-//! is dropped to make room. Thread-safe, its lock a leaf; it knows no log (a program judges a set against
-//! its log when it reads it).
+//! is dropped to make room. Each value is kept packed (ScriptResult.packed: an array or an object of plain values
+//! as one node of JSON) and weighed so. Thread-safe, its lock a leaf; it knows no log (a program judges a set
+//! against its log when it reads it).
 module mcp.task_fields;
 
 import log_script.script_result : ScriptResult;
@@ -15,7 +16,8 @@ import mcp.task_id : TaskId;
 struct TaskField
 {
     string name;
-    ScriptResult value; //!< as it was written: one value or a structure
+    ScriptResult value; //!< as it was written: one value or a structure, its arrays and objects of plain values packed
+                        //!< (ScriptResult.packed)
     size_t bytes; //!< its weight: what the limit counts
     ulong version_; //!< a stamp of the store, new at each write
 }
@@ -147,8 +149,10 @@ final class TaskFields
 
     //! @brief Applies the writes of `commit` to `task` at once, if every version it saw is still the field's, the
     //! task is not let go and the fields of the session fit their limits after them, or take no more than before;
-    //! else changes nothing. Judged before the values are copied and again after: a big table takes a while to copy,
-    //! outside the lock, and none is copied to be refused
+    //! else changes nothing. Each value is kept packed (ScriptResult.packed: arrays and objects of plain values as
+    //! JSON) and weighed so. Judged before the values of the engine are copied and again after: a big table takes a
+    //! while to copy, outside the lock, and none is copied to be refused (packing writes JSON of plain values alone,
+    //! sharing the others)
     Committed commit(TaskId task, FieldsCommit commit)
     {
         import std.format : format;
@@ -165,17 +169,21 @@ final class TaskFields
                     return Committed(false, format!"the program writes %s fields, the session keeps at most %s: %s"(
                         written.length, _maxFields, makeRoom));
             }
+        // Packed first (cheap: it copies no value of the engine), so that each is weighed as it will be kept
+        auto writes = commit.writes.dup;
+        foreach (ref write; writes)
+            if (!write.deleted)
+                write.value = write.value.packed;
         size_t[] weights;
-        foreach (ref write; commit.writes)
+        foreach (ref write; writes)
             weights ~= write.deleted ? 0 : write.value.bytes + write.name.length;
         {
             _lock.lock();
             scope (exit)
                 _lock.unlock();
-            if (const why = refusal(task, commit.versions, afterWrites(fieldsOf(task), commit.writes, weights)))
+            if (const why = refusal(task, commit.versions, afterWrites(fieldsOf(task), writes, weights)))
                 return Committed(false, why);
         }
-        auto writes = commit.writes.dup;
         foreach (ref write; writes)
             if (!write.deleted)
                 write.value = write.value.compacted;
@@ -585,6 +593,23 @@ unittest
     assert(fields.bytes <= fields.maxBytes);
     assert(fields.commit(task, writing([drop("a"), put("c", big)], ["a": versionOf(fields, task, "a")])).ok,
         "the room of a field deleted counts");
+}
+
+@("TaskFields.commit: an array of plain values is kept packed and weighed so: one that fits only packed is kept")
+unittest
+{
+    ScriptResult[] items;
+    foreach (i; 0 .. 7)
+        items ~= ScriptResult.objectOf(["first", "end"], [numberOf(i * 10), numberOf(i * 10 + 3)]);
+    const selection = ScriptResult.arrayOf(items);
+    assert(selection.bytes > 6 * 1024);
+    auto fields = new TaskFields(100, 1024);
+    const task = TaskId(1);
+    const committed = fields.commit(task, writing([put("sel", cast() selection)]));
+    assert(committed.ok, committed.why);
+    TaskField kept;
+    assert(fields.read(task, "sel", kept) && kept.value.kind == ScriptResult.Kind.packedArray);
+    assert(kept.bytes == kept.value.bytes + "sel".length && kept.bytes < 1024 && fields.bytes == kept.bytes);
 }
 
 @("TaskFields.release: the fields of the task are let go, its commits refused; another task keeps its own")
