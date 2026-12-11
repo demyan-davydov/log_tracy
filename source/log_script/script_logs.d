@@ -2,8 +2,8 @@
 //! are records() (or records(from, to): numbered [from, to)), and its properties are its methods:
 //! number, count, growing, firstRecordNumber, columns (as get_columns writes them), timeKind and
 //! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
-//! UTC; null: as the log says), timeZone() reads it. The host keeps a zone for the next programs
-//! (ScriptHost.zoneGiven), and the log reads its times by it from then on (LogSource.reclock); what
+//! UTC; null: as the log says), timeZone() reads it. The host notes it for the task of the run, which keeps it for
+//! its next programs if the run's fields are saved (ScriptHost.zoneGiven), and the log reads its times by it from then on (LogSource.reclock); what
 //! was read before stays as it was (docs/stories/scripts.md, the clocks of logs). A method of a set
 //! called on a log is a wrong argument that says so; set.log() is the log of a set.
 module log_script.script_logs;

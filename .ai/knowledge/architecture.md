@@ -172,7 +172,7 @@ ptable  ←  ptable_text  ←  ui
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own and for
   windows, which are times), `readingsOf` (the snapshots of the records a value holds, none for windows:
-  `run_script` notes those of what `saved` read as it was kept, and names no range of a log past them,
+  `run_script` notes those of what a field of the task read as it was kept, and names no range of a log past them,
   `mcp/script_logs.keptRead`; a set kept with its query goes on with its log and bounds none),
   `compacted` of a value kept by a caller: sets, scalars, tables and windows, their sets compacted
   (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
@@ -346,11 +346,12 @@ ptable  ←  ptable_text  ←  ui
   function on a thread and a runtime of its own, answering what it returns with the
   caveats of all it asked, or a `ScriptError`), `script_result` (`ScriptResult`: any structure of
   arrays and objects, its leaves values of the engine, texts and booleans; what is answered, kept
-  and read back by `saved`; its weight, logs and compaction; a set that may gain records carries the
+  and read back as a field of the task; its weight, logs and compaction; a set that may gain records carries the
   query it was found by, `RecordNode.rebuiltWith` of its tree with the queries kept it was built on in place of their
   sets of the run), `script_return` (reads what the
   program returned into it before the program ends, its sets computed; refuses what can't be a
-  result, with the path to it, and cycles), `script_api` (what a program calls; a record set of a program is a
+  result, with the path to it, and cycles; a field of the task by the same `Walk`, its own texts, `fieldResult`; the
+  `Snapshot` of a field read, D values alone, that `unchanged` compares it with), `script_api` (what a program calls; a record set of a program is a
   `RecordNode`: a method that gives a set builds on it, one that gives a value runs it (`force` all of
   its records, `counted`, `recordAt`), `set.snapshot()` is the one way to fix it; a predicate is checked
   against the columns where it is written; a set returned is run before the program ends, under its
@@ -369,8 +370,13 @@ ptable  ←  ptable_text  ←  ui
   promise turns an interrupt into a rejection; the stop is looked at after the program too. A
   string of a program is measured before it is copied to D (`stringBytes`) and counted in
   `valueBytes`.
-  `saved(name)` (`log_script/script_saved`) reads a value the host keeps (`ScriptHost.saved`, a delegate: `log_script` knows
-  no store, MCP or session): a set is judged by the log of this run when read
+  The global `task` (`log_script/script_task`) is the task of the run: its fields those the host keeps
+  (`ScriptHost.task`, `TaskHost`: delegates, `log_script` knows no store, MCP, session or version). A field is
+  an accessor read once, as the program first asks (`readField`: it becomes a plain property, its `Snapshot` taken;
+  the state of each field is D's, `FieldState`); what the program wrote is told at its end (`taskWrites`, in
+  `ScriptOutcome.writes`): a field assigned before it was read, one read that changed, one deleted or undefined; a
+  value no field keeps refuses them all, the program still answering. A value kept is read as it was
+  (`log_script/script_kept`, `keptNode`): a set is judged by the log of this run when read
   (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation); one kept
   with its query is that set united with its query over the records written since (`RecordNode.tailOf`:
   every `all` of the tree narrowed to them, so a node built on twice reads them alone; made once a run,
@@ -432,14 +438,14 @@ ptable  ←  ptable_text  ←  ui
   A time of an argument (`momentOf`, `bootNsOf`, `nsOf`), the columns of an argument (`columnsOf`),
   the bound of rows of a table made of every record (`withinTableRows`: `materialize`, `extract`)
   and a table of rows made anew (`tableOfRows`, its array of rows counted) are in `script_kinds`.
-  `saved` rebinds a table of sets like a set (`operations.rebound`, through
+  A field read rebinds a table of sets like a set (`operations.rebound`, through
   `log_algebra/table.withSets`; `eachSet` walks the sets of the cells for `logsOf`).
   `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time
   (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, `count` and `at`,
   their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
   `notPrecededBy`, `notFollowedBy`; `{undecided: true}` is `Verdict.undecided`), `clockOffsets`
   (a table). Windows are answered (`mcp/script_answer`: each kind of value by `mcp/script_answer_kinds`, an array or an object by `mcp/script_answer_structure`; its rows by `AnswerRows` like those of a
-  set and a table) and kept by name like every value. An option true or false of a
+  set and a table) and kept in a field of a task like every value. An option true or false of a
   call is read by `script_api.flagOf`.
   `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
   `{key, group, column, maxSpanMs}`, `gapRuns`; the class `SpanSet` of `script_kinds`, `JsSpans`,
@@ -454,7 +460,7 @@ ptable  ←  ptable_text  ←  ui
   `script_api.optionsOf`. A set of spans of a program is of one log (`SpanSet.onlyLog`, an internal
   fault else); its answer (`mcp/script_answer.valueAnswer`) reads the clock of that log from the
   evaluation of the run (`ClockOf`: the answer is written before it is closed); it is kept by
-  name like a set and read again by `saved` (`operations.rebound`).
+  in a field like a set and read again (`operations.rebound`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
   surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
@@ -483,20 +489,26 @@ ptable  ←  ptable_text  ←  ui
   first, `beforeWaitTo`); `yields`: the ring of a stream read needs its room back, asked by the stop of
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
   a log still loading stops the program at its first value unless `partial` or waited for its records; each log read by the
-  zone given to its file in the session, `mcp/log_zones` (`LogZones`, one per session, by path;
+  zone the program gave its file, else the one its task did, `mcp/log_zones` (`LogZones`, one per task, by path;
   nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
-  app); `open_log` and `list_logs` tell it) and `mcp/script_answer`
+  app); the zones a program gives are its run's (`GivenZones`, `ScriptLogs.givenZones`) until `run_script` saves
+  them with the fields, without the versions of the fields read when it wrote none) and
+  `mcp/script_answer`
   (what was returned or the error as text and data, a structure as an outline and `parts`, within
   one budget of characters, the caveats as notes once; written before the evaluation is closed: a
   set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a session keep between calls
-  is `ScriptSession` (its values and zones); `run_script` keeps what a program returns under the
-  `name` it is given, after its answer is built without an error (`mcp/script_answer.noteSaved`
-  says so), in `mcp/script_values` (`ScriptValues`: the values of a session by name, its lock a
-  leaf, a number and a weight of them limited and none dropped to make room; a set kept compacted
-  (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
+  is `ScriptSession`: its tasks, `mcp/script_tasks` (`ScriptTasks`: a task of a question, its name, goal and zones;
+  a run holds it from `begin`, after its admission, to `end`; closed, its name is free once its last run ends), and
+  their fields, `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
+  with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a set kept
+  compacted (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
   logs it is of), a set that may gain records with its query too (`ScriptResult.follows`, its weight
-  `bytesOfTree`), with `list_values` (stale by `logsOf`: a set, a record or a table of sets of a log
-  closed or read anew) and `forget_value`; it knows no log: a set or a record is judged when read); the records a scanning
+  `bytesOfTree`); it knows no log: a set or a record is judged when read). `run_script` takes a `task`; its
+  `TaskReads` read the fields for the program and note the versions it saw; once its answer is built without an
+  error, what the program wrote and the zones it gave are saved at once by `TaskFields.commit` (versions the same,
+  the task not closed, the limit kept) or none (`mcp/script_answer.noteSaving` says which; `noteRest` how to read
+  the rest of a field returned as it is). `create_task`, `list_tasks` (stale by `logsOf`: a set, a record or a
+  table of sets of a log closed or read anew) and `close_task` are `mcp/task_tools`; the records a scanning
   tool selects, `mcp/record_range` (`RecordQuery.last` is the `to` given less one; `recordsText`
   writes a slice of records as `[#from, #to)`), with its query compiled into the rules of the filters by
   `mcp/query`; arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a

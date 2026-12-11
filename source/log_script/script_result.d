@@ -1,7 +1,7 @@
 //! What a program returns (docs/stories/lazy-engine.md, stage 7): any structure of arrays and
 //! objects of JS, its leaves values of the engine (log_algebra/value), texts and booleans. One
-//! value returned alone is a structure of one leaf. It is what an answer shows, a name keeps and
-//! saved(name) gives back: as it was, but a set kept with its query (follows), which saved(name) gives
+//! value returned alone is a structure of one leaf. It is what an answer shows, a field of a task keeps and
+//! gives back read again: as it was, but a set kept with its query (follows), which a field read gives
 //! with the records its query finds since.
 module log_script.script_result;
 
@@ -29,7 +29,7 @@ struct ScriptResult
     //! counts the program asked for
     EngineValue value;
     //! value of a set that may gain records (log_algebra/node_reading.mayGain: one returned as it was described, a
-    //! slice too): the query it was found by, to go on with as its log grows (saved; one with a slice is found anew);
+    //! slice too): the query it was found by, to go on with as its log grows (a field read; one with a slice is found anew);
     //! null for a list of records (a snapshot(), a set of an operation computed at once) and other values. Kept by a
     //! session and read by its programs at once: its nodes are immutable, and the uses each program counts are its
     //! own (NodeUses)
@@ -93,13 +93,13 @@ struct ScriptResult
                 item.eachValue(each);
     }
 
-    //! @returns whether it is a set kept with its query: saved(name) gives it with the records written since
+    //! @returns whether it is a set kept with its query: a field read gives it with the records written since
     bool follows() const pure nothrow @nogc
     {
         return kind == Kind.value && query !is null;
     }
 
-    //! @brief Calls `each` for every value of the engine in it that saved(name) gives as it was kept: not a set kept
+    //! @brief Calls `each` for every value of the engine in it that a field read gives as it was kept: not a set kept
     //!   with its query (it goes on with its log)
     void eachFixed(scope void delegate(ref const EngineValue) each) const
     {
