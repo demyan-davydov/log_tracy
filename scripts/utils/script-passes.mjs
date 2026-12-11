@@ -134,6 +134,10 @@ async function measure(program, scenario, paths, logStream) {
         await client.ask("initialize", { protocolVersion: "2025-06-18", capabilities: {},
             clientInfo: { name: "script-passes", version: "1" } });
         client.notify("notifications/initialized");
+        // A program runs in a task, of a build that has them
+        const tools = await client.ask("tools/list", {});
+        const task = tools.tools.some((tool) => tool.name === "create_task") ? { task: "passes" } : {};
+        if (task.task) await client.call("create_task", { name: "passes", goal: "the memory of the passes of programs" });
         const ids = [];
         let records = [];
         for (const path of paths.slice(0, scenario.logs)) {
@@ -169,7 +173,7 @@ async function measure(program, scenario, paths, logStream) {
         const started = Date.now();
         const answer = scenario.tool
             ? await client.call(scenario.tool[0], { log: ids[0], ...scenario.tool[1] })
-            : await client.call("run_script", { script: scenario.script });
+            : await client.call("run_script", { ...task, script: scenario.script });
         const seconds = (Date.now() - started) / 1000;
         sampling = false;
         await sampler;

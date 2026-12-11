@@ -4,8 +4,9 @@
 //! lets them go, so that it holds nothing of a stream meanwhile (the waits: mcp/log_waits); a log read again takes the lease's
 //! place, and one not read again is leased for the answer alone (leaseAgain). A log still loading
 //! stops the program unless the call reads what is loaded (partial); and what the answer says of
-//! the logs read (mark); each read by the zone given to its file (mcp/log_zones), and a zone a
-//! program gives kept there (giveZone); whether the ring of a stream read needs its room back
+//! the logs read (mark); each read by the zone its task gave its file (mcp/log_zones), or the one the program
+//! gave it (giveZone), noted for the task until run_script saves it (givenZones); whether the ring of a stream read
+//! needs its room back
 //! (yields, asked by the stop of the run from any thread). Its errors are of the engine (CoreException), told from the types of
 //! SessionLogs, never from their text. Used by the thread of the script while it runs, by the
 //! thread of the call after it; closed on every path (docs/stories/scripts.md, stage 2).
@@ -18,7 +19,7 @@ import core.time : Duration;
 import log_algebra.log_ref : LogReading;
 import mcp.agent_scans : AgentScans;
 import mcp.log_waits : LogWaits;
-import mcp.log_zones : LogZones, utcText;
+import mcp.log_zones : GivenZone, GivenZones, LogZones, utcText;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.session : ToolResult;
 import std.typecons : Nullable;
@@ -36,6 +37,10 @@ struct ScriptLog
 //! The most logs one program may open (openLog)
 enum size_t maxOpenedByProgram = 8;
 
+//! The zones given by programs so far, of every run: a test of a call on another thread knows by it that its
+//! program got that far. One of the process: right while the D tests run on one thread (dub.sdl, unittest)
+version (unittest) package shared size_t zonesGiven;
+
 //! @brief The logs of one run. Not thread-safe but yields(): the thread of the script opens them,
 //! the thread of the call reads them once the script's has ended
 final class ScriptLogs
@@ -50,6 +55,7 @@ final class ScriptLogs
 
     private SessionLogs _logs;
     private LogZones _zones;
+    private GivenZones _given; // the zones the program gave the files
     private bool _partial;
     private bool delegate() _cancelled;
     private ScriptLog[] _opened; // in the order they were opened
@@ -62,7 +68,7 @@ final class ScriptLogs
     private shared Watched _watched; // the records of _opened, for yields() alone: read without a lock; null: none
     private Nullable!LogInfo _loading; // the log whose load stopped the program
 
-    //! @param zones - given to the files of logs: each is read by its own; null: none is
+    //! @param zones - the task gave the files of logs: each is read by its own; null: none is
     //! @param partial - a log still loading is read as far as it is loaded
     //! @param cancelled - of the call: stops a wait for the store's thread; null: never
     //! @param home - of the user, for a path starting with ~
@@ -213,7 +219,7 @@ final class ScriptLogs
             {
                 // closed or the store busy: said as it was when opened
             }
-            const zone = _zones is null ? Nullable!int.init : _zones.of(info.path);
+            const zone = zoneOf(info.path);
             JSONValue one = ["log": JSONValue(cast(long) info.id.toInt), "path": JSONValue(info.path),
                 "records": JSONValue(cast(long) info.state.records)];
             string line = format!"Opened log %s: %s, %s"(info.id.toInt, info.path,
@@ -232,8 +238,8 @@ final class ScriptLogs
             result.structured["opened"] = list;
     }
 
-    //! @brief Keeps the zone `minutes` a program gave the log `log` (null: lets it go) for the file
-    //! of the log, as the run read it (log_script ScriptHost.zoneGiven)
+    //! @brief Notes the zone `minutes` a program gave the log `log` (null: lets it go) for the file of the log, as
+    //! the run read it (log_script ScriptHost.zoneGiven): the run reads it so, its task once run_script saves it
     //! @throws CoreException (internal) for a log the run didn't read: the program names a set of it
     void giveZone(DocumentId log, Nullable!int minutes)
     {
@@ -243,8 +249,29 @@ final class ScriptLogs
         auto opened = find(log);
         if (named is null && opened is null)
             throw internalFault("setTimeZone", "log " ~ log.toString ~ " was not named by the program");
-        if (_zones !is null)
-            _zones.give(named !is null ? named.path : opened.info.path, minutes);
+        const path = named !is null ? named.path : opened.info.path;
+        version (unittest)
+        {
+            import core.atomic : atomicOp;
+
+            atomicOp!"+="(zonesGiven, 1);
+        }
+        _given.give(path, minutes);
+    }
+
+    //! @returns the zones the program gave the files of logs, null letting one go; in the order first given
+    const(GivenZone)[] givenZones() const
+    {
+        return _given.all;
+    }
+
+    // The zone of the file `path`: given by the program, else by the task; null: none
+    private Nullable!int zoneOf(string path) const
+    {
+        Nullable!int given;
+        if (_given.find(path, given))
+            return given;
+        return _zones is null ? Nullable!int.init : (cast() _zones).of(path);
     }
 
     // The clock of the file `path`: by the zone given to it, else as the log says
@@ -252,7 +279,7 @@ final class ScriptLogs
     {
         import log_algebra.clock : LogClock;
 
-        const zone = _zones is null ? Nullable!int.init : _zones.of(path);
+        const zone = zoneOf(path);
         return zone.isNull ? LogClock.init : LogClock.zoned(zone.get);
     }
 

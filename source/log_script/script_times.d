@@ -204,7 +204,7 @@ version (unittest)
     ScriptOutcome runOver(RecordStore[DocumentId] stores, string code, ScriptLimits limits = ScriptLimits.init)
     {
         auto t = TestEvaluation(stores);
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0, null), limits);
+        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0), limits);
     }
 
     // The windows the program returned, as pairs of ns [from, end) as a program sees them

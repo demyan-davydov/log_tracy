@@ -6,22 +6,18 @@
 module mcp.log_tools;
 
 import mcp.jobs : Jobs;
-import mcp.log_zones : LogZones, utcText;
 import mcp.logs : goesOn, goneText, LogInfo, SessionLogs, TabInfo, loadProgress, secondsLeft, secondsText;
 import mcp.record_range : rangesData;
 import log_core.log_format : ColumnInfo;
 import mcp.session : Tool, ToolResult;
 import std.json : JSONValue;
-import std.typecons : Nullable;
 import utils.interval_set : Interval;
 
 //! @returns the tools over the logs of `logs`; closing a log cancels its jobs of `jobs`, then
 //!   tells `closed`
 //! @param home - the home folder of the user, for paths starting with ~
 //! @param closed - told of a log closed: what the session keeps of it goes; null: nobody
-//! @param zones - given to the files of logs, told with each log; null: none
-Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log) closed = null,
-    LogZones zones = null)
+Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log) closed = null)
 {
     import mcp.arguments : Arguments;
     import mcp.session : CallContext, ToolAnnotations, ToolResult;
@@ -43,7 +39,6 @@ Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log
             auto args = Arguments(arguments, ["path"]);
             const info = logs.open(args.path("path", home));
             auto result = ToolResult(summaryText(info), logData(info));
-            tellZone(result, info, zones);
             logs.markSaid(result, info);
             return result;
         },
@@ -69,7 +64,6 @@ Tool[] logTools(SessionLogs logs, Jobs jobs, string home, void delegate(uint log
             foreach (ref info; logs.list)
             {
                 auto one = ToolResult(summaryText(info), logData(info));
-                tellZone(one, info, zones);
                 logs.markSaid(one, info);
                 texts ~= one.text;
                 items ~= one.structured;
@@ -177,16 +171,6 @@ string summaryText(in LogInfo info)
     return text;
 }
 
-// Adds to the summary `result` of the log `info` the zone given to its file, if one was
-private void tellZone(ref ToolResult result, const ref LogInfo info, LogZones zones)
-{
-    const zone = zones is null ? Nullable!int.init : zones.of(info.path);
-    if (zone.isNull)
-        return;
-    result.text ~= "\nTime zone: " ~ utcText(zone.get) ~ ", given in this session by a program (setTimeZone)";
-    result.structured["timeZoneMinutes"] = zone.get;
-}
-
 // The output schema of a log summary
 // The data of list_logs: the logs of the session, the tabs of the user while shared
 private JSONValue listSchema()
@@ -272,7 +256,6 @@ private JSONValue logSchema()
         "progress": {"type": "number"}, "records": {"type": "integer"},
         "live": {"type": "boolean"}, "goneBefore": {"type": "integer"},
         "elapsedSeconds": {"type": "number"}, "remainingSeconds": {"type": "number"},
-        "timeZoneMinutes": {"type": "integer"},
         "error": {"type": "string"},
         "columns": {"type": "array", "items": {"type": "string"}},
         "attachments": {"type": "integer"}, "renumbered": {"type": "boolean"},
@@ -483,7 +466,6 @@ version (unittest)
         DocumentStore store;
         SessionLogs logs;
         Jobs jobs;
-        LogZones zones;
         Tool[] tools;
 
         static Fixture make(AppState state = null)
@@ -498,8 +480,7 @@ version (unittest)
             f.logs = new SessionLogs(f.store, new DirectStoreThread,
                 (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice), null, state);
             f.jobs = new Jobs(new AgentScans(1));
-            f.zones = new LogZones;
-            f.tools = logTools(f.logs, f.jobs, "/home/u", null, f.zones);
+            f.tools = logTools(f.logs, f.jobs, "/home/u");
             return f;
         }
 
@@ -596,49 +577,6 @@ unittest
     auto log = listed.structured["logs"][0];
     assert(log["log"].integer == id && log["status"].str == "loaded" && log["records"].integer == 3);
     assert(log["progress"].floating == 1 && log["format"]["id"].str.length && log["columns"].array.length);
-}
-
-@("open_log: the zone given to the file of a log in the session, none if none was")
-unittest
-{
-    import std.algorithm.searching : canFind;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-    import std.typecons : Nullable;
-
-    auto f = Fixture.make();
-    scope (exit)
-        f.store.closeAll();
-    const path = writeLog("zoned.log", cast(const(ubyte)[]) "one\n");
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    const plain = call(f.tools, "open_log", `{"path": "` ~ path ~ `"}`);
-    assert(!plain.text.canFind("Time zone") && "timeZoneMinutes" !in plain.structured.object, plain.text);
-    f.zones.give(path, Nullable!int(-150));
-    const opened = call(f.tools, "open_log", `{"path": "` ~ path ~ `"}`);
-    assert(opened.text.canFind("\nTime zone: UTC-02:30, given in this session by a program (setTimeZone)"), opened.text);
-    assert(opened.structured["timeZoneMinutes"].integer == -150);
-}
-
-@("list_logs: the zone given to the file of each log in the session")
-unittest
-{
-    import std.algorithm.searching : canFind;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-    import std.typecons : Nullable;
-
-    auto f = Fixture.make();
-    scope (exit)
-        f.store.closeAll();
-    const path = writeLog("zoned.log", cast(const(ubyte)[]) "one\n");
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    call(f.tools, "open_log", `{"path": "` ~ path ~ `"}`);
-    f.zones.give(path, Nullable!int(330));
-    const listed = call(f.tools, "list_logs");
-    assert(listed.text.canFind("Time zone: UTC+05:30") && listed.structured["logs"][0]["timeZoneMinutes"].integer == 330,
-        listed.text);
 }
 
 @("list_logs and close_log: no logs, a log closed")

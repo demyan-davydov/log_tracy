@@ -6,8 +6,9 @@
 //! aggregates in script_tables.
 //!
 //! The run's state takes two more cares of its own: the memory of what its trees computed (TreeCache: counted
-//! as the program's, dropped for what it holds) and the logs let go before a wait (letLogsGo). The values saved
-//! before, read again (saved), are script_saved's: the run keeps the queries it read (KeptQueries).
+//! as the program's, dropped for what it holds) and the logs let go before a wait (letLogsGo). The task of the run,
+//! its fields read and written, is script_task's; a value kept, read again, script_kept's: the run keeps the queries
+//! it read (KeptQueries).
 module log_script.script_api;
 
 import core.time : Duration;
@@ -26,7 +27,8 @@ import log_algebra.predicate : Predicate;
 import log_algebra.table : Table;
 import log_algebra.value : RecordRef;
 import log_script.script_result : ScriptResult;
-import log_script.script_saved : KeptQueries, savedFunction;
+import log_script.script_kept : KeptQueries;
+import log_script.script_task : installTask, TaskState;
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
@@ -92,12 +94,12 @@ package struct ScriptRun
     NodeUses uses;
     private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
     private size_t _cacheKept; // of those, of the numbers snapshot() made sets of: they live on past the cache
-    ScriptResult delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
+    TaskState task; //!< the task of the run: its fields (ScriptHost.task)
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
     DocumentId delegate(string path) openLog; //!< opens a log (ScriptHost.openLog); may be null
     bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
-    KeptQueries queries; //!< the sets kept as queries the run read (saved)
+    KeptQueries queries; //!< the sets kept as queries the run read (the fields of its task)
     //! the trees of the first or last time since boot of a set (script_kinds.bootEdge), by the set and the column and
     //! the end: built and counted in `uses` once a set, however often a program asks
     Rebindable!(const RecordNode)[string][const(RecordNode)] bootEdges;
@@ -185,9 +187,9 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!colFunction("col");
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
-    context.setGlobalFunction!savedFunction("saved");
     context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");
     context.setGlobalFunction!timeWindowFunction("timeWindow");
+    installTask(context, run);
 }
 
 // Every call of a program goes through here, its errors named by it. A wrong argument is an

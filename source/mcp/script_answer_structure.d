@@ -156,7 +156,7 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
     {
         data["truncated"] = true;
         text ~= "
-Not all is shown: return less, or keep it with `name` and read it in parts with saved(name)";
+Not all is shown: return less, or keep it in a field (task.x = ...) and read it in parts";
     }
     return ToolResult(text, data);
 }

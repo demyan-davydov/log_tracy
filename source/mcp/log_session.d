@@ -13,11 +13,11 @@ import mcp.findings : Finding, Findings;
 import mcp.jobs : Jobs;
 import mcp.logs : OpenDocument, SessionLogs;
 import mcp.run_script : ScriptSettings;
-import mcp.script_values : ScriptValues;
+import mcp.script_tasks : ScriptTasks;
+import mcp.task_fields : TaskFields;
 import mcp.counts : CountStates, maxGroupsDefault;
 import mcp.store_thread : StoreThread;
 import mcp.session : CallObserver, McpSession, MessageSink, ServerInfo, StartCall;
-import mcp.log_zones : LogZones;
 import mcp.session_status : SessionStatus;
 import core.time : Duration, seconds;
 import std.datetime.timezone : TimeZone;
@@ -68,7 +68,8 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
     ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the "
     ~ "findings in the app, and list_findings recalls them later. A long search or count answers what it "
     ~ "has so far: call it again with the same arguments to go on. A question a few calls would answer may be one "
-    ~ "program of run_script over the record sets of the logs. Once the user shares the state of the app, "
+    ~ "program of run_script over the record sets of the logs, run in a task of the question (create_task): what "
+    ~ "its programs keep is in the fields of the task. Once the user shares the state of the app, "
     ~ "list_logs shows the user's tabs too: their logs, filters, search and the records selected.";
 
 //! @brief One session over the logs: give it the messages received (receive), end it once
@@ -80,7 +81,8 @@ final class LogSession
     private Jobs _jobs;
     private CountStates _counts; // what the counts that may go on leave for the next ones
     private Findings _findings;
-    private ScriptValues _values; // what run_script kept, by name
+    private TaskFields _fields; // of the tasks of run_script
+    private ScriptTasks _tasks;
     private SessionStatus _status; // null: none kept
     private bool _clientTold; // to _status
 
@@ -94,7 +96,7 @@ final class LogSession
         import mcp.log_tools : logTools;
         import mcp.read_records : readRecordsTool;
         import mcp.run_script : runScriptTool, ScriptSession;
-        import mcp.script_values : scriptValueTools;
+        import mcp.task_tools : taskTools;
         import mcp.search : searchTool;
         import mcp.time_range : timeRangeTool;
 
@@ -102,8 +104,8 @@ final class LogSession
         _jobs = new Jobs(server.scans, server.idle);
         _counts = new CountStates;
         _findings = new Findings;
-        _values = new ScriptValues;
-        auto zones = new LogZones; // of this session alone
+        _fields = new TaskFields;
+        _tasks = new ScriptTasks(_fields);
         _status = status;
         if (status !is null)
         {
@@ -124,14 +126,14 @@ final class LogSession
             sink = new StatusSink(sink, this);
         }
         auto counts = _counts;
-        auto tools = logTools(_logs, _jobs, server.home, (uint log) { counts.forget(log); }, zones)
+        auto tools = logTools(_logs, _jobs, server.home, (uint log) { counts.forget(log); })
             ~ readRecordsTool(_logs, server.zone)
             ~ searchTool(_logs, _jobs, server.zone, server.wait)
             ~ timeRangeTool(_logs, _jobs, server.zone, server.wait)
             ~ countByTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ topMessagesTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
             ~ attachmentTools(_logs, server.home) ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_values, zones), server.home) ~ scriptValueTools(_logs, _values);
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_tasks, _fields), server.home) ~ taskTools(_logs, _tasks, _fields);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
     }
@@ -342,7 +344,8 @@ unittest
         (string path, FormatChoice choice) => cast(Document) null, scans, "1.2.3");
     assert(server.info.name == "log-tracy" && server.info.version_ == "1.2.3");
     assert(server.info.instructions.canFind("open_log") && server.info.instructions.canFind("add_finding")
-        && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script"));
+        && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
+        && server.info.instructions.canFind("create_task"));
     version (Windows)
         assert(server.home == environment.get("USERPROFILE", ""));
     else
@@ -350,7 +353,7 @@ unittest
     assert(server.zone is LocalTime() && server.scans is scans && server.open !is null);
 }
 
-@("LogSession: its tools are those over the logs, the counts, time_range, the attachments, the findings, run_script and its values")
+@("LogSession: its tools are those over the logs, the counts, time_range, the attachments, the findings, run_script and its tasks")
 unittest
 {
     import domain.document : Document;
@@ -390,9 +393,9 @@ unittest
     synchronized (sink)
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
-    assert(names == ["add_finding", "close_log", "count_by", "forget_value", "get_columns", "list_attachments",
-        "list_findings", "list_logs", "list_values", "open_log", "read_records", "remove_finding", "run_script",
-        "save_attachment", "search", "time_range", "top_messages"], names.to!string);
+    assert(names == ["add_finding", "close_log", "close_task", "count_by", "create_task", "get_columns",
+        "list_attachments", "list_findings", "list_logs", "list_tasks", "open_log", "read_records", "remove_finding",
+        "run_script", "save_attachment", "search", "time_range", "top_messages"], names.to!string);
 }
 
 @("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")
