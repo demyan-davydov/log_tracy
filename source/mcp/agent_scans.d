@@ -367,6 +367,19 @@ final class AgentScans : ScanTurns
         return true;
     }
 
+    version (unittest)
+    {
+        //! @returns the runs admitted now: a test of what runs inside the queue
+        size_t admittedForTest() nothrow
+        {
+            try
+                synchronized (_lock)
+                    return _active;
+            catch (Exception)
+                assert(false);
+        }
+    }
+
     private void leave()
     {
         synchronized (_lock)

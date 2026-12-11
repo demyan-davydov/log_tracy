@@ -674,20 +674,25 @@ final class SessionLogs
     // Lets `hold` go for good: the session has it no more. Now, if the store's thread takes it
     // in time; else (a modal loop of the window, a server that restarts, the session ending) once
     // it has the time
+    // An error of a document as it closes is swallowed, now or later: nobody is left to tell, and the caller's answer
+    // and the logs it lets go after this one are not to be lost to it
     private void letGo(DocumentHold hold)
     {
         import core.atomic : atomicLoad;
 
+        void close() nothrow
+        {
+            try
+                _store.release(hold);
+            catch (Exception)
+            {
+            }
+        }
+
         try
-            _thread.run({ _store.release(hold); }, () => atomicLoad(_refused));
+            _thread.run({ close(); }, () => atomicLoad(_refused));
         catch (StoreUnavailable)
-            _thread.later(() nothrow {
-                try
-                    _store.release(hold);
-                catch (Exception) // of a document as it closes: nobody is left to tell
-                {
-                }
-            });
+            _thread.later(&close);
     }
 
     // The logs now to onChanged; under the lock
