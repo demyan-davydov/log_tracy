@@ -16,9 +16,9 @@ enum string askToShare = "ask them to turn on sharing on the MCP Server page of 
 //! The records selected in the tables of a tab, a part of them: from a record on, so many intervals at most
 struct SharedSelection
 {
-    const(Interval)[] intervals; /// ascending, of the records from the one asked on
-    bool more; /// records after them are selected too: asked from the end of the last, the next part
-    size_t count; /// of the records selected from the one asked on (the rows not walked each counted as one)
+    const(Interval)[] intervals; /// ascending
+    bool hasMore; /// records after them are selected too: those intervals were not walked
+    size_t count; /// of the records selected (the rows not walked each counted as one)
     bool hasCurrent; /// a row of its tables is current: the one the user picked last
     size_t current; /// its record
 }
@@ -46,11 +46,10 @@ interface AppState
     SharedTab[] tabs(size_t selected);
 
     //! @brief The records selected in the tab of the log `log`, of it alone. On the store's thread; its tables walk
-    //!   the rows of the part only (a row found by its record)
-    //! @param fromRecord - the first record of the part: the end of the last interval of the part before
+    //!   the rows of those intervals only
     //! @param max - intervals at most; 0: none, the current row and the count only
     //! @returns false if no tab has that log
-    bool selection(uint log, size_t fromRecord, size_t max, out SharedSelection part);
+    bool selection(uint log, size_t max, out SharedSelection part);
 }
 
 version (unittest)
@@ -62,7 +61,7 @@ version (unittest)
         private shared bool _on;
         SharedTab[] all;
         size_t[] asked; /// `selected` of each call of tabs()
-        size_t[2][] parts; /// the record and the most intervals of each call of selection()
+        size_t[] parts; /// the most intervals of each call of selection()
 
         bool sharing() nothrow
         {
@@ -77,49 +76,43 @@ version (unittest)
             SharedTab[] cut;
             foreach (tab; all)
             {
-                tab.selection = selected ? partOf(tab.selection, 0, selected) : SharedSelection.init;
+                tab.selection = selected ? partOf(tab.selection, selected) : SharedSelection.init;
                 cut ~= tab;
             }
             return cut;
         }
 
-        bool selection(uint log, size_t fromRecord, size_t max, out SharedSelection part)
+        bool selection(uint log, size_t max, out SharedSelection part)
         {
-            parts ~= [fromRecord, max];
+            parts ~= max;
             foreach (ref tab; all)
                 if (tab.log == log)
                 {
-                    part = partOf(tab.selection, fromRecord, max);
+                    part = partOf(tab.selection, max);
                     return true;
                 }
             return false;
         }
 
-        // Of the selection `whole`, the part from the record `fromRecord`, `max` intervals at most; from the first
-        // record, its count as given
-        private static SharedSelection partOf(const SharedSelection whole, size_t fromRecord, size_t max)
+        // Of the selection `whole`, `max` intervals at most, its count as given
+        private static SharedSelection partOf(const SharedSelection whole, size_t max)
         {
-            import std.algorithm.comparison : maxOf = max;
-
             SharedSelection part;
             part.hasCurrent = whole.hasCurrent;
             part.current = whole.current;
             Interval[] taken;
             foreach (interval; whole.intervals)
             {
-                if (interval.last < fromRecord)
-                    continue;
-                const piece = Interval(maxOf(interval.first, fromRecord), interval.last);
-                part.count += piece.length;
+                part.count += interval.length;
                 if (taken.length < max)
-                    taken ~= piece;
+                    taken ~= interval;
                 else
-                    part.more = true;
+                    part.hasMore = true;
             }
             part.intervals = taken;
-            part.more = part.more || whole.more;
-            if (fromRecord == 0 && whole.count > part.count)
-                part.count = whole.count; // given whole: records past the intervals told counted too
+            part.hasMore = part.hasMore || whole.hasMore;
+            if (whole.count > part.count)
+                part.count = whole.count; // records past the intervals told counted too
             return part;
         }
 

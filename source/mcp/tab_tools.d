@@ -7,12 +7,12 @@ module mcp.tab_tools;
 
 import mcp.log_summary : grouped, logData, logSchema, summaryText;
 import mcp.logs : SessionLogs;
-import mcp.session_tabs : TabInfo;
+import mcp.session_tabs : SessionTabs, TabInfo;
 import mcp.session : Tool, ToolResult;
 import std.json : JSONValue;
 import utils.interval_set : Interval;
 
-//! The most anchors of a tab list_tabs names; a program reads them all (tab(id).anchors())
+//! The most anchors of a tab list_tabs names; a program reads more (tab(id).anchorIndexes())
 private enum size_t anchorsListed = 20;
 private enum size_t intervalsListed = 20; // of the records selected in a tab
 
@@ -29,7 +29,9 @@ Tool[] tabTools(SessionLogs logs)
             ~ "the log of each with its id and summary (format, how far it loaded, its columns), its filters, "
             ~ "markers and search in words, the records the user selected and anchored. A program takes the log of "
             ~ "a tab by its id, numbered as the user sees it: openLogById(7); tab(7).filter() is the condition of "
-            ~ "the tab's filter, tab(7).selected() and tab(7).anchors() its records (the log taken), tab(7).selectedIndexes() the intervals selected and tab(7).activeIndex() the record picked last (numbers only: nothing taken). Reading the tabs takes no log.",
+            ~ "the tab's filter, tab(7).selectedIndexes() and tab(7).anchorIndexes() the intervals of the records "
+            ~ "selected and anchored, tab(7).activeIndex() the record picked last, openLogById(7).recordsAt(intervals) "
+            ~ "their records. Reading the tabs takes no log.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: listSchema,
         annotations: ToolAnnotations(true, false, true),
@@ -73,7 +75,7 @@ private JSONValue listSchema()
     tab["properties"]["search"] = JSONValue(["type": "string"]);
     tab["properties"]["selected"] = parseJSON(`{"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}`);
     tab["properties"]["selectedCount"] = JSONValue(["type": "integer"]);
-    tab["properties"]["selectedMore"] = JSONValue(["type": "boolean"]);
+    tab["properties"]["selectedHasMore"] = JSONValue(["type": "boolean"]);
     tab["properties"]["current"] = JSONValue(["type": "integer"]);
     tab["properties"]["anchors"] = parseJSON(`{"type": "array", "items": {"type": "integer"}}`);
     tab["properties"]["anchorCount"] = JSONValue(["type": "integer"]);
@@ -98,9 +100,10 @@ private string tabText(const ref TabInfo tab)
     if (search !is null)
         text ~= "\nSearch of the tab (what it highlights): " ~ search;
     const selection = tab.tab.selection;
-    if (selection.more)
+    if (selection.hasMore)
         text ~= format!("\nSelected: %s records; the first intervals: %s and more: tab(id).selectedIndexes() gives "
-            ~ "them all, a part at a time")(grouped(selection.count), intervalsText(selection.intervals));
+            ~ "up to %s intervals (hasMore if there are more)")(grouped(selection.count),
+            intervalsText(selection.intervals), SessionTabs.intervalsLimit);
     else if (selection.intervals.length)
         text ~= format!"\nSelected: %s (%s records)"(intervalsText(selection.intervals), grouped(selection.count));
     if (selection.hasCurrent)
@@ -110,7 +113,8 @@ private string tabText(const ref TabInfo tab)
     {
         text ~= format!"\nAnchors: %(#%s, %)"(anchors.length > anchorsListed ? anchors[0 .. anchorsListed] : anchors);
         if (anchors.length > anchorsListed)
-            text ~= format!" and %s more (tab(id).anchors() gives them all)"(anchors.length - anchorsListed);
+            text ~= format!" and %s more (tab(id).anchorIndexes() gives up to %s intervals, hasMore if there are more)"(
+                anchors.length - anchorsListed, SessionTabs.intervalsLimit);
     }
     return text;
 }
@@ -147,8 +151,8 @@ private JSONValue tabData(const ref TabInfo tab)
     const selection = tab.tab.selection;
     data["selected"] = rangesData(selection.intervals);
     data["selectedCount"] = cast(long) selection.count;
-    if (selection.more)
-        data["selectedMore"] = true;
+    if (selection.hasMore)
+        data["selectedHasMore"] = true;
     if (selection.hasCurrent)
         data["current"] = cast(long) selection.current;
     const anchors = sortedAnchors(tab);
@@ -297,15 +301,15 @@ unittest
     Interval[] selected;
     foreach (i; 0 .. 30)
         selected ~= Interval(i * 10, i * 10 + 1);
-    state.all = [SharedTab(tab.docId.toInt, path, true, null, null, SharedSelection(selected, more: true, count: 100_000,
+    state.all = [SharedTab(tab.docId.toInt, path, true, null, null, SharedSelection(selected, hasMore: true, count: 100_000,
         hasCurrent: true, current: 191))];
     state.share(true);
     const listed = call(f.tools, "list_tabs");
     assert(listed.text.canFind("\nSelected: 100,000 records; the first intervals: [0, 2), [10, 12)"), listed.text);
-    assert(listed.text.canFind(", [190, 192) and more: tab(id).selectedIndexes() gives them all, a part at a time"),
+    assert(listed.text.canFind(", [190, 192) and more: tab(id).selectedIndexes() gives up to "),
         listed.text);
     auto data = listed.structured["tabs"][0];
-    assert(data["selected"].array.length == 20 && data["selectedMore"].boolean, data.toString);
+    assert(data["selected"].array.length == 20 && data["selectedHasMore"].boolean, data.toString);
     assert(state.asked == [20], "the window asked for the intervals listed only");
     assert(listed.text.canFind("\nCurrent: #191, the record picked last") && data["current"].integer == 191, listed.text);
 }
@@ -331,7 +335,7 @@ unittest
             return null;
         }
 
-        bool selection(uint log, size_t fromRecord, size_t max, out SharedSelection part)
+        bool selection(uint log, size_t max, out SharedSelection part)
         {
             return false;
         }

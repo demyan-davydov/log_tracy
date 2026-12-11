@@ -22,7 +22,7 @@ import mcp.agent_scans : AgentScans;
 import mcp.log_waits : LogWaits;
 import mcp.log_zones : GivenZone, GivenZones, LogZones, utcText;
 import log_core.rule_filter : FilterSet;
-import log_script.script_tabs : TabHost, TabPart, TabRecords;
+import log_script.script_tabs : TabHost, TabPart;
 import mcp.session_tabs : SessionTabs;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.task_id : TaskId;
@@ -200,42 +200,27 @@ final class ScriptLogs : TabHost
         return asked("filter", tabUsage, () => _logs.userTabs.rules(tab, _cancelled));
     }
 
-    //! The records selected in a tab from a record on, a part, its log not taken (TabHost.selection)
-    TabPart selection(DocumentId tab, size_t fromRecord)
+    //! The records selected in a tab, SessionTabs.intervalsLimit intervals at most (TabHost.selection)
+    TabPart selection(DocumentId tab)
     {
-        const part = asked("selectedIndexes", tabUsage, () => _logs.userTabs.selection(tab, fromRecord,
-            SessionTabs.selectionPart, _cancelled));
-        return TabPart(part.intervals, part.more, part.count);
+        const part = asked("selectedIndexes", tabUsage, () => _logs.userTabs.selection(tab, SessionTabs.intervalsLimit,
+            _cancelled));
+        return TabPart(part.intervals, part.hasMore, part.count);
     }
 
-    //! The record of the current row of a tab, its log not taken (TabHost.current)
+    //! The records anchored in a tab, SessionTabs.intervalsLimit intervals at most (TabHost.anchors)
+    TabPart anchors(DocumentId tab)
+    {
+        return intervalsOf(asked("anchorIndexes", tabUsage, () => _logs.userTabs.anchors(tab, _cancelled)),
+            SessionTabs.intervalsLimit);
+    }
+
+    //! The record of the current row of a tab (TabHost.current)
     bool current(DocumentId tab, out size_t record)
     {
-        const part = asked("activeIndex", tabUsage, () => _logs.userTabs.selection(tab, 0, 0, _cancelled));
+        const part = asked("activeIndex", tabUsage, () => _logs.userTabs.selection(tab, 0, _cancelled));
         record = part.current;
         return part.hasCurrent;
-    }
-
-    //! The records of a tab, its log taken for the task of the run (TabHost.takeRecords)
-    TabPart takeRecords(DocumentId tab, TabRecords which)
-    {
-        const op = which == TabRecords.selected ? "selected" : "anchors";
-        TabPart found;
-        if (which == TabRecords.selected)
-        {
-            const part = asked(op, tabUsage, () => _logs.userTabs.selection(tab, 0, SessionTabs.selectionPart,
-                _cancelled));
-            found = TabPart(part.intervals, part.more, part.count);
-        }
-        else
-        {
-            Interval[] anchors;
-            foreach (record; asked(op, tabUsage, () => _logs.userTabs.anchors(tab, _cancelled)))
-                anchors ~= Interval(record, record);
-            found = TabPart(anchors, false, anchors.length);
-        }
-        asked(op, tabUsage, () => _logs.take(tab.toInt, _task, _cancelled)); // its records are read by the program
-        return found;
     }
 
     private enum tabUsage = "the id of a tab of the user, as list_tabs gives it";
@@ -617,6 +602,36 @@ final class ScriptLogs : TabHost
             opened.held = false;
         }
     }
+}
+
+//! @returns the records `records` (ascending, as SessionTabs.anchors gives them) as intervals, adjacent ones joined,
+//!   `max` intervals at most: past them, hasMore; count, all of them
+package TabPart intervalsOf(const(size_t)[] records, size_t max)
+{
+    Interval[] intervals;
+    bool hasMore;
+    foreach (record; records)
+        if (intervals.length && intervals[$ - 1].last + 1 == record)
+            intervals[$ - 1].last = record;
+        else if (intervals.length && intervals[$ - 1].last >= record)
+            continue; // once
+        else if (intervals.length < max)
+            intervals ~= Interval(record, record);
+        else
+        {
+            hasMore = true;
+            break;
+        }
+    return TabPart(intervals, hasMore, records.length);
+}
+
+@("intervalsOf: records as intervals, adjacent ones joined; past the most, hasMore; all of them counted")
+unittest
+{
+    assert(intervalsOf([2, 3, 4, 9, 11, 12], 9) == TabPart([Interval(2, 4), Interval(9, 9), Interval(11, 12)], false, 6));
+    assert(intervalsOf([2, 3, 9, 11], 2) == TabPart([Interval(2, 3), Interval(9, 9)], true, 4));
+    assert(intervalsOf([2, 3, 4], 1) == TabPart([Interval(2, 4)], false, 3), "joined: one interval, none more");
+    assert(intervalsOf(null, 5) == TabPart.init);
 }
 
 // The records [from, to) computed over, and [nowFrom, nowTo) the log has now if they are others

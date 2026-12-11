@@ -1,7 +1,8 @@
 //! The logs of a program: a log (Log), not a set of its records, of a task. openLog(path) opens a file, its format
 //! detected, openLog(path, format) in the format of that id; openLogById(id) takes the log of that id (a tab of the
 //! user, a log of a task); the host holds each for the task of the run (ScriptHost.openLog, openLogById). Its records
-//! are records() (or records(from, to): numbered [from, to)), and its properties are its methods:
+//! are records() (or records(from, to): numbered [from, to); recordsAt(intervals): those of an array of {first, end},
+//! as tab(id).selectedIndexes() gives them), and its properties are its methods:
 //! id, count, growing, firstRecordNumber, columns (id, title, kind, time, values), timeKind and
 //! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
 //! UTC; null: as the log says), timeZone() reads it. The host notes it for the task of the run, which keeps it for
@@ -139,6 +140,63 @@ package Value logRecordsMethod(Context context, ref JsLog self, scope Value[] ar
         run.logs.outline(self.id, "records");
         auto whole = RecordNode.all(LogRef(self.id, 0));
         return records(context, run, args.length == 0 ? whole : numbered(run, whole, args, usage));
+    });
+}
+
+//! The most intervals recordsAt takes: a set of more is built of where() or of a set before. A trial value
+enum size_t maxRecordsAtIntervals = 10_000;
+
+// The records of a log in the intervals of an array of {first, end} (numbered [first, end) each), in any order,
+// overlapping or not: one set, their union
+package Value recordsAtMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    import std.algorithm.sorting : sort;
+    import std.format : format;
+    import utils.interval_set : Interval;
+
+    return guarded(context, "recordsAt", (ref ScriptRun run) {
+        enum usage = "log.recordsAt(tab(7).selectedIndexes()), log.recordsAt([{first: 10, end: 20}]): the records "
+            ~ "numbered [first, end) of each interval";
+        if (args.length != 1 || !args[0].isArray)
+            throw badArgument("recordsAt", "it takes one array of intervals, {first, end} each", usage);
+        auto given = args[0];
+        const n = cast(size_t) given.length;
+        if (n > maxRecordsAtIntervals)
+            throw badArgument("recordsAt", format!"%s intervals given: it takes %s at most"(n, maxRecordsAtIntervals),
+                usage);
+        Interval[] intervals;
+        foreach (i; 0 .. n)
+        {
+            auto item = given[i];
+            if (!item.isObject)
+                throw badArgument("recordsAt", "an interval is an object {first, end}", usage);
+            auto firstValue = item["first"], endValue = item["end"];
+            const first = position(firstValue, "recordsAt", "first", usage);
+            const end = position(endValue, "recordsAt", "end", usage);
+            if (end < first)
+                throw badArgument("recordsAt", format!"the interval {first: %s, end: %s} ends before it begins"(first,
+                    end), usage);
+            if (end > first)
+                intervals ~= Interval(first, end - 1);
+        }
+        run.logs.outline(self.id, "recordsAt");
+        intervals.sort!((a, b) => a.first < b.first);
+        Interval[] joined; // overlapping and adjacent ones as one
+        foreach (interval; intervals)
+            if (joined.length && interval.first <= joined[$ - 1].last + 1)
+                joined[$ - 1].last = interval.last > joined[$ - 1].last ? interval.last : joined[$ - 1].last;
+            else
+                joined ~= interval;
+        const whole = RecordNode.all(LogRef(self.id, 0));
+        const(RecordNode) united(const(Interval)[] some) // halves joined in turn: a tree as deep as log2 of them
+        {
+            if (some.length == 1)
+                return RecordNode.range(whole, some[0].first, some[0].last + 1);
+            const half = some.length / 2;
+            return RecordNode.unite(united(some[0 .. half]), united(some[half .. $]));
+        }
+
+        return records(context, run, joined.length ? united(joined) : RecordNode.range(whole, 0, 0));
     });
 }
 
@@ -476,6 +534,25 @@ unittest
     assert(numberOf(run(`return openLogById(1) instanceof Object && typeof openLogById(1).records === "function" ? 1 : 0;`)) == 1);
     assert(recordsOf(run(`return openLogById(1).records();`)) == [0, 1, 2, 3]);
     assert(numberOf(run(`return openLogById(1).id();`)) == 1);
+}
+
+@("Log.recordsAt: the records of intervals [first, end) in any order, joined; empty ones none; wrong intervals refused")
+unittest
+{
+    import std.conv : to;
+
+    assert(recordsOf(run(`return openLogById(1).recordsAt([{first: 2, end: 4}, {first: 0, end: 1}]);`)) == [0, 2, 3]);
+    assert(recordsOf(run(`return openLogById(1).recordsAt([{first: 0, end: 2}, {first: 1, end: 3}]);`)) == [0, 1, 2],
+        "overlapping: once");
+    assert(recordsOf(run(`return openLogById(1).recordsAt([{first: 1, end: 1}]);`)).length == 0, "empty: none");
+    assert(recordsOf(run(`return openLogById(1).recordsAt([]);`)).length == 0);
+    foreach (code; [`recordsAt()`, `recordsAt(3)`, `recordsAt([{first: 3, end: 1}])`, `recordsAt([{first: -1, end: 1}])`,
+            `recordsAt([{first: 0}])`, `recordsAt([5])`,
+            `recordsAt(Array.from({length: ` ~ (maxRecordsAtIntervals + 1).to!string ~ `}, (_, i) => ({first: i, end: i + 1})))`])
+    {
+        const error = errorOf(run(`openLogById(1).` ~ code ~ `; return 1;`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "recordsAt", code ~ ": " ~ error.message);
+    }
 }
 
 @("openLogById: an id of no log, a log closed, refused at openLogById itself")

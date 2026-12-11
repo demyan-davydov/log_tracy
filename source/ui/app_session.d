@@ -159,10 +159,10 @@ SharedSelection selectedRecords(const(PickedRecords)[] picked, size_t max)
         if (taken.length < max)
             taken ~= Interval(interval.first, min(interval.last, known - 1));
         else
-            part.more = true;
+            part.hasMore = true;
     }
     part.intervals = taken;
-    part.more = part.more || known != size_t.max;
+    part.hasMore = part.hasMore || known != size_t.max;
     if (most > part.count)
         part.count = most;
     return part;
@@ -221,7 +221,7 @@ final class AppSession
     private string[] _startFiles; // to open once the window is up (OPEN_AT_START)
     private McpControl _mcp; // the MCP server of the window; null: none (tests)
     private bool _mcpDebugBuild; // of the default of McpEnabled.byBuild
-    private PickedRecords[] delegate(int docId, size_t fromRecord, size_t max) _rowsSelected; // of the tables of a tab; null: none
+    private PickedRecords[] delegate(int docId, size_t max) _rowsSelected; // of the tables of a tab; null: none
 
     /// @param documents - where the documents of the tabs are kept
     /// @param open - opens a document (a LogDocument in the app)
@@ -1610,8 +1610,8 @@ final class AppSession
     }
 
     /// Where the records selected in a tab come from: its log tables, asked as the AI clients
-    /// read the tabs shared, from the record `fromRecord` on, for `max` intervals of records of each at most
-    void setRowsSelected(PickedRecords[] delegate(int docId, size_t fromRecord, size_t max) rowsSelected)
+    /// read the tabs shared, for `max` intervals of records of each at most
+    void setRowsSelected(PickedRecords[] delegate(int docId, size_t max) rowsSelected)
     {
         _rowsSelected = rowsSelected;
     }
@@ -1640,29 +1640,29 @@ final class AppSession
             if (auto search = cast(const(SearchFilter)) doc.searchFilter)
                 tab.search = search.chips;
             if (selected)
-                tab.selection = selectedOf(docId, 0, selected);
+                tab.selection = selectedOf(docId, selected);
             all ~= tab;
         }
         return all;
     }
 
-    /// @brief The records selected in the tab of the document `id` from the record `fromRecord` on, `max` intervals
-    ///   at most: its tables walk the rows of the part only
+    /// @brief The records selected in the tab of the document `id`, `max` intervals at most: its tables walk the rows
+    ///   of those only
     /// @returns false if there is no such tab
-    bool sharedSelection(uint id, size_t fromRecord, size_t max, out SharedSelection part)
+    bool sharedSelection(uint id, size_t max, out SharedSelection part)
     {
         foreach (docId; _tabs.ids)
             if (docId.toInt == id)
             {
-                part = selectedOf(docId, fromRecord, max);
+                part = selectedOf(docId, max);
                 return true;
             }
         return false;
     }
 
-    private SharedSelection selectedOf(DocumentId docId, size_t fromRecord, size_t max)
+    private SharedSelection selectedOf(DocumentId docId, size_t max)
     {
-        return selectedRecords(_rowsSelected is null ? null : _rowsSelected(idOf(docId), fromRecord, max), max);
+        return selectedRecords(_rowsSelected is null ? null : _rowsSelected(idOf(docId), max), max);
     }
 
     // The tabs of the session as McpTabs
@@ -1680,9 +1680,9 @@ final class AppSession
             return _session.sharedTabs(selected);
         }
 
-        bool selection(uint id, size_t fromRecord, size_t max, out SharedSelection part)
+        bool selection(uint id, size_t max, out SharedSelection part)
         {
-            return _session.sharedSelection(id, fromRecord, max, part);
+            return _session.sharedSelection(id, max, part);
         }
     }
 
@@ -5181,12 +5181,12 @@ unittest
 
     const both = selectedRecords([PickedRecords([Interval(1, 2), Interval(10, 10)]),
             PickedRecords([Interval(3, 3), Interval(10, 10), Interval(30, 30)])], 9);
-    assert(both.intervals == [Interval(1, 3), Interval(10, 10), Interval(30, 30)] && both.count == 5 && !both.more,
+    assert(both.intervals == [Interval(1, 3), Interval(10, 10), Interval(30, 30)] && both.count == 5 && !both.hasMore,
         both.to!string);
     const part = selectedRecords([PickedRecords([Interval(1, 2), Interval(10, 10), Interval(30, 30)])], 1);
-    assert(part.intervals == [Interval(1, 2)] && part.more && part.count == 4, part.to!string);
+    assert(part.intervals == [Interval(1, 2)] && part.hasMore && part.count == 4, part.to!string);
     const cut = selectedRecords([PickedRecords([Interval(0, 1)], 8), PickedRecords([Interval(1, 1), Interval(5, 6)])], 9);
-    assert(cut.intervals == [Interval(0, 1)] && cut.more && cut.count == 10,
+    assert(cut.intervals == [Interval(0, 1)] && cut.hasMore && cut.count == 10,
         "known up to the last record walked of a table cut; counted as the table that has the most: " ~ cut.to!string);
     const mirrored = selectedRecords([PickedRecords([Interval(0, 0), Interval(2, 2)], 30),
             PickedRecords([Interval(0, 0), Interval(2, 2)], 30)], 2);
@@ -5210,9 +5210,9 @@ unittest
     const a = f.session.openFile("/logs/a.log").docId;
     const b = f.session.openFile("/logs/b.log").docId;
     assert(f.session.startChipSearch(b, `[{"text": "err", "isRegex": false, "matchCase": false}]`) == "");
-    size_t[3][] asked;
-    f.session.setRowsSelected((int docId, size_t fromRecord, size_t max) {
-        asked ~= [docId, fromRecord, max];
+    size_t[2][] asked;
+    f.session.setRowsSelected((int docId, size_t max) {
+        asked ~= [docId, max];
         return docId == cast(int) b.toInt ? [PickedRecords([Interval(2, 3)]), PickedRecords([Interval(3, 3)])] : null;
     });
     f.session.setMcpSharing(true);
@@ -5228,13 +5228,13 @@ unittest
     assert(tabs[1].active && tabs[1].search == [SearchChip("err", false, true)], "the search of the tab");
     assert(tabs[0].search.length == 0 && tabs[0].selection.intervals.length == 0 && tabs[0].selection.count == 0);
     assert(tabs[1].selection.count == 2, "the records selected, one of them in both tables");
-    assert(asked == [[cast(size_t) a.toInt, 0, 20], [cast(size_t) b.toInt, 0, 20]], "the tables asked for each tab");
+    assert(asked == [[cast(size_t) a.toInt, 20], [cast(size_t) b.toInt, 20]], "the tables asked for each tab");
 
     asked = null;
     SharedSelection part;
-    assert(mcp.tabsShared.selection(cast(uint) b.toInt, 3, 500, part) && part.intervals == [Interval(2, 3)]);
-    assert(asked == [[cast(size_t) b.toInt, 3, 500]], "one tab asked, from the record given");
-    assert(!mcp.tabsShared.selection(999, 0, 500, part), "no such tab");
+    assert(mcp.tabsShared.selection(cast(uint) b.toInt, 500, part) && part.intervals == [Interval(2, 3)]);
+    assert(asked == [[cast(size_t) b.toInt, 500]], "one tab asked");
+    assert(!mcp.tabsShared.selection(999, 500, part), "no such tab");
     f.session.setMcpSharing(false);
     assert(!mcp.sharing);
 }

@@ -194,8 +194,7 @@ ptable  ←  ptable_text  ←  ui
   clock of a zone given, `zoneMinutes` read back, `takesZone`: a log of UTC or a local time with a
   year);
   `caveats` (`Caveats`: logs related by clocks not aligned, a flag of records left undecided,
-  logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since), logs whose
-  records came in part (`partGiven`: a selection of a tab longer than a part);
+  logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since);
   `Caveated!T`, a value with its caveats beside it: what every operation of `operations`,
   `time_operations` and `span_operations` takes and gives (`Caveated!ComputedRecords`,
   `Caveated!SpanSet`, `Caveated!TimeWindows`, `Caveated!Table`),
@@ -413,10 +412,12 @@ ptable  ←  ptable_text  ←  ui
   it (`ScriptHost.openLogById`: a tab of the user, a log of a task); a log is a value of the answer and of the
   fields of a task (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
   of the user through `TabHost` (`ScriptHost.tabs`): `filter()` the predicate of its rules
-  (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selected()` and `anchors()` its
-  records as a set, the log taken for the task (`TabHost.takeRecords`; a selection longer than a part: its first,
-  with the caveat `partGiven`), `selectedIndexes(fromRecord)` the intervals selected a part at a time and
-  `activeIndex()` the record of the current row, numbers only, nothing taken (`TabHost.selection`, `current`). The log is asked about at once (`LogSources.outline`, a log
+  (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selectedIndexes()` and
+  `anchorIndexes()` the intervals of the records selected and anchored (`TabHost.selection`, `anchors`:
+  `SessionTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
+  `tabAnchors`: a snapshot), and `activeIndex()` the record of the current row (`TabHost.current`); numbers
+  only, the log not taken. `log.recordsAt(intervals)` (`script_logs`) makes any intervals a set of the log, a
+  balanced union of ranges (a selection cut is told by `hasMore` of the array alone, no caveat follows the set). The log is asked about at once (`LogSources.outline`, a log
   not open stops the program there) but not leased: a description takes only its columns and
   clock (`LogOutline`, a node of a log not read is of no generation), the snapshot is taken by the
   first value (`LogSources.of`); `log.waitLoaded` / `waitRecords`
@@ -595,8 +596,8 @@ ptable  ←  ptable_text  ←  ui
   builds the commands that connect a client (`connectCommands`), shares the tabs as the user
   allows (`share`: its `AppState` over `McpTabs` of the session, `AppSession.sharedTabs`; the
   records selected asked of the log tables, `LogTables.pickedIn`: `tabs(n)` with the first n intervals of each
-  tab for `list_tabs`, `tabs(0)` to find a tab by its log (no table asked), `selection(log, fromRecord, max)` a
-  part of one tab from a record on, the rows of that part walked only), writes the endpoint file of a
+  tab for `list_tabs`, `tabs(0)` to find a tab by its log (no table asked), `selection(log, max)` the
+  first `max` intervals of one tab, the rows of those walked only), writes the endpoint file of a
   server turned off (`Endpoint.off`: `--mcp` says so). Its `stop` is the session's exit hook
   (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
   endpoint file, then the tabs and the store close.

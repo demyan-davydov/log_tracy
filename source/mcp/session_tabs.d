@@ -29,8 +29,9 @@ final class SessionTabs
 {
     import core.sync.mutex : Mutex;
 
-    //! The most intervals of a selection given at once (selection): a part, the next asked from its end. A trial value
-    enum size_t selectionPart = 10_000;
+    //! The most intervals of the records selected or anchored in a tab a program is given (selection, and the anchors
+    //! by mcp/script_logs): past them it is told there are more. A trial value
+    enum size_t intervalsLimit = 1000;
 
     private Mutex _lock; // over `_shown`: a leaf, the store's thread never asked under it
     private AppState _state; // null: no window, no tabs
@@ -108,12 +109,11 @@ final class SessionTabs
         return sets;
     }
 
-    //! @returns the records the user selected in the tab of the log `id` from the record `fromRecord` on,
-    //!   selectionPart intervals at most, and its current row; of that tab alone, its rows of the part walked only
+    //! @returns the records the user selected in the tab of the log `id`, intervalsLimit intervals at most, and its
+    //!   current row; of that tab alone, the rows of those intervals walked only
     //! @param max - intervals at most; 0: the current row and the count only
     //! @throws as rules
-    SharedSelection selection(DocumentId id, size_t fromRecord, size_t max = selectionPart,
-        scope bool delegate() cancelled = null)
+    SharedSelection selection(DocumentId id, size_t max = intervalsLimit, scope bool delegate() cancelled = null)
     {
         checkShared();
         SharedSelection part;
@@ -121,7 +121,7 @@ final class SessionTabs
         _run({
             shared_ = sharing; // the user may stop sharing while the call waits: asked where it is read
             if (shared_)
-                found = _state.selection(id.toInt, fromRecord, max, part);
+                found = _state.selection(id.toInt, max, part);
         }, cancelled);
         if (!shared_)
             checkShared();
