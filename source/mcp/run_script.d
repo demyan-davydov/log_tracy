@@ -5,8 +5,9 @@
 //! answers whole or not at all (docs/stories/scripts.md, stage 2). It runs in a task
 //! (mcp/script_tasks): its fields read through TaskReads, which notes the versions seen; what it wrote to them and the
 //! zones it gave its logs are saved at once after an answer with no error, or none (TaskFields.commit, save), the
-//! answer saying which. The last run of a task closed meanwhile lets the task's logs go as it ends
-//! (ScriptTasks.end, SessionLogs.release).
+//! answer saying which. The last run of a task closed meanwhile lets the task's logs go as it ends, once out of the
+//! queue of the scans (ScriptTasks.end, SessionLogs.release): letting go waits for the store's thread, which a busy
+//! window holds, and no other run is to wait so.
 module mcp.run_script;
 
 import core.time : Duration, minutes, seconds;
@@ -19,6 +20,7 @@ import log_script.script_run : ScriptOutcome;
 import mcp.script_answer : AnswerShape, Saving;
 import mcp.log_zones : GivenZone;
 import mcp.script_tasks : ScriptTasks, TaskRun;
+import std.typecons : Nullable;
 import mcp.task_fields : TaskFields;
 import mcp.session : Tool, ToolResult;
 import std.datetime.timezone : TimeZone;
@@ -381,11 +383,17 @@ package final class ScriptRunner
         _session.tasks.check(task); // a name no task has is told at once, not after the queue
         const queueEnd = MonoTime.currTime + _settings.queue;
         ToolResult result;
+        // The last run of a task closed meanwhile lets its logs go once its answer has read them, out of the queue of
+        // the scans: letting go waits for the store's thread, which a busy window holds, and no other run waits so
+        Nullable!TaskRun closedLast;
+        scope (exit)
+            if (!closedLast.isNull)
+                _logs.release(closedLast.get.id, closedLast.get.name);
         const ran = _scans.run((ScanTurns turns) {
             auto run = _session.tasks.begin(task); // admitted: a task closed while the call waited is none
             scope (exit)
-                if (_session.tasks.end(run)) // the last run of a task closed meanwhile: its answer has read its logs
-                    _logs.release(run.id, run.name);
+                if (_session.tasks.end(run))
+                    closedLast = run;
             result = runAdmitted(turns, run, script, partial, rows, maxChars, cancelled);
         },
             () => cancelled() || MonoTime.currTime >= queueEnd);
@@ -900,7 +908,7 @@ unittest
         result.structured.toString);
 }
 
-@("run_script: a task closed while its program waits keeps its logs for the answer, let go once the run ends")
+@("run_script: a task closed while its program waits keeps its logs for the answer, let go once the run ends, out of the queue of the scans")
 unittest
 {
     import mcp.task_fields : Released;
@@ -913,6 +921,11 @@ unittest
     const program = "const log = openLogById(" ~ stream ~ "); log.setTimeZone(0); "
         ~ "log.waitRecords(20, {timeout: 5000}); return log.records();";
     bool idle = true;
+    size_t admittedAtRelease = size_t.max; // the runs of the scans admitted as the logs went
+    f.logs.onChanged = (const(imported!"mcp.session_status".SessionLog)[] left) nothrow {
+        if (left.length == 0 && admittedAtRelease == size_t.max)
+            admittedAtRelease = f.scans.admittedForTest;
+    };
     const result = whileWaiting(f, Fixture.program(program), () {
         f.logs.release(ToolFixture.owner, "the fixture"); // the task alone holds it
         idle = f.tasks.close("t").releaseLogsNow;
@@ -921,6 +934,7 @@ unittest
     assert(!idle, "closed while its program ran");
     assert(!result.isError && result.text.startsWith("20 records of log " ~ stream), result.text);
     assert(f.logs.list.length == 0, "let go as the run ended");
+    assert(admittedAtRelease == 0, "let go after the run left the queue: a busy window holds no other run up");
 }
 
 @("run_script: a record taken before a wait and gone since is said to be gone")
