@@ -2,7 +2,7 @@
 //! value of the record sets (a time in UTC; a number; null; a record set, a record, a table, windows and spans by
 //! mcp/script_answer_kinds; an array or an object by mcp/script_answer_structure), its caveats as notes, within one budget of
 //! characters; or its error (the kind, the operation, the line of the program marked under the
-//! column, the hint); or the log still loading that stopped it; a log returned: its summary (logAnswer), or one line
+//! column, the hint); what came of the fields it wrote (noteSaving); a log returned: its summary (logAnswer), or one line
 //! of it inside a structure (logItem; mcp/log_summary). A set is read from the leases of
 //! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, stage 2).
 module mcp.script_answer;
@@ -14,7 +14,7 @@ import log_script.script_error : ScriptError;
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
 import mcp.logs : LogInfo;
-import mcp.script_logs : ScriptLogs;
+import mcp.script_logs : LoadingRead, ScriptLogs;
 import mcp.script_answer_kinds : leafAnswer;
 import mcp.script_answer_structure : structureAnswer;
 import mcp.session : answerBudget, ToolResult;
@@ -140,8 +140,10 @@ struct Saving
 }
 
 //! @brief Says in `result`, the answer of a program that wrote to the fields of its task, what came of it: the
-//! fields saved and deleted, or why none was. The answer is not changed otherwise
-void noteSaving(ref ToolResult result, in Saving saving)
+//! fields saved and deleted, or why none was; with fields saved, each log the run read while it was loading
+//! (`whileLoading`, ScriptLogs.whileLoading): what it saved may be of what the log had then. The answer is not changed
+//! otherwise
+void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] whileLoading = null)
 {
     import mcp.session : addNote;
     import std.format : format;
@@ -163,6 +165,11 @@ void noteSaving(ref ToolResult result, in Saving saving)
     if (saving.zoned.length)
         parts ~= format!"the zone of %-(%s, %)"(saving.zoned);
     addNote(result, format!"Saved in task %s: %-(%s; %)"(JSONValue(saving.task).toString, parts));
+    // What the run read while loading (ScriptLogs.whileLoading): the fields it saved may be of it
+    if (saving.written.length)
+        foreach (ref read; whileLoading)
+            addNote(result, format!("This run read log %s while it was loading (records [#%s, #%s)): the fields it "
+                ~ "saved may be of what it had then")(read.info.id.toInt, read.from, read.to));
     if (isObject)
         result.structured["saved"] = JSONValue(["task": JSONValue(saving.task), "fields": JSONValue(saving.written),
             "deleted": JSONValue(saving.deleted), "zones": JSONValue(saving.zoned)]);
@@ -227,19 +234,6 @@ ToolResult errorAnswer(in ScriptError error, string script)
         text ~= "\nHint: " ~ error.hint;
     JSONValue answer = ["kind": JSONValue("error"), "error": data];
     return ToolResult(text, answer, true);
-}
-
-//! @returns the answer of a program stopped by the log `info` still loading, without partial
-ToolResult loadingAnswer(in LogInfo info)
-{
-    import mcp.logs : loadStatus;
-    import mcp.session : notedResult;
-    import std.format : format;
-    import std.json : JSONValue;
-
-    JSONValue data = ["kind": JSONValue("loading"), "logId": JSONValue(cast(long) info.id.toInt), "loading": JSONValue(true)];
-    return notedResult(format!("Log %s is %s. Run the program again once it is loaded, wait for it in the program (log.waitLoaded()), or pass partial: true to "
-        ~ "read the %,d records loaded so far")(info.id.toInt, loadStatus(info), info.state.records), "", "", data);
 }
 
 private:
@@ -361,7 +355,7 @@ version (unittest)
     // A run of a fixture's log `id`, opened
     private ScriptLogs runOf(ref ToolFixture f, uint id)
     {
-        auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+        auto logs = new ScriptLogs(f.logs, TaskId(1), null);
         logs.open(DocumentId(id));
         return logs;
     }
@@ -492,7 +486,7 @@ unittest
     auto f = ToolFixture.make("script_answer_scalar");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     const number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, clocksOf(logs), shape, stopNever);
     assert(number.text == "42" && number.structured["kind"].str == "number" && number.structured["value"].integer == 42);
     const none = valueAnswer(EngineValue(Datum(Scalar(NoValue()))), logs, clocksOf(logs), shape, stopNever);
@@ -610,24 +604,6 @@ unittest
     assert(shown[caret.length - 1 .. caret.length + 2] == "BAD" && caret[$ - 1] == '^', long_.text);
 }
 
-@("loadingAnswer: how far the log is, how to go on; no error")
-unittest
-{
-    import core.time : seconds;
-    import domain.document : DocumentState;
-
-    LogInfo info;
-    info.id = DocumentId(3);
-    info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 97_412);
-    info.elapsed = 43.seconds;
-    const answer = loadingAnswer(info);
-    assert(!answer.isError);
-    assert(answer.text == "Log 3 is loading 43%, about 57 s left. Run the program again once it is loaded, wait for it in the program (log.waitLoaded()), or pass "
-        ~ "partial: true to read the 97,412 records loaded so far", answer.text);
-    assert(answer.structured["kind"].str == "loading" && answer.structured["logId"].integer == 3
-        && answer.structured["loading"].boolean);
-}
-
 @("noteSaving: the fields saved and deleted, in a note and the data; why none were, and nothing claimed")
 unittest
 {
@@ -713,7 +689,7 @@ unittest
     auto f = ToolFixture.make("script_answer_real");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     const answer = valueAnswer(EngineValue(Datum(Scalar(Real(750.25)))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text == "750.25" && answer.structured["kind"].str == "number"
         && answer.structured["value"].floating == 750.25, answer.text);
@@ -727,7 +703,7 @@ unittest
     auto f = ToolFixture.make("script_answer_time");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     // 2025-11-03T09:19:51.123456Z
     const answer = valueAnswer(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_456_000)))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text == "2025-11-03T09:19:51.123456+00:00 (UTC; 1762161591123.456 ms since 1970)", answer.text);
@@ -807,7 +783,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     const answer = valueAnswer(tableOf(3), logs, clocksOf(logs), shape(2), stopNever);
     assert(!answer.isError);
     assert(answer.text.startsWith("Table of 3 rows: record | col.time | col.ts | col.payload"), answer.text);
@@ -830,7 +806,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_sets");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
     auto builder = TableBuilder([Field("col.app", CellType.text), Field("records", CellType.records)]);
     foreach (i, numbers; [[3u, 5, 9], [7u], []])
@@ -850,7 +826,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_budget");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     const cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     assert(cut.structured["shown"].integer >= 1 && cut.structured["shown"].integer < 10, cut.text);
     assert(cut.structured["more"].integer == 10 - cut.structured["shown"].integer, cut.text);
@@ -862,7 +838,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_note");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     auto cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     noteRest(cut, "rows");
     assert(cut.text.canFind(`The rest of the table: task.rows.slice(`), cut.text);
@@ -876,7 +852,7 @@ unittest
     auto f = ToolFixture.make("script_answer_windows");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     enum second = 1_000_000_000L;
     const three = TimeWindows.of([TimeWindows.upTo(10 * second, 11 * second), TimeWindows.through(20 * second, 20 * second),
         TimeWindows.upTo(30 * second, 31 * second + second / 2)]);

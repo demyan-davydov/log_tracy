@@ -71,8 +71,6 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "task": {"type": "string", "maxLength": 32,
                 "description": "The task the program runs in (create_task): its fields are the program's task"},
             "script": {"type": "string", "description": "The body of a function of JavaScript, ending with return"},
-            "partial": {"type": "boolean", "default": false,
-                "description": "Read a log still loading as far as it is loaded"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 20,
                 "description": "The most records of a set to show"},
             "max_chars": {"type": "integer", "minimum": 1, "maximum": 20000, "default": 300,
@@ -80,17 +78,17 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "required": ["task", "script"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["records", "record", "table", "time", "windows", "spans", "number",
-                "null", "text", "boolean", "array", "object", "loading", "error"]},
+                "null", "text", "boolean", "array", "object", "log", "error"]},
             "text": {"type": "string"}, "flag": {"type": "boolean"}, "parts": {}, "truncated": {"type": "boolean"},
             "logId": {"type": "integer"}, "count": {"type": "integer"}, "first": {"type": "integer"},
             "last": {"type": "integer"}, "firstTime": {"type": "string"}, "lastTime": {"type": "string"},
             "records": {"type": "array", "items": {"type": "object"}}, "shown": {"type": "integer"},
-            "more": {"type": "integer"}, "value": {"type": "number"}, "loading": {"type": "boolean"},
+            "more": {"type": "integer"}, "value": {"type": "number"},
             "record": {"type": "integer"}, "row": {"type": "object"}, "utc": {"type": "string"},
             "ms": {"type": "number"}, "fields": {"type": "array", "items": {"type": "object"}},
             "rows": {"type": "array", "items": {"type": "object"}},
             "ranges": {"type": "array", "items": {"type": "object"}}, "computedTo": {"type": "integer"},
-            "partial": {"type": "boolean"}, "goneBefore": {"type": "integer"}, "renumbered": {"type": "boolean"},
+            "whileLoading": {"type": "array", "items": {"type": "integer"}}, "goneBefore": {"type": "integer"}, "renumbered": {"type": "boolean"},
             "trimmed": {"type": "array", "items": {"type": "integer"}},
             "unaligned": {"type": "array", "items": {"type": "integer"}}, "undecided": {"type": "boolean"},
             "error": {"type": "object", "properties": {"kind": {"type": "string"}, "message": {"type": "string"},
@@ -146,11 +144,11 @@ private string description(Duration time, size_t tableRows)
         ~ "each with its id, title, kind, time, values of a level or an enumeration), timeKind() (absolute, local, localnoyear, sinceboot, "
         ~ "none), timeZone(), setTimeZone(minutes)\n"
         ~ "  log.waitLoaded({timeout})  waits until a log is loaded; log.waitRecords(n, {timeout}) until it has records "
-        ~ "up to #n-1 (a stream, a log loading), which is then read as far as loaded. timeout in milliseconds, 60000 "
+        ~ "up to #n-1 (a stream, a log loading). timeout in milliseconds, 60000 "
         ~ "at most and by default. true: it did; false: the time ran out, or the log won't grow any more. "
         ~ "log.loading(): true while it loads (a stream: while what it had at first is read; growing() tells whether "
-        ~ "more may come). count(), growing() and firstRecordNumber() read the log, as every value of it does: on a "
-        ~ "log still loading they stop the program unless partial is passed\n"
+        ~ "more may come). count(), growing() and firstRecordNumber() read the log, as every value of it does: a "
+        ~ "log still loading is read as far as it is loaded\n"
         ~ "  set.waitFirst({timeout})   the first record of a set; while it has none, waits for one to be written "
         ~ "(a stream, a log being written), looking at what is new alone; null if the time ran out or none can come. "
         ~ "A set with records already answers at once: wait for those after a record seen, "
@@ -319,14 +317,30 @@ private string description(Duration time, size_t tableRows)
         ~ "an object is kept as it was: read again with its sets and records, it fails "
         ~ "as a whole once one of them is stale. The fields of all tasks of the session have one limit and none "
         ~ "is dropped to make room: list_tasks tells them and their weight, delete what you don't need or "
-        ~ "close_task a task you are done with.\n"
+        ~ "close_task a task you are done with. A field written over a log still loading is of what it had then, "
+        ~ "the answer says so.\n"
         ~ "An answer says for each log the records it was computed over, and those the log has now if it has "
         ~ "others; of a log read by a field of a list, a table or spans too, none past those they were found in, so that a program "
         ~ "going on from that end misses none; windows of time are of no records and bound none. An error names no ranges. A big answer shows no rows of the later sets, then no later items: return less, or keep it in a "
         ~ "field and read it in parts.\n"
-        ~ "A log still loading stops the program at the first value asked of it, unless partial is passed. A program over a stream may stop "
+        ~ "A log still loading is read as far as it is loaded, and the answer says so (whileLoading: the logs read so). "
+        ~ "For an answer that must cover all of it, call log.waitLoaded() first; if it gives false (60 s past), answer "
+        ~ "of what is loaded or return log.loading() and run again later, not waiting in a loop. Until a log is loaded "
+        ~ "a query by time reads all that is loaded, each run anew: once loaded it is quick. A program over a stream may stop "
         ~ "because the stream needs the room of the records it reads: run it again, narrower. A wrong argument "
         ~ "throws an error the program may catch (e.name === \"BadArgument\", e.where, e.hint); other errors end it.";
+}
+
+// How a run ended, for what its answer says of its logs: an answer that is an error (of the program or of its
+// answer), past its time or not
+private imported!"mcp.script_logs".RunEnd runEnd(in ToolResult result, in imported!"log_script.script_run".ScriptOutcome outcome)
+{
+    import log_script.script_error : ScriptErrorKind;
+    import mcp.script_logs : RunEnd;
+
+    if (!result.isError)
+        return RunEnd.answered;
+    return !outcome.ok && outcome.error.kind == ScriptErrorKind.timeout ? RunEnd.timedOut : RunEnd.failed;
 }
 
 // A time as the description says it: "10 minutes", "30 s"
@@ -371,7 +385,7 @@ package final class ScriptRunner
         import mcp.session : ToolError;
         import std.format : format;
 
-        auto args = Arguments(arguments, ["task", "script", "partial", "limit", "max_chars"]);
+        auto args = Arguments(arguments, ["task", "script", "limit", "max_chars"]);
         const task = args.text("task");
         const script = args.text("script");
         if (script.length > maxScriptBytes)
@@ -379,7 +393,6 @@ package final class ScriptRunner
                 maxScriptBytes));
         const rows = cast(size_t) args.capped("limit", _settings.rows, 1, maxRows);
         const maxChars = cast(size_t) args.capped("max_chars", AnswerShape.init.maxChars, 1, maxValueChars);
-        const partial = args.flag("partial", false);
 
         _session.tasks.check(task); // a name no task has is told at once, not after the queue
         const queueEnd = MonoTime.currTime + _settings.queue;
@@ -395,7 +408,7 @@ package final class ScriptRunner
             scope (exit)
                 if (_session.tasks.end(run))
                     closedLast = run;
-            result = runAdmitted(turns, run, script, partial, rows, maxChars, cancelled);
+            result = runAdmitted(turns, run, script, rows, maxChars, cancelled);
         },
             () => cancelled() || MonoTime.currTime >= queueEnd);
         if (ran)
@@ -408,7 +421,7 @@ package final class ScriptRunner
 
     // The program `script` run as a run of the agent scans (admitted, its scans in portions on `turns`),
     // its logs and its evaluation let go once its answer is written
-    private ToolResult runAdmitted(ScanTurns turns, TaskRun task, string script, bool partial, size_t rows, size_t maxChars,
+    private ToolResult runAdmitted(ScanTurns turns, TaskRun task, string script, size_t rows, size_t maxChars,
         bool delegate() cancelled)
     {
         import log_algebra.evaluation : Evaluation;
@@ -416,7 +429,7 @@ package final class ScriptRunner
         import log_script.script_error : ScriptErrorKind;
         import log_script.script_run : runScript, ScriptHost, TaskHost;
         import log_script.script_stop : ScriptStop;
-        import mcp.script_answer : AnswerShape, errorAnswer, loadingAnswer, valueAnswer;
+        import mcp.script_answer : AnswerShape, errorAnswer, valueAnswer;
         import mcp.script_logs : ScriptLogs;
         import mcp.session : ToolError;
 
@@ -426,7 +439,7 @@ package final class ScriptRunner
         ScriptLogs scriptLogs;
         auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing, null, _settings.limits,
             () => scriptLogs !is null && scriptLogs.yields);
-        scriptLogs = new ScriptLogs(_logs, task.id, task.zones, partial, () => stop.requested, _home, _scans);
+        scriptLogs = new ScriptLogs(_logs, task.id, task.zones, () => stop.requested, _home, _scans);
         scope (exit)
             scriptLogs.close();
         // No counter of the records read: nothing tells the progress of a program
@@ -449,12 +462,6 @@ package final class ScriptRunner
         host.loading = &scriptLogs.loading;
         host.waitLog = &scriptLogs.wait;
         const outcome = runScript(script, host, _settings.limits);
-        if (!scriptLogs.stoppedByLoad.isNull)
-        {
-            auto loading = loadingAnswer(scriptLogs.stoppedByLoad.get);
-            scriptLogs.noteOpened(loading);
-            return loading;
-        }
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
             throw new ToolError("the server is stopping: the program was cancelled");
         const shape = AnswerShape(rows, maxChars, _settings.budget, _zone);
@@ -469,12 +476,12 @@ package final class ScriptRunner
 
             const saving = save(task, fields, outcome, scriptLogs.givenZones);
             if (saving.why.length || saving.written.length || saving.deleted.length || saving.zoned.length)
-                noteSaving(result, saving);
+                noteSaving(result, saving, scriptLogs.whileLoading);
             // The rest of a field returned as it is: of the field kept, unless this run wrote it and it wasn't saved
             if (outcome.returnedField !is null && !(saving.why.length && wrote(outcome, outcome.returnedField)))
                 noteRest(result, outcome.returnedField);
         }
-        scriptLogs.mark(result, !result.isError);
+        scriptLogs.mark(result, runEnd(result, outcome));
         scriptLogs.noteOpened(result);
         return result;
     }
@@ -705,7 +712,7 @@ unittest
     write(path, "one\ntwo\nthree\n");
     const code = `const log = openLog(` ~ JSONValue(path).toString ~ `); return log.waitLoaded({timeout: 5000}) `
         ~ `? log.records().count() : -1;`;
-    const result = f.call(Fixture.program(code, `"partial": true`));
+    const result = f.call(Fixture.program(code));
     assert(!result.isError, result.text);
     const opened = result.structured["opened"].array;
     assert(opened.length == 1 && opened[0]["path"].str == path, result.structured.toString);
@@ -767,7 +774,7 @@ unittest
     const enough = f.call(Fixture.program(`const log = openLogById(` ~ id ~ `); const s = log.records(); `
             ~ `return log.waitRecords(20, {timeout: 1000}) ? s.count() : -1;`));
     assert(!enough.isError && enough.structured["value"].integer == 20, enough.text);
-    assert(enough.structured["partial"].boolean, "read as far as loaded, and said so");
+    assert(enough.structured["whileLoading"][0].integer.to!string == id, "read as far as loaded, and said so");
 }
 
 @("run_script: a finished file never has more records: waitRecords says so at once")
@@ -1299,20 +1306,50 @@ unittest
     assert(none.canFind("no task") && MonoTime.currTime - started < 5.seconds, "told at once, not after the queue: " ~ none);
 }
 
-@("run_script: a log loading stops the program unless partial; with it, the answer says how far it read")
+@("run_script: a log loading is read as far as loaded, the answer says so and how to cover it all; partial is no argument")
 unittest
 {
     auto f = Fixture.make("loading");
     scope (exit)
         f.close();
     const id = f.openLoading(20);
-    const program = Fixture.program(`return openLogById(` ~ id ~ `).count();`);
-    const loading = f.call(program);
-    assert(!loading.isError && loading.structured["kind"].str == "loading"
-        && loading.text.startsWith("Log " ~ id ~ " is loading"), loading.text);
-    const partial = f.call(Fixture.program(`return openLogById(` ~ id ~ `).count();`, `"partial": true`));
-    assert(partial.text.startsWith("20\nLog " ~ id ~ ": computed over records [#0, #20), as far as it was loaded"), partial.text);
-    assert(partial.structured["partial"].boolean);
+    const answer = f.call(Fixture.program(`return openLogById(` ~ id ~ `).count();`));
+    assert(!answer.isError && answer.text.startsWith("20\nLog " ~ id ~ ": computed over records [#0, #20), as far as it "
+        ~ "was loaded") && answer.text.canFind("log.waitLoaded() first"), answer.text);
+    assert(answer.structured["kind"].str == "number" && answer.structured["whileLoading"][0].integer.to!string == id);
+    assert(errorOf({ f.call(Fixture.program(`return 1;`, `"partial": true`)); }) !is null, "no such argument");
+}
+
+@("run_script: a field written over a log loading is saved, the answer says it was computed while the log loaded")
+unittest
+{
+    auto f = Fixture.make("loading_field");
+    scope (exit)
+        f.close();
+    const id = f.openLoading(20);
+    const saved = f.call(Fixture.program(`task.n = openLogById(` ~ id ~ `).count(); return task.n;`));
+    assert(!saved.isError && saved.text.canFind(`Saved in task "t": n`) && f.fieldsOf == ["n"], saved.text);
+    assert(saved.text.canFind("This run read log " ~ id ~ " while it was loading (records [#0, #20)): the fields it "
+        ~ "saved may be of what it had then"), saved.text);
+    const loaded = f.openText(5);
+    const plain = f.call(Fixture.program(`task.m = openLogById(` ~ loaded ~ `).count(); return 1;`));
+    assert(!plain.text.canFind("while it was loading"), plain.text);
+}
+
+@("run_script: a program past its time over a log still loading is told to run again once it is loaded")
+unittest
+{
+    import core.time : msecs;
+
+    auto f = Fixture.make("loading_timeout");
+    scope (exit)
+        f.close();
+    f.settings.time = 300.msecs;
+    const id = f.openLoading(20);
+    const late = f.call(Fixture.program(`openLogById(` ~ id ~ `).count(); while (true) {}`));
+    assert(late.isError && late.structured["error"]["kind"].str == "timeout", late.text);
+    assert(late.text.canFind("Log " ~ id ~ ": read as far as it was loaded")
+        && late.text.canFind("the log is still loading: run again once it is loaded"), late.text);
 }
 
 @("run_script: a stream that goes on is said with the answer")
@@ -1541,9 +1578,9 @@ unittest
     assert(failed.isError && !failed.text.canFind("computed over") && "ranges" !in failed.structured.object,
         failed.text);
     const loading = f.openLoading(20);
-    const partial = f.call(Fixture.program(`openLogById(` ~ loading ~ `).count(); throw new Error("no");`, `"partial": true`));
+    const partial = f.call(Fixture.program(`openLogById(` ~ loading ~ `).count(); throw new Error("no");`));
     assert(partial.isError && !partial.text.canFind("computed over") && partial.text.canFind("as far as it was loaded")
-        && partial.structured["partial"].boolean, partial.text);
+        && partial.structured["whileLoading"][0].integer.to!string == loading, partial.text);
 }
 
 @("run_script: a string with a half of a surrogate pair is answered, kept and thrown, wherever it is")
@@ -1921,6 +1958,26 @@ unittest
             "An error names no ranges"])
         assert(text.canFind(word), word);
     assert(!text.canFind("a wait after them is refused"), "a program may wait after a value");
+}
+
+@("run_script: neither its description nor its schemas tell partial or a loading answer; a log answered is of its kinds")
+unittest
+{
+    import std.json : JSONType;
+
+    const text = description(10.seconds, 1000);
+    assert(!text.canFind("partial") && text.canFind("log.waitLoaded()") && text.canFind("as far as it is loaded"), text);
+    auto f = Fixture.make("schema_partial");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.session);
+    assert("partial" !in tool.inputSchema["properties"].object);
+    const output = tool.outputSchema["properties"];
+    assert("partial" !in output.object && "loading" !in output.object && "whileLoading" in output.object);
+    string[] kinds;
+    foreach (kind; output["kind"]["enum"].array)
+        kinds ~= kind.str;
+    assert(kinds.canFind("log") && !kinds.canFind("loading"), kinds.to!string);
 }
 
 @("run_script: its description tells setTimeZone and timeZone")

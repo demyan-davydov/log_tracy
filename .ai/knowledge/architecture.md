@@ -496,15 +496,15 @@ ptable  ←  ptable_text  ←  ui
   answer by `noteOpened`) and waits for (`wait`: lets its leases go, so the run holds nothing of a
   stream meanwhile, then `mcp/log_waits.LogWaits` polls `SessionLogs.info`, one wait of a log a poll at most; up to
   `AgentScans.maxWaiting` waiting runs leave their places among the admitted to others and go on at once after, so
-  for a while that many more run, `AgentScans.waiting`); a log waited for its records is
-  read as far as loaded; the errors of the session told
+  for a while that many more run, `AgentScans.waiting`); the errors of the session told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
   for the answer (a log not read again after a wait is leased for it by `leaseAgain`, its range of the
   answer still what the program computed over; what names records of a log closed or read anew meanwhile (a set, a
   record, spans, a table of sets) is `logClosed`, `mcp/script_answer_kinds`; one read again that grew meanwhile is said up to where it was read
   first, `beforeWaitTo`); `yields`: the ring of a stream read needs its room back, asked by the stop of
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
-  a log still loading stops the program at its first value unless `partial` or waited for its records; each log read by the
+  a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
+  by `RunEnd`; a field saved of it is said, `noteSaving`); each log read by the
   zone the program gave its file, else the one its task did, `mcp/log_zones` (`LogZones`, one per task, by path;
   nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
   app); the zones a program gives are its run's (`GivenZones`, `ScriptLogs.givenZones`) until `run_script` saves

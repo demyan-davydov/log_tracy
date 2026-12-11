@@ -4,7 +4,7 @@
 //! with a lease of its own beside the evaluation's, for the answer to read. A wait of the program
 //! lets them go, so that it holds nothing of a stream meanwhile (the waits: mcp/log_waits); a log read again takes the lease's
 //! place, and one not read again is leased for the answer alone (leaseAgain). A log still loading
-//! stops the program unless the call reads what is loaded (partial); and what the answer says of
+//! is read as far as it is loaded (whileLoading); and what the answer says of
 //! the logs read (mark); each read by the zone its task gave its file (mcp/log_zones), or the one the program
 //! gave it (giveZone), noted for the task until run_script saves it (givenZones); whether the ring of a stream read
 //! needs its room back
@@ -30,6 +30,13 @@ import utils.interval_set : Interval;
 import mcp.session : ToolResult;
 import std.typecons : Nullable;
 
+//! A read of a log while it was loading: the log as it was then, the records [from, to) read (ScriptLogs.whileLoading)
+struct LoadingRead
+{
+    LogInfo info;
+    size_t from, to;
+}
+
 //! A log a run read: as it was when last read, and its records
 struct ScriptLog
 {
@@ -38,6 +45,15 @@ struct ScriptLog
     size_t from, to; //!< the records [from, to) the program computed over, those of the last read
     bool held; //!< the lease is taken: false after a wait, until it is read or leased again
     size_t firstTo; //!< the end of the first read: less than `to` for a log that grew over a wait
+    Nullable!LoadingRead loading; //!< its last read while it was loading, kept once it is read loaded; null: none
+}
+
+//! How a run ended, for what its answer says of the logs it read (ScriptLogs.mark)
+enum RunEnd
+{
+    answered, //!< with an answer: the records each log was computed over
+    failed, //!< with an error: no ranges
+    timedOut, //!< with an error, past its time
 }
 
 //! The most logs one program may open (openLog)
@@ -63,32 +79,27 @@ final class ScriptLogs : TabHost
     private TaskId _task; // of the run: what it opens is held for it
     private LogZones _zones;
     private GivenZones _given; // the zones the program gave the files
-    private bool _partial;
     private bool delegate() _cancelled;
     private ScriptLog[] _opened; // in the order they were opened
     private LogInfo[uint] _described; // the logs the program named, as they were then
     private LogInfo[] _byProgram; // those it opened (openLog), as they were then, in that order
     private string[2][] _asked; // the path and format of each openLog that gave a log: asked again, the same log
-    private bool[uint] _partLogs; // read as far as loaded: those waited for records
     private LogReading[uint] _keptTo; // of the values kept it read: of each log the reading of the shortest snapshot
     private string _home;
     private LogWaits _waits; // the waits for logs and what loading() said last
     private shared Watched _watched; // the records of _opened, for yields() alone: read without a lock; null: none
-    private Nullable!LogInfo _loading; // the log whose load stopped the program
 
     //! @param task - of the run: the logs the program opens are held for it
     //! @param zones - the task gave the files of logs: each is read by its own; null: none is
-    //! @param partial - a log still loading is read as far as it is loaded
     //! @param cancelled - of the call: stops a wait for the store's thread; null: never
     //! @param home - of the user, for a path starting with ~
     //! @param scans - bounds the runs waiting at once (AgentScans.waiting); null: no bound
-    this(SessionLogs logs, TaskId task, LogZones zones, bool partial, bool delegate() cancelled = null, string home = null,
+    this(SessionLogs logs, TaskId task, LogZones zones, bool delegate() cancelled = null, string home = null,
         AgentScans scans = null)
     {
         _logs = logs;
         _task = task;
         _zones = zones;
-        _partial = partial;
         _cancelled = cancelled;
         _home = home;
         _waits = LogWaits(logs, cancelled, scans);
@@ -123,8 +134,9 @@ final class ScriptLogs : TabHost
             throw internalFault(where, e.msg);
     }
 
-    //! @brief The LogOpener of the evaluation of the run: the log with its records
-    //! @throws CoreException: as describe; cancelled too for a log still loading without partial (stoppedByLoad)
+    //! @brief The LogOpener of the evaluation of the run: the log with its records; one still loading as far as it is
+    //! loaded (whileLoading, mark say so)
+    //! @throws CoreException: as describe
     OpenedLog open(DocumentId log)
     {
         import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
@@ -133,19 +145,17 @@ final class ScriptLogs : TabHost
         enum where = "logs";
         LogInfo info;
         RecordsLease lease = served(log, () => _logs.leaseForTime(log.toInt, info, _cancelled));
-        if (!info.state.loaded && !_partial && log.toInt !in _partLogs)
-        {
-            destroy(lease);
-            _loading = info;
-            throw new CoreException(CoreError(CoreErrorKind.cancelled, where, "log " ~ log.toString ~ " is loading"));
-        }
         auto records = lease.records;
         auto read = ScriptLog(info, lease, records.first, records.length, true, records.length);
+        if (!info.state.loaded)
+            read.loading = LoadingRead(info, records.first, records.length);
         bool again;
         foreach (ref opened; _opened)
             if (opened.info.id == log)
             {
                 read.firstTo = opened.firstTo;
+                if (read.loading.isNull)
+                    read.loading = opened.loading; // read while loading before a wait: what it got then stays so
                 opened = read;
                 again = true;
             }
@@ -272,7 +282,7 @@ final class ScriptLogs : TabHost
     }
 
     //! @brief Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
-    //! `records` is null (LogWaits.wait). A log waited for its records is read as far as it is loaded. The logs are
+    //! `records` is null (LogWaits.wait). The logs are
     //! let go first: the evaluation of the run reads them anew after it (LogSources.release, by the caller)
     //! @returns true if it did; false if the time ran out, or the log won't grow any more
     //! @throws CoreException: logClosed for a log gone or read anew since it was read; badArgument for one that
@@ -281,12 +291,8 @@ final class ScriptLogs : TabHost
     {
         letGo();
         const read = find(log);
-        bool reached;
-        scope (exit)
-            if (reached)
-                _partLogs[log.toInt] = true;
         return _waits.wait(log, records, timeout,
-            read is null ? Nullable!uint.init : Nullable!uint(read.info.generation), reached);
+            read is null ? Nullable!uint.init : Nullable!uint(read.info.generation));
     }
 
     //! @brief Names in `result` the logs the program opened, each as it is now
@@ -371,10 +377,15 @@ final class ScriptLogs : TabHost
         return zone.isNull ? LogClock.init : LogClock.zoned(zone.get);
     }
 
-    //! @returns the log still loading that stopped the program, as it was then; null if none did
-    const(Nullable!LogInfo) stoppedByLoad() const
+    //! @returns the logs the program read while they were loading, each as it was at its last read so and the records
+    //!   read then, in the order opened: one read again once loaded too (what the program got before stays of then)
+    const(LoadingRead)[] whileLoading() const
     {
-        return _loading;
+        const(LoadingRead)[] all;
+        foreach (ref opened; _opened)
+            if (!opened.loading.isNull)
+                all ~= opened.loading.get;
+        return all;
     }
 
     //! @returns the logs read, in the order they were opened
@@ -448,13 +459,16 @@ final class ScriptLogs : TabHost
         }
     }
 
-    //! @brief Says in `result`, if `answered`, the records of each log it computed over, and those the
-    //! log has now if it has others: of a log read, as far as the run read it, but no further than a
+    //! @brief Says in `result` what the run read of its logs, by how it `ended`. Answered: the records of each log it
+    //! computed over (ranges), and those the log has now if it has others: of a log read, as far as the run read it, but no further than a
     //! value kept it read of it was found in (an end to go on from, nothing missed); of a log only
     //! such values are of, theirs. A log read shorter before a wait is said up to where
-    //! (beforeWaitTo): values got then stay as they were. How far a log was loaded (partial) is said of a failed run too;
+    //! (beforeWaitTo): values got then stay as they were. Failed: no ranges; of a log read while loading, how far it
+    //! was read (and that it was read again once loaded). Timed out: as failed, and a file still loading as the answer
+    //! is written is told to run again once it is loaded; none whose file is lost or whose load failed. Every way,
+    //! the logs read while loading are listed (whileLoading);
     //! that a stream goes on, and that a log was read anew (SessionLogs.markSaid), of an answer only
-    void mark(ref ToolResult result, bool answered)
+    void mark(ref ToolResult result, RunEnd ended)
     {
         import mcp.logs : goesOn, loadStatus;
         import mcp.session : addNote;
@@ -462,6 +476,7 @@ final class ScriptLogs : TabHost
         import std.algorithm.sorting : sort;
         import std.json : JSONType, JSONValue;
 
+        const answered = ended == RunEnd.answered;
         JSONValue[] ranges;
         bool[uint] said;
         // The records [from, to) computed over of a log that has [nowFrom, nowTo): its note, without an end
@@ -476,10 +491,15 @@ final class ScriptLogs : TabHost
             return format!"Log %s: %s"(id, rangeText(from, to, nowFrom, nowTo));
         }
 
-        void partial()
+        // Whether the log `id` will be loaded still, as the answer is written: a file past its time is told to run
+        // again. Asked without the cancel of the run: the stop of one past its time is requested, a store thread
+        // would drop the question
+        bool stillLoading(uint id)
         {
-            if (result.structured.type == JSONType.object)
-                result.structured["partial"] = true;
+            try
+                return willLoad(_logs.info(id));
+            catch (Exception)
+                return false; // gone or busy: nothing to tell
         }
 
         foreach (ref opened; _opened)
@@ -489,10 +509,12 @@ final class ScriptLogs : TabHost
             if (!answered) // nothing was computed
             {
                 if (!info.state.loaded)
-                {
-                    addNote(result, format!"Log %s: read as far as it was loaded: %s"(id, loadStatus(info)));
-                    partial();
-                }
+                    addNote(result, format!"Log %s: read %s%s"(id, howFar(info), ended == RunEnd.timedOut
+                        && willLoad(info) && stillLoading(id) ? "; the log is still loading: run again once it is loaded"
+                        : ""));
+                else if (!opened.loading.isNull) // read while loading before a wait, as whileLoading names it
+                    addNote(result, format!"Log %s: read %s, then again once it was loaded"(id,
+                        howFar(opened.loading.get.info)));
                 continue;
             }
             const from = opened.from, end = opened.to;
@@ -520,10 +542,7 @@ final class ScriptLogs : TabHost
             if (shorter)
                 ranges[$ - 1]["beforeWaitTo"] = JSONValue(cast(long) opened.firstTo);
             if (!info.state.loaded)
-            {
-                note ~= ", as far as it was loaded: " ~ loadStatus(info);
-                partial();
-            }
+                note ~= ", " ~ howFar(info) ~ (willLoad(info) ? "; log.waitLoaded() first to cover all of it" : "");
             else if (goesOn(info))
                 note ~= ", a stream: more may come";
             addNote(result, note);
@@ -551,6 +570,11 @@ final class ScriptLogs : TabHost
             }
         if (ranges.length && result.structured.type == JSONType.object)
             result.structured["ranges"] = ranges;
+        JSONValue[] loading;
+        foreach (ref read; whileLoading)
+            loading ~= JSONValue(cast(long) read.info.id.toInt);
+        if (loading.length && result.structured.type == JSONType.object)
+            result.structured["whileLoading"] = loading;
         if (answered)
             foreach (ref opened; _opened)
                 _logs.markSaid(result, opened.info);
@@ -634,6 +658,31 @@ unittest
     assert(intervalsOf(null, 5) == TabPart.init);
 }
 
+// How far a log read while loading had got, a clause after "computed over [...]," or "read": a file by its part
+// loaded; one that will load no further by why (its file lost, its load failed); a stream in its first pass has no
+// size to be a part of
+private string howFar(in LogInfo info)
+{
+    import mcp.logs : loadStatus;
+    import utils.ui_text : english;
+
+    if (info.state.sourceLost)
+        return "as far as it was loaded before its file could not be read any more";
+    if (info.state.doneFor)
+        return "as far as it was loaded before its load failed" ~ (info.state.error.empty ? ""
+            : ": " ~ english(info.state.error));
+    return info.state.expectsMore ? "while what the stream had at first was still being read"
+        : "as far as it was loaded: " ~ loadStatus(info);
+}
+
+// Whether the log of `info` will be loaded, worth waiting for (waitLoaded) or running again for: a file whose load
+// goes on; not one loaded, lost or failed (LogWaits refuses to wait for it), nor a stream in its first pass, which
+// may stay in it for long
+private bool willLoad(in LogInfo info)
+{
+    return !info.state.loaded && !info.state.expectsMore && !info.state.sourceLost && !info.state.doneFor;
+}
+
 // The records [from, to) computed over, and [nowFrom, nowTo) the log has now if they are others
 private string rangeText(size_t from, size_t to, size_t nowFrom, size_t nowTo)
 {
@@ -650,8 +699,8 @@ version (unittest)
     import core.time : MonoTime, msecs;
     import mcp.log_waits : pollSlice;
     import log_algebra.core_error : CoreErrorKind, CoreException;
-    import mcp.tool_testing : notesOf, ToolFixture;
-    import std.algorithm.searching : canFind;
+    import mcp.tool_testing : notesOf, RefusingWhenCancelled, ToolFixture;
+    import std.algorithm.searching : canFind, startsWith;
     import std.conv : to;
     import std.exception : collectException;
 
@@ -668,7 +717,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(10).to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     auto opened = logs.open(DocumentId(id));
     assert(opened.log.log == DocumentId(id) && opened.log.generation == f.logs.info(id).generation);
     assert(opened.lease.records.length == 10);
@@ -689,7 +738,7 @@ unittest
     scope (exit)
         f.close();
     const stream = f.openStream(10);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     logs.open(DocumentId(stream.to!uint));
     logs.close();
     assert(f.trimStream(stream, 5) == 5, "no lease holds them");
@@ -703,7 +752,7 @@ unittest
         f.close();
     const text = f.openText(10).to!uint;
     const stream = f.openStream(10);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     scope (exit)
         logs.close();
     assert(!logs.yields, "nothing read");
@@ -722,7 +771,7 @@ unittest
     auto f = ToolFixture.make("script_logs_none");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     scope (exit)
         logs.close();
     auto e = openError(logs, 7);
@@ -760,7 +809,7 @@ unittest
             session.closeAll();
         if (refusing)
             session.refuse();
-        auto logs = new ScriptLogs(session, TaskId(1), null, false, cancelled);
+        auto logs = new ScriptLogs(session, TaskId(1), null, cancelled);
         scope (exit)
             logs.close();
         CoreException e;
@@ -779,35 +828,116 @@ unittest
     assert(busy.error.message.canFind("busy") && busy.error.hint == "run the program again in a moment", busy.msg);
 }
 
-@("ScriptLogs.open: a log loading stops the program unless partial; with it, a note of how far it was read")
+@("ScriptLogs.open: a log loading is read as far as loaded; the answer says so, how to cover all of it, and whileLoading")
 unittest
 {
+    import std.json : JSONValue;
+
     auto f = ToolFixture.make("script_logs_loading");
     scope (exit)
         f.close();
     const id = f.openLoading(20).to!uint;
-    auto strict = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     scope (exit)
-        strict.close();
-    auto e = openError(strict, id);
-    assert(e !is null && e.error.kind == CoreErrorKind.cancelled);
-    assert(!strict.stoppedByLoad.isNull && strict.stoppedByLoad.get.id == DocumentId(id)
-        && !strict.stoppedByLoad.get.state.loaded);
-    assert(strict.opened.length == 0, "its lease let go");
+        logs.close();
+    assert(logs.open(DocumentId(id)).lease.records.length == 20, "no stop");
+    assert(logs.whileLoading.length == 1 && logs.whileLoading[0].info.id == DocumentId(id)
+        && !logs.whileLoading[0].info.state.loaded);
+    auto result = ToolResult("answer", JSONValue(string[string].init));
+    logs.mark(result, RunEnd.answered);
+    assert(result.text.canFind("Log " ~ id.to!string ~ ": computed over records [#0, #20), as far as it was loaded: loading")
+        && result.text.canFind("log.waitLoaded() first to cover all of it"), result.text);
+    assert(result.structured["whileLoading"].array.length == 1 && result.structured["whileLoading"][0].integer == id
+        && "partial" !in result.structured.object && notesOf(result).length == 1);
+    assert(result.structured["ranges"][0]["to"].integer == 20, result.text);
+}
 
-    auto partial = new ScriptLogs(f.logs, TaskId(1), null, true);
-    scope (exit)
-        partial.close();
-    assert(partial.open(DocumentId(id)).lease.records.length == 20);
-    assert(partial.stoppedByLoad.isNull);
+@("ScriptLogs.mark: a failed run over a log loading says how far it read and whileLoading, no ranges; past its time, to run again")
+unittest
+{
     import std.json : JSONValue;
 
+    auto f = ToolFixture.make("script_logs_loading_failed");
+    scope (exit)
+        f.close();
+    const id = f.openLoading(20).to!uint;
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    scope (exit)
+        logs.close();
+    logs.open(DocumentId(id));
+    auto failed = ToolResult("error", JSONValue(string[string].init), true);
+    logs.mark(failed, RunEnd.failed);
+    assert(failed.text.canFind("Log " ~ id.to!string ~ ": read as far as it was loaded: loading"), failed.text);
+    assert(failed.structured["whileLoading"][0].integer == id && "ranges" !in failed.structured.object);
+    assert(!failed.text.canFind("run again once it is loaded"), "not past its time");
+    auto late = ToolResult("error", JSONValue(string[string].init), true);
+    logs.mark(late, RunEnd.timedOut);
+    assert(late.text.canFind("the log is still loading: run again once it is loaded"), late.text);
+}
+
+@("ScriptLogs.mark: a stream in its first pass is said read as far as it got, not by a part of a size it has not")
+unittest
+{
+    import std.json : JSONValue;
+
+    auto f = ToolFixture.make("script_logs_stream_first");
+    scope (exit)
+        f.close();
+    const id = f.openStreamLoading(5).to!uint;
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    scope (exit)
+        logs.close();
+    logs.open(DocumentId(id));
     auto result = ToolResult("answer", JSONValue(string[string].init));
-    partial.mark(result, true);
-    assert(result.text.canFind("Log " ~ id.to!string ~ ": computed over records [#0, #20), as far as it was loaded: loading"),
-        result.text);
-    assert(result.structured["partial"].boolean && notesOf(result).length == 1);
-    assert(result.structured["ranges"][0]["to"].integer == 20, result.text);
+    logs.mark(result, RunEnd.answered);
+    assert(result.text.canFind("Log " ~ id.to!string ~ ": computed over records [#0, #5), while what the stream had at "
+        ~ "first was still being read") && !result.text.canFind("%"), result.text);
+    assert(result.structured["whileLoading"][0].integer == id);
+    foreach (ended; [RunEnd.failed, RunEnd.timedOut])
+    {
+        auto failed = ToolResult("error", JSONValue(string[string].init), true);
+        logs.mark(failed, ended);
+        assert(failed.text.canFind("Log " ~ id.to!string ~ ": read while what the stream had at first was still being read")
+            && !failed.text.canFind("run again once it is loaded"), failed.text);
+    }
+}
+
+@("ScriptLogs.whileLoading: a log read while loading stays so once read again after it loaded, with the records read then")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs;
+    import std.json : JSONValue;
+
+    auto f = ToolFixture.make("script_logs_loading_again");
+    scope (exit)
+        f.close();
+    const id = f.openLoading(20).to!uint;
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    scope (exit)
+        logs.close();
+    logs.open(DocumentId(id));
+    const deadline = MonoTime.currTime + 3000.msecs;
+    while (!f.logs.info(id).state.loaded && MonoTime.currTime < deadline)
+    {
+        f.store.dispatchEvents();
+        Thread.sleep(1.msecs);
+    }
+    assert(f.logs.info(id).state.loaded);
+    auto late = ToolResult("error", JSONValue(string[string].init), true);
+    logs.mark(late, RunEnd.timedOut);
+    assert(late.text.canFind("read as far as it was loaded") && !late.text.canFind("run again once it is loaded"),
+        "loaded by the answer: " ~ late.text);
+    logs.open(DocumentId(id)); // read again, loaded
+    auto failed = ToolResult("error", JSONValue(string[string].init), true);
+    logs.mark(failed, RunEnd.failed);
+    assert(failed.text.canFind("Log " ~ id.to!string ~ ": read as far as it was loaded: loading")
+        && failed.text.canFind(", then again once it was loaded"), "what whileLoading names is said: " ~ failed.text);
+    assert(logs.whileLoading.length == 1 && logs.whileLoading[0].info.id == DocumentId(id)
+        && logs.whileLoading[0].from == 0 && logs.whileLoading[0].to == 20 && !logs.whileLoading[0].info.state.loaded);
+    auto result = ToolResult("answer", JSONValue(string[string].init));
+    logs.mark(result, RunEnd.answered);
+    assert(result.structured["whileLoading"][0].integer == id, result.structured.toString);
 }
 
 @("rangeText: the records computed over, and those the log has now if it has others")
@@ -827,7 +957,7 @@ unittest
     scope (exit)
         f.close();
     const id = DocumentId(f.openText(10).to!uint);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     scope (exit)
         logs.close();
     assert(logs.wait(id, Nullable!size_t(1), 5.seconds));
@@ -851,7 +981,7 @@ unittest
     scope (exit)
         f.close();
     const id = DocumentId(f.openText(10).to!uint);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false, null, null, f.scans);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, null, null, f.scans);
     scope (exit)
         logs.close();
     shared bool done;
@@ -895,7 +1025,7 @@ unittest
         f.close();
     const id = DocumentId(f.openText(10).to!uint);
     const path = f.logs.info(id.toInt).path;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     scope (exit)
         logs.close();
     logs.open(id);
@@ -932,7 +1062,7 @@ unittest
     scope (exit)
         session.closeAll();
     session.refuse(); // the session ends
-    auto logs = new ScriptLogs(session, TaskId(1), null, false);
+    auto logs = new ScriptLogs(session, TaskId(1), null);
     scope (exit)
         logs.close();
     CoreException e;
@@ -958,7 +1088,7 @@ unittest
         f.close();
     const stream = f.openStream(10);
     const id = DocumentId(stream.to!uint);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false, null, null, f.scans);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, null, null, f.scans);
     scope (exit)
         logs.close();
     shared bool done;
@@ -1003,7 +1133,7 @@ unittest
     scope (exit)
         f.close();
     const id = DocumentId(f.openLoading(20).to!uint);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     scope (exit)
         logs.close();
     assert(logs.loading(id));
@@ -1025,17 +1155,17 @@ unittest
     scope (exit)
         f.close();
     const id = f.open("a.log", cast(const(ubyte)[]) "one\ntwo\n").to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     scope (exit)
         logs.close();
     logs.open(DocumentId(id));
     auto result = ToolResult("answer", JSONValue(string[string].init));
-    logs.mark(result, true);
+    logs.mark(result, RunEnd.answered);
     assert(result.text.canFind("Log " ~ id.to!string ~ ": computed over records [#0, #2)"), result.text);
-    assert("partial" !in result.structured.object && result.structured["ranges"][0]["from"].integer == 0);
+    assert("whileLoading" !in result.structured.object && result.structured["ranges"][0]["from"].integer == 0);
 }
 
-@("ScriptLogs.mark: a stream that goes on is said, without partial")
+@("ScriptLogs.mark: a stream that goes on is said, not as read while loading")
 unittest
 {
     import std.json : JSONValue;
@@ -1044,13 +1174,56 @@ unittest
     scope (exit)
         f.close();
     const stream = f.openStream(5).to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
     scope (exit)
         logs.close();
     logs.open(DocumentId(stream));
     auto result = ToolResult("answer", JSONValue(string[string].init));
-    logs.mark(result, true);
+    logs.mark(result, RunEnd.answered);
     assert(result.text.canFind("Log " ~ stream.to!string ~ ": computed over records [#0, #5), a stream: more may come"),
         result.text);
-    assert("partial" !in result.structured.object, "a stream needs no partial");
+    assert("whileLoading" !in result.structured.object, "a stream that goes on is loaded");
+}
+
+@("howFar, willLoad: a log lost or failed is said so and won't load; a stream in its first pass is no file to wait for")
+unittest
+{
+    import domain.document : DocumentState;
+    import utils.ui_text : UiText;
+
+    LogInfo info;
+    info.id = DocumentId(3);
+    info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 97);
+    assert(howFar(info).startsWith("as far as it was loaded: loading 43%") && willLoad(info));
+    info.state.sourceLost = true;
+    assert(howFar(info) == "as far as it was loaded before its file could not be read any more" && !willLoad(info));
+    info.state.sourceLost = false;
+    info.state.error = UiText("broken");
+    assert(howFar(info) == "as far as it was loaded before its load failed: broken" && !willLoad(info));
+    info.state.error = UiText.init;
+    info.state.expectsMore = true;
+    assert(howFar(info) == "while what the stream had at first was still being read" && !willLoad(info));
+    info.state.expectsMore = false;
+    info.state.loaded = true;
+    assert(!willLoad(info));
+}
+
+@("ScriptLogs.mark: past its time, a file still loading is told to run again, asked of a store that drops a cancelled caller")
+unittest
+{
+    import std.json : JSONValue;
+
+    auto f = ToolFixture.make("script_logs_timeout_stopped", new RefusingWhenCancelled);
+    scope (exit)
+        f.close();
+    const id = f.openLoading(20).to!uint;
+    bool stopped;
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, () => stopped);
+    scope (exit)
+        logs.close();
+    logs.open(DocumentId(id));
+    stopped = true; // past its time: the stop of the run is requested from now on
+    auto late = ToolResult("error", JSONValue(string[string].init), true);
+    logs.mark(late, RunEnd.timedOut);
+    assert(late.text.canFind("the log is still loading: run again once it is loaded"), late.text);
 }

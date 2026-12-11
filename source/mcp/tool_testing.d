@@ -20,6 +20,27 @@ version (unittest)
     import std.parallelism : TaskPool;
     import utils.parallel_scan : ScanTurns;
 
+    import mcp.store_thread : StoreThread;
+
+    //! The store's thread of a session as a real one is to a caller cancelled: what it asks then is dropped
+    //! (StoreUnavailable) before it runs; else run at once, on the calling thread
+    final class RefusingWhenCancelled : StoreThread
+    {
+        void run(scope void delegate() work, scope bool delegate() refused = null)
+        {
+            import mcp.store_thread : StoreUnavailable;
+
+            if (refused !is null && refused())
+                throw new StoreUnavailable;
+            work();
+        }
+
+        void later(void delegate() nothrow work) nothrow
+        {
+            work();
+        }
+    }
+
     //! The parts of a session the tools run over, and a folder for its logs
     struct ToolFixture
     {
@@ -34,7 +55,8 @@ version (unittest)
         enum TaskId owner = TaskId(1_000_000);
 
         //! @param name - names the folder of the logs, apart from other tests
-        static ToolFixture make(string name)
+        //! @param thread - the store's thread of its session; null: one that runs every work at once
+        static ToolFixture make(string name, StoreThread thread = null)
         {
             import domain.document : Document;
             import domain.log_document : LogDocument;
@@ -49,7 +71,7 @@ version (unittest)
             f.store = new DocumentStore;
             auto growing = new GrowingSources;
             f.growing = growing;
-            f.logs = new SessionLogs(f.store, new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
+            f.logs = new SessionLogs(f.store, thread !is null ? thread : new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
                 import formats.plain_text : PlainTextFormat;
 
                 if (auto source = path in growing.byPath)
@@ -190,6 +212,30 @@ version (unittest)
             growing.streamFormat = format;
             const id = logs.open(path, null, owner).id.toInt;
             waitStream(id, records);
+            return id.to!string;
+        }
+
+        //! @returns the id, as text, of a stream of `lines` lines (testLines) in its first pass: its records indexed,
+        //!   what it had at first not yet loaded (the store isn't pumped for the event that ends it)
+        string openStreamLoading(size_t lines)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.conv : to;
+            import std.file : write;
+            import std.path : buildPath;
+
+            const path = buildPath(folder, "stream.log");
+            write(path, "");
+            auto ring = new RingMemory(1 << 20);
+            ring.write(cast(const(ubyte)[]) testLines(lines));
+            growing.rings[path] = ring;
+            growing.streamFormat = null;
+            const id = logs.open(path, null, owner).id.toInt;
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (logs.info(id).state.records < lines && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+            assert(!logs.info(id).state.loaded && logs.info(id).state.records == lines);
             return id.to!string;
         }
 
