@@ -1,10 +1,12 @@
 //! What a program returns (docs/stories/lazy-engine.md, stage 7): any structure of arrays and
-//! objects of JS, its leaves values of the engine (log_algebra/value), texts and booleans. One
+//! objects of JS, its leaves values of the engine (log_algebra/value), texts, booleans and logs (by the ids of their
+//! documents: a field of a task keeps a log so). One
 //! value returned alone is a structure of one leaf. It is what an answer shows, a field of a task keeps and
 //! gives back read again: as it was, but a set kept with its query (follows), which a field read gives
 //! with the records its query finds since.
 module log_script.script_result;
 
+import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveats;
 import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
@@ -22,6 +24,7 @@ struct ScriptResult
         flag, //!< true or false
         array, //!< `items`
         object, //!< `items` under `names`
+        log, //!< a log (`log`): what a task holds, named by the id of its document
     }
 
     Kind kind;
@@ -38,6 +41,7 @@ struct ScriptResult
     bool flag;
     string[] names; //!< object: of its fields, in order
     ScriptResult[] items; //!< array, object
+    DocumentId log; //!< log
 
     //! @returns the leaf of `value`
     static ScriptResult of(EngineValue value)
@@ -56,6 +60,13 @@ struct ScriptResult
     static ScriptResult of(bool flag)
     {
         ScriptResult result = {kind: Kind.flag, flag: flag};
+        return result;
+    }
+
+    //! @returns the leaf of the log `log`
+    static ScriptResult ofLog(DocumentId log)
+    {
+        ScriptResult result = {kind: Kind.log, log: log};
         return result;
     }
 
@@ -167,9 +178,19 @@ struct ScriptResult
         copy.value.caveats = value.caveats.join(Caveats.init);
         copy.text = text;
         copy.flag = flag;
+        copy.log = log;
         copy.names = names.dup;
         foreach (ref item; items)
             copy.items ~= item.compacted;
         return copy;
     }
+}
+
+@("ScriptResult.compacted: a log keeps its id, alone and inside a structure")
+unittest
+{
+    auto log = ScriptResult.ofLog(DocumentId(7));
+    assert(log.compacted.kind == ScriptResult.Kind.log && log.compacted.log == DocumentId(7));
+    const nested = ScriptResult.objectOf(["l"], [log]);
+    assert(nested.compacted.items[0].log == DocumentId(7));
 }

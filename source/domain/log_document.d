@@ -1193,6 +1193,11 @@ class LogDocument : Document
             return true;
         }
 
+        override bool recordAt(size_t index, out size_t record) nothrow
+        {
+            return this.outer._index.mainViewRecordAt(index, record);
+        }
+
         override bool positionOf(size_t realIndex, out size_t position)
         {
             return this.outer._index.mainViewPositionOf(realIndex, position);
@@ -1223,6 +1228,11 @@ class LogDocument : Document
             item.anchored = this.outer._anchors.has(item.realIndex);
             item.found = this.outer.searchFound(item);
             return true;
+        }
+
+        override bool recordAt(size_t index, out size_t record) nothrow
+        {
+            return this.outer._index.searchViewRecordAt(index, record);
         }
 
         override bool positionOf(size_t realIndex, out size_t position)

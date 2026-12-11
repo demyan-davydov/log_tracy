@@ -194,7 +194,8 @@ ptable  ←  ptable_text  ←  ui
   clock of a zone given, `zoneMinutes` read back, `takesZone`: a log of UTC or a local time with a
   year);
   `caveats` (`Caveats`: logs related by clocks not aligned, a flag of records left undecided,
-  logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since);
+  logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since), logs whose
+  records came in part (`partGiven`: a selection of a tab longer than a part);
   `Caveated!T`, a value with its caveats beside it: what every operation of `operations`,
   `time_operations` and `span_operations` takes and gives (`Caveated!ComputedRecords`,
   `Caveated!SpanSet`, `Caveated!TimeWindows`, `Caveated!Table`),
@@ -401,14 +402,21 @@ ptable  ←  ptable_text  ←  ui
   two times (`timeRange`, `timeRangeBootMs`, `timeWindow`) and the windows
   of `around` are [from, to), and so are slices by record numbers (`records(from, to)`): one rule in the
   whole API. Lists of records, in and out (`add_finding`, `list_findings`, the intervals of a record set
-  answered, "Selected:" of `list_logs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
+  answered, "Selected:" of `list_tabs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
   interval is written half-open, inside it stays closed; the dash and `[a, b]` are refused with
   the form to write). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
-  `logs(n)` gives a log (`Log`, `JsLog`), not a set, `openLog(path)` the same once the host
-  opened it (`ScriptHost.openLog`): the log is asked about at once (`LogSources.outline`, a log
+  `openLog(path[, format])` gives a log (`Log`, `JsLog`), not a set, once the host opened it
+  (`ScriptHost.openLog`: its format detected, or the format of that id), `openLogById(id)` once the host took
+  it (`ScriptHost.openLogById`: a tab of the user, a log of a task); a log is a value of the answer and of the
+  fields of a task (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
+  of the user through `TabHost` (`ScriptHost.tabs`): `filter()` the predicate of its rules
+  (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selected()` and `anchors()` its
+  records as a set, the log taken for the task (`TabHost.takeRecords`; a selection longer than a part: its first,
+  with the caveat `partGiven`), `selectedIndexes(fromRecord)` the intervals selected a part at a time and
+  `activeIndex()` the record of the current row, numbers only, nothing taken (`TabHost.selection`, `current`). The log is asked about at once (`LogSources.outline`, a log
   not open stops the program there) but not leased: a description takes only its columns and
   clock (`LogOutline`, a node of a log not read is of no generation), the snapshot is taken by the
   first value (`LogSources.of`); `log.waitLoaded` / `waitRecords`
@@ -467,8 +475,9 @@ ptable  ←  ptable_text  ←  ui
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
   surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
-  (`mcp/log_tools`: `open_log`, `list_logs`, `close_log`; the records are read by the programs of
-  `run_script` alone; `mcp/attachments` (the files sent in a log: listed by
+  (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
+  (`SessionLogs`: each log with the tasks that hold it, let go by `close_task` once no run of the task goes on,
+  `SessionLogs.release`); `mcp/log_summary` writes the summary of a log, `mcp/tab_tools` the tool `list_tabs`; `mcp/attachments` (the files sent in a log: listed by
   `Document.attachments`, read on the call's thread through `Document.openAttachment` (a hold of
   the log from the start of each file, closed once read), their kind by `utils/file_kind`, a log by
   `formats/registry.detectStructuredFormat`; saved by `utils/whole_file`), `mcp/findings`
@@ -521,14 +530,16 @@ ptable  ←  ptable_text  ←  ui
   told in words by `mcp/tab_words`: `rulesText`, `markersText`, `chipsText`, a program filtering as the tab does
   with its own `where`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
-  records selected, given by the window, read on the store's thread only while shared (but
-  `rememberedLog`, which is no state of the user): a tab's id is a log of `SessionLogs`, the same
-  document, taken while shared and then the session's till it closes it. Sharing tells the model
-  what the user has open, not which documents it may keep: sharing off, a tab closed or moved to
-  another format lets no log of a session go. Why an id is no log (closed by the session, or a tab
-  `list_logs` showed that is a tab no more) is what happened to it last, and `NoSuchLog` says so; of several
-  documents of a file `open_log` takes the one in the format remembered for it,
-  `AppState.rememberedLog`, given by `AppSession.rememberedDocument`); what their tests
+  records selected, given by the window, read on the store's thread only while shared, by `mcp/session_tabs`
+  (`SessionTabs`, `SessionLogs.userTabs`: the list, rules, selection and anchors of a tab, the ids shown as tabs;
+  what both tell of a log, `LogInfo`, `NoSuchLog`, `NotShared`, in `mcp/log_info`; the selection of the table the user
+  chose a row in last, `LogTables.chosen`):
+  a tab's id is a log of `SessionLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
+  task's till the task is closed; findings and attachments look at a tab without taking it
+  (`SessionLogs.look`). Sharing tells the model what the user has open, not which documents a task may keep:
+  sharing off, a tab closed or moved to another format lets no log of a task go. Why an id is no log (let go
+  with its task, or a tab `list_tabs` showed that is a tab no more) is what happened to it last, and
+  `NoSuchLog` says so); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
@@ -583,8 +594,9 @@ ptable  ←  ptable_text  ←  ui
   `AgentScans.reconfigure`, the next scan runs as it says), tells its state, checks a port,
   builds the commands that connect a client (`connectCommands`), shares the tabs as the user
   allows (`share`: its `AppState` over `McpTabs` of the session, `AppSession.sharedTabs`; the
-  records selected asked of the log tables, `LogTables.pickedIn`, of the first 1000 rows of each,
-  only for `list_logs`: a tab found by its log takes `tabs(false)`, no table asked), writes the endpoint file of a
+  records selected asked of the log tables, `LogTables.pickedIn`: `tabs(n)` with the first n intervals of each
+  tab for `list_tabs`, `tabs(0)` to find a tab by its log (no table asked), `selection(log, fromRecord, max)` a
+  part of one tab from a record on, the rows of that part walked only), writes the endpoint file of a
   server turned off (`Endpoint.off`: `--mcp` says so). Its `stop` is the session's exit hook
   (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
   endpoint file, then the tabs and the store close.
@@ -763,10 +775,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   is built again where there was nothing and is nothing; the boxes are marked applied then). In another format a document of its own is read beside it, over
   its bytes where they can't be had again (`Document.reopenedOver`: a stream is not connected
   again), by its path otherwise; the agent's stays as it is. A document opened anew as it asked
-  (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `open_log(path)` takes the document
-  the store has of that file (a tab's too, shared or not: a file is no state of the app;
-  `SessionLogs.takeStored`), never one done for (`DocumentState.doneFor`), and holds it until it
-  closes it, as a tab taken by its id while the user shares the tabs.
+  (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `openLog(path[, format])` takes the
+  document the store has of that file read as asked (a tab's too, shared or not: a file is no state of the
+  app; `SessionLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
+  format was detected, a format picked one of that id), never one done for (`DocumentState.doneFor`): an
+  optimization, the program sees the log it asked for. Its task holds it until it is closed, as a tab taken by
+  its id while the user shares the tabs.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its
   calls over to it. Its events are pumped by the window's idle loop
@@ -1282,7 +1296,7 @@ the one place. The tests make their archives with `utils/archive/samples`.
   unpacked only where it is cheap (`cheapMemberHead`: zip, tar, gz; not a file of a tar.gz, which
   would be unpacked up to it on the window's thread): nothing is marked then.
 
-- MCP: `open_log` takes a file of an archive by its path in it, checks it is there by its archive
+- MCP: `openLog` takes a file of an archive by its path in it, checks it is there by its archive
   (`SessionLogs.open`), and refuses an archive that holds files with the way to write a path in it;
   a file not in the archive opens and fails to load, as in the window. A finding is stamped by the
   archive (`log_core/stream_address.sourceStamp`, the window's jump too): a change of any file of

@@ -1,8 +1,9 @@
 //! The predicates of the record sets: what `where` keeps. A Predicate is a description made
 //! by a script, checked when made: a tree of and, or, not over conditions on columns (equals,
 //! contains, a range: values as a model writes them) and regular expressions of the portable
-//! dialect (the one dialect of the engine: a condition takes no regular expression). The
-//! columns are known only with a log: compile resolves the description against them into a
+//! dialect (the one dialect of the engine: a condition takes no regular expression), or the rules of a tab
+//! (PredicateKind.rules: tab(id).filter() of a program), compiled as the window's filter, in its dialect, to keep
+//! the records the tab shows: the one exception to the dialect. The columns are known only with a log: compile resolves the description against them into a
 //! CompiledPredicate, the filter a scan calls on every record from many threads.
 module log_algebra.predicate;
 
@@ -10,8 +11,8 @@ import log_core.condition_values : ModelCondition, ModelValue;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
-import log_core.rule_filter : Check, ColumnCondition;
-import std.typecons : Nullable;
+import log_core.rule_filter : Check, ColumnCondition, FilterSet;
+import std.typecons : Nullable, Rebindable;
 import utils.portable_regex : PortableRegex;
 
 //! What a node of a predicate is
@@ -22,6 +23,7 @@ enum PredicateKind
     and, //!< all the children
     or, //!< any of the children
     not, //!< not its child
+    rules, //!< the filter of a tab of the window: its rules as the window applies them (log_core/rule_filter.RuleFilter)
 }
 
 //! @brief A predicate as a script describes it; immutable once made
@@ -31,6 +33,8 @@ struct Predicate
     ModelCondition leaf; //!< condition: the check (Equals, Contains or Range); regex: its column
     PortableRegex regex; //!< regex
     immutable(Predicate)[] children; //!< and, or, not
+    immutable(FilterSet)[] sets; //!< rules: the filter sets of the tab
+    string origin; //!< rules: where they are from, as an error names it ("tab 7")
 
     //! @returns the check `check` (Equals or Contains) of the column `column` against `value`
     //! @throws CoreException (badArgument) for another check: a regular expression goes by `regex`
@@ -83,6 +87,15 @@ struct Predicate
     {
         return Predicate(PredicateKind.not, children: [p]);
     }
+
+    //! @returns the filter of a tab of the window with the filter sets `sets`: the records any working include rule
+    //!   matches (every record if none) and no working exclude rule does, a rule working if it and its set are
+    //!   switched on; markers don't filter. Its regular expressions are of the window's dialect, not the portable
+    //!   one: the records are those the tab shows
+    static Predicate rules(const(FilterSet)[] sets, string origin = "the tab")
+    {
+        return Predicate(PredicateKind.rules, sets: frozen(sets), origin: origin);
+    }
 }
 
 //! @returns `p` resolved against the columns `columns` of a log
@@ -100,6 +113,7 @@ private struct Node
     ColumnCondition condition; // condition, regex (an `or` of regexes on one column: one, joined)
     Node[] children; // and, or, not; of `and` the cheapest first
     int cost;
+    Rebindable!(immutable LogFilter!wchar) rules; // rules: the window's filter; null: every record
 
     bool matches(scope ref const(LogMessage!wchar) item) const
     {
@@ -120,13 +134,15 @@ private struct Node
             return false;
         case PredicateKind.not:
             return !children[0].matches(item);
+        case PredicateKind.rules:
+            return rules is null || rules.matches(item);
         }
     }
 
     // A copy apart from it: its children are copied too
     Node copy() const pure
     {
-        Node c = Node(kind, condition, null, cost);
+        Node c = Node(kind, condition, null, cost, rules);
         foreach (ref child; children)
             c.children ~= child.copy();
         return c;
@@ -166,7 +182,54 @@ private Node compileNode(const Predicate p, const(ColumnInfo)[] columns, string 
         Node node = Node(PredicateKind.not, children: [compileNode(p.children[0], columns, where)]);
         node.cost = node.children[0].cost;
         return node;
+    case PredicateKind.rules:
+        return rulesNode(p.sets, p.origin, columns, where);
     }
+}
+
+// A copy of `sets` that shares nothing with them
+private immutable(FilterSet)[] frozen(const(FilterSet)[] sets) pure
+{
+    import log_core.rule_filter : Condition, FilterRule;
+
+    FilterSet[] copy;
+    foreach (ref set; sets)
+    {
+        FilterRule[] rules;
+        foreach (ref rule; set.rules)
+            rules ~= FilterRule(rule.name, rule.kind, rule.enabled, rule.color, rule.conditions.dup, rule.id);
+        copy ~= FilterSet(set.name, set.source, set.enabled, rules);
+    }
+    return cast(immutable) copy;
+}
+
+// The filter of a tab over a log of `columns`: as the window's, the rules that work taken; a filtering rule switched
+// on that the log can't take (a column it hasn't, of the tab's own log or another) is refused, not left out: the filter would
+// be wider than the user wrote it
+private Node rulesNode(const(FilterSet)[] sets, string origin, const(ColumnInfo)[] columns, string where)
+{
+    import log_algebra.core_error : badArgument;
+    import log_core.rule_filter : RuleFilter, RuleKind, ruleError;
+    import utils.ui_text : english;
+
+    foreach (ref set; sets)
+        if (set.enabled)
+            foreach (ref rule; set.rules)
+                if (rule.enabled && rule.kind != RuleKind.Marker && rule.conditions.length) // a marker filters nothing
+                {
+                    const error = ruleError(columns, rule);
+                    if (!error.empty)
+                        throw badArgument(where, `rule "` ~ rule.name ~ `" of ` ~ origin ~ ` can't filter this log: `
+                            ~ english(error), "filter a log of the tab's format; on the tab's own log the rule was "
+                            ~ "written for another format: the user may switch it off in the tab; or write the condition "
+                            ~ "with col()");
+                }
+    const filter = RuleFilter.compile(columns, sets);
+    enum int regexCost = 5; // as a regular expression on the text of a record (ColumnCondition.cost)
+    Node node = Node(PredicateKind.rules, cost: regexCost);
+    if (filter !is null)
+        node.rules = filter.idup;
+    return node;
 }
 
 // An `or`: the regular expressions of one column tried as one (utils/text_regex.RegexSet)
@@ -474,4 +537,60 @@ unittest
     foreach (node; [compile(Predicate.allOf(regex, level), t.columns)._root,
             compile(Predicate.anyOf(regex, level), t.columns)._root])
         assert(node.children[0].cost < node.children[1].cost, "the level before the regex");
+}
+
+@("compile: the rules of a tab filter as the window's filter does: any include, all if none, no exclude; markers and rules switched off don't")
+unittest
+{
+    import log_core.rule_filter : Condition, FilterRule, FilterSet, RuleFilter, RuleKind;
+
+    auto t = TestRecords.make();
+    auto include = FilterRule("net", RuleKind.Include, true, "", [Condition("tag", Check.Equals, "Net")]);
+    auto disk = FilterRule("disk", RuleKind.Include, true, "", [Condition("tag", Check.Equals, "Disk")]);
+    auto retry = FilterRule("retry", RuleKind.Exclude, true, "", [Condition("payload", Check.Contains, "retry")]);
+    auto marker = FilterRule("mark", RuleKind.Marker, true, "", [Condition("tag", Check.Equals, "Disk")]);
+    auto off = disk;
+    off.enabled = false;
+
+    const sets = [FilterSet("a", "", true, [include, retry, marker, off]), FilterSet("b", "", false, [disk])];
+    assert(t.matched(Predicate.rules(sets)) == [0], "Net and not retry; the marker, the rule and the set off don't");
+    const window = RuleFilter.compile(t.columns, sets);
+    LogMessage!wchar msg;
+    foreach (i; 0 .. t.records.length)
+        if (t.records.decode(i, msg))
+            assert(window.matches(msg) == (i == 0), "the same as the window");
+    assert(t.matched(Predicate.rules([FilterSet("x", "", true, [retry])])) == [0, 2, 3], "exclude only: all but those");
+    assert(t.matched(Predicate.rules(null)) == [0, 1, 2, 3], "no rules: every record");
+    assert(t.matched(Predicate.allOf(Predicate.rules(sets), Predicate.matching("payload", re(`id`)))) == [0],
+        "narrowed further");
+}
+
+@("compile: the rules of a tab take the window's regular expressions, lookbehind too")
+unittest
+{
+    import log_core.rule_filter : Condition, FilterRule, FilterSet, RuleKind;
+
+    auto t = TestRecords.make();
+    auto rule = FilterRule("ids", RuleKind.Include, true, "", [Condition("payload", Check.Regex, `(?<=id=)\d`)]);
+    assert(t.matched(Predicate.rules([FilterSet("a", "", true, [rule])])) == [0, 2]);
+}
+
+@("compile: a rule of a tab the log can't take is a wrong argument naming it")
+unittest
+{
+    import log_core.rule_filter : Condition, FilterRule, FilterSet, RuleKind;
+    import std.algorithm.searching : canFind;
+    import std.exception : collectException;
+
+    auto t = TestRecords.make();
+    auto rule = FilterRule("ecu", RuleKind.Include, true, "", [Condition("app", Check.Equals, "ECU")]);
+    auto e = collectException!CoreException(compile(Predicate.rules([FilterSet("a", "", true, [rule])]), t.columns));
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.message.canFind(`rule "ecu"`), e.msg);
+    auto off = rule;
+    off.enabled = false;
+    assert(t.matched(Predicate.rules([FilterSet("a", "", true, [off])])) == [0, 1, 2, 3], "one switched off: not asked");
+    auto marker = rule;
+    marker.kind = RuleKind.Marker;
+    assert(t.matched(Predicate.rules([FilterSet("a", "", true, [marker])])) == [0, 1, 2, 3],
+        "a marker filters nothing: not asked either");
 }

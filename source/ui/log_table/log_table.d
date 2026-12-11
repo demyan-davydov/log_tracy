@@ -163,6 +163,12 @@ final class LogTable
         return _rows.messageOf(row, message);
     }
 
+    /// The rows of the table
+    size_t rowCount()
+    {
+        return _rows.count();
+    }
+
     /// What a copy from the context menu takes (`CopyTarget`): the text or the rows picked, or the cell of the message `message` in
     /// the column `column` of the model; empty for a cell of a message the table doesn't show (gone with the head of a stream's log
     /// while the menu was open)

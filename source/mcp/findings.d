@@ -1,9 +1,9 @@
 //! The findings of a session (docs/stories/mcp.md, «Находки»): records of a log the model
 //! notes with a comment, for the user to go to. Findings keeps them while the session goes
 //! on, thread-safe (its lock a leaf: nothing is called under it); the tools add_finding,
-//! list_findings and remove_finding over it. A finding outlives the log it names: closed or
-//! read anew, the list says so; it keeps what finds that reading again (FindingLog) for the
-//! user to go to it after the session let the log go.
+//! list_findings and remove_finding over it. A finding is of a log of a task or of a tab of the user, and takes
+//! none (SessionLogs.look). It outlives the log it names: closed or read anew, the list says so (SessionLogs.numbering);
+//! it keeps what finds that reading again (FindingLog) for the user to go to it after the log is let go.
 module mcp.findings;
 
 import mcp.logs : SessionLogs;
@@ -146,18 +146,18 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
             ~ "session in the app and goes to the records with a click; list_findings lists them again later, "
             ~ "when the conversation has lost the details. Returns the id of the finding.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "log": {"type": "integer", "description": "Id of the log"},
+            "logId": {"type": "integer", "description": "Id of the log: of a task (log.id() of a program) or of a tab of the user (list_tabs)"},
             "records": {"type": ["string", "integer"],
                 "description": "A record number, or records and intervals [from, to), to excluded: [1200, 1211), 1300, as the answer of a record set of run_script gives them"},
             "comment": {"type": "string", "maxLength": 4000,
                 "description": "What the records show, in the language of your conversation with the user"}},
-            "required": ["log", "records", "comment"]}`),
+            "required": ["logId", "records", "comment"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"id": {"type": "integer"},
-            "log": {"type": "integer"}, "records": {"type": "array", "items": {"type": "array",
+            "logId": {"type": "integer"}, "records": {"type": "array", "items": {"type": "array",
                 "items": {"type": "integer"}}}, "count": {"type": "integer"}, "renumbered": {"type": "boolean"},
                 "goneBefore": {"type": "integer"},
                 "notes": {"type": "array", "items": {"type": "string"}}},
-            "required": ["id", "log", "records", "count"]}`),
+            "required": ["id", "logId", "records", "count"]}`),
         annotations: ToolAnnotations(false, false, false),
         run: (const JSONValue arguments, CallContext context) => addFinding(logs, findings, arguments),
     };
@@ -166,14 +166,14 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
         description: "List the findings of this session (add_finding), all of them or those of one log, in the "
             ~ "order they were added: their ids, records and comments.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "log": {"type": "integer", "description": "Only the findings of this log"},
+            "logId": {"type": "integer", "description": "Only the findings of this log"},
             "after": {"type": "integer", "minimum": 0, "description": "Only the findings after this id: to go on"}}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"findings": {"type": "array", "items": {
-            "type": "object", "properties": {"id": {"type": "integer"}, "log": {"type": "integer"},
+            "type": "object", "properties": {"id": {"type": "integer"}, "logId": {"type": "integer"},
                 "records": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
                 "count": {"type": "integer"}, "comment": {"type": "string"}, "logClosed": {"type": "boolean"},
                 "goneBefore": {"type": "integer"},
-                "renumbered": {"type": "boolean"}}, "required": ["id", "log", "records", "count", "comment"]}},
+                "renumbered": {"type": "boolean"}}, "required": ["id", "logId", "records", "count", "comment"]}},
             "next": {"type": "integer"}, "notes": {"type": "array", "items": {"type": "string"}}},
             "required": ["findings"]}`),
         annotations: ToolAnnotations(true, false, true),
@@ -208,8 +208,8 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
     import std.json : JSONType;
     import utils.interval_set : IntervalSet, IntervalTextException;
 
-    auto args = Arguments(arguments, ["log", "records", "comment"]);
-    const log = cast(uint) args.integer("log", 1, uint.max);
+    auto args = Arguments(arguments, ["logId", "records", "comment"]);
+    const log = cast(uint) args.integer("logId", 1, uint.max);
     const comment = args.text("comment");
     IntervalSet records;
     if (args.has("records") && arguments["records"].type == JSONType.integer)
@@ -224,7 +224,7 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
     if (records.empty)
         throw new ToolError(`argument "records" names no records: give numbers or intervals [from, to), to excluded, like [1200, 1211), 1300`);
 
-    const info = logs.info(log);
+    const info = logs.look(log); // of a task or a tab of the user: a finding takes no log
     const available = info.state.records;
     const left = info.state.firstRecord; // of a stream whose head went; 0 otherwise
     const last = records.intervals[$ - 1].last;
@@ -247,7 +247,7 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
     const finding = findings.add(FindingLog(log, info.generation, info.path, info.choice, info.stamp), intervals,
         comment);
     auto text = format!"Finding %s: log %s, %s"(finding.id, log, findingRecordsText(finding));
-    auto result = ToolResult(text, JSONValue(["id": JSONValue(cast(long) finding.id), "log": JSONValue(cast(long) log),
+    auto result = ToolResult(text, JSONValue(["id": JSONValue(cast(long) finding.id), "logId": JSONValue(cast(long) log),
         "records": rangesData(finding.records), "count": JSONValue(cast(long) finding.count)]));
     if (goneAsked)
         markGone(result, left);
@@ -262,21 +262,17 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
     import mcp.session : answerBudget;
     import std.format : format;
 
-    auto args = Arguments(arguments, ["log", "after"]);
-    const ofLog = args.has("log") ? cast(uint) args.integer("log", 1, uint.max) : 0;
+    auto args = Arguments(arguments, ["logId", "after"]);
+    const ofLog = args.has("logId") ? cast(uint) args.integer("logId", 1, uint.max) : 0;
     const after = cast(uint) args.integer("after", 0, 0, uint.max);
-    uint[uint] generations; // of the logs open
-    size_t[uint] firstLeft; // the first record left of them: not 0 for a stream whose head went
-    foreach (ref info; logs.list)
-    {
-        generations[info.id.toInt] = info.generation;
-        firstLeft[info.id.toInt] = info.state.firstRecord;
-    }
-
     Finding[] chosen;
     foreach (ref f; findings.list)
         if (f.id > after && (ofLog == 0 || f.log.id == ofLog))
             chosen ~= f;
+    uint[] ids;
+    foreach (ref f; chosen)
+        ids ~= f.log.id;
+    const seen = logs.numbering(ids); // whoever holds them: a tab, a task
     if (chosen.length == 0)
     {
         const text = after ? format!"No findings after %s"(after) : ofLog ? format!"No findings of log %s"(ofLog)
@@ -290,14 +286,14 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
     uint next;
     foreach (ref f; chosen)
     {
-        const generation = f.log.id in generations;
-        const closed = generation is null, renumbered = !closed && *generation != f.log.generation;
+        const now = f.log.id in seen;
+        const closed = now is null, renumbered = !closed && now.generation != f.log.generation;
         auto line = format!"Finding %s: log %s, %s"(f.id, f.log.id, findingRecordsText(f));
         if (closed)
             line ~= format!" (log %s is closed)"(f.log.id);
         else if (renumbered)
             line ~= format!" (numbered before log %s was read anew)"(f.log.id);
-        const left = closed || renumbered ? 0 : firstLeft[f.log.id];
+        const left = closed || renumbered ? 0 : now.firstRecord;
         const gone = f.records[0].first < left;
         if (gone)
             line ~= f.records[$ - 1].last < left ? " (gone: the stream keeps only its latest records)"
@@ -310,7 +306,7 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
         }
         used += line.length;
         lines ~= line;
-        JSONValue item = ["id": JSONValue(cast(long) f.id), "log": JSONValue(cast(long) f.log.id),
+        JSONValue item = ["id": JSONValue(cast(long) f.id), "logId": JSONValue(cast(long) f.log.id),
             "records": rangesData(f.records), "count": JSONValue(cast(long) f.count), "comment": JSONValue(f.comment)];
         if (closed)
             item["logClosed"] = true;
@@ -433,7 +429,7 @@ unittest
     scope (exit)
         x.f.close();
     const log = x.f.openText(20);
-    const r = x.call("add_finding", `{"log": ` ~ log ~ `, "records": "#12, [3, 6)", "comment": "Сбой здесь"}`);
+    const r = x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "#12, [3, 6)", "comment": "Сбой здесь"}`);
     assert(r.text == "Finding 1: log " ~ log ~ ", records [3, 6), 12 (4 records)", r.text);
     assert(r.structured["id"].integer == 1 && r.structured["count"].integer == 4);
     assert(x.findings.list[0].comment == "Сбой здесь");
@@ -447,19 +443,19 @@ unittest
             "what finds the reading again");
         assert(where.path.length && where.choice.id.length && where.stamp == fileStamp(where.path));
     }
-    const n = x.call("add_finding", `{"log": ` ~ log ~ `, "records": 19, "comment": "last"}`);
+    const n = x.call("add_finding", `{"logId": ` ~ log ~ `, "records": 19, "comment": "last"}`);
     assert(n.text == "Finding 2: log " ~ log ~ ", record 19", n.text);
 
-    assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "[18, 21)", "comment": "x"}`); })
+    assert(errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "[18, 21)", "comment": "x"}`); })
         == "log " ~ log ~ " has 20 records: [#0, #20)");
-    assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "a", "comment": "x"}`); })
+    assert(errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "a", "comment": "x"}`); })
         .canFind(`argument "records"`));
-    assert(errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "", "comment": "x"}`); })
+    assert(errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "", "comment": "x"}`); })
         .canFind("no records"));
-    const empty = errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "[5, 5)", "comment": "x"}`); });
+    const empty = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "[5, 5)", "comment": "x"}`); });
     assert(empty.canFind("names no records") && empty.canFind("[1200, 1211), 1300"),
         "an empty interval names none; the hint is in the form the tool reads: " ~ empty);
-    assert(errorOf({ x.call("add_finding", `{"log": 99, "records": "1", "comment": "x"}`); })
+    assert(errorOf({ x.call("add_finding", `{"logId": 99, "records": "1", "comment": "x"}`); })
         .canFind("no log with id 99"));
     assert(x.findings.list.length == 2, "nothing added by the errors");
 }
@@ -473,7 +469,7 @@ unittest
     scope (exit)
         x.f.close();
     const log = x.f.openLoading(10);
-    const e = errorOf({ x.call("add_finding", `{"log": ` ~ log ~ `, "records": "100000", "comment": "x"}`); });
+    const e = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "100000", "comment": "x"}`); });
     assert(e.canFind("records loaded so far") && e.canFind("loading"), e);
 }
 
@@ -488,23 +484,23 @@ unittest
         x.f.close();
     assert(x.call("list_findings", `{}`).text == "No findings yet: add_finding adds one");
     const first = x.f.openText(20), second = x.f.open("second.log", cast(const(ubyte)[]) "a\nb\n").to!string;
-    x.call("add_finding", `{"log": ` ~ first ~ `, "records": "[1, 3)", "comment": "one\ntwo"}`);
-    x.call("add_finding", `{"log": ` ~ second ~ `, "records": "0", "comment": "other"}`);
+    x.call("add_finding", `{"logId": ` ~ first ~ `, "records": "[1, 3)", "comment": "one\ntwo"}`);
+    x.call("add_finding", `{"logId": ` ~ second ~ `, "records": "0", "comment": "other"}`);
     const all = x.call("list_findings", `{}`);
     assert(all.text == "2 findings\nFinding 1: log " ~ first ~ ", records [1, 3) (2 records): one\ntwo\n"
         ~ "Finding 2: log " ~ second ~ ", record 0: other", all.text);
     assert(all.structured["findings"].array.length == 2);
     assert(all.structured["findings"][0]["records"].array[0].array[1].integer == 3, "[from, to): to excluded");
-    const ofSecond = x.call("list_findings", `{"log": ` ~ second ~ `}`);
+    const ofSecond = x.call("list_findings", `{"logId": ` ~ second ~ `}`);
     assert(ofSecond.structured["findings"].array.length == 1 && ofSecond.text.canFind("Finding 2"));
 
-    x.f.logs.close(second.to!uint);
+    x.f.logs.letGoForTest(second.to!uint);
     const closed = x.call("list_findings", `{}`);
     assert(closed.text.canFind("record 0 (log " ~ second ~ " is closed): other"), closed.text);
     assert(closed.structured["findings"][1]["logClosed"].boolean);
 
     foreach (i; 0 .. 50) // 50,000 characters: past the budget
-        x.call("add_finding", `{"log": ` ~ first ~ `, "records": "3", "comment": "` ~ 'x'.repeat(1000) ~ `"}`);
+        x.call("add_finding", `{"logId": ` ~ first ~ `, "records": "3", "comment": "` ~ 'x'.repeat(1000) ~ `"}`);
     const cut = x.call("list_findings", `{}`);
     assert(cut.text.canFind("More: after="), "the answer stops at its budget");
     const after = cut.structured["next"].integer;
@@ -526,7 +522,7 @@ unittest
     scope (exit)
         x.f.close();
     const log = x.f.openText(5);
-    x.call("add_finding", `{"log": ` ~ log ~ `, "records": "1", "comment": "before"}`);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "1", "comment": "before"}`);
     const docId = DocumentId(log.to!uint);
     auto old = x.f.store.replace(docId, new LogDocument(buildPath(x.f.folder, "text.log"), FormatChoice.init)); // Retry
     destroy(old);
@@ -542,7 +538,7 @@ unittest
         }
     }
 
-    const added = x.call("add_finding", `{"log": ` ~ log ~ `, "records": "2", "comment": "after"}`);
+    const added = x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "after"}`);
     assert(added.text.canFind("read anew") && added.structured["renumbered"].boolean, added.text);
     const listed = x.call("list_findings", `{}`);
     assert(listed.text.canFind("record 1 (numbered before log " ~ log ~ " was read anew): before"), listed.text);
@@ -559,8 +555,8 @@ unittest
     scope (exit)
         x.f.close();
     const log = x.f.openText(5);
-    x.call("add_finding", `{"log": ` ~ log ~ `, "records": "1", "comment": "a"}`);
-    x.call("add_finding", `{"log": ` ~ log ~ `, "records": "2", "comment": "b"}`);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "1", "comment": "a"}`);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "b"}`);
     assert(x.call("remove_finding", `{"id": 1}`).text == "Finding 1 removed");
     assert(x.findings.list.length == 1 && x.findings.list[0].id == 2);
     assert(errorOf({ x.call("remove_finding", `{"id": 1}`); }) == "no finding 1; the findings: 2");
@@ -584,7 +580,7 @@ unittest
         x.f.close();
     assert(notesOf(x.call("list_findings", `{}`)) == ["No findings yet: add_finding adds one"]);
     const log = x.f.openText(10);
-    x.call("add_finding", `{"log": ` ~ log ~ `, "records": 3, "comment": "here"}`);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": 3, "comment": "here"}`);
     assert(notesOf(x.call("list_findings", `{}`)) == ["1 finding"]);
 }
 
@@ -597,7 +593,7 @@ unittest
     scope (exit)
         x.f.close();
     const id = x.f.openStream(20);
-    string add(string records) => `{"log": ` ~ id ~ `, "records": "` ~ records ~ `", "comment": "c"}`;
+    string add(string records) => `{"logId": ` ~ id ~ `, "records": "` ~ records ~ `", "comment": "c"}`;
     x.call("add_finding", add("[2, 4)"));
     x.call("add_finding", add("[4, 9)"));
     x.call("add_finding", add("10"));

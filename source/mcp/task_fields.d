@@ -8,12 +8,8 @@
 module mcp.task_fields;
 
 import log_script.script_result : ScriptResult;
+import mcp.task_id : TaskId;
 
-//! A task of a session, as its fields are keyed: a counter of the session, never used again
-struct TaskId
-{
-    uint id;
-}
 
 //! A field kept
 struct TaskField
@@ -316,7 +312,7 @@ final class TaskFields
     // ditto: too many bytes
     private string bytesText(size_t bytes)
     {
-        import mcp.log_tools : bytesText;
+        import mcp.log_summary : bytesText;
         import std.format : format;
 
         return format!"the fields would take %s of the %s there is room for: %s"(bytesText(bytes),

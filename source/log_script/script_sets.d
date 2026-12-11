@@ -286,20 +286,20 @@ version (unittest)
 @("first: the first records a predicate matches, one by default")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records().first(col("tag").eq("Disk"));`)) == [2]);
-    assert(recordsOf(run(`return logs(1).records().first(col("tag").eq("Disk"), 5);`)) == [2, 3], "fewer if fewer match");
-    assert(recordsOf(run(`return logs(1).records().first(col("tag").eq("Usb"));`)) == [], "none if none match");
-    assert(recordsOf(run(`return logs(1).records().first(col("tag").eq("Disk"), 0);`)) == [], "none of none asked");
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).first(text(re("id")));`)) == [2], "of a set");
-    assert(recordsOf(run(`return logs(1).records().first(col("tag").eq("Disk"), undefined);`)) == [2], "undefined as left out");
+    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"));`)) == [2]);
+    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"), 5);`)) == [2, 3], "fewer if fewer match");
+    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Usb"));`)) == [], "none if none match");
+    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"), 0);`)) == [], "none of none asked");
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).first(text(re("id")));`)) == [2], "of a set");
+    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"), undefined);`)) == [2], "undefined as left out");
 }
 
 @("last: the last records a predicate matches, one by default")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records().last(col("tag").eq("Net"));`)) == [1]);
-    assert(recordsOf(run(`return logs(1).records().last(col("tag").eq("Net"), 2);`)) == [0, 1]);
-    assert(recordsOf(run(`return logs(1).records().last(col("tag").eq("Net"), 0);`)) == [], "none of none asked");
+    assert(recordsOf(run(`return openLogById(1).records().last(col("tag").eq("Net"));`)) == [1]);
+    assert(recordsOf(run(`return openLogById(1).records().last(col("tag").eq("Net"), 2);`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().last(col("tag").eq("Net"), 0);`)) == [], "none of none asked");
 }
 
 @("matching: the caveats of the set kept by first and last")
@@ -307,7 +307,7 @@ unittest
 {
     foreach (op; ["first", "last"])
     {
-        const trimmed = run(`return logs(2).records().` ~ op ~ `(text(re(".")), 9);`);
+        const trimmed = run(`return openLogById(2).records().` ~ op ~ `(text(re(".")), 9);`);
         assert(recordsOf(trimmed) == [2, 3] && trimmed.value.caveats.trimmed.length == 1, op);
     }
 }
@@ -318,13 +318,13 @@ unittest
     foreach (op; ["first", "last"])
         foreach (args; [``, `1`, `col("tag").eq("Net"), -1`, `col("tag").eq("Net"), 1.5`, `col("tag").eq("Net"), "2"`,
                 `col("tag").eq("Net"), 1, 2`, `col("tag").eq("Net"), null`])
-            refusedWithHint("return logs(1).records()." ~ op ~ "(" ~ args ~ ");", op);
+            refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
 }
 
 version (unittest)
 {
-    enum ids = `const ids = logs(1).records().where(col("payload").contains("id="));`; // 0 and 2
-    enum net = `const net = logs(1).records().where(col("tag").eq("Net"));`; // 0 and 1
+    enum ids = `const ids = openLogById(1).records().where(col("payload").contains("id="));`; // 0 and 2
+    enum net = `const net = openLogById(1).records().where(col("tag").eq("Net"));`; // 0 and 1
 }
 
 @("union: the records of either set")
@@ -344,7 +344,7 @@ unittest
 {
     assert(recordsOf(run(ids ~ net ~ `return ids.difference(net);`)) == [2]);
     assert(recordsOf(run(ids ~ net ~ `return net.difference(ids);`)) == [1]);
-    assert(recordsOf(run(ids ~ `return ids.difference(logs(1).records());`)) == []);
+    assert(recordsOf(run(ids ~ `return ids.difference(openLogById(1).records());`)) == []);
 }
 
 @("joined: the caveats of the sets kept")
@@ -352,7 +352,7 @@ unittest
 {
     foreach (op; ["union", "intersection"])
     {
-        const trimmed = run(`return logs(2).records().slice(0, 1).` ~ op ~ `(logs(2).records());`);
+        const trimmed = run(`return openLogById(2).records().slice(0, 1).` ~ op ~ `(openLogById(2).records());`);
         assert(trimmed.ok && trimmed.value.caveats.trimmed.length == 1, op ~ ": the head of the stream is gone");
     }
 }
@@ -362,64 +362,64 @@ unittest
 {
     foreach (op; ["union", "intersection", "difference"])
     {
-        foreach (args; [``, `1`, `col("tag").eq("Net")`, `logs(1).records(), logs(1).records()`])
-            refusedWithHint("return logs(1).records()." ~ op ~ "(" ~ args ~ ");", op);
-        refused("return logs(1).records()." ~ op ~ "(logs(3).records());", op);
+        foreach (args; [``, `1`, `col("tag").eq("Net")`, `openLogById(1).records(), openLogById(1).records()`])
+            refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
+        refused("return openLogById(1).records()." ~ op ~ "(openLogById(3).records());", op);
     }
 }
 
 @("after: the records of a set after a record, by its number or as a record")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records().after(1);`)) == [2, 3]);
-    assert(recordsOf(run(`return logs(1).records().after(logs(1).records().at(1));`)) == [2, 3]);
-    assert(recordsOf(run(`return logs(1).records().after(3);`)) == []);
-    assert(recordsOf(run(`return logs(1).records().after(4294967295);`)) == [], "past the end");
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Net")).after(0);`)) == [1], "of a set");
-    assert(recordsOf(run(`return logs(1).records().after(1).first(col("tag").eq("Disk"));`)) == [2], "chained");
+    assert(recordsOf(run(`return openLogById(1).records().after(1);`)) == [2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().after(openLogById(1).records().at(1));`)) == [2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().after(3);`)) == []);
+    assert(recordsOf(run(`return openLogById(1).records().after(4294967295);`)) == [], "past the end");
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net")).after(0);`)) == [1], "of a set");
+    assert(recordsOf(run(`return openLogById(1).records().after(1).first(col("tag").eq("Disk"));`)) == [2], "chained");
 }
 
 @("before: the records of a set before a record, by its number or as a record")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records().before(2);`)) == [0, 1]);
-    assert(recordsOf(run(`return logs(1).records().before(logs(1).records().at(2));`)) == [0, 1]);
-    assert(recordsOf(run(`return logs(1).records().before(0);`)) == []);
-    assert(recordsOf(run(`return logs(1).records().before(4294967295);`)) == [0, 1, 2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().before(2);`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().before(openLogById(1).records().at(2));`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().before(0);`)) == []);
+    assert(recordsOf(run(`return openLogById(1).records().before(4294967295);`)) == [0, 1, 2, 3]);
 }
 
 @("records: the records of a set numbered [from, to), to excluded, in order")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records(1, 3);`)) == [1, 2]);
-    assert(recordsOf(run(`return logs(1).records(2, 3);`)) == [2], "one record");
-    assert(recordsOf(run(`return logs(1).records(logs(1).records().at(1), 9);`)) == [1, 2, 3], "a record as a bound");
-    assert(recordsOf(run(`return logs(1).records(0, logs(1).records().at(2));`)) == [0, 1], "a record as to: not in");
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).records(0, 3);`)) == [2], "of a set");
-    assert(recordsOf(run(`return logs(1).records(7, 9);`)) == []);
-    assert(recordsOf(run(`return logs(1).records(2, 4294967296);`)) == [2, 3], "to past the last number there is");
+    assert(recordsOf(run(`return openLogById(1).records(1, 3);`)) == [1, 2]);
+    assert(recordsOf(run(`return openLogById(1).records(2, 3);`)) == [2], "one record");
+    assert(recordsOf(run(`return openLogById(1).records(openLogById(1).records().at(1), 9);`)) == [1, 2, 3], "a record as a bound");
+    assert(recordsOf(run(`return openLogById(1).records(0, openLogById(1).records().at(2));`)) == [0, 1], "a record as to: not in");
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).records(0, 3);`)) == [2], "of a set");
+    assert(recordsOf(run(`return openLogById(1).records(7, 9);`)) == []);
+    assert(recordsOf(run(`return openLogById(1).records(2, 4294967296);`)) == [2, 3], "to past the last number there is");
     foreach (args; [`1`, `1, 2, 3`, `2, 1`, `2, 2`])
-        refusedWithHint("return logs(1).records(" ~ args ~ ");", "records");
+        refusedWithHint("return openLogById(1).records(" ~ args ~ ");", "records");
 }
 
 @("rank: the position of a record in a set, null if not in it")
 unittest
 {
-    assert(numberOf(run(`return logs(1).records().rank(2);`)) == 2);
-    assert(numberOf(run(`return logs(1).records().where(col("tag").eq("Disk")).rank(logs(1).records().at(3));`)) == 1);
-    assert(isNone(run(`return logs(1).records().where(col("tag").eq("Disk")).rank(0);`)));
-    assert(isNone(run(`return logs(1).records().rank(4294967295);`)));
+    assert(numberOf(run(`return openLogById(1).records().rank(2);`)) == 2);
+    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).rank(openLogById(1).records().at(3));`)) == 1);
+    assert(isNone(run(`return openLogById(1).records().where(col("tag").eq("Disk")).rank(0);`)));
+    assert(isNone(run(`return openLogById(1).records().rank(4294967295);`)));
 }
 
 @("recordOf: the caveats of the set and of the record kept by after, before, records, rank")
 unittest
 {
-    foreach (code; [`return logs(2).records().after(2);`, `return logs(2).records(0, 9);`, `const r = logs(2).records().rank(3); return r;`])
+    foreach (code; [`return openLogById(2).records().after(2);`, `return openLogById(2).records(0, 9);`, `const r = openLogById(2).records().rank(3); return r;`])
     {
         const trimmed = run(code);
         assert(trimmed.ok && trimmed.value.caveats.trimmed.length == 1, code);
     }
-    const byRecord = run(`const r = logs(2).records().at(0); return logs(2).records().slice(0, 2).after(r);`);
+    const byRecord = run(`const r = openLogById(2).records().at(0); return openLogById(2).records().slice(0, 2).after(r);`);
     assert(byRecord.ok && byRecord.value.caveats.trimmed.length == 1);
 }
 
@@ -427,45 +427,45 @@ unittest
 unittest
 {
     foreach (op; ["after", "before", "rank"])
-        foreach (args; [``, `-1`, `1.5`, `"1"`, `1, 2`, `4294967296`, `null`, `col("tag").eq("Net")`, `logs(3).records().at(0)`])
-            refusedWithHint("return logs(1).records()." ~ op ~ "(" ~ args ~ ");", op);
-    foreach (args; [`-1, 2`, `logs(3).records().at(0), 2`, `0, 4294967297`, `4294967296, 4294967297`])
-        refusedWithHint("return logs(1).records(" ~ args ~ ");", "records");
+        foreach (args; [``, `-1`, `1.5`, `"1"`, `1, 2`, `4294967296`, `null`, `col("tag").eq("Net")`, `openLogById(3).records().at(0)`])
+            refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
+    foreach (args; [`-1, 2`, `openLogById(3).records().at(0), 2`, `0, 4294967297`, `4294967296, 4294967297`])
+        refusedWithHint("return openLogById(1).records(" ~ args ~ ");", "records");
 }
 
 @("timeRange: the records of a set from a time to a time UTC, [from, to): to excluded")
 unittest
 {
-    enum disk = `const disk = logs(1).records().where(col("tag").eq("Disk"));`;
-    assert(recordsOf(run(disk ~ `return logs(1).records().timeRange(disk.firstTimeUtc(), disk.lastTimeUtc());`)) == [2]);
-    assert(recordsOf(run(disk ~ `return logs(1).records().timeRange(disk.firstTimeUtc(), +disk.lastTimeUtc() + 1);`))
+    enum disk = `const disk = openLogById(1).records().where(col("tag").eq("Disk"));`;
+    assert(recordsOf(run(disk ~ `return openLogById(1).records().timeRange(disk.firstTimeUtc(), disk.lastTimeUtc());`)) == [2]);
+    assert(recordsOf(run(disk ~ `return openLogById(1).records().timeRange(disk.firstTimeUtc(), +disk.lastTimeUtc() + 1);`))
         == [2, 3]);
-    enum t = `const t = +logs(1).records().firstTimeUtc();`; // record 0
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 1, t + 2);`)) == [1]);
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 1, t + 1.001);`)) == [1], "the records of a time");
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 7, t + 9);`)) == []);
-    assert(recordsOf(run(t ~ `return logs(1).records().where(col("tag").eq("Net")).timeRange(t + 1, t + 9);`)) == [1], "of a set");
+    enum t = `const t = +openLogById(1).records().firstTimeUtc();`; // record 0
+    assert(recordsOf(run(t ~ `return openLogById(1).records().timeRange(t + 1, t + 2);`)) == [1]);
+    assert(recordsOf(run(t ~ `return openLogById(1).records().timeRange(t + 1, t + 1.001);`)) == [1], "the records of a time");
+    assert(recordsOf(run(t ~ `return openLogById(1).records().timeRange(t + 7, t + 9);`)) == []);
+    assert(recordsOf(run(t ~ `return openLogById(1).records().where(col("tag").eq("Net")).timeRange(t + 1, t + 9);`)) == [1], "of a set");
 }
 
 @("timeRange: a log given a zone is read in it")
 unittest
 {
     enum at = `new Date("2025-11-03T12:22:01Z")`; // 14:22:01 of the log at UTC+2
-    assert(recordsOf(run(`return logs(4).records().timeRange(` ~ at ~ `, +` ~ at ~ ` + 1);`)) == []);
-    assert(recordsOf(run(`const log = logs(4); log.setTimeZone(120); return log.records().timeRange(` ~ at ~ `, +` ~ at
+    assert(recordsOf(run(`return openLogById(4).records().timeRange(` ~ at ~ `, +` ~ at ~ ` + 1);`)) == []);
+    assert(recordsOf(run(`const log = openLogById(4); log.setTimeZone(120); return log.records().timeRange(` ~ at ~ `, +` ~ at
         ~ ` + 1);`)) == [0]);
 }
 
 @("timeRange: a log of a date and a time, two times in order")
 unittest
 {
-    const boot = errorOf(run(`return logs(3).records().timeRange(0, 1);`));
+    const boot = errorOf(run(`return openLogById(3).records().timeRange(0, 1);`));
     assert(boot.kind == ScriptErrorKind.badArgument && boot.where == "timeRange"
         && boot.hint.canFind("timeRangeBootMs("), boot.message ~ " | " ~ boot.hint);
     foreach (args; [``, `1`, `1, 2, 3`])
-        refusedWithHint("return logs(1).records().timeRange(" ~ args ~ ");", "timeRange");
-    refused("return logs(1).records().timeRange(2, 1);", "timeRange");
-    const same = errorOf(run(`return logs(1).records().timeRange(2, 2);`));
+        refusedWithHint("return openLogById(1).records().timeRange(" ~ args ~ ");", "timeRange");
+    refused("return openLogById(1).records().timeRange(2, 1);", "timeRange");
+    const same = errorOf(run(`return openLogById(1).records().timeRange(2, 2);`));
     assert(same.kind == ScriptErrorKind.badArgument && same.where == "timeRange" && same.hint.canFind("+ 0.001"),
         same.message ~ " | " ~ same.hint);
 }
@@ -473,69 +473,69 @@ unittest
 @("momentOf: a time of a set, milliseconds UTC or a Date, each bound as it likes")
 unittest
 {
-    enum t = `const t = +logs(1).records().firstTimeUtc();`; // record 0
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 1, t + 3);`)) == [1, 2]);
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(logs(1).records().firstTimeUtc(), t + 2);`)) == [0, 1]);
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(new Date(t + 2), t + 9);`)) == [2, 3]);
-    assert(recordsOf(run(t ~ `return logs(1).records().timeRange(t + 0.5, t + 1.5);`)) == [1], "fractions of milliseconds");
-    assert(recordsOf(run(`return logs(2).records().timeRange(new Date("1970-01-01T00:00:02Z"), 2500);`)) == [2], "UTC");
-    foreach (args; [`"1", 2`, `NaN, 1`, `1, Infinity`, `new Date("x"), 1`, `null, 1`, `1e300, 1`, `logs(1).records().at(0), 1`,
+    enum t = `const t = +openLogById(1).records().firstTimeUtc();`; // record 0
+    assert(recordsOf(run(t ~ `return openLogById(1).records().timeRange(t + 1, t + 3);`)) == [1, 2]);
+    assert(recordsOf(run(t ~ `return openLogById(1).records().timeRange(openLogById(1).records().firstTimeUtc(), t + 2);`)) == [0, 1]);
+    assert(recordsOf(run(t ~ `return openLogById(1).records().timeRange(new Date(t + 2), t + 9);`)) == [2, 3]);
+    assert(recordsOf(run(t ~ `return openLogById(1).records().timeRange(t + 0.5, t + 1.5);`)) == [1], "fractions of milliseconds");
+    assert(recordsOf(run(`return openLogById(2).records().timeRange(new Date("1970-01-01T00:00:02Z"), 2500);`)) == [2], "UTC");
+    foreach (args; [`"1", 2`, `NaN, 1`, `1, Infinity`, `new Date("x"), 1`, `null, 1`, `1e300, 1`, `openLogById(1).records().at(0), 1`,
             `{}, 1`])
-        refusedWithHint("return logs(1).records().timeRange(" ~ args ~ ");", "timeRange");
+        refusedWithHint("return openLogById(1).records().timeRange(" ~ args ~ ");", "timeRange");
 }
 
 @("momentOf: the caveats of the set and of the times kept")
 unittest
 {
-    const trimmed = run(`return logs(2).records().timeRange(0, 9000);`);
+    const trimmed = run(`return openLogById(2).records().timeRange(0, 9000);`);
     assert(recordsOf(trimmed) == [2, 3] && trimmed.value.caveats.trimmed.length == 1);
-    const byTime = run(`const t = logs(2).records().firstTimeUtc(); return logs(1).records().timeRange(t, +t + 1);`);
+    const byTime = run(`const t = openLogById(2).records().firstTimeUtc(); return openLogById(1).records().timeRange(t, +t + 1);`);
     assert(byTime.ok && byTime.value.caveats.trimmed.length == 1, "the time is of a stream whose head is gone");
 }
 
 @("timeRangeBootMs: the records of a set from to milliseconds since boot, [from, to)")
 unittest
 {
-    assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500, 2000);`)) == [0]);
-    assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500, 2250);`)) == [0], "to excluded");
-    assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500, 2251);`)) == [0, 1]);
-    assert(recordsOf(run(`return logs(3).records().timeRangeBootMs(1500.5, 2249.5);`)) == []);
-    assert(recordsOf(run(`const t = logs(3).records().lastBootTimeMs(); return logs(3).records().timeRangeBootMs(t, t + 1);`))
+    assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500, 2000);`)) == [0]);
+    assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500, 2250);`)) == [0], "to excluded");
+    assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500, 2251);`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500.5, 2249.5);`)) == []);
+    assert(recordsOf(run(`const t = openLogById(3).records().lastBootTimeMs(); return openLogById(3).records().timeRangeBootMs(t, t + 1);`))
         == [1]);
 }
 
 @("timeRangeBootMs: of DLT, the records whose timestamp is in the range, [from, to)")
 unittest
 {
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500, 2250);`)) == [1], "to excluded");
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500, 2250.1);`)) == [1, 2]);
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1600, 3000);`)) == [2]);
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(0, 1000);`)).length == 0);
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(2000, 3000);`, false)) == [2], "no storage header");
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(1500, 2250);`)) == [1], "to excluded");
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(1500, 2250.1);`)) == [1, 2]);
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(1600, 3000);`)) == [2]);
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(0, 1000);`)).length == 0);
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(2000, 3000);`, false)) == [2], "no storage header");
 }
 
 @("timeRangeBootMs: of DLT, a bound between two units of the timestamp takes in no record outside it")
 unittest
 {
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500.04, 2251);`)) == [2]);
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500, 2249.96);`)) == [1]);
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1499.96, 2250.04);`)) == [1, 2]);
-    assert(recordsOf(runOnDlt(`return logs(1).records().timeRangeBootMs(1500.04, 1500.06);`)) == [], "within one unit");
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(1500.04, 2251);`)) == [2]);
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(1500, 2249.96);`)) == [1]);
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(1499.96, 2250.04);`)) == [1, 2]);
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(1500.04, 1500.06);`)) == [], "within one unit");
 }
 
 @("timeRangeBootMs: a log of a time since boot, two numbers of milliseconds in order")
 unittest
 {
-    const date = errorOf(run(`return logs(1).records().timeRangeBootMs(0, 1);`));
+    const date = errorOf(run(`return openLogById(1).records().timeRangeBootMs(0, 1);`));
     assert(date.kind == ScriptErrorKind.badArgument && date.where == "timeRangeBootMs"
         && date.hint.canFind("timeRange("), date.message ~ " | " ~ date.hint);
-    foreach (args; [``, `1`, `"1", 2`, `NaN, 1`, `logs(1).records().firstTimeUtc(), 1`, `new Date(0), 1`, `1e300, 1`])
-        refusedWithHint("return logs(3).records().timeRangeBootMs(" ~ args ~ ");", "timeRangeBootMs");
-    refused("return logs(3).records().timeRangeBootMs(2, 1);", "timeRangeBootMs");
-    refused("return logs(3).records().timeRangeBootMs(2, 2);", "timeRangeBootMs");
+    foreach (args; [``, `1`, `"1", 2`, `NaN, 1`, `openLogById(1).records().firstTimeUtc(), 1`, `new Date(0), 1`, `1e300, 1`])
+        refusedWithHint("return openLogById(3).records().timeRangeBootMs(" ~ args ~ ");", "timeRangeBootMs");
+    refused("return openLogById(3).records().timeRangeBootMs(2, 1);", "timeRangeBootMs");
+    refused("return openLogById(3).records().timeRangeBootMs(2, 2);", "timeRangeBootMs");
     foreach (args; [`2000, 1000`, `2000, 2000`])
     {
-        const dlt = errorOf(runOnDlt(`return logs(1).records().timeRangeBootMs(` ~ args ~ `);`));
+        const dlt = errorOf(runOnDlt(`return openLogById(1).records().timeRangeBootMs(` ~ args ~ `);`));
         assert(dlt.kind == ScriptErrorKind.badArgument && dlt.where == "timeRangeBootMs" && dlt.hint.canFind("+ 0.001"),
             args ~ ": " ~ dlt.message);
     }
@@ -544,17 +544,17 @@ unittest
 @("snapshot: the records of a set as they are now, a set of its own")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).snapshot();`)) == [2, 3]);
-    assert(recordsOf(run(`return logs(1).records().snapshot().where(col("tag").eq("Net"));`)) == [0, 1], "built on");
-    const trimmed = run(`return logs(2).records().snapshot();`);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).snapshot();`)) == [2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().snapshot().where(col("tag").eq("Net"));`)) == [0, 1], "built on");
+    const trimmed = run(`return openLogById(2).records().snapshot();`);
     assert(trimmed.ok && trimmed.value.caveats.trimmed.length == 1);
-    refusedWithHint("return logs(1).records().snapshot(1);", "snapshot");
+    refusedWithHint("return openLogById(1).records().snapshot(1);", "snapshot");
 }
 
 @("sets: a description run when asked: what is built on first, slice and where finds the same records")
 unittest
 {
-    enum all = `const all = logs(1).records(); const ids = all.where(col("payload").contains("id=")); `; // 0, 2
+    enum all = `const all = openLogById(1).records(); const ids = all.where(col("payload").contains("id=")); `; // 0, 2
     assert(recordsOf(run(all ~ `return ids.first(col("tag").eq("Disk"), 5).union(ids.first(text(re("."))));`)) == [0, 2]);
     assert(recordsOf(run(all ~ `return all.after(0).slice(0, 2).where(col("tag").eq("Net"));`)) == [1]);
     assert(recordsOf(run(all ~ `return all.last(col("tag").eq("Net"), 2).before(1);`)) == [0]);
@@ -566,7 +566,7 @@ unittest
 @("sets: a set grown from itself many times is run in the time of its steps")
 unittest
 {
-    assert(recordsOf(run(`let s = logs(1).records().where(col("tag").eq("Net")); for (let i = 0; i < 60; ++i) `
+    assert(recordsOf(run(`let s = openLogById(1).records().where(col("tag").eq("Net")); for (let i = 0; i < 60; ++i) `
         ~ `s = s.union(s.where(text(re(".")))); return s;`)) == [0, 1]);
 }
 
@@ -575,10 +575,10 @@ unittest
 {
     foreach (step; [`where(col("tag").contains("N"))`, `after(0)`, `slice(0, 9)`])
     {
-        const error = errorOf(run(`let s = logs(1).records(); for (let i = 0; i < 1000; ++i) s = s.` ~ step
+        const error = errorOf(run(`let s = openLogById(1).records(); for (let i = 0; i < 1000; ++i) s = s.` ~ step
             ~ `; return s;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.hint.canFind("snapshot()"), step ~ ": " ~ error.message);
     }
-    assert(recordsOf(run(`let s = logs(1).records(); for (let i = 0; i < 1000; ++i) `
+    assert(recordsOf(run(`let s = openLogById(1).records(); for (let i = 0; i < 1000; ++i) `
         ~ `{ s = s.where(col("tag").eq("Net")); if (i % 100 === 99) s = s.snapshot(); } return s;`)) == [0, 1]);
 }

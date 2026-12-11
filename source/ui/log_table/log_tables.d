@@ -103,6 +103,9 @@ final class LogTables
     private LogLook _look;
     private TableRegistry _tables; // the tables attached, by their numbers
     private int[size_t] _docs; // the document of each table, by its number
+    // Of each document, the table the user chose a row in last: the other follows it only to a row it shows, and
+    // keeps its picks otherwise
+    private size_t[int] _chosen;
 
     /// Whether the Payload of the log tables wraps (else every row is one line high; the setting of the application): a table starts so
     bool wrapPayload() const { return _wrapPayload; }
@@ -145,14 +148,25 @@ final class LogTables
         return _tables.get(id);
     }
 
-    /// The messages picked in each table of the document `doc`, of `max` rows of each at most
-    PickedRecords[] pickedIn(int doc, size_t max)
+    /// The user chose a row in the table `id` (TableHooks.chosen): its picks are those of its document
+    void chosen(size_t id)
     {
+        if (auto doc = id in _docs)
+            _chosen[*doc] = id;
+    }
+
+    /// The records picked from the record `fromRecord` on, `max` intervals at most, in the table of the document `doc`
+    /// the user chose a row in last; in each of its tables while none is (no row chosen yet, the table gone)
+    PickedRecords[] pickedIn(int doc, size_t fromRecord, size_t max)
+    {
+        if (auto id = doc in _chosen)
+            if (auto table = _tables.get(*id))
+                return [table.pickedRecords(fromRecord, max)];
         PickedRecords[] all;
         foreach (id, shown; _docs)
             if (shown == doc)
                 if (auto table = _tables.get(id)) // null: gone
-                    all ~= table.pickedRecords(max);
+                    all ~= table.pickedRecords(fromRecord, max);
         return all;
     }
 
@@ -198,6 +212,7 @@ final class LogTables
     void documentClosed(int doc)
     {
         _hosts.remove(doc);
+        _chosen.remove(doc);
         size_t[] gone;
         foreach (id, shown; _docs)
             if (shown == doc)
@@ -291,16 +306,20 @@ unittest
     assert(a.heard == [OverKinds(true, false)]);
 }
 
-@("LogTables.pickedIn: the messages picked in the tables of a document, not of another, not of a table gone")
+@("LogTables.pickedIn: the records picked in the table of a document the user chose a row in last, else in all; not of another document, not of a table gone")
 unittest
 {
     import std.typecons : BlackHole;
+    import utils.interval_set : Interval;
 
     static class Picked : BlackHole!TableControl
     {
         size_t record;
         this(size_t record) { this.record = record; }
-        override PickedRecords pickedRecords(size_t max) { return PickedRecords([record], max); }
+        override PickedRecords pickedRecords(size_t fromRecord, size_t max)
+        {
+            return PickedRecords([Interval(record, record)], max + fromRecord);
+        }
     }
 
     auto tables = new LogTables;
@@ -309,9 +328,19 @@ unittest
     tables.attached(2, gone, OverKinds.init, 3);
     tables.attached(3, new Picked(7), OverKinds.init, 4);
     tables.detached(gone);
-    assert(tables.pickedIn(3, 9) == [PickedRecords([5], 9)]);
+    assert(tables.pickedIn(3, 2, 9) == [PickedRecords([Interval(5, 5)], 11)], "from the record and the most asked");
+    auto search = new Picked(8);
+    tables.attached(4, search, OverKinds.init, 3);
+    assert(tables.pickedIn(3, 0, 9).length == 2, "no row chosen yet: both tables");
+    tables.chosen(4);
+    assert(tables.pickedIn(3, 0, 9) == [PickedRecords([Interval(8, 8)], 9)],
+        "the table the user chose a row in last: the other may keep picks it could not follow");
+    tables.chosen(1);
+    assert(tables.pickedIn(3, 0, 9) == [PickedRecords([Interval(5, 5)], 9)]);
+    tables.detached(main);
+    assert(tables.pickedIn(3, 0, 9) == [PickedRecords([Interval(8, 8)], 9)], "the table chosen gone: those left");
     tables.documentClosed(3);
-    assert(tables.pickedIn(3, 9).length == 0 && tables.pickedIn(4, 1).length == 1);
+    assert(tables.pickedIn(3, 0, 9).length == 0 && tables.pickedIn(4, 0, 1).length == 1);
 }
 
 @("LogTables: the look the script sends is the look every table has; the names of the least widths are a JSON array")

@@ -1,9 +1,11 @@
 //! The tools of the tasks of a session (docs/stories/scripts.md, the plan of tasks): create_task makes the
-//! scope the programs of run_script run in, list_tasks tells the tasks with their goals and fields (what
-//! each field is, its weight, whether it is stale: its log closed or read anew), close_task lets a task
-//! and its fields go. The tasks are ScriptTasks', their fields TaskFields'.
+//! scope the programs of run_script run in, list_tasks tells the tasks with their goals, logs and fields (what
+//! each field is, its weight, whether it is stale: its log let go or read anew), close_task lets a task, its
+//! fields and its logs go (those of a run still going once it ends: mcp/run_script). The tasks are ScriptTasks',
+//! their fields TaskFields', their logs SessionLogs'.
 module mcp.task_tools;
 
+import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
 import mcp.logs : SessionLogs;
 import mcp.script_answer : cutText;
@@ -45,7 +47,8 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks, TaskFields fields)
     };
     Tool list = {
         name: "list_tasks", title: "List the tasks",
-        description: "List the tasks of this session: the name, the goal, when it was created and last run, and its "
+        description: "List the tasks of this session: the name, the goal, when it was created and last run, its logs "
+            ~ "(those its programs opened or took, with their ids: openLogById(id) reads one), and its "
             ~ "fields: the name, what it is (a record set or a record of a log, spans of a log, a number, a time, a "
             ~ "table, windows of time, a string, an array or an object of such values), its size, whether a set "
             ~ "goes on with its log (it was written as found, not by snapshot(): reading it gives the records "
@@ -58,8 +61,10 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks, TaskFields fields)
         outputSchema: parseJSON(`{"type": "object", "properties": {"tasks": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "goal": {"type": "string"},
                 "created": {"type": "string"}, "lastCalled": {"type": "string"}, "bytes": {"type": "integer"},
+                "logs": {"type": "array", "items": {"type": "object", "properties": {"logId": {"type": "integer"},
+                    "path": {"type": "string"}, "format": {"type": "string"}, "records": {"type": "integer"}, "loading": {"type": "boolean"}}}},
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
-                    "name": {"type": "string"}, "kind": {"type": "string"}, "log": {"type": "integer"},
+                    "name": {"type": "string"}, "kind": {"type": "string"}, "logId": {"type": "integer"},
                     "count": {"type": "integer"}, "value": {"type": "number"},
                     "parts": {"type": "array", "items": {"type": "string"}}, "record": {"type": "integer"},
                     "utc": {"type": "string"}, "bytes": {"type": "integer"}, "stale": {"type": "boolean"},
@@ -73,16 +78,18 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks, TaskFields fields)
     };
     Tool close = {
         name: "close_task", title: "Close a task",
-        description: "Close a task you are done with: its fields are let go, which frees their room (the fields of "
-            ~ "all tasks of the session share one limit). A program of it still running keeps nothing. A name no "
-            ~ "task has is closed already, not an error.",
+        description: "Close a task you are done with: its fields and its logs are let go, which frees their room (the "
+            ~ "fields of all tasks of the session share one limit; a log another task holds stays its). A program of "
+            ~ "it still running keeps nothing, its logs let go once it ends. A name no task has is closed already, "
+            ~ "not an error.",
         inputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string",
             "description": "The name of the task"}}, "required": ["name"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"closed": {"type": "boolean"},
             "fields": {"type": "integer"}, "bytes": {"type": "integer"},
+            "logs": {"type": "array", "items": {"type": "integer"}},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["closed"]}`),
         annotations: ToolAnnotations(false, true, true),
-        run: (const JSONValue arguments, CallContext context) => closeTask(tasks, arguments),
+        run: (const JSONValue arguments, CallContext context) => closeTask(logs, tasks, arguments),
     };
     return [create, list, close];
 }
@@ -107,8 +114,9 @@ private ToolResult createTask(ScriptTasks tasks, const JSONValue arguments)
 // The answer of list_tasks
 private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks, TaskFields fields)
 {
-    import mcp.log_tools : bytesText;
+    import mcp.log_summary : bytesText, logLine, logLineData;
     import mcp.session : notedResult;
+    import std.algorithm.searching : canFind;
     import std.datetime.systime : SysTime;
     import std.format : format;
 
@@ -118,7 +126,8 @@ private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks, TaskFields fie
         return notedResult("No tasks: create one with create_task (a name and its goal), then run programs in it",
             "", "", JSONValue(["tasks": JSONValue(JSONValue[].init), "bytes": JSONValue(0L), "limit": limit]));
     uint[uint] generations; // of the logs open
-    foreach (ref info; logs.list)
+    const open = logs.list;
+    foreach (ref info; open)
         generations[info.id.toInt] = info.generation;
     string rows;
     JSONValue[] items;
@@ -133,6 +142,14 @@ private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks, TaskFields fie
             rows ~= ", last run " ~ timeText(task.lastCalled);
         }
         rows ~= ")";
+        JSONValue[] held;
+        foreach (ref info; open)
+            if (info.owners.canFind(task.id))
+            {
+                held ~= logLineData(info);
+                rows ~= "\n  " ~ logLine(info);
+            }
+        item["logs"] = JSONValue(held);
         size_t bytes;
         JSONValue[] described;
         const own = fields.list(task.id);
@@ -164,20 +181,23 @@ private string timeText(in SysTime time)
     return isoUtcText((time.stdTime - unixEpoch) * 100);
 }
 
-// The answer of close_task
-private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
+// The answer of close_task: its logs let go now if no run of it goes on, else by the last run as it ends
+private ToolResult closeTask(SessionLogs logs, ScriptTasks tasks, const JSONValue arguments)
 {
+    import mcp.task_id : TaskId;
     import mcp.arguments : Arguments;
-    import mcp.log_tools : bytesText;
+    import mcp.log_summary : bytesText;
     import mcp.session : notedResult;
+    import std.algorithm.iteration : map;
     import std.format : format;
 
     auto args = Arguments(arguments, ["name"]);
     const name = args.text("name");
     TaskFields.checkName(name);
     const quoted = JSONValue(name).toString;
-    Released released;
-    if (!tasks.close(name, released))
+    const closed = tasks.close(name);
+    const released = closed.released;
+    if (!closed.found)
     {
         const names = tasks.names;
         return notedResult(format!"There is no task %s: nothing to close%s"(quoted, names.length
@@ -185,8 +205,21 @@ private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
     }
     JSONValue data = ["closed": JSONValue(true), "fields": JSONValue(cast(long) released.fields),
         "bytes": JSONValue(cast(long) released.bytes)];
-    return notedResult(format!"Task %s closed: %s field%s, %s let go"(quoted, released.fields,
-        released.fields == 1 ? "" : "s", bytesText(released.bytes)), "", "", data);
+    auto text = format!"Task %s closed: %s field%s, %s let go"(quoted, released.fields,
+        released.fields == 1 ? "" : "s", bytesText(released.bytes));
+    if (!closed.releaseLogsNow)
+        text ~= "; its logs are let go once its running program ends";
+    else
+    {
+        const gone = logs.release(closed.id, name);
+        JSONValue[] ids;
+        foreach (ref info; gone)
+            ids ~= JSONValue(cast(long) info.id.toInt);
+        data["logs"] = JSONValue(ids);
+        if (gone.length)
+            text ~= format!"; log%s let go: %-(%s, %)"(gone.length == 1 ? "" : "s", gone.map!(i => i.id.toInt));
+    }
+    return notedResult(text, "", "", data);
 }
 
 //! What a field is, as list_tasks tells it: its item of the data and its words
@@ -207,7 +240,7 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
     import std.algorithm.iteration : map;
     import std.array : array;
     import std.range : take;
-    import mcp.log_tools : realText;
+    import mcp.log_summary : realText;
     import utils.iso_time : isoUtcText;
     import std.format : format;
     import std.sumtype : match;
@@ -219,7 +252,7 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
     void single() { field.value.value.value.match!((const ComputedRecords set) {
         const log = set.reading.log.log.toInt, count = set.numbers.length;
         item["kind"] = "records";
-        item["log"] = cast(long) log;
+        item["logId"] = cast(long) log;
         item["count"] = cast(long) count;
         what = format!"%,d record%s of log %s"(count, count == 1 ? "" : "s", log);
         if (field.value.follows)
@@ -242,7 +275,7 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
             what = "time " ~ isoUtcText(m.ns);
         }, (const RecordRef r) {
             item["kind"] = "record";
-            item["log"] = cast(long) r.log.log.toInt;
+            item["logId"] = cast(long) r.log.log.toInt;
             item["record"] = cast(long) r.record;
             what = format!"record #%s of log %s"(r.record, r.log.log.toInt);
         }, (_) {
@@ -256,7 +289,7 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
             t.fields.length == 1 ? "" : "s");
         if (of.length == 1) // of its sets
         {
-            item["log"] = cast(long) of[0].log.toInt;
+            item["logId"] = cast(long) of[0].log.toInt;
             what ~= format!" of log %s"(of[0].log.toInt);
         }
     }, (const SpanSet s) {
@@ -266,7 +299,7 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
         what = format!"%,d span%s"(count, count == 1 ? "" : "s");
         if (of.length == 1) // of one log, as a set of spans of a program is (SpanSet.onlyLog)
         {
-            item["log"] = cast(long) of[0].log.toInt;
+            item["logId"] = cast(long) of[0].log.toInt;
             what ~= format!" of log %s"(of[0].log.toInt);
         }
     }, (const TimeWindows w) {
@@ -287,6 +320,11 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
     case ScriptResult.Kind.flag:
         item["kind"] = "boolean";
         what = field.value.flag ? "true" : "false";
+        break;
+    case ScriptResult.Kind.log:
+        item["kind"] = "log";
+        item["logId"] = cast(long) field.value.log.toInt;
+        what = "log " ~ field.value.log.toString;
         break;
     case ScriptResult.Kind.array:
         item["kind"] = "array";
@@ -318,7 +356,29 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
             : "its numbers no longer hold");
         break;
     }
+    // A log kept is stale once closed (read anew it is the same log); one inside fails the reading of the whole
+    if ("stale" !in item.object)
+        foreach (log; logsKept(field.value))
+            if (log.toInt !in generations)
+            {
+                item["stale"] = true;
+                item["why"] = "the log is closed";
+                what ~= format!" (log %s is closed: %s)"(log.toInt, whole ? "reading it fails for the whole of it"
+                    : "it can't be read");
+                break;
+            }
     return FieldDescription(item, what);
+}
+
+// The logs (Kind.log) of `value` and of what it holds
+private DocumentId[] logsKept(ref const ScriptResult value)
+{
+    if (value.kind == ScriptResult.Kind.log)
+        return [value.log];
+    DocumentId[] all;
+    foreach (ref item; value.items)
+        all ~= logsKept(item);
+    return all;
 }
 
 version (unittest)
@@ -328,7 +388,8 @@ version (unittest)
     import log_algebra.log_ref : LogReading, LogRef;
     import log_algebra.numbers : RecordNumbers;
     import log_algebra.value : Datum, EngineValue = Value, Number, Scalar;
-    import mcp.task_fields : FieldsCommit, FieldWrite, TaskId;
+    import mcp.task_fields : FieldsCommit, FieldWrite;
+    import mcp.task_id : TaskId;
     import mcp.tool_testing : errorOf, ToolFixture;
     import std.algorithm.searching : canFind;
     import std.conv : to;
@@ -425,7 +486,7 @@ unittest
         && tasks[0]["created"].str.length && "lastCalled" !in tasks[0].object && tasks[1]["fields"].array.length == 0);
     const fields = tasks[0]["fields"].array;
     assert(fields.length == 2 && fields[0]["name"].str == "errors" && fields[0]["kind"].str == "records"
-        && fields[0]["log"].integer == log && fields[0]["count"].integer == 3 && fields[0]["bytes"].integer > 0
+        && fields[0]["logId"].integer == log && fields[0]["count"].integer == 3 && fields[0]["bytes"].integer > 0
         && "stale" !in fields[0].object && fields[1]["kind"].str == "number" && fields[1]["value"].integer == 42);
     assert(tasks[0]["bytes"].integer == x.fields.bytes && listed.structured["bytes"].integer == x.fields.bytes
         && listed.structured["limit"].integer == x.fields.maxBytes);
@@ -466,7 +527,7 @@ unittest
         x.f.close();
     const closing = x.f.openText(5).to!uint;
     x.put("t", "closed", setOf(closing, x.f.logs.info(closing).generation, [1]));
-    x.f.logs.close(closing);
+    x.f.logs.letGoForTest(closing);
     const reread = x.f.openText(5).to!uint;
     x.put("t", "anew", setOf(reread, x.f.logs.info(reread).generation, [1]));
     auto old = x.f.store.replace(DocumentId(reread), new LogDocument(buildPath(x.f.folder, "text.log"), FormatChoice.init));
@@ -489,6 +550,24 @@ unittest
         assert(item["stale"].boolean, item["name"].str);
 }
 
+@("list_tasks: a log kept, alone or inside an object, is stale once let go; a log open is not")
+unittest
+{
+    auto x = Fixture.make("list_tasks_log_gone");
+    scope (exit)
+        x.f.close();
+    const gone = x.f.openText(5).to!uint;
+    x.put("t", "alone", ScriptResult.ofLog(DocumentId(gone)));
+    x.put("t", "inside", ScriptResult.objectOf(["l"], [ScriptResult.ofLog(DocumentId(gone))]));
+    x.f.logs.letGoForTest(gone);
+    const kept = x.f.open("kept.log", cast(const(ubyte)[]) "line\n");
+    x.put("t", "open", ScriptResult.ofLog(DocumentId(kept)));
+    const listed = x.call("list_tasks", `{}`);
+    auto fields = listed.structured["tasks"][0]["fields"].array;
+    assert(fields[0]["stale"].boolean && fields[1]["stale"].boolean && "stale" !in fields[2].object, listed.text);
+    assert(listed.text.canFind("log " ~ gone.to!string ~ " is closed"), listed.text);
+}
+
 @("list_tasks: windows are of no log, so never stale; an object holding a set of a log closed is, as a whole")
 unittest
 {
@@ -503,7 +582,7 @@ unittest
     const reading = LogReading(LogRef(DocumentId(log), generation), 5);
     x.put("t", "windows", ScriptResult.of(EngineValue(Datum(TimeWindows.of([TimeInterval(1, 2)], [reading])))));
     x.put("t", "both", ScriptResult.objectOf(["total", "set"], [numberOf(2), setOf(log, generation, [1])]));
-    x.f.logs.close(log);
+    x.f.logs.letGoForTest(log);
     const listed = x.call("list_tasks", `{}`);
     foreach (item; listed.structured["tasks"][0]["fields"].array)
         assert(("stale" in item.object) is null ? item["name"].str == "windows" : item["name"].str == "both",
@@ -555,9 +634,9 @@ unittest
     assert(listed.text.canFind("groups: table of 1 row, 3 fields of log " ~ log.to!string)
         && listed.text.canFind("sessions: 2 spans of log " ~ log.to!string), listed.text);
     const fields = listed.structured["tasks"][0]["fields"].array;
-    assert(fields[0]["kind"].str == "table" && fields[0]["log"].integer == log && "stale" !in fields[0].object);
+    assert(fields[0]["kind"].str == "table" && fields[0]["logId"].integer == log && "stale" !in fields[0].object);
     assert(fields[1]["kind"].str == "spans" && fields[1]["count"].integer == 2 && "stale" !in fields[1].object);
-    x.f.logs.close(log);
+    x.f.logs.letGoForTest(log);
     foreach (item; x.call("list_tasks", `{}`).structured["tasks"][0]["fields"].array)
         assert(item["stale"].boolean, item["name"].str);
 }
@@ -587,9 +666,40 @@ unittest
     const fields = listed.structured["tasks"][0]["fields"].array;
     assert(fields[0]["kind"].str == "time" && fields[1]["value"].floating == 0.25 && fields[2]["kind"].str == "record"
         && fields[2]["record"].integer == 4 && fields[4]["kind"].str == "null");
-    x.f.logs.close(log);
+    x.f.logs.letGoForTest(log);
     const later = x.call("list_tasks", `{}`).structured["tasks"][0]["fields"].array;
     assert(later[2]["stale"].boolean && "stale" !in later[3].object, "a table of values is of no log");
+}
+
+@("list_tasks, close_task: the logs of each task; closed, a task lets go those no other task holds, its run going: once it ends")
+unittest
+{
+    auto x = Fixture.make("task_logs");
+    scope (exit)
+        x.f.close();
+    const text = cast(const(ubyte)[]) "one\ntwo\n";
+    const shared_ = x.f.open("shared.log", text), own = x.f.open("own.log", text), later = x.f.open("later.log", text);
+    x.f.logs.take(shared_, x.task("boot"));
+    x.f.logs.take(own, x.task("boot"));
+    x.f.logs.take(shared_, x.task("net"));
+    x.f.logs.take(later, x.task("slow"));
+    x.f.logs.release(ToolFixture.owner, "the fixture"); // the tasks alone hold them
+    const listed = x.call("list_tasks", `{}`);
+    const boot = listed.structured["tasks"][0];
+    assert(boot["logs"].array.length == 2 && boot["logs"][0]["logId"].integer == shared_
+        && boot["logs"][1]["logId"].integer == own && boot["logs"][0]["format"].str == "text", listed.text);
+    assert(listed.text.canFind("\n  log " ~ own.to!string ~ ": "), listed.text);
+
+    const closed = x.call("close_task", `{"name": "boot"}`);
+    assert(closed.structured["logs"].array.length == 1 && closed.structured["logs"][0].integer == own
+        && closed.text.canFind("log let go: " ~ own.to!string), closed.text);
+    assert(x.f.logs.list.length == 2, "the log net holds stays");
+
+    auto run = x.tasks.begin("slow");
+    const going = x.call("close_task", `{"name": "slow"}`);
+    assert(going.text.canFind("once its running program ends") && "logs" !in going.structured.object, going.text);
+    assert(x.f.logs.list.length == 2, "its run reads it still");
+    assert(x.tasks.end(run), "the last run: the caller lets its logs go");
 }
 
 @("close_task: the fields let go with their weight said; a name no task has is closed already, not an error")

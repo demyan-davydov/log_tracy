@@ -1,5 +1,5 @@
 //! The filters, the markers and the search of a tab of the user written in words, as a person reads
-//! them (list_logs): a condition its column, its check and its value (`level is "error"`, `payload
+//! them (list_tabs): a condition its column, its check and its value (`level is "error"`, `payload
 //! contains "crash" (any case)`, `ts from 1.5 s to 2 s`), the conditions of a rule joined by "and", the
 //! rules of a kind by "or", the records hidden apart. Only the rules the window applies (switched on,
 //! their set too, none failing). The model reads them; a program that filters as the tab does writes

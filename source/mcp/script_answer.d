@@ -2,11 +2,14 @@
 //! value of the record sets (a time in UTC; a number; null; a record set, a record, a table, windows and spans by
 //! mcp/script_answer_kinds; an array or an object by mcp/script_answer_structure), its caveats as notes, within one budget of
 //! characters; or its error (the kind, the operation, the line of the program marked under the
-//! column, the hint); or the log still loading that stopped it. A set is read from the leases of
+//! column, the hint); or the log still loading that stopped it; a log returned: its summary (logAnswer), or one line
+//! of it inside a structure (logItem; mcp/log_summary). A set is read from the leases of
 //! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, stage 2).
 module mcp.script_answer;
 
+import domain.document_id : DocumentId;
 import log_algebra.value : EngineValue = Value;
+import std.json : JSONValue;
 import log_script.script_error : ScriptError;
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
@@ -62,6 +65,9 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
         answer = ToolResult(result.flag.to!string, JSONValue(["kind": JSONValue("boolean"),
             "flag": JSONValue(result.flag)]));
         break;
+    case ScriptResult.Kind.log:
+        answer = logAnswer(result.log, logs);
+        break;
     case ScriptResult.Kind.array:
     case ScriptResult.Kind.object:
         answer = structureAnswer(result, logs, clockOf, shape, stop);
@@ -70,6 +76,26 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
     if (!answer.isError)
         noteCaveats(answer, result.caveats.join(goneSince(result, logs)), logs);
     return answer;
+}
+
+//! @returns the answer of a log a program returned: its summary (mcp/log_summary), as it is now
+ToolResult logAnswer(DocumentId log, const ScriptLogs logs)
+{
+    import mcp.log_summary : logData, summaryText;
+
+    const info = logs.infoNow(log);
+    return ToolResult(summaryText(info), logData(info));
+}
+
+//! @returns a log inside a structure a program returned: one line of it and its data, short
+void logItem(DocumentId log, const ScriptLogs logs, out string text, out JSONValue data)
+{
+    import mcp.log_summary : logLine, logLineData;
+
+    const info = logs.infoNow(log);
+    text = logLine(info);
+    data = logLineData(info);
+    data["kind"] = "log";
 }
 
 // The caveat of the records returned that are gone since the program took them: a stream whose ring took their
@@ -208,7 +234,7 @@ ToolResult loadingAnswer(in LogInfo info)
     import std.format : format;
     import std.json : JSONValue;
 
-    JSONValue data = ["kind": JSONValue("loading"), "log": JSONValue(cast(long) info.id.toInt), "loading": JSONValue(true)];
+    JSONValue data = ["kind": JSONValue("loading"), "logId": JSONValue(cast(long) info.id.toInt), "loading": JSONValue(true)];
     return notedResult(format!("Log %s is %s. Run the program again once it is loaded, wait for it in the program (log.waitLoaded()), or pass partial: true to "
         ~ "read the %,d records loaded so far")(info.id.toInt, loadStatus(info), info.state.records), "", "", data);
 }
@@ -296,6 +322,14 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
             caveats.unaligned.map!(log => log.toInt)));
         result.structured["unaligned"] = caveats.unaligned.map!(log => JSONValue(cast(long) log.toInt)).array;
     }
+    if (caveats.partGiven.length)
+    {
+        // Of the engine: records that came in part; here only a selection of a tab does (tab(id).selected())
+        addNote(result, format!"Log%s %-(%s, %): only the first part of the records selected in the tab was read; "(
+            caveats.partGiven.length == 1 ? "" : "s", caveats.partGiven.map!(log => log.toInt))
+            ~ "list_tabs tells how many are selected, tab(id).selectedIndexes(s.next) reads them all, a part at a time");
+        result.structured["partGiven"] = caveats.partGiven.map!(log => JSONValue(cast(long) log.toInt)).array;
+    }
     if (caveats.undecided)
     {
         addNote(result, "Records of a growing log were left undecided: ask for them again once it has more records (a field "
@@ -309,6 +343,7 @@ public:
 version (unittest)
 {
     import domain.document_id : DocumentId;
+    import mcp.task_id : TaskId;
     import log_algebra.caveats : Caveats;
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.log_ref : LogReading, LogRef;
@@ -331,7 +366,7 @@ version (unittest)
     // A run of a fixture's log `id`, opened
     private ScriptLogs runOf(ref ToolFixture f, uint id)
     {
-        auto logs = new ScriptLogs(f.logs, null, false);
+        auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
         logs.open(DocumentId(id));
         return logs;
     }
@@ -414,7 +449,7 @@ unittest
         "the first rows: " ~ answer.text);
     assert(answer.text.canFind("1 more: narrow the set"), answer.text);
     const data = answer.structured;
-    assert(data["kind"].str == "records" && data["log"].integer == id && data["count"].integer == 3
+    assert(data["kind"].str == "records" && data["logId"].integer == id && data["count"].integer == 3
         && data["first"].integer == 1 && data["last"].integer == 3 && data["shown"].integer == 2
         && data["more"].integer == 1 && data["records"].array.length == 2);
     assert(data["records"][0]["record"].integer == 1 && data["records"][0]["values"]["tag"].str == "Net");
@@ -462,14 +497,14 @@ unittest
     auto f = ToolFixture.make("script_answer_scalar");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
     const number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, clocksOf(logs), shape, stopNever);
     assert(number.text == "42" && number.structured["kind"].str == "number" && number.structured["value"].integer == 42);
     const none = valueAnswer(EngineValue(Datum(Scalar(NoValue()))), logs, clocksOf(logs), shape, stopNever);
     assert(none.text == "null (no value)" && none.structured["kind"].str == "null", none.text);
 }
 
-@("valueAnswer: each caveat a note, in the text and the data")
+@("valueAnswer: each caveat a note, in the text and the data; a selection read in part too")
 unittest
 {
     auto f = ToolFixture.make("script_answer_caveats");
@@ -496,6 +531,13 @@ unittest
     const two = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
     assert(notesOf(two).length == 2 && two.text.canFind("Log " ~ id.to!string ~ ": Records before #0"), two.text);
     assert(two.structured["trimmed"].array.length == 2 && "goneBefore" !in two.structured.object);
+
+    caveats = Caveats.init;
+    caveats.partGiven = [DocumentId(7)];
+    const part = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
+    assert(notesOf(part).length == 1 && part.text.canFind("Log 7: only the first part of the records selected in the "
+        ~ "tab was read") && part.text.canFind("selectedIndexes(s.next)"), part.text);
+    assert(part.structured["partGiven"].array == [JSONValue(7)]);
 }
 
 @("valueAnswer: rows stopped (the ring of a stream, a cancel) are the error, not a cut answer")
@@ -532,7 +574,7 @@ unittest
     auto logs = runOf(f, id);
     scope (exit)
         logs.close();
-    f.logs.close(id);
+    f.logs.letGoForTest(id);
     const closed = valueAnswer(setOf(logs, id, [0, 1]), logs, clocksOf(logs), shape, stopNever);
     assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed", closed.text);
 }
@@ -540,7 +582,7 @@ unittest
 @("errorAnswer: the operation, the line of the program marked under its column, the hint")
 unittest
 {
-    const script = "const all = logs(1).records();\nreturn all.where(col(\"nope\").eq(\"x\"));";
+    const script = "const all = openLogById(1).records();\nreturn all.where(col(\"nope\").eq(\"x\"));";
     const answer = errorAnswer(ScriptError(ScriptErrorKind.badArgument, `no column "nope" in log 1`, "where",
         "its columns: tag, payload", 2, 18), script);
     assert(answer.isError);
@@ -594,7 +636,7 @@ unittest
     assert(!answer.isError);
     assert(answer.text == "Log 3 is loading 43%, about 57 s left. Run the program again once it is loaded, wait for it in the program (log.waitLoaded()), or pass "
         ~ "partial: true to read the 97,412 records loaded so far", answer.text);
-    assert(answer.structured["kind"].str == "loading" && answer.structured["log"].integer == 3
+    assert(answer.structured["kind"].str == "loading" && answer.structured["logId"].integer == 3
         && answer.structured["loading"].boolean);
 }
 
@@ -683,7 +725,7 @@ unittest
     auto f = ToolFixture.make("script_answer_real");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
     const answer = valueAnswer(EngineValue(Datum(Scalar(Real(750.25)))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text == "750.25" && answer.structured["kind"].str == "number"
         && answer.structured["value"].floating == 750.25, answer.text);
@@ -697,12 +739,38 @@ unittest
     auto f = ToolFixture.make("script_answer_time");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
     // 2025-11-03T09:19:51.123456Z
     const answer = valueAnswer(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_456_000)))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text == "2025-11-03T09:19:51.123456+00:00 (UTC; 1762161591123.456 ms since 1970)", answer.text);
     assert(answer.structured["kind"].str == "time" && answer.structured["utc"].str == "2025-11-03T09:19:51.123456+00:00"
         && answer.structured["ms"].floating > 1762161591123.455 && answer.structured["ms"].floating < 1762161591123.457);
+}
+
+@("valueAnswer: a log returned is its summary; inside a structure, one line of it with its id")
+unittest
+{
+    import std.conv : to;
+
+    auto f = ToolFixture.make("script_answer_log");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    const alone = valueAnswer(ScriptResult.ofLog(DocumentId(id)), logs, clocksOf(logs), shape, stopNever);
+    assert(!alone.isError && alone.text.startsWith("Log " ~ id.to!string ~ ": a.logcat") && alone.text.canFind("format"),
+        alone.text);
+    assert(alone.structured["kind"].str == "log" && alone.structured["logId"].integer == id
+        && alone.structured["format"]["id"].str.length, alone.structured.toString);
+
+    const nested = valueAnswer(ScriptResult.objectOf(["log", "n"], [ScriptResult.ofLog(DocumentId(id)),
+        ScriptResult.of(EngineValue(Datum(Scalar(Number(1)))))]), logs, clocksOf(logs), shape, stopNever);
+    assert(!nested.isError && nested.text.canFind("log " ~ id.to!string ~ ": a.logcat, format "), nested.text);
+    const item = nested.structured["parts"]["log"];
+    assert(item["kind"].str == "log" && item["logId"].integer == id && item["path"].str.canFind("a.logcat"),
+        nested.structured.toString);
 }
 
 @("valueAnswer: a record: its log, its number, its row")
@@ -722,9 +790,9 @@ unittest
     assert(!answer.isError && answer.text.startsWith("Record #2 of log " ~ id.to!string) && answer.text.canFind("\n#2 | ")
         && answer.text.canFind("Disk"), answer.text);
     const data = answer.structured;
-    assert(data["kind"].str == "record" && data["log"].integer == id && data["record"].integer == 2
+    assert(data["kind"].str == "record" && data["logId"].integer == id && data["record"].integer == 2
         && data["row"]["values"]["tag"].str == "Disk");
-    f.logs.close(id);
+    f.logs.letGoForTest(id);
     const closed = valueAnswer(EngineValue(Datum(Scalar(RecordRef(log, 2)))), logs, clocksOf(logs), shape, stopNever);
     assert(closed.isError && closed.structured["error"]["kind"].str == "logClosed", closed.text);
 }
@@ -751,7 +819,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
     const answer = valueAnswer(tableOf(3), logs, clocksOf(logs), shape(2), stopNever);
     assert(!answer.isError);
     assert(answer.text.startsWith("Table of 3 rows: record | col.time | col.ts | col.payload"), answer.text);
@@ -774,7 +842,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_sets");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
     auto builder = TableBuilder([Field("col.app", CellType.text), Field("records", CellType.records)]);
     foreach (i, numbers; [[3u, 5, 9], [7u], []])
@@ -794,7 +862,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_budget");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
     const cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     assert(cut.structured["shown"].integer >= 1 && cut.structured["shown"].integer < 10, cut.text);
     assert(cut.structured["more"].integer == 10 - cut.structured["shown"].integer, cut.text);
@@ -806,7 +874,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_note");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
     auto cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     noteRest(cut, "rows");
     assert(cut.text.canFind(`The rest of the table: task.rows.slice(`), cut.text);
@@ -820,7 +888,7 @@ unittest
     auto f = ToolFixture.make("script_answer_windows");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, null, false);
+    auto logs = new ScriptLogs(f.logs, TaskId(1), null, false);
     enum second = 1_000_000_000L;
     const three = TimeWindows.of([TimeWindows.upTo(10 * second, 11 * second), TimeWindows.through(20 * second, 20 * second),
         TimeWindows.upTo(30 * second, 31 * second + second / 2)]);
@@ -863,7 +931,7 @@ unittest
     assert(answer.text.canFind("\n#1 | 1970-01-01T00:00:04.000+00:00 | 0 ms | closed | 0")
         && !answer.text.canFind("orphanClose") && answer.text.canFind("1 more"), answer.text);
     const data = answer.structured;
-    assert(data["kind"].str == "spans" && data["log"].integer == id && data["count"].integer == 3
+    assert(data["kind"].str == "spans" && data["logId"].integer == id && data["count"].integer == 3
         && data["shown"].integer == 2 && data["more"].integer == 1, data.toString);
     assert(data["spans"][0]["first"].integer == 0 && data["spans"][0]["length"].integer == 2
         && data["spans"][0]["start"].str == "1970-01-01T00:00:01.000+00:00"
@@ -917,7 +985,7 @@ unittest
     const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
     const answer = valueAnswer(EngineValue(Datum(SpanSet.of(null, [reading], Key.none))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text.startsWith("0 spans of log " ~ id.to!string), answer.text);
-    assert(answer.structured["count"].integer == 0 && answer.structured["log"].integer == id);
+    assert(answer.structured["count"].integer == 0 && answer.structured["logId"].integer == id);
 }
 
 @("noteRest: the rest of spans read by their field and slice")

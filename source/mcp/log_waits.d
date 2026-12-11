@@ -123,7 +123,7 @@ struct LogWaits
         try
             info = _logs.info(log.toInt, _cancelled);
         catch (NoSuchLog e)
-            throw logClosed("wait", e.msg, "list_logs tells the logs of the session");
+            throw logClosed("wait", e.msg, "list_tasks tells the logs of the tasks");
         catch (StoreRefused e)
         {
             if (e.why == StoreRefusal.busy)

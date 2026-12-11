@@ -69,7 +69,7 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
                 ~ "a group, timeRange, timeRangeBootMs of a log whose time is since boot, within, precededBy and the like, "
                 ~ "spans.starts() and ends()) or before a record",
                 "wait for a set of the log: "
-                ~ "logs(1).records().where(p).after(r).waitFirst()");
+                ~ "log.records().where(p).after(r).waitFirst()");
         const found = looked == 0 ? recordAt(run, node, 0, op) : firstSince(run, node, looked, op);
         const left = deadline - MonoTime.currTime;
         if (!found.value.isNull || !gains || left <= Duration.zero)

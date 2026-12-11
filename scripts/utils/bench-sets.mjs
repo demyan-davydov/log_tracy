@@ -151,14 +151,22 @@ async function start(binary) {
     const call = async (name, argumentsOf) => (await ask("tools/call", { name, arguments: argumentsOf })).result;
     await ask("initialize", { protocolVersion: "2025-06-18", capabilities: {},
         clientInfo: { name: "bench-sets", version: "1" } });
-    const tasks = (await ask("tools/list", {})).result.tools.some((tool) => tool.name === "create_task");
+    const listed = (await ask("tools/list", {})).result.tools;
+    const tasks = listed.some((tool) => tool.name === "create_task");
     if (tasks)
         await call("create_task", { name: "bench", goal: "the times of programs that join sets" });
+    // A build of open_log opens the log by the tool, logs(1) of the programs its own; a later one by a program, the
+    // log a field of the task that logs(1) gives
+    const byTool = listed.some((tool) => tool.name === "open_log");
+    const prefix = byTool ? "" : "const logs = () => task.log;\n";
     const run = async (script, more = {}) => {
-        const result = await call("run_script", { script, ...(tasks ? { task: "bench" } : {}), ...more });
+        const result = await call("run_script", { script: prefix + script, ...(tasks ? { task: "bench" } : {}), ...more });
         return (result.isError ? "ERROR " : "") + result.content[0].text.split("\n")[0].slice(0, 60);
     };
-    await call("open_log", { path: log });
+    if (byTool)
+        await call("open_log", { path: log });
+    else if ((await run(`task.log = openLog(${JSON.stringify(log)}); return 1;`)).startsWith("ERROR"))
+        throw new Error("openLog: " + log);
     await run(`const L = logs(1); L.waitLoaded(); return L.count();`);
     for (const [name, body] of Object.entries(kept)) {
         // The value returned kept: in a field of the task, or by name

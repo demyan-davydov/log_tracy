@@ -11,6 +11,7 @@ import log_core.rule_filter : FilterSet;
 import log_core.search_filter : SearchChip;
 import ui.app_settings : McpSettings;
 import utils.file_stamp : FileStamp;
+import mcp.app_state : SharedSelection;
 import utils.interval_set : Interval;
 import utils.ui_text : UiText;
 
@@ -36,20 +37,20 @@ struct McpTab
     bool active; /// the tab shown
     const(FilterSet)[] filters;
     const(SearchChip)[] search; /// the chips of its search; none: no search
-    const(Interval)[] selected; /// the records selected in its tables, ascending
-    size_t selectedCount; /// of the records selected: more than `selected` has if it was cut
+    SharedSelection selection; /// the first part of the records selected in its tables, as tabs() was asked
 }
 
 //! @brief The tabs of the window, for the AI clients the user shares them with
 interface McpTabs
 {
     //! @returns the tabs, in their order. On the window's thread, short
-    //! @param selection - with the records selected in each (McpTab.selected); false: without
-    McpTab[] tabs(bool selection);
+    //! @param selected - with the first `selected` intervals of the records selected in each (McpTab.selection); 0:
+    //!   none
+    McpTab[] tabs(size_t selected);
 
-    //! @returns the document of the file at `path` in the format remembered for it (AppState.rememberedLog),
-    //!   0 if none. On the window's thread
-    uint rememberedLog(string path);
+    //! @brief The records selected in the tab of the document `id`, a part (mcp/app_state AppState.selection)
+    //! @returns false if there is no such tab
+    bool selection(uint id, size_t fromRecord, size_t max, out SharedSelection part);
 }
 
 //! @brief The MCP server of the window as the session sees it. On the window's thread

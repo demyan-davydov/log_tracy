@@ -2,12 +2,14 @@
 //! the model creates by a name and a goal, and every program of run_script runs in one; its fields are kept
 //! in TaskFields by its id, its zones of logs in a LogZones of its own. A run holds its task from begin to
 //! end; a task closed while a run of it goes on keeps its name taken until the last one ends, and its
-//! fields are let go at once (the commit of that run is refused by TaskFields). Thread-safe, its lock a
-//! leaf: TaskFields is called outside it.
+//! fields are let go at once (the commit of that run is refused by TaskFields). Its logs are let go once no run
+//! of it goes on (close or end tells the caller so, which lets them go: SessionLogs.release), so that the answer of
+//! a run still going reads them. Thread-safe, its lock a leaf: TaskFields is called outside it.
 module mcp.script_tasks;
 
 import mcp.log_zones : LogZones;
-import mcp.task_fields : Released, TaskFields, TaskId;
+import mcp.task_fields : Released, TaskFields;
+import mcp.task_id : TaskId;
 import std.datetime.systime : SysTime;
 
 //! A task as a run of it holds it: what the run needs, none of it changed while it runs
@@ -30,6 +32,15 @@ struct TaskInfo
 
 //! The most characters of the goal of a task
 enum size_t maxGoal = 300;
+
+//! What ScriptTasks.close did
+struct Closed
+{
+    bool found; //!< false: there is no such task, nothing was done
+    Released released; //!< its fields let go and their bytes
+    TaskId id; //!< the task's
+    bool releaseLogsNow; //!< no run of it goes on: the caller lets its logs go now (else the last run to end says so)
+}
 
 //! @brief The tasks of one session. Thread-safe
 final class ScriptTasks
@@ -118,7 +129,8 @@ final class ScriptTasks
     }
 
     //! @brief Ends the run of `run` (begun by begin): a task closed meanwhile lets its name go after its last run
-    void end(TaskRun run)
+    //! @returns true if that was the last run of a task closed meanwhile: its logs are to be let go now
+    bool end(TaskRun run)
     {
         import std.algorithm.mutation : remove;
 
@@ -130,35 +142,34 @@ final class ScriptTasks
             {
                 assert(task.running > 0, "a run ended twice");
                 if (--task.running == 0 && task.closed)
+                {
                     _tasks = _tasks.remove(i);
-                return;
+                    return true;
+                }
+                return false;
             }
         assert(false, "a run of no task");
     }
 
-    //! @brief Closes the task `name`: its fields let go, its name free once no run of it goes on
-    //! @returns false if there is no such task
-    bool close(string name)
-    {
-        Released released;
-        return close(name, released);
-    }
-
-    //! ditto, `released` the fields let go and their bytes
-    bool close(string name, out Released released)
+    //! @brief Closes the task `name`: its fields let go, its name free once no run of it goes on. The caller lets its
+    //! logs go (SessionLogs.release) if `releaseLogsNow`; else the last run to end says so (end)
+    //! @returns what was closed; `found` false if there is no such task
+    Closed close(string name)
     {
         import std.algorithm.mutation : remove;
 
-        TaskId closed;
+        Closed closed;
         {
             _lock.lock();
             scope (exit)
                 _lock.unlock();
             auto task = open(name);
             if (task is null)
-                return false;
+                return closed;
             task.closed = true;
-            closed = task.info.id;
+            closed.found = true;
+            closed.id = task.info.id;
+            closed.releaseLogsNow = task.running == 0;
             if (task.running == 0)
                 foreach (i, one; _tasks)
                     if (one is task)
@@ -167,8 +178,8 @@ final class ScriptTasks
                         break;
                     }
         }
-        released = _fields.release(closed); // outside the lock, a leaf
-        return true;
+        closed.released = _fields.release(closed.id); // outside the lock, a leaf
+        return closed;
     }
 
     //! @returns the tasks open, in the order they were created
@@ -332,13 +343,16 @@ unittest
     const made = f.tasks.create("boot", "a goal");
     assert(f.fields.commit(made.id, oneField("x")).ok);
     auto running = f.tasks.begin("boot");
-    assert(f.tasks.close("boot"));
+    auto other = f.tasks.begin("boot");
+    const closed = f.tasks.close("boot");
+    assert(closed.found && closed.id == made.id && !closed.releaseLogsNow, "runs go on: its logs not yet");
     assert(f.fields.count == 0 && !f.fields.commit(made.id, oneField("y")).ok, "fields let go, a commit refused");
     assert(f.tasks.names.length == 0 && f.tasks.list.length == 0, "closed: not listed");
     assert(errorOf({ f.tasks.begin("boot"); }).canFind("no task"), "no new run of it");
     const closing = errorOf({ f.tasks.create("boot", "again"); });
     assert(closing.canFind("closing") && closing.canFind("still runs"), closing);
-    f.tasks.end(running);
+    assert(!f.tasks.end(other), "another run goes on");
+    assert(f.tasks.end(running), "the last run of a task closed: its logs go now");
     const again = f.tasks.create("boot", "again");
     assert(again.id != made.id, "a new task, its fields apart");
     assert(f.fields.commit(again.id, oneField("x")).ok);
@@ -348,10 +362,10 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    assert(!f.tasks.close("boot"));
+    assert(!f.tasks.close("boot").found);
     f.tasks.create("boot", "a goal");
-    f.tasks.end(f.tasks.begin("boot"));
-    assert(f.tasks.close("boot"));
-    assert(!f.tasks.close("boot"), "closed already");
+    assert(!f.tasks.end(f.tasks.begin("boot")), "not closed: its logs stay");
+    assert(f.tasks.close("boot").releaseLogsNow, "no run goes on: its logs go now");
+    assert(!f.tasks.close("boot").found, "closed already");
     f.tasks.create("boot", "a new goal");
 }

@@ -234,7 +234,7 @@ package Value spanWindowsMethod(Context context, ref JsSpans self, scope Value[]
 
     return guarded(context, "windows", (ref ScriptRun run) {
         if (args.length != 0)
-            throw badArgument("windows", "it takes no arguments", "logs(2).records().within(spans.windows()): the records "
+            throw badArgument("windows", "it takes no arguments", "other.records().within(spans.windows()): the records "
                 ~ "of log 2 in the time of any of the spans");
         return windows(context, run, spanWindows(run.logs, self.spans));
     });
@@ -252,7 +252,7 @@ package Value withinSpans(ref Context context, ref ScriptRun run, ref JsRecords 
     foreach (ref reading; given.spans.value.readings)
         if (reading.log.log != log)
             throw badArgument("within", "the spans are of another log: records are within spans of their own log",
-                "logs(2).records().within(spans.windows()): the records of another log in the time of the spans; " ~ usage);
+                "other.records().within(spans.windows()): the records of another log in the time of the spans; " ~ usage);
     return records(context, run, within(force(run, set.node, "within"), given.spans));
 }
 
@@ -355,7 +355,7 @@ version (unittest)
     ScriptOutcome runOver(RecordStore[DocumentId] stores, string code, ScriptLimits limits = ScriptLimits.init)
     {
         auto t = TestEvaluation(stores);
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0), limits);
+        return runScript(code, testHost(t.evaluation, new ScriptStop(10.seconds, null), 0), limits);
     }
 
     // The records of the spans the program returned
@@ -382,7 +382,7 @@ version (unittest)
 @("blocks: from an opening to a closing record, nested deeper, a closing alone")
 unittest
 {
-    assert(spansOf(runOver(logs, `return logs(1).records().blocks(text(re("AA")), text(re("BB")));`))
+    assert(spansOf(runOver(logs, `return openLogById(1).records().blocks(text(re("AA")), text(re("BB")));`))
         == [Interval(0, 3), Interval(1, 2), Interval(4, 4)]);
 }
 
@@ -390,20 +390,20 @@ unittest
 unittest
 {
     auto stores = [DocumentId(1): frames(["1 can0 AA", "2 can1 AA", "3 can0 BB", "4 can1 BB"])];
-    assert(spansOf(runOver(stores, `return logs(1).records().blocks(text(re("AA")), text(re("BB")), {key: "channel"});`))
+    assert(spansOf(runOver(stores, `return openLogById(1).records().blocks(text(re("AA")), text(re("BB")), {key: "channel"});`))
         == [Interval(0, 2), Interval(1, 3)]);
-    assert(spansOf(runOver(stores, `return logs(1).records().blocks(text(re("AA")), text(re("BB")), {key: ["channel"]});`))
+    assert(spansOf(runOver(stores, `return openLogById(1).records().blocks(text(re("AA")), text(re("BB")), {key: ["channel"]});`))
         == [Interval(0, 2), Interval(1, 3)], "an array of columns");
 }
 
 @("blocks: by a regular expression and its group, looked for in the opening and the closing record alike")
 unittest
 {
-    const code = `return logs(2).records().blocks(text(re("start")), text(re("end")), {key: re("(start|end) (\\d+)"), group: %s});`;
+    const code = `return openLogById(2).records().blocks(text(re("start")), text(re("end")), {key: re("(start|end) (\\d+)"), group: %s});`;
     import std.format : format;
 
     assert(spansOf(runOver(logs, format!code("2"))) == [Interval(0, 0), Interval(1, 4), Interval(2, 3)]);
-    assert(spansOf(runOver(logs, `return logs(2).records().blocks(text(re("start")), text(re("end")), `
+    assert(spansOf(runOver(logs, `return openLogById(2).records().blocks(text(re("start")), text(re("end")), `
         ~ `{key: re("(start|end) (?<id>\\d+)"), group: "id"});`)) == [Interval(0, 0), Interval(1, 4), Interval(2, 3)],
         "a group by its name");
 }
@@ -411,7 +411,7 @@ unittest
 @("blocks: longer than maxSpanMs, over the limit")
 unittest
 {
-    assert(numberOf(runOver(logs, `const s = logs(1).records().blocks(text(re("AA")), text(re("BB")), {maxSpanMs: 2000}); `
+    assert(numberOf(runOver(logs, `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB")), {maxSpanMs: 2000}); `
         ~ `return s.at(0).status == "overLimit" && s.at(1).status == "closed" ? 1 : 0;`)) == 1);
 }
 
@@ -423,35 +423,35 @@ unittest
             `text(re("AA")), text(re("BB")), {key: "channel", group: 1}`,
             `text(re("AA")), text(re("BB")), {group: 1}`, `text(re("AA")), text(re("BB")), {maxSpanMs: -1}`,
             `text(re("AA")), text(re("BB")), {maxSpanMs: "1"}`])
-        refusedWithHint(logs, `return logs(1).records().blocks(` ~ args ~ `);`, "blocks");
+        refusedWithHint(logs, `return openLogById(1).records().blocks(` ~ args ~ `);`, "blocks");
 }
 
 @("gapRuns: the runs of records with at most a gap between neighbours, by a key apart")
 unittest
 {
     auto stores = [DocumentId(1): frames(["1 can0 AA", "2 can1 AA", "3 can0 AA", "10 can1 AA", "11 can0 AA"])];
-    assert(spansOf(runOver(stores, `return logs(1).records().gapRuns(5000);`)) == [Interval(0, 2), Interval(3, 4)]);
-    assert(spansOf(runOver(stores, `return logs(1).records().gapRuns(5000, {key: "channel"});`))
+    assert(spansOf(runOver(stores, `return openLogById(1).records().gapRuns(5000);`)) == [Interval(0, 2), Interval(3, 4)]);
+    assert(spansOf(runOver(stores, `return openLogById(1).records().gapRuns(5000, {key: "channel"});`))
         == [Interval(0, 2), Interval(1, 1), Interval(3, 3), Interval(4, 4)]);
     foreach (args; [``, `"5000"`, `-1`, `5000, 1`, `5000, {group: 1}`])
-        refusedWithHint(stores, `return logs(1).records().gapRuns(` ~ args ~ `);`, "gapRuns");
+        refusedWithHint(stores, `return openLogById(1).records().gapRuns(` ~ args ~ `);`, "gapRuns");
 }
 
 @("SpanSet: count, slice and at, a span as an object of its records, start, duration, status and depth")
 unittest
 {
-    enum blocks = `const s = logs(1).records().blocks(text(re("AA")), text(re("BB"))); `;
+    enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); `;
     assert(numberOf(runOver(logs, blocks ~ `return s.count();`)) == 3);
     assert(spansOf(runOver(logs, blocks ~ `return s.slice(1, 5);`)) == [Interval(1, 2), Interval(4, 4)]);
     assert(numberOf(runOver(logs, blocks ~ `const b = s.at(1); return b.first == 1 && b.length == 2 && b.last === undefined `
         ~ `&& b.duration == 1000 && b.status == "closed" && b.depth == 1 && b.start.valueOf() == 2000 ? 1 : 0;`)) == 1);
     assert(numberOf(runOver(logs, blocks ~ `return s.at(2).status == "orphanClose" && s.at(3) === null ? 1 : 0;`))
         == 1);
-    assert(numberOf(runOver(logs, `const b = logs(2).records().blocks(text(re("start")), text(re("end"))).at(0); `
+    assert(numberOf(runOver(logs, `const b = openLogById(2).records().blocks(text(re("start")), text(re("end"))).at(0); `
         ~ `return b.start === null && b.duration === null ? 1 : 0;`)) == 1, "a log without time: none");
     auto boot = [DocumentId(1): storeOf(new TestSource("[    1.500000] usb 1-1: new device\n[    2.250000] eth0: link up\n"),
         new DmesgFormat(DmesgFormat.Variant.Monotonic))];
-    assert(numberOf(runOver(boot, `const b = logs(1).records().gapRuns(5000).at(0); return b.start == 1500 && b.duration == 750 `
+    assert(numberOf(runOver(boot, `const b = openLogById(1).records().gapRuns(5000).at(0); return b.start == 1500 && b.duration == 750 `
         ~ `? 1 : 0;`)) == 1, "since boot: milliseconds since boot");
     foreach (code; [`s.at()`, `s.at(-1)`, `s.slice(1)`, `s.count(1)`])
         refusedWithHint(logs, blocks ~ `return ` ~ code ~ `;`, code[2 .. code.countUntil('(')]);
@@ -462,7 +462,7 @@ unittest
 {
     auto stores = [DocumentId(1): frames(["1 can0 AA", "2 can0 AA", "3 can0 BB", "9 can0 BB", "10 can0 BB",
         "11 can0 AA"])];
-    enum blocks = `const s = logs(1).records().blocks(text(re("AA")), text(re("BB")), {maxSpanMs: 5000}); `;
+    enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB")), {maxSpanMs: 5000}); `;
     assert(spansOf(runOver(stores, blocks ~ `return s.unclosed();`)) == [Interval(5, 5)]);
     assert(spansOf(runOver(stores, blocks ~ `return s.orphans();`)) == [Interval(4, 4)]);
     assert(spansOf(runOver(stores, blocks ~ `return s.overLimit();`)) == [Interval(0, 3)]);
@@ -476,11 +476,11 @@ unittest
 @("SpanSet: starts and ends, the first and the last records of the spans, of an empty set too")
 unittest
 {
-    enum blocks = `const s = logs(1).records().blocks(text(re("AA")), text(re("BB"))); `;
+    enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); `;
     assert(recordsOf(runOver(logs, blocks ~ `return s.starts();`)) == [0, 1, 4]);
     assert(recordsOf(runOver(logs, blocks ~ `return s.ends();`)) == [2, 3, 4]);
     assert(recordsOf(runOver(logs, blocks ~ `return s.unclosed().starts();`)).length == 0, "of no spans: none");
-    assert(numberOf(runOver(logs, blocks ~ `return logs(1).records().intersection(s.unclosed().starts()).count();`)) == 0,
+    assert(numberOf(runOver(logs, blocks ~ `return openLogById(1).records().intersection(s.unclosed().starts()).count();`)) == 0,
         "of no spans, still a set of their log");
     foreach (code; [`s.starts(1)`, `s.ends(1)`])
         refusedWithHint(logs, blocks ~ `return ` ~ code ~ `;`, code[2 .. code.countUntil('(')]);
@@ -491,7 +491,7 @@ unittest
 {
     import log_algebra.table : Table;
 
-    enum blocks = `const s = logs(1).records().blocks(text(re("AA")), text(re("BB"))); `;
+    enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); `;
     const o = runOver(logs, blocks ~ `return s.durations();`);
     assert(o.ok, o.error.message);
     o.value.value.match!((const Table t) { assert(t.rowCount == 3 && t.fields[4].name == "duration"); },
@@ -512,21 +512,21 @@ unittest
 {
     auto stores = logs();
     stores[DocumentId(3)] = frames(["2 can0 CC", "3 can0 CC", "5 can0 CC", "6 can0 CC"]);
-    enum both = `const s = logs(1).records().blocks(text(re("AA")), text(re("BB"))); const runs = logs(3).records().gapRuns(1500); `;
+    enum both = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); const runs = openLogById(3).records().gapRuns(1500); `;
     assert(spansOf(runOver(stores, both ~ `return s.overlapping(runs);`))
         == [Interval(0, 3), Interval(1, 2), Interval(4, 4)]);
     assert(spansOf(runOver(stores, both ~ `return s.containing(runs);`)) == [Interval(0, 3), Interval(1, 2)]);
     assert(spansOf(runOver(stores, both ~ `return s.during(runs);`)) == [Interval(1, 2), Interval(4, 4)]);
-    foreach (code; [`s.overlapping()`, `s.containing(logs(3).records())`, `s.during(runs, runs)`])
+    foreach (code; [`s.overlapping()`, `s.containing(openLogById(3).records())`, `s.during(runs, runs)`])
         refusedWithHint(stores, both ~ `return ` ~ code ~ `;`, code[2 .. code.countUntil('(')]);
 }
 
 @("SpanSet: within(spans), the records of a set within spans of its log; of another log refused with a hint to windows")
 unittest
 {
-    enum blocks = `const s = logs(1).records().blocks(text(re("AA")), text(re("BB"))); `;
-    assert(recordsOf(runOver(logs, blocks ~ `return logs(1).records().within(s.atDepth(1, 1));`)) == [1, 2]);
-    const error = errorOf(runOver(logs, blocks ~ `return logs(2).records().within(s);`));
+    enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); `;
+    assert(recordsOf(runOver(logs, blocks ~ `return openLogById(1).records().within(s.atDepth(1, 1));`)) == [1, 2]);
+    const error = errorOf(runOver(logs, blocks ~ `return openLogById(2).records().within(s);`));
     assert(error.kind == ScriptErrorKind.badArgument && error.where == "within" && error.hint.canFind("windows()"),
         error.message ~ " | " ~ error.hint);
 }
@@ -536,20 +536,20 @@ unittest
 {
     auto stores = logs();
     stores[DocumentId(3)] = frames(["2 can0 CC", "3 can0 CC", "5 can0 CC", "6 can0 CC"]);
-    enum blocks = `const s = logs(1).records().blocks(text(re("AA")), text(re("BB"))); `;
+    enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); `;
     assert(numberOf(runOver(stores, blocks ~ `return s.windows().count();`)) == 2, "1 to 4 s and 5 s");
-    assert(recordsOf(runOver(stores, blocks ~ `return logs(3).records().within(s.windows());`)) == [0, 1, 2]);
+    assert(recordsOf(runOver(stores, blocks ~ `return openLogById(3).records().within(s.windows());`)) == [0, 1, 2]);
     refusedWithHint(stores, blocks ~ `return s.windows(1);`, "windows");
 }
 
 @("keptNode: spans kept, read by a program as their log is now")
 unittest
 {
-    auto kept = runOver(logs, `return logs(1).records().blocks(text(re("AA")), text(re("BB")));`).value;
+    auto kept = runOver(logs, `return openLogById(1).records().blocks(text(re("AA")), text(re("BB")));`).value;
     ScriptOutcome runKept(string code)
     {
         auto t = TestEvaluation(logs);
-        return runScript(code, ScriptHost(t.evaluation, new ScriptStop(10.seconds, null), 0, taskOf(["b": ScriptResult.of(kept)])));
+        return runScript(code, testHost(t.evaluation, new ScriptStop(10.seconds, null), 0, taskOf(["b": ScriptResult.of(kept)])));
     }
 
     assert(numberOf(runKept(`const s = task.b; return s.count() == 3 && s.orphans().count() == 1 ? 1 : 0;`)) == 1);

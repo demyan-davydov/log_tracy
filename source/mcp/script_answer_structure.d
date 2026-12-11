@@ -5,7 +5,7 @@ module mcp.script_answer_structure;
 
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
-import mcp.log_tools : realText;
+import mcp.log_summary : realText;
 import mcp.script_answer : AnswerShape, ClockOf, cutText;
 import mcp.script_answer_kinds : leafAnswer;
 import mcp.script_logs : ScriptLogs;
@@ -50,6 +50,11 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
         case ScriptResult.Kind.flag:
             data = JSONValue(node.flag);
             text = node.flag.to!string;
+            break;
+        case ScriptResult.Kind.log:
+            import mcp.script_answer : logItem;
+
+            logItem(node.log, logs, text, data);
             break;
         case ScriptResult.Kind.value:
             // Numbers and null are written as they are; the others as they are answered alone
