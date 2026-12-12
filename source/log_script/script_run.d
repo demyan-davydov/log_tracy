@@ -1,7 +1,8 @@
 //! A run of a program of the record sets (runScript): the body of a function of JS run on a
 //! thread and a runtime of its own over the logs of an evaluation, under its limits, answering
 //! what it returns (ScriptResult) and what it wrote to the fields of its task (TaskWrites, the host saves them or
-//! not), or an error (ScriptOutcome). docs/stories/scripts.md.
+//! not), or an error (ScriptOutcome). What a run is given, ScriptHost, is script_api's (the run holds it), told
+//! here too. docs/stories/scripts.md.
 module log_script.script_run;
 
 import core.time : Duration;
@@ -15,6 +16,7 @@ import log_algebra.node_uses : NodeUses;
 import log_algebra.tree_cache : TreeCache;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_api : badArgumentName, ScriptRun;
+public import log_script.script_api : ScriptHost; // what a run is given, beside ScriptRun that holds it
 public import log_script.script_result : ScriptResult;
 public import log_script.script_error : ScriptError, ScriptErrorKind;
 public import log_script.script_limits : ScriptLimits;
@@ -30,39 +32,6 @@ import std.typecons : Nullable;
 
 // What goes before a program: on its first line, so its lines stay, its first columns shift
 private enum string prefix = "(function () { ";
-
-//! What a run is given; the evaluation of `logs` is used by the thread of the script until
-//! runScript returns
-struct ScriptHost
-{
-    LogSources logs;
-    ScriptStop stop;
-    int priority; //!< of the thread of the script (core.thread.Thread); 0: as it is made
-    //! The fields of the task of the run (`task`); none: the run has no task, what it writes goes nowhere
-    TaskHost task;
-    //! Notes the zone a program gave a log (log.setTimeZone; null minutes: as the log says) for the
-    //! next programs of its task, kept with its fields; null: kept by none. It may throw a CoreException (the log gone). It is
-    //! called on the thread of the script, before the log reads its times by the zone
-    void delegate(DocumentId log, Nullable!int minutes) zoneGiven;
-    //! Opens the log at a path a program gave (openLog), its format detected (`format` null) or the format of that
-    //! id; null: programs of this host open none. It throws a CoreException: badArgument for a path that can't be
-    //! opened. It and those below are called on the thread of the script
-    DocumentId delegate(string path, string format) openLog;
-    //! Takes the log of an id a program gave (openLogById): a tab of the user, a log of a task; null: programs of
-    //! this host take none by id. It throws a CoreException: badArgument for an id it may not take, logClosed for
-    //! one let go
-    DocumentId delegate(DocumentId id) openLogById;
-    //! The tabs of the user (tab(id)); null: there are none to read
-    TabHost tabs;
-    //! The files sent in the logs (log.attachments(), log.openAttachment(id)); null: none are read
-    AttachmentHost attachments;
-    //! Whether the log is still loading (log.loading()); null: none is loading
-    bool delegate(DocumentId log) loading;
-    //! Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
-    //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the
-    //! log won't grow any more; null: nothing to wait for. It throws a CoreException for a log gone
-    bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog;
-}
 
 version (unittest)
 {
@@ -126,17 +95,9 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     runtime.setMemoryLimit(limits.jsMemory);
     runtime.setMaxStackSize(limits.jsStack);
     auto context = runtime.createContext();
-    auto run = ScriptRun(host.logs, host.stop, limits);
-    run.task.host = host.task;
+    auto run = ScriptRun(host, limits);
     run.uses = new NodeUses;
     run.cache = freshCache(run);
-    run.zoneGiven = host.zoneGiven;
-    run.openLog = host.openLog;
-    run.openLogById = host.openLogById;
-    run.tabs = host.tabs;
-    run.attachments = host.attachments;
-    run.loading = host.loading;
-    run.waitLog = host.waitLog;
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);
     install(context, run);
     auto result = context.tryEval(prefix ~ code ~ "\n})()", "script");
@@ -191,7 +152,7 @@ private extern (C) int interrupted(JSContext* context, void* opaque) nothrow
     auto run = cast(ScriptRun*) opaque;
     bool stop = true;
     try
-        stop = run.faults.failed || run.stop.requested;
+        stop = run.faults.failed || run.host.stop.requested;
     catch (Exception)
     {
     }

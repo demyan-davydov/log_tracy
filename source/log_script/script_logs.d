@@ -45,7 +45,7 @@ package Value openLogFunction(Context context, Value, scope Value[] args)
     return guarded(context, "openLog", (ref ScriptRun run) {
         enum usage = `openLog("/logs/a.dlt"): its format detected; openLog("/logs/a.txt", "text"): in the format of `
             ~ `that id (as list_tabs and the answer of a log name it); "~/..." for the home folder`;
-        if (run.openLog is null)
+        if (run.host.openLog is null)
             throw badArgument("openLog", "this run opens no logs", usage);
         if (args.length < 1 || args.length > 2)
             throw badArgument("openLog", "it takes the path of a log and the id of a format", usage);
@@ -53,8 +53,8 @@ package Value openLogFunction(Context context, Value, scope Value[] args)
         const format = args.length == 2 ? stringOf(run, args, 1, 2, "openLog", usage) : null;
         if (args.length == 2 && format.length == 0)
             throw badArgument("openLog", "the format is named by its id", usage);
-        const id = run.openLog(path, format);
-        run.logs.outline(id, "openLog");
+        const id = run.host.openLog(path, format);
+        run.host.logs.outline(id, "openLog");
         return run.classes.log.wrap(context, JsLog(id));
     });
 }
@@ -63,12 +63,12 @@ package Value openLogByIdFunction(Context context, Value, scope Value[] args)
 {
     return guarded(context, "openLogById", (ref ScriptRun run) {
         enum usage = "openLogById(7): the log 7, a tab of the user (list_tabs) or a log of a task, as log.id() names it";
-        if (run.openLogById is null)
+        if (run.host.openLogById is null)
             throw badArgument("openLogById", "this run takes no log by its id", usage);
         if (args.length != 1)
             throw badArgument("openLogById", "it takes the id of one log", usage);
-        const id = run.openLogById(logOf(args[0], "openLogById", usage));
-        run.logs.outline(id, "openLogById"); // asked now: a log not open stops the program here
+        const id = run.host.openLogById(logOf(args[0], "openLogById", usage));
+        run.host.logs.outline(id, "openLogById"); // asked now: a log not open stops the program here
         return run.classes.log.wrap(context, JsLog(id));
     });
 }
@@ -78,7 +78,7 @@ package Value loadingMethod(Context context, ref JsLog self, scope Value[] args)
 {
     return guarded(context, "loading", (ref ScriptRun run) {
         noArguments(args, "loading");
-        return context.make(run.loading !is null && run.loading(self.id));
+        return context.make(run.host.loading !is null && run.host.loading(self.id));
     });
 }
 
@@ -110,11 +110,11 @@ private Value waited(Context context, ref ScriptRun run, DocumentId id, Nullable
     scope Value[] options, string op, string usage)
 {
     const timeout = timeoutOf(options, op, usage);
-    if (run.waitLog is null)
+    if (run.host.waitLog is null)
         throw badArgument(op, "this run waits for no logs", usage);
-    run.logs.outline(id, op);
+    run.host.logs.outline(id, op);
     letLogsGo(run);
-    return context.make(run.waitLog(id, records, timeout));
+    return context.make(run.host.waitLog(id, records, timeout));
 }
 
 //! @returns the log a program names by its id, from 1
@@ -138,7 +138,7 @@ package Value logRecordsMethod(Context context, ref JsLog self, scope Value[] ar
     return guarded(context, "records", (ref ScriptRun run) {
         enum usage = "log.records(): all its records; log.records(100, 200): those numbered [100, 200), 200 "
             ~ "excluded";
-        run.logs.outline(self.id, "records");
+        run.host.logs.outline(self.id, "records");
         auto whole = RecordNode.all(LogRef(self.id, 0));
         return records(context, run, args.length == 0 ? whole : numbered(run, whole, args, usage));
     });
@@ -180,7 +180,7 @@ package Value recordsAtMethod(Context context, ref JsLog self, scope Value[] arg
             if (end > first)
                 intervals ~= Interval(first, end - 1);
         }
-        run.logs.outline(self.id, "recordsAt");
+        run.host.logs.outline(self.id, "recordsAt");
         intervals.sort!((a, b) => a.first < b.first);
         Interval[] joined; // overlapping and adjacent ones as one
         foreach (interval; intervals)
@@ -217,7 +217,7 @@ package Value logCountMethod(Context context, ref JsLog self, scope Value[] args
 
     return guarded(context, "count", (ref ScriptRun run) {
         noArguments(args, "count");
-        const found = count(all(run.logs, self.id));
+        const found = count(all(run.host.logs, self.id));
         return plain(context, run, cast(double) found.value.value, found.caveats);
     });
 }
@@ -227,7 +227,7 @@ package Value growingMethod(Context context, ref JsLog self, scope Value[] args)
 {
     return guarded(context, "growing", (ref ScriptRun run) {
         noArguments(args, "growing");
-        return context.make(run.logs.of(self.id, "growing").reading.growing);
+        return context.make(run.host.logs.of(self.id, "growing").reading.growing);
     });
 }
 
@@ -236,7 +236,7 @@ package Value firstRecordNumberMethod(Context context, ref JsLog self, scope Val
 {
     return guarded(context, "firstRecordNumber", (ref ScriptRun run) {
         noArguments(args, "firstRecordNumber");
-        return context.make(cast(double) run.logs.of(self.id, "firstRecordNumber").reading.first);
+        return context.make(cast(double) run.host.logs.of(self.id, "firstRecordNumber").reading.first);
     });
 }
 
@@ -251,7 +251,7 @@ package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
     return guarded(context, "columns", (ref ScriptRun run) {
         noArguments(args, "columns");
         auto written = context.newArray();
-        foreach (i, ref column; run.logs.outline(self.id, "columns").columns)
+        foreach (i, ref column; run.host.logs.outline(self.id, "columns").columns)
         {
             auto item = context.newObject();
             item["id"] = context.make(column.id);
@@ -283,7 +283,7 @@ package Value timeKindMethod(Context context, ref JsLog self, scope Value[] args
 
     return guarded(context, "timeKind", (ref ScriptRun run) {
         noArguments(args, "timeKind");
-        return context.make(timeKindName(run.logs.outline(self.id, "timeKind").clock.reading));
+        return context.make(timeKindName(run.host.logs.outline(self.id, "timeKind").clock.reading));
     });
 }
 
@@ -329,13 +329,13 @@ package Value setTimeZoneMethod(Context context, ref JsLog self, scope Value[] a
             throw badArgument(op, "it takes the zone: minutes east of UTC, or null", usage);
         const minutes = zoneOf(args[0], op, usage);
         const id = self.id;
-        const clock = run.logs.outline(id, op).clock;
+        const clock = run.host.logs.outline(id, op).clock;
         if (!clock.takesZone)
             throw badArgument(op, format!"log %s takes no zone: its time %s"(id.toInt, whyNoZone(clock)),
                 "a zone is given to a log of a date and a time with a year, of UTC or local");
-        if (run.zoneGiven !is null)
-            run.zoneGiven(id, minutes);
-        run.logs.reclock(id, minutes.isNull ? LogClock.init : LogClock.zoned(minutes.get), op);
+        if (run.host.zoneGiven !is null)
+            run.host.zoneGiven(id, minutes);
+        run.host.logs.reclock(id, minutes.isNull ? LogClock.init : LogClock.zoned(minutes.get), op);
         return context.make(null);
     });
 }
@@ -347,7 +347,7 @@ package Value timeZoneMethod(Context context, ref JsLog self, scope Value[] args
     return guarded(context, "timeZone", (ref ScriptRun run) {
         if (args.length)
             throw badArgument("timeZone", "it takes no arguments", "log.timeZone()");
-        const zone = run.logs.outline(self.id, "timeZone").clock.zoneMinutes;
+        const zone = run.host.logs.outline(self.id, "timeZone").clock.zoneMinutes;
         return zone.isNull ? plainNull(context, run, Caveats.init) : plain(context, run, zone.get, Caveats.init);
     });
 }

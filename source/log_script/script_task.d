@@ -52,7 +52,6 @@ private enum FieldState : ubyte
 //! its values of JS let go before the runtime
 package struct TaskState
 {
-    TaskHost host;
     string[] names; //!< of the fields as the run began
     private FieldState[] _states; // of each of names
     private Snapshot[] _snapshots; // of each of names read
@@ -65,8 +64,8 @@ package struct TaskState
 package void installTask(ref Context context, ref ScriptRun run) @system
 {
     auto task = &run.task;
-    if (task.host.names !is null)
-        task.names = task.host.names();
+    if (run.host.task.names !is null)
+        task.names = run.host.task.names();
     task._states = new FieldState[task.names.length];
     task._snapshots = new Snapshot[task.names.length];
     task._gone = new Exception[task.names.length];
@@ -107,7 +106,7 @@ package TaskWrites taskWrites(ref Context context, ref ScriptRun run)
     import log_script.script_return : fieldResult, ReturnRefused, unchanged;
 
     auto task = &run.task;
-    if (task.host.names is null)
+    if (run.host.task.names is null)
         return TaskWrites.init;
     size_t[string] started; // the place of each field as the run began
     foreach (i, name; task.names)
@@ -154,7 +153,7 @@ package TaskWrites taskWrites(ref Context context, ref ScriptRun run)
                 write.value = fieldResult(context, run, values[next++], "task." ~ write.name);
             catch (ReturnRefused refused)
             {
-                if (run.faults.failed || run.stop.requested)
+                if (run.faults.failed || run.host.stop.requested)
                     throw refused;
                 foreach (ref unread; done.writes)
                     unread.value = ScriptResult.init;
@@ -169,7 +168,7 @@ package TaskWrites taskWrites(ref Context context, ref ScriptRun run)
 //!   null if it is none: an object of JS alone is told
 package string returnedField(ref Context context, ref ScriptRun run, ref Value result)
 {
-    if (!result.isObject || run.task.host.names is null)
+    if (!result.isObject || run.host.task.names is null)
         return null;
     string found;
     eachProperty(context, run, (string name, ref Value value, ref Value getter) {
@@ -194,7 +193,7 @@ private void eachProperty(ref Context context, ref ScriptRun run,
         throw context.takeException();
     foreach (name; names)
     {
-        if (run.faults.failed || run.stop.requested)
+        if (run.faults.failed || run.host.stop.requested)
             throw new ReturnRefused(ScriptError(ScriptErrorKind.internal, "stopped")); // the run says why
         JSPropertyDescriptor descriptor;
         const atom = atomOf(context, name);
@@ -265,14 +264,14 @@ private Value readField(ref Context context, size_t at)
             throw gone;
         ScriptResult kept;
         try
-            kept = run.task.host.read(name);
+            kept = run.host.task.read(name);
         catch (CoreException gone)
         {
             run.task._gone[at] = gone;
             throw gone;
         }
         auto value = keptNode(context, run, kept, op);
-        if (run.faults.failed || run.stop.requested)
+        if (run.faults.failed || run.host.stop.requested)
             return value; // the run ends by its fault
         run.task._snapshots[at] = snapshotOf(context, run, value);
         run.task._states[at] = FieldState.read;

@@ -36,18 +36,6 @@ struct ScriptSettings
     size_t budget = answerBudget; //!< characters of the rows of an answer (mcp/session)
 }
 
-//! What the programs of one session keep between their calls: their tasks, each with its fields and its zones of
-//! logs (log.setTimeZone)
-struct ScriptSession
-{
-    ScriptTasks tasks;
-
-    //! @returns the fields of the tasks: the store `tasks` was made over, which lets them go as they close
-    TaskFields fields() pure nothrow @nogc @safe
-    {
-        return tasks.fields;
-    }
-}
 
 //! The most bytes of a program
 enum size_t maxScriptBytes = 64 << 10;
@@ -61,15 +49,15 @@ enum size_t maxValueChars = 20_000;
 
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
-//!   what its programs keep between calls in `session`: the tasks, their fields and zones of files; `home`, the
+//!   what its programs keep between calls in `tasks`: the tasks of the session, their fields and zones of files; `home`, the
 //!   folder ~/ of a path stands for (openLog, mcp/arguments.resolvePath)
 Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
-    ScriptSession session, string home = null)
+    ScriptTasks tasks, string home = null)
 {
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
-    auto runner = new ScriptRunner(logs, scans, zone, settings, session, home);
+    auto runner = new ScriptRunner(logs, scans, zone, settings, tasks, home);
     Tool tool = {
         name: "run_script", title: "Run a program over logs",
         description: description(settings.time, settings.limits.tableRows),
@@ -376,11 +364,11 @@ package final class ScriptRunner
     private AgentScans _scans;
     private immutable TimeZone _zone;
     private ScriptSettings _settings;
-    private ScriptSession _session;
+    private ScriptTasks _tasks; // of the session, with their fields and zones
 
     private string _home;
 
-    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, ScriptSession session,
+    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, ScriptTasks tasks,
         string home = null)
     {
         _home = home;
@@ -388,7 +376,7 @@ package final class ScriptRunner
         _scans = scans;
         _zone = zone;
         _settings = settings;
-        _session = session;
+        _tasks = tasks;
     }
 
     // The answer of run_script; `cancelled`: of the call
@@ -408,7 +396,7 @@ package final class ScriptRunner
         const rows = cast(size_t) args.capped("limit", _settings.rows, 1, maxRows);
         const maxChars = cast(size_t) args.capped("max_chars", AnswerShape.init.maxChars, 1, maxValueChars);
 
-        _session.tasks.check(task); // a name no task has is told at once, not after the queue
+        _tasks.check(task); // a name no task has is told at once, not after the queue
         const queueEnd = MonoTime.currTime + _settings.queue;
         ToolResult result;
         // The last run of a task closed meanwhile lets its logs go once its answer has read them, out of the queue of
@@ -418,9 +406,9 @@ package final class ScriptRunner
             if (!closedLast.isNull)
                 _logs.release(closedLast.get.id, closedLast.get.name);
         const ran = _scans.run((ScanTurns turns) {
-            auto run = _session.tasks.begin(task); // admitted: a task closed while the call waited is none
+            auto run = _tasks.begin(task); // admitted: a task closed while the call waited is none
             scope (exit)
-                if (_session.tasks.end(run))
+                if (_tasks.end(run))
                     closedLast = run;
             result = runAdmitted(turns, run, script, rows, maxChars, cancelled);
         },
@@ -464,7 +452,7 @@ package final class ScriptRunner
             evaluation.close(); // first: the leases of the evaluation, then those of the answer
         // The fields of the task, read as the program asks; the readings of what it read noted for the ranges of the
         // answer
-        auto fields = TaskReads(_session.fields, task, (ref const ScriptResult kept) {
+        auto fields = TaskReads(_tasks.fields, task, (ref const ScriptResult kept) {
             import log_algebra.value : EngineValue = Value, readingsOf;
 
             kept.eachFixed((ref const EngineValue one) { scriptLogs.keptRead(readingsOf(one)); });
@@ -528,7 +516,7 @@ package final class ScriptRunner
                 commit.versions[write.name] = fields.startVersion(write.name);
             (write.deleted ? saving.deleted : saving.written) ~= write.name;
         }
-        const committed = _session.fields.commit(task.id, commit);
+        const committed = _tasks.fields.commit(task.id, commit);
         if (!committed.ok)
         {
             saving.why = committed.why;
@@ -676,13 +664,8 @@ version (unittest)
         {
             import std.json : parseJSON;
 
-            return new ScriptRunner(logs, scans, zone is null ? UTC() : zone.get, settings, session).call(parseJSON(arguments),
+            return new ScriptRunner(logs, scans, zone is null ? UTC() : zone.get, settings, tasks).call(parseJSON(arguments),
                 cancelled !is null ? cancelled : delegate() => false);
-        }
-
-        ScriptSession session()
-        {
-            return ScriptSession(tasks);
         }
 
         // The arguments of the program `script` (JSON written in a string of JSON) run in the task "t", and others
@@ -1399,7 +1382,7 @@ unittest
     auto f = Fixture.make("description");
     scope (exit)
         f.close();
-    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session).description.canFind("10 minutes at most"));
+    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks).description.canFind("10 minutes at most"));
 }
 
 @("run_script: its description tells the task, its fields and slice")
@@ -1408,7 +1391,7 @@ unittest
     auto f = Fixture.make("description_values");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
     foreach (word; ["create_task", "task.errors = ", "delete task.", ".slice(", "list_tasks", "close_task"])
         assert(tool.description.canFind(word), word);
     foreach (word; ["saved(", "`name`", "forget_value", "list_values"])
@@ -1423,7 +1406,7 @@ unittest
     auto f = Fixture.make("description_boot");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
     foreach (word; ["timestamp of DLT", `where(col("ecu")`, "JSON.stringify"])
         assert(tool.description.canFind(word), word);
 }
@@ -1742,7 +1725,7 @@ unittest
     auto f = Fixture.make("description_stage4");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
     foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "firstBootTimeMs()", "isTimeComparable(", ".at(",
             ".materialize(", "milliseconds"])
         assert(tool.description.canFind(word), word);
@@ -1754,7 +1737,7 @@ unittest
     auto f = Fixture.make("description_sets");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
     foreach (word; [".first(", ".last(", ".union(", ".intersection(", ".difference(", ".after(", ".before(",
             ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "[from, to)", "to excluded"])
         assert(tool.description.canFind(word), word);
@@ -1766,7 +1749,7 @@ unittest
     auto f = Fixture.make("description_tables");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
     foreach (word; [".groupBy(", ".distinct(", ".topMessages(", ".extract(", ".histogram(", "table.at(",
             "table.count()", ".sortBy(", "row.records", "a field is read once",
             "{per: \"app\"}", "n rows in all, not n for each", ".around(", "timeWindow(", ".within(",
@@ -1801,7 +1784,7 @@ unittest
         f.close();
     ScriptSettings settings;
     settings.limits.tableRows = 50;
-    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.tasks);
     assert(tool.description.canFind("a set of 50 records at most") && !tool.description.canFind("1000"), tool.description);
 }
 
@@ -1986,7 +1969,7 @@ unittest
     auto f = Fixture.make("schema_partial");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.tasks);
     assert("partial" !in tool.inputSchema["properties"].object);
     const output = tool.outputSchema["properties"];
     assert("partial" !in output.object && "loading" !in output.object && "whileLoading" in output.object);
@@ -2002,7 +1985,7 @@ unittest
     auto f = Fixture.make("description_zone");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
     foreach (word; [".setTimeZone(", ".timeZone()", "minutes east of UTC"])
         assert(tool.description.canFind(word), word);
 }
@@ -2013,7 +1996,7 @@ unittest
     auto f = Fixture.make("description_tools");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
     foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search,"])
         assert(!tool.description.canFind(going), going);
 }
@@ -2024,7 +2007,7 @@ unittest
     auto f = Fixture.make("description_spans");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.session);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
     foreach (word; ["set.blocks(open, close", "maxSpanMs", "set.gapRuns(gapMs", "spans.at(k)", "spans.unclosed()",
             "spans.orphans()", "spans.overLimit()", "spans.atDepth(", "spans.starts()", "spans.durations()",
             "s.overlapping(t)", "s.containing(t)", "s.during(t)", "set.within(spans)", "spans.windows()",

@@ -526,9 +526,9 @@ ptable  ←  ptable_text  ←  ui
   (what was returned or the error as text and data, a structure as an outline and `parts`, within
   one budget of characters, the caveats as notes once; written before the evaluation is closed: a
   set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a session keep between calls
-  is `ScriptSession`: its tasks, `mcp/script_tasks` (`ScriptTasks`: a task of a question, its name, goal and zones;
+  are its tasks, `mcp/script_tasks` (`ScriptTasks`: a task of a question, its name, goal and zones;
   a run holds it from `begin`, after its admission, to `end`; closed, its name is free once its last run ends), and
-  their fields, `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
+  their fields (`ScriptTasks.fields`), `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
   with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
   packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept
   compacted (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which

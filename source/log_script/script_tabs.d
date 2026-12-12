@@ -51,7 +51,7 @@ package Value tabFunction(Context context, Value, scope Value[] args)
 
     return guarded(context, "tab", (ref ScriptRun run) {
         enum usage = "tab(7): the tab of the log 7, as list_tabs gives it";
-        if (run.tabs is null)
+        if (run.host.tabs is null)
             throw badArgument("tab", "this run reads no tabs of the user", usage);
         if (args.length != 1)
             throw badArgument("tab", "it takes the id of the log of one tab", usage);
@@ -66,7 +66,7 @@ package Value tabFilterMethod(Context context, ref JsTab self, scope Value[] arg
 
     return guarded(context, "filter", (ref ScriptRun run) {
         noArguments(args, "filter");
-        return predicate(context, run, JsPredicate(Predicate.rules(run.tabs.rules(self.log), "tab " ~ self.log.toString),
+        return predicate(context, run, JsPredicate(Predicate.rules(run.host.tabs.rules(self.log), "tab " ~ self.log.toString),
             nodes: 1, depth: 1), "filter"); // the rules: one node
     });
 }
@@ -79,7 +79,7 @@ package Value tabSelectedIndexesMethod(Context context, ref JsTab self, scope Va
         noArguments(args, "selectedIndexes");
         if (auto known = self.log in run.tabSelections)
             return intervalsValue(context, *known);
-        const part = run.tabs.selection(self.log);
+        const part = run.host.tabs.selection(self.log);
         run.tabSelections[self.log] = part;
         return intervalsValue(context, part);
     });
@@ -92,7 +92,7 @@ package Value tabAnchorIndexesMethod(Context context, ref JsTab self, scope Valu
         noArguments(args, "anchorIndexes");
         if (auto known = self.log in run.tabAnchors)
             return intervalsValue(context, *known);
-        const part = run.tabs.anchors(self.log);
+        const part = run.host.tabs.anchors(self.log);
         run.tabAnchors[self.log] = part;
         return intervalsValue(context, part);
     });
@@ -104,7 +104,7 @@ package Value tabActiveIndexMethod(Context context, ref JsTab self, scope Value[
     return guarded(context, "activeIndex", (ref ScriptRun run) {
         noArguments(args, "activeIndex");
         size_t record;
-        return run.tabs.current(self.log, record) ? context.make(cast(double) record) : context.make(null);
+        return run.host.tabs.current(self.log, record) ? context.make(cast(double) record) : context.make(null);
     });
 }
 
