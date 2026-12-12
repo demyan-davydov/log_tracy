@@ -1,6 +1,6 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
-// stdio as a client would: initialize, the list of tools, a log opened and listed till it loads,
-// programs of run_script over it (a number, a record set, a time, a table, fields of a task kept and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram, windows of time and the records within them, runs by gaps as spans kept and read again, the task listed and closed), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
+// stdio as a client would: initialize, the list of tools, a task, a log opened by a program and waited for till it
+// loads, programs of run_script over it (a number, a record set, a time, a table, fields of a task kept and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram, windows of time and the records within them, runs by gaps as spans kept and read again, the task listed and closed), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
 // messages, one a line, and that it ends at the end of its input. A check of the whole
 // process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
 // `node scripts/utils/mcp-smoke.mjs --help` for the options.

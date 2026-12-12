@@ -33,6 +33,9 @@ final class SessionTabs
     //! by mcp/script_logs): past them it is told there are more. A trial value
     enum size_t intervalsLimit = 1000;
 
+    //! The `max` of selection that asks for no interval: the current row and the count only
+    enum size_t currentOnly = 0;
+
     private Mutex _lock; // over `_shown`: a leaf, the store's thread never asked under it
     private AppState _state; // null: no window, no tabs
     private DocumentStore _store;
@@ -111,7 +114,7 @@ final class SessionTabs
 
     //! @returns the records the user selected in the tab of the log `id`, intervalsLimit intervals at most, and its
     //!   current row; of that tab alone, the rows of those intervals walked only
-    //! @param max - intervals at most; 0: the current row and the count only
+    //! @param max - intervals at most; currentOnly (0): the current row and the count only
     //! @throws as rules
     SharedSelection selection(DocumentId id, size_t max = intervalsLimit, scope bool delegate() cancelled = null)
     {

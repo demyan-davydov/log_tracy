@@ -188,14 +188,14 @@ unittest
 
     CallJournal journal;
     const t = Clock.currTime;
-    journal.started("1", "open_log", `path="/a.log"`, t);
+    journal.started("1", "run_script", `task="a"`, t);
     journal.started("2", "run_script", `task="q", script="return 1;"`, t);
-    journal.started("3", "list_logs", null, t);
+    journal.started("3", "list_tasks", null, t);
     journal.ended("1", CallState.done, null, t + 30.msecs);
     journal.ended("2", CallState.failed, "no log with id 1\nmore", t + 5.msecs);
     journal.ended("9", CallState.done, null, t); // no such call
     auto e = journal.entries;
-    assert(e.length == 3 && e[0].id == 1 && e[0].tool == "open_log" && e[0].state == CallState.done);
+    assert(e.length == 3 && e[0].id == 1 && e[0].tool == "run_script" && e[0].state == CallState.done);
     assert(e[0].took == 30.msecs && e[0].error.length == 0);
     assert(e[1].state == CallState.failed && e[1].error == "no log with id 1 …");
     assert(e[2].state == CallState.running);
@@ -214,7 +214,7 @@ unittest
     CallJournal journal;
     const t = Clock.currTime;
     foreach (i; 0 .. CallJournal.capacity + 5)
-        journal.started(i.to!string, "list_logs", null, t);
+        journal.started(i.to!string, "list_tasks", null, t);
     const e = journal.entries;
     assert(e.length == CallJournal.capacity);
     assert(e[0].id == 6 && e[$ - 1].id == CallJournal.capacity + 5, "the oldest went");

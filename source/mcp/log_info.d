@@ -1,5 +1,6 @@
 //! What SessionLogs and SessionTabs (mcp/logs, mcp/session_tabs) tell of a log: a log of the session at one moment
-//! (LogInfo), and why one is not to be had (NoSuchLog, NotShared). Apart from both, which each import.
+//! (LogInfo), and why one is not to be had (NoSuchLog, NotShared); where a log that is a file sent in another came
+//! from (AttachedFrom) and how it is named (attachedText, attachedName). Apart from both, which each import.
 module mcp.log_info;
 
 import core.time : Duration;
@@ -20,7 +21,7 @@ struct LogInfo
     DocumentState state;
     Duration elapsed; // since the session opened it
     uint generation; // of the document (DocumentStore.generation): one more each time it is read anew
-    bool renumbered; // read anew since an answer last said so (SessionLogs.noteOf): numbers of earlier answers may be wrong
+    bool renumbered; // read anew since an answer last said so (SessionLogs.markSaid): numbers of earlier answers may be wrong
     FormatChoice choice; // the format it was read in, to read it so again
     FileStamp stamp; // of its file when the session opened it: its numbers are of that file
     immutable(TaskId)[] owners; // the tasks that hold it; none for a tab looked at (SessionLogs.look)
@@ -58,7 +59,9 @@ string attachedText(in AttachedFrom from) pure
     return text;
 }
 
-//! @returns the name the file sent in a log had, from the file it was written to (`<n>-<name>`, mcp/attachment_files)
+//! @returns the name the copy of a file sent in a log was written under, without its `<n>-` (mcp/attachment_files):
+//!   the name the file had as fileNameOf made it fit for a file of this system when the copy was written, so not
+//!   always that name
 string attachedName(string path) pure @safe
 {
     import std.path : baseName;

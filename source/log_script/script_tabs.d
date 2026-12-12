@@ -2,7 +2,8 @@
 //! filter of its rules as a predicate (log_algebra/predicate, PredicateKind.rules: the records the tab shows);
 //! selectedIndexes() and anchorIndexes() the records the user selected and anchored there as intervals, a limited
 //! number of them (hasMore: there are more), read once a run (a snapshot: what the user changes after does not show
-//! in that run); activeIndex() the record of the row picked last. Numbers only: the log is not taken; its records are
+//! in that run); activeIndex() is the record of the row picked last. It and filter() are read anew at each call,
+//! so activeIndex() may be of a selection later than the snapshot. Numbers only: the log is not taken; its records are
 //! openLogById(id).recordsAt(intervals) (script_logs). The host reads the tabs (TabHost); log_script knows no MCP.
 module log_script.script_tabs;
 

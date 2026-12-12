@@ -9,6 +9,7 @@
 module mcp.task_fields;
 
 import log_script.script_result : ScriptResult;
+public import log_script.script_task : TaskWrite; // what a run writes to a field: a value, or the field deleted
 import mcp.task_id : TaskId;
 
 
@@ -29,20 +30,13 @@ struct FieldVersion
     ulong version_;
 }
 
-//! What a run writes to a field: a value, or the field deleted
-struct FieldWrite
-{
-    string name;
-    bool deleted;
-    ScriptResult value; //!< unless deleted
-}
-
 //! What a run commits: its writes, and the versions it saw of the fields it read or wrote (0: the field
-//! was not there). A commit with any of them changed since is refused whole
+//! was not there). A commit with any of them changed since is refused whole. A write not deleted is its value: the
+//! writes of a run refused (TaskWrites.refused, no value read) are never committed (mcp/run_script save)
 struct FieldsCommit
 {
     ulong[string] versions;
-    FieldWrite[] writes;
+    TaskWrite[] writes;
 }
 
 //! What a commit came to
@@ -239,7 +233,7 @@ final class TaskFields
 
     // What the fields `own` of a task come to after `writes`, of the weights `weights`, the last write of a name
     // winning: a field written has version 0, a field deleted and written again keeps its place
-    private static TaskField[] afterWrites(const TaskField[] own, const FieldWrite[] writes, const size_t[] weights)
+    private static TaskField[] afterWrites(const TaskField[] own, const TaskWrite[] writes, const size_t[] weights)
     {
         auto after = (cast(TaskField[]) own).dup;
         size_t[string] at;
@@ -404,19 +398,19 @@ version (unittest)
     }
 
     // A commit of writes alone, of fields the run saw as `versions`
-    private FieldsCommit writing(FieldWrite[] writes, ulong[string] versions = null)
+    private FieldsCommit writing(TaskWrite[] writes, ulong[string] versions = null)
     {
         return FieldsCommit(versions, writes);
     }
 
-    private FieldWrite put(string name, ScriptResult value)
+    private TaskWrite put(string name, ScriptResult value)
     {
-        return FieldWrite(name, false, value);
+        return TaskWrite(name, false, value);
     }
 
-    private FieldWrite drop(string name)
+    private TaskWrite drop(string name)
     {
-        return FieldWrite(name, true);
+        return TaskWrite(name, true);
     }
 
     // The version `name` has in `task`; 0: none
@@ -459,7 +453,7 @@ unittest
 
     auto fields = new TaskFields;
     const task = TaskId(1);
-    FieldWrite[] many;
+    TaskWrite[] many;
     foreach (i; 0 .. 100_000)
         many ~= put("f" ~ i.to!string, numberOf(i));
     const started = MonoTime.currTime;

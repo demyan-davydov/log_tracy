@@ -8,7 +8,7 @@ module mcp.log_zones;
 
 import std.typecons : Nullable;
 
-//! @brief The zones given to the files of logs in a session, minutes east of UTC. Thread-safe
+//! @brief The zones given to the files of logs of one task, minutes east of UTC. Thread-safe
 final class LogZones
 {
     import core.sync.mutex : Mutex;

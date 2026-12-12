@@ -549,7 +549,7 @@ version (unittest)
         override void close() nothrow @nogc {}
     }
 
-    //! Keeps every place among the runs of the agent scans taken (AgentScans.maxRuns): a job or a program waits to
+    //! Keeps every place among the runs of the agent scans taken (AgentScans.maxRuns): a program waits to
     //! be admitted, unscanned
     final class TurnHeld
     {

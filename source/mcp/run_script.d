@@ -2,7 +2,7 @@
 //! run while the call waits, under a time of its own counted from its admission to the agent scans
 //! (mcp/agent_scans), its scans taking turns by portions; its logs opened, waited for and read as it
 //! names them (mcp/script_logs), its answer written before they are let go (mcp/script_answer). A program
-//! answers whole or not at all (docs/stories/scripts.md, stage 2). It runs in a task
+//! answers whole or not at all (docs/stories/scripts.md, the plan of scripts, stage 2). It runs in a task
 //! (mcp/script_tasks): its fields read through TaskReads, which notes the versions seen; what it wrote to them and the
 //! zones it gave its logs are saved at once after an answer with no error, or none (TaskFields.commit, save), the
 //! answer saying which. The last run of a task closed meanwhile lets the task's logs go as it ends, once out of the
@@ -41,7 +41,12 @@ struct ScriptSettings
 struct ScriptSession
 {
     ScriptTasks tasks;
-    TaskFields fields; //!< of the tasks: the store `tasks` was made over, which lets them go as they close
+
+    //! @returns the fields of the tasks: the store `tasks` was made over, which lets them go as they close
+    TaskFields fields() pure nothrow @nogc @safe
+    {
+        return tasks.fields;
+    }
 }
 
 //! The most bytes of a program
@@ -56,7 +61,8 @@ enum size_t maxValueChars = 20_000;
 
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
-//!   what its programs keep between calls in `session`: the tasks, their fields and zones of files
+//!   what its programs keep between calls in `session`: the tasks, their fields and zones of files; `home`, the
+//!   folder ~/ of a path stands for (openLog, mcp/arguments.resolvePath)
 Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
     ScriptSession session, string home = null)
 {
@@ -127,8 +133,8 @@ private string description(Duration time, size_t tableRows)
         ~ "The log is the task's from then on, until close_task: keep it in a field (task.ecu = openLog(path)) "
         ~ "and the later programs read task.ecu. A file already open in the session (as a log of a task, or a tab) in the format asked is "
         ~ "not read again. A program opens 8 at most; the answer names them with their ids\n"
-        ~ "  openLogById(7)             the log of that id: a tab of the user (list_tabs, numbered as the user sees "
-        ~ "it), or a log of a task (log.id()); it becomes this task's too\n"
+        ~ "  openLogById(7)             the log of that id: a tab of the user (its id in list_tabs, not "
+        ~ "the place of the tab), or a log of a task (log.id()); it becomes this task's too\n"
         ~ "  tab(7)                     a tab of the user while shared: tab(7).filter() the predicate of its "
         ~ "filter, as the tab shows records (openLogById(7).records().where(tab(7).filter())); "
         ~ "tab(7).selectedIndexes(), tab(7).anchorIndexes() the records the user selected, anchored, as an array of "
@@ -427,8 +433,9 @@ package final class ScriptRunner
             timeText(_settings.queue)));
     }
 
-    // The program `script` run as a run of the agent scans (admitted, its scans in portions on `turns`),
-    // its logs and its evaluation let go once its answer is written
+    // The program `script` run as a run of the agent scans (admitted, its scans in portions on `turns`); after an
+    // answer with no error what it wrote is saved to its task (save: its fields and the zones it gave), the answer
+    // telling of it; its logs and its evaluation let go once its answer is written
     private ToolResult runAdmitted(ScanTurns turns, TaskRun task, string script, size_t rows, size_t maxChars,
         bool delegate() cancelled)
     {
@@ -501,7 +508,7 @@ package final class ScriptRunner
     // @returns what came of it, for the answer
     private Saving save(TaskRun task, ref const TaskReads fields, in ScriptOutcome outcome, const GivenZone[] zones)
     {
-        import mcp.task_fields : FieldsCommit, FieldWrite;
+        import mcp.task_fields : FieldsCommit;
 
         Saving saving = {task: task.name};
         if (outcome.writes.refused.length)
@@ -516,7 +523,7 @@ package final class ScriptRunner
             commit.versions = fields.versions.dup;
         foreach (ref write; outcome.writes.writes)
         {
-            commit.writes ~= FieldWrite(write.name, write.deleted, cast() write.value); // commit packs and copies it
+            commit.writes ~= cast() write; // commit packs and copies it
             if (write.name !in commit.versions)
                 commit.versions[write.name] = fields.startVersion(write.name);
             (write.deleted ? saving.deleted : saving.written) ~= write.name;
@@ -675,7 +682,7 @@ version (unittest)
 
         ScriptSession session()
         {
-            return ScriptSession(tasks, fields);
+            return ScriptSession(tasks);
         }
 
         // The arguments of the program `script` (JSON written in a string of JSON) run in the task "t", and others
@@ -834,7 +841,7 @@ unittest
 @("run_script: a run that read a field and gave a zone keeps the zone though another run wrote the field meanwhile")
 unittest
 {
-    import mcp.task_fields : FieldsCommit, FieldWrite, TaskField;
+    import mcp.task_fields : FieldsCommit, TaskWrite, TaskField;
 
     auto f = Fixture.make("wait_zone_field");
     scope (exit)
@@ -849,7 +856,7 @@ unittest
             f.tasks.end(run);
         TaskField x;
         f.fields.read(run.id, "x", x);
-        assert(f.fields.commit(run.id, FieldsCommit(["x": x.version_], [FieldWrite("x", false, x.value)])).ok);
+        assert(f.fields.commit(run.id, FieldsCommit(["x": x.version_], [TaskWrite("x", false, x.value)])).ok);
         growTimed(f, stream);
     });
     assert(!result.isError && !result.text.canFind("not saved"), result.text);
@@ -1518,7 +1525,7 @@ unittest
     assert(f.fields.read(run.id, "n", seen));
     f.call(Fixture.program(`task.n = task.n + 1; return 1;`));
     const committed = f.fields.commit(run.id, imported!"mcp.task_fields".FieldsCommit(["n": seen.version_],
-        [imported!"mcp.task_fields".FieldWrite("n", false, seen.value)]));
+        [imported!"mcp.task_fields".TaskWrite("n", false, seen.value)]));
     assert(!committed.ok && committed.why.canFind("run again"), committed.why);
     assert(valueLine(f.call(Fixture.program(`return task.n;`))) == "2");
 }
@@ -1647,7 +1654,7 @@ unittest
 unittest
 {
     import log_algebra.core_error : CoreErrorKind, CoreException;
-    import mcp.task_fields : FieldsCommit, FieldWrite, TaskField;
+    import mcp.task_fields : FieldsCommit, TaskWrite, TaskField;
 
     auto f = Fixture.make("saved_unknown");
     scope (exit)
@@ -1661,7 +1668,7 @@ unittest
     assert(reads.names == ["alpha"] && reads.startVersion("alpha") > 0 && reads.startVersion("beta") == 0);
     TaskField alpha;
     f.fields.read(run.id, "alpha", alpha);
-    assert(f.fields.commit(run.id, FieldsCommit(["alpha": alpha.version_], [FieldWrite("alpha", true)])).ok);
+    assert(f.fields.commit(run.id, FieldsCommit(["alpha": alpha.version_], [TaskWrite("alpha", true)])).ok);
     try
     {
         reads.read("alpha");

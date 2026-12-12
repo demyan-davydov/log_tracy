@@ -432,7 +432,7 @@ ptable  ←  ptable_text  ←  ui
   go and drops what was computed of their sets (`script_api.letLogsGo`): the program sees them anew after
   it, the values it has stay (a `snapshot()` that is a slice of a bigger set's numbers
   (`RecordNumbers.isPart`) is a copy of its own, so that set is let go); its records are `log.records()` (or `records(from, to)`,
-  one check with `set.records` in `script_sets.numbered`), its properties its methods (`number`,
+  one check with `set.records` in `script_sets.numbered`), its properties its methods (`id`,
   `count` as `records().count()`, `growing`, `firstRecordNumber`, `columns` (with the `values` of a level
   or an enumeration) and `timeKind`, named by `log_core/log_format.columnKindName`, `log_core/log_message.timeKindName`),
   and a method of a set called on it a wrong argument that says `records()` (`setOnlyMethods`, held to
@@ -504,7 +504,7 @@ ptable  ←  ptable_text  ←  ui
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its
   scans taking turns by portions, its time counted from its admission; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
-  the `LogOpener` and `LogDescriber` of its evaluation over `SessionLogs.leaseForTime` /
+  the `LogOpener` and `LogDescriber` of its evaluation over `SessionLogs.lease` /
   `describe`; what a program opens (`openPath`, `maxOpenedByProgram`, the logs named in every
   answer by `noteOpened`) and waits for (`wait`: lets its leases go, so the run holds nothing of a
   stream meanwhile, then `mcp/log_waits.LogWaits` polls `SessionLogs.info`, one wait of a log a poll at most; up to
@@ -1237,7 +1237,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     block of the summary folded from the times of its records, `Records.timeOf`, in parallel,
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
-    the MCP tool run_script asks it with its lease, `SessionLogs.leaseForTime`), and only in a
+    the MCP tool run_script asks it with its lease, `SessionLogs.lease`), and only in a
     pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
     `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
     document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the

@@ -1,5 +1,5 @@
 //! ScriptLogs: the logs of one run of a program (mcp/run_script), opened for the engine as it
-//! asks for them (open: a log_algebra/evaluation.LogOpener over SessionLogs.leaseForTime), those the program opens
+//! asks for them (open: a log_algebra/evaluation.LogOpener over SessionLogs.lease), those the program opens
 //! (openPath, openById, and the files sent in a log opened as logs: openAttachment) held for the task of the run, the
 //! files sent in a log as the program lists them (AttachmentHost: their kinds by their first bytes, read a few at a
 //! time) and the tabs of the user as the program reads them (TabHost), each
@@ -12,7 +12,7 @@
 //! needs its room back
 //! (yields, asked by the stop of the run from any thread). Its errors are of the engine (CoreException), told from the types of
 //! SessionLogs, never from their text. Used by the thread of the script while it runs, by the
-//! thread of the call after it; closed on every path (docs/stories/scripts.md, stage 2).
+//! thread of the call after it; closed on every path (docs/stories/scripts.md, the plan of scripts, stage 2).
 module mcp.script_logs;
 
 import domain.document_id : DocumentId;
@@ -35,7 +35,8 @@ import utils.interval_set : Interval;
 import mcp.session : ToolResult;
 import std.typecons : Nullable;
 
-//! A read of a log while it was loading: the log as it was then, the records [from, to) read (ScriptLogs.whileLoading)
+//! A read of a log while it was loading (ScriptLogs.whileLoading): the log as it was then and the records [from, to)
+//! read; of a list of its files only (filesOnly), [from, to) are the records it had then, none of them read
 struct LoadingRead
 {
     LogInfo info;
@@ -136,8 +137,8 @@ final class ScriptLogs : TabHost, AttachmentHost
     // What `ask` gives of the log `log`, a refusal of the session as an error of the engine
     private T served(T)(DocumentId log, scope T delegate() ask)
     {
-        import log_algebra.core_error : CoreError, CoreErrorKind, CoreException, internalFault, logClosed;
-        import mcp.logs : NoSuchLog, StoreRefusal, StoreRefused;
+        import log_algebra.core_error : internalFault, logClosed;
+        import mcp.logs : NoSuchLog, StoreRefused;
 
         enum where = "logs"; // the evaluation names the operation that asked
         try
@@ -145,10 +146,31 @@ final class ScriptLogs : TabHost, AttachmentHost
         catch (NoSuchLog e)
             throw logClosed(where, e.msg, "list_tasks tells the logs of the tasks");
         catch (StoreRefused e)
-            throw new CoreException(CoreError(CoreErrorKind.cancelled, where, e.msg,
-                e.why == StoreRefusal.busy ? "run the program again in a moment" : null));
+            throw unserved(where, e);
         catch (Exception e)
             throw internalFault(where, e.msg);
+    }
+
+    // A store that didn't serve `where`, as the engine says it: cancelled, to run again if it was busy
+    private static Exception unserved(string where, imported!"mcp.logs".StoreRefused e)
+    {
+        import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
+        import mcp.logs : StoreRefusal;
+
+        return new CoreException(CoreError(CoreErrorKind.cancelled, where, e.msg,
+            e.why == StoreRefusal.busy ? "run the program again in a moment" : null));
+    }
+
+    // Refuses a log `where` would open past the most a program opens (maxOpenedByProgram), unless the program asked
+    // for it before (`askedBefore`); `keep`, how to keep logs for later programs, begins the hint of the refusal
+    private void refuseOverOpened(string where, bool askedBefore, string keep)
+    {
+        import log_algebra.core_error : badArgument;
+        import std.format : fmt = format;
+
+        if (_byProgram.length >= maxOpenedByProgram && !askedBefore)
+            throw badArgument(where, fmt!"a program opens at most %s logs"(maxOpenedByProgram),
+                keep ~ "; another program may open more");
     }
 
     //! @brief The LogOpener of the evaluation of the run: the log with its records; one still loading as far as it is
@@ -161,7 +183,7 @@ final class ScriptLogs : TabHost, AttachmentHost
 
         enum where = "logs";
         LogInfo info;
-        RecordsLease lease = served(log, () => _logs.leaseForTime(log.toInt, info, _cancelled));
+        RecordsLease lease = served(log, () => _logs.lease(log.toInt, info, _cancelled));
         auto records = lease.records;
         auto read = ScriptLog(info, lease, records.first, records.length, true, records.length);
         if (!info.state.loaded)
@@ -188,10 +210,8 @@ final class ScriptLogs : TabHost, AttachmentHost
     //!   maxOpenedByProgram logs; cancelled
     DocumentId openPath(string path, string format)
     {
-        import log_algebra.core_error : badArgument;
         import mcp.arguments : resolvePath;
         import std.algorithm.searching : canFind;
-        import std.format : fmt = format;
 
         enum where = "openLog", usage = "an absolute path of a log file, ~/ for the home folder";
         if (format !is null)
@@ -200,9 +220,7 @@ final class ScriptLogs : TabHost, AttachmentHost
             const resolved = resolvePath(path, _home);
             // counted by logs: another format of a file is another log
             const string[2] ask = [resolved, format];
-            if (_byProgram.length >= maxOpenedByProgram && !_asked.canFind(ask))
-                throw badArgument(where, fmt!"a program opens at most %s logs"(maxOpenedByProgram),
-                    "keep the logs in fields of the task: task.ecu = openLog(path); another program may open more");
+            refuseOverOpened(where, _asked.canFind(ask), "keep the logs in fields of the task: task.ecu = openLog(path)");
             scope (success)
                 if (!_asked.canFind(ask))
                     _asked ~= ask;
@@ -245,7 +263,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! The record of the current row of a tab (TabHost.current)
     bool current(DocumentId tab, out size_t record)
     {
-        const part = asked("activeIndex", tabUsage, () => _logs.userTabs.selection(tab, 0, _cancelled));
+        const part = asked("activeIndex", tabUsage, () => _logs.userTabs.selection(tab, SessionTabs.currentOnly, _cancelled));
         record = part.current;
         return part.hasCurrent;
     }
@@ -323,19 +341,17 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! SessionLogs.openAttachedLog): named in the answer as a log the program opened, counted in maxOpenedByProgram
     DocumentId openAttachment(DocumentId log, size_t file, string format, scope bool delegate() stopped)
     {
-        import log_algebra.core_error : badArgument, logClosed;
+        import log_algebra.core_error : logClosed;
         import mcp.logs : NoSuchLog;
         import std.algorithm.searching : canFind;
-        import std.format : fmt = format;
 
         enum where = "openAttachment", usage = "the id of a file of log.attachments(); its format is detected as "
             ~ "openLog(path) detects it, or log.openAttachment(id, format)";
         if (format !is null)
             knownFormat(format);
         const ask = AttachmentAsked(log, file, format);
-        if (_byProgram.length >= maxOpenedByProgram && !_askedFiles.canFind(ask))
-            throw badArgument(where, fmt!"a program opens at most %s logs"(maxOpenedByProgram),
-                "keep the logs in fields of the task: task.inner = log.openAttachment(0); another program may open more");
+        refuseOverOpened(where, _askedFiles.canFind(ask),
+            "keep the logs in fields of the task: task.inner = log.openAttachment(0)");
         LogInfo info = asked(where, usage, () {
             try
                 return _logs.openAttachedLog(log.toInt, file, format, _task,
@@ -353,15 +369,14 @@ final class ScriptLogs : TabHost, AttachmentHost
     // a store that didn't serve as cancelled
     private T asked(T)(string where, string usage, scope T delegate() ask)
     {
-        import log_algebra.core_error : badArgument, CoreError, CoreErrorKind, CoreException;
-        import mcp.logs : StoreRefusal, StoreRefused;
+        import log_algebra.core_error : badArgument;
+        import mcp.logs : StoreRefused;
         import mcp.session : ToolError;
 
         try
             return ask();
         catch (StoreRefused e)
-            throw new CoreException(CoreError(CoreErrorKind.cancelled, where, e.msg,
-                e.why == StoreRefusal.busy ? "run the program again in a moment" : null));
+            throw unserved(where, e);
         catch (ToolError e)
             throw badArgument(where, e.msg, usage);
     }
@@ -529,7 +544,7 @@ final class ScriptLogs : TabHost, AttachmentHost
             try
             {
                 LogInfo info;
-                auto lease = _logs.leaseForTime(opened.info.id.toInt, info, _cancelled);
+                auto lease = _logs.lease(opened.info.id.toInt, info, _cancelled);
                 if (info.generation != opened.info.generation)
                     continue;
                 opened.lease = lease;

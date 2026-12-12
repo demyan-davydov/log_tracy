@@ -31,8 +31,7 @@ import ui.document_ui : DocumentUi;
 import ui.filter_commands : DocumentFilters;
 import ui.finding_jump : FindingJump;
 import ui.format_request : FormatRequest;
-import mcp.app_state : SharedSelection;
-import ui.mcp_control : McpControl, McpFinding, McpTab, McpTabs;
+import ui.mcp_control : McpControl, McpFinding, McpSelection, McpTab, McpTabs;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
 import ui.table_script : PickedRecords;
@@ -116,12 +115,12 @@ alias FileShower = void delegate(string path);
 /// whose rows were not all walked knows its records up to its last interval only: the part ends there, and the count
 /// is then that of the table with the most (its rows not walked each one record): picks the tables share are not
 /// counted twice
-SharedSelection selectedRecords(const(PickedRecords)[] picked, size_t max)
+McpSelection selectedRecords(const(PickedRecords)[] picked, size_t max)
 {
     import std.algorithm.comparison : min;
     import std.algorithm.sorting : sort;
 
-    SharedSelection part;
+    McpSelection part;
     Interval[] each;
     size_t known = size_t.max; // the records before it are all known
     size_t most; // of the records of one table cut, with its rows not walked
@@ -1649,7 +1648,7 @@ final class AppSession
     /// @brief The records selected in the tab of the document `id`, `max` intervals at most: its tables walk the rows
     ///   of those only
     /// @returns false if there is no such tab
-    bool sharedSelection(uint id, size_t max, out SharedSelection part)
+    bool sharedSelection(uint id, size_t max, out McpSelection part)
     {
         foreach (docId; _tabs.ids)
             if (docId.toInt == id)
@@ -1660,7 +1659,7 @@ final class AppSession
         return false;
     }
 
-    private SharedSelection selectedOf(DocumentId docId, size_t max)
+    private McpSelection selectedOf(DocumentId docId, size_t max)
     {
         return selectedRecords(_rowsSelected is null ? null : _rowsSelected(idOf(docId), max), max);
     }
@@ -1680,7 +1679,7 @@ final class AppSession
             return _session.sharedTabs(selected);
         }
 
-        bool selection(uint id, size_t max, out SharedSelection part)
+        bool selection(uint id, size_t max, out McpSelection part)
         {
             return _session.sharedSelection(id, max, part);
         }
@@ -5191,7 +5190,7 @@ unittest
     const mirrored = selectedRecords([PickedRecords([Interval(0, 0), Interval(2, 2)], 30),
             PickedRecords([Interval(0, 0), Interval(2, 2)], 30)], 2);
     assert(mirrored.count == 32, "the same picks in both tables, cut alike: not counted twice, " ~ mirrored.to!string);
-    assert(selectedRecords(null, 9) == SharedSelection.init);
+    assert(selectedRecords(null, 9) == McpSelection.init);
     auto current = PickedRecords([Interval(4, 6)]);
     current.hasCurrent = true;
     current.current = 6;
@@ -5231,7 +5230,7 @@ unittest
     assert(asked == [[cast(size_t) a.toInt, 20], [cast(size_t) b.toInt, 20]], "the tables asked for each tab");
 
     asked = null;
-    SharedSelection part;
+    McpSelection part;
     assert(mcp.tabsShared.selection(cast(uint) b.toInt, 500, part) && part.intervals == [Interval(2, 3)]);
     assert(asked == [[cast(size_t) b.toInt, 500]], "one tab asked");
     assert(!mcp.tabsShared.selection(999, 500, part), "no such tab");

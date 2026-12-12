@@ -12,12 +12,12 @@ import mcp.task_fields : Released, TaskFields;
 import mcp.task_id : TaskId;
 import std.datetime.systime : SysTime;
 
-//! A task as a run of it holds it: what the run needs, none of it changed while it runs
+//! A task as a run of it holds it: what the run needs; its id and name don't change while it runs
 struct TaskRun
 {
     TaskId id;
     string name;
-    LogZones zones; //!< of the task: a run reads and gives them
+    LogZones zones; //!< of the task, shared by its runs: a run reads them as they are now, and gives them as it saves
 }
 
 //! A task as it is listed
@@ -68,6 +68,12 @@ final class ScriptTasks
         _lock = new Mutex;
         _fields = fields;
         _now = now;
+    }
+
+    //! @returns the store of the fields of the tasks, the one it was made over
+    TaskFields fields() pure nothrow @nogc @safe
+    {
+        return _fields;
     }
 
     //! @returns the task made of `name` and `goal`
@@ -250,7 +256,7 @@ version (unittest)
     import core.time : seconds;
     import log_algebra.value : Datum, EngineValue = Value, Number, Scalar;
     import log_script.script_result : ScriptResult;
-    import mcp.task_fields : FieldsCommit, FieldWrite;
+    import mcp.task_fields : FieldsCommit, TaskWrite;
     import mcp.tool_testing : errorOf;
     import std.algorithm.searching : canFind;
     import std.datetime.timezone : UTC;
@@ -277,7 +283,7 @@ version (unittest)
 
     private FieldsCommit oneField(string name)
     {
-        return FieldsCommit(null, [FieldWrite(name, false, ScriptResult.of(EngineValue(Datum(Scalar(Number(1))))))]);
+        return FieldsCommit(null, [TaskWrite(name, false, ScriptResult.of(EngineValue(Datum(Scalar(Number(1))))))]);
     }
 }
 

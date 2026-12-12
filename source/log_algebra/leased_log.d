@@ -2,7 +2,7 @@
 //! evaluation, scanned in parallel blocks (domain/index/match_scan) on the pool the evaluation
 //! is given, and read by time (domain/time_search, domain/index/time_scan). The lease and the
 //! generation of its log are taken together by the caller, on the thread of the store, with
-//! the time summary asked for (as mcp/logs.SessionLogs.leaseForTime does): the lease can't
+//! the time summary asked for (as mcp/logs.SessionLogs.lease does): the lease can't
 //! tell its generation, and without the summary a read by time reads every record. Its
 //! length is the snapshot of the evaluation, its first record the first of every read: a set made
 //! before the head of a stream went is cut by it.

@@ -11,7 +11,6 @@ import log_core.rule_filter : FilterSet;
 import log_core.search_filter : SearchChip;
 import ui.app_settings : McpSettings;
 import utils.file_stamp : FileStamp;
-import mcp.app_state : SharedSelection;
 import utils.interval_set : Interval;
 import utils.ui_text : UiText;
 
@@ -29,6 +28,18 @@ struct McpFinding
     uint generation; /// of the document then (DocumentStore.generation)
 }
 
+//! The records selected in the tables of a tab, a part of them: the first so many intervals
+//! (the window's own copy of mcp/app_state SharedSelection, so that only ui/mcp_window knows the MCP core: it turns
+//! one into the other)
+struct McpSelection
+{
+    const(Interval)[] intervals; /// ascending
+    bool hasMore; /// records after them are selected too: those intervals were not walked
+    size_t count; /// of the records selected (the rows not walked each counted as one)
+    bool hasCurrent; /// a row of its tables is current: the one the user picked last
+    size_t current; /// its record
+}
+
 //! A tab of the window, as the user shares it with the AI clients
 struct McpTab
 {
@@ -37,7 +48,7 @@ struct McpTab
     bool active; /// the tab shown
     const(FilterSet)[] filters;
     const(SearchChip)[] search; /// the chips of its search; none: no search
-    SharedSelection selection; /// the first part of the records selected in its tables, as tabs() was asked
+    McpSelection selection; /// the first part of the records selected in its tables, as tabs() was asked
 }
 
 //! @brief The tabs of the window, for the AI clients the user shares them with
@@ -51,7 +62,7 @@ interface McpTabs
     //! @brief The records selected in the tab of the document `id`, `max` intervals at most (mcp/app_state
     //!   AppState.selection)
     //! @returns false if there is no such tab
-    bool selection(uint id, size_t max, out SharedSelection part);
+    bool selection(uint id, size_t max, out McpSelection part);
 }
 
 //! @brief The MCP server of the window as the session sees it. On the window's thread
