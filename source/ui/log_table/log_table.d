@@ -282,7 +282,8 @@ unittest
 
     // The count grows on the worker's thread, the views are told of at a dispatch: wait for the news itself, not only for the count
     // (the count may reach 50 right after a dispatch, which told nothing yet)
-    foreach (attempt; 0 .. 500)
+    size_t attempts;
+    for (; attempts < 500; ++attempts)
     {
         opened.session.dispatchEvents();
         opened.session.takeScriptCalls();
@@ -292,7 +293,19 @@ unittest
         Thread.sleep(10.msecs);
     }
 
-    assert(heardMain.canFind!(c => c.kind == ModelChange.Kind.looks), "the main rows show what was found");
+    // What the test saw, for a failure on a machine where it can't be watched (a runner of CI)
+    string seen()
+    {
+        import std.algorithm.iteration : map;
+        import std.format : format;
+
+        auto doc = opened.session.doc(opened.id);
+        return format("after %s of 500 attempts: found %s, main rows %s; the main rows heard %s, the search rows %s",
+            attempts, doc.searchView.itemsCount, doc.mainView.itemsCount,
+            heardMain.map!(c => c.kind), heardSearch.map!(c => c.kind));
+    }
+
+    assert(heardMain.canFind!(c => c.kind == ModelChange.Kind.looks), "the main rows show what was found: " ~ seen());
     assert(!heardSearch.canFind!(c => c.kind == ModelChange.Kind.looks), "the search rows are told their own view as rows");
 }
 
