@@ -5,7 +5,7 @@ module mcp.script_answer_structure;
 
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
-import mcp.log_summary : realText;
+import mcp.log_texts : realText;
 import mcp.script_answer : AnswerShape, ClockOf, cutText;
 import mcp.script_answer_kinds : leafAnswer;
 import mcp.script_logs : ScriptLogs;

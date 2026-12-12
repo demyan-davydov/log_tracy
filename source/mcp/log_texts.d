@@ -1,12 +1,125 @@
-//! The summary of a log as the model reads it (summaryText) and as data (logData, logSchema): what it is, its
-//! format, how far it loaded, its columns; one line of it for a log inside a structure (logLine), a file sent in
-//! another log named as such (log_info.attachedText), with where it came from as data (attachedData). The answers of
-//! programs that return a log (mcp/script_answer) and list_tabs (mcp/tab_tools) give it; also the texts of numbers
-//! and sizes the answers share (realText, bytesText). In English, for the model.
-module mcp.log_summary;
+//! What the tools say of a log, in English, for the model: its summary as text (summaryText) and as data (logData,
+//! logSchema): what it is, its format, how far it loaded, its columns; one line of it for a log inside a structure
+//! (logLine); a file sent in another log named as such (attachedText), with where it came from as data
+//! (attachedData). And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that
+//! it was read anew (renumberedNote: SessionLogs.markSaid says it once), that records asked for are gone (markGone);
+//! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
+//! opens one). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
+//! (mcp/script_answer), list_tabs (mcp/tab_tools), list_tasks (mcp/task_tools), the findings and SessionLogs (mcp/logs)
+//! say them; it knows none of them.
+module mcp.log_texts;
 
-import mcp.logs : AttachedFrom, attachedName, attachedText, goesOn, goneText, LogInfo, loadProgress, secondsLeft, secondsText;
+import domain.attachments : Attachment;
+import mcp.attachment_files : attachedName;
+import mcp.log_info : AttachedFrom, LogInfo;
+import mcp.session : ToolResult;
 import std.json : JSONValue;
+
+//! @returns how a log that is a file sent in another is named: `attachment 4 of log 3`, and how much of it there is if
+//!   not all: `, incomplete: bytes [0, 6) of 9`
+string attachedText(in AttachedFrom from) pure
+{
+    import std.format : format;
+
+    auto text = format!"attachment %s of log %s"(from.file, from.parent.toInt);
+    if (!from.whole)
+        text ~= from.size ? format!", incomplete: bytes [0, %s) of %s"(from.bytes, from.size)
+            : format!", incomplete: bytes [0, %s)"(from.bytes);
+    return text;
+}
+
+//! @returns what a tool adds to its answer of a log read anew (LogInfo.renumbered): a line
+//!   that warns of the numbers of earlier answers; empty otherwise
+string renumberedNote(in LogInfo info)
+{
+    import std.format : format;
+
+    return info.renumbered ? format!("Note: log %s was read anew from its file; its records may be numbered "
+        ~ "otherwise than in earlier answers")(info.id.toInt) : null;
+}
+
+//! @returns what is said of a stream whose ring let the records before `first` go; they keep
+//!   their numbers, the first one left is `first`
+string goneText(size_t first)
+{
+    import std.format : format;
+
+    return format!"Records before #%s are gone: the stream keeps only its latest ones"(first);
+}
+
+//! @brief Says in `result` that records asked for are gone (goneText, `goneBefore` in its data):
+//! the answer is of those left
+void markGone(ref ToolResult result, size_t first)
+{
+    import mcp.session : addNote;
+    import std.json : JSONType;
+
+    addNote(result, goneText(first));
+    if (result.structured.type == JSONType.object)
+        result.structured["goneBefore"] = cast(long) first;
+}
+
+//! @returns true for a stream that goes on: what came is loaded (DocumentState.loaded, its first
+//!   pass is over), more may come
+bool goesOn(in LogInfo info) pure nothrow @nogc
+{
+    return info.state.loaded && info.state.expectsMore;
+}
+
+//! @returns how far a log that is loading has got, for a tool that can't answer all of it:
+//!   `loading 37%, about 16 s left`
+string loadStatus(in LogInfo info)
+{
+    import std.format : format;
+
+    auto text = format!"loading %s%%"(cast(int)(loadProgress(info) * 100));
+    const left = secondsLeft(info);
+    return left >= 0 ? text ~ ", about " ~ secondsText(left) ~ " left" : text;
+}
+
+//! @returns the part of the log loaded, 0 to 1
+double loadProgress(in LogInfo info)
+{
+    import std.algorithm.comparison : min;
+
+    if (info.state.loaded)
+        return 1;
+    // Below 1 until it is loaded: every byte may be split while records are still held back
+    return info.state.totalBytes ? min(0.99, cast(double) info.state.loadedBytes / info.state.totalBytes) : 0;
+}
+
+//! @returns the seconds the load may still take, at the pace it had so far; -1 if unknown
+double secondsLeft(in LogInfo info)
+{
+    if (info.state.loaded || info.state.loadedBytes == 0 || info.state.totalBytes < info.state.loadedBytes)
+        return -1;
+    const elapsed = info.elapsed.total!"msecs" / 1000.0;
+    return elapsed * (info.state.totalBytes - info.state.loadedBytes) / info.state.loadedBytes;
+}
+
+//! @returns seconds as people read them: "12 s", "0.4 s", "3 min 20 s"
+string secondsText(double seconds)
+{
+    import std.format : format;
+    import std.math : round;
+
+    if (seconds < 1)
+        return format!"%.1f s"(seconds);
+    const whole = cast(long) round(seconds);
+    return whole < 60 ? format!"%s s"(whole) : format!"%s min %s s"(whole / 60, whole % 60);
+}
+
+//! @returns why the file `a` of the log `log`, still sending while the log loads, isn't opened yet: how much of it came,
+//!   and what to wait for: the load of the log, or more of a `stream` (it loads never)
+string sendingText(in Attachment a, uint log, bool stream = false)
+{
+    import std.format : format;
+
+    const came = a.packets ? format!"%,d of %,d packets"(a.inTurn, a.packets) : format!"%,d packets"(a.received);
+    const wait = stream ? format!"a stream sends the rest later: log.waitRecords(%s) waits for more of it, then try again"(
+        a.lastRecord + 2) : "log.waitLoaded() first";
+    return format!"attachment %s of log %s is still sending: %s so far; %s"(a.id, log, came, wait);
+}
 
 //! @returns the summary of a log as the model reads it: what it is, how far it loaded, its
 //!   columns
@@ -311,4 +424,37 @@ unittest
     assert(text.startsWith("Log 7: attachment 4 of log 3 (inner.dlt), ") && !text.canFind("/tmp/"), text);
     const data = logData(info);
     assert(data["name"].str == "attachment 4 of log 3" && data["attachmentOf"]["id"].integer == 4, data.toString);
+}
+
+@("loadStatus: the part loaded and the time left at the pace so far")
+unittest
+{
+    import core.time : seconds;
+    import domain.document : DocumentState;
+
+    LogInfo info;
+    info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 5000);
+    info.elapsed = 43.seconds;
+    assert(loadStatus(info) == "loading 43%, about 57 s left");
+    info.state.loadedBytes = 0;
+    assert(loadStatus(info) == "loading 0%");
+    assert(secondsText(0.42) == "0.4 s" && secondsText(200) == "3 min 20 s");
+}
+
+@("sendingText: how much of a file still sending came")
+unittest
+{
+    Attachment a;
+    a.id = 2;
+    a.inTurn = 32_590;
+    a.received = 32_590;
+    a.packets = 116_681;
+    assert(sendingText(a, 3) == "attachment 2 of log 3 is still sending: 32,590 of 116,681 packets so far; "
+        ~ "log.waitLoaded() first", sendingText(a, 3));
+    a.packets = 0; // its start is not in the log
+    a.received = 3;
+    assert(sendingText(a, 3) == "attachment 2 of log 3 is still sending: 3 packets so far; log.waitLoaded() first");
+    a.lastRecord = 40;
+    assert(sendingText(a, 3, true) == "attachment 2 of log 3 is still sending: 3 packets so far; a stream sends "
+        ~ "the rest later: log.waitRecords(42) waits for more of it, then try again", sendingText(a, 3, true));
 }

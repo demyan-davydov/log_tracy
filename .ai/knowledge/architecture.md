@@ -484,7 +484,7 @@ ptable  ←  ptable_text  ←  ui
   surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
   (`SessionLogs`: each log with the tasks that hold it, let go by `close_task` once no run of the task goes on,
-  `SessionLogs.release`); `mcp/log_summary` writes the summary of a log, `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
+  `SessionLogs.release`); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log; `SessionLogs` imports it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
   first bytes read through `Document.openAttachment` (`SessionLogs.openAttachments`: a hold of the log from the start

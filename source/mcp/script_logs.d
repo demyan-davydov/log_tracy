@@ -27,8 +27,7 @@ import log_core.rule_filter : FilterSet;
 import log_script.script_attachments : AttachedFile, AttachmentHost;
 import log_script.script_tabs : TabHost, TabPart;
 import mcp.session_tabs : SessionTabs;
-import mcp.log_summary : attachedData;
-import mcp.logs : attachedText;
+import mcp.log_texts : attachedData, attachedText;
 import mcp.logs : LogInfo, SessionLogs;
 import mcp.task_id : TaskId;
 import utils.interval_set : Interval;
@@ -427,7 +426,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! @brief Names in `result` the logs the program opened, each as it is now
     void noteOpened(ref ToolResult result)
     {
-        import mcp.logs : loadStatus;
+        import mcp.log_texts : loadStatus;
         import mcp.session : addNote;
         import std.format : format;
         import std.json : JSONType, JSONValue;
@@ -608,7 +607,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! that a stream goes on, and that a log was read anew (SessionLogs.markSaid), of an answer only
     void mark(ref ToolResult result, RunEnd ended)
     {
-        import mcp.logs : goesOn, loadStatus;
+        import mcp.log_texts : goesOn, loadStatus;
         import mcp.session : addNote;
         import std.format : format;
         import std.algorithm.sorting : sort;
@@ -812,7 +811,7 @@ unittest
 // size to be a part of
 private string howFar(in LogInfo info)
 {
-    import mcp.logs : loadStatus;
+    import mcp.log_texts : loadStatus;
     import utils.ui_text : english;
 
     if (info.state.sourceLost)

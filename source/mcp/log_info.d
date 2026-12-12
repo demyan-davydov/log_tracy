@@ -1,6 +1,6 @@
 //! What SessionLogs and SessionTabs (mcp/logs, mcp/session_tabs) tell of a log: a log of the session at one moment
 //! (LogInfo), and why one is not to be had (NoSuchLog, NotShared); where a log that is a file sent in another came
-//! from (AttachedFrom) and how it is named (attachedText, attachedName). Apart from both, which each import.
+//! from (AttachedFrom: named by mcp/log_texts.attachedText). Apart from both, which each import.
 module mcp.log_info;
 
 import core.time : Duration;
@@ -44,32 +44,6 @@ struct AttachedFrom
     {
         return parent.isValid;
     }
-}
-
-//! @returns how a log that is a file sent in another is named: `attachment 4 of log 3`, and how much of it there is if
-//!   not all: `, incomplete: bytes [0, 6) of 9`
-string attachedText(in AttachedFrom from) pure
-{
-    import std.format : format;
-
-    auto text = format!"attachment %s of log %s"(from.file, from.parent.toInt);
-    if (!from.whole)
-        text ~= from.size ? format!", incomplete: bytes [0, %s) of %s"(from.bytes, from.size)
-            : format!", incomplete: bytes [0, %s)"(from.bytes);
-    return text;
-}
-
-//! @returns the name the copy of a file sent in a log was written under, without its `<n>-` (mcp/attachment_files):
-//!   the name the file had as fileNameOf made it fit for a file of this system when the copy was written, so not
-//!   always that name
-string attachedName(string path) pure @safe
-{
-    import std.path : baseName;
-    import std.string : indexOf;
-
-    const name = baseName(path);
-    const dash = name.indexOf('-');
-    return dash < 0 ? name : name[dash + 1 .. $];
 }
 
 //! The user doesn't share the state of the app (or there is no window): no tab is read

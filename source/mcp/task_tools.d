@@ -114,7 +114,7 @@ private ToolResult createTask(ScriptTasks tasks, const JSONValue arguments)
 // The answer of list_tasks
 private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks)
 {
-    import mcp.log_summary : bytesText, logLine, logLineData;
+    import mcp.log_texts : bytesText, logLine, logLineData;
     import mcp.session : notedResult;
     import std.algorithm.searching : canFind;
     import std.datetime.systime : SysTime;
@@ -187,7 +187,7 @@ private ToolResult closeTask(SessionLogs logs, ScriptTasks tasks, const JSONValu
 {
     import mcp.task_id : TaskId;
     import mcp.arguments : Arguments;
-    import mcp.log_summary : bytesText;
+    import mcp.log_texts : bytesText;
     import mcp.session : notedResult;
     import std.algorithm.iteration : map;
     import std.format : format;
@@ -241,7 +241,7 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
     import std.algorithm.iteration : map;
     import std.array : array;
     import std.range : take;
-    import mcp.log_summary : realText;
+    import mcp.log_texts : realText;
     import utils.iso_time : isoUtcText;
     import std.format : format;
     import std.sumtype : match;

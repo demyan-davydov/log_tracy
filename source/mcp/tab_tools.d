@@ -5,7 +5,7 @@
 //! schema.
 module mcp.tab_tools;
 
-import mcp.log_summary : grouped, logData, logSchema, summaryText;
+import mcp.log_texts : grouped, logData, logSchema, summaryText;
 import mcp.logs : SessionLogs;
 import mcp.session_tabs : SessionTabs, TabInfo;
 import mcp.session : Tool, ToolResult;

@@ -3,7 +3,7 @@
 //! mcp/script_answer_kinds; an array or an object by mcp/script_answer_structure), its caveats as notes, within one budget of
 //! characters; or its error (the kind, the operation, the line of the program marked under the
 //! column, the hint); what came of the fields it wrote (noteSaving); a log returned: its summary (logAnswer), or one line
-//! of it inside a structure (logItem; mcp/log_summary). A set is read from the leases of
+//! of it inside a structure (logItem; mcp/log_texts). A set is read from the leases of
 //! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, the plan of scripts, stage 2).
 module mcp.script_answer;
 
@@ -81,10 +81,10 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
     return answer;
 }
 
-//! @returns the answer of a log a program returned: its summary (mcp/log_summary), as it is now
+//! @returns the answer of a log a program returned: its summary (mcp/log_texts), as it is now
 ToolResult logAnswer(DocumentId log, const ScriptLogs logs)
 {
-    import mcp.log_summary : logData, summaryText;
+    import mcp.log_texts : logData, summaryText;
 
     const info = logs.infoNow(log);
     return ToolResult(summaryText(info), logData(info));
@@ -93,7 +93,7 @@ ToolResult logAnswer(DocumentId log, const ScriptLogs logs)
 //! @returns a log inside a structure a program returned: one line of it and its data, short
 void logItem(DocumentId log, const ScriptLogs logs, out string text, out JSONValue data)
 {
-    import mcp.log_summary : logLine, logLineData;
+    import mcp.log_texts : logLine, logLineData;
 
     const info = logs.infoNow(log);
     text = logLine(info);
@@ -293,7 +293,7 @@ package string cutText(string text, size_t chars)
 // Says each caveat of a value in the notes of `result` and in its data
 void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Caveats caveats, const ScriptLogs logs)
 {
-    import mcp.logs : goneText, markGone;
+    import mcp.log_texts : goneText, markGone;
     import mcp.session : addNote;
     import std.algorithm.iteration : map;
     import std.array : array;

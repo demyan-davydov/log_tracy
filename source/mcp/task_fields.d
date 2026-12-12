@@ -314,7 +314,7 @@ final class TaskFields
     // ditto: too many bytes
     private string bytesText(size_t bytes)
     {
-        import mcp.log_summary : bytesText;
+        import mcp.log_texts : bytesText;
         import std.format : format;
 
         return format!"the fields would take %s of the %s there is room for: %s"(bytesText(bytes),

@@ -10,9 +10,7 @@
 //! go; the file of an attachment goes with its log. The tabs are read by mcp/session_tabs (userTabs), on the same
 //! store's thread; a log is looked at here without holding it (look, for findings). The files sent in a log are read
 //! of a log of the session only (attachments, openAttachments).
-//! And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that it was read
-//! anew (SessionLogs.markSaid), that records asked for are gone (markGone); and why a file sent in a log still
-//! sending is not opened yet (sendingText, in the words of a program: only a program opens one).
+//! That a log was read anew is said once (markSaid, in the words of mcp/log_texts).
 module mcp.logs;
 
 import core.time : Duration, MonoTime;
@@ -25,7 +23,9 @@ import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo;
 import mcp.app_state : AppState, SharedTab;
 import domain.attachment_kind : AttachmentKind;
 import mcp.attachment_files : AttachmentFiles;
-public import mcp.log_info : AttachedFrom, attachedName, attachedText, LogInfo, NoSuchLog, NotShared; // what the callers of SessionLogs get of it
+public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of SessionLogs get of it
+import mcp.attachment_files : attachedName;
+import mcp.log_texts : attachedText, goesOn, renumberedNote, sendingText;
 import mcp.session_tabs : SessionTabs;
 import mcp.session : ToolError, ToolResult;
 import mcp.session_status : SessionLog;
@@ -74,99 +74,6 @@ final class StoreRefused : ToolError
         super(msg, file, line);
         this.why = why;
     }
-}
-
-//! @returns what a tool adds to its answer of a log read anew (LogInfo.renumbered): a line
-//!   that warns of the numbers of earlier answers; empty otherwise
-string renumberedNote(in LogInfo info)
-{
-    import std.format : format;
-
-    return info.renumbered ? format!("Note: log %s was read anew from its file; its records may be numbered "
-        ~ "otherwise than in earlier answers")(info.id.toInt) : null;
-}
-
-//! @returns what is said of a stream whose ring let the records before `first` go; they keep
-//!   their numbers, the first one left is `first`
-string goneText(size_t first)
-{
-    import std.format : format;
-
-    return format!"Records before #%s are gone: the stream keeps only its latest ones"(first);
-}
-
-//! @brief Says in `result` that records asked for are gone (goneText, `goneBefore` in its data):
-//! the answer is of those left
-void markGone(ref ToolResult result, size_t first)
-{
-    import mcp.session : addNote;
-    import std.json : JSONType;
-
-    addNote(result, goneText(first));
-    if (result.structured.type == JSONType.object)
-        result.structured["goneBefore"] = cast(long) first;
-}
-
-//! @returns true for a stream that goes on: what came is loaded (DocumentState.loaded, its first
-//!   pass is over), more may come
-bool goesOn(in LogInfo info) pure nothrow @nogc
-{
-    return info.state.loaded && info.state.expectsMore;
-}
-
-//! @returns how far a log that is loading has got, for a tool that can't answer all of it:
-//!   `loading 37%, about 16 s left`
-string loadStatus(in LogInfo info)
-{
-    import std.format : format;
-
-    auto text = format!"loading %s%%"(cast(int)(loadProgress(info) * 100));
-    const left = secondsLeft(info);
-    return left >= 0 ? text ~ ", about " ~ secondsText(left) ~ " left" : text;
-}
-
-//! @returns the part of the log loaded, 0 to 1
-double loadProgress(in LogInfo info)
-{
-    import std.algorithm.comparison : min;
-
-    if (info.state.loaded)
-        return 1;
-    // Below 1 until it is loaded: every byte may be split while records are still held back
-    return info.state.totalBytes ? min(0.99, cast(double) info.state.loadedBytes / info.state.totalBytes) : 0;
-}
-
-//! @returns the seconds the load may still take, at the pace it had so far; -1 if unknown
-double secondsLeft(in LogInfo info)
-{
-    if (info.state.loaded || info.state.loadedBytes == 0 || info.state.totalBytes < info.state.loadedBytes)
-        return -1;
-    const elapsed = info.elapsed.total!"msecs" / 1000.0;
-    return elapsed * (info.state.totalBytes - info.state.loadedBytes) / info.state.loadedBytes;
-}
-
-//! @returns seconds as people read them: "12 s", "0.4 s", "3 min 20 s"
-string secondsText(double seconds)
-{
-    import std.format : format;
-    import std.math : round;
-
-    if (seconds < 1)
-        return format!"%.1f s"(seconds);
-    const whole = cast(long) round(seconds);
-    return whole < 60 ? format!"%s s"(whole) : format!"%s min %s s"(whole / 60, whole % 60);
-}
-
-//! @returns why the file `a` of the log `log`, still sending while the log loads, isn't opened yet: how much of it came,
-//!   and what to wait for: the load of the log, or more of a `stream` (it loads never)
-string sendingText(in Attachment a, uint log, bool stream = false)
-{
-    import std.format : format;
-
-    const came = a.packets ? format!"%,d of %,d packets"(a.inTurn, a.packets) : format!"%,d packets"(a.received);
-    const wait = stream ? format!"a stream sends the rest later: log.waitRecords(%s) waits for more of it, then try again"(
-        a.lastRecord + 2) : "log.waitLoaded() first";
-    return format!"attachment %s of log %s is still sending: %s so far; %s"(a.id, log, came, wait);
 }
 
 //! @brief The logs of one session. Thread-safe: the calls of a session run on threads of
@@ -1363,20 +1270,6 @@ unittest
     assert(later.text == "Later" && "renumbered" !in later.structured.object);
 }
 
-@("loadStatus: the part loaded and the time left at the pace so far")
-unittest
-{
-    import core.time : seconds;
-
-    LogInfo info;
-    info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 5000);
-    info.elapsed = 43.seconds;
-    assert(loadStatus(info) == "loading 43%, about 57 s left");
-    info.state.loadedBytes = 0;
-    assert(loadStatus(info) == "loading 0%");
-    assert(secondsText(0.42) == "0.4 s" && secondsText(200) == "3 min 20 s");
-}
-
 version (unittest)
 {
     // A store thread the test makes refuse: run on the spot otherwise
@@ -2105,24 +1998,6 @@ unittest
         ~ "the file");
     assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
     assert(f.logs.list.length == 1, "no log opened");
-}
-
-@("sendingText: how much of a file still sending came")
-unittest
-{
-    Attachment a;
-    a.id = 2;
-    a.inTurn = 32_590;
-    a.received = 32_590;
-    a.packets = 116_681;
-    assert(sendingText(a, 3) == "attachment 2 of log 3 is still sending: 32,590 of 116,681 packets so far; "
-        ~ "log.waitLoaded() first", sendingText(a, 3));
-    a.packets = 0; // its start is not in the log
-    a.received = 3;
-    assert(sendingText(a, 3) == "attachment 2 of log 3 is still sending: 3 packets so far; log.waitLoaded() first");
-    a.lastRecord = 40;
-    assert(sendingText(a, 3, true) == "attachment 2 of log 3 is still sending: 3 packets so far; a stream sends "
-        ~ "the rest later: log.waitRecords(42) waits for more of it, then try again", sendingText(a, 3, true));
 }
 
 @("SessionLogs.openAttachedLog: an archive longer than a head is refused by its first bytes, not written whole")
