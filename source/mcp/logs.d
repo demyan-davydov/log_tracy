@@ -26,6 +26,7 @@ import mcp.attachment_files : AttachmentFiles;
 public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of SessionLogs get of it
 import mcp.attachment_files : attachedName;
 import mcp.log_texts : attachedText, goesOn, renumberedNote, sendingText;
+import mcp.id_history : IdEvent, IdHistory;
 import mcp.session_tabs : SessionTabs;
 import mcp.session : ToolError, ToolResult;
 import mcp.session_status : SessionLog;
@@ -85,9 +86,9 @@ final class SessionLogs
     private MonoTime delegate() _now;
     private Entry[] _logs; // in the order they were opened
     private SessionTabs _tabs; // of the user: read there, taken here (take)
-    // Why an id the model may give is no log of the session: what happened to it last. Not bounded:
-    // ids are never used again (DocumentIdGenerator), one entry per document the session let go
-    private Gone[uint] _gone;
+    // What happened last to an id the model may give that is no log of the session (noSuchLog): written here (let
+    // go) and by the tabs (shown)
+    private IdHistory _history;
 
     //! Told the logs of the session after each change, under its lock (to take a leaf lock
     //! only, mcp/session_status); null: none
@@ -104,21 +105,6 @@ final class SessionLogs
         AttachedFrom from; // of a file sent in a log: where it came from; its path is the file written, removed with it
     }
 
-    // What happened last to an id that is no log of the session (indexOf tells it so)
-    private static struct Gone
-    {
-        enum Reason
-        {
-            released, // its last task was closed (`task` names it)
-            ended, // the session ended (closeAll)
-        }
-
-        Reason reason;
-        string task;
-        string path; // of the log
-        AttachedFrom from; // of a file sent in a log: opened again from it, not by its path
-    }
-
     //! @param state - of the app, with the tabs of the window; null: none
     //! @param files - where the files sent in logs opened as logs are written (openAttachedLog); null: none are
     this(DocumentStore store, StoreThread thread, OpenDocument open, MonoTime delegate() now = null,
@@ -128,15 +114,10 @@ final class SessionLogs
         _files = files;
         _thread = thread;
         _open = open;
+        _history = new IdHistory;
         _tabs = new SessionTabs(state, store, (scope void delegate() work, scope bool delegate() cancelled) {
             onStore(work, cancelled);
-        }, (const(uint)[] ids) {
-            _lock.lock();
-            scope (exit)
-                _lock.unlock();
-            foreach (id; ids)
-                _gone.remove(id); // what happened to it last: shown as a tab
-        });
+        }, _history);
         _now = now !is null ? now : () => MonoTime.currTime;
         _lock = new Mutex;
     }
@@ -399,8 +380,7 @@ final class SessionLogs
                 continue;
             gone = LogInfo(entry.hold.docId, entry.path) ~ gone; // the store isn't asked: it may be busy
             letGo(entry);
-            _gone[entry.hold.docId.toInt] = Gone(Gone.Reason.released, name, entry.path, entry.from);
-            _tabs.forget(entry.hold.docId); // what happened to it last: let go
+            _history.released(entry.hold.docId.toInt, name, entry.path, entry.from);
             _logs = _logs.remove(i);
         }
         tellChanged();
@@ -550,7 +530,7 @@ final class SessionLogs
         foreach (ref entry; _logs)
         {
             letGo(entry);
-            _gone[entry.hold.docId.toInt] = Gone(Gone.Reason.ended);
+            _history.ended(entry.hold.docId.toInt);
         }
         _logs = null;
         if (_files !is null)
@@ -571,7 +551,7 @@ final class SessionLogs
                 _lock.unlock();
             const at = indexOf(id);
             letGo(_logs[at]);
-            _gone[id] = Gone(Gone.Reason.ended);
+            _history.ended(id);
             _logs = _logs.remove(at);
             tellChanged();
         }
@@ -805,29 +785,29 @@ final class SessionLogs
         import std.algorithm.iteration : map;
         import std.format : format;
 
-        if (auto gone = id in _gone)
-            final switch (gone.reason)
-            {
-            case Gone.Reason.released:
-                if (gone.from.isSet)
-                    return new NoSuchLog(id, format!("log %s (%s) was let go when task \"%s\" was closed; open it "
-                        ~ "again from its log: openLogById(%s).openAttachment(%s)")(id, attachedText(gone.from),
-                        gone.task, gone.from.parent.toInt, gone.from.file));
-                return new NoSuchLog(id, format!"log %s was let go when task \"%s\" was closed; %s"(id, gone.task,
-                    isStreamAddress(gone.path) ? "a stream is taken again from a tab of the user (list_tabs, openLogById)"
-                    : "open it again by its path"));
-            case Gone.Reason.ended:
-                return new NoSuchLog(id, format!"log %s was let go: the session ended"(id));
-            }
-        // Shown by list_tabs: a tab no more (reopened in another format, or closed), or the tabs not shared now
-        if (const path = _tabs.shownPath(DocumentId(id)))
+        const last = _history.last(id);
+        final switch (last.kind)
         {
+        case IdEvent.Kind.released:
+            if (last.from.isSet)
+                return new NoSuchLog(id, format!("log %s (%s) was let go when task \"%s\" was closed; open it "
+                    ~ "again from its log: openLogById(%s).openAttachment(%s)")(id, attachedText(last.from),
+                    last.task, last.from.parent.toInt, last.from.file));
+            return new NoSuchLog(id, format!"log %s was let go when task \"%s\" was closed; %s"(id, last.task,
+                isStreamAddress(last.path) ? "a stream is taken again from a tab of the user (list_tabs, openLogById)"
+                : "open it again by its path"));
+        case IdEvent.Kind.ended:
+            return new NoSuchLog(id, format!"log %s was let go: the session ended"(id));
+        case IdEvent.Kind.shown: // a tab no more (reopened in another format, or closed), or the tabs not shared now
             import mcp.app_state : askToShare;
 
             if (!_tabs.sharing)
                 return new NoSuchLog(id, format!("log %s was the user's tab of %s as list_tabs showed it; the user's tabs "
-                    ~ "are not shared with you now: to take it, %s")(id, path, askToShare));
-            return new NoSuchLog(id, format!"log %s was the user's tab of %s, no longer a tab: see list_tabs"(id, path));
+                    ~ "are not shared with you now: to take it, %s")(id, last.path, askToShare));
+            return new NoSuchLog(id, format!"log %s was the user's tab of %s, no longer a tab: see list_tabs"(id,
+                last.path));
+        case IdEvent.Kind.none:
+            break;
         }
         if (_tabs.canShare && !_tabs.sharing) // a tab the model saw elsewhere, or guessed: it cannot be told apart
         {

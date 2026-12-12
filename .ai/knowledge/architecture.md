@@ -551,15 +551,16 @@ ptable  ←  ptable_text  ←  ui
   with its own `where`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
   records selected, given by the window, read on the store's thread only while shared, by `mcp/session_tabs`
-  (`SessionTabs`, `SessionLogs.userTabs`: the list, rules, selection and anchors of a tab, the ids shown as tabs;
+  (`SessionTabs`, `SessionLogs.userTabs`: the list, rules, selection and anchors of a tab, the ids shown as tabs written to the history of the ids;
   what both tell of a log, `LogInfo`, `NoSuchLog`, `NotShared`, in `mcp/log_info`; the selection of the table the user
   chose a row in last, `LogTables.chosen`):
   a tab's id is a log of `SessionLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
   task's till the task is closed; findings look at a tab without taking it
   (`SessionLogs.look`); the files sent in a log are read of a log of the session only. Sharing tells the model what the user has open, not which documents a task may keep:
   sharing off, a tab closed or moved to another format lets no log of a task go. Why an id is no log (let go
-  with its task, or a tab `list_tabs` showed that is a tab no more) is what happened to it last, and
-  `NoSuchLog` says so); what their tests
+  with its task, or a tab `list_tabs` showed that is a tab no more) is what happened to it last
+  (`mcp/id_history.IdHistory`: one object of `SessionLogs` and `SessionTabs`, both write it, the last thing written
+  wins; `SessionLogs` reads the tabs, never the other way), and `NoSuchLog` says so); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
