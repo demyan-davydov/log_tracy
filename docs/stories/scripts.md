@@ -4172,3 +4172,121 @@ DLT-лог с пятью файлами и пакетом без начала:
 
 Открытым осталось: `log.close()` (`docs/backlog.md`, «Открытие и закрытие логов через `run_script`…»), отложенное
 этапа 5 («Вложения в программе: отложенное из этапа 5»), список задач в окне MCP, «Живой лог» (план не принят).
+
+## План: переделки после общего ревью ветки (2026-12-12, после ревью, не принят)
+
+Общее ревью ветки `tasks` после слияния (четыре ракурса) нашло, кроме мелочей (исправлены в `bb4f91e9`), четыре
+места, где этапы сошлись неудобно. Поведение для модели не меняется (одна оговорка — в п. 2); тесты — существующие,
+переписанные под новую форму, и новые там, где появляется новое (отмечено). Порядок: 4, 3, 1, 2, по коммиту на пункт.
+
+### 1. У закрытия задачи один хозяин
+
+Сейчас: `ScriptTasks.close` отпускает поля сам, а логи — нет: отдает `Closed.releaseLogsNow`, и `SessionLogs.release`
+зовут двое — `task_tools.closeTask` и `run_script` (`closedLast` по `bool` из `ScriptTasks.end`). «Закрыта» хранят
+трое: `ScriptTasks`, `TaskFields._released`, `SessionLogs._released` (+ `TaskReleased`).
+
+Будет:
+- `ScriptTasks(TaskFields fields, LogInfo[] delegate(TaskId task, string name) releaseLogs, now = null)`:
+  `releaseLogs` отпускает логи задачи и говорит, какие отпустил (в сессии — `SessionLogs.release`); он может ждать
+  поток хранилища (занятое окно), `ScriptTasks` зовет его на потоке `close` или `end`, вне своего замка; null — у
+  задач нет логов (тесты `script_tasks`).
+- `close(name)` отпускает поля и, если ни один запуск задачи не идет, логи. `Closed`:
+  `bool found; TaskId id; Released fields` (было `released`: поля и их байты) `; LogInfo[] logs` (отпущенные сейчас;
+  пусто, пока идет запуск) `; bool logsAfterRun` (запуск идет: логи отпустит его `end`).
+- `end(run)` ничего не возвращает; конец последнего запуска закрытой задачи отпускает ее логи. Комментарий: может ждать
+  отпускания — не звать там, где ждать нельзя (в очереди сканов).
+- `run_script.call`: `begin` — внутри `_scans.run` (после допуска), `end` — в `scope (exit)` снаружи, по
+  `Nullable!TaskRun`, заполненному внутри; не допущен — `end` нет. `AgentScans.run` синхронный, исключения
+  `runAdmitted` проходят через него, так что `end` будет всегда. Отпускание остается вне очереди сканов, как сейчас.
+- `SessionLogs._released`, `TaskReleased` и его `catch` в `openAttachedLog` уходят. Безопасно: `open`, `take`,
+  `openAttachedLog` с задачей зовет только `ScriptLogs` внутри `runAdmitted`; `release` идет, только когда запусков нет
+  (решено под замком `ScriptTasks`), а закрытую задачу `begin` не пускает (новая с тем же именем — другой id). Это
+  условие пишется в комментарий `SessionLogs.release`: «зовет хозяин закрытия задачи (`ScriptTasks`), когда ни один ее
+  запуск не идет». `TaskFields` свой флаг оставляет: им он отказывает фиксации запуска, шедшего во время `close`.
+- `//!`: `mcp/script_tasks` (кто отпускает логи и когда), `mcp/run_script` (конец запуска вне очереди),
+  `mcp/task_tools`, `mcp/logs` (`release`, без `TaskReleased`).
+
+Тесты: `ScriptTasks` с делегатом-заглушкой — `close` без запусков отпускает сразу (`Closed.logs`), с запуском —
+`logsAfterRun`, отпускает последний `end`, не предпоследний; «вне замка» — делегат запускает поток, который
+`tryLock`-ом (через `list` с таймаутом нельзя: замок рекурсивный) проверяет, что замок `ScriptTasks` свободен;
+`closeTask` и `run_script` (тест `releaseLogsNow`) — под новую форму; тесты `TaskReleased` в `mcp/logs` удаляются.
+
+### 2. Без двусторонней связи `SessionLogs` и `SessionTabs`
+
+Сейчас: `SessionLogs` создает `SessionTabs` с двумя делегатами (`onStore` и `shownNow`, который стирает `_gone` в
+`SessionLogs`) и зовет у него `forget`, `shownPath`, `tabOnStore`, `sharing`. «Что последним случилось с id»
+разделено на `_gone` (`mcp/logs`) и `_shown` (`mcp/session_tabs`); читают обе стороны: `SessionLogs.noSuchLog` и
+`SessionTabs.noSuchTab` (через `rules`, `anchors`, `selection`). Порядок держится комментарием «Told first, recorded
+after».
+
+Будет: одна история id, общий объект обеих сторон — `IdHistory` (`mcp/id_history`, замок-лист; не ограничена: id не
+используются снова, `DocumentIdGenerator`):
+- `shown(uint id, string path)` — пишет `SessionTabs.list` за каждую вкладку, после чтения окна;
+- `released(uint id, string task, string path, AttachedFrom from)` — `SessionLogs.release` (имя задачи, не `TaskId`:
+  оно для текста);
+- `ended(uint id)` — `SessionLogs.closeAll`;
+- `IdEvent last(uint id)`: `IdEvent { Kind kind; string task; string path; AttachedFrom from; }`,
+  `Kind { none, shown, released, ended }`; последняя запись побеждает.
+
+Создает ее `SessionLogs` и дает конструктору `SessionTabs` вместе со своим `StoreRun` (вместо `shownNow`).
+`SessionTabs` теряет `shownNow`, `forget`, `shownPath`, `_shown`; `SessionLogs` — `_gone`, `Gone` и вызовы `forget`,
+`shownPath`. Остается одна сторона: `SessionLogs` читает вкладки (`tabOnStore`, `sharing`). Тексты:
+`noSuchLog` — как сейчас по `released`/`ended`, по `shown` — «was the user's tab…»; `noSuchTab` — «was the user's
+tab…» только по `shown`, иначе «no tab of the user has log N» (как сейчас после `forget`).
+
+Оговорка: если `release` того же id попал между чтением вкладок и записью `shown`, сейчас ответ — «let go», будет —
+«was the user's tab»; верно и то и другое (в момент чтения это была вкладка), гонка не тестируется.
+
+`//!`: `mcp/session_tabs`, `mcp/logs`; `architecture.md` («the ids shown as tabs», «what happened to it last»).
+
+Тесты: `IdHistory` (показан, потом отпущен — «отпущен»; отпущен, потом показан — «показан»; закончен; не было —
+`none`); тесты `noSuchLog`, `userTabs.rules` («was the user's tab of …, no longer a tab») остаются.
+
+### 3. `ScriptRun` держит `ScriptHost`; без `ScriptSession`
+
+Сейчас: семь делегатов хоста (`zoneGiven`, `openLog`, `openLogById`, `tabs`, `attachments`, `loading`, `waitLog`), а
+также `logs`, `stop` и хост задачи объявлены и в `ScriptHost` (`log_script/script_run`), и в `ScriptRun`
+(`log_script/script_api`, `task.host`) и копируются по одному. `ScriptSession` (`mcp/run_script`) после `bb4f91e9` —
+обертка над одним `ScriptTasks`.
+
+Будет: один источник. `ScriptHost` переезжает в `script_api` рядом с `ScriptRun`; `ScriptRun` держит `host` вместо
+своих `logs`, `stop`, семи делегатов и `TaskState.host`: `run.host.logs`, `run.host.openLog(…)`, `run.host.task`
+(механически, около 80 мест в `log_script`). `TaskState` остается состоянием полей запуска. `priority` остается в
+хосте (нужен только `runScript`). `script_run` реэкспортирует `ScriptHost` (`public import`), чтобы `mcp` не брал
+внутренний `script_api`. Стили делегатов и интерфейсов (`TabHost`, `AttachmentHost`) не трогаю: отдельная правка без
+выгоды сейчас. `runScriptTool` и `ScriptRunner` берут `ScriptTasks`. `//!`: `script_api`, `script_run`;
+`architecture.md` (`ScriptSession`).
+
+Тесты: без новых, существующие под новые имена.
+
+### 4. Слова о логе в одном модуле
+
+Сейчас: тексты о логе в трех модулях — `mcp/logs` (`loadStatus`, `loadProgress`, `secondsLeft`, `secondsText`,
+`goesOn`, `goneText`, `markGone`, `renumberedNote`, `sendingText`; `mcp/logs` реэкспортирует `mcp/log_info`),
+`mcp/log_info` (`attachedText`, `attachedName`), `mcp/log_summary` (сводка, `logLine`, `attachedData`, и общие
+`realText`, `bytesText`). Имя копии вложения `<n>-<name>` пишет `mcp/attachment_files`, разбирает
+`mcp/log_info.attachedName`.
+
+Будет: `mcp/log_summary` переименовывается в `mcp/log_texts` («что инструменты говорят о логе»: сводка, загрузка,
+ушедшие записи, перечитанный лог, вложение, и числа и размеры, общие ответам) и принимает все тексты выше вместе с
+`attachedText`; импортирует `mcp/log_info` и `mcp/attachment_files`, но не `mcp/logs`: связь односторонняя
+(`mcp/logs` → `mcp/log_texts`: `renumberedNote` в `markSaid`, `goneText` и `attachedText` в `noSuchLog`). `attachedName`
+— в `mcp/attachment_files`, рядом с записью имени. `markSaid` остается методом `SessionLogs` (у него состояние).
+Вызовы правятся механически (`script_logs`, `script_answer`, `findings`, `tab_tools`, `task_tools`, `logs`).
+`//!`: `mcp/logs` (без абзаца о текстах), `mcp/log_info` (без `attachedText`, `attachedName`), `mcp/log_texts`;
+`architecture.md`.
+
+Тесты: переезжают вместе с функциями.
+
+### Проверки
+
+После каждого пункта — все тесты; в конце — `mcp-smoke`, ревью по ракурсам, `architecture.md` по коду.
+
+### Ревью плана (архитектура и ясность, 2026-12-12)
+
+Учтено выше: второй читатель истории id (`noSuchTab`) и кто создает `IdHistory`; поля `Closed` и результат
+`IdEvent`; гонка `list`/`release` — оговоркой; условие `SessionLogs.release` после ухода `_released`; что `end` может
+ждать и почему зовется вне очереди, `begin`/`end` по разные стороны `_scans.run`; тест «вне замка» другим потоком
+(замок рекурсивный); null у делегата; один источник `logs`/`stop`/`task` в `ScriptRun` и реэкспорт `ScriptHost`;
+`log_summary` не импортирует `mcp/logs`, переименование в `log_texts`, `attachedText` переезжает; `//!` всех
+затронутых модулей. Порядок 4, 3, 1, 2 ревью признало разумным.

@@ -9,7 +9,7 @@ import log_script.script_error : ScriptError;
 import log_script.script_stop : ScriptStop;
 import mcp.record_range : rangesData, recordsText;
 import utils.interval_set : intervalsText;
-import mcp.log_summary : realText;
+import mcp.log_texts : realText;
 import mcp.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
 import mcp.script_logs : ScriptLogs;
 import mcp.session : ToolResult;

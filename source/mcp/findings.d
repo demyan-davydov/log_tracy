@@ -203,7 +203,7 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
 private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONValue arguments)
 {
     import mcp.arguments : Arguments;
-    import mcp.logs : goneText, loadStatus, markGone;
+    import mcp.log_texts : goneText, loadStatus, markGone;
     import std.format : format;
     import std.json : JSONType;
     import utils.interval_set : IntervalSet, IntervalTextException;

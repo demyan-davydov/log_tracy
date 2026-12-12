@@ -1,7 +1,7 @@
 //! The files sent in logs that a session opens as logs (a program's log.openAttachment), written to disk:
 //! AttachmentFiles, the folder of a session under the folder of its process
 //! (`<temp>/log-tracy-attachments-<uid>/<pid>/<n>`), where each file is written whole or not at all, its owner's only
-//! (utils/whole_file) under a name of its own fit for any system (fileNameOf), and removed when its log is let go or
+//! (utils/whole_file) under a name of its own fit for any system (fileNameOf; attachedName reads it back), and removed when its log is let go or
 //! the session ends. The root is the user's alone (ownRoot): a shared temp folder (Linux's /tmp) shows the logs to no
 //! other user, and a folder or link put there by another is refused. sweepAttachmentFolders removes, at a
 //! start, the folders of processes no longer running (utils/process_alive): those of a live process are its own.
@@ -223,6 +223,19 @@ private bool isDeviceName(const(char)[] name) pure @safe
         "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
     const dot = name.countUntil('.');
     return devices.canFind(toUpper(dot < 0 ? name : name[0 .. dot]));
+}
+
+//! @returns the name the copy of a file sent in a log was written under, without its `<n>-`:
+//!   the name the file had as fileNameOf made it fit for a file of this system when the copy was written, so not
+//!   always that name
+string attachedName(string path) pure @safe
+{
+    import std.path : baseName;
+    import std.string : indexOf;
+
+    const name = baseName(path);
+    const dash = name.indexOf('-');
+    return dash < 0 ? name : name[dash + 1 .. $];
 }
 
 version (unittest)
