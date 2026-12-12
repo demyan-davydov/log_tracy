@@ -5,7 +5,7 @@
 //! never read. What the program wrote is told at its end, the host keeping it or not as it decides (log_script knows
 //! no store): a field assigned before it was read is written; one read is written if it is no longer what it was
 //! (in place too: a push to an array); one deleted, or set to undefined, is deleted; a field the program made is
-//! written. A value no field can keep (a function, a log, a cycle) refuses every write of the run, the program still
+//! written. A value no field can keep (a function, a cycle) refuses every write of the run, the program still
 //! answering; a stop or a fault on the way is the error of the run.
 module log_script.script_task;
 

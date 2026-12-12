@@ -82,8 +82,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs: intervals of records, a row's record
   found without reading it (`DocumentView.recordAt`), the end of a run of rows by steps 1, 2, 4… then halves
   (`pickedRecordsOf`), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
-  (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `SharedSelection.hasMore`): only
-  the rows of those are walked.
+  (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `McpSelection.hasMore`): only
+  the rows of those are walked. `McpSelection` (`ui/mcp_control`) is the window's own copy of the core's
+  `SharedSelection`, turned into it by `ui/mcp_window` as `McpTab` into `SharedTab`.
   Its parts: the filters, `FilterPanel` (`filter-panel.js`, chips on the Filters page,
   `.filter-page`; the tab's mark: `active` of `DocumentFilters.toJson`, decided by the
   backend with the predicates the view and the rows use),

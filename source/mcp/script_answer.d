@@ -4,7 +4,7 @@
 //! characters; or its error (the kind, the operation, the line of the program marked under the
 //! column, the hint); what came of the fields it wrote (noteSaving); a log returned: its summary (logAnswer), or one line
 //! of it inside a structure (logItem; mcp/log_summary). A set is read from the leases of
-//! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, stage 2).
+//! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, the plan of scripts, stage 2).
 module mcp.script_answer;
 
 import domain.document_id : DocumentId;
@@ -129,7 +129,7 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, scope Clo
     return valueAnswer(ScriptResult.of(cast() value), logs, clockOf, shape, stop);
 }
 
-//! What came of what a run wrote to the fields of its task
+//! What came of what a run wrote to the fields of its task and of the zones it gave the logs
 struct Saving
 {
     string task;
@@ -139,8 +139,8 @@ struct Saving
     string why; //!< why none of them was saved, in the words for the model; empty: they were
 }
 
-//! @brief Says in `result`, the answer of a program that wrote to the fields of its task, what came of it: the
-//! fields saved and deleted, or why none was; with fields saved, each log the run read while it was loading
+//! @brief Says in `result`, the answer of a program that wrote to the fields of its task or gave a log a zone, what
+//! came of it: the fields saved and deleted and the zones kept, or why none was; with fields saved, each log the run read while it was loading
 //! (`whileLoading`, ScriptLogs.whileLoading): what it saved may be of what the log had then. The answer is not changed
 //! otherwise
 void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] whileLoading = null)

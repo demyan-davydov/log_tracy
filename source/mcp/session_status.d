@@ -156,8 +156,8 @@ unittest
     int told;
     auto status = new SessionStatus(3, Clock.currTime, () nothrow { ++told; });
     status.client("claude-code", "2.1");
-    status.callStarted("1", "open_log", `path="/logs/a.dlt"`);
-    status.callStarted("2", "search", "log=5");
+    status.callStarted("1", "run_script", `task="a"`);
+    status.callStarted("2", "run_script", `task="b"`);
     status.callEnded("7", CallState.done, null); // no such call
     status.callEnded("1", CallState.failed, "no file /logs/a.dlt");
     status.logs([SessionLog(5, "/logs/a.dlt")]);
@@ -166,8 +166,8 @@ unittest
     assert(s.number == 3 && s.client == "claude-code" && s.clientVersion == "2.1");
     assert(s.calls == 1, "one still runs");
     assert(s.logs == [SessionLog(5, "/logs/a.dlt")] && s.findings.length == 2 && s.end == SessionEnd.none);
-    assert(s.journal.length == 2 && s.journal[0].tool == "open_log" && s.journal[0].state == CallState.failed
-        && s.journal[0].error == "no file /logs/a.dlt" && s.journal[1].arguments == "log=5"
+    assert(s.journal.length == 2 && s.journal[0].tool == "run_script" && s.journal[0].state == CallState.failed
+        && s.journal[0].error == "no file /logs/a.dlt" && s.journal[1].arguments == `task="b"`
         && s.journal[1].state == CallState.running, "the journal");
     assert(told == 6, "every change, not the end of no call");
 }
@@ -178,7 +178,7 @@ unittest
     import std.datetime.systime : Clock;
 
     auto status = new SessionStatus(1, Clock.currTime);
-    status.callStarted("1", "search", null);
+    status.callStarted("1", "list_tabs", null);
     status.ended(SessionEnd.user);
     status.ended(SessionEnd.server); // the server stopped after
     assert(status.summary.end == SessionEnd.user && status.summary.calls == 0);

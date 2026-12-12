@@ -1,4 +1,4 @@
-//! What a program of the record sets calls: logs, col, re, text and the methods of their
+//! What a program of the record sets calls: openLog, openLogById, tab, col, re, text and the methods of their
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
 //! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in

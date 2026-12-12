@@ -1,5 +1,5 @@
 //! list_tabs: the tabs of the user while the user shares the state of the app (docs/stories/scripts.md, the plan of
-//! stage 3): each tab's log (its id, which openLogById and tab(id) of a program take), its filters, markers and
+//! tasks, stage 3): each tab's log (its id, which openLogById and tab(id) of a program take), its filters, markers and
 //! search in words (mcp/tab_words), the records selected and anchored. Reading a tab takes nothing: a program
 //! takes its log (openLogById) for its task. The text is for the model, in English; the data matches the output
 //! schema.
@@ -28,7 +28,7 @@ Tool[] tabTools(SessionLogs logs)
         description: "List the tabs the user has open in Log Tracy, while the user shares the state of the app: "
             ~ "the log of each with its id and summary (format, how far it loaded, its columns), its filters, "
             ~ "markers and search in words, the records the user selected and anchored. A program takes the log of "
-            ~ "a tab by its id, numbered as the user sees it: openLogById(7); tab(7).filter() is the condition of "
+            ~ "a tab by the id list_tabs gives it, not by the place of the tab among the user's: openLogById(7); tab(7).filter() is the condition of "
             ~ "the tab's filter, tab(7).selectedIndexes() and tab(7).anchorIndexes() the intervals of the records "
             ~ "selected and anchored, tab(7).activeIndex() the record picked last, openLogById(7).recordsAt(intervals) "
             ~ "their records. Reading the tabs takes no log.",

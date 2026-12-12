@@ -84,7 +84,6 @@ final class LogSession
     private McpSession _session;
     private SessionLogs _logs;
     private Findings _findings;
-    private TaskFields _fields; // of the tasks of run_script
     private ScriptTasks _tasks;
     private SessionStatus _status; // null: none kept
     private bool _clientTold; // to _status
@@ -106,8 +105,7 @@ final class LogSession
             atomicFetchAdd(sessionsMade, 1)) : null;
         _logs = new SessionLogs(server.store, server.storeThread, server.open, null, server.state, files);
         _findings = new Findings;
-        _fields = new TaskFields;
-        _tasks = new ScriptTasks(_fields);
+        _tasks = new ScriptTasks(new TaskFields); // the tasks of run_script, each with its fields
         _status = status;
         if (status !is null)
         {
@@ -129,7 +127,7 @@ final class LogSession
         }
         auto tools = tabTools(_logs)
             ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_tasks, _fields), server.home) ~ taskTools(_logs, _tasks, _fields);
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_tasks), server.home) ~ taskTools(_logs, _tasks);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
     }

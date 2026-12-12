@@ -21,7 +21,7 @@ import std.datetime.date : DateTime;
 import std.datetime.systime : SysTime;
 import std.datetime.timezone : UTC;
 import mcp.app_state : AppState, SharedSelection, SharedTab;
-import ui.mcp_control : McpControl, McpFinding, McpTab, McpTabs;
+import ui.mcp_control : McpControl, McpFinding, McpSelection, McpTab, McpTabs;
 import utils.posted_work : Poster;
 import utils.ui_text : UiText;
 
@@ -509,6 +509,14 @@ final class WindowMcp
     }
 }
 
+// The records selected in a tab as the MCP core takes them: the window's own copy (ui/mcp_control), field by field
+private SharedSelection sharedOf(const McpSelection part) pure nothrow @safe
+{
+    SharedSelection shared_ = {intervals: part.intervals, hasMore: part.hasMore, count: part.count,
+        hasCurrent: part.hasCurrent, current: part.current};
+    return shared_;
+}
+
 // The state of the app as the window shares it with the core: the tabs of McpTabs while the
 // user allows
 private final class WindowAppState : AppState
@@ -529,13 +537,17 @@ private final class WindowAppState : AppState
         if (source is null)
             return all;
         foreach (t; source.tabs(selected))
-            all ~= SharedTab(t.id, t.path, t.active, t.filters, t.search, t.selection);
+            all ~= SharedTab(t.id, t.path, t.active, t.filters, t.search, sharedOf(t.selection));
         return all;
     }
 
     bool selection(uint log, size_t max, out SharedSelection part)
     {
-        return source !is null && source.selection(log, max, part);
+        McpSelection mine;
+        if (source is null || !source.selection(log, max, mine))
+            return false;
+        part = sharedOf(mine);
+        return true;
     }
 }
 
@@ -1261,7 +1273,7 @@ unittest
             return all;
         }
 
-        bool selection(uint id, size_t max, out SharedSelection part)
+        bool selection(uint id, size_t max, out McpSelection part)
         {
             return false;
         }

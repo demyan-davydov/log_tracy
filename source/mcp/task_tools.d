@@ -18,9 +18,9 @@ import std.json : JSONValue;
 //! The fields of an object list_tasks names, and the characters of each
 private enum size_t fieldsListed = 10, fieldChars = 40;
 
-//! @returns the tools create_task, list_tasks and close_task over `tasks` and their `fields`, the logs of
-//!   the session `logs` telling which fields are no longer of a log there
-Tool[] taskTools(SessionLogs logs, ScriptTasks tasks, TaskFields fields)
+//! @returns the tools create_task, list_tasks and close_task over `tasks` and their fields (ScriptTasks.fields), the
+//!   logs of the session `logs` telling which fields are no longer of a log there
+Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
 {
     import mcp.session : ToolAnnotations;
     import std.json : parseJSON;
@@ -74,7 +74,7 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks, TaskFields fields)
             "bytes": {"type": "integer"}, "limit": {"type": "integer"},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["tasks"]}`),
         annotations: ToolAnnotations(true, false, true),
-        run: (const JSONValue arguments, CallContext context) => listTasks(logs, tasks, fields),
+        run: (const JSONValue arguments, CallContext context) => listTasks(logs, tasks),
     };
     Tool close = {
         name: "close_task", title: "Close a task",
@@ -112,7 +112,7 @@ private ToolResult createTask(ScriptTasks tasks, const JSONValue arguments)
 }
 
 // The answer of list_tasks
-private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks, TaskFields fields)
+private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks)
 {
     import mcp.log_summary : bytesText, logLine, logLineData;
     import mcp.session : notedResult;
@@ -120,6 +120,7 @@ private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks, TaskFields fie
     import std.datetime.systime : SysTime;
     import std.format : format;
 
+    auto fields = tasks.fields;
     const all = tasks.list;
     auto limit = JSONValue(cast(long) fields.maxBytes);
     if (all.length == 0)
@@ -392,7 +393,7 @@ version (unittest)
     import log_algebra.log_ref : LogReading, LogRef;
     import log_algebra.numbers : RecordNumbers;
     import log_algebra.value : Datum, EngineValue = Value, Number, Scalar;
-    import mcp.task_fields : FieldsCommit, FieldWrite;
+    import mcp.task_fields : FieldsCommit, TaskWrite;
     import mcp.task_id : TaskId;
     import mcp.tool_testing : errorOf, ToolFixture;
     import std.algorithm.searching : canFind;
@@ -423,7 +424,7 @@ version (unittest)
             x.f = ToolFixture.make(name);
             x.fields = new TaskFields;
             x.tasks = new ScriptTasks(x.fields);
-            x.tools = taskTools(x.f.logs, x.tasks, x.fields);
+            x.tools = taskTools(x.f.logs, x.tasks);
             return x;
         }
 
@@ -447,7 +448,7 @@ version (unittest)
         // Writes the field `name` of the task `of`
         void put(string of, string name, ScriptResult value)
         {
-            assert(fields.commit(task(of), FieldsCommit(null, [FieldWrite(name, false, value)])).ok);
+            assert(fields.commit(task(of), FieldsCommit(null, [TaskWrite(name, false, value)])).ok);
         }
     }
 }

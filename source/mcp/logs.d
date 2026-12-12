@@ -264,7 +264,7 @@ final class SessionLogs
     //! @param path - absolute and normalized: as a model's path is resolved
     //!   (mcp/arguments.resolvePath); a file, or a file of an archive by its path in it
     //!   (utils/archive/archive_path), never a stream
-    //! @param cancelled - checked while it waits for the store's thread, as of leaseForTime; the file being
+    //! @param cancelled - checked while it waits for the store's thread, as of lease; the file being
     //!   read there is not stopped
     //! @throws ToolError if the file can't be opened, with why, or `owner` was let go (TaskReleased)
     LogInfo open(string path, string formatId, TaskId owner, scope bool delegate() cancelled = null)
@@ -524,7 +524,7 @@ final class SessionLogs
 
     //! @returns the log `id` of the session now
     //! @throws ToolError if the session has no such log, naming those it has
-    //! @param cancelled - as of leaseForTime
+    //! @param cancelled - as of lease
     LogInfo info(uint id, scope bool delegate() cancelled = null)
     {
         _lock.lock();
@@ -534,8 +534,8 @@ final class SessionLogs
     }
 
     //! @brief info(id) for a reader by time that reads no record yet: the time summary of the
-    //! log is asked for (Document.wantTimeSummary), as leaseForTime
-    //! @param cancelled - as of leaseForTime
+    //! log is asked for (Document.wantTimeSummary), as lease
+    //! @param cancelled - as of lease
     LogInfo describe(uint id, scope bool delegate() cancelled = null)
     {
         _lock.lock();
@@ -544,32 +544,14 @@ final class SessionLogs
         return infoOf(_logs[indexOf(id)], (Document doc) { doc.wantTimeSummary(); }, cancelled);
     }
 
-    //! @returns a lease of the records of the log `id` loaded so far, to read on this
-    //!   thread: let it go (a scope, destroy()) once read
+    //! @returns a lease of the records of the log `id` loaded so far, to read on this thread: let it go (a scope,
+    //!   destroy()) once read; `info`, the log at the same moment (`info.state` tells of the records leased). The
+    //!   time summary of the log is asked for too (Document.wantTimeSummary), in the same work on the store's thread:
+    //!   the lease has what of it is built; a later one, more
     //! @throws ToolError if the session has no such log
-    RecordsLease lease(uint id)
-    {
-        LogInfo info;
-        return lease(id, info);
-    }
-
-    //! ditto, with the log at the same moment: `info.state` tells of the records leased
-    RecordsLease lease(uint id, out LogInfo info)
-    {
-        RecordsLease lease;
-        _lock.lock();
-        scope (exit)
-            _lock.unlock();
-        info = infoOf(_logs[indexOf(id)], (Document doc) { lease = doc.leaseRecords(); });
-        return lease;
-    }
-
-    //! @brief lease(id, info) for a reader by time: the time summary of the log is asked for
-    //! too (Document.wantTimeSummary), in the same work on the store's thread. The lease has
-    //! what of it is built; a later one, more
     //! @param cancelled - checked while it waits for the store's thread: once true, it stops
     //!   waiting (StoreRefused, cancelled); null: never
-    RecordsLease leaseForTime(uint id, out LogInfo info, scope bool delegate() cancelled = null)
+    RecordsLease lease(uint id, out LogInfo info, scope bool delegate() cancelled = null)
     {
         RecordsLease lease;
         _lock.lock();
@@ -1534,16 +1516,16 @@ unittest
     const again = logs.open(path, null, taskB).id.toInt;
     LogInfo info;
     thread.busyTimes = 1;
-    auto refused = collectException!StoreRefused(logs.leaseForTime(again, info));
+    auto refused = collectException!StoreRefused(logs.lease(again, info));
     assert(refused !is null && refused.why == StoreRefusal.busy, "busy");
     logs.refuse();
     thread.refusing = true;
-    refused = collectException!StoreRefused(logs.leaseForTime(again, info, () => true));
+    refused = collectException!StoreRefused(logs.lease(again, info, () => true));
     assert(refused !is null && refused.why == StoreRefusal.stopping, "the session ends: that first");
     logs.closeAll();
 }
 
-@("SessionLogs.leaseForTime: a call cancelled while it waits for the store's thread is refused at once")
+@("SessionLogs.lease: a call cancelled while it waits for the store's thread is refused at once")
 unittest
 {
     import core.atomic : atomicLoad, atomicStore;
@@ -1570,7 +1552,7 @@ unittest
         LogInfo info;
         try
         {
-            logs.leaseForTime(id, info, () => atomicLoad(cancel));
+            logs.lease(id, info, () => atomicLoad(cancel));
             leased = true;
         }
         catch (StoreRefused e)
@@ -1821,14 +1803,13 @@ unittest
     LogInfo info;
     {
         auto lease = f.logs.lease(id.to!uint, info);
-        auto byTime = f.logs.leaseForTime(id.to!uint, info);
-        assert(lease.records.first == 0 && lease.records.length == 20 && byTime.records.length == 20);
-        assert(!byTime.records.timeBlocks.exists, "a stream has no time summary");
+        assert(lease.records.first == 0 && lease.records.length == 20);
+        assert(!lease.records.timeBlocks.exists, "a stream has no time summary");
         f.askStreamRoom(id, 3); // held from the first record of the leases: nothing goes
         assert(f.logs.info(id.to!uint).state.firstRecord == 0);
     }
     assert(f.trimStream(id, 3) == 3);
-    auto later = f.logs.lease(id.to!uint);
+    auto later = f.logs.lease(id.to!uint, info);
     f.askStreamRoom(id, 7);
     assert(later.records.first == 3 && f.logs.info(id.to!uint).state.firstRecord == 3, "from its own first record");
 }

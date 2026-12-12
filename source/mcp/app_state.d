@@ -13,7 +13,7 @@ import utils.interval_set : Interval;
 //! What the model is to ask the user for the state of the app
 enum string askToShare = "ask them to turn on sharing on the MCP Server page of Log Tracy";
 
-//! The records selected in the tables of a tab, a part of them: from a record on, so many intervals at most
+//! The records selected in the tables of a tab, a part of them: the first so many intervals
 struct SharedSelection
 {
     const(Interval)[] intervals; /// ascending
