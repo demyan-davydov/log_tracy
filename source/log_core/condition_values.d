@@ -1,5 +1,5 @@
-//! The values of a condition on a column as a model writes them (the MCP tools, the record
-//! sets): a bound of a range, a duration in seconds, the digits of a hex value, read into
+//! The values of a condition on a column as a model writes them (the predicates of the record
+//! sets, log_algebra/predicate): a bound of a range, a duration in seconds, the digits of a hex value, read into
 //! the form of the rules (log_core/rule_filter: a level by its number, a duration in the
 //! units of its column). Their errors are in English, for the model, not texts of the window.
 module log_core.condition_values;

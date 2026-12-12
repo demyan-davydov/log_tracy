@@ -228,14 +228,11 @@ final class DocumentRows : RowSource!LogRow
         return view().positionOf(message, position) && _tracker.rowOf(position, row);
     }
 
-    /// The message of the row `row`; false if there is none (gone, or past the last)
+    /// The message of the row `row`, not read (DocumentView.recordAt): cheap; false if there is none (gone, or past
+    /// the last)
     bool messageOf(size_t row, out size_t message)
     {
-        DocumentItem item;
-        if (!view().fetchItem(_tracker.positionOf(row), item))
-            return false;
-        message = item.realIndex;
-        return true;
+        return view().recordAt(_tracker.positionOf(row), message);
     }
 
     /// The row nearest to the message `message` (DocumentView.nearestPositionOf: Go to Message): its own, of the first message

@@ -130,8 +130,8 @@ final class McpServer
         return all;
     }
 
-    //! @brief Ends the session `number` as the user asks, on a thread of its own (its calls and
-    //! jobs are waited for): returns at once; its summary says once it ended
+    //! @brief Ends the session `number` as the user asks, on a thread of its own (its calls
+    //! are waited for): returns at once; its summary says once it ended
     //! @returns false if no such session goes on
     bool end(uint number)
     {
@@ -183,7 +183,7 @@ final class McpServer
     }
 
     //! @brief Stops: no idle look any more, no new connection, every session ended (its
-    //! calls and jobs too, its logs let go). Once; from the store's thread too
+    //! calls too, its logs let go). Once; from the store's thread too
     void stop()
     {
         synchronized (_lock)
@@ -262,14 +262,14 @@ version (unittest)
         {
             import domain.document : Document;
             import domain.document_store : DocumentStore;
-            import log_core.log_format : FormatChoice;
+            import log_core.log_format : ChoiceOrigin, FormatChoice;
             import mcp.log_session : newLogServer;
             import mcp.store_thread : DirectStoreThread;
 
             TestServer t;
             t.scans = new AgentScans(1);
             auto logServer = newLogServer(new DocumentStore, new DirectStoreThread,
-                (string path, FormatChoice choice) => cast(Document) null, t.scans, "9.9.9");
+                (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, t.scans, "9.9.9");
             settings.token = token;
             t.server = new McpServer(logServer, settings, null, changed);
             return t;

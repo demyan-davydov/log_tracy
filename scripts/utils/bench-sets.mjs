@@ -1,7 +1,8 @@
 // Compares two builds of the app on programs of run_script that join record sets with `where`s
 // (docs/experiments/2026-12-10-set-joins.md): both are started with --mcp --headless over one log, which it makes if
 // there is none, and each program is run by them in turns. Prints a line a program, the slowest against the first
-// build first: the median times, their ratio, and the answers if the two differ.
+// build first: the median times, their ratio, and the answers if the two differ. A build with create_task keeps the
+// sets in the fields of a task (task.x), an older one by name (saved("x")): --against master still runs.
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -44,7 +45,11 @@ if (!existsSync(log)) {
     closeSync(file);
 }
 
-// The sets kept before the programs: a few records, many, and sets held as two runs and as 285 thousand
+// A set kept as `name`, read by a build with tasks or one without
+const keptAs = (tasks, name) => tasks ? `task.${name}` : `saved("${name}")`;
+
+// The sets kept before the programs: a few records, many, and sets held as two runs and as 285 thousand; K stands
+// for a set kept, given its name
 const kept = {
     known: `const L = logs(1); return L.records(100, 101).union(L.records(1000000, 1000001))
         .union(L.records(1999000, 1999001)).snapshot();`,
@@ -52,10 +57,11 @@ const kept = {
     f200: `return logs(1).records().where(text(re("0000 of"))).snapshot();`,
     sevens: `return logs(1).records().where(text(re("seven"))).snapshot();`,
     runs: `const L = logs(1); return L.records(0, 500000).union(L.records(1500000, 1600000)).snapshot();`,
-    many: `return logs(1).records().difference(saved("sevens")).snapshot();`,
+    many: `return logs(1).records().difference(K("sevens")).snapshot();`,
 };
-const head = `const L = logs(1).records(), K = saved("known"), B = saved("big"), F = saved("f200"), S = saved("sevens"),
-    RU = saved("runs"), R100 = L.records(500000, 500100), RB = L.records(0, 1999990),
+const headOf = (tasks) => `const L = logs(1).records(), K = ${keptAs(tasks, "known")}, B = ${keptAs(tasks, "big")},
+    F = ${keptAs(tasks, "f200")}, S = ${keptAs(tasks, "sevens")}, RU = ${keptAs(tasks, "runs")},
+    R100 = L.records(500000, 500100), RB = L.records(0, 1999990),
     r = text(re("RARE")), q = text(re("MARK")), c = text(re("common")), s = text(re("seven")),
     e = text(re("line 1")), W = (p) => L.where(p); `;
 
@@ -143,20 +149,34 @@ async function start(binary) {
         child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     });
     const call = async (name, argumentsOf) => (await ask("tools/call", { name, arguments: argumentsOf })).result;
-    const run = async (script, more = {}) => {
-        const result = await call("run_script", { script, ...more });
-        return (result.isError ? "ERROR " : "") + result.content[0].text.split("\n")[0].slice(0, 60);
-    };
     await ask("initialize", { protocolVersion: "2025-06-18", capabilities: {},
         clientInfo: { name: "bench-sets", version: "1" } });
-    await call("open_log", { path: log });
+    const listed = (await ask("tools/list", {})).result.tools;
+    const tasks = listed.some((tool) => tool.name === "create_task");
+    if (tasks)
+        await call("create_task", { name: "bench", goal: "the times of programs that join sets" });
+    // A build of open_log opens the log by the tool, logs(1) of the programs its own; a later one by a program, the
+    // log a field of the task that logs(1) gives
+    const byTool = listed.some((tool) => tool.name === "open_log");
+    const prefix = byTool ? "" : "const logs = () => task.log;\n";
+    const run = async (script, more = {}) => {
+        const result = await call("run_script", { script: prefix + script, ...(tasks ? { task: "bench" } : {}), ...more });
+        return (result.isError ? "ERROR " : "") + result.content[0].text.split("\n")[0].slice(0, 60);
+    };
+    if (byTool)
+        await call("open_log", { path: log });
+    else if ((await run(`task.log = openLog(${JSON.stringify(log)}); return 1;`)).startsWith("ERROR"))
+        throw new Error("openLog: " + log);
     await run(`const L = logs(1); L.waitLoaded(); return L.count();`);
-    for (const [name, script] of Object.entries(kept)) {
-        const answer = await run(script, { name });
+    for (const [name, body] of Object.entries(kept)) {
+        // The value returned kept: in a field of the task, or by name
+        const script = body.replace(/K\("(\w+)"\)/g, (_, of) => keptAs(tasks, of));
+        const answer = tasks ? await run(script.replace(/return (?![\s\S]*return )/, `return task.${name} = `))
+            : await run(script, { name });
         if (answer.startsWith("ERROR"))
             throw new Error(name + ": " + answer);
     }
-    return { run, stop: () => child.stdin.end() };
+    return { run, tasks, stop: () => child.stdin.end() };
 }
 
 const median = (times) => times.sort((a, b) => a - b)[times.length >> 1];
@@ -166,13 +186,13 @@ for (const [name, program] of programs) {
     if (!only.test(name))
         continue;
     // Read only where used: reading a set of many runs takes milliseconds, which would hide the rest
-    const many = /\bM\b/.test(program) ? `const M = saved("many"); ` : "";
-    const script = head + many + (program.startsWith("return") ? program : `return (${program}).count();`);
+    const scriptOf = (tasks) => headOf(tasks) + (/\bM\b/.test(program) ? `const M = ${keptAs(tasks, "many")}; ` : "")
+        + (program.startsWith("return") ? program : `return (${program}).count();`);
     const times = [[], []], answers = [];
     for (let i = 0; i < reps; i++)
         for (const k of i % 2 ? [1, 0] : [0, 1]) {
             const from = performance.now();
-            answers[k] = await builds[k].run(script);
+            answers[k] = await builds[k].run(scriptOf(builds[k].tasks));
             times[k].push(performance.now() - from);
         }
     const [before, after] = times.map(median);

@@ -55,6 +55,11 @@ struct ToolResult
     bool isError; // the call failed: `text` says why and what to do
 }
 
+//! The most characters of the rows of one answer (the records of a program, the findings):
+//! clients cut a larger one (Claude Code at about 25 thousand tokens), and the same goes again
+//! as data
+enum size_t answerBudget = 40_000;
+
 //! @returns the answer of a tool whose text is `head`, then `rows` (the lines that show the
 //!   items of `data`), then `tail`; rows and tail are empty or lines each after a "\n". The
 //!   lines of head and tail are the `notes` of the data too: a client may give the model the

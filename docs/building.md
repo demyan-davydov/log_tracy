@@ -347,8 +347,8 @@ It is not in the program: its modules are compiled only for the unittests and wi
 `bench` measures this working tree against `master` (`--against` another ref) with
 `scripts/utils/bench_rows.d` (scrolling, the default), `--bench index` (`scripts/utils/bench_index.d`,
 building the indexes) or a benchmark of the record sets: `--bench exact-keys` (group and blocks, one
-case a run, its peak memory its own), `group-extract` (where and group), `key-bytes` (the key of a
-record). Both sides build the working tree's benchmark, so the ref must have what it calls: those
+case a run, its peak memory its own), `group-extract` (where and group), `time-summary` (the pass of the
+time summary). Both sides build the working tree's benchmark, so the ref must have what it calls: those
 of the record sets build against the branch `record-sets` and later, not against `master`. It checks
 the ref out into a temporary worktree, puts this tree's benchmark into it, builds both sides
 alike, reads the log once into the page cache, runs the sides by turns, each going first in every

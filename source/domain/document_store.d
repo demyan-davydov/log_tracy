@@ -45,6 +45,11 @@ private class NullDocumentView : DocumentView
         return false;
     }
 
+    override bool recordAt(size_t index, out size_t record) nothrow
+    {
+        return false;
+    }
+
     override bool positionOf(size_t realIndex, out size_t position)
     {
         return false;

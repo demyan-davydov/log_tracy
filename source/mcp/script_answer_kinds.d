@@ -7,8 +7,9 @@ module mcp.script_answer_kinds;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_error : ScriptError;
 import log_script.script_stop : ScriptStop;
-import mcp.record_range : recordsText;
-import mcp.log_tools : realText;
+import mcp.record_range : rangesData, recordsText;
+import utils.interval_set : intervalsText;
+import mcp.log_summary : realText;
 import mcp.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
 import mcp.script_logs : ScriptLogs;
 import mcp.session : ToolResult;
@@ -76,7 +77,49 @@ package ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, sc
     return result;
 }
 
-// The answer of a record set: how many, the first and last ones and their times, its first rows
+//! The most intervals of a set an answer gives (RecordRanges)
+enum size_t setRanges = 100;
+
+// The first intervals of the numbers of a set (setRanges at most), and whether it has more
+private struct RecordRanges
+{
+    imported!"utils.interval_set".Interval[] intervals;
+    bool more;
+}
+
+// ditto, walking the numbers until one past the last interval kept
+private RecordRanges rangesOf(const imported!"log_algebra.numbers".RecordNumbers numbers)
+{
+    import utils.interval_set : Interval;
+
+    RecordRanges ranges;
+    for (auto n = numbers.cursor; !n.empty; n.popFront())
+    {
+        if (ranges.intervals.length && ranges.intervals[$ - 1].last + 1 == n.front)
+            ++ranges.intervals[$ - 1].last;
+        else if (ranges.intervals.length == setRanges)
+            return RecordRanges(ranges.intervals, true);
+        else
+            ranges.intervals ~= Interval(n.front, n.front);
+    }
+    return ranges;
+}
+
+@("rangesOf: the intervals of the numbers of a set, the first setRanges of many and that it has more")
+unittest
+{
+    import log_algebra.numbers : RecordNumbers;
+    import std.array : array;
+    import std.range : iota;
+
+    const few = rangesOf(RecordNumbers.ofSorted([0u, 1, 3]));
+    assert(few.intervals.length == 2 && few.intervals[0].last == 1 && few.intervals[1].first == 3 && !few.more);
+    const many = rangesOf(RecordNumbers.ofSorted(iota(0u, 1000u, 2u).array.idup));
+    assert(many.intervals.length == setRanges && many.intervals[$ - 1].first == 198 && many.more);
+    assert(!rangesOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(2 * setRanges), 2u).array.idup)).more, "as many as it gives");
+}
+
+// The answer of a record set: how many, the first and last ones and their times, its first rows, its intervals
 ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecords set, const ScriptLogs logs,
     in AnswerShape shape, ScriptStop stop)
 {
@@ -97,7 +140,7 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
         return errorAnswer(lostWhileWaiting(id), null);
     const records = log.lease.records;
     const count = set.numbers.length;
-    JSONValue data = ["kind": JSONValue("records"), "log": JSONValue(cast(long) id.toInt), "count": JSONValue(cast(long) count)];
+    JSONValue data = ["kind": JSONValue("records"), "logId": JSONValue(cast(long) id.toInt), "count": JSONValue(cast(long) count)];
     if (count == 0)
         return ToolResult(format!"No records of log %s"(id.toInt), data);
     const first = set.numbers.at(0), last = set.numbers.at(count - 1);
@@ -130,6 +173,14 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
         if (firstTime.length && lastTime.length)
             head ~= ", " ~ firstTime ~ (count > 1 ? " … " ~ lastTime : "");
     }
+
+    // Its records as intervals, as add_finding takes them: in the text when they are more than first … last says
+    const ranges = rangesOf(set.numbers);
+    data["ranges"] = rangesData(ranges.intervals);
+    if (ranges.more)
+        data["rangesMore"] = true;
+    if (ranges.intervals.length > 1 || ranges.more)
+        head ~= "\nRecords: " ~ intervalsText(ranges.intervals) ~ (ranges.more ? " and more" : "");
 
     auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
     auto rows = AnswerRows(shape);
@@ -168,7 +219,7 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
     if (!log.held)
         return errorAnswer(lostWhileWaiting(id), null);
     const records = log.lease.records;
-    JSONValue data = ["kind": JSONValue("record"), "log": JSONValue(cast(long) id.toInt),
+    JSONValue data = ["kind": JSONValue("record"), "logId": JSONValue(cast(long) id.toInt),
         "record": JSONValue(cast(long) record.record)];
     const head = format!"Record #%s of log %s"(record.record, id.toInt);
     if (record.record < records.first)
@@ -354,7 +405,7 @@ package ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
         log = spans.onlyLog("answer"); // a set of spans of a program is of one log
     catch (CoreException e)
         return errorAnswer(ScriptError(ScriptErrorKind.internal, e.error.message), null);
-    data["log"] = cast(long) log.toInt;
+    data["logId"] = cast(long) log.toInt;
     imported!"log_algebra.clock".LogClock clock;
     try
         clock = clockOf(log); // asked anew after a wait: the log may be closed by now

@@ -1095,6 +1095,28 @@ struct LogIndex
         return _views.searchFirst;
     }
 
+    //! @brief The record the main view shows at `position`, as fetchMainViewItem finds it but not decoded: cheap
+    //! @return false past its rows, or for a row gone with the head of the log
+    bool mainViewRecordAt(size_t position, out size_t record) nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        if (position >= _views.mainLength(_store.length) || position < _views.mainFirst)
+            return false;
+        record = _views.mainRecordAt(position);
+        return true;
+    }
+
+    //! @brief The record the search view shows at `position`, not decoded
+    //! @return false past its rows, or for a row gone with the head of the log
+    bool searchViewRecordAt(size_t position, out size_t record) nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        if (position >= _views.searchLength || position < _views.searchFirst)
+            return false;
+        record = _views.searchRecordAt(position);
+        return true;
+    }
+
     //! @brief The position in the main view of the message `realIndex`
     //! @return false if the view doesn't show it
     bool mainViewPositionOf(size_t realIndex, out size_t position) nothrow @nogc
@@ -2048,6 +2070,11 @@ unittest
     DocumentItem item;
     assert(!index.fetchMainViewItem(0, item), "a row gone");
     assert(index.fetchMainViewItem(1, item) && item.realIndex == 2);
+    size_t record;
+    assert(!index.mainViewRecordAt(0, record) && index.mainViewRecordAt(1, record) && record == 2,
+        "the record of a row, as fetched, without decoding it");
+    assert(index.mainViewRecordAt(2, record) && record == 3 && !index.mainViewRecordAt(3, record), "past the rows: none");
+    assert(index.searchViewRecordAt(0, record) && record == 2 && !index.searchViewRecordAt(1, record));
     size_t position;
     assert(index.mainViewNearestPositionOf(0, position) && position == 1);
 

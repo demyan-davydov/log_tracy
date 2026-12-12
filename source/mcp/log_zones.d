@@ -1,6 +1,6 @@
-//! LogZones: the zones the programs of run_script of one session gave the logs (log.setTimeZone),
-//! by the path of the file: a log opened again in the session reads its time by its zone too.
-//! Of the session alone: other sessions and the window don't see them, nothing keeps them past
+//! LogZones: the zones the programs of run_script of one task gave the logs (log.setTimeZone), saved
+//! with its fields, by the path of the file: a log opened again reads its time by its zone too in the task.
+//! Of the task alone: other tasks, sessions and the window don't see them, nothing keeps them past
 //! it (the user's decision: an AI changes nothing of the app). A log of no zone given reads its
 //! time as it says (docs/stories/scripts.md, the clocks of logs). Thread-safe: a leaf lock. How a zone given
 //! is written in the answers of the tools: utcText.
@@ -45,6 +45,51 @@ final class LogZones
     }
 }
 
+//! A zone a program gave the file of a log
+struct GivenZone
+{
+    string path;
+    Nullable!int minutes; //!< null: the program let the zone go
+}
+
+//! @brief The zones the program of one run gave the files of logs, until run_script saves them in its task with
+//! its fields (LogZones.give): the run reads its logs by them before those of its task. Of one thread at a time: the
+//! script's while it runs, the call's after it
+struct GivenZones
+{
+    private GivenZone[] _zones; // in the order first given: a run names a few logs
+
+    //! @brief Gives the file `path` the zone `minutes`; null: lets its zone go, over that of the task
+    void give(string path, Nullable!int minutes)
+    {
+        foreach (ref zone; _zones)
+            if (zone.path == path)
+            {
+                zone.minutes = minutes;
+                return;
+            }
+        _zones ~= GivenZone(path, minutes);
+    }
+
+    //! @returns true and the zone given to the file `path` in `minutes` (null: let go) if one was
+    bool find(string path, out Nullable!int minutes) const
+    {
+        foreach (ref zone; _zones)
+            if (zone.path == path)
+            {
+                minutes = zone.minutes;
+                return true;
+            }
+        return false;
+    }
+
+    //! @returns the zones given, in the order first given
+    const(GivenZone)[] all() const
+    {
+        return _zones;
+    }
+}
+
 //! @returns the zone `minutes` east of UTC as the answers of the tools write it: UTC+03:00, UTC-05:30
 string utcText(int minutes)
 {
@@ -58,6 +103,20 @@ string utcText(int minutes)
 unittest
 {
     assert(utcText(180) == "UTC+03:00" && utcText(-330) == "UTC-05:30" && utcText(0) == "UTC+00:00");
+}
+
+@("GivenZones: the last zone given to a file, null too, in the order first given")
+unittest
+{
+    GivenZones given;
+    Nullable!int minutes;
+    assert(!given.find("/a.log", minutes));
+    given.give("/a.log", Nullable!int(120));
+    given.give("/b.log", Nullable!int.init);
+    given.give("/a.log", Nullable!int(-60));
+    assert(given.find("/a.log", minutes) && minutes.get == -60);
+    assert(given.find("/b.log", minutes) && minutes.isNull, "let go is given too");
+    assert(given.all.length == 2 && given.all[0].path == "/a.log" && given.all[1].path == "/b.log");
 }
 
 @("LogZones: a zone given to a file is its zone until let go; another file has none")

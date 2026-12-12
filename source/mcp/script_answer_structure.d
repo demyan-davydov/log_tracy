@@ -5,7 +5,7 @@ module mcp.script_answer_structure;
 
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
-import mcp.log_tools : realText;
+import mcp.log_summary : realText;
 import mcp.script_answer : AnswerShape, ClockOf, cutText;
 import mcp.script_answer_kinds : leafAnswer;
 import mcp.script_logs : ScriptLogs;
@@ -51,6 +51,11 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
             data = JSONValue(node.flag);
             text = node.flag.to!string;
             break;
+        case ScriptResult.Kind.log:
+            import mcp.script_answer : logItem;
+
+            logItem(node.log, logs, text, data);
+            break;
         case ScriptResult.Kind.value:
             // Numbers and null are written as they are; the others as they are answered alone
             const plain = node.value.value.match!((const Scalar s) => s.match!((const Number n) {
@@ -87,6 +92,9 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
         case ScriptResult.Kind.array:
         case ScriptResult.Kind.object:
             assert(false);
+        case ScriptResult.Kind.packedArray:
+        case ScriptResult.Kind.packedObject:
+            assert(false, "only a field kept is packed, never what a program returns");
         }
         used += text.length + 1;
         return true;
@@ -156,7 +164,7 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
     {
         data["truncated"] = true;
         text ~= "
-Not all is shown: return less, or keep it with `name` and read it in parts with saved(name)";
+Not all is shown: return less, or keep it in a field (task.x = ...) and read it in parts";
     }
     return ToolResult(text, data);
 }

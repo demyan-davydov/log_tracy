@@ -11,6 +11,7 @@ import domain.document_id : DocumentId;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.clock : LogClock;
 import log_algebra.log_ref : LogReading;
+import log_algebra.numbers : RecordNumbers;
 import log_algebra.record_node : RecordNode;
 import log_algebra.tree_cache : TreeCache;
 import domain.time_search : TimeInterval;
@@ -72,7 +73,8 @@ struct KeyedTime
 }
 
 //! A group of the records of a set (LogSource.group): how many records, the first, the cells
-//! of its key
+//! of its key; a group the caller didn't choose for cells (LogSource.group, `celled`) has none,
+//! which a key of no columns has too
 struct RecordGroup
 {
     size_t count;
@@ -80,17 +82,33 @@ struct RecordGroup
     immutable(Cell)[] cells;
 }
 
+//! What LogSource.group keeps besides the groups
+enum GroupKeep
+{
+    counts, //!< the groups alone: memory a group
+    records, //!< the group of each record of the set too: 4 bytes a record
+}
+
+//! Of the groups LogSource.group found (counts and first records, no cells yet), the numbers of those whose cells
+//! are made: distinct, below `groups.length`. Called once, on the thread of the pass, after the whole fold; the
+//! pass may still be refused after it (its cells weighed), so what it keeps aside may be of a pass that throws.
+//! `groups` are the array the pass returns, its cells written later: not to be kept as done
+alias CelledGroups = const(uint)[] delegate(const(RecordGroup)[] groups);
+
 //! The groups of the records of a set, of the reading the set shares with the log (log_ref.sharedReading); with
-//! the records asked for, each record with a key and its group (the numbers of each group:
-//! grouping.groupNumbers), and those without one
+//! GroupKeep.records, the group of each position of the set too (the records of each group:
+//! grouping.groupNumbers; those without a key: grouping.keylessNumbers)
 struct RecordGroups
 {
     LogReading reading;
     RecordGroup[] groups; //!< in the order of their first records: the number of a group is its place
-    size_t keyless; //!< how many records have no key (a group of an expression not found)
-    immutable(uint)[] keyedRecords; //!< the records with a key, ascending; none without the records
-    immutable(uint)[] groupOf; //!< the group of each of them, its place in `groups`
-    immutable(uint)[] keylessRecords; //!< the records without one, ascending; ditto
+    size_t keyless; //!< how many records have no key (a group of an expression not found), not counting those not decoded
+    //! records: the numbers of the set in the reading of the log (computed_records.heldBy), the record of each
+    //! position; counts: none
+    RecordNumbers numbers;
+    //! records: the group of each position of `numbers` (its place in `groups`) or a grouping.GroupMark, as long as
+    //! `numbers`; counts: none
+    immutable(uint)[] groupAt;
 }
 
 //! A step of time (utils/time_steps.stepOf) and how many records of a set are in it
@@ -188,11 +206,14 @@ interface LogSource
 
     //! @returns the groups of the records of `set` by `grouping`, keys told apart by their bytes
     //!   (log_algebra/utils/key_table: the hash only picks a place): counts, first records and
-    //!   the cells of their keys, read from the bytes once a group after the fold; with
-    //!   `withRecords`, the group of each record too (8 bytes a record), else memory a group
-    //!   only. Each record decoded once
+    //!   the cells of their keys, read from the bytes after the fold, of the groups `celled` chooses
+    //!   (null: of every group); `keep` says what else it keeps (GroupKeep). Each record decoded once.
+    //!   It tells its growth (ScanResources.grown) before the fold of what it is about to take
+    //!   (GroupKeep.records: 4 bytes a record), after each block, and after the fold of the cells it
+    //!   is about to make
     //! @throws CoreException: badArgument, logClosed, roomNeeded, cancelled as for scanTree
-    RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, bool withRecords, string where);
+    RecordGroups group(const ComputedRecords set, const CompiledGrouping grouping, GroupKeep keep, string where,
+        scope CelledGroups celled = null);
 
     //! @returns how many records of `set` are in each step of time `step` long from `origin`, in
     //!   the log's own time (its clock not applied), and how many have no time; no record

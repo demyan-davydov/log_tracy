@@ -31,6 +31,7 @@ import ui.document_ui : DocumentUi;
 import ui.filter_commands : DocumentFilters;
 import ui.finding_jump : FindingJump;
 import ui.format_request : FormatRequest;
+import mcp.app_state : SharedSelection;
 import ui.mcp_control : McpControl, McpFinding, McpTab, McpTabs;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
@@ -110,30 +111,61 @@ alias SettingsWriter = void delegate(in AppSettings settings);
 /// Shows a file in the file manager of the system. Throws if it can't.
 alias FileShower = void delegate(string path);
 
-/// The records selected in the tables of a tab
-struct SelectedRecords
+/// @brief The records picked in the tables of a tab (`picked`, of each table, from one record on; one table once the user
+/// chose a row, LogTables.pickedIn) as one part: a record picked in both counts once, `max` intervals at most. A table
+/// whose rows were not all walked knows its records up to its last interval only: the part ends there, and the count
+/// is then that of the table with the most (its rows not walked each one record): picks the tables share are not
+/// counted twice
+SharedSelection selectedRecords(const(PickedRecords)[] picked, size_t max)
 {
-    const(Interval)[] records; /// ascending, of the first rows selected
-    size_t count; /// of the records selected: more than `records` has if cut
-}
+    import std.algorithm.comparison : min;
+    import std.algorithm.sorting : sort;
 
-/// The records picked in the tables of a tab (`picked`, of each table), as one list: a record picked in both (a
-/// row chosen in one is picked in the other too) counts once. The rows not read count each
-SelectedRecords selectedRecords(const(PickedRecords)[] picked)
-{
-    import utils.interval_set : IntervalSet;
-
-    IntervalSet records;
-    size_t count;
+    SharedSelection part;
+    Interval[] each;
+    size_t known = size_t.max; // the records before it are all known
+    size_t most; // of the records of one table cut, with its rows not walked
     foreach (ref table; picked)
     {
-        foreach (record; table.records)
-            records.add(record);
-        count += table.unread;
+        each ~= table.records;
+        if (table.unread)
+        {
+            size_t own = table.unread;
+            foreach (interval; table.records)
+                own += interval.length;
+            most = own > most ? own : most;
+        }
+        if (table.hasCurrent && !part.hasCurrent) // of the table chosen last, if one is (pickedIn)
+        {
+            part.hasCurrent = true;
+            part.current = table.current;
+        }
+        if (table.unread)
+            known = min(known, table.records.length ? table.records[$ - 1].last + 1 : 0);
     }
-    foreach (interval; records.intervals)
-        count += interval.length;
-    return SelectedRecords(cast(const(Interval)[]) records.intervals.dup, count);
+    each.sort!((a, b) => a.first < b.first);
+    Interval[] all; // the intervals of both, overlapping and adjacent ones joined
+    foreach (interval; each)
+        if (all.length && interval.first <= all[$ - 1].last + 1)
+            all[$ - 1].last = interval.last > all[$ - 1].last ? interval.last : all[$ - 1].last;
+        else
+            all ~= interval;
+    Interval[] taken;
+    foreach (interval; all)
+    {
+        part.count += interval.length;
+        if (interval.first >= known)
+            continue;
+        if (taken.length < max)
+            taken ~= Interval(interval.first, min(interval.last, known - 1));
+        else
+            part.hasMore = true;
+    }
+    part.intervals = taken;
+    part.hasMore = part.hasMore || known != size_t.max;
+    if (most > part.count)
+        part.count = most;
+    return part;
 }
 
 // A copy of `sets` that shares nothing that changes
@@ -1578,7 +1610,7 @@ final class AppSession
     }
 
     /// Where the records selected in a tab come from: its log tables, asked as the AI clients
-    /// read the tabs shared, for `max` rows of each at most
+    /// read the tabs shared, for `max` intervals of records of each at most
     void setRowsSelected(PickedRecords[] delegate(int docId, size_t max) rowsSelected)
     {
         _rowsSelected = rowsSelected;
@@ -1592,13 +1624,9 @@ final class AppSession
             _mcp.share(on);
     }
 
-    /// The most rows selected in each table of a tab told the AI clients as records: each one
-    /// is a record read (a row of a view is found by its record)
-    enum size_t maxSharedRows = 1000;
-
     /// The tabs as the user shares them with the AI clients: in their order, their filters,
-    /// search and, with `selection`, the records selected (the tables asked for each tab)
-    McpTab[] sharedTabs(bool selection)
+    /// search and the first `selected` intervals of the records selected (the tables asked for each tab; 0: none)
+    McpTab[] sharedTabs(size_t selected)
     {
         import log_core.search_filter : SearchFilter;
 
@@ -1611,14 +1639,30 @@ final class AppSession
                 tab.filters = copyOf(ui.filters.sets); // read on another thread: the rules change here
             if (auto search = cast(const(SearchFilter)) doc.searchFilter)
                 tab.search = search.chips;
+            if (selected)
+                tab.selection = selectedOf(docId, selected);
             all ~= tab;
-            if (!selection)
-                continue;
-            const selected = selectedRecords(_rowsSelected is null ? null : _rowsSelected(idOf(docId), maxSharedRows));
-            all[$ - 1].selected = selected.records;
-            all[$ - 1].selectedCount = selected.count;
         }
         return all;
+    }
+
+    /// @brief The records selected in the tab of the document `id`, `max` intervals at most: its tables walk the rows
+    ///   of those only
+    /// @returns false if there is no such tab
+    bool sharedSelection(uint id, size_t max, out SharedSelection part)
+    {
+        foreach (docId; _tabs.ids)
+            if (docId.toInt == id)
+            {
+                part = selectedOf(docId, max);
+                return true;
+            }
+        return false;
+    }
+
+    private SharedSelection selectedOf(DocumentId docId, size_t max)
+    {
+        return selectedRecords(_rowsSelected is null ? null : _rowsSelected(idOf(docId), max), max);
     }
 
     // The tabs of the session as McpTabs
@@ -1631,24 +1675,15 @@ final class AppSession
             _session = session;
         }
 
-        McpTab[] tabs(bool selection)
+        McpTab[] tabs(size_t selected)
         {
-            return _session.sharedTabs(selection);
+            return _session.sharedTabs(selected);
         }
 
-        uint rememberedLog(string path)
+        bool selection(uint id, size_t max, out SharedSelection part)
         {
-            return idOf(_session.rememberedDocument(path));
+            return _session.sharedSelection(id, max, part);
         }
-    }
-
-    /// The document of the file at `path` that reads it in the format remembered for it (as an open
-    /// of the file asks, FormatRequest.remembered), with a tab or not, not one done for; invalid if
-    /// none. An AI session that opens the file takes it: of several documents of the file (a tab
-    /// moved to another format while a session held the one before), the one the user chose last
-    DocumentId rememberedDocument(string path)
-    {
-        return documentReading(path, FormatRequest.remembered, Tabbed.too);
     }
 
     /// The MCP section of the Settings dialog: the settings as in their file, "enabled" as it
@@ -2184,6 +2219,11 @@ version (unittest)
         size_t first, end;
         size_t itemsCount() nothrow @nogc { return end; }
         bool fetchItem(size_t index, scope ref DocumentItem item) { return false; }
+        bool recordAt(size_t index, out size_t record) nothrow
+        {
+            record = index;
+            return index >= first && index < end;
+        }
         bool positionOf(size_t realIndex, out size_t position)
         {
             position = realIndex;
@@ -3269,27 +3309,6 @@ unittest
     const calls = saveCalls(f.session);
     assert(calls.length && calls[$ - 1].name == "onAttachmentSaved" && calls[$ - 1].docId == cast(int) moved.toInt(),
         "to the panel of the tab, now of the new id");
-}
-
-@("AppSession.rememberedDocument: of the documents of a file, the one of the format remembered for it, tab or not")
-unittest
-{
-    auto f = Fixture.make();
-    const path = testPath("/logs/a.log");
-    assert(!f.session.rememberedDocument(path).isValid, "none open");
-    const id = f.session.openFile(path).docId;
-    f.docOf(path).detected = false;
-    const agent = f.store.hold(id);
-    scope (exit)
-        f.store.release(agent);
-    assert(f.session.rememberedDocument(path) == id);
-
-    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
-    assert(f.store.isOpen(id) && moved != id);
-    assert(f.session.rememberedDocument(path) == moved, "the format the user chose last, not the one before");
-    f.session.closeTab(cast(int) moved.toInt());
-    assert(!f.session.rememberedDocument(path).isValid, "the agent's reads it in a format the user left");
-    assert(!f.session.rememberedDocument(testPath("/logs/b.log")).isValid);
 }
 
 @("AppSession.reopenAs: the format the tab has picked again reads the file anew, not a document of it another holds")
@@ -5155,16 +5174,29 @@ unittest
     assert(f.session.workspaceInfoJson().parseJSON.array.length == 1, "not connected to anew");
 }
 
-@("selectedRecords: the records of both tables in order, one picked in both counted once; the rows not read counted")
+@("selectedRecords: the records of both tables in order, one picked in both counted once; `max` of them; the rows not walked counted")
 unittest
 {
     import std.conv : to;
 
-    const both = selectedRecords([PickedRecords([1, 2, 10]), PickedRecords([10, 30])]);
-    assert(both.records == [Interval(1, 2), Interval(10, 10), Interval(30, 30)] && both.count == 4, both.to!string);
-    const cut = selectedRecords([PickedRecords([0, 1], 8), PickedRecords([1])]);
-    assert(cut.records == [Interval(0, 1)] && cut.count == 10, cut.to!string);
-    assert(selectedRecords(null) == SelectedRecords.init);
+    const both = selectedRecords([PickedRecords([Interval(1, 2), Interval(10, 10)]),
+            PickedRecords([Interval(3, 3), Interval(10, 10), Interval(30, 30)])], 9);
+    assert(both.intervals == [Interval(1, 3), Interval(10, 10), Interval(30, 30)] && both.count == 5 && !both.hasMore,
+        both.to!string);
+    const part = selectedRecords([PickedRecords([Interval(1, 2), Interval(10, 10), Interval(30, 30)])], 1);
+    assert(part.intervals == [Interval(1, 2)] && part.hasMore && part.count == 4, part.to!string);
+    const cut = selectedRecords([PickedRecords([Interval(0, 1)], 8), PickedRecords([Interval(1, 1), Interval(5, 6)])], 9);
+    assert(cut.intervals == [Interval(0, 1)] && cut.hasMore && cut.count == 10,
+        "known up to the last record walked of a table cut; counted as the table that has the most: " ~ cut.to!string);
+    const mirrored = selectedRecords([PickedRecords([Interval(0, 0), Interval(2, 2)], 30),
+            PickedRecords([Interval(0, 0), Interval(2, 2)], 30)], 2);
+    assert(mirrored.count == 32, "the same picks in both tables, cut alike: not counted twice, " ~ mirrored.to!string);
+    assert(selectedRecords(null, 9) == SharedSelection.init);
+    auto current = PickedRecords([Interval(4, 6)]);
+    current.hasCurrent = true;
+    current.current = 6;
+    const withCurrent = selectedRecords([PickedRecords([Interval(4, 6)]), current], 9);
+    assert(withCurrent.hasCurrent && withCurrent.current == 6, "the record of the current row of either table");
 }
 
 @("AppSession: the tabs shared with the AI clients: their order, the one shown, filters, search, the records selected")
@@ -5178,25 +5210,31 @@ unittest
     const a = f.session.openFile("/logs/a.log").docId;
     const b = f.session.openFile("/logs/b.log").docId;
     assert(f.session.startChipSearch(b, `[{"text": "err", "isRegex": false, "matchCase": false}]`) == "");
-    int[] asked;
+    size_t[2][] asked;
     f.session.setRowsSelected((int docId, size_t max) {
-        asked ~= docId;
-        return docId == cast(int) b.toInt ? [PickedRecords([2, 3]), PickedRecords([3])] : null;
+        asked ~= [docId, max];
+        return docId == cast(int) b.toInt ? [PickedRecords([Interval(2, 3)]), PickedRecords([Interval(3, 3)])] : null;
     });
     f.session.setMcpSharing(true);
     assert(mcp.sharing);
 
-    const listed = mcp.tabsShared.tabs(false);
+    const listed = mcp.tabsShared.tabs(0);
     assert(asked.length == 0 && listed.length == 2 && listed[1].path == "/logs/b.log" && listed[1].active,
         "without the records selected: the tables aren't asked");
-    assert(listed[1].search == [SearchChip("err", false, true)] && listed[1].selectedCount == 0);
+    assert(listed[1].search == [SearchChip("err", false, true)] && listed[1].selection.count == 0);
 
-    const tabs = mcp.tabsShared.tabs(true);
+    const tabs = mcp.tabsShared.tabs(20);
     assert(tabs.length == 2 && tabs[0].id == a.toInt && tabs[0].path == "/logs/a.log" && !tabs[0].active);
     assert(tabs[1].active && tabs[1].search == [SearchChip("err", false, true)], "the search of the tab");
-    assert(tabs[0].search.length == 0 && tabs[0].selected.length == 0 && tabs[0].selectedCount == 0);
-    assert(tabs[1].selectedCount == 2, "the records selected, one of them in both tables");
-    assert(asked == [cast(int) a.toInt, cast(int) b.toInt], "the tables asked for each tab");
+    assert(tabs[0].search.length == 0 && tabs[0].selection.intervals.length == 0 && tabs[0].selection.count == 0);
+    assert(tabs[1].selection.count == 2, "the records selected, one of them in both tables");
+    assert(asked == [[cast(size_t) a.toInt, 20], [cast(size_t) b.toInt, 20]], "the tables asked for each tab");
+
+    asked = null;
+    SharedSelection part;
+    assert(mcp.tabsShared.selection(cast(uint) b.toInt, 500, part) && part.intervals == [Interval(2, 3)]);
+    assert(asked == [[cast(size_t) b.toInt, 500]], "one tab asked");
+    assert(!mcp.tabsShared.selection(999, 500, part), "no such tab");
     f.session.setMcpSharing(false);
     assert(!mcp.sharing);
 }

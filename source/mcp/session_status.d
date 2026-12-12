@@ -25,7 +25,7 @@ enum SessionEnd : ubyte
 struct SessionLog
 {
     uint id;
-    string path;
+    string path; // shown: of a file sent in a log, "attachment 4 of log 3" (its file is a copy in the temp folder)
 }
 
 //! What is seen of a session at one moment

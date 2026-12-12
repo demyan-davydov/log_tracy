@@ -1,0 +1,440 @@
+//! The values kept before, as a run reads them back (a field of its task, script_task): a structure of arrays and
+//! objects as it was written (one of plain values packed as JSON: parsed, its caveats going to those of the run),
+//! each set and record of it on its log as it is now (rebound), numbers, times, tables,
+//! windows and texts as they were, a log as a Log of the run (a log let go stops the program as it is read); a set kept with its query read as the records kept and those of the query written
+//! since, one set for the run however many times it is read (KeptQueries)
+module log_script.script_kept;
+
+import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.computed_records : ComputedRecords;
+import log_algebra.record_node : RecordNode;
+import log_algebra.table : Table;
+import log_algebra.value : Moment, RecordRef;
+import log_algebra.value : EngineValue = Value;
+import log_script.script_api : plain, plainNull, records, ScriptRun;
+import log_script.script_kinds : JsMoment, JsWindows, record, table;
+import log_script.script_result : ScriptResult;
+import quickjs_ng : Context, Value;
+import std.typecons : Rebindable;
+
+//! The sets kept as queries a run read (the fields of its task), each read once: a memo both ways between a query
+//! kept (by identity: one field read twice gives one) and the set of the run it was read as. A query cut by a slice is
+//! read as itself: its set is the query, and queryOf gives it back for itself. A set the run returns is kept with the
+//! queries it is built on (queryOf), not with their sets of this run
+package struct KeptQueries
+{
+    //! The steps reading a query adds to it (a union with its numbers kept and the start of what came since):
+    //! a set of a run that read one may be as much deeper than run.limits.setDepth
+    enum steps = 2;
+
+    private Rebindable!(const RecordNode)[const(RecordNode)] _sets; // by the query kept
+    private Rebindable!(const RecordNode)[const(RecordNode)] _queries; // by the set of the run
+
+    //! @returns the set of this run the query kept `query` was read as; null if it was not read yet
+    const(RecordNode) setOf(const RecordNode query)
+    {
+        auto found = query in _sets;
+        return found is null ? null : found.get;
+    }
+
+    //! Notes `set`, the set of this run the query kept `query` is read as
+    void note(const RecordNode query, const RecordNode set)
+    {
+        _sets[query] = set;
+        _queries[set] = query;
+    }
+
+    //! @returns the query kept the set `node` of this run stands for; null if it stands for none
+    const(RecordNode) queryOf(const RecordNode node) const
+    {
+        auto found = node in _queries;
+        return found is null ? null : found.get;
+    }
+
+    //! @returns whether the run read any
+    bool any() const
+    {
+        return _sets.length > 0;
+    }
+}
+
+//! @returns a value kept, or a node of a kept structure, as a value of this run; `op` names its errors (a log closed)
+package Value keptNode(ref Context context, ref ScriptRun run, ref const ScriptResult node, string op)
+{
+    import quickjs_ng;
+
+    if (run.faults.failed || run.stop.requested)
+        return context.make(null); // the run ends by its fault
+    // Those of a string, true or false, an array and an object; a value of the engine carries its own
+    if (node.kind != ScriptResult.Kind.value)
+        run.tally.caveats = run.tally.caveats.join(node.value.caveats);
+    final switch (node.kind)
+    {
+    case ScriptResult.Kind.value:
+        if (node.follows)
+            return keptQuery(context, run, node, op);
+        return keptValue(context, run, node.value, op);
+    case ScriptResult.Kind.text:
+        return context.make(node.text);
+    case ScriptResult.Kind.flag:
+        return context.make(cast(bool) node.flag);
+    case ScriptResult.Kind.log:
+        import log_script.script_logs : JsLog;
+
+        run.logs.outline(node.log, op); // asked now: a log let go stops the program here
+        return run.classes.log.wrap(context, JsLog(node.log));
+    case ScriptResult.Kind.array:
+        auto array = context.newArray();
+        foreach (i, ref item; node.items)
+            array[i] = keptNode(context, run, item, op);
+        return array;
+    case ScriptResult.Kind.object:
+        auto object = context.newObject();
+        foreach (i, ref item; node.items)
+        {
+            auto value = keptNode(context, run, item, op);
+            // Defined, not set: a field named __proto__ is a field
+            const name = node.names[i];
+            const atom = JS_NewAtomLen(context.handle, name.ptr, name.length);
+            if (atom == 0)
+                throw internalError(op);
+            scope (exit)
+                JS_FreeAtom(context.handle, atom);
+            JS_DefinePropertyValue(context.handle, object.raw, atom, JS_DupValue(context.handle, value.raw),
+                JS_PROP_C_W_E);
+        }
+        return object;
+    case ScriptResult.Kind.packedArray:
+    case ScriptResult.Kind.packedObject:
+        // JSON.parse defines the fields as its own, in their order: __proto__ is a field
+        return context.parseJSON(node.json, op);
+    }
+}
+
+private Exception internalError(string op)
+{
+    import log_algebra.core_error : internalFault;
+
+    return internalFault(op, "no memory for the name of a field");
+}
+
+// A set kept with its query, as a set of this run: the records kept, as the log is now, and those of the query written
+// since; a query cut by a slice is found anew (positions move as the log grows). One set for the run however many
+// times it is read
+private Value keptQuery(ref Context context, ref ScriptRun run, ref const ScriptResult kept, string op)
+{
+    import log_algebra.operations : rebound;
+    import std.sumtype : match;
+
+    const query = kept.query.get;
+    if (auto made = run.queries.setOf(query))
+        return records(context, run, made);
+    const set = kept.value.value.match!((const ComputedRecords s) => s, (_) => ComputedRecords.init);
+    // its log as it was: a log read anew since is an error, as for a set kept as a list. The caveats
+    // kept are of all its program asked: the query gives its own, of the records it reads now
+    auto now = rebound(run.logs, Caveated!ComputedRecords(set, Caveats.init), op);
+    Rebindable!(const RecordNode) node = query; // a query cut by a slice is found anew as it is
+    if (!query.sliced)
+    {
+        // decided by the query: what came since is read. Its numbers are of the values kept, not made for the run:
+        // a set of the run copies them (computed whole: records) and is held then
+        now.caveats.undecided = false;
+        node = RecordNode.unite(RecordNode.of(now.value, now.caveats),
+            RecordNode.tailOf(query, set.reading.snapshot));
+    }
+    run.queries.note(query, node);
+    return records(context, run, node);
+}
+
+// A value of the engine kept, as a value of this run
+private Value keptValue(ref Context context, ref ScriptRun run, ref const EngineValue stored, string op)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.operations : rebound, reboundRecord;
+    import log_algebra.spans : SpanSet;
+    import log_algebra.time_windows : TimeWindows;
+    import log_algebra.table : NoValue;
+    import log_algebra.value : Number, Real, Scalar;
+    import log_script.script_kinds : spans;
+    import std.sumtype : match;
+
+    return stored.value.match!(
+        (const ComputedRecords set) => records(context, run, rebound(run.logs,
+            Caveated!ComputedRecords(set, stored.caveats), op)),
+        (const Scalar scalar) => scalar.match!((const Number n) => plain(context, run, cast(double) n.value,
+            stored.caveats), (const Real r) => plain(context, run, r.value, stored.caveats),
+            (const Moment m) => run.classes.moment.wrap(context, JsMoment(Caveated!Moment(m, stored.caveats))),
+            (const RecordRef r) => record(context, run, reboundRecord(run.logs,
+                Caveated!RecordRef(r, stored.caveats), op)),
+            (const NoValue _) => plainNull(context, run, stored.caveats),
+            (_) => context.make(null)),
+        (const Table t) => table(context, run, rebound(run.logs, Caveated!Table(t, stored.caveats), op)),
+        (const SpanSet s) => spans(context, run, rebound(run.logs, Caveated!SpanSet(s, stored.caveats), op)),
+        (const TimeWindows w) => run.classes.windows.wrap(context, JsWindows(Caveated!TimeWindows(w, stored.caveats))));
+}
+
+version (unittest)
+{
+    import log_script.script_error : ScriptErrorKind;
+    import log_script.script_limits : ScriptLimits;
+    import log_script.script_run;
+    import log_script.script_api : logcatTime;
+    import log_script.script_stop : ScriptStop;
+    import core.time : seconds;
+    import std.algorithm.searching : canFind;
+}
+
+version (unittest)
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.caveats : Caveats;
+    import log_algebra.core_error : internalFault;
+    import log_algebra.value : Datum, Number, Real, Scalar;
+    import log_script.script_run : testHost;
+    import log_script.script_task : taskOf;
+
+    // What a program of the test logs found: a set of log 1, the Net records 0 and 1
+    private EngineValue keptNet()
+    {
+        return run(`return openLogById(1).records().where(col("tag").eq("Net"));`).value;
+    }
+
+    // The task of the fields `kept`
+    private TaskHost fieldsOf(EngineValue[string] kept)
+    {
+        ScriptResult[string] fields;
+        foreach (name, value; kept)
+            fields[name] = ScriptResult.of(value);
+        return taskOf(fields);
+    }
+
+    // A program run in a task of the fields `kept`
+    private ScriptOutcome runSaved(string code, EngineValue[string] kept, ScriptLimits limits = ScriptLimits.init)
+    {
+        return run(code, limits, 10.seconds, null, fieldsOf(kept));
+    }
+}
+
+@("keptNode: a value kept, read by a program: a set as the log is now, narrowed, counted, sliced")
+unittest
+{
+    auto kept = ["errors": keptNet()];
+    assert(recordsOf(runSaved(`return task.errors;`, kept)) == [0, 1], "no openLogById(1).records() in this program");
+    assert(numberOf(runSaved(`return task.errors.count();`, kept)) == 2);
+    assert(recordsOf(runSaved(`return task.errors.where(col("level").eq("warn"));`, kept)) == [1]);
+    assert(recordsOf(runSaved(`return task.errors.slice(1, 5);`, kept)) == [1]);
+    assert(recordsOf(runSaved(`return task.errors.where(text(re("retry")));`, kept)) == [1]);
+}
+
+@("keptNode: a set kept joined with a set of this program")
+unittest
+{
+    auto kept = ["net": keptNet()];
+    enum disk = `openLogById(1).records().where(col("tag").eq("Disk"))`;
+    assert(recordsOf(runSaved(`return task.net.union(` ~ disk ~ `);`, kept)) == [0, 1, 2, 3]);
+    assert(recordsOf(runSaved(`return openLogById(1).records().difference(task.net);`, kept)) == [2, 3]);
+    assert(recordsOf(runSaved(`return task.net.intersection(openLogById(1).records().after(0));`, kept)) == [1]);
+}
+
+@("keptNode: a number, its caveats kept with the answer")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    auto kept = ["n": EngineValue(Datum(Scalar(Number(42))), trimmed)];
+    const answer = runSaved(`return task.n + 1;`, kept);
+    assert(numberOf(answer) == 43 && answer.value.caveats.trimmed == [DocumentId(2)]);
+}
+
+@("keptNode: an array and an object give their caveats back")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    ScriptResult object = ScriptResult.objectOf(["any"], [ScriptResult.of(true)]);
+    ScriptResult array = ScriptResult.arrayOf([object]);
+    object.value.caveats = trimmed;
+    array.value.caveats = trimmed;
+    foreach (kept; [object, array])
+    {
+        const outcome = run(`return task.x;`, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]));
+        assert(outcome.ok && outcome.result.value.caveats.trimmed == [DocumentId(2)], outcome.error.message);
+    }
+}
+
+@("keptNode: a packed field is read as the arrays, objects, numbers and texts written, the names in their order")
+unittest
+{
+    import log_algebra.value : Real;
+    import log_algebra.table : NoValue;
+
+    auto number(long n) => ScriptResult.of(EngineValue(Datum(Scalar(Number(n)))));
+    auto inner = ScriptResult.objectOf(["b", "a", "__proto__"], [number(1), ScriptResult.of("x\"\n"),
+        number(2)]);
+    auto kept = ScriptResult.arrayOf([inner, ScriptResult.of(true),
+        ScriptResult.of(EngineValue(Datum(Scalar(NoValue())))),
+        ScriptResult.of(EngineValue(Datum(Scalar(Real(0.5))))), ScriptResult.arrayOf(null)]).packed;
+    assert(kept.kind == ScriptResult.Kind.packedArray);
+    const code = `const x = task.x; const o = x[0];
+        return Object.keys(o).join() === "b,a,__proto__" && o.b === 1 && o.a === "x\"\n" && o.__proto__ === 2
+            && Object.getPrototypeOf(o) === Object.prototype && x[1] === true && x[2] === null && x[3] === 0.5
+            && Array.isArray(x[4]) && x[4].length === 0 && x.length === 5 ? 1 : 0;`;
+    assert(numberOf(run(code, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]))) == 1);
+    auto object = ScriptResult.objectOf(["n"], [number(3)]).packed;
+    assert(numberOf(run(`return task.o.n;`, ScriptLimits.init, 10.seconds, null, taskOf(["o": object]))) == 3);
+}
+
+@("keptNode: a packed field gives its caveats back; read alone, it is not written; changed in place, it is")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    auto kept = ScriptResult.arrayOf([ScriptResult.of(EngineValue(Datum(Scalar(Number(1))), trimmed))]).packed;
+    assert(kept.kind == ScriptResult.Kind.packedArray);
+    const read = run(`return task.x[0] + 1;`, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]));
+    assert(numberOf(read) == 2 && read.value.caveats.trimmed == [DocumentId(2)]);
+    assert(read.writes.writes.length == 0, "read alone");
+    const pushed = run(`task.x.push(2); return 0;`, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]));
+    assert(pushed.ok && pushed.writes.writes.length == 1 && pushed.writes.writes[0].value.items.length == 2);
+}
+
+@("keptNode: the numbers of a packed field are the same doubles read back, -0 a zero (a guard of the JSON written)")
+unittest
+{
+    auto fraction(double n) => ScriptResult.of(EngineValue(Datum(Scalar(Real(n)))));
+    auto kept = ScriptResult.arrayOf([fraction(0.1), fraction(1.0 / 3), fraction(-2.5e-300), fraction(1e300),
+        fraction(1.7976931348623157e308), fraction(double.min_normal), fraction(123456.789)]).packed;
+    assert(kept.kind == ScriptResult.Kind.packedArray);
+    const code = `const x = task.x; return x[0] === 0.1 && x[1] === 1 / 3 && x[2] === -2.5e-300 && x[3] === 1e300
+        && x[4] === Number.MAX_VALUE && x[5] === 2.2250738585072014e-308 && x[6] === 123456.789 ? 1 : 0;`;
+    assert(numberOf(run(code, ScriptLimits.init, 10.seconds, null, taskOf(["x": kept]))) == 1, kept.json);
+    const zero = run(`task.z = [-0]; return 0;`, ScriptLimits.init, 10.seconds, null, taskOf(null));
+    assert(zero.ok && zero.writes.writes[0].value.packed.json == `[0]`);
+}
+
+@("keptNode: a field a program writes after reading a log with caveats (a stream trimmed) is packed, its caveats kept")
+unittest
+{
+    const written = run(`task.x = [openLogById(2).records().count(), {a: "b"}]; return 0;`, ScriptLimits.init,
+        10.seconds, null, taskOf(null));
+    assert(written.ok && written.writes.writes.length == 1, written.error.message);
+    const value = written.writes.writes[0].value;
+    assert(value.items[0].value.caveats.trimmed.length == 1, "each number has the caveats of the run");
+    const packed = value.packed;
+    assert(packed.kind == ScriptResult.Kind.packedArray && packed.value.caveats.trimmed.length == 1, packed.json);
+}
+
+@("keptNode: a string of a program with a lone surrogate is kept unpacked and read back as it was")
+unittest
+{
+    const written = run(`task.x = ["\uD800", "ok"]; return 0;`, ScriptLimits.init, 10.seconds, null, taskOf(null));
+    assert(written.ok, written.error.message);
+    auto packed = written.writes.writes[0].value.packed;
+    assert(packed.kind == ScriptResult.Kind.array && packed.items[0].kind == ScriptResult.Kind.text, "not UTF-8");
+    const read = run(`return task.x[0] === "\uD800" && task.x[1] === "ok" ? 1 : 0;`, ScriptLimits.init, 10.seconds,
+        null, taskOf(["x": packed]));
+    assert(numberOf(read) == 1);
+}
+
+@("keptNode: the log of a set is asked of the evaluation of the run, once; a program may read two values")
+unittest
+{
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto t = TestEvaluation(testStores());
+    auto kept = keptNet();
+    const outcome = runScript(`return task.a.count() + task.b.count();`,
+        testHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["a": kept, "b": kept])));
+    assert(numberOf(outcome) == 4 && t.logs.opened[DocumentId(1)] == 1);
+}
+
+@("keptNode: a field gone since the run began is a wrong argument the program may catch, named by the field")
+unittest
+{
+    import log_algebra.core_error : badArgument;
+
+    auto gone = TaskHost(() => ["errors"], delegate ScriptResult(string name) {
+        throw badArgument("task." ~ name, "the field is gone", "write it again");
+    });
+    assert(numberOf(run(`try { task.errors; } catch (e) { return e.where === "task.errors" && e.hint ? 1 : 0; } return 2;`,
+        ScriptLimits.init, 10.seconds, null, gone)) == 1);
+    const missing = errorOf(run(`return task.errors;`, ScriptLimits.init, 10.seconds, null, gone));
+    assert(missing.kind == ScriptErrorKind.badArgument && missing.where == "task.errors", missing.message);
+}
+
+@("keptNode: a set of a log read anew since it was kept is a log closed, whatever the program catches")
+unittest
+{
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto t = TestEvaluation(testStores());
+    t.logs.readAnew(DocumentId(1));
+    auto kept = keptNet();
+    const stale = errorOf(runScript(`try { task.errors; } catch (e) {} return 1;`,
+        testHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["errors": kept]))));
+    assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "task.errors" && stale.hint.length, stale.message);
+}
+
+@("keptNode: a fault of the lookup ends the program past every catch")
+unittest
+{
+    auto fault = run(`try { task.a; } catch (e) {} return 1;`, ScriptLimits.init, 10.seconds, null,
+        TaskHost(() => ["a"], delegate ScriptResult(string name) { throw internalFault("task.a", "broken"); }));
+    const error = errorOf(fault);
+    assert(error.kind == ScriptErrorKind.internal && error.message == "broken", error.message);
+}
+
+@("keptNode: the sets it gives count in the memory of values")
+unittest
+{
+    ScriptLimits limits;
+    limits.valueBytes = 64;
+    const error = errorOf(runSaved(`return [task.a, task.b, task.c, task.d].length;`,
+        ["a": keptNet(), "b": keptNet(), "c": keptNet(), "d": keptNet()], limits));
+    assert(error.kind == ScriptErrorKind.memory, error.message);
+}
+
+@("keptNode: a time, a fraction, a table as they were kept, with their caveats")
+unittest
+{
+    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    auto kept = ["t": EngineValue(Datum(Scalar(Moment(logcatTime(120)))), trimmed),
+        "f": run(`return 2.5;`).value, "rows": run(`return openLogById(1).records().materialize(["tag"]);`).value];
+    const elapsed = runSaved(`return openLogById(1).records().lastTimeUtc() - task.t;`, kept);
+    assert(numberOf(elapsed) == 3 && elapsed.value.caveats.trimmed == [DocumentId(2)]);
+    assert(scalarOf!Moment(runSaved(`return task.t;`, kept)).ns == logcatTime(120));
+    assert(fractionOf(runSaved(`return task.f * 2;`, kept)) == 5);
+    assert(tableOf(runSaved(`return task.rows.slice(1, 1);`, kept)).rowCount == 1);
+}
+
+@("keptNode: a table of sets as the log is now: its groups read; read anew is a log closed")
+unittest
+{
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto kept = ["groups": run(`return openLogById(1).records().groupBy("tag");`).value];
+    assert(recordsOf(runSaved(`return task.groups.at(1).records;`, kept)) == [2, 3]);
+    assert(recordsOf(runSaved(`return task.groups.at(0).records.where(col("level").eq("warn"));`, kept)) == [1]);
+    auto t = TestEvaluation(testStores());
+    t.logs.readAnew(DocumentId(1));
+    auto groups = kept["groups"];
+    const stale = errorOf(runScript(`try { task.groups; } catch (e) {} return 1;`,
+        testHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["groups": groups]))));
+    assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "task.groups", stale.message);
+}
+
+@("keptNode: a record as the log is now: read anew is a log closed; gone from the head of a stream, null and marked")
+unittest
+{
+    import log_algebra.evaluation : TestEvaluation;
+
+    auto kept = ["r": run(`return openLogById(1).records().at(2);`).value];
+    assert(scalarOf!RecordRef(runSaved(`return task.r;`, kept)).record == 2);
+    auto t = TestEvaluation(testStores());
+    t.logs.readAnew(DocumentId(1));
+    const stale = errorOf(runScript(`try { task.r; } catch (e) {} return 1;`,
+        testHost(t.evaluation, new ScriptStop(10.seconds), 0, fieldsOf(["r": kept["r"]]))));
+    assert(stale.kind == ScriptErrorKind.logClosed && stale.where == "task.r", stale.message);
+
+    const stream = scalarOf!RecordRef(run(`return openLogById(2).records().at(0);`));
+    auto gone = ["g": EngineValue(Datum(Scalar(RecordRef(stream.log, stream.record - 1))))];
+    const none = runSaved(`return task.g;`, gone);
+    assert(isNone(none) && none.value.caveats.trimmed == [DocumentId(2)]);
+}
