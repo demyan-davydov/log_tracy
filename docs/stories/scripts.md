@@ -4295,7 +4295,24 @@ tab…» только по `shown`, иначе «no tab of the user has log N» 
 
 Сделано по плану, по коммиту на пункт: п. 4 — `mcp/log_texts` (`77fdc8ca`); п. 3 — `ScriptRun.host`, без
 `ScriptSession` (`9a7191d5`); п. 1 — `ScriptTasks` закрывает задачу целиком, `ReleaseLogs` (`13cd75e1`); п. 2 —
-`mcp/id_history` (этот коммит). Отличий от плана нет. Замечено: тест `run_script` «a log sent in a log sent in a log
+`mcp/id_history` (`05e21a30`). Отличие от плана: `//!` модуля `mcp/logs` по пп. 1 и 2 не был обновлен (поправлено
+после ревью, ниже). Замечено: тест `run_script` «a log sent in a log sent in a log
 opens» один раз упал («log 2 has no attachments»: средний лог еще грузился), затем прошел четыре раза подряд — гонка
 загрузки в самом тесте, не в правке; не исправлен. 3698 D-тестов, JS-тесты, проверка `.ai`, отладочная сборка,
-`mcp-smoke` — зеленые.
+`mcp-smoke` — зеленые. Тесты до правки: новые тесты `ScriptTasks` (п. 1) написаны первыми и до правки не
+собирались (новый конструктор с `ReleaseLogs`); тест «null» до правки упасть не мог — это защита на будущее; тест
+`IdHistory` написан вместе с модулем.
+
+После ревью переделок (правила, архитектура, ясность; красных флагов нет) исправлено:
+- оставшаяся обратная ссылка вкладок на `SessionLogs` (замыкание на `onStore`) убрана: поток хранилища сессии и
+  отказ — `mcp/session_store` (`SessionStore`, `StoreRefused`); `LogSession` делает `SessionStore`, `IdHistory`,
+  `SessionTabs` и отдает их `SessionLogs` (у тестов — второй конструктор, делающий части сам);
+- тексты «почему id не лог» — одна функция `pastText` в `mcp/log_texts`, вместо повтора в `mcp/logs` и
+  `mcp/session_tabs`;
+- `//!` модуля `mcp/logs`, `@param owner` у `open`, `take`, `openAttachedLog` (задача с идущим запуском, здесь не
+  проверяется), устаревший `@throws` «`owner` was let go», контракт `ReleaseLogs` (раз на задачу, вне замка);
+- `Closed.fields` → `fieldsReleased`; комментарии в `log_session` и `script_run`; мертвые импорты;
+- порядок замков (`IdHistory` — лист, `ScriptTasks` зовет `release` вне замка) в `architecture.md`; нестабильный
+  тест — в `docs/backlog.md`.
+
+Отклонено: сузить `SessionLogs.release` до `package` — инструменты сессии в том же пакете, не дает ничего.

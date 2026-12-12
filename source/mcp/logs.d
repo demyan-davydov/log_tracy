@@ -5,11 +5,17 @@
 //! opens a file (open) or takes a document by its id (take): a log of another task, or the document of a tab of the
 //! user while the user shares the state of the app (mcp/app_state), or opens a file sent in a log of the session as a
 //! log (openAttachedLog: written to a file of the session, mcp/attachment_files, the log knowing where it came from,
-//! AttachedFrom); nothing is taken otherwise. A log is held until every task that holds it is closed (release):
+//! AttachedFrom); nothing is taken otherwise. A log is held until every task that holds it is closed (release,
+//! called by mcp/script_tasks alone, once no run of the task goes on: none opens or takes a log after, which nothing
+//! here checks):
 //! sharing tells the model what the user has open, not which documents a task may keep, so sharing off lets nothing
 //! go; the file of an attachment goes with its log. The tabs are read by mcp/session_tabs (userTabs), on the same
 //! store's thread; a log is looked at here without holding it (look, for findings). The files sent in a log are read
-//! of a log of the session only (attachments, openAttachments).
+//! of a log of the session only (attachments, openAttachments). Why an id the model gives is no log of the session
+//! is what happened to it last (mcp/id_history, one object with the tabs: the logs let go written here, the tabs
+//! shown there), said in the words of mcp/log_texts (pastText). The store's thread is the session's
+//! (mcp/session_store), shared with the tabs too; the session makes all three and gives them here, and the tabs know
+//! nothing of SessionLogs.
 //! That a log was read anew is said once (markSaid, in the words of mcp/log_texts).
 module mcp.logs;
 
@@ -25,12 +31,13 @@ import domain.attachment_kind : AttachmentKind;
 import mcp.attachment_files : AttachmentFiles;
 public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of SessionLogs get of it
 import mcp.attachment_files : attachedName;
-import mcp.log_texts : attachedText, goesOn, renumberedNote, sendingText;
-import mcp.id_history : IdEvent, IdHistory;
+import mcp.log_texts : attachedText, goesOn, pastText, renumberedNote, sendingText;
+import mcp.id_history : IdHistory;
 import mcp.session_tabs : SessionTabs;
 import mcp.session : ToolError, ToolResult;
 import mcp.session_status : SessionLog;
-import mcp.store_thread : StoreThread, StoreUnavailable;
+import mcp.session_store : SessionStore, StoreRefusal, StoreRefused;
+import mcp.store_thread : StoreThread;
 import mcp.task_id : TaskId;
 import log_core.stream_address : isStreamAddress, sourceStamp;
 import utils.file_stamp : FileStamp, fileStamp;
@@ -47,26 +54,6 @@ struct Numbering
     size_t firstRecord;
 }
 
-//! Why the store's thread didn't serve a call of the session (StoreRefused)
-enum StoreRefusal
-{
-    busy, /// the app was busy past the budget of the work: another try may work
-    stopping, /// the session ends
-    cancelled, /// the call itself was cancelled while it waited
-}
-
-//! The store's thread didn't serve a call of the session: the work was never done
-final class StoreRefused : ToolError
-{
-    StoreRefusal why;
-
-    this(StoreRefusal why, string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
-    {
-        super(msg, file, line);
-        this.why = why;
-    }
-}
-
 //! @brief The logs of one session. Thread-safe: the calls of a session run on threads of
 //! their own. The store only through the StoreThread, its own lock held meanwhile: the
 //! store's thread calls nothing of it but closeAll() after refuse(), or it would wait for a
@@ -78,9 +65,8 @@ final class SessionLogs
     import utils.interval_set : Interval;
 
     private Mutex _lock; // over the logs of the session: every public call
-    private shared bool _refused; // the session ends: calls waiting for the store's thread are refused
     private DocumentStore _store;
-    private StoreThread _thread;
+    private SessionStore _served; // the store's thread for the calls of the session, shared with the tabs
     private OpenDocument _open;
     private AttachmentFiles _files; // where openAttachedLog writes the files; null: it opens none
     private MonoTime delegate() _now;
@@ -105,31 +91,38 @@ final class SessionLogs
         AttachedFrom from; // of a file sent in a log: where it came from; its path is the file written, removed with it
     }
 
-    //! @param state - of the app, with the tabs of the window; null: none
+    //! @param served - the store's thread of the session, the one `tabs` reads the window on
+    //! @param tabs - of the user, read here and taken (take)
+    //! @param history - of the ids of the session, shared with `tabs`: the logs let go are written there
     //! @param files - where the files sent in logs opened as logs are written (openAttachedLog); null: none are
-    this(DocumentStore store, StoreThread thread, OpenDocument open, MonoTime delegate() now = null,
-        AppState state = null, AttachmentFiles files = null)
+    this(DocumentStore store, SessionStore served, OpenDocument open, SessionTabs tabs, IdHistory history,
+        MonoTime delegate() now = null, AttachmentFiles files = null)
     {
         _store = store;
         _files = files;
-        _thread = thread;
+        _served = served;
         _open = open;
-        _history = new IdHistory;
-        _tabs = new SessionTabs(state, store, (scope void delegate() work, scope bool delegate() cancelled) {
-            onStore(work, cancelled);
-        }, _history);
+        _history = history;
+        _tabs = tabs;
         _now = now !is null ? now : () => MonoTime.currTime;
         _lock = new Mutex;
     }
 
-    //! @brief The session ends: every call waiting for the store's thread, and every later
-    //! one, is refused with a tool error at once (the thread that ends the session may be the
-    //! store's: it couldn't run them while it waits for them); closeAll still runs
+    //! @brief ditto, with a store's thread, tabs of `state` (null: none) and a history of their own: a session whose
+    //! parts no one else is given (the tests)
+    this(DocumentStore store, StoreThread thread, OpenDocument open, MonoTime delegate() now = null,
+        AppState state = null, AttachmentFiles files = null)
+    {
+        auto served = new SessionStore(thread);
+        auto history = new IdHistory;
+        this(store, served, open, new SessionTabs(state, store, served, history), history, now, files);
+    }
+
+    //! @brief The session ends: every call waiting for the store's thread, and every later one, is refused with a tool
+    //! error at once (SessionStore.refuse); closeAll still runs
     void refuse() nothrow @nogc
     {
-        import core.atomic : atomicStore;
-
-        atomicStore(_refused, true);
+        _served.refuse();
     }
 
     //! @brief Opens the log at `path` for the task `owner`, as asked: its format detected (`formatId` null), or the
@@ -137,6 +130,7 @@ final class SessionLogs
     //! read so already (a tab of the window, a log of another task; not one done for) is taken instead of reading
     //! the file again: what a program gets is the same either way. The log is held until every task that holds it is
     //! let go (release)
+    //! @param owner - a task with a run going (ScriptTasks.begin .. end): it is not let go meanwhile; not checked here
     //! @param path - absolute and normalized: as a model's path is resolved
     //!   (mcp/arguments.resolvePath); a file, or a file of an archive by its path in it
     //!   (utils/archive/archive_path), never a stream
@@ -174,7 +168,7 @@ final class SessionLogs
         DocumentHold hold;
         uint generation;
         Exception failure;
-        onStore({
+        _served.run({
             Document doc;
             bool stored;
             try
@@ -203,11 +197,12 @@ final class SessionLogs
     //! file, its format detected (`formatId` null) or picked. The same file of the same reading of the parent (its
     //! generation) in the same format is one log: a later call, of this task or another, takes it; another format is
     //! another log, as open opens a file in another format. The file goes with the log (release)
+    //! @param owner - a task with a run going (ScriptTasks.begin .. end): it is not let go meanwhile; not checked here
     //! @param cancelled - stops the writing (nothing is left) and the waits for the store's thread
     //! @throws NoSuchLog if `parent` is no log of the session; StoreRefused if the store's thread didn't serve or the
     //!   call was cancelled (the writing too); ToolError if the file is not in it, is still sending, can't be read (its
     //!   start is not in the log), is an archive (told by its first bytes: it isn't written whole) or a log no format
-    //!   reads, the parent was read anew meanwhile, or `owner` was let go
+    //!   reads, or the parent was read anew meanwhile
     LogInfo openAttachedLog(uint parent, size_t file, string formatId, TaskId owner,
         scope bool delegate() cancelled = null)
     {
@@ -339,6 +334,7 @@ final class SessionLogs
 
     //! @brief The document `id` for the task `owner`, exactly that one: a log a task of the session holds, or the
     //! document of a tab of the user while the user shares the state of the app. Held as open holds it
+    //! @param owner - a task with a run going (ScriptTasks.begin .. end): it is not let go meanwhile; not checked here
     //! @throws NoSuchLog if it is neither, saying what happened to it
     LogInfo take(uint id, TaskId owner, scope bool delegate() cancelled = null)
     {
@@ -450,7 +446,7 @@ final class SessionLogs
         scope (exit)
             _lock.unlock();
         Numbering[uint] found;
-        onStore({
+        _served.run({
             foreach (id; ids)
             {
                 const docId = DocumentId(id);
@@ -634,7 +630,7 @@ final class SessionLogs
         if (isStreamAddress(path))
             return 0;
         DocumentId id;
-        onStore({
+        _served.run({
             id = _store.findBySourcePath(path, (DocumentId found) {
                 auto doc = _store.doc(found);
                 return !doc.state.doneFor && (choice.isSet ? doc.formatChoice.id == choice.id : doc.formatDetected);
@@ -650,7 +646,7 @@ final class SessionLogs
             }
         DocumentHold hold;
         uint generation;
-        onStore({
+        _served.run({
             hold = _store.hold(id);
             if (hold.isValid)
                 generation = _store.generation(id);
@@ -672,7 +668,7 @@ final class SessionLogs
         bool taken;
         DocumentHold hold;
         uint generation;
-        onStore({
+        _served.run({
             if (!_tabs.tabOnStore(DocumentId(id), found))
                 return;
             hold = _store.hold(DocumentId(id));
@@ -699,7 +695,7 @@ final class SessionLogs
         bool found;
         LogInfo info;
         if (_tabs.sharing)
-            onStore({
+            _served.run({
                 SharedTab tab;
                 if (!_tabs.tabOnStore(DocumentId(id), tab))
                     return;
@@ -726,8 +722,6 @@ final class SessionLogs
     // `entry` is read only: the caller takes it out of _logs
     private void letGo(const ref Entry entry)
     {
-        import core.atomic : atomicLoad;
-
         auto hold = entry.hold;
         const file = entry.from.isSet ? entry.path : null;
         auto files = _files;
@@ -745,10 +739,7 @@ final class SessionLogs
             }
         }
 
-        try
-            _thread.run({ close(); }, () => atomicLoad(_refused));
-        catch (StoreUnavailable)
-            _thread.later(&close);
+        _served.runOrLater(&close);
     }
 
     // The logs now to onChanged; under the lock
@@ -785,30 +776,8 @@ final class SessionLogs
         import std.algorithm.iteration : map;
         import std.format : format;
 
-        const last = _history.last(id);
-        final switch (last.kind)
-        {
-        case IdEvent.Kind.released:
-            if (last.from.isSet)
-                return new NoSuchLog(id, format!("log %s (%s) was let go when task \"%s\" was closed; open it "
-                    ~ "again from its log: openLogById(%s).openAttachment(%s)")(id, attachedText(last.from),
-                    last.task, last.from.parent.toInt, last.from.file));
-            return new NoSuchLog(id, format!"log %s was let go when task \"%s\" was closed; %s"(id, last.task,
-                isStreamAddress(last.path) ? "a stream is taken again from a tab of the user (list_tabs, openLogById)"
-                : "open it again by its path"));
-        case IdEvent.Kind.ended:
-            return new NoSuchLog(id, format!"log %s was let go: the session ended"(id));
-        case IdEvent.Kind.shown: // a tab no more (reopened in another format, or closed), or the tabs not shared now
-            import mcp.app_state : askToShare;
-
-            if (!_tabs.sharing)
-                return new NoSuchLog(id, format!("log %s was the user's tab of %s as list_tabs showed it; the user's tabs "
-                    ~ "are not shared with you now: to take it, %s")(id, last.path, askToShare));
-            return new NoSuchLog(id, format!"log %s was the user's tab of %s, no longer a tab: see list_tabs"(id,
-                last.path));
-        case IdEvent.Kind.none:
-            break;
-        }
+        if (const past = pastText(id, _history.last(id), _tabs.sharing))
+            return new NoSuchLog(id, past);
         if (_tabs.canShare && !_tabs.sharing) // a tab the model saw elsewhere, or guessed: it cannot be told apart
         {
             import mcp.app_state : askToShare;
@@ -823,30 +792,12 @@ final class SessionLogs
             _logs.map!(e => e.hold.docId.toInt)));
     }
 
-    // Runs `work` on the store's thread; a refusal is a tool error (StoreRefused), the work not
-    // done. `cancelled`: of the call, checked while it waits; null: never
-    private void onStore(scope void delegate() work, scope bool delegate() cancelled = null)
-    {
-        import core.atomic : atomicLoad;
-
-        try
-            _thread.run(work, () => atomicLoad(_refused) || (cancelled !is null && cancelled()));
-        catch (StoreUnavailable)
-        {
-            if (atomicLoad(_refused))
-                throw new StoreRefused(StoreRefusal.stopping, "the session is stopping: the call was cancelled");
-            if (cancelled !is null && cancelled())
-                throw new StoreRefused(StoreRefusal.cancelled, "the call was cancelled");
-            throw new StoreRefused(StoreRefusal.busy, "the app is busy and didn't answer in time: try again in a moment");
-        }
-    }
-
     // A snapshot of the log: its document read on the store's thread
     private LogInfo infoOf(ref Entry entry, scope void delegate(Document) alsoThere = null,
         scope bool delegate() cancelled = null)
     {
         auto info = LogInfo(entry.hold.docId, entry.path);
-        onStore({
+        _served.run({
             auto doc = _store.doc(entry.hold.docId);
             if (alsoThere !is null)
                 alsoThere(doc); // first: the state then counts what it took
@@ -1204,7 +1155,7 @@ version (unittest)
     // A store thread the test makes refuse: run on the spot otherwise
     private final class RefusingStoreThread : StoreThread
     {
-        import mcp.store_thread : StoreStopping;
+        import mcp.store_thread : StoreStopping, StoreUnavailable;
 
         bool refusing, stopping;
         int busyTimes; // the next runs refused as busy

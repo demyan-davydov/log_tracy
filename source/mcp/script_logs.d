@@ -137,7 +137,8 @@ final class ScriptLogs : TabHost, AttachmentHost
     private T served(T)(DocumentId log, scope T delegate() ask)
     {
         import log_algebra.core_error : internalFault, logClosed;
-        import mcp.logs : NoSuchLog, StoreRefused;
+        import mcp.logs : NoSuchLog;
+        import mcp.session_store : StoreRefused;
 
         enum where = "logs"; // the evaluation names the operation that asked
         try
@@ -151,10 +152,10 @@ final class ScriptLogs : TabHost, AttachmentHost
     }
 
     // A store that didn't serve `where`, as the engine says it: cancelled, to run again if it was busy
-    private static Exception unserved(string where, imported!"mcp.logs".StoreRefused e)
+    private static Exception unserved(string where, imported!"mcp.session_store".StoreRefused e)
     {
         import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
-        import mcp.logs : StoreRefusal;
+        import mcp.session_store : StoreRefusal;
 
         return new CoreException(CoreError(CoreErrorKind.cancelled, where, e.msg,
             e.why == StoreRefusal.busy ? "run the program again in a moment" : null));
@@ -369,7 +370,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     private T asked(T)(string where, string usage, scope T delegate() ask)
     {
         import log_algebra.core_error : badArgument;
-        import mcp.logs : StoreRefused;
+        import mcp.session_store : StoreRefused;
         import mcp.session : ToolError;
 
         try

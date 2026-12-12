@@ -114,7 +114,8 @@ struct LogWaits
     private Nullable!bool look(DocumentId log, Nullable!size_t records, Nullable!uint readGeneration)
     {
         import log_algebra.core_error : badArgument, CoreError, CoreErrorKind, CoreException, logClosed;
-        import mcp.logs : NoSuchLog, StoreRefusal, StoreRefused;
+        import mcp.logs : NoSuchLog;
+        import mcp.session_store : StoreRefusal, StoreRefused;
 
         LogInfo info;
         try

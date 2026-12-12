@@ -3,7 +3,7 @@
 //! of one (rules, selection, anchors, for tab(id) of a program). Reading a tab takes nothing: a task takes its log
 //! through SessionLogs (take). The ids it shows as tabs are written to the history of the ids of the session
 //! (mcp/id_history), to say of one that is a tab no more that it was. Every read of the window runs on the store's
-//! thread, as SessionLogs runs it.
+//! thread of the session (mcp/session_store), shared with SessionLogs; it knows nothing of SessionLogs.
 module mcp.session_tabs;
 
 import domain.document : Document;
@@ -12,6 +12,8 @@ import domain.document_store : DocumentStore;
 import log_core.rule_filter : FilterSet;
 import mcp.app_state : AppState, SharedSelection, SharedTab;
 import mcp.id_history : IdEvent, IdHistory;
+import mcp.log_texts : pastText;
+import mcp.session_store : SessionStore;
 import mcp.log_info : LogInfo, NoSuchLog, NotShared;
 
 //! A tab of the user with its log as the session would have it (list)
@@ -21,10 +23,6 @@ struct TabInfo
     LogInfo info; // its log as the session would have it: `elapsed` is 0
     size_t[] anchors; // the records of its anchors (Document.exportAnchors), in no order
 }
-
-//! Runs `work` on the store's thread for the session (SessionLogs.onStore): a refusal is a tool error, the work not
-//! done; `cancelled` of the call, checked while it waits (null: never)
-alias StoreRun = void delegate(scope void delegate() work, scope bool delegate() cancelled);
 
 //! @brief The tabs of the user for one MCP session. Thread-safe
 final class SessionTabs
@@ -38,16 +36,17 @@ final class SessionTabs
 
     private AppState _state; // null: no window, no tabs
     private DocumentStore _store;
-    private StoreRun _run;
+    private SessionStore _served; // the store's thread for the calls of the session
     private IdHistory _history; // of the session: the ids shown as tabs written there
 
     //! @param state - of the app, with the tabs of the window; null: none
     //! @param history - of the ids of the session: list writes the ids it shows there, noSuchTab reads it
-    this(AppState state, DocumentStore store, StoreRun run, IdHistory history)
+    //! @param served - the store's thread of the session, as SessionLogs has it: every read of the window runs there
+    this(AppState state, DocumentStore store, SessionStore served, IdHistory history)
     {
         _state = state;
         _store = store;
-        _run = run;
+        _served = served;
         _history = history;
     }
 
@@ -71,7 +70,7 @@ final class SessionTabs
         if (!sharing)
             return false;
         TabInfo[] found;
-        _run({
+        _served.run({
             foreach (tab; _state.tabs(selected))
             {
                 const id = DocumentId(tab.log);
@@ -107,7 +106,7 @@ final class SessionTabs
         checkShared();
         SharedSelection part;
         bool found, shared_ = true;
-        _run({
+        _served.run({
             shared_ = sharing; // the user may stop sharing while the call waits: asked where it is read
             if (shared_)
                 found = _state.selection(id.toInt, max, part);
@@ -163,7 +162,7 @@ final class SessionTabs
     {
         checkShared();
         bool found;
-        _run({
+        _served.run({
             SharedTab tab;
             if (tabOnStore(id, tab))
             {
@@ -181,9 +180,8 @@ final class SessionTabs
         import std.format : format;
 
         const last = _history.last(id.toInt);
-        if (last.kind == IdEvent.Kind.shown)
-            return new NoSuchLog(id.toInt, format!"log %s was the user's tab of %s, no longer a tab: see list_tabs"(
-                id.toInt, last.path));
+        if (last.kind == IdEvent.Kind.shown) // asked of a tab: shared, or checkShared would have told so
+            return new NoSuchLog(id.toInt, pastText(id.toInt, last, true));
         return new NoSuchLog(id.toInt, format!"no tab of the user has log %s: see list_tabs"(id.toInt));
     }
 }

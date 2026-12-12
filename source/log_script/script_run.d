@@ -1,8 +1,8 @@
 //! A run of a program of the record sets (runScript): the body of a function of JS run on a
 //! thread and a runtime of its own over the logs of an evaluation, under its limits, answering
 //! what it returns (ScriptResult) and what it wrote to the fields of its task (TaskWrites, the host saves them or
-//! not), or an error (ScriptOutcome). What a run is given, ScriptHost, is script_api's (the run holds it), told
-//! here too. docs/stories/scripts.md.
+//! not), or an error (ScriptOutcome). What a run is given, ScriptHost, is script_api's (the run holds it),
+//! re-exported here, so that mcp need not import script_api. docs/stories/scripts.md.
 module log_script.script_run;
 
 import core.time : Duration;
@@ -25,8 +25,6 @@ import log_script.script_error : stoppedError;
 import log_script.script_stop : ScriptStop, StopReason;
 import log_script.script_return : ReturnRefused, returnedResult;
 import log_script.script_task : returnedField, taskWrites;
-import log_script.script_attachments : AttachmentHost;
-import log_script.script_tabs : TabHost;
 import quickjs_ng;
 import std.typecons : Nullable;
 

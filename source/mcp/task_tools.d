@@ -197,7 +197,7 @@ private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
     TaskFields.checkName(name);
     const quoted = JSONValue(name).toString;
     const closed = tasks.close(name);
-    const released = closed.fields;
+    const released = closed.fieldsReleased;
     if (!closed.found)
     {
         const names = tasks.names;
