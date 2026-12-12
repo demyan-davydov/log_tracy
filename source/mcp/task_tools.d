@@ -8,10 +8,13 @@ module mcp.task_tools;
 
 import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
+import mcp.log_info : LogInfo;
 import mcp.logs : SessionLogs;
 import mcp.script_answer : cutText;
-import mcp.script_tasks : checkTaskName, quoted, quotedNames, ScriptTasks, taskNameChars, taskNameSchema;
+import mcp.script_tasks : checkTaskName, LogClosing, quoted, quotedNames, ScriptTasks, TaskInfo, taskNameChars,
+    taskNameSchema;
 import mcp.session : CallContext, Tool, ToolResult;
+import mcp.task_id : TaskId;
 import mcp.task_fields : Released, TaskField, TaskFields;
 import std.datetime.systime : SysTime;
 import std.json : JSONValue;
@@ -107,6 +110,8 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
             "required": ["task", "logId"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"logId": {"type": "integer"},
             "task": {"type": "string"}, "letGo": {"type": "boolean"}, "afterRun": {"type": "boolean"},
+            "taskClosed": {"type": "boolean", "description": "the task was closed meanwhile: the log goes with it"},
+            "takenAgain": {"type": "boolean", "description": "a run of the task took the log again"},
             "heldBy": {"type": "array", "items": {"type": "string"}},
             "fields": {"type": "array", "items": {"type": "string"}},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["logId", "task"]}`),
@@ -246,54 +251,108 @@ private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
     return notedResult(text, "", "", data);
 }
 
+// The answer of close_log once ScriptTasks.closeLog did `closing` for the task `task` and its log `logId`; `after`:
+// the log as the session has it after that, null if it has it no more. Who holds the log is told as `after` says, not
+// as the check before saw: a close_task or another close_log may have let it go meanwhile, a new run of the task may
+// have taken it again. `openTasks` and `closingTasks` (closed, a run of theirs going on: ScriptTasks.closing) name
+// those holding it; `fields`, the task's fields of the log, are said before it
+// went. The cases, their text and the keys of the data beyond logId and task:
+// - taskNotOpen: the task was closed since the check (close_task), the log goes with it: not an error; taskClosed;
+// - afterRun: let go once the run ends; afterRun, fields, stale then unless another task holds it;
+// - letGo, or released and the log gone: no task holds it; letGo, fields, stale now;
+// - released and held by the task again: a run of it took it; takenAgain, fields (not in the text: still the task's);
+// - released and held by others: their names, a closing one said so; heldBy, fields, readable while another task holds it
+private ToolResult closeLogAnswer(const TaskInfo task, uint logId, LogClosing closing, const(LogInfo)* after,
+    const TaskInfo[] openTasks, const TaskInfo[] closingTasks, const string[] fields)
+{
+    import mcp.session : notedResult;
+    import std.algorithm.iteration : map;
+    import std.algorithm.searching : canFind;
+    import std.array : array;
+    import std.format : format;
+
+    const named = quoted(task.name);
+    JSONValue data = ["logId": JSONValue(cast(long) logId), "task": JSONValue(task.name)];
+    if (closing == LogClosing.taskNotOpen)
+    {
+        data["taskClosed"] = true;
+        data["letGo"] = false;
+        data["afterRun"] = false;
+        return notedResult(format!"Task %s was closed meanwhile: log %s goes with its other logs"(named, logId), "", "",
+            data);
+    }
+    const afterRun = closing == LogClosing.afterRun;
+    const noneHolds = closing == LogClosing.letGo || (closing == LogClosing.released && after is null);
+    const takenAgain = closing == LogClosing.released && after !is null && after.owners.canFind(task.id);
+    string[] heldBy, closingHolders;
+    if (closing == LogClosing.released && after !is null)
+    {
+        foreach (other; openTasks)
+            if (other.id != task.id && after.owners.canFind(other.id))
+                heldBy ~= other.name;
+        foreach (other; closingTasks)
+            if (after.owners.canFind(other.id))
+                closingHolders ~= other.name;
+    }
+    heldBy ~= closingHolders;
+    data["letGo"] = noneHolds;
+    data["afterRun"] = afterRun;
+    data["takenAgain"] = takenAgain;
+    data["heldBy"] = heldBy.map!(n => JSONValue(n)).array;
+    data["fields"] = fields.map!(n => JSONValue(n)).array;
+    string text;
+    if (afterRun)
+        text = format!"Log %s of task %s is let go once its running program ends"(logId, named);
+    else if (noneHolds)
+        text = format!"Log %s let go by task %s: no task holds it now"(logId, named);
+    else if (takenAgain)
+        text = format!"Task %s let log %s go, and a run of it took it again"(named, logId);
+    else
+    {
+        // A closing holder holds it till its run ends: said, close_log of it would find no task
+        const one = closingHolders.length == 1;
+        const till = format!"till %s running program%s end%s"(one ? "its" : "their", one ? "" : "s", one ? "s" : "");
+        const closingSaid = closingHolders.length == 0 ? "" : closingHolders.length == heldBy.length
+            ? format!" (closed, %s)"(till) : format!" (%s closed, %s)"(quotedNames(closingHolders), till);
+        text = format!"Task %s let log %s go; %s hold%s it still%s"(named, logId, heldBy.length ? format!"task%s %s"(
+            heldBy.length == 1 ? "" : "s", quotedNames(heldBy)) : "other tasks", heldBy.length == 1 ? "s" : "",
+            closingSaid);
+    }
+    if (fields.length && !takenAgain)
+        text ~= format!"; its field%s %-(task.%s, %) hold%s it: %s"(fields.length == 1 ? "" : "s", fields,
+            fields.length == 1 ? "s" : "", noneHolds ? "stale now"
+            : afterRun ? "stale then, unless another task holds it" : "readable while another task holds it");
+    return notedResult(text, "", "", data);
+}
+
 // The answer of close_log: the task lets one log go, now or once its running program ends
 private ToolResult closeLog(SessionLogs logs, ScriptTasks tasks, const JSONValue arguments)
 {
     import mcp.arguments : Arguments;
-    import mcp.session : notedResult, ToolError;
+    import mcp.session : ToolError;
     import std.algorithm.iteration : filter, map;
-    import std.algorithm.searching : any, canFind;
+    import std.algorithm.searching : canFind;
     import std.array : array;
     import std.format : format;
 
     auto args = Arguments(arguments, ["task", "logId"]);
     const name = args.text("task");
-    const id = cast(uint) args.integer("logId", 1, uint.max);
+    const logId = cast(uint) args.integer("logId", 1, uint.max);
     checkTaskName(name);
-    const named = quoted(name);
     const task = tasks.idOf(name);
-    const info = logs.info(id); // no log of the session: told why
+    const info = logs.info(logId); // no log of the session: told why
     if (!info.owners.canFind(task))
     {
         auto own = logs.list.filter!(l => l.owners.canFind(task)).map!(l => l.id.toInt).array;
-        throw new ToolError(format!"task %s doesn't hold log %s; %s"(named, id, own.length
+        throw new ToolError(format!"task %s doesn't hold log %s; %s"(quoted(name), logId, own.length
             ? format!"its logs: %-(%s, %)"(own) : "it holds no log"));
     }
     // Its fields of the log, said before it goes: a set, a record or spans of it, or the log itself
-    const fields = tasks.fields.list(task).filter!(f => isOfLog(f.value, id)).map!(f => f.name).array;
-    const closing = tasks.closeLog(name, id);
-    string[] heldBy;
-    if (!closing.letGo && !closing.afterRun)
-        foreach (other; tasks.list)
-            if (other.id != task && info.owners.canFind(other.id))
-                heldBy ~= other.name;
-    JSONValue data = ["logId": JSONValue(cast(long) id), "task": JSONValue(name),
-        "letGo": JSONValue(closing.letGo), "afterRun": JSONValue(closing.afterRun),
-        "heldBy": JSONValue(heldBy.map!(n => JSONValue(n)).array),
-        "fields": JSONValue(fields.map!(n => JSONValue(n)).array)];
-    string text;
-    if (closing.afterRun)
-        text = format!"Log %s of task %s is let go once its running program ends"(id, named);
-    else if (closing.letGo)
-        text = format!"Log %s let go by task %s: no task holds it now"(id, named);
-    else
-        text = format!"Task %s let log %s go; %s hold%s it still"(named, id, heldBy.length ? format!"task%s %s"(
-            heldBy.length == 1 ? "" : "s", quotedNames(heldBy)) : "other tasks", heldBy.length == 1 ? "s" : "");
-    if (fields.length)
-        text ~= format!"; its field%s %-(task.%s, %) hold%s it: %s"(fields.length == 1 ? "" : "s", fields,
-            fields.length == 1 ? "s" : "", closing.letGo ? "stale now"
-            : closing.afterRun ? "stale then, unless another task holds it" : "readable while another task holds it");
-    return notedResult(text, "", "", data);
+    const fields = tasks.fields.list(task).filter!(f => isOfLog(f.value, logId)).map!(f => f.name).array;
+    const closing = tasks.closeLog(task, logId); // the task checked, not another made since under its name
+    const after = logs.list.filter!(l => l.id.toInt == logId).array; // who holds it after that
+    return closeLogAnswer(TaskInfo(task, name), logId, closing, after.length ? &after[0] : null, tasks.list, tasks.closing,
+        fields);
 }
 
 //! What a field is, as list_tasks tells it: its item of the data and its words
@@ -856,6 +915,77 @@ unittest
     assert(!kept.structured["letGo"].boolean && kept.structured["heldBy"].array.length == 1
         && kept.structured["heldBy"][0].str == "net" && kept.text.canFind(`task "net" holds it still`), kept.text);
     assert(x.f.logs.info(shared_).owners == [x.task("net")]);
+}
+
+@("close_log: the log let go meanwhile (a close_task between the check and the release) is said let go, not held by others")
+unittest
+{
+    auto x = Fixture.make("close_log_meanwhile");
+    scope (exit)
+        x.f.close();
+    // The release of close_log comes after a close_task of the task: it finds nothing to let go
+    bool closeFirst = true;
+    x.tasks = new ScriptTasks(x.fields, &x.f.logs.release, (TaskId task, uint id, string name) {
+        if (closeFirst)
+        {
+            closeFirst = false;
+            x.tasks.close(name);
+        }
+        return x.f.logs.releaseOne(task, id, name);
+    });
+    x.tools = taskTools(x.f.logs, x.tasks);
+    const log = x.f.open("one.log", cast(const(ubyte)[]) "one\ntwo\n");
+    x.f.logs.take(log, x.task("boot"));
+    x.f.logs.release(ToolFixture.owner, "the fixture");
+    const closed = x.call("close_log", `{"task": "boot", "logId": ` ~ log.to!string ~ `}`);
+    assert(!closed.isError && closed.structured["letGo"].boolean && closed.structured["heldBy"].array.length == 0
+        && closed.text.canFind("no task holds it now") && !closed.text.canFind("still"), closed.text);
+}
+
+@("closeLogAnswer: let go, held by others, gone meanwhile, taken again by the task, the task closed meanwhile, a run going")
+unittest
+{
+    const boot = TaskId(1), net = TaskId(2);
+    const openTasks = [TaskInfo(boot, "boot"), TaskInfo(net, "net")];
+    // `held`: who holds the log after the release, `gone`: the session has it no more
+    ToolResult answer(LogClosing closing, immutable(TaskId)[] held, bool gone = false, string[] fields = null)
+    {
+        LogInfo after = {owners: held};
+        return closeLogAnswer(openTasks[0], 4, closing, gone ? null : &after, openTasks, null, fields);
+    }
+
+    const gone = answer(LogClosing.letGo, null, true, ["errors"]);
+    assert(gone.structured["letGo"].boolean && gone.text.canFind("Log 4 let go by task \"boot\": no task holds it now")
+        && gone.text.canFind("task.errors") && gone.text.canFind("stale now"), gone.text);
+
+    const kept = answer(LogClosing.released, [net]);
+    assert(!kept.structured["letGo"].boolean && kept.structured["heldBy"].array.length == 1
+        && kept.text.canFind(`task "net" holds it still`), kept.text);
+
+    const meanwhile = answer(LogClosing.released, null, true);
+    assert(meanwhile.structured["letGo"].boolean && meanwhile.text.canFind("no task holds it now")
+        && !meanwhile.text.canFind("still"), "let go meanwhile (a close_task, another close_log): " ~ meanwhile.text);
+
+    const again = answer(LogClosing.released, [boot]);
+    assert(!again.structured["letGo"].boolean && again.structured["takenAgain"].boolean
+        && again.structured["heldBy"].array.length == 0 && again.text.canFind("took it again")
+        && !again.text.canFind("other tasks"), "a run of the task took it back: " ~ again.text);
+
+    LogInfo heldByNet = {owners: [net]};
+    const byClosing = closeLogAnswer(openTasks[0], 4, LogClosing.released, &heldByNet, openTasks[0 .. 1],
+        openTasks[1 .. $], null); // net closed, its run going
+    assert(byClosing.structured["heldBy"].array.length == 1 && byClosing.structured["heldBy"][0].str == "net"
+        && byClosing.text.canFind(`task "net" holds it still (closed, till its running program ends)`),
+        "a task closed while its run goes on holds it till the run ends: " ~ byClosing.text);
+
+    const closed = answer(LogClosing.taskNotOpen, [boot]);
+    assert(!closed.isError && closed.structured["taskClosed"].boolean && !closed.structured["letGo"].boolean
+        && !closed.structured["afterRun"].boolean
+        && closed.text.canFind("Task \"boot\" was closed meanwhile: log 4 goes with its other logs"), closed.text);
+
+    const later = answer(LogClosing.afterRun, [boot], false, ["errors"]);
+    assert(later.structured["afterRun"].boolean && later.text.canFind("once its running program ends")
+        && later.text.canFind("stale then"), later.text);
 }
 
 @("close_log: a log the task doesn't hold, a task not there, an id no log are refused saying why; a run going: once it ends")
