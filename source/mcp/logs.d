@@ -31,7 +31,7 @@ import domain.attachment_kind : AttachmentKind;
 import mcp.attachment_files : AttachmentFiles;
 public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of SessionLogs get of it
 import mcp.attachment_files : attachedName;
-import mcp.log_texts : attachedText, goesOn, pastText, renumberedNote, sendingText;
+import mcp.log_texts : attachedText, goesOn, noAttachmentText, pastText, renumberedNote, sendingText;
 import mcp.id_history : IdHistory;
 import mcp.session_tabs : SessionTabs;
 import mcp.session : ToolError, ToolResult;
@@ -223,7 +223,7 @@ final class SessionLogs
                 _lock.unlock();
             Attachment[] list;
             const info = infoOf(_logs[indexOf(parent)], (Document doc) { list = doc.attachments(); }, cancelled);
-            a = fileOf(list, parent, file);
+            a = fileOf(list, parent, file, info);
             if (a.state == AttachmentState.sending)
                 throw new ToolError(sendingText(a, parent, goesOn(info)));
             generation = info.generation;
@@ -601,15 +601,12 @@ final class SessionLogs
             parent, kind.kind));
     }
 
-    // The file `file` of the files `list` of the log `parent`
-    private static Attachment fileOf(Attachment[] list, uint parent, size_t file)
+    // The file `file` of the files `list` of the log `parent` (`info`: how far it loaded, for the refusal)
+    private static Attachment fileOf(Attachment[] list, uint parent, size_t file, in LogInfo info)
     {
-        import std.format : format;
-
         const first = list.length ? list[0].id : 0;
         if (file < first || file - first >= list.length)
-            throw new ToolError(list.length ? format!"log %s has no attachment %s; its attachments: [%s, %s)"(parent,
-                file, first, first + list.length) : format!"log %s has no attachments"(parent));
+            throw new ToolError(noAttachmentText(file, parent, first, list.length, info));
         return list[file - first];
     }
 

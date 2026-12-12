@@ -997,15 +997,6 @@ UI-поток.
   ищет файл в другой папке и отвечает «Log Tracy is not running», хотя окно отвечает. Вариант:
   пересыльщик проверяет и папку по `XDG_CONFIG_HOME`, и `~/.config/log_tracy`.
 
-## MCP: нестабильный тест вложенного лога (история `scripts`, 2026-12-12)
-
-- Тест `run_script: a file sent in a log that no format reads is refused; a log sent in a log sent in a log
-  opens` (`source/mcp/run_script.d`) один раз упал: «log 2 has no attachments», средний лог еще грузился (99%).
-  Затем прошел четыре раза подряд и в полном прогоне. Похоже на гонку в самом тесте: второй `openAttachment` идет,
-  пока средний лог не загружен, а в соседнем тесте (`a log sent compressed by gzip`) есть ожидание загрузки через
-  `dispatchEvents`. Проверить, ждет ли `openAttachment` загрузки родителя так, как обещает, или добавить ожидание в
-  тест.
-
 ## MCP без открытых документов (история `mcp`)
 
 Страница MCP Server — в нижней панели документа (решение «MCP в окне: страница внизу,
