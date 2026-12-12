@@ -1,7 +1,7 @@
 //! The tools of the tasks of a session (docs/stories/scripts.md, the plan of tasks): create_task makes the
 //! scope the programs of run_script run in, list_tasks tells the tasks with their goals, logs and fields (what
 //! each field is, its weight, whether it is stale: its log let go or read anew), close_task lets a task, its
-//! fields and its logs go (those of a run still going once it ends: mcp/run_script). The tasks are ScriptTasks',
+//! fields and its logs go (ScriptTasks.close; those of a run still going once it ends). The tasks are ScriptTasks',
 //! their fields TaskFields', their logs SessionLogs'.
 module mcp.task_tools;
 
@@ -89,7 +89,7 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
             "logs": {"type": "array", "items": {"type": "integer"}},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["closed"]}`),
         annotations: ToolAnnotations(false, true, true),
-        run: (const JSONValue arguments, CallContext context) => closeTask(logs, tasks, arguments),
+        run: (const JSONValue arguments, CallContext context) => closeTask(tasks, arguments),
     };
     return [create, list, close];
 }
@@ -183,7 +183,7 @@ private string timeText(in SysTime time)
 }
 
 // The answer of close_task: its logs let go now if no run of it goes on, else by the last run as it ends
-private ToolResult closeTask(SessionLogs logs, ScriptTasks tasks, const JSONValue arguments)
+private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
 {
     import mcp.task_id : TaskId;
     import mcp.arguments : Arguments;
@@ -197,7 +197,7 @@ private ToolResult closeTask(SessionLogs logs, ScriptTasks tasks, const JSONValu
     TaskFields.checkName(name);
     const quoted = JSONValue(name).toString;
     const closed = tasks.close(name);
-    const released = closed.released;
+    const released = closed.fields;
     if (!closed.found)
     {
         const names = tasks.names;
@@ -208,11 +208,11 @@ private ToolResult closeTask(SessionLogs logs, ScriptTasks tasks, const JSONValu
         "bytes": JSONValue(cast(long) released.bytes)];
     auto text = format!"Task %s closed: %s field%s, %s let go"(quoted, released.fields,
         released.fields == 1 ? "" : "s", bytesText(released.bytes));
-    if (!closed.releaseLogsNow)
+    if (closed.logsAfterRun)
         text ~= "; its logs are let go once its running program ends";
     else
     {
-        const gone = logs.release(closed.id, name);
+        const gone = closed.logs;
         JSONValue[] ids;
         foreach (ref info; gone)
             ids ~= JSONValue(cast(long) info.id.toInt);
@@ -423,7 +423,7 @@ version (unittest)
             Fixture x;
             x.f = ToolFixture.make(name);
             x.fields = new TaskFields;
-            x.tasks = new ScriptTasks(x.fields);
+            x.tasks = new ScriptTasks(x.fields, &x.f.logs.release);
             x.tools = taskTools(x.f.logs, x.tasks);
             return x;
         }
@@ -724,7 +724,8 @@ unittest
     const going = x.call("close_task", `{"name": "slow"}`);
     assert(going.text.canFind("once its running program ends") && "logs" !in going.structured.object, going.text);
     assert(x.f.logs.list.length == 2, "its run reads it still");
-    assert(x.tasks.end(run), "the last run: the caller lets its logs go");
+    x.tasks.end(run);
+    assert(x.f.logs.list.length == 1, "the last run lets its logs go");
 }
 
 @("close_task: the fields let go with their weight said; a name no task has is closed already, not an error")

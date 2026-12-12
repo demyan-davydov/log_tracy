@@ -5,9 +5,9 @@
 //! answers whole or not at all (docs/stories/scripts.md, the plan of scripts, stage 2). It runs in a task
 //! (mcp/script_tasks): its fields read through TaskReads, which notes the versions seen; what it wrote to them and the
 //! zones it gave its logs are saved at once after an answer with no error, or none (TaskFields.commit, save), the
-//! answer saying which. The last run of a task closed meanwhile lets the task's logs go as it ends, once out of the
-//! queue of the scans (ScriptTasks.end, SessionLogs.release): letting go waits for the store's thread, which a busy
-//! window holds, and no other run is to wait so.
+//! answer saying which. A run ends (ScriptTasks.end) out of the queue of the scans: the last run of a task closed
+//! meanwhile lets the task's logs go as it ends, which waits for the store's thread, which a busy window holds, and no
+//! other run is to wait so.
 module mcp.run_script;
 
 import core.time : Duration, minutes, seconds;
@@ -399,18 +399,16 @@ package final class ScriptRunner
         _tasks.check(task); // a name no task has is told at once, not after the queue
         const queueEnd = MonoTime.currTime + _settings.queue;
         ToolResult result;
-        // The last run of a task closed meanwhile lets its logs go once its answer has read them, out of the queue of
-        // the scans: letting go waits for the store's thread, which a busy window holds, and no other run waits so
-        Nullable!TaskRun closedLast;
+        // The run ends out of the queue of the scans, once its answer has read its logs: the last run of a task closed
+        // meanwhile lets the task's logs go as it ends (ScriptTasks.end), which waits for the store's thread, which a
+        // busy window holds, and no other run waits so. Begun once admitted only: a run not admitted has no end
+        Nullable!TaskRun begun;
         scope (exit)
-            if (!closedLast.isNull)
-                _logs.release(closedLast.get.id, closedLast.get.name);
+            if (!begun.isNull)
+                _tasks.end(begun.get);
         const ran = _scans.run((ScanTurns turns) {
-            auto run = _tasks.begin(task); // admitted: a task closed while the call waited is none
-            scope (exit)
-                if (_tasks.end(run))
-                    closedLast = run;
-            result = runAdmitted(turns, run, script, rows, maxChars, cancelled);
+            begun = _tasks.begin(task); // admitted: a task closed while the call waited is none
+            result = runAdmitted(turns, begun.get, script, rows, maxChars, cancelled);
         },
             () => cancelled() || MonoTime.currTime >= queueEnd);
         if (ran)
@@ -634,7 +632,7 @@ version (unittest)
             Fixture f;
             f.base = ToolFixture.make("run_script_" ~ name);
             f.fields = new TaskFields;
-            f.tasks = new ScriptTasks(f.fields);
+            f.tasks = new ScriptTasks(f.fields, &f.logs.release);
             f.tasks.create("t", "the tests");
             return f;
         }
@@ -935,7 +933,7 @@ unittest
     };
     const result = whileWaiting(f, Fixture.program(program), () {
         f.logs.release(ToolFixture.owner, "the fixture"); // the task alone holds it
-        idle = f.tasks.close("t").releaseLogsNow;
+        idle = !f.tasks.close("t").logsAfterRun;
         growTimed(f, stream);
     });
     assert(!idle, "closed while its program ran");
@@ -1708,7 +1706,7 @@ unittest
     scope (exit)
         f.close();
     f.fields = new TaskFields(1);
-    f.tasks = new ScriptTasks(f.fields);
+    f.tasks = new ScriptTasks(f.fields, &f.logs.release);
     f.tasks.create("t", "the tests");
     const first = f.call(Fixture.program("task.one = 1; return 1;"));
     assert(first.text.canFind("Saved"), first.text);
