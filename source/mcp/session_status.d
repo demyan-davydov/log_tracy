@@ -6,7 +6,7 @@
 //! called under it but `changed`, which only marks that something changed.
 module mcp.session_status;
 
-import mcp.call_journal : CallEntry, CallJournal, CallState;
+import mcp.call_journal : CallArguments, CallEntry, CallJournal, CallState, TaskStep;
 import mcp.findings : Finding;
 import std.datetime.systime : SysTime;
 
@@ -80,14 +80,14 @@ final class SessionStatus
         update({ _summary.client = name; _summary.clientVersion = version_; });
     }
 
-    //! @brief A call of `tool`, of the request `key`, started with `arguments`
-    //! (call_journal.argumentsText)
-    void callStarted(string key, string tool, string arguments)
+    //! @brief A call of `tool`, of the request `key`, started with `arguments` (call_journal.callArguments: its task
+    //! apart); `step`, what it does to its task once answered without an error
+    void callStarted(string key, string tool, in CallArguments arguments, TaskStep step = TaskStep.none)
     {
         import std.datetime.systime : Clock;
 
         const now = Clock.currTime;
-        update({ _calls[key] = true; _journal.started(key, tool, arguments, now); });
+        update({ _calls[key] = true; _journal.started(key, tool, arguments, step, now); });
     }
 
     //! @brief The call of the request `key` ended as `state` (`error`: why it failed)
@@ -156,8 +156,8 @@ unittest
     int told;
     auto status = new SessionStatus(3, Clock.currTime, () nothrow { ++told; });
     status.client("claude-code", "2.1");
-    status.callStarted("1", "run_script", `task="a"`);
-    status.callStarted("2", "run_script", `task="b"`);
+    status.callStarted("1", "run_script", CallArguments("a", `script="return 1;"`));
+    status.callStarted("2", "run_script", CallArguments("b"));
     status.callEnded("7", CallState.done, null); // no such call
     status.callEnded("1", CallState.failed, "no file /logs/a.dlt");
     status.logs([SessionLog(5, "/logs/a.dlt")]);
@@ -167,7 +167,8 @@ unittest
     assert(s.calls == 1, "one still runs");
     assert(s.logs == [SessionLog(5, "/logs/a.dlt")] && s.findings.length == 2 && s.end == SessionEnd.none);
     assert(s.journal.length == 2 && s.journal[0].tool == "run_script" && s.journal[0].state == CallState.failed
-        && s.journal[0].error == "no file /logs/a.dlt" && s.journal[1].arguments == `task="b"`
+        && s.journal[0].error == "no file /logs/a.dlt" && s.journal[0].task == "a" && s.journal[1].task == "b"
+        && s.journal[0].arguments == `script="return 1;"`
         && s.journal[1].state == CallState.running, "the journal");
     assert(told == 6, "every change, not the end of no call");
 }
@@ -178,7 +179,7 @@ unittest
     import std.datetime.systime : Clock;
 
     auto status = new SessionStatus(1, Clock.currTime);
-    status.callStarted("1", "list_tabs", null);
+    status.callStarted("1", "list_tabs", CallArguments.init);
     status.ended(SessionEnd.user);
     status.ended(SessionEnd.server); // the server stopped after
     assert(status.summary.end == SessionEnd.user && status.summary.calls == 0);

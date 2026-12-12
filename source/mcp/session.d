@@ -4,6 +4,7 @@
 //! lists its tools and calls them; what a tool does is the tool's (a Tool of its registry).
 module mcp.session;
 
+import mcp.call_journal : TaskStep;
 import mcp.json_rpc : ErrorCode, Message;
 import std.json : JSONValue;
 
@@ -151,6 +152,11 @@ struct Tool
     JSONValue inputSchema; // JSON Schema of its arguments: an object
     JSONValue outputSchema; // JSON Schema of `ToolResult.structured`; null if none
     ToolAnnotations annotations;
+    //! The argument that names the task of run_script a call is of (`task`, `name`), and what a call answered
+    //! without an error does to it: for the journal of the window (mcp/log_session reads them, call_journal); the
+    //! session only keeps them. Empty: a call of no task
+    string taskArgument;
+    TaskStep taskStep;
     //! Runs a call: `arguments` is an object (empty if none were given). Throws ToolError
     //! for a call it can't do; any other exception is an internal error of the server
     ToolResult delegate(const JSONValue arguments, CallContext context) run;
@@ -173,7 +179,8 @@ interface CallObserver
 
     //! @param key - the id of its request, as text
     void callStarted(string key, string tool, const JSONValue arguments);
-    //! @param error - what the answer of a failed call says
+    //! @param error - what the answer of a failed call says; of a cancelled one too, if its tool failed (the tool
+    //!   runs to its end, its answer is not sent)
     void callEnded(string key, CallState state, string error);
 }
 

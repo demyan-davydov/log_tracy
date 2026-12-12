@@ -145,6 +145,26 @@ final class ScriptTasks
         return closing;
     }
 
+    //! @brief The task `task` took the log `log` (SessionLogs.onTaken): a close_log of it waiting for a run of the task
+    //! is dropped, the later take wins. Nothing for a task not there or a log not waiting
+    void taken(TaskId task, uint log) nothrow
+    {
+        import std.algorithm.mutation : remove;
+        import std.algorithm.searching : countUntil;
+
+        _lock.lock_nothrow();
+        scope (exit)
+            _lock.unlock_nothrow();
+        foreach (t; _tasks)
+            if (t.info.id == task)
+            {
+                const at = t.closing.countUntil(log);
+                if (at >= 0)
+                    t.closing = t.closing.remove(at);
+                return;
+            }
+    }
+
     //! @returns the store of the fields of the tasks, the one it was made over
     TaskFields fields() pure nothrow @nogc @safe
     {
@@ -521,6 +541,21 @@ unittest
     assert(*f.closedLogs == ["boot:3", "boot:4"] && f.released.length == 0, "the last run ended: that log alone");
     f.tasks.end(f.tasks.begin("boot"));
     assert(*f.closedLogs == ["boot:3", "boot:4"], "let go once");
+}
+
+@("ScriptTasks.taken: a log taken again while its close_log waits for the run stays; another task's take changes nothing")
+unittest
+{
+    auto f = Fixture.make();
+    const boot = f.tasks.create("boot", "a goal");
+    const net = f.tasks.create("net", "a goal");
+    auto run = f.tasks.begin("boot");
+    f.tasks.closeLog("boot", 4);
+    f.tasks.closeLog("boot", 5);
+    f.tasks.taken(net.id, 5); // not the task that closes it
+    f.tasks.taken(boot.id, 4); // the run opened it again after close_log
+    f.tasks.end(run);
+    assert(*f.closedLogs == ["boot:5"], "the log taken again is kept");
 }
 
 @("ScriptTasks.closeLog: a task closed while its log waits for its run lets all its logs go once, as close does")

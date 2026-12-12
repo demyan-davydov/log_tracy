@@ -94,6 +94,7 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "notSaved": {"type": "string"},
             "opened": {"type": "array", "items": {"type": "object"}},
             "notes": {"type": "array", "items": {"type": "string"}}}}`),
+        taskArgument: "task",
         annotations: ToolAnnotations(false, false, false),
         run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled),
     };
@@ -1390,6 +1391,7 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
+    assert(tool.taskArgument == "task", "its task named for the journal of the window");
     foreach (word; ["create_task", "task.errors = ", "delete task.", ".slice(", "list_tasks", "close_task", "close_log"])
         assert(tool.description.canFind(word), word);
     foreach (word; ["saved(", "`name`", "forget_value", "list_values"])

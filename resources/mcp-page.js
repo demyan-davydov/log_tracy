@@ -3,7 +3,8 @@
 // screen (placeIn), so the session selected and the scroll stay whichever tab
 // is shown. A summary line of the server with "Configure…", then the sessions:
 // a list on the left, the one selected on the right with its logs, findings
-// (each record a link to it, «Этап 10») and the journal of its calls. What it
+// (each record a link to it, «Этап 10») and the journal of its calls, those of
+// a task of run_script in a block under its name. What it
 // shows is decided by mcp-page-model.js; it renders and binds its own element.
 // The state comes from backend.mcpState() and backend.mcpSession() of the
 // session selected, asked again on each change (update()).
@@ -12,7 +13,7 @@ import { tr, trn } from "i18n/i18n.js";
 import { showNotice } from "notice.js";
 import { lastUsedText } from "recent-time.js";
 import { summaryOf, pageKind, sessionTitle, sessionStatus, selectedAfter, findingReason, recordLinks, recordsLeft,
-    callText, focusSelector, PageRenders } from "mcp-page-model.js";
+    callText, journalGroups, focusSelector, PageRenders } from "mcp-page-model.js";
 
 export class McpPage {
     // @param host - what the page asks of the window:
@@ -137,6 +138,8 @@ export class McpPage {
     renderSession(s) {
         const status = sessionStatus(s);
         const logs = s.logs.length
+            // The title, not the overflow tooltip: path-ellipsis cuts only a path with "/" (not one of Windows,
+            // nor "attachment 4 of log 3"), and the tooltip of a text not cut so isn't sure
             ? s.logs.map(log => <div class="mcp-log" title={log.path}>{log.path}</div>)
             : [<div class="mcp-none">{tr("No logs open")}</div>];
         return <div class="mcp-session">
@@ -185,16 +188,28 @@ export class McpPage {
 
     renderJournal(journal) {
         if (!journal.length) return [<div class="mcp-none">{tr("No calls yet")}</div>];
-        return journal.map(call => {
-            const text = callText(call);
-            return <div class="mcp-call">
-                <span class="mcp-call-time">{text.time}</span>
-                <span class="mcp-call-tool">{call.tool}</span>
-                <span class="mcp-call-args" title={call.arguments}>{call.arguments}</span>
-                <span class={text.failed ? "mcp-call-state failed" : "mcp-call-state"}
-                    title={text.failed ? text.state : ""}>{text.state}</span>
-            </div>;
-        });
+        // A block of a task: its name, a check mark once closed (.mcp-task-closed draws it), its calls: the one that
+        // closed it marked, those after it (refused) greyed
+        return journalGroups(journal).map(group => group.kind === "call" ? this.renderCall(group.call)
+            : <div class="mcp-task">
+                <div class="mcp-task-head">
+                    <span class="mcp-task-name">{group.name}</span>
+                    {group.closed ? <span class="mcp-task-closed" /> : []}
+                </div>
+                {group.calls.map((call, i) => this.renderCall(call, group.marks[i]))}
+            </div>);
+    }
+
+    // @param mark - of a call of a task (journalGroups): "closing", "afterClose", "" or none
+    renderCall(call, mark = "") {
+        const text = callText(call);
+        const classes = { closing: "mcp-call closing", afterClose: "mcp-call after-close" };
+        return <div class={classes[mark] ?? "mcp-call"}>
+            <span class="mcp-call-time">{text.time}</span>
+            <span class="mcp-call-tool">{call.tool}</span>
+            <span class="mcp-call-args">{call.arguments}</span>
+            <span class={text.failed ? "mcp-call-state failed" : "mcp-call-state"}>{text.state}</span>
+        </div>;
     }
 
     // Goes to the record `record` of the finding of `element` (null: the first

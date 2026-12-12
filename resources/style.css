@@ -942,6 +942,58 @@ frameset > splitter:active {
     font-size: 0.9em;
 }
 
+/* The calls of a task of run_script: its name (a check mark once closed), its calls under it,
+   set off by a line on the left; the rows as far apart as the single ones (.mcp-session) */
+.mcp-task {
+    flow: vertical;
+    border-spacing: 3pt;
+}
+
+.mcp-task-head {
+    flow: horizontal;
+    vertical-align: middle;
+    border-spacing: 3.75pt;
+    padding: 0 3.75pt;
+}
+
+.mcp-task-name {
+    max-width: *;
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+}
+
+.mcp-task-closed {
+    size: 7.5pt;
+    min-width: 7.5pt; /* not squeezed by a long name beside it */
+    foreground-image: url(icons/check.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 7.5pt 7.5pt;
+    fill: var(--file-complete);
+    stroke: none;
+}
+
+.mcp-task > .mcp-call {
+    margin-left: 3.75pt;
+    border-left: 1dip solid var(--border-color);
+}
+
+/* The call that closed its task: its tool in the color of the check mark */
+.mcp-call.closing .mcp-call-tool {
+    color: var(--file-complete);
+}
+
+/* A call of a task after it was closed: refused, greyed; its error grey too, still readable */
+.mcp-call.after-close {
+    opacity: 0.55;
+}
+
+.mcp-call.after-close .mcp-call-state.failed {
+    color: var(--text-label);
+}
+
 /* A call of the journal on one line: time, tool, arguments (cut), how it ended */
 .mcp-call {
     flow: horizontal;

@@ -23,6 +23,7 @@ private enum size_t fieldsListed = 10, fieldChars = 40;
 //!   (ScriptTasks.fields), the logs of the session `logs` telling which fields are no longer of a log there
 Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
 {
+    import mcp.call_journal : TaskStep;
     import mcp.session : ToolAnnotations;
     import std.json : parseJSON;
 
@@ -43,6 +44,7 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
         outputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string"},
             "goal": {"type": "string"}, "created": {"type": "string"},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["name", "goal"]}`),
+        taskArgument: "name", taskStep: TaskStep.opens,
         annotations: ToolAnnotations(false, false, false),
         run: (const JSONValue arguments, CallContext context) => createTask(tasks, arguments),
     };
@@ -89,6 +91,7 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
             "fields": {"type": "integer"}, "bytes": {"type": "integer"},
             "logs": {"type": "array", "items": {"type": "integer"}},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["closed"]}`),
+        taskArgument: "name", taskStep: TaskStep.closes,
         annotations: ToolAnnotations(false, true, true),
         run: (const JSONValue arguments, CallContext context) => closeTask(tasks, arguments),
     };
@@ -108,6 +111,7 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
             "heldBy": {"type": "array", "items": {"type": "string"}},
             "fields": {"type": "array", "items": {"type": "string"}},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["logId", "task"]}`),
+        taskArgument: "task",
         annotations: ToolAnnotations(false, true, true),
         run: (const JSONValue arguments, CallContext context) => closeLog(logs, tasks, arguments),
     };
@@ -531,6 +535,21 @@ version (unittest)
             assert(fields.commit(task(of), FieldsCommit(null, [TaskWrite(name, false, value)])).ok);
         }
     }
+}
+
+@("taskTools: each tool names the argument of its task, for the journal of the window; list_tasks none")
+unittest
+{
+    auto x = Fixture.make("task_arguments");
+    scope (exit)
+        x.f.close();
+    import mcp.call_journal : TaskStep;
+
+    string[string] named;
+    foreach (tool; x.tools)
+        named[tool.name] = tool.taskArgument ~ (tool.taskStep != TaskStep.none ? ":" ~ tool.taskStep.to!string : "");
+    assert(named == ["create_task": "name:opens", "list_tasks": "", "close_task": "name:closes", "close_log": "task"],
+        named.to!string);
 }
 
 @("create_task: made with its goal, the answer says how to run in it; a name taken is an error")

@@ -80,6 +80,10 @@ final class SessionLogs
     //! only, mcp/session_status); null: none
     void delegate(const(SessionLog)[] logs) nothrow onChanged;
 
+    //! Told under its lock each time a task takes a log (open, take, openAttachedLog), one it holds already too: what
+    //! cancels a close_log waiting for a run of that task (ScriptTasks.taken; a leaf lock only); null: none
+    void delegate(TaskId task, uint log) nothrow onTaken;
+
     private static struct Entry
     {
         DocumentHold hold;
@@ -188,6 +192,7 @@ final class SessionLogs
         if (failure !is null)
             throw new ToolError("can't open " ~ path ~ ": " ~ english(uiTextOf(failure)));
         _logs ~= Entry(hold, path, _now(), generation, stamp, [owner]);
+        tellTaken(owner, hold.docId.toInt);
         tellChanged();
         return infoOf(_logs[$ - 1]);
     }
@@ -645,12 +650,21 @@ final class SessionLogs
         return list[file - first];
     }
 
-    private static void addOwner(ref Entry entry, TaskId owner)
+    // Under the lock: `owner` holds `entry`, told to onTaken (held already too)
+    private void addOwner(ref Entry entry, TaskId owner)
     {
         import std.algorithm.searching : canFind;
 
         if (!entry.owners.canFind(owner))
             entry.owners ~= owner;
+        tellTaken(owner, entry.hold.docId.toInt);
+    }
+
+    // Under the lock: `owner` took the log `id`, to onTaken
+    private void tellTaken(TaskId owner, uint id) nothrow
+    {
+        if (onTaken !is null)
+            onTaken(owner, id);
     }
 
     // Under the lock: holds for `owner` the document the store has of the file `path` read as `choice` asks
@@ -686,6 +700,7 @@ final class SessionLogs
         if (!hold.isValid)
             return 0;
         _logs ~= Entry(hold, path, _now(), generation, sourceStamp(path), [owner]);
+        tellTaken(owner, hold.docId.toInt);
         tellChanged();
         return _logs.length;
     }
@@ -712,6 +727,7 @@ final class SessionLogs
         if (!taken)
             return false;
         _logs ~= Entry(hold, found.path, _now(), generation, sourceStamp(found.path), [owner]);
+        tellTaken(owner, hold.docId.toInt);
         tellChanged();
         return true;
     }
@@ -1022,6 +1038,36 @@ unittest
     assert(!logs.releaseOne(taskA, shared_.id.toInt, "boot") && logs.info(shared_.id.toInt).owners == [taskB],
         "one it doesn't hold: nothing done");
     assert(!logs.releaseOne(taskA, one.id.toInt, "boot"), "one gone already: nothing done, nothing thrown");
+}
+
+@("SessionLogs.onTaken: told each time a task takes a log, by its path or its id, one it holds already too")
+unittest
+{
+    import std.conv : to;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("taken.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    string[] told;
+    logs.onTaken = (TaskId task, uint log) nothrow {
+        try
+            told ~= task.id.to!string ~ ":" ~ log.to!string;
+        catch (Exception)
+        {
+        }
+    };
+    const opened = logs.open(path, null, taskA);
+    const id = opened.id.toInt.to!string;
+    logs.open(path, null, taskA); // held already: taken again
+    logs.take(opened.id.toInt, taskB);
+    assert(told == [taskA.id.to!string ~ ":" ~ id, taskA.id.to!string ~ ":" ~ id, taskB.id.to!string ~ ":" ~ id],
+        told.to!string);
 }
 
 @("SessionLogs.releaseOne: a log let go keeps its tab's own hold")

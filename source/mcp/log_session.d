@@ -117,6 +117,7 @@ final class LogSession
         // ScriptTasks closes the tasks of run_script and lets their logs go by SessionLogs.release, one of them
         // (close_log) by SessionLogs.releaseOne
         _tasks = new ScriptTasks(new TaskFields, &_logs.release, &_logs.releaseOne);
+        _logs.onTaken = &_tasks.taken; // a log taken again cancels a close_log waiting for a run
         _status = status;
         if (status !is null)
         {
@@ -140,7 +141,7 @@ final class LogSession
             ~ findingTools(_logs, _findings)
             ~ runScriptTool(_logs, server.scans, server.zone, server.script, _tasks, server.home) ~ taskTools(_logs, _tasks);
         _session = new McpSession(server.info, tools, sink, startCall,
-            status !is null ? new StatusCalls(status) : null);
+            status !is null ? new StatusCalls(status, tools) : null);
     }
 
     //! @brief Handles one message received; on one thread, in order
@@ -153,20 +154,34 @@ final class LogSession
     // thread of the call
     private static final class StatusCalls : CallObserver
     {
-        import mcp.call_journal : CallState;
+        import mcp.call_journal : CallState, TaskStep;
+        import mcp.session : Tool;
+
+        // What a tool says of the task of run_script its calls are of
+        private static struct TaskOfCalls
+        {
+            string argument; // Tool.taskArgument
+            TaskStep step; // Tool.taskStep
+        }
 
         private SessionStatus _status;
+        private TaskOfCalls[string] _tasks; // by the name of the tool: those of a task only
 
-        this(SessionStatus status)
+        this(SessionStatus status, const Tool[] tools)
         {
             _status = status;
+            foreach (ref tool; tools)
+                if (tool.taskArgument.length)
+                    _tasks[tool.name] = TaskOfCalls(tool.taskArgument, tool.taskStep);
         }
 
         void callStarted(string key, string tool, const JSONValue arguments)
         {
-            import mcp.call_journal : argumentsText;
+            import mcp.call_journal : callArguments;
 
-            _status.callStarted(key, tool, argumentsText(arguments));
+            const task = tool in _tasks; // what the tool says of its task (Tool.taskArgument, taskStep)
+            _status.callStarted(key, tool, callArguments(arguments, task !is null ? task.argument : null),
+                task !is null ? task.step : TaskStep.none);
         }
 
         void callEnded(string key, CallState state, string error)
@@ -499,7 +514,13 @@ unittest
     const journal = status.summary.journal;
     assert(journal.length == 4 && journal[1].tool == "run_script" && journal[1].arguments.canFind(`openLog`)
         && journal[2].tool == "add_finding" && journal[3].tool == "close_task", "the journal of the calls");
-    import mcp.call_journal : CallState;
+    assert(journal[0].task == "q" && journal[1].task == "q" && journal[2].task.length == 0 && journal[3].task == "q"
+        && !journal[1].arguments.canFind("task=") && journal[0].arguments == `goal="the lines"`,
+        "the calls of the task named apart: " ~ journal[1].arguments);
+    import mcp.call_journal : CallState, TaskStep;
+
+    assert(journal[0].taskStep == TaskStep.opens && journal[1].taskStep == TaskStep.none
+        && journal[3].taskStep == TaskStep.closes, "what each did to its task");
 
     assert(journal[3].state == CallState.done);
     assert(told > 0);

@@ -96,8 +96,9 @@ interface McpControl
     //!   there is no such session
     McpFinding[] findings(uint number);
 
-    //! @returns the last calls of the session `number`, the oldest first: [{"id", "tool",
-    //!   "arguments" (short), "started" (ms since 1970), "took" (ms), "state" ("running",
+    //! @returns the last calls of the session `number`, the oldest first: [{"id", "tool", "task" (the name of
+    //!   the task of run_script it is of, "" if none), "taskStep" (what it did to its task once its tool ran without
+    //!   an error, answered or cancelled: "opens", "closes", else "none"), "arguments" (short, without the task), "started" (ms since 1970), "took" (ms), "state" ("running",
     //!   "done", "failed", "cancelled"), "error"}]; "[]" if there is no such session
     string journalJson(uint number);
 

@@ -67,7 +67,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   server or its sessions changed) makes it ask `backend.mcpState()` again and marks the tab of
   every panel (`markMcpTab`: the mark while the server runs). The session selected shows its
   findings and the journal of its calls (`backend.mcpSession`, asked again on a change and
-  when another panel is shown). A finding leads where `ui/finding_jump.findingJump` says
+  when another panel is shown); the calls of a task of run_script are a block under its name,
+  a check mark once closed, the call that closed it in the check mark's color, those after it
+  (refused) grey (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
+  call did to its task: `taskStep`). A finding leads where `ui/finding_jump.findingJump` says
   (`AppSession.mcpSessionJson`, `goToMcpFinding`): the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or
   gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document

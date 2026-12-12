@@ -532,7 +532,7 @@ ptable  ←  ptable_text  ←  ui
   a run holds it from `begin`, after its admission, to `end`, out of the queue of the scans; closed, its name is free
   and its logs let go (the delegate `ReleaseLogs`, outside its lock: it may wait for the store's thread) once its last
   run ends; it alone closes a task; one log of a task (`closeLog`, the delegate `ReleaseLog`) is let go the same way:
-  now, or as the last run ends), and
+  now, or as the last run ends, unless the task takes it again meanwhile: `SessionLogs.onTaken` → `taken`), and
   their fields (`ScriptTasks.fields`), `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
   with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
   packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept
@@ -608,7 +608,9 @@ ptable  ←  ptable_text  ←  ui
   of its calls under a leaf lock: `McpSession` tells a `CallObserver` of each call on the
   call's thread (started before the tool runs, ended done, failed or cancelled), the journal
   is `mcp/call_journal.CallJournal` (the last 200 calls, the arguments as a short line by
-  `argumentsText`); `McpServer` keeps them (ended ones too, until `forget`) and ends one as the user asks
+  `argumentsText`; the task of run_script a call is of apart, `callArguments`, by the argument its
+  `Tool.taskArgument` names, and what a call answered without an error did to it, `Tool.taskStep`:
+  `LogSession`'s observer reads both from its tools, `McpSession` only keeps them); `McpServer` keeps them (ended ones too, until `forget`) and ends one as the user asks
   through the transport (`StreamableHttp.end`, as a DELETE: the client gets 404), on a thread
   of its own. The window reads only the summaries, never the session: its locks may be held
   while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
