@@ -19,7 +19,7 @@ import mcp.session : answerBudget;
 import log_script.script_run : ScriptOutcome;
 import mcp.script_answer : AnswerShape, Saving;
 import mcp.log_zones : GivenZone;
-import mcp.script_tasks : ScriptTasks, TaskRun;
+import mcp.script_tasks : quoted, ScriptTasks, TaskRun, taskNameSchema;
 import std.typecons : Nullable;
 import mcp.task_fields : TaskFields;
 import mcp.session : Tool, ToolResult;
@@ -61,8 +61,8 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
         name: "run_script", title: "Run a program over logs",
         description: description(settings.time, settings.limits.tableRows),
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "task": {"type": "string", "maxLength": 32,
-                "description": "The task the program runs in (create_task): its fields are the program's task"},
+            "task": ` ~ taskNameSchema("The task the program runs in (create_task): its fields are the program's task")
+                ~ `,
             "script": {"type": "string", "description": "The body of a function of JavaScript, ending with return"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 20,
                 "description": "The most records of a set to show"},
@@ -95,6 +95,7 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "opened": {"type": "array", "items": {"type": "object"}},
             "notes": {"type": "array", "items": {"type": "string"}}}}`),
         taskArgument: "task",
+        codeArgument: "script",
         annotations: ToolAnnotations(false, false, false),
         run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled),
     };
@@ -583,10 +584,10 @@ private struct TaskReads
         TaskField field;
         if (_fields.closed(_task))
             throw badArgument("task." ~ name, format!"task %s was closed since this run began"(
-                JSONValue(_name).toString), "create a task with create_task and run the program in it");
+                quoted(_name)), "create a task with create_task and run the program in it");
         if (!_fields.read(_task, name, field))
             throw badArgument("task." ~ name, format!("the field %s of task %s was deleted by another run since this "
-                ~ "one began")(name, JSONValue(_name).toString), "run the program again");
+                ~ "one began")(name, quoted(_name)), "run the program again");
         versions[name] = field.version_;
         _read(field.value);
         return field.value;

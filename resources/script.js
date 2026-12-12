@@ -121,6 +121,7 @@ function restoreSplitters(settings) {
 // list drawn again under the pointer mid-click is a trap of Sciter, see refreshTabsSoon)
 function bottomPanelChanged(shown) {
     backend.setBottomPanelShown(shown);
+    mcpPage.shownChanged(); // a page hidden by a collapsed panel keeps its size: told, not seen
     if (windowMenu.drawn) document.post(() => setupMainMenu());
 }
 
@@ -711,6 +712,7 @@ const paneHost = {
     singleLineRows: () => singleLineRows,
     shortcutText: (command) => shortcutTextOf(windowMenu.menus, command),
     bottomPanelChanged: (shown) => bottomPanelChanged(shown),
+    bottomPageChanged: () => mcpPage.shownChanged(), // a page not selected keeps its size too
 };
 
 function refreshTabs() {

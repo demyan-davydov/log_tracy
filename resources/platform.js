@@ -133,3 +133,17 @@ export const copyImage = image => Clipboard.write({ image });
 export const clipboardText = () => (Clipboard.readText() ?? "").replace(/\0+$/, "");
 // Whether the clipboard holds text, without reading it
 export const clipboardHasText = () => Clipboard.has("text");
+
+// ── Text ─────────────────────────────────────────────────────────────────────
+
+// Marks the tokens of the text of `element` (its whole text, of the syntax `syntax`: "text/javascript") for
+// `::mark(name)` of CSS, by Sciter's Tokenizer: `markOf(type, text)` names the mark of a token, null for none
+// (code-marks.js tokenMark). Marks don't change the DOM; a new text of the element has none
+export function markTokens(element, syntax, markOf) {
+    const tokens = new Tokenizer(element, syntax);
+    let type;
+    while ((type = tokens.nextToken())) {
+        const mark = markOf(type, tokens.tokenValue);
+        if (mark) tokens.tokenRange.applyMark(mark);
+    }
+}

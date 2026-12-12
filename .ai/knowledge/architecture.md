@@ -607,10 +607,12 @@ ptable  ←  ptable_text  ←  ui
   of its calls, its findings, why it ended), kept up to date by `LogSession` from the threads
   of its calls under a leaf lock: `McpSession` tells a `CallObserver` of each call on the
   call's thread (started before the tool runs, ended done, failed or cancelled), the journal
-  is `mcp/call_journal.CallJournal` (the last 200 calls, the arguments as a short line by
+  is `mcp/call_journal.CallJournal` (the last 200 to 250 calls: past 250 the oldest go at once, down to 200, so the window lays out its top anew once
+  in 50 calls; the arguments as a short line by
   `argumentsText`; the task of run_script a call is of apart, `callArguments`, by the argument its
-  `Tool.taskArgument` names, and what a call answered without an error did to it, `Tool.taskStep`:
-  `LogSession`'s observer reads both from its tools, `McpSession` only keeps them); `McpServer` keeps them (ended ones too, until `forget`) and ends one as the user asks
+  `Tool.taskArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
+  shown under its row), and what a call answered without an error did to it, `Tool.taskStep`:
+  `LogSession`'s observer reads them from its tools, `McpSession` only keeps them); `McpServer` keeps them (ended ones too, until `forget`) and ends one as the user asks
   through the transport (`StreamableHttp.end`, as a DELETE: the client gets 404), on a thread
   of its own. The window reads only the summaries, never the session: its locks may be held
   while it waits for the window's thread. A change only marks a flag (`takeChanged`); the

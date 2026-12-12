@@ -1721,7 +1721,6 @@ final class AppSession
     string mcpSessionJson(int number)
     {
         import std.conv : to;
-        import std.json : parseJSON;
         import utils.file_stamp : FileStamp;
 
         if (_mcp is null || number <= 0)
@@ -1747,8 +1746,9 @@ final class AppSession
             j.object["count"] = JSONValue(f.count);
             findings ~= j;
         }
-        JSONValue j = ["findings": JSONValue(findings), "journal": parseJSON(_mcp.journalJson(number))];
-        return j.toString;
+        // The journal as McpControl writes it, not parsed and written again: with the code of its calls it is the
+        // most of the answer (hundreds of KB), asked on each change of the session
+        return `{"findings": ` ~ JSONValue(findings).toString ~ `, "journal": ` ~ _mcp.journalJson(number) ~ `}`;
     }
 
     /// Goes to the finding `id` of the MCP session `number`: shows the tab of its log, or opens

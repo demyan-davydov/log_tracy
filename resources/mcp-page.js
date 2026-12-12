@@ -6,14 +6,21 @@
 // (each record a link to it, «Этап 10») and the journal of its calls, those of
 // a task of run_script in a block under its name. What it
 // shows is decided by mcp-page-model.js; it renders and binds its own element.
-// The state comes from backend.mcpState() and backend.mcpSession() of the
-// session selected, asked again on each change (update()).
+// Under a call of run_script the code it ran (up to 16 KB, cut by the backend),
+// colored as it comes into view only (markShownCode). Rendered by Element.patch
+// with keys, not made anew: what didn't change keeps its layout and colors.
+// The state comes from backend.mcpState() on each change (update()); the
+// findings and the journal from backend.mcpSession() of the session selected,
+// asked only while the page is shown, once more when it is shown again.
 import * as backend from "backend.js";
+import { tokenMark } from "code-marks.js";
 import { tr, trn } from "i18n/i18n.js";
+import { markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { lastUsedText } from "recent-time.js";
 import { summaryOf, pageKind, sessionTitle, sessionStatus, selectedAfter, findingReason, recordLinks, recordsLeft,
-    callText, journalGroups, focusSelector, PageRenders } from "mcp-page-model.js";
+    callText, journalGroups, focusSelector, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor }
+    from "mcp-page-model.js";
 
 export class McpPage {
     // @param host - what the page asks of the window:
@@ -28,17 +35,43 @@ export class McpPage {
         this.listTop = 0; // the scroll of the list, kept over a move to another panel
         this.detailTop = 0; // and of the session selected
         this.renders = new PageRenders();
+        this.updates = new HiddenUpdates();
+        // The blocks of code colored (markShownCode), colored once: a patch keeps a block by its key, and the code
+        // under a key never changes (a call's, given as it starts)
+        this.colored = new WeakSet();
+        this.watched = new WeakSet(); // the elements of a session selected listened to for scroll and size
         this.root = Element.create(<div class="mcp-content" />);
         this.bind();
     }
 
-    // Asks the backend again and renders what it says, if it is anything new
+    // Asks the backend again for its state; while the page is shown, for the session selected too, and renders
+    // what they say if it is anything new. Hidden, the rest waits till it is shown (HiddenUpdates)
     update() {
         const next = backend.mcpState() ?? { state: null, settings: null, sessions: [] };
         this.selected = selectedAfter(this.data.sessions, next.sessions, this.selected);
         this.data = next;
+        if (this.updates.changed(this.shown())) this.refresh();
+    }
+
+    // The session selected asked again, rendered if anything is new
+    refresh() {
         this.detail = this.askDetail();
         this.renderNew();
+    }
+
+    // True while the page is on screen: in a panel shown, not collapsed, its page selected. By `state.visible`, not
+    // the size alone: in a collapsed panel (its pages display: none) the page keeps the box it had. No state: not in
+    // the document yet
+    shown() {
+        const box = this.root.getBoundingClientRect();
+        return !!this.root.state?.visible && box.width > 0 && box.height > 0;
+    }
+
+    // The page may have been shown or hidden (put elsewhere, laid out, its page of the panel selected or not, the
+    // panel collapsed or not: the window tells the last two, which change no size and fire no event here): what it
+    // missed while hidden is rendered once it is shown
+    shownChanged() {
+        if (this.updates.shownChanged(this.shown())) this.refresh();
     }
 
     renderNew() {
@@ -66,45 +99,90 @@ export class McpPage {
         this.keepScroll();
         slot.append(this.root);
         this.restoreScroll();
+        this.shownChanged(); // its sizechange may come later, or not at all for the same size
     }
 
     languageChanged() {
-        this.render();
+        this.renders.stale();
+        if (this.updates.changed(this.shown())) this.refresh();
     }
 
+    // Renders it, the session selected scrolled to the call read (journalAnchor): the oldest calls may go above it
     render() {
         this.keepScroll();
-        this.renderKept();
+        this.renderKept(this.journalAnchor());
     }
 
-    // Renders it, the scroll as kept (keepScroll)
-    renderKept() {
+    // Renders it, the scroll as kept (keepScroll), or that of the session at the call of `anchor` (scrollAnchor).
+    // Patched, not made anew: what didn't change stays as it is (the calls of the journal by their keys, so a new
+    // call doesn't lay out and color the code of the others again)
+    renderKept(anchor = null) {
         const { state, settings, sessions } = this.data;
         const summary = summaryOf(state, settings);
         const kind = pageKind(state, sessions);
-        const focused = this.focusedPart(); // kept: it is made anew
-        this.root.content(<div class="mcp-summary">
-            <span class={summary.failed ? "mcp-summary-text failed" : "mcp-summary-text"}>{summary.text}</span>
-            <button class="mcp-configure">{tr("Configure…")}</button>
-        </div>);
-        if (state?.running) {
-            this.root.append(<div class="mcp-share">
+        const focused = this.focusedPart(); // kept: a part may be made anew
+        this.root.patch(<div class="mcp-content">
+            <div class="mcp-summary">
+                <span class={summary.failed ? "mcp-summary-text failed" : "mcp-summary-text"}>{summary.text}</span>
+                <button class="mcp-configure">{tr("Configure…")}</button>
+            </div>
+            {state?.running ? <div class="mcp-share">
                 <input type="checkbox" class="mcp-share-switch" />
                 <span class="mcp-share-label">{tr("Share the app state with AI clients")}</span>
                 <span class="mcp-share-hint">{tr("tabs, their filters and search, the records selected")}</span>
-            </div>);
-            const input = this.root.$(".mcp-share-switch");
-            input.value = !!state.sharing; // the markup can't set it
-        }
-        if (kind === "empty") this.root.append(<div class="mcp-empty">
-            <div class="mcp-empty-title">{tr("No AI sessions")}</div>
-            <div class="mcp-empty-hint">{tr("An AI client connected to the server shows up here.")}</div>
-            <button class="inline-button mcp-connect">{tr("Connect a client…")}</button>
+            </div> : []}
+            {kind === "empty" ? <div class="mcp-empty">
+                <div class="mcp-empty-title">{tr("No AI sessions")}</div>
+                <div class="mcp-empty-hint">{tr("An AI client connected to the server shows up here.")}</div>
+                <button class="inline-button mcp-connect">{tr("Connect a client…")}</button>
+            </div> : []}
+            {kind === "sessions" ? this.renderSessions(sessions) : []}
         </div>);
-        if (kind === "sessions") this.root.append(this.renderSessions(sessions));
+        const input = this.root.$(".mcp-share-switch");
+        if (input) input.value = !!state.sharing; // the markup can't set it
         const again = focused && (this.root.$(focused) ?? this.root.$(".mcp-sessions"));
-        if (again) again.state.focus = true;
-        this.restoreScroll(); // after the focus: it may scroll to what has it
+        if (again && !again.state.focus) again.state.focus = true;
+        this.restoreScroll(anchor); // after the focus: it may scroll to what has it
+        const detail = this.root.$(".mcp-session");
+        if (detail) this.watchCode(detail);
+    }
+
+    // Colors the code in view of `detail` (the session selected), and again on each scroll and size of it
+    watchCode(detail) {
+        if (!this.watched.has(detail)) { // once an element: a patch keeps it with its handlers
+            this.watched.add(detail);
+            detail.on("scroll", () => this.markShownCode(detail));
+            detail.on("sizechange", () => this.markShownCode(detail)); // shown, the panel or the window resized
+        }
+        this.markShownCode(detail);
+    }
+
+    // Colors the code of the calls shown in `detail` and a screen around them (codeToColor), not yet colored. Only
+    // those: all the code of a full journal takes a second and more; the rest is colored as it is scrolled to. None
+    // while the page is hidden: it is colored once shown
+    markShownCode(detail) {
+        const codes = detail.$$(".mcp-call-code").filter(code => !this.colored.has(code));
+        const boxes = codes.map(code => code.getBoundingClientRect());
+        for (const i of codeToColor(detail.getBoundingClientRect(), boxes)) {
+            this.colored.add(codes[i]);
+            markTokens(codes[i], "text/javascript", tokenMark);
+        }
+    }
+
+    // The rows of the journal of `detail` (the session selected), each { key, top, bottom } in the coordinates of
+    // its content scrolled (scrollAnchor)
+    journalRows(detail) {
+        const origin = detail.getBoundingClientRect().top - detail.scrollTop;
+        return detail.$$("[anchor]").map(row => {
+            const box = row.getBoundingClientRect();
+            return { key: row.getAttribute("anchor"), top: box.top - origin, bottom: box.bottom - origin };
+        });
+    }
+
+    // Where the session selected is read now, if in its journal (scrollAnchor); null if not
+    journalAnchor() {
+        const detail = this.root.$(".mcp-session");
+        return detail ? scrollAnchor(this.journalRows(detail), detail.scrollTop) : null;
     }
 
     // The selector of the part that has the focus, null if none
@@ -120,7 +198,7 @@ export class McpPage {
         const rows = sessions.map(s => {
             const status = sessionStatus(s);
             const classes = ["mcp-session-row", status.ended ? "ended" : "", s.number === this.selected ? "selected" : ""];
-            return <div class={classes.join(" ")} number={String(s.number)}>
+            return <div key={String(s.number)} class={classes.join(" ")} number={String(s.number)}>
                 <div class="mcp-session-texts">
                     <div class="mcp-session-title">{sessionTitle(s)}</div>
                     <div class="mcp-session-status">{status.text}</div>
@@ -154,13 +232,14 @@ export class McpPage {
             <div class="mcp-label">{tr("Logs")}</div>
             {logs}
             <div class="mcp-label">{tr("Findings")}</div>
-            {this.renderFindings(this.detail.findings)}
+            {this.renderFindings(s.number, this.detail.findings)}
             <div class="mcp-label">{tr("Calls")}</div>
-            {this.renderJournal(this.detail.journal)}
+            {this.renderJournal(s.number, this.detail.journal)}
         </div>;
     }
 
-    renderFindings(findings) {
+    // @param number - of the session (in the keys: findings of two sessions have the same ids)
+    renderFindings(number, findings) {
         if (!findings.length) return [<div class="mcp-none">{tr("No findings yet")}</div>];
         return findings.map(f => {
             const reason = findingReason(f.jump);
@@ -175,7 +254,8 @@ export class McpPage {
                 links.push(<span class="mcp-record" record={String(part.last)}>{String(part.last)}</span>);
             });
             if (more) links.push(<span>{" " + trn("and {n} more range", "and {n} more ranges", more)}</span>);
-            return <div class={reason ? "mcp-finding unavailable" : "mcp-finding"} tabindex="0" finding={String(f.id)}>
+            return <div key={`finding ${number} ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"}
+                tabindex="0" finding={String(f.id)}>
                 <div class="mcp-finding-head">
                     <span class="mcp-records">{trn("Record", "Records", left.count)}{" "}{links}</span>
                     <span class="mcp-finding-file" title={f.path}>{f.name}</span>
@@ -186,30 +266,40 @@ export class McpPage {
         });
     }
 
-    renderJournal(journal) {
+    // @param number - of the session (in the keys: calls of two sessions have the same ids)
+    renderJournal(number, journal) {
         if (!journal.length) return [<div class="mcp-none">{tr("No calls yet")}</div>];
         // A block of a task: its name, a check mark once closed (.mcp-task-closed draws it), its calls: the one that
         // closed it marked, those after it (refused) greyed
-        return journalGroups(journal).map(group => group.kind === "call" ? this.renderCall(group.call)
-            : <div class="mcp-task">
+        // Keyed by the session and the first call: a patch keeps each block and call while the journal grows, or
+        // loses its oldest calls once full
+        return journalGroups(journal).flatMap(group => group.kind === "call" ? this.renderCall(number, group.call)
+            : [<div key={`task ${number} ${group.calls[0].id}`} class="mcp-task">
                 <div class="mcp-task-head">
                     <span class="mcp-task-name">{group.name}</span>
                     {group.closed ? <span class="mcp-task-closed" /> : []}
                 </div>
-                {group.calls.map((call, i) => this.renderCall(call, group.marks[i]))}
-            </div>);
+                {group.calls.flatMap((call, i) => this.renderCall(number, call, group.marks[i]))}
+            </div>]);
     }
 
-    // @param mark - of a call of a task (journalGroups): "closing", "afterClose", "" or none
-    renderCall(call, mark = "") {
+    // @param number - of the session; mark - of a call of a task (journalGroups): "closing", "afterClose", "" or none
+    // @returns the row of the call, and under it the code it ran if any (as the model wrote it, up to maxCode of
+    //   call_journal.d, 16 KB: past that cut with "…"). Each with its key as `anchor` too (journalRows)
+    renderCall(number, call, mark = "") {
         const text = callText(call);
         const classes = { closing: "mcp-call closing", afterClose: "mcp-call after-close" };
-        return <div class={classes[mark] ?? "mcp-call"}>
+        const row = (classes[mark] ?? "mcp-call") + (text.failed ? " failed" : "");
+        const key = `${number} ${call.id}`;
+        const line = <div key={"call " + key} anchor={"call " + key} class={row}>
             <span class="mcp-call-time">{text.time}</span>
             <span class="mcp-call-tool">{call.tool}</span>
             <span class="mcp-call-args">{call.arguments}</span>
             <span class={text.failed ? "mcp-call-state failed" : "mcp-call-state"}>{text.state}</span>
         </div>;
+        if (!call.code) return [line];
+        const code = mark === "afterClose" ? "mcp-call-code after-close" : "mcp-call-code";
+        return [line, <div key={"code " + key} anchor={"code " + key} class={code}>{call.code}</div>];
     }
 
     // Goes to the record `record` of the finding of `element` (null: the first
@@ -224,6 +314,7 @@ export class McpPage {
 
     bind() {
         const on = (event, selector, handler) => this.root.on(event, selector, handler);
+        this.root.on("sizechange", () => this.shownChanged()); // laid out once put into a panel
         this.root.on("mousedown", () => this.renders.press());
         // Anywhere: the press may end off the page. After the click, which comes after it
         const released = () => { if (this.renders.release()) this.renderNew(); };
@@ -286,9 +377,13 @@ export class McpPage {
         if (detail) this.detailTop = detail.scrollTop;
     }
 
-    restoreScroll() {
+    // The scroll kept (keepScroll); of the session selected, at the call of `anchor` if it is given (scrollAnchor)
+    restoreScroll(anchor = null) {
         const list = this.root.$(".mcp-sessions"), detail = this.root.$(".mcp-session");
         if (list && this.listTop) list.scrollTo(0, this.listTop);
-        if (detail && this.detailTop) detail.scrollTo(0, this.detailTop);
+        if (!detail) return;
+        // To 0 too: a patch keeps the element of another session selected (select), scrolled as it was
+        const top = anchoredTop(anchor, this.journalRows(detail)) ?? this.detailTop;
+        if (detail.scrollTop !== top) detail.scrollTo(0, this.detailTop = top);
     }
 }

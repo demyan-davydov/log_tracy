@@ -68,7 +68,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 10. **No overflow scrollbars.** Elements shrink to fit their container instead of causing a
     horizontal scrollbar; long text is cut in the middle, the full text available on hover
     (only the overflow tooltip, no `title` tooltip on tabs). Exceptions: the log table (rule 26),
-    the mark of a stream's tab (rule 56), whose `title` says its state.
+    the mark of a stream's tab (rule 56), whose `title` says its state, the calls of the MCP
+    journal (rule 68).
 11. **Content decides the size, no artificial caps.** A tab is as wide as its full name, with
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
@@ -505,3 +506,13 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     session can safely share (a file, its index, its numbers) is shared either way: turning
     sharing off, closing a tab or reopening it in another format lets no log an AI session
     holds go (user, 2026-12-07).
+68. **The calls of the MCP journal are read whole.** A call's arguments and the name of a task
+    wrap onto as many lines as they need, never cut by the layout (an exception to rule 10;
+    the text of the arguments is the backend's short one: a long value cut at 60 characters,
+    the line at 160); the time, the tool and how the call ended stay on its first line. The
+    code a call ran (the script of run_script) is shown under its row, with the lines and
+    indents the model wrote, not folded, up to `maxCode` (16 KB), past it cut with "…", a small
+    gap under it before the next call (no line or background). A
+    failed call's error follows its arguments, not the edge of the row: one line, as wide as
+    it fits, cut otherwise, on hover all the journal keeps of it (its first line, up to 200
+    characters) (user, 2026-12-12).

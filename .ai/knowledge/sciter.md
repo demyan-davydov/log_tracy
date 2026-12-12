@@ -287,6 +287,16 @@ was removed with the move to 6.0.5.7.
   begun outside it: a container that must see keys/mouse first subscribes with
   `addEventListener(name, h, {capture: true})` and consumes with
   `preventDefault` + `stopPropagation`. `Range.applyMark(name)` + `::mark(name)` tints a range.
+- Code is colored by Sciter's global `Tokenizer` (no behavior for it; the SDK's sample
+  `samples.sciter/colorizer`): `new Tokenizer(element, "text/javascript")`, `nextToken()` gives the type
+  ("name", "string", "number", "comment", "operator", brackets), `tokenValue` its text, `tokenRange`
+  its range to mark (`platform.js markTokens`). Keywords are names: the script tells them. The marks
+  cost, not the tokenizing: 200 blocks of 3 KB, 14 ms to tokenize, 1.4 s with their marks (6.0.5.8,
+  2026-12-12): color only what is shown (`McpPage.markShownCode`).
+- `element.patch(JSX)` with `key` on the items of a list keeps what didn't change, its marks and handlers too
+  (`McpPage.renderKept`); patching the same tree of 200 blocks of 3 KB takes ~4 ms. The layout after it is what
+  costs: an item added at the end ~13 ms, one taken off the top ~130 ms (everything under it is laid out anew; the
+  backend's `CallJournal` drops its oldest calls a batch at a time, 50 of them).
 - A moved frameset splitter fires `statechange`. `sizechange` on a `th` fires when the column
   is widened by the rows (`th.on("sizechange", ...)`, non-bubbling).
 - `sizechange` reaches an element subscribed with `on("sizechange", ...)`; an

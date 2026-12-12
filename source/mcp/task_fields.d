@@ -75,7 +75,7 @@ final class TaskFields
         _maxBytes = maxBytes;
     }
 
-    //! @throws ToolError if `name` is not a name of a field or a task
+    //! @throws ToolError if `name` is not a name of a field (an identifier of JS: `task.errors`; a task: checkTaskName)
     static void checkName(string name)
     {
         import mcp.session : ToolError;
@@ -84,7 +84,7 @@ final class TaskFields
             throw new ToolError(why);
     }
 
-    //! @returns why `name` is not a name of a field or a task; null if it is one
+    //! @returns why `name` is not a name of a field; null if it is one
     static string nameFault(string name)
     {
         import std.ascii : isAlpha, isAlphaNum;

@@ -100,6 +100,7 @@ private enum string[] builtIn = [
     "mcp-settings.js",
     "mcp-page.js",
     "mcp-page-model.js",
+    "code-marks.js",
     "settings.htm",
     "slider-value.js",
     "slider.js",

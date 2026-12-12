@@ -205,6 +205,7 @@ export class DocumentPane {
     //   tableFontSize() -> % of the normal font of the tables,
     //   shortcutText(command) -> the text of the shortcut of a menu command ("⌘J"),
     //   bottomPanelChanged(shown) - the bottom panel was collapsed or expanded,
+    //   bottomPageChanged() - another page of the bottom panel was selected,
     //   focus(take) - take() gives the keys to the panel: now, or when the
     //     press on a tab that shows it ends (press-focus.js)
     constructor(docId, container, splitters, host) {
@@ -553,6 +554,7 @@ export class DocumentPane {
         for (const tab of this.root.$$(".bottom-tab")) tab.classList.toggle("active", tab.getAttribute("data-page") === active);
         this.hostSearchTable();
         if (this.visible && this.inHiddenPage(document.$(":focus"))) this.defaultFocus().state.focus = true;
+        this.host.bottomPageChanged();
         return true;
     }
 
