@@ -366,9 +366,10 @@ struct LogIndex
         return viewsBehind || !_store.lost && timesBehind;
     }
 
-    //! behind() but by the time summary: what the views and the load need
-    private bool viewsBehind()
+    //! behind() without the time summary: what the views and the load need. Not while a pass runs
+    bool viewsBehind()
     {
+        assert(!busy, "a pass is running");
         const state = _store.state;
         if (state.unreadable)
             return false;

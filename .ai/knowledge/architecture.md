@@ -890,7 +890,10 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (`followRecords`) while another follows. A rebuild is the same pass from zero
   (`setViewFilter`, `setSearchFilter` clear and reset). A cancelled pass leaves what it did:
   a request that comes while one runs stops it and the next pass goes on, so a filter and a
-  search asked for while the file loads run with the load. Don't add an operation that builds
+  search asked for while the file loads run with the load. With the source lost no pass comes
+  next: what the stopped pass ran fails (`LogDocument.endRunning`). While the first bytes of
+  an empty file or a stream are told the pass is put off (`detectPending`): a filter or search
+  asked meanwhile waits for it, or ends at once on a cancel, a loss or a `ReopenWanted`. Don't add an operation that builds
   an index whole, apart from a pass.
 - An anchor is taken while a pass runs too, as a request: `LogDocument.setAnchor` changes
   `_anchors` at once (the rows show the mark), queues the message (`_pendingAnchors`), stops

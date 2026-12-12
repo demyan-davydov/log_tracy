@@ -462,6 +462,10 @@ class LogDocument : Document
             dropPendingFormat();
             _events.publish(SourceLost());
             stopTakingIfDone();
+            // A filter or search put off till the first bytes are told has no pass to end it;
+            // one a pass runs ends with it (passFinished)
+            if (!passRunning)
+                endRunning(LogIndex.sourceLostText(_index.isStream));
         }
         _events.dispatch();
         pollSource();
@@ -632,12 +636,14 @@ class LogDocument : Document
     }
 
     //! The file is to be opened anew by its holder (ReopenWanted): this document builds
-    //! nothing more meanwhile
+    //! nothing more meanwhile, the filter and the search running end as they are (Completed).
+    //! Asked only while no pass runs (pollSource)
     private void wantReopen(ReopenWanted.Why why, FormatChoice told = FormatChoice.init)
     {
         _reopenWanted = true;
         _pendingViewFilter = PendingRequest.init;
         _pendingSearch = PendingRequest.init;
+        endWithNoPass(); // a filter or search put off till the first bytes are told
         _events.publish(ReopenWanted(why, told));
     }
 
@@ -768,7 +774,8 @@ class LogDocument : Document
         else if (anchored)
             rebuildViews(false, true); // the search view lists them, no operation told
         applyPending();
-        return main;
+        // Failed or lost meanwhile (applyPending ended what it asked): nothing is built
+        return main && !_failed && !sourceLost;
     }
 
     override const(LogFilter!wchar) searchFilter()
@@ -784,6 +791,9 @@ class LogDocument : Document
     //! @brief Gives the pending requests to the index and starts a pass: the
     //! view filter first, since the search runs over the (filtered) main view.
     //! While a pass runs it is only asked to stop: its PassFinished comes here.
+    //! With no pass started, the filter and the search asked end Completed (nothing to build,
+    //! or ReopenWanted), wait for the pass put off till the first bytes are told, or fail when
+    //! the source got lost meanwhile (endRunning: the document is not marked failed)
     private void applyPending()
     {
         if (!_pendingViewFilter.requested && !_pendingSearch.requested && _pendingFormat is null
@@ -840,13 +850,30 @@ class LogDocument : Document
                 start(Operation.BuildSearchIndex);
         }
         startPassIfBehind();
-        // Nothing to bring up to date (no record, no row to search): no pass
-        // would tell their end
-        if (!passRunning)
+        if (passRunning)
+            return;
+        // No pass started: the source was lost after the caller last looked (on another thread;
+        // a pass that ended, or a request past its check), the views given are never built
+        if (sourceLost)
         {
-            finish(Operation.BuildFilterIndex, OperationFinished.Result.Completed);
-            finish(Operation.BuildSearchIndex, OperationFinished.Result.Completed);
+            endRunning(LogIndex.sourceLostText(_index.isStream));
+            return;
         }
+        // Put off while the first bytes are told (detectPending, the only wait with the views
+        // behind): the pass that dispatchEvents starts after builds them and tells their end
+        if (_index.viewsBehind && !_reopenWanted)
+            return;
+        // Nothing to bring up to date (no record, no row to search), or no pass comes
+        endWithNoPass();
+    }
+
+    //! The filter and the search running end as they are (Completed): no pass is to tell their
+    //! end, there is nothing to build or this document builds nothing more (ReopenWanted)
+    private void endWithNoPass()
+    {
+        assert(!passRunning, "a pass tells the end of what it builds");
+        finish(Operation.BuildFilterIndex, OperationFinished.Result.Completed);
+        finish(Operation.BuildSearchIndex, OperationFinished.Result.Completed);
     }
 
     //! @brief Gives the index the anchors set or cleared while a pass ran (no pass runs
@@ -881,7 +908,9 @@ class LogDocument : Document
         return !_failed && !sourceLost && !_reopenWanted && _clock() - _polledAt >= pollInterval;
     }
 
-    //! Starts a pass of the index if it has something to bring up to date
+    //! Starts a pass of the index if it has something to bring up to date. Puts it off while
+    //! the first bytes are told (detectPending) or a poll goes first; none after a failure, a
+    //! loss or a ReopenWanted
     private void startPassIfBehind()
     {
         if (passRunning || _failed || sourceLost || !_index.behind)
@@ -964,7 +993,7 @@ class LogDocument : Document
 
     //! @brief A pass of the index ended: tells the end of the operations it
     //! ran, then goes on with what waits. A pass stopped for a request reports
-    //! nothing: its operations go on in the next one.
+    //! nothing: its operations go on in the next one, unless the source is lost (they fail).
     private void passFinished(const PassFinished e)
     {
         alias Result = OperationFinished.Result;
@@ -992,17 +1021,21 @@ class LogDocument : Document
                 finish(Operation.BuildOffsetIndex, Result.Completed);
             finish(Operation.BuildFilterIndex, Result.Completed);
             finish(Operation.BuildSearchIndex, Result.Completed);
+            // Lost after its last read, seen by dispatchEvents while this pass still counted as
+            // running: no pass comes, the load of a file being made is over
+            if (sourceLost)
+                endRunning(LogIndex.sourceLostText(_index.isStream));
             break;
         case Result.Cancelled:
             if (cancelFilter && _filtering)
-            {
-                dropSearch(Result.Cancelled);
-                _index.stopViewFilter(); // the view keeps what was found, incomplete
-                _viewStopped = _searchStopped = true;
-                finish(Operation.BuildFilterIndex, Result.Cancelled);
-            }
+                endCancelled(true);
             else if (cancelSearch)
-                dropSearch(Result.Cancelled);
+                endCancelled(false);
+            // Any pass stopped with its source lost: no pass runs again (the requests waiting
+            // were dropped with the loss), what this one ran is over. What the user stopped has
+            // ended Cancelled above, before: it stays so
+            if (sourceLost)
+                endRunning(LogIndex.sourceLostText(_index.isStream));
             break;
         case Result.Failed:
             UiText error = e.error;
@@ -1022,23 +1055,8 @@ class LogDocument : Document
                 finish(Operation.BuildFilterIndex, Result.Failed, error);
                 break;
             }
-            // The source can't be taken to its end (the load, or what it got
-            // later): the document is done for
-            _failed = true;
-            _failure = error;
-            _pendingViewFilter = PendingRequest.init;
-            _pendingSearch = PendingRequest.init;
-            _pendingAnchors = null;
-            dropPendingFormat();
-            stopTakingIfDone();
-            finish(Operation.BuildOffsetIndex, Result.Failed, error);
-            dropSearch(Result.Failed, error);
-            if (_filtering)
-            {
-                _index.stopViewFilter();
-                _viewStopped = _searchStopped = true;
-                finish(Operation.BuildFilterIndex, Result.Failed, error);
-            }
+            // The source can't be taken to its end (the load, or what it got later)
+            failForGood(error);
             break;
         }
 
@@ -1047,6 +1065,38 @@ class LogDocument : Document
         // summary waits for the source to be polled first (dispatchEvents): a poll due stopped it
         if (!timesPass)
             startPassIfBehind();
+    }
+
+    //! @brief Gives the document up: it is marked failed (state.error is `error`, so
+    //! DocumentState.doneFor), no pass runs again, the source is taken no more once nothing
+    //! trims it (stopTakingIfDone); what runs ends as endRunning ends it
+    private void failForGood(UiText error)
+    {
+        _failed = true;
+        _failure = error;
+        stopTakingIfDone();
+        endRunning(error);
+    }
+
+    //! @brief No pass is to come (the document failed, or its source is lost; not marked failed
+    //! by this, so a lost one is retried): the requests waiting are dropped, the operations
+    //! still running fail with `error`; the filter's view keeps what was found
+    private void endRunning(UiText error)
+    {
+        alias Result = OperationFinished.Result;
+
+        _pendingViewFilter = PendingRequest.init;
+        _pendingSearch = PendingRequest.init;
+        _pendingAnchors = null;
+        dropPendingFormat();
+        finish(Operation.BuildOffsetIndex, Result.Failed, error);
+        dropSearch(Result.Failed, error);
+        if (_filtering)
+        {
+            _index.stopViewFilter();
+            _viewStopped = _searchStopped = true;
+            finish(Operation.BuildFilterIndex, Result.Failed, error);
+        }
     }
 
     //! @brief Sets or clears the anchor of a message. An anchored message is
@@ -1159,8 +1209,30 @@ class LogDocument : Document
                 return false;
             _cancelSearch = true;
         }
+        if (!passRunning)
+        {
+            // Put off till the first bytes are told (applyPending): no pass to stop, it ends here
+            _cancelFilter = _cancelSearch = false;
+            endCancelled(filter);
+            return true;
+        }
         _index.cancelCurrentOperation();
         return true;
+    }
+
+    //! @brief A cancel asked for ends (no pass runs now): the filter (running), if `filter`,
+    //! with the search over its view; else the search. The view keeps what was found, incomplete, and a
+    //! filterAnew builds it again
+    private void endCancelled(bool filter)
+    {
+        alias Result = OperationFinished.Result;
+
+        dropSearch(Result.Cancelled);
+        if (!filter)
+            return;
+        _index.stopViewFilter();
+        _viewStopped = _searchStopped = true;
+        finish(Operation.BuildFilterIndex, Result.Cancelled);
     }
 
     //! @brief Whether the search found `item`, a message the search view lists:
@@ -2940,6 +3012,137 @@ unittest
     assert(doc.formatChoice == guess, "this document goes on as it is: its holder sees the format change");
     assert(doc.formatTentative, "still a guess till it is opened anew: not to be remembered, if that fails too");
     assert(doc.messageCount == 0, "nothing built meanwhile");
+}
+
+@("LogDocument: a filter asked while the first bytes are told waits for the pass that splits them")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_filter_while_detected.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    appendTo(path, "one\ntwo\nthree\n");
+    pollAfter(doc, 300.msecs); // the first bytes: waited for a while, more may come
+    assert(doc.messageCount == 0, "not split yet");
+
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+    assert(!finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex),
+        "nothing built yet: not told over an empty view");
+
+    pollAfter(doc, LogDocument.detectWait); // told, or given up: split by the pass after
+    dispatchUntil(doc, () => finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex));
+    const ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Completed);
+    assert(doc.messageCount == 3 && doc.mainView.itemsCount == 3, "told once the view is built");
+}
+
+@("LogDocument: a filter asked while the first bytes are told ends as it is when they tell another format")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_filter_then_reopened.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    appendTo(path, cast(string) testDlt(20));
+    pollAfter(doc, 300.msecs);
+
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+    assert(!finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex), "waits for the bytes");
+
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 1);
+    const ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Completed,
+        "no pass comes: ended as it is, not left building");
+}
+
+@("LogDocument: a filter waiting for the first bytes is cancelled at once, the pass after doesn't end it")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_filter_cancelled_while_detected.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    appendTo(path, "one\ntwo\nthree\n");
+    pollAfter(doc, 300.msecs);
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex));
+    doc.dispatchEvents();
+    auto ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Cancelled, "no pass to wait for");
+
+    pollAfter(doc, LogDocument.detectWait); // the bytes are split by the pass after
+    dispatchUntil(doc, () => doc.messageCount == 3 && !doc.passRunning);
+    doc.dispatchEvents();
+    ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1, "told once, as the user asked");
+}
+
+@("LogDocument: a filter waiting for the first bytes fails when the source is lost meanwhile")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_filter_lost_while_detected.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    appendTo(path, "one\ntwo\nthree\n");
+    pollAfter(doc, 300.msecs);
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+
+    doc.giveUp(); // lost from now on, as a file whose disk is gone
+    doc.dispatchEvents();
+    const ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Failed,
+        "no pass comes: not left building");
+    assert(doc.state.sourceLost && doc.state.error.empty, "lost, not failed");
 }
 
 @("LogDocument: a slow stream of DLT without storage header is told by its first message")
@@ -4951,10 +5154,97 @@ unittest
     gate.open();
     dispatchUntil(doc, () => views.main == Views.State.Failed);
     doc.dispatchEvents();
+    assert(views.main == Views.State.Failed, "the filter the pass stopped in is over: the file can't be read");
     assert(doc.format is before, "lost: nothing to decode");
     assert(doc.formatChoice.descriptions == "/fibex/ecu.xml", "a Retry opens it with the FIBEX");
     assert(doc.descriptions.taken == "/fibex/ecu.xml", "told as the choice");
     assert(replaced == [FormatReplaced(false)], "told: the choice changed, the records not decoded anew");
+}
+
+@("LogDocument: a file lost while the pass stops for a filter asked fails the filter it stopped")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(testDlt(3));
+    auto doc = new LogDocument(source, new DltFormat());
+    scope (exit)
+        destroy(doc);
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    auto gate = new GateFilter(0);
+    doc.applyViewFilter(gate);
+    dispatchUntil(doc, () => gate.reached);
+
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    doc.applyViewFilter(new ConstFilter(true)); // waits for the pass
+    source.isLost = true;
+    gate.open();
+    dispatchUntil(doc, () => views.main != Views.State.Building);
+
+    assert(views.main == Views.State.Failed, "no pass runs again: the filter is over");
+    assert(finished.length == 1 && finished[0].operation == Document.Operation.BuildFilterIndex
+        && finished[0].error == LogIndex.sourceLostText(), "told why");
+    assert(doc.state.sourceLost && doc.state.error.empty, "lost, not failed: a tab may join it and retry");
+}
+
+@("LogDocument: a filter cancelled and then its file lost stays cancelled")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(testDlt(3));
+    auto doc = new LogDocument(source, new DltFormat());
+    scope (exit)
+        destroy(doc);
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    auto gate = new GateFilter(0);
+    doc.applyViewFilter(gate);
+    dispatchUntil(doc, () => gate.reached);
+
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex));
+    source.isLost = true;
+    gate.open();
+    dispatchUntil(doc, () => finished.length > 0);
+    doc.dispatchEvents();
+
+    assert(finished == [OperationFinished(Document.Operation.BuildFilterIndex,
+        OperationFinished.Result.Cancelled, UiText.init, finished[0].elapsed)], "as the user asked, once");
+    assert(views.main == Views.State.NotReady);
+}
+
+@("LogDocument: a stream lost while the pass stops for a filter asked says the stream")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(1 << 16); // not ended
+    source.write(cast(string) testDlt(3));
+    auto doc = new LogDocument(source, new DltFormat());
+    scope (exit)
+        destroy(doc);
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    auto gate = new GateFilter(0);
+    doc.applyViewFilter(gate);
+    dispatchUntil(doc, () => gate.reached);
+
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    doc.applyViewFilter(new ConstFilter(true)); // waits for the pass
+    source.isLost = true;
+    gate.open();
+    dispatchUntil(doc, () => views.main != Views.State.Building);
+
+    import std.algorithm : canFind;
+
+    assert(views.main == Views.State.Failed);
+    assert(finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex
+        && e.error == LogIndex.sourceLostText(true)), "told as of a stream");
 }
 
 @("LogDocument: descriptions of a choice whose format takes none are dropped")
@@ -5295,6 +5585,65 @@ unittest
     doc.events.subscribe((const OperationFinished e) { finished = e; done = true; });
     dispatchUntil(doc, () => done);
     assert(finished.error == LogIndex.sourceLostText(true));
+}
+
+@("LogDocument: a file being made lost while the pass that caught up waits to be told fails its load")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new MemorySource(1024);
+    source.filling = true; // its load goes on after a pass caught up, till it ended
+    source.write("one\ntwo\n");
+    auto doc = new LogDocument(source, new PlainTextFormat());
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc._loading && doc.messageCount == 2, "caught up, still loading");
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+
+    // A pass that caught up ended on its thread, its PassFinished not dispatched yet, and the
+    // stream is lost in between: the loss is seen first, with the pass still counted as running
+    doc._pass = LogDocument.PassKind.views;
+    source.isLost = true;
+    doc.dispatchEvents();
+    doc.passFinished(PassFinished(OperationFinished.Result.Completed));
+    doc.dispatchEvents();
+
+    assert(finished.length == 1 && finished[0].operation == Document.Operation.BuildOffsetIndex
+        && finished[0].result == OperationFinished.Result.Failed
+        && finished[0].error == LogIndex.sourceLostText(doc._index.isStream), "no pass comes: the load is over");
+}
+
+@("LogDocument: a filter waiting for the first bytes of a stream fails when the stream is lost")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+
+    auto source = new MemorySource(1024);
+    auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, ChoiceOrigin.given);
+    scope (exit)
+        doc.destroy();
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    source.write("one\ntwo\nthree\n");
+    pollAfter(doc, LogDocument.pollInterval); // the first bytes: more may tell
+    assert(doc.messageCount == 0, "not split yet");
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+    assert(!finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex), "put off");
+
+    source.isLost = true; // seen by the store, as a disk gone
+    doc.dispatchEvents();
+    const ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Failed
+        && ends[0].error == LogIndex.sourceLostText(true), "no pass comes: not left building");
 }
 
 @("LogDocument: a stream whose document trims no more takes no more bytes")
