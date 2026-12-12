@@ -133,11 +133,13 @@ alias ReleaseLogs = LogInfo[] delegate(TaskId task, string name);
 //! @returns true if no task holds the log any more
 alias ReleaseLog = bool delegate(TaskId task, uint log, string taskName);
 
-//! What ScriptTasks.closeLog did
-struct LogClosing
+//! What ScriptTasks.closeLog did: one of four
+enum LogClosing
 {
-    bool afterRun; //!< a run of it goes on: the log is let go as the last one ends
-    bool letGo; //!< let go now, and no task holds it any more
+    taskNotOpen, //!< no open task has the id: nothing done
+    afterRun, //!< a run of it goes on: the log is let go as the last one ends
+    letGo, //!< its hold went now, and no task holds the log any more
+    released, //!< its hold went now (or was gone already); the log may be there still: held by another, or by it again
 }
 
 //! @brief The tasks of one session. Thread-safe
@@ -193,9 +195,9 @@ final class ScriptTasks
     //! @brief The task `task` lets its log `log` go (close_log): now if no run of it goes on, else as the last one ends
     //! (end); the task closed after this call, while a run goes on, close lets the log go with the others. By its id,
     //! not its name: the task close_log checked holds the log, and a task closed since and made again under its name
-    //! is another. Whether the task holds the log is not checked here
-    //! @throws ToolError if the task is not open. Its caller has just found its id (idOf): so the task was closed
-    //!   before this call, and the error says so
+    //! is another; an id no open task has is told (taskNotOpen), not an error: to a caller that has just found the id
+    //! (idOf), the task was closed since, and its logs go with it. Whether the task holds the log is not checked here
+    //! @throws ToolError if this session lets no log go alone (no releaseLog)
     LogClosing closeLog(TaskId task, uint log)
     {
         import mcp.session : ToolError;
@@ -203,7 +205,6 @@ final class ScriptTasks
 
         if (_releaseLog is null)
             throw new ToolError("this session lets no log go apart from its task: close_task lets them all go");
-        LogClosing closing;
         string name;
         {
             _lock.lock();
@@ -211,15 +212,17 @@ final class ScriptTasks
                 _lock.unlock();
             auto found = openById(task);
             if (found is null)
-                throw new ToolError("the task was closed meanwhile: close_task lets its logs go");
+                return LogClosing.taskNotOpen;
+            if (found.running > 0)
+            {
+                if (!found.closing.canFind(log))
+                    found.closing ~= log;
+                return LogClosing.afterRun;
+            }
             name = found.info.name;
-            closing.afterRun = found.running > 0;
-            if (closing.afterRun && !found.closing.canFind(log))
-                found.closing ~= log;
         }
-        if (!closing.afterRun)
-            closing.letGo = _releaseLog(task, log, name); // outside the lock: it may wait for the store's thread
-        return closing;
+        // Outside the lock: it may wait for the store's thread
+        return _releaseLog(task, log, name) ? LogClosing.letGo : LogClosing.released;
     }
 
     //! @brief The task `task` took the log `log` (SessionLogs.onTaken): a close_log of it waiting for a run of the task
@@ -391,6 +394,20 @@ final class ScriptTasks
         return found;
     }
 
+    //! @returns the tasks closed while a run of theirs goes on, in the order they were created: they hold their logs till
+    //! the last run ends (close)
+    TaskInfo[] closing()
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        TaskInfo[] found;
+        foreach (task; _tasks)
+            if (task.closed) // one closed stays only while a run of it goes on (close, end)
+                found ~= task.info;
+        return found;
+    }
+
     //! @returns the names of the tasks open
     string[] names()
     {
@@ -470,6 +487,7 @@ version (unittest)
         SysTime* time;
         string[]* released;
         string[]* closedLogs; // "task:log", as close_log let them go
+        bool* stillHeld; // what close_log's release says: another task holds the log still
 
         static Fixture make()
         {
@@ -484,6 +502,8 @@ version (unittest)
             f.released = released;
             auto closedLogs = new string[][](1).ptr;
             f.closedLogs = closedLogs;
+            auto stillHeld = new bool;
+            f.stillHeld = stillHeld;
             f.tasks = new ScriptTasks(f.fields, (TaskId task, string name) {
                 *released ~= name;
                 return [LogInfo(DocumentId(task.id))];
@@ -491,7 +511,7 @@ version (unittest)
                 import std.conv : to;
 
                 *closedLogs ~= name ~ ":" ~ log.to!string;
-                return true;
+                return !*stillHeld;
             }, () => *time);
             return f;
         }
@@ -645,20 +665,42 @@ unittest
     assert(errorOf({ f.tasks.idOf("bot"); }).canFind("there is no task \"bot\""));
 }
 
-@("ScriptTasks.closeLog: no run going, the log let go at once; a run going, once the last run ends")
+@("ScriptTasks.closing: a task closed while its run goes on, until the run ends; an open one or one closed idle is not")
+unittest
+{
+    auto f = Fixture.make();
+    f.tasks.create("boot", "a goal");
+    f.tasks.create("idle", "a goal");
+    f.tasks.create("net", "a goal");
+    auto run = f.tasks.begin("boot");
+    f.tasks.close("boot");
+    f.tasks.close("idle");
+    const closing = f.tasks.closing;
+    assert(closing.length == 1 && closing[0].name == "boot", "net open, idle gone");
+    f.tasks.end(run);
+    assert(f.tasks.closing.length == 0, "its run ended: gone");
+}
+
+@("ScriptTasks.closeLog: an id no open task has does nothing; no run going, the log let go at once (or released, held by another); a run going, once the last run ends")
 unittest
 {
     auto f = Fixture.make();
     const boot = f.tasks.create("boot", "a goal");
-    assert(errorOf({ f.tasks.closeLog(TaskId(99), 3); }).canFind("closed"), "an id no open task has: refused");
+    const none = f.tasks.closeLog(TaskId(99), 3);
+    assert(none == LogClosing.taskNotOpen && f.closedLogs.length == 0, "an id no open task has");
 
     const now = f.tasks.closeLog(boot.id, 3);
-    assert(!now.afterRun && now.letGo && *f.closedLogs == ["boot:3"]);
+    assert(now == LogClosing.letGo && *f.closedLogs == ["boot:3"]);
+    *f.stillHeld = true;
+    const kept = f.tasks.closeLog(boot.id, 5);
+    assert(kept == LogClosing.released && *f.closedLogs == ["boot:3", "boot:5"], "another task holds it still");
+    *f.stillHeld = false;
+    *f.closedLogs = ["boot:3"];
 
     auto first = f.tasks.begin("boot");
     auto second = f.tasks.begin("boot");
     const later = f.tasks.closeLog(boot.id, 4);
-    assert(later.afterRun && !later.letGo && *f.closedLogs == ["boot:3"], "a run reads it");
+    assert(later == LogClosing.afterRun && *f.closedLogs == ["boot:3"], "a run reads it");
     f.tasks.closeLog(boot.id, 4); // asked twice: let go once
     f.tasks.end(first);
     assert(*f.closedLogs == ["boot:3"], "another run goes on");
@@ -668,7 +710,7 @@ unittest
     assert(*f.closedLogs == ["boot:3", "boot:4"], "let go once");
 }
 
-@("ScriptTasks.closeLog: by the id of the task checked: one closed and its name taken again lets nothing of the new one go")
+@("ScriptTasks.closeLog: by the id of the task checked: one closed (told not open, not thrown) and its name taken again lets nothing of the new one go")
 unittest
 {
     auto f = Fixture.make();
@@ -676,7 +718,8 @@ unittest
     f.tasks.close("boot");
     f.tasks.create("boot", "again");
     auto run = f.tasks.begin("boot"); // the new task's run, which may hold the log
-    assert(errorOf({ f.tasks.closeLog(old.id, 4); }).canFind("closed"), "the task checked is gone");
+    const closing = f.tasks.closeLog(old.id, 4);
+    assert(closing == LogClosing.taskNotOpen, "the task checked is gone: its logs go with it");
     f.tasks.end(run);
     assert(f.closedLogs.length == 0, "the new task keeps its logs");
 }
@@ -702,7 +745,7 @@ unittest
     auto f = Fixture.make();
     const boot = f.tasks.create("boot", "a goal");
     auto run = f.tasks.begin("boot");
-    assert(f.tasks.closeLog(boot.id, 4).afterRun);
+    assert(f.tasks.closeLog(boot.id, 4) == LogClosing.afterRun);
     f.tasks.close("boot");
     f.tasks.end(run);
     assert(*f.released == ["boot"] && f.closedLogs.length == 0, "its logs let go by the close, that one with them");
