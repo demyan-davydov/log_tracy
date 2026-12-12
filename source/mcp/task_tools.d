@@ -258,36 +258,36 @@ private ToolResult closeLog(SessionLogs logs, ScriptTasks tasks, const JSONValue
 
     auto args = Arguments(arguments, ["task", "logId"]);
     const name = args.text("task");
-    const id = cast(uint) args.integer("logId", 1, uint.max);
+    const logId = cast(uint) args.integer("logId", 1, uint.max);
     checkTaskName(name);
     const named = quoted(name);
     const task = tasks.idOf(name);
-    const info = logs.info(id); // no log of the session: told why
+    const info = logs.info(logId); // no log of the session: told why
     if (!info.owners.canFind(task))
     {
         auto own = logs.list.filter!(l => l.owners.canFind(task)).map!(l => l.id.toInt).array;
-        throw new ToolError(format!"task %s doesn't hold log %s; %s"(named, id, own.length
+        throw new ToolError(format!"task %s doesn't hold log %s; %s"(named, logId, own.length
             ? format!"its logs: %-(%s, %)"(own) : "it holds no log"));
     }
     // Its fields of the log, said before it goes: a set, a record or spans of it, or the log itself
-    const fields = tasks.fields.list(task).filter!(f => isOfLog(f.value, id)).map!(f => f.name).array;
-    const closing = tasks.closeLog(name, id);
+    const fields = tasks.fields.list(task).filter!(f => isOfLog(f.value, logId)).map!(f => f.name).array;
+    const closing = tasks.closeLog(task, logId); // the task checked, not another made since under its name
     string[] heldBy;
     if (!closing.letGo && !closing.afterRun)
         foreach (other; tasks.list)
             if (other.id != task && info.owners.canFind(other.id))
                 heldBy ~= other.name;
-    JSONValue data = ["logId": JSONValue(cast(long) id), "task": JSONValue(name),
+    JSONValue data = ["logId": JSONValue(cast(long) logId), "task": JSONValue(name),
         "letGo": JSONValue(closing.letGo), "afterRun": JSONValue(closing.afterRun),
         "heldBy": JSONValue(heldBy.map!(n => JSONValue(n)).array),
         "fields": JSONValue(fields.map!(n => JSONValue(n)).array)];
     string text;
     if (closing.afterRun)
-        text = format!"Log %s of task %s is let go once its running program ends"(id, named);
+        text = format!"Log %s of task %s is let go once its running program ends"(logId, named);
     else if (closing.letGo)
-        text = format!"Log %s let go by task %s: no task holds it now"(id, named);
+        text = format!"Log %s let go by task %s: no task holds it now"(logId, named);
     else
-        text = format!"Task %s let log %s go; %s hold%s it still"(named, id, heldBy.length ? format!"task%s %s"(
+        text = format!"Task %s let log %s go; %s hold%s it still"(named, logId, heldBy.length ? format!"task%s %s"(
             heldBy.length == 1 ? "" : "s", quotedNames(heldBy)) : "other tasks", heldBy.length == 1 ? "s" : "");
     if (fields.length)
         text ~= format!"; its field%s %-(task.%s, %) hold%s it: %s"(fields.length == 1 ? "" : "s", fields,
