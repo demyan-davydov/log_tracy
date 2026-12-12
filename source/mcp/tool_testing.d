@@ -1,7 +1,7 @@
 //! What the tests of the tools over logs share (unittest builds only): a session's logs over
 //! a store, the agent scans, its own folder of logs written by the test
 //! (ToolFixture); the turn of the agent scans held by a test (TurnHeld); the message of a
-//! ToolError (errorOf).
+//! ToolError (errorOf); a string of a program written in a request of JSON by hand (scriptStringInJson).
 module mcp.tool_testing;
 
 version (unittest)
@@ -618,4 +618,25 @@ version (unittest)
         auto e = collectException!ToolError(call());
         return e is null ? null : e.msg;
     }
+
+    //! @returns `text` as a string of JavaScript, written inside a string of JSON: what goes between the quotes of
+    //!   `"script": "..."` in a request put together by hand. A path of Windows has \ to escape twice
+    string scriptStringInJson(string text)
+    {
+        import std.json : JSONValue;
+
+        const json = JSONValue(JSONValue(text).toString).toString;
+        return json[1 .. $ - 1];
+    }
+}
+
+@("scriptStringInJson: a string of a program inside a request, a path of Windows read back as it was")
+unittest
+{
+    import std.json : parseJSON;
+
+    const path = `C:\Users\u\a "b".log`;
+    const request = parseJSON(`{"script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}`);
+    assert(request["script"].str == `return openLog("C:\\Users\\u\\a \"b\".log");`, request["script"].str);
+    assert(parseJSON(request["script"].str[15 .. $ - 2]).str == path, "the program reads the path as it was");
 }

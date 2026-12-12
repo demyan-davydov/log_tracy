@@ -915,9 +915,13 @@ unittest
     const info = loaded(store, logs, opened.id.toInt);
     assert(info.state.loaded && info.state.records == 100);
     {
-        import std.file : write;
+        import std.stdio : File;
 
-        write(path, "changed\n");
+        // Written on as a logger writes, the log open: std.file.write would want the file alone (Windows)
+        auto file = File(path, "a");
+        file.write("changed\n");
+        file.close();
+        assert(fileStamp(path) != opened.stamp, "the file changed");
         assert(logs.info(opened.id.toInt).stamp == opened.stamp, "as it was opened, not now");
     }
     assert(logs.list.length == 1 && logs.list[0].id == opened.id);

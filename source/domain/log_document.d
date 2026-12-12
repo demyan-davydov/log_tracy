@@ -1578,12 +1578,13 @@ version (unittest)
     }
 
     /// Pumps document events like MainWindow.onIdle() until `done` or timeout
-    private void dispatchUntil(Document doc, scope bool delegate() done)
+    // `limit`: a test of a long pass gives more, a runner of CI stalls for seconds at times
+    private void dispatchUntil(Document doc, scope bool delegate() done, Duration limit = 3000.msecs)
     {
         import core.thread : Thread;
-        import core.time : msecs, MonoTime;
+        import core.time : MonoTime;
 
-        const deadline = MonoTime.currTime + 3000.msecs;
+        const deadline = MonoTime.currTime + limit;
         while (!done() && MonoTime.currTime < deadline)
         {
             doc.dispatchEvents();
@@ -1955,6 +1956,7 @@ unittest
 @("LogDocument: a search cancelled while a filter runs leaves the filter running")
 unittest
 {
+    import core.time : seconds;
     import std.file : remove;
 
     enum messageCount = 200_000;
@@ -1970,10 +1972,12 @@ unittest
         filter.open();
     doc.applyViewFilter(filter);
     doc.applySearchFilter(new ConstFilter(true));
-    dispatchUntil(doc, () => started.operations.length == 2);
+    dispatchUntil(doc, () => started.operations.length == 2, 30.seconds);
 
     assert(doc.requestCancel(Document.Operation.BuildSearchIndex));
     filter.open();
+    // A filter over 200,000 records: a runner of CI stalled once past the 3 s of waitIdle
+    dispatchUntil(doc, () => views.mainReady && doc.mainView.itemsCount == messageCount, 30.seconds);
     waitIdle(doc);
     assert(views.mainReady && doc.mainView.itemsCount == messageCount, "the filter must complete");
     assert(views.search == Views.State.NotReady && doc.searchView.itemsCount == 0);

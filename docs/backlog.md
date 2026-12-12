@@ -997,6 +997,13 @@ UI-поток.
   ищет файл в другой папке и отвечает «Log Tracy is not running», хотя окно отвечает. Вариант:
   пересыльщик проверяет и папку по `XDG_CONFIG_HOME`, и `~/.config/log_tracy`.
 
+## Тест `replaceFormat`: основной вид не переходит в Failed (2026-12-12)
+
+- Тест `LogDocument.replaceFormat: a file lost while the format waits for the pass keeps the choice for a Retry`
+  (`source/domain/log_document.d`) ждет `views.main == Views.State.Failed`, а основной вид остается `Building`:
+  ожидание каждый раз молча истекает (3 с `dispatchUntil`), остальные проверки теста от него не зависят. Понять, должен
+  ли вид упасть, когда файл потерян, пока формат ждет прохода (тогда это ошибка документа), или тест ждет не того.
+
 ## MCP без открытых документов (история `mcp`)
 
 Страница MCP Server — в нижней панели документа (решение «MCP в окне: страница внизу,
