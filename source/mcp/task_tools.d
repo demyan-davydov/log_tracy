@@ -10,7 +10,7 @@ import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
 import mcp.logs : SessionLogs;
 import mcp.script_answer : cutText;
-import mcp.script_tasks : ScriptTasks;
+import mcp.script_tasks : checkTaskName, quoted, quotedNames, ScriptTasks, taskNameChars, taskNameSchema;
 import mcp.session : CallContext, Tool, ToolResult;
 import mcp.task_fields : Released, TaskField, TaskFields;
 import std.datetime.systime : SysTime;
@@ -36,8 +36,7 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
             ~ "stretching the goal of an old one; list_tasks tells the tasks by their goals when the conversation "
             ~ "has lost them.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "name": {"type": "string", "maxLength": 32,
-                "description": "A short name: a letter or _, then letters, digits or _"},
+            "name": ` ~ taskNameSchema("A short name: " ~ taskNameChars) ~ `,
             "goal": {"type": "string", "maxLength": 300,
                 "description": "What the task is to find out, one sentence, in the language of your conversation with the user"}},
             "required": ["name", "goal"]}`),
@@ -127,12 +126,12 @@ private ToolResult createTask(ScriptTasks tasks, const JSONValue arguments)
 
     auto args = Arguments(arguments, ["name", "goal"]);
     const made = tasks.create(args.text("name"), args.text("goal"));
-    const quoted = JSONValue(made.name).toString;
+    const name = quoted(made.name);
     JSONValue data = ["name": JSONValue(made.name), "goal": JSONValue(made.goal),
         "created": JSONValue(timeText(made.created))];
-    return notedResult(format!"Task %s created: %s"(quoted, made.goal), "",
+    return notedResult(format!"Task %s created: %s"(name, made.goal), "",
         format!"\nRun programs in it: run_script with task %s; what a program keeps for the next is a field of it, task.<name>"(
-            quoted), data);
+            name), data);
 }
 
 // The answer of list_tasks
@@ -160,7 +159,7 @@ private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks)
     {
         JSONValue item = ["name": JSONValue(task.name), "goal": JSONValue(task.goal),
             "created": JSONValue(timeText(task.created))];
-        rows ~= format!"\n%s: %s (created %s"(task.name, task.goal, timeText(task.created));
+        rows ~= format!"\n%s: %s (created %s"(quoted(task.name), task.goal, timeText(task.created));
         if (task.lastCalled != SysTime.init)
         {
             item["lastCalled"] = timeText(task.lastCalled);
@@ -218,19 +217,19 @@ private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
 
     auto args = Arguments(arguments, ["name"]);
     const name = args.text("name");
-    TaskFields.checkName(name);
-    const quoted = JSONValue(name).toString;
+    checkTaskName(name);
+    const named = quoted(name);
     const closed = tasks.close(name);
     const released = closed.fieldsReleased;
     if (!closed.found)
     {
         const names = tasks.names;
-        return notedResult(format!"There is no task %s: nothing to close%s"(quoted, names.length
-            ? format!" (the tasks: %-(%s, %))"(names) : ""), "", "", JSONValue(["closed": JSONValue(false)]));
+        return notedResult(format!"There is no task %s: nothing to close%s"(named, names.length
+            ? format!" (the tasks: %s)"(quotedNames(names)) : ""), "", "", JSONValue(["closed": JSONValue(false)]));
     }
     JSONValue data = ["closed": JSONValue(true), "fields": JSONValue(cast(long) released.fields),
         "bytes": JSONValue(cast(long) released.bytes)];
-    auto text = format!"Task %s closed: %s field%s, %s let go"(quoted, released.fields,
+    auto text = format!"Task %s closed: %s field%s, %s let go"(named, released.fields,
         released.fields == 1 ? "" : "s", bytesText(released.bytes));
     if (closed.logsAfterRun)
         text ~= "; its logs are let go once its running program ends";
@@ -260,14 +259,14 @@ private ToolResult closeLog(SessionLogs logs, ScriptTasks tasks, const JSONValue
     auto args = Arguments(arguments, ["task", "logId"]);
     const name = args.text("task");
     const id = cast(uint) args.integer("logId", 1, uint.max);
-    TaskFields.checkName(name);
-    const quoted = JSONValue(name).toString;
+    checkTaskName(name);
+    const named = quoted(name);
     const task = tasks.idOf(name);
     const info = logs.info(id); // no log of the session: told why
     if (!info.owners.canFind(task))
     {
         auto own = logs.list.filter!(l => l.owners.canFind(task)).map!(l => l.id.toInt).array;
-        throw new ToolError(format!"task %s doesn't hold log %s; %s"(quoted, id, own.length
+        throw new ToolError(format!"task %s doesn't hold log %s; %s"(named, id, own.length
             ? format!"its logs: %-(%s, %)"(own) : "it holds no log"));
     }
     // Its fields of the log, said before it goes: a set, a record or spans of it, or the log itself
@@ -284,12 +283,12 @@ private ToolResult closeLog(SessionLogs logs, ScriptTasks tasks, const JSONValue
         "fields": JSONValue(fields.map!(n => JSONValue(n)).array)];
     string text;
     if (closing.afterRun)
-        text = format!"Log %s of task %s is let go once its running program ends"(id, quoted);
+        text = format!"Log %s of task %s is let go once its running program ends"(id, named);
     else if (closing.letGo)
-        text = format!"Log %s let go by task %s: no task holds it now"(id, quoted);
+        text = format!"Log %s let go by task %s: no task holds it now"(id, named);
     else
-        text = format!"Task %s let log %s go; %s hold%s it still"(quoted, id, heldBy.length ? format!"task%s %-(%s, %)"(
-            heldBy.length == 1 ? "" : "s", heldBy) : "other tasks", heldBy.length == 1 ? "s" : "");
+        text = format!"Task %s let log %s go; %s hold%s it still"(named, id, heldBy.length ? format!"task%s %s"(
+            heldBy.length == 1 ? "" : "s", quotedNames(heldBy)) : "other tasks", heldBy.length == 1 ? "s" : "");
     if (fields.length)
         text ~= format!"; its field%s %-(task.%s, %) hold%s it: %s"(fields.length == 1 ? "" : "s", fields,
             fields.length == 1 ? "s" : "", closing.letGo ? "stale now"
@@ -582,8 +581,8 @@ unittest
     x.put("boot", "total", numberOf(42));
     x.task("net");
     const listed = x.call("list_tasks", `{}`);
-    assert(!listed.isError && listed.text.canFind("boot: the goal of boot") && listed.text.canFind("errors: 3 records of log "
-        ~ log.to!string) && listed.text.canFind("total: number 42") && listed.text.canFind("net: the goal of net")
+    assert(!listed.isError && listed.text.canFind(`"boot": the goal of boot`) && listed.text.canFind("errors: 3 records of log "
+        ~ log.to!string) && listed.text.canFind("total: number 42") && listed.text.canFind(`"net": the goal of net`)
         && listed.text.canFind("no fields"), listed.text);
     const tasks = listed.structured["tasks"].array;
     assert(tasks.length == 2 && tasks[0]["name"].str == "boot" && tasks[0]["goal"].str == "the goal of boot"
@@ -855,7 +854,7 @@ unittest
 
     const kept = x.call("close_log", `{"task": "boot", "logId": ` ~ shared_.to!string ~ `}`);
     assert(!kept.structured["letGo"].boolean && kept.structured["heldBy"].array.length == 1
-        && kept.structured["heldBy"][0].str == "net" && kept.text.canFind("net"), kept.text);
+        && kept.structured["heldBy"][0].str == "net" && kept.text.canFind(`task "net" holds it still`), kept.text);
     assert(x.f.logs.info(shared_).owners == [x.task("net")]);
 }
 
@@ -903,6 +902,6 @@ unittest
     assert(x.fields.bytes == both - closed.structured["bytes"].integer && x.tasks.names == ["net"]);
     const again = x.call("close_task", `{"name": "boot"}`);
     assert(!again.isError && !again.structured["closed"].boolean && again.text.canFind("no task")
-        && again.text.canFind("net"), again.text);
-    assert(errorOf({ x.call("close_task", `{"name": "no good"}`); }).canFind("name"));
+        && again.text.canFind(`(the tasks: "net")`), again.text);
+    assert(errorOf({ x.call("close_task", `{"name": "no/good"}`); }).canFind("name"));
 }

@@ -157,6 +157,10 @@ struct Tool
     //! session only keeps them. Empty: a call of no task
     string taskArgument;
     TaskStep taskStep;
+    //! The argument that is the code a call runs (`script`): the journal of the window shows it, its lines kept,
+    //! apart from the short text of the other arguments, up to maxCode of mcp.call_journal (16 KB, cut past it with
+    //! "…"). Empty: none
+    string codeArgument;
     //! Runs a call: `arguments` is an object (empty if none were given). Throws ToolError
     //! for a call it can't do; any other exception is an internal error of the server
     ToolResult delegate(const JSONValue arguments, CallContext context) run;

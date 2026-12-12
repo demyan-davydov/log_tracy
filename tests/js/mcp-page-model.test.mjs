@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { summaryOf, sessionTitle, sessionStatus, selectedAfter, pageKind, findingReason, recordLinks, recordsLeft, callText, journalGroups,
-    findingJumpStep, jumpNotice, focusSelector, PageRenders } from "../../resources/mcp-page-model.js";
+    findingJumpStep, jumpNotice, focusSelector, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
 
 const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
 
@@ -180,4 +180,49 @@ test("the page is made anew only for other content, and not during a press: once
     renders.needed("d");
     assert.equal(renders.needed("c"), false, "back to what is shown");
     assert.equal(renders.release(), false);
+});
+
+test("the renders: content made stale (another language) is made anew though it is the same", () => {
+    const renders = new PageRenders();
+    renders.needed("a");
+    renders.stale();
+    assert.equal(renders.needed("a"), true, "the same content, made anew");
+    assert.equal(renders.needed("a"), false, "then not");
+});
+
+test("updates of a hidden page: none rendered while hidden, the missed ones once shown, once", () => {
+    const updates = new HiddenUpdates();
+    assert.equal(updates.changed(true), true, "shown: rendered now");
+    assert.equal(updates.shownChanged(true), false, "nothing missed");
+    assert.equal(updates.changed(false), false, "hidden: not now");
+    assert.equal(updates.changed(false), false);
+    assert.equal(updates.shownChanged(false), false, "still hidden");
+    assert.equal(updates.shownChanged(true), true, "shown: what was missed, once");
+    assert.equal(updates.shownChanged(true), false, "then nothing");
+    updates.changed(false);
+    assert.equal(updates.changed(true), true, "a change while shown renders the missed ones too");
+    assert.equal(updates.shownChanged(true), false);
+});
+
+test("the scroll anchor: the first row seen and how far into it; kept by its key, the first row if it went", () => {
+    const rows = [{ key: "a", top: 0, bottom: 100 }, { key: "b", top: 100, bottom: 400 }, { key: "c", top: 400, bottom: 420 }];
+    assert.deepEqual(scrollAnchor(rows, 150), { key: "b", offset: 50 });
+    assert.deepEqual(scrollAnchor(rows, 100), { key: "b", offset: 0 }, "a row ended where the view begins is not seen");
+    assert.deepEqual(scrollAnchor(rows, 0), { key: "a", offset: 0 });
+    assert.equal(scrollAnchor(rows, 500), null, "past them all");
+    assert.equal(scrollAnchor([], 0), null);
+    assert.equal(scrollAnchor([{ key: "a", top: 50, bottom: 100 }], 10), null, "the view begins above the rows: none");
+    const after = [{ key: "b", top: 20, bottom: 320 }, { key: "c", top: 320, bottom: 340 }]; // "a" went
+    assert.equal(anchoredTop({ key: "b", offset: 50 }, after), 70, "the same text at the same place");
+    assert.equal(anchoredTop({ key: "a", offset: 30 }, after), 20, "gone: the first row left, from its top");
+    assert.equal(anchoredTop({ key: "a", offset: 30 }, []), null, "no rows");
+    assert.equal(anchoredTop(null, after), null, "no anchor");
+});
+
+test("the code to color: the blocks within a screen above and below the view; none while the view has no size", () => {
+    const view = { top: 1000, bottom: 1500, height: 500 };
+    const boxes = [{ top: 0, bottom: 400 }, { top: 450, bottom: 600 }, { top: 1200, bottom: 1300 },
+        { top: 1900, bottom: 2100 }, { top: 2001, bottom: 2100 }];
+    assert.deepEqual(codeToColor(view, boxes), [1, 2, 3]);
+    assert.deepEqual(codeToColor({ top: 0, bottom: 0, height: 0 }, boxes), [], "hidden: all would count as seen");
 });

@@ -66,8 +66,13 @@ behaviour: `.ai/knowledge/sciter.md`.
   and before a panel is destroyed; the selected session stays. `onMcpChanged` (the backend: the
   server or its sessions changed) makes it ask `backend.mcpState()` again and marks the tab of
   every panel (`markMcpTab`: the mark while the server runs). The session selected shows its
-  findings and the journal of its calls (`backend.mcpSession`, asked again on a change and
-  when another panel is shown); the calls of a task of run_script are a block under its name,
+  findings and the journal of its calls (`backend.mcpSession`, asked again on a change only while the page is shown,
+  its size not 0: hidden, in `#mcp-park`, a page not selected or a collapsed panel, only `mcpState` is asked, and what
+  it missed is asked and rendered once, by `sizechange` of its element: `HiddenUpdates`); the page is patched
+  (`Element.patch`, the calls keyed by the session and their ids), not made anew, and keeps the scroll on the call read
+  while the oldest go above it (`scrollAnchor`, `anchoredTop`). Under a call of run_script the code it ran, up to
+  16 KB, colored by `code-marks.js` (`tokenMark` over Sciter's `Tokenizer`, `platform.js markTokens`) only within a
+  screen of the view (`codeToColor`), each block once. The calls of a task of run_script are a block under its name,
   a check mark once closed, the call that closed it in the check mark's color, those after it
   (refused) grey (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
   call did to its task: `taskStep`). A finding leads where `ui/finding_jump.findingJump` says
@@ -294,7 +299,8 @@ behaviour: `.ai/knowledge/sciter.md`.
   levels of a rule (`rule-editor.htm`; the places to levels: `levelRange`, `levelsOfRange` of
   `rule-form.js`)
 - The MCP Server page of the bottom panel: `mcp-page.js` (one for the window, put into the
-  panel shown), `mcp-page-model.js` (what it shows, without Sciter)
+  panel shown), `mcp-page-model.js` (what it shows, without Sciter), `code-marks.js` (the marks
+  of the tokens of the code under a call)
 - Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`
   (the indexes from the first message left, `documentInfo.firstRecord`); the row it lands on (the
   nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `nearest`),

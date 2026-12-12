@@ -2,7 +2,9 @@
 // Sciter (tests/js): the summary of the server, which view the page has, how a
 // session is named and what it says of itself, which session stays selected,
 // its findings and its journal of calls (each call's text, the blocks of the
-// calls of a task: journalGroups).
+// calls of a task: journalGroups); when the page renders (PageRenders, not while
+// hidden: HiddenUpdates), what keeps its scroll on the call read (scrollAnchor)
+// and which code it colors (codeToColor).
 // The state, settings and sessions are those of backend.mcpState().
 import { tr, trn } from "./i18n/i18n.js";
 
@@ -202,10 +204,61 @@ export class PageRenders {
         this.pressing = true;
     }
 
+    // What is shown is to be made anew, the same content too: its texts are of another language
+    stale() {
+        this.shown = null;
+    }
+
     // The press ended; true if other content waits for it
     release() {
         const waited = this.waiting;
         this.pressing = this.waiting = false;
         return waited;
     }
+}
+
+// Whether a change of the server or its sessions is rendered now: only while the page is shown (has a size). Hidden,
+// it isn't, nor are the findings and the journal asked for (megabytes of JSON for a full journal on each call that
+// starts or ends); once shown again (shownChanged), what it missed is rendered once
+export class HiddenUpdates {
+    missed = false; // a change came while the page was hidden
+
+    // A change came while the page is `shown`: true if it is rendered now
+    changed(shown) {
+        this.missed = !shown;
+        return shown;
+    }
+
+    // The page may have been shown or hidden, `shown` now: true if a change it missed while hidden is to be rendered now
+    shownChanged(shown) {
+        const now = shown && this.missed;
+        if (now) this.missed = false;
+        return now;
+    }
+}
+
+// The row seen first in a view scrolled to `top`, to keep it in place while rows above it go: { key, offset (how far
+// into it the view begins) }; null if the view begins above the rows or past them. `rows`: { key, top, bottom } in
+// the order shown, in the coordinates of the content scrolled
+export function scrollAnchor(rows, top) {
+    if (!rows.length || rows[0].top > top) return null;
+    const row = rows.find(r => r.bottom > top);
+    return row ? { key: row.key, offset: top - row.top } : null;
+}
+
+// The scroll that shows the row of `anchor` (scrollAnchor) as it was, among `rows` (as there); if it went, the first
+// row from its top. null: no anchor or no rows
+export function anchoredTop(anchor, rows) {
+    if (!anchor || !rows.length) return null;
+    const row = rows.find(r => r.key === anchor.key);
+    return row ? row.top + anchor.offset : rows[0].top;
+}
+
+// The indices of the blocks of code to color among `boxes` ({ top, bottom }), in a view `view` ({ top, bottom,
+// height }): those within a screen above or below it (colored before they are scrolled to). None while the view has
+// no size: it is hidden, and every block would count as seen
+export function codeToColor(view, boxes) {
+    if (view.height <= 0) return [];
+    const top = view.top - view.height, bottom = view.bottom + view.height;
+    return boxes.flatMap((box, i) => box.bottom < top || box.top > bottom ? [] : [i]);
 }

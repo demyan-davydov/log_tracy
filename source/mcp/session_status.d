@@ -156,7 +156,7 @@ unittest
     int told;
     auto status = new SessionStatus(3, Clock.currTime, () nothrow { ++told; });
     status.client("claude-code", "2.1");
-    status.callStarted("1", "run_script", CallArguments("a", `script="return 1;"`));
+    status.callStarted("1", "run_script", CallArguments("a", "limit=5", "return 1;"));
     status.callStarted("2", "run_script", CallArguments("b"));
     status.callEnded("7", CallState.done, null); // no such call
     status.callEnded("1", CallState.failed, "no file /logs/a.dlt");
@@ -168,7 +168,7 @@ unittest
     assert(s.logs == [SessionLog(5, "/logs/a.dlt")] && s.findings.length == 2 && s.end == SessionEnd.none);
     assert(s.journal.length == 2 && s.journal[0].tool == "run_script" && s.journal[0].state == CallState.failed
         && s.journal[0].error == "no file /logs/a.dlt" && s.journal[0].task == "a" && s.journal[1].task == "b"
-        && s.journal[0].arguments == `script="return 1;"`
+        && s.journal[0].arguments == "limit=5" && s.journal[0].code == "return 1;"
         && s.journal[1].state == CallState.running, "the journal");
     assert(told == 6, "every change, not the end of no call");
 }

@@ -98,7 +98,8 @@ interface McpControl
 
     //! @returns the last calls of the session `number`, the oldest first: [{"id", "tool", "task" (the name of
     //!   the task of run_script it is of, "" if none), "taskStep" (what it did to its task once its tool ran without
-    //!   an error, answered or cancelled: "opens", "closes", else "none"), "arguments" (short, without the task), "started" (ms since 1970), "took" (ms), "state" ("running",
+    //!   an error, answered or cancelled: "opens", "closes", else "none"), "arguments" (short, without the task and the code), "code" (what it ran: Tool.codeArgument, up to maxCode of mcp.call_journal, 16 KB, cut past it with "…";
+    //!   "" if none), "started" (ms since 1970), "took" (ms), "state" ("running",
     //!   "done", "failed", "cancelled"), "error"}]; "[]" if there is no such session
     string journalJson(uint number);
 

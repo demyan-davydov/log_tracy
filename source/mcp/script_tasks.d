@@ -38,6 +38,80 @@ struct TaskInfo
 //! The most characters of the goal of a task
 enum size_t maxGoal = 300;
 
+//! The most characters of the name of a task
+enum size_t maxTaskName = 64;
+
+//! What a name of a task may hold, as said to the model: in taskNameFault and in the schemas that take a name
+enum string taskNameChars = "letters, digits, _, spaces and - . : ( ); a letter, a digit or _ first";
+
+//! The schema of an argument of the name of a task, an object of JSON as text: its description `description`
+string taskNameSchema(string description)
+{
+    import std.format : format;
+    import std.json : JSONValue;
+
+    return format!`{"type": "string", "maxLength": %s, "description": %s}`(maxTaskName,
+        JSONValue(description).toString);
+}
+
+//! @returns `name` quoted as a string of JSON, for texts to the model: a name may hold spaces and ':'
+//!   (taskNameFault), so it is told from the words around it only quoted
+string quoted(string name)
+{
+    import std.json : JSONValue;
+
+    return JSONValue(name).toString;
+}
+
+//! @returns `names` each quoted (quoted), joined by ", "
+string quotedNames(const string[] names)
+{
+    import std.algorithm.iteration : map;
+    import std.array : join;
+
+    return names.map!quoted.join(", ");
+}
+
+//! @returns why `name` is not a name of a task; null if it is one. Not a name of a field (TaskFields.checkName: an
+//!   identifier of JS, `task.errors`): a task is named only in arguments, so it may read as words: letters, digits,
+//!   _, spaces and - . : ( ), a letter, a digit or _ first, no space last (two names that look the same are one)
+string taskNameFault(string name)
+{
+    import std.format : format;
+    import std.json : JSONValue;
+    import std.range : walkLength;
+    import std.uni : isAlpha, isNumber;
+    import std.utf : UTFException, validate;
+
+    const fault = format!"the name %s is not allowed: %s, no space last; at most %s characters"(quoted(name),
+        taskNameChars, maxTaskName);
+    try
+        validate(name); // the loop below decodes: a name that is not UTF-8 is refused, not thrown
+    catch (UTFException)
+        return fault;
+    static bool word(dchar c) => c.isAlpha || c.isNumber || c == '_';
+    const length = name.walkLength;
+    bool good = length >= 1 && length <= maxTaskName;
+    size_t i;
+    foreach (dchar c; name)
+    {
+        good = good && (i == 0 ? word(c) : word(c) || c == ' ' || c == '-' || c == '.' || c == ':' || c == '('
+            || c == ')');
+        ++i;
+    }
+    good = good && name[$ - 1] != ' ';
+    return good ? null : fault;
+}
+
+//! @throws ToolError if `name` is not a name of a task (taskNameFault)
+void checkTaskName(string name)
+{
+    import mcp.session : ToolError;
+
+    if (const why = taskNameFault(name))
+        throw new ToolError(why);
+}
+
 //! What ScriptTasks.close did
 struct Closed
 {
@@ -180,7 +254,7 @@ final class ScriptTasks
         import std.json : JSONValue;
         import std.string : strip;
 
-        TaskFields.checkName(name);
+        checkTaskName(name);
         if (goal.strip.length == 0)
             throw new ToolError("the goal is empty: say in one sentence what the task is to find out");
         if (goal.length > maxGoal)
@@ -193,9 +267,9 @@ final class ScriptTasks
             if (task.info.name == name)
                 throw new ToolError(task.closed
                     ? format!"task %s is closing: a program of it still runs; create it once it ends, or take another name"(
-                        JSONValue(name).toString)
+                        quoted(name))
                     : format!"the name %s is taken by a task of this session (its goal: %s): run programs in it, or take another name"(
-                        JSONValue(name).toString, task.info.goal));
+                        quoted(name), task.info.goal));
         auto task = new Task;
         task.info = TaskInfo(TaskId(++_last), name, goal, now);
         task.zones = new LogZones;
@@ -340,8 +414,8 @@ final class ScriptTasks
         import std.json : JSONValue;
 
         const names = openNames;
-        return new ToolError(format!"there is no task %s in this session: %s"(JSONValue(name).toString, names.length
-            ? format!"the tasks: %-(%s, %); create another with create_task"(names)
+        return new ToolError(format!"there is no task %s in this session: %s"(quoted(name), names.length
+            ? format!"the tasks: %s; create another with create_task"(quotedNames(names))
             : "no task yet: create one with create_task (a name and its goal)"));
     }
 
@@ -438,11 +512,50 @@ unittest
     auto f = Fixture.make();
     f.tasks.create("boot", "a goal");
     assert(errorOf({ f.tasks.create("boot", "another"); }).canFind("taken"));
-    assert(errorOf({ f.tasks.create("no good", "a goal"); }).canFind("name"));
+    assert(errorOf({ f.tasks.create("no/good", "a goal"); }).canFind("name"));
     assert(errorOf({ f.tasks.create("x", ""); }).canFind("goal"));
     assert(errorOf({ f.tasks.create("x", " \n "); }).canFind("goal"));
     assert(errorOf({ f.tasks.create("x", "g".replicate(maxGoal + 1)); }).canFind("goal"));
     assert(f.tasks.names == ["boot"]);
+}
+
+@("quotedNames: each name quoted as JSON, joined by commas")
+unittest
+{
+    assert(quoted(`log: "a" (1)`) == `"log: \"a\" (1)"`, quoted(`log: "a" (1)`));
+    assert(quotedNames(["a b", "c:d"]) == `"a b", "c:d"`, quotedNames(["a b", "c:d"]));
+    assert(quotedNames([]) == "");
+}
+
+@("taskNameSchema: the limit of a name and the description given")
+unittest
+{
+    import std.json : parseJSON;
+
+    const schema = parseJSON(taskNameSchema(`a "name"`));
+    assert(schema["maxLength"].integer == maxTaskName && schema["description"].str == `a "name"`);
+}
+
+@("checkTaskName: letters, digits, _, spaces, - . : ( ); a letter, a digit or _ first, no space last; at most 64")
+unittest
+{
+    import std.array : replicate;
+
+    foreach (good; ["a", "errors", "_x", "1st", "boot-check", "v1.2", "ecu:CU7", "timeouts (CU7)",
+            "find the timeouts", "ошибки", "a".replicate(maxTaskName)])
+        checkTaskName(good);
+    foreach (bad; ["", " a", "a ", "-a", ".a", "(a)", "a/b", "a\\b", "a\nb", "a\tb", "a,b", `a"b`,
+            "a\xFF", "\xC3", "a".replicate(maxTaskName + 1)]) // not UTF-8 too: refused, not thrown as it decodes
+        assert(errorOf({ checkTaskName(bad); }).canFind("name"), bad);
+}
+
+@("ScriptTasks: a task name with spaces and signs is created, found and closed by it")
+unittest
+{
+    auto f = Fixture.make();
+    const made = f.tasks.create("timeouts (CU7): boot-1.2", "a goal");
+    assert(made.name == "timeouts (CU7): boot-1.2" && f.tasks.names == ["timeouts (CU7): boot-1.2"]);
+    assert(f.tasks.close("timeouts (CU7): boot-1.2").found);
 }
 
 @("ScriptTasks.begin: the task held with its zones, its call noted; a task that is not there names the tasks")
@@ -456,7 +569,7 @@ unittest
     assert(f.tasks.begin("boot").zones is run.zones, "one zones of a task");
     assert(f.tasks.list[0].lastCalled == made.created + 7.seconds);
     const missing = errorOf({ f.tasks.begin("bot"); });
-    assert(missing.canFind(`"bot"`) && missing.canFind("boot") && missing.canFind("create_task"), missing);
+    assert(missing.canFind(`"bot"`) && missing.canFind(`the tasks: "boot"`) && missing.canFind("create_task"), missing);
     auto empty = Fixture.make();
     const none = errorOf({ empty.tasks.begin("boot"); });
     assert(none.canFind("no task") && none.canFind("create_task"), none);

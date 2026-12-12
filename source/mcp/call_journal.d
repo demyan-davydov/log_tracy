@@ -1,8 +1,9 @@
 //! The journal of the calls of a session (docs/stories/mcp.md, «Этап 10»): the last calls of
 //! tools, each with a short text of its arguments, the task of run_script it is of (apart from
 //! the text: the window groups the calls of a task, docs/stories/scripts.md), when it started, how
-//! long it took and how it ended; the oldest go once it is full. What the user reads to see how the model came to
-//! what it found. Plain data, not thread-safe: SessionStatus keeps it under its leaf lock.
+//! long it took and how it ended, and the code it ran (of run_script: up to maxCode, cut past it); the oldest go a
+//! batch at a time once it is full (CallJournal.capacity). What the user reads to see how the model came to what it
+//! found. Plain data, not thread-safe: SessionStatus keeps it under its leaf lock.
 module mcp.call_journal;
 
 import core.time : Duration;
@@ -32,23 +33,27 @@ struct CallEntry
     uint id; /// from 1, in the order the calls started
     string tool;
     string task; /// the name of the task of run_script it is of (Tool.taskArgument); empty: of none
-    string arguments; /// short: argumentsText, without the task
+    string arguments; /// short: argumentsText, without the task and the code
     SysTime started;
     Duration took; /// once it ended
     CallState state;
     string error; /// the first line of the error, short; empty unless failed
     TaskStep taskStep; /// what it did to its task: once its tool ran without an error, answered (done) or not
                        /// (cancelled, no error); none before and otherwise
+    string code; /// the code it ran (Tool.codeArgument), its lines kept: up to maxCode (16 KB), cut past it with
+                 /// "…" on a line of its own; empty: none
 }
 
 //! The last calls of a session, the oldest first
 struct CallJournal
 {
-    //! The most calls kept
-    enum size_t capacity = 200;
+    //! The most calls kept: a call past them takes the oldest off at once, down to `kept` with it. A batch, not one a
+    //! call: the window lays out the code under a call taken off the top anew (a tenth of a second for a full
+    //! journal), while one added at the end costs little
+    enum size_t capacity = 250;
+    enum size_t kept = 200; /// ditto
 
-    private CallEntry[] _entries; // a ring once full: the oldest at _start
-    private size_t _start;
+    private CallEntry[] _entries; // the oldest first
     private uint _lastId;
     private uint[string] _running; // ids by the key of their request
     private TaskStep[uint] _steps; // of the calls running, by their ids: what each does to its task once done
@@ -58,16 +63,10 @@ struct CallJournal
     void started(string key, string tool, in CallArguments arguments, TaskStep step, SysTime time)
     {
         auto entry = CallEntry(++_lastId, tool, arguments.task, arguments.text, time);
-        if (_entries.length < capacity)
-            _entries ~= entry;
-        else
-        {
-            _steps.remove(_entries[_start].id);
-            if (auto key_ = keyOf(_entries[_start].id))
-                _running.remove(key_);
-            _entries[_start] = entry;
-            _start = (_start + 1) % capacity;
-        }
+        entry.code = arguments.code;
+        if (_entries.length == capacity)
+            dropOldest(capacity + 1 - kept);
+        _entries ~= entry;
         _running[key] = entry.id;
         if (step != TaskStep.none)
             _steps[entry.id] = step;
@@ -114,45 +113,70 @@ struct CallJournal
     //! @returns the calls kept, the oldest first
     CallEntry[] entries() const
     {
-        CallEntry[] all;
-        all.reserve(_entries.length);
-        foreach (i; 0 .. _entries.length)
-            all ~= _entries[(_start + i) % _entries.length];
-        return all;
+        return _entries.dup;
     }
 
-    private string keyOf(uint id) const
+    // Takes the `count` oldest calls off; those of them running are forgotten: their ends change nothing
+    private void dropOldest(size_t count)
     {
-        foreach (key, value; _running)
-            if (value == id)
-                return key;
-        return null;
+        const last = _entries[count - 1].id; // ids grow with the order
+        foreach (e; _entries[0 .. count])
+            _steps.remove(e.id);
+        foreach (key; _running.keys)
+            if (_running[key] <= last)
+                _running.remove(key);
+        _entries = _entries[count .. $].dup; // a copy: the slice would keep the calls gone in its memory
     }
 }
 
-//! The arguments of a call as the journal keeps them: the task they name apart from the text of the rest
+//! The most bytes of the code of a call the journal keeps (CallArguments.code): the rest is cut, so that a call
+//! refused for its size (run_script's maxScriptBytes) or many long ones don't make the journal heavy to keep and show
+enum size_t maxCode = 16 << 10;
+
+//! The arguments of a call as the journal keeps them: the task they name and the code they run apart from the
+//! text of the rest
 struct CallArguments
 {
     string task; //!< the value of the argument that names the task, if a string; else empty
     string text; //!< argumentsText of the others
+    string code; //!< the value of the argument that is code, if a string, up to maxCode (cut past it); else empty
 }
 
-//! @returns `arguments` split: the task named by the argument `taskArgument` (Tool.taskArgument; empty: none) and
-//!   the text of the others
-CallArguments callArguments(const JSONValue arguments, string taskArgument)
+//! @returns `arguments` split: the task named by the argument `taskArgument` (Tool.taskArgument; empty: none),
+//!   the code of the argument `codeArgument` (Tool.codeArgument; empty: none; up to maxCode, 16 KB, cut past it
+//!   with "…") and the text of the others. An
+//!   argument of either that is not a string stays in the text
+CallArguments callArguments(const JSONValue arguments, string taskArgument, string codeArgument = null)
 {
     import std.json : JSONType;
 
-    if (!taskArgument.length || arguments.type != JSONType.object)
+    if (arguments.type != JSONType.object)
         return CallArguments(null, argumentsText(arguments));
-    const named = taskArgument in arguments.object;
-    if (named is null || named.type != JSONType.string)
-        return CallArguments(null, argumentsText(arguments));
+    // The value of the argument `name` if it is a string (then not in the text); else null
+    string apart(string name)
+    {
+        if (!name.length)
+            return null;
+        const value = name in arguments.object;
+        return value !is null && value.type == JSONType.string ? value.str : null;
+    }
+
+    const task = apart(taskArgument);
+    const code = apart(codeArgument);
     JSONValue rest = JSONValue(string[string].init);
     foreach (name, value; arguments.object)
-        if (name != taskArgument)
+        if (!(task !is null && name == taskArgument) && !(code !is null && name == codeArgument))
             rest[name] = value;
-    return CallArguments(named.str, argumentsText(rest));
+    return CallArguments(task, argumentsText(rest), code.length > maxCode ? cutCode(code) : code);
+}
+
+// `code` cut to maxCode bytes, not inside a character of UTF-8, then "…" on a line of its own (as argumentsText cuts)
+private string cutCode(string code)
+{
+    size_t end = maxCode;
+    while (end > 0 && (code[end] & 0xC0) == 0x80) // a byte inside a character: cut before it
+        --end;
+    return code[0 .. end] ~ "\n…";
 }
 
 //! @returns the arguments of a call as a short line for people: `log=3, regex="err|fail",
@@ -297,7 +321,7 @@ unittest
         "the step of a tool that ran without an error, answered or not");
 }
 
-@("CallJournal: the oldest calls go once it is full, the order stays")
+@("CallJournal: once over capacity the oldest go at once, down to `kept`; the order stays")
 unittest
 {
     import std.conv : to;
@@ -305,14 +329,19 @@ unittest
 
     CallJournal journal;
     const t = Clock.currTime;
-    foreach (i; 0 .. CallJournal.capacity + 5)
-        journal.started(i.to!string, "list_tasks", CallArguments.init, TaskStep.none, t);
+    foreach (i; 0 .. CallJournal.capacity)
+        journal.started(i.to!string, "create_task", CallArguments.init, TaskStep.opens, t);
+    assert(journal.entries.length == CallJournal.capacity && journal.entries[0].id == 1, "full: none gone yet");
+    journal.started(CallJournal.capacity.to!string, "list_tasks", CallArguments.init, TaskStep.none, t);
     const e = journal.entries;
-    assert(e.length == CallJournal.capacity);
-    assert(e[0].id == 6 && e[$ - 1].id == CallJournal.capacity + 5, "the oldest went");
+    assert(e.length == CallJournal.kept, "down to kept: " ~ e.length.to!string);
+    const first = CallJournal.capacity + 1 - CallJournal.kept + 1;
+    assert(e[0].id == first && e[$ - 1].id == CallJournal.capacity + 1, "the oldest went: " ~ e[0].id.to!string);
+    assert(journal._running.length == CallJournal.kept && journal._steps.length == CallJournal.kept - 1,
+        "those gone are not running");
     journal.ended("0", CallState.done, null, t); // gone with its entry
-    journal.ended((CallJournal.capacity + 4).to!string, CallState.done, null, t);
-    assert(journal.entries[$ - 1].state == CallState.done);
+    journal.ended(CallJournal.capacity.to!string, CallState.done, null, t);
+    assert(journal.entries[$ - 1].state == CallState.done && journal.entries[0].state == CallState.running);
 }
 
 @("argumentsText: the names of a log first, values short, the line cut")
@@ -351,4 +380,33 @@ unittest
     assert(none.task.length == 0 && none.text == `task="boot"`, "a tool of no task keeps it in the text");
     const odd = callArguments(parseJSON(`{"task": 3}`), "task");
     assert(odd.task.length == 0 && odd.text == "task=3", "not a name: kept in the text");
+}
+
+@("callArguments: the code named apart with its lines; not a string: kept in the text")
+unittest
+{
+    import std.array : replicate;
+    import std.json : JSONValue;
+
+    const script = "const a = 1;\n" ~ "x".replicate(200) ~ "\nreturn a;";
+    const run = callArguments(JSONValue(["task": JSONValue("boot"), "script": JSONValue(script),
+        "limit": JSONValue(5)]), "task", "script");
+    assert(run.task == "boot" && run.code == script && run.text == "limit=5", run.text);
+    const odd = callArguments(JSONValue(["script": JSONValue(3)]), null, "script");
+    assert(odd.code.length == 0 && odd.text == "script=3", "not code: kept in the text");
+}
+
+@("callArguments: code longer than maxCode is kept cut, within a character, with \"…\" on a line of its own")
+unittest
+{
+    import std.algorithm.searching : endsWith, startsWith;
+    import std.array : replicate;
+    import std.json : JSONValue;
+    import std.utf : validate;
+
+    const script = "x" ~ "ж".replicate(maxCode); // a character of two bytes across the cut
+    const run = callArguments(JSONValue(["script": JSONValue(script)]), null, "script");
+    assert(run.code.length < maxCode + 100 && run.code.startsWith("xжж") && run.code.endsWith("ж\n…"),
+        run.code[$ - 20 .. $]);
+    validate(run.code);
 }

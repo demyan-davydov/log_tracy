@@ -232,7 +232,7 @@ final class WindowMcpHost : McpControl
         {
             JSONValue j = ["id": JSONValue(c.id), "tool": JSONValue(c.tool), "task": JSONValue(c.task),
                 "taskStep": JSONValue(c.taskStep.to!string), "arguments": JSONValue(c.arguments),
-                "state": JSONValue(c.state.to!string), "error": JSONValue(c.error)];
+                "code": JSONValue(c.code), "state": JSONValue(c.state.to!string), "error": JSONValue(c.error)];
             j.object["started"] = JSONValue((c.started - SysTime(DateTime(1970, 1, 1), UTC())).total!"msecs");
             j.object["took"] = JSONValue(c.took.total!"msecs");
             calls ~= j;
@@ -1219,7 +1219,8 @@ unittest
 
     const journal = parseJSON(t.host.journalJson(1)).array;
     assert(journal.length >= 3 && journal[1]["tool"].str == "run_script" && journal[1]["state"].str == "done"
-        && journal[1]["arguments"].str.canFind("openLog") && journal[$ - 1]["tool"].str == "add_finding", journal.to!string);
+        && journal[1]["code"].str.canFind("openLog") && journal[$ - 1]["tool"].str == "add_finding", journal.to!string);
+    assert(journal[0]["code"].str == "", "a call of no code: " ~ journal.to!string);
     assert(journal[0]["task"].str == "q" && journal[1]["task"].str == "q" && journal[$ - 1]["task"].str == "",
         "the task of each call: " ~ journal.to!string);
     assert(journal[0]["taskStep"].str == "opens" && journal[1]["taskStep"].str == "none", journal.to!string);

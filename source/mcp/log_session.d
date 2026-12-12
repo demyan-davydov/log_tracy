@@ -166,13 +166,18 @@ final class LogSession
 
         private SessionStatus _status;
         private TaskOfCalls[string] _tasks; // by the name of the tool: those of a task only
+        private string[string] _codeArguments; // Tool.codeArgument by the name of the tool: those that run code only
 
         this(SessionStatus status, const Tool[] tools)
         {
             _status = status;
             foreach (ref tool; tools)
+            {
                 if (tool.taskArgument.length)
                     _tasks[tool.name] = TaskOfCalls(tool.taskArgument, tool.taskStep);
+                if (tool.codeArgument.length)
+                    _codeArguments[tool.name] = tool.codeArgument;
+            }
         }
 
         void callStarted(string key, string tool, const JSONValue arguments)
@@ -180,7 +185,9 @@ final class LogSession
             import mcp.call_journal : callArguments;
 
             const task = tool in _tasks; // what the tool says of its task (Tool.taskArgument, taskStep)
-            _status.callStarted(key, tool, callArguments(arguments, task !is null ? task.argument : null),
+            const codeArgument = tool in _codeArguments;
+            _status.callStarted(key, tool, callArguments(arguments, task !is null ? task.argument : null,
+                    codeArgument !is null ? *codeArgument : null),
                 task !is null ? task.step : TaskStep.none);
         }
 
@@ -512,7 +519,8 @@ unittest
     assert(status.summary.logs.length == 0, "let go with its task");
     assert(status.summary.findings.length == 1, "a finding outlives its log");
     const journal = status.summary.journal;
-    assert(journal.length == 4 && journal[1].tool == "run_script" && journal[1].arguments.canFind(`openLog`)
+    assert(journal.length == 4 && journal[1].tool == "run_script" && journal[1].code.canFind(`openLog`)
+        && !journal[1].arguments.canFind("script=")
         && journal[2].tool == "add_finding" && journal[3].tool == "close_task", "the journal of the calls");
     assert(journal[0].task == "q" && journal[1].task == "q" && journal[2].task.length == 0 && journal[3].task == "q"
         && !journal[1].arguments.canFind("task=") && journal[0].arguments == `goal="the lines"`,
