@@ -52,10 +52,10 @@ package Value attachmentsMethod(Context context, ref JsLog self, scope Value[] a
         enum usage = "log.attachments(): the files sent in the log, an object each";
         if (args.length)
             throw badArgument("attachments", "it takes no arguments", usage);
-        if (run.attachments is null)
+        if (run.host.attachments is null)
             throw badArgument("attachments", "this run reads no attachments", usage);
-        run.logs.outline(self.id, "attachments"); // a log the run has not stops the program here
-        const files = run.attachments.attachments(self.id, () => run.stop.requested);
+        run.host.logs.outline(self.id, "attachments"); // a log the run has not stops the program here
+        const files = run.host.attachments.attachments(self.id, () => run.host.stop.requested);
         auto all = context.newArray();
         foreach (i, ref file; files)
             all[i] = fileValue(context, file);
@@ -71,7 +71,7 @@ package Value openAttachmentMethod(Context context, ref JsLog self, scope Value[
     return guarded(context, "openAttachment", (ref ScriptRun run) {
         enum usage = `log.openAttachment(0): the file 0 of log.attachments() as a log, its format detected; `
             ~ `log.openAttachment(0, "dlt"): in the format of that id`;
-        if (run.attachments is null)
+        if (run.host.attachments is null)
             throw badArgument("openAttachment", "this run opens no attachments", usage);
         if (args.length < 1 || args.length > 2)
             throw badArgument("openAttachment", "it takes the id of a file and the id of a format", usage);
@@ -79,9 +79,9 @@ package Value openAttachmentMethod(Context context, ref JsLog self, scope Value[
         const format = args.length == 2 ? stringOf(run, args, 1, 2, "openAttachment", usage) : null;
         if (args.length == 2 && format.length == 0)
             throw badArgument("openAttachment", "the format is named by its id", usage);
-        run.logs.outline(self.id, "openAttachment");
-        const id = run.attachments.openAttachment(self.id, file, format, () => run.stop.requested);
-        run.logs.outline(id, "openAttachment");
+        run.host.logs.outline(self.id, "openAttachment");
+        const id = run.host.attachments.openAttachment(self.id, file, format, () => run.host.stop.requested);
+        run.host.logs.outline(id, "openAttachment");
         return run.classes.log.wrap(context, JsLog(id));
     });
 }

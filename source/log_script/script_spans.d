@@ -40,7 +40,7 @@ package Value blocksMethod(Context context, ref JsRecords self, scope Value[] ar
             if (!limit.isUndefined)
                 maxSpan = durationOf(limit, op, usage);
         }
-        return spans(context, run, blocks(run.logs, force(run, self.node, op), open.get.predicate, close.get.predicate, key,
+        return spans(context, run, blocks(run.host.logs, force(run, self.node, op), open.get.predicate, close.get.predicate, key,
             maxSpan));
     });
 }
@@ -59,7 +59,7 @@ package Value gapRunsMethod(Context context, ref JsRecords self, scope Value[] a
         auto key = Key.none;
         if (args.length == 2)
             key = optionalKey(context, run, self, optionsOf(args[1], "{key, group, column}", op, usage), op, usage);
-        return spans(context, run, gapRuns(run.logs, force(run, self.node, op), gap, key));
+        return spans(context, run, gapRuns(run.host.logs, force(run, self.node, op), gap, key));
     });
 }
 
@@ -96,7 +96,7 @@ package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] arg
             // Its start by the clock the run reads its log by (LogClock.valueTime): on the common
             // axis, a Time; of a log whose time is since boot alone, milliseconds since boot (as
             // firstBootTimeMs)
-            const clock = run.logs.of(span.log, "at").reading.clock;
+            const clock = run.host.logs.of(span.log, "at").reading.clock;
             const start = clock.valueTime(span.time.start);
             if (clock.bootTimeOnly)
                 found["start"] = context.make(start / 1e6);
@@ -199,7 +199,7 @@ package Value durationsMethod(Context context, ref JsSpans self, scope Value[] a
         if (count > rows)
             throw badArgument(op, format!"there are %s spans: a table takes %s at most"(count, rows),
                 format!"durations of a part of them: spans.slice(0, %s).durations()"(rows));
-        return table(context, run, durations(run.logs, self.spans));
+        return table(context, run, durations(run.host.logs, self.spans));
     });
 }
 
@@ -236,7 +236,7 @@ package Value spanWindowsMethod(Context context, ref JsSpans self, scope Value[]
         if (args.length != 0)
             throw badArgument("windows", "it takes no arguments", "other.records().within(spans.windows()): the records "
                 ~ "of log 2 in the time of any of the spans");
-        return windows(context, run, spanWindows(run.logs, self.spans));
+        return windows(context, run, spanWindows(run.host.logs, self.spans));
     });
 }
 
@@ -265,7 +265,7 @@ private Value relatedSpans(alias relation)(ref Context context, ref JsSpans self
         {
             auto other = run.classes.spans.tryUnwrap(args[0]);
             if (!other.isNull)
-                return spans(context, run, relation(run.logs, self.spans, other.get.spans));
+                return spans(context, run, relation(run.host.logs, self.spans, other.get.spans));
         }
         throw badArgument(op, "it takes a set of spans", usage);
     });
@@ -291,7 +291,7 @@ private Value bounds(alias bound)(ref Context context, ref JsSpans self, scope V
     return guarded(context, op, (ref ScriptRun run) {
         if (args.length != 0)
             throw badArgument(op, "it takes no arguments", usage);
-        return records(context, run, bound(run.logs, self.spans, self.spans.value.onlyLog(op)));
+        return records(context, run, bound(run.host.logs, self.spans, self.spans.value.onlyLog(op)));
     });
 }
 

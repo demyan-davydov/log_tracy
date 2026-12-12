@@ -37,7 +37,7 @@ private Value grouped(alias aggregate)(ref Context context, ref JsRecords self, 
 {
     return guarded(context, op, (ref ScriptRun run) {
         const grouping = groupingOf(context, run, self, args, op, usage);
-        return table(context, run, aggregate(run.logs, force(run, self.node, op), grouping));
+        return table(context, run, aggregate(run.host.logs, force(run, self.node, op), grouping));
     });
 }
 
@@ -64,7 +64,7 @@ package Value topMessagesMethod(Context context, ref JsRecords self, scope Value
                 per = columnsOf(run, self, columns, true, op, usage);
             least = flagOf(args[1], "least", op, usage);
         }
-        return table(context, run, topMessages(run.logs, force(run, self.node, op), n, per, least));
+        return table(context, run, topMessages(run.host.logs, force(run, self.node, op), n, per, least));
     });
 }
 
@@ -84,7 +84,7 @@ package Value extractMethod(Context context, ref JsRecords self, scope Value[] a
         const key = regexKeyOf(run, re.get.regex, args[1], column, op, usage);
         const set = force(run, self.node, op);
         withinTableRows(run, set, op);
-        return table(context, run, extract(run.logs, set, key));
+        return table(context, run, extract(run.host.logs, set, key));
     });
 }
 
@@ -119,11 +119,11 @@ package Value histogramMethod(Context context, ref JsRecords self, scope Value[]
         }
         if (!given)
         {
-            const first = firstTime(run.logs, set);
+            const first = firstTime(run.host.logs, set);
             if (!first.value.isNull)
                 origin = Caveated!Moment(first.value.get, Caveats.init);
         }
-        auto counts = histogram(run.logs, set, Elapsed(stepNs), origin.value);
+        auto counts = histogram(run.host.logs, set, Elapsed(stepNs), origin.value);
         return table(context, run, Caveated!Table(counts.value, counts.caveats.join(origin.caveats)));
     });
 }

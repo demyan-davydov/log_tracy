@@ -172,7 +172,7 @@ package Value timeRangeMethod(Context context, ref JsRecords self, scope Value[]
         if (from.value.ns >= to.value.ns)
             throw badArgument(op, "to is not after from: [from, to), to excluded",
                 "set.timeRange(t, +t + 0.001): the records of the time t, as far as a microsecond");
-        return records(context, run, withCaveats(range(run.logs, force(run, self.node, op), from.value, to.value),
+        return records(context, run, withCaveats(range(run.host.logs, force(run, self.node, op), from.value, to.value),
             from.caveats.join(to.caveats)));
     });
 }
@@ -204,7 +204,7 @@ package Value timeRangeBootMsMethod(Context context, ref JsRecords self, scope V
                     ~ `"2025-11-03T14:22:00Z"), t + 5000): the records from one time to another, UTC`);
             return records(context, run, bootRange(run, self.node, column, from, to, op));
         }
-        return records(context, run, range(run.logs, force(run, self.node, op), Moment(clock.onAxis(from)),
+        return records(context, run, range(run.host.logs, force(run, self.node, op), Moment(clock.onAxis(from)),
             Moment(clock.onAxis(to))));
     });
 }

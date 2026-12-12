@@ -62,7 +62,7 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
     size_t looked; // the records before it were looked at
     for (bool first = true;; first = false)
     {
-        const snapshot = run.logs.of(id, op).reading.snapshot;
+        const snapshot = run.host.logs.of(id, op).reading.snapshot;
         const gains = mayGain(node, snapshot);
         if (first && !gains)
             throw badArgument(op, "the set can't grow: it is of records found already (snapshot(), a field kept of a snapshot, "
@@ -74,11 +74,11 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
         const left = deadline - MonoTime.currTime;
         if (!found.value.isNull || !gains || left <= Duration.zero)
             return found;
-        if (run.waitLog is null)
+        if (run.host.waitLog is null)
             throw badArgument(op, "this run waits for no logs", "set.at(0): the first record the set has");
         looked = snapshot;
         letLogsGo(run);
-        if (!run.waitLog(id, Nullable!size_t(snapshot + 1), left))
+        if (!run.host.waitLog(id, Nullable!size_t(snapshot + 1), left))
             return found;
     }
 }
@@ -86,7 +86,7 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
 // The first record of `node` written from the number `from` on
 private Caveated!(Nullable!RecordRef) firstSince(ref ScriptRun run, const RecordNode node, size_t from, string op)
 {
-    auto source = run.logs.of(node.log.log, op);
+    auto source = run.host.logs.of(node.log.log, op);
     // asked again and again, never a value: not counted as built on `node`, which stays as before the wait
     const tail = RecordNode.range(node, from, ulong.max);
     const found = source.scanTree(tail, TreeCache.ofTail(run.uses), 1, Direction.forward, op);

@@ -95,7 +95,7 @@ final class LogSession
         import core.atomic : atomicFetchAdd;
         import mcp.attachment_files : AttachmentFiles;
         import mcp.findings : findingTools;
-        import mcp.run_script : runScriptTool, ScriptSession;
+        import mcp.run_script : runScriptTool;
         import mcp.tab_tools : tabTools;
         import mcp.task_tools : taskTools;
 
@@ -127,7 +127,7 @@ final class LogSession
         }
         auto tools = tabTools(_logs)
             ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_tasks), server.home) ~ taskTools(_logs, _tasks);
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, _tasks, server.home) ~ taskTools(_logs, _tasks);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
     }

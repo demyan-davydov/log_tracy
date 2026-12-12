@@ -88,7 +88,7 @@ private struct Walk
 
     ScriptResult node(ref Value v, string path)
     {
-        if (run.faults.failed || run.stop.requested)
+        if (run.faults.failed || run.host.stop.requested)
             throw refused("stopped"); // the run says why
         if (v.isNull || v.isUndefined)
             return leaf(Datum(Scalar(NoValue())));
@@ -157,7 +157,7 @@ private struct Walk
             {
                 auto error = coreErrorOf(e, "return");
                 error.where = path;
-                run.faults.latch(error, run.stop);
+                run.faults.latch(error, run.host.stop);
                 throw refused("stopped");
             }
         }

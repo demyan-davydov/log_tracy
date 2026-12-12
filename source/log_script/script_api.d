@@ -1,6 +1,7 @@
 //! What a program of the record sets calls: openLog, openLogById, tab, col, re, text and the methods of their
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
-//! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
+//! they share (ScriptRun), which holds what the run was given (ScriptHost: its logs, stop, task and the services of the
+//! host, one source for every call). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in
 //! script_kinds; a log (openLog, openLogById), its properties and its zone in script_logs; the sets of a set in script_sets; the
 //! aggregates in script_tables; the files sent in a log (log.attachments(), log.openAttachment(id)) in
@@ -29,7 +30,7 @@ import log_algebra.table : Table;
 import log_algebra.value : RecordRef;
 import log_script.script_result : ScriptResult;
 import log_script.script_kept : KeptQueries;
-import log_script.script_task : installTask, TaskState;
+import log_script.script_task : installTask, TaskHost, TaskState;
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
@@ -84,11 +85,43 @@ package struct ScriptClasses
     JSClass!JsTab tab;
 }
 
-//! One run of a program, on the stack of its thread: what its calls share
-package struct ScriptRun
+//! What a run is given; the evaluation of `logs` is used by the thread of the script until
+//! runScript returns
+struct ScriptHost
 {
     LogSources logs;
     ScriptStop stop;
+    int priority; //!< of the thread of the script (core.thread.Thread); 0: as it is made
+    //! The fields of the task of the run (`task`); none: the run has no task, what it writes goes nowhere
+    TaskHost task;
+    //! Notes the zone a program gave a log (log.setTimeZone; null minutes: as the log says) for the
+    //! next programs of its task, kept with its fields; null: kept by none. It may throw a CoreException (the log gone). It is
+    //! called on the thread of the script, before the log reads its times by the zone
+    void delegate(DocumentId log, Nullable!int minutes) zoneGiven;
+    //! Opens the log at a path a program gave (openLog), its format detected (`format` null) or the format of that
+    //! id; null: programs of this host open none. It throws a CoreException: badArgument for a path that can't be
+    //! opened. It and those below are called on the thread of the script
+    DocumentId delegate(string path, string format) openLog;
+    //! Takes the log of an id a program gave (openLogById): a tab of the user, a log of a task; null: programs of
+    //! this host take none by id. It throws a CoreException: badArgument for an id it may not take, logClosed for
+    //! one let go
+    DocumentId delegate(DocumentId id) openLogById;
+    //! The tabs of the user (tab(id)); null: there are none to read
+    TabHost tabs;
+    //! The files sent in the logs (log.attachments(), log.openAttachment(id)); null: none are read
+    AttachmentHost attachments;
+    //! Whether the log is still loading (log.loading()); null: none is loading
+    bool delegate(DocumentId log) loading;
+    //! Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
+    //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the
+    //! log won't grow any more; null: nothing to wait for. It throws a CoreException for a log gone
+    bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog;
+}
+
+//! One run of a program, on the stack of its thread: what its calls share
+package struct ScriptRun
+{
+    ScriptHost host; //!< what the run was given: its logs, its stop, its task and the services of the host
     ScriptLimits limits;
     ScriptFaults faults;
     ScriptTally tally;
@@ -99,16 +132,9 @@ package struct ScriptRun
     NodeUses uses;
     private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
     private size_t _cacheKept; // of those, of the numbers snapshot() made sets of: they live on past the cache
-    TaskState task; //!< the task of the run: its fields (ScriptHost.task)
-    void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
-    DocumentId delegate(string path, string format) openLog; //!< opens a log (ScriptHost.openLog); may be null
-    DocumentId delegate(DocumentId id) openLogById; //!< takes a log by its id (ScriptHost.openLogById); may be null
-    TabHost tabs; //!< the tabs of the user (ScriptHost.tabs); may be null
-    AttachmentHost attachments; //!< the files sent in the logs (ScriptHost.attachments); may be null
+    TaskState task; //!< the state of the fields of its task in the run (their host: host.task)
     //! the records selected and anchored in the tabs, each as first read in the run (script_tabs): a snapshot
     TabPart[DocumentId] tabSelections, tabAnchors;
-    bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
-    bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
     KeptQueries queries; //!< the sets kept as queries the run read (the fields of its task)
     //! the trees of the first or last time since boot of a set (script_kinds.bootEdge), by the set and the column and
     //! the end: built and counted in `uses` once a set, however often a program asks
@@ -216,15 +242,15 @@ package Value guarded(ref Context context, string op, scope Value delegate(ref S
     import log_algebra.core_error : CoreErrorKind, coreErrorOf;
 
     auto run = cast(ScriptRun*) JS_GetContextOpaque(context.handle);
-    if (!run.faults.failed && run.stop.requested)
-        run.faults.latch(stoppedError(run.stop, op));
+    if (!run.faults.failed && run.host.stop.requested)
+        run.faults.latch(stoppedError(run.host.stop, op));
     if (run.faults.failed)
         return halted(context, run.faults.fault.message);
     try
     {
         auto result = call(*run);
-        if (run.stop.requested)
-            run.faults.latch(stoppedError(run.stop, op));
+        if (run.host.stop.requested)
+            run.faults.latch(stoppedError(run.host.stop, op));
         return run.faults.failed ? halted(context, run.faults.fault.message) : result;
     }
     catch (JSException e) // of JS itself, called back by a conversion
@@ -235,7 +261,7 @@ package Value guarded(ref Context context, string op, scope Value delegate(ref S
         error.where = op; // the call of the program, not the operation of the engine it made
         if (error.kind == CoreErrorKind.badArgument)
             return refused(context, error);
-        run.faults.latch(error, run.stop);
+        run.faults.latch(error, run.host.stop);
         return halted(context, run.faults.fault.message);
     }
 }
@@ -285,7 +311,7 @@ private Value isTimeComparableFunction(Context context, Value, scope Value[] arg
             const id = !set.isNull ? set.get.node.log.log : !log.isNull ? log.get.id
                 : logOf(args[i], op, usage);
             logs[i] = LogRef(id, 0);
-            clocks[i] = run.logs.outline(id, op).clock; // the clock now: a set keeps none
+            clocks[i] = run.host.logs.outline(id, op).clock; // the clock now: a set keeps none
         }
         return context.make(aligned(logs[0], clocks[0], logs[1], clocks[1]));
     });
@@ -451,7 +477,7 @@ package void hold(ref ScriptRun run, size_t bytes)
 // The clock the log `log` is read by now: a set keeps none
 package LogClock clockNow(ref ScriptRun run, const LogRef log)
 {
-    return run.logs.outline(log.log, "clock").clock;
+    return run.host.logs.outline(log.log, "clock").clock;
 }
 
 // Refuses a predicate the log of `node` can't take, where it is written: the tree is run later
@@ -459,14 +485,14 @@ package void checkPredicate(ref ScriptRun run, const RecordNode node, const Pred
 {
     import log_algebra.predicate : compile;
 
-    compile(p, run.logs.outline(node.log.log, op).columns, op);
+    compile(p, run.host.logs.outline(node.log.log, op).columns, op);
 }
 
 //! @returns the records of the set `node`, all of them, computed now (kept for the run), with their caveats. `node`
 //! is a value of the program (records()), or the caller counts it in run.uses first: force counts nothing
 package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node, string op)
 {
-    auto source = run.logs.of(node.log.log, op);
+    auto source = run.host.logs.of(node.log.log, op);
     allowCache(run);
     const found = source.scanTree(node, run.cache, noLimit, Direction.forward, op);
     settleCache(run, node);
@@ -477,7 +503,7 @@ package Caveated!ComputedRecords force(ref ScriptRun run, const RecordNode node,
 //!   long as the memory of the program has room for them; past it they are only counted
 package Caveated!size_t counted(ref ScriptRun run, const RecordNode node, string op)
 {
-    auto source = run.logs.of(node.log.log, op);
+    auto source = run.host.logs.of(node.log.log, op);
     const used = usedBy(run) + ComputedRecords.sizeof;
     const room = used < run.limits.valueBytes ? (run.limits.valueBytes - used) / uint.sizeof : 0;
     allowCache(run);
@@ -494,7 +520,7 @@ package Caveated!size_t counted(ref ScriptRun run, const RecordNode node, string
 //! @returns the record of the set `node` at the position `k`, none past its end: the scan stops at it
 package Caveated!(Nullable!RecordRef) recordAt(ref ScriptRun run, const RecordNode node, size_t k, string op)
 {
-    auto source = run.logs.of(node.log.log, op);
+    auto source = run.host.logs.of(node.log.log, op);
     allowCache(run);
     const found = source.scanTree(node, run.cache, k + 1, Direction.forward, op);
     settleCache(run, node);
@@ -511,7 +537,7 @@ package void letLogsGo(ref ScriptRun run)
 {
     import std.algorithm.comparison : min;
 
-    run.logs.release();
+    run.host.logs.release();
     run.cache = freshCache(run);
     run.tally.bytes -= run._cacheHeld - min(run._cacheKept, run._cacheHeld);
     run._cacheHeld = 0;

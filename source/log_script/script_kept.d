@@ -63,7 +63,7 @@ package Value keptNode(ref Context context, ref ScriptRun run, ref const ScriptR
 {
     import quickjs_ng;
 
-    if (run.faults.failed || run.stop.requested)
+    if (run.faults.failed || run.host.stop.requested)
         return context.make(null); // the run ends by its fault
     // Those of a string, true or false, an array and an object; a value of the engine carries its own
     if (node.kind != ScriptResult.Kind.value)
@@ -81,7 +81,7 @@ package Value keptNode(ref Context context, ref ScriptRun run, ref const ScriptR
     case ScriptResult.Kind.log:
         import log_script.script_logs : JsLog;
 
-        run.logs.outline(node.log, op); // asked now: a log let go stops the program here
+        run.host.logs.outline(node.log, op); // asked now: a log let go stops the program here
         return run.classes.log.wrap(context, JsLog(node.log));
     case ScriptResult.Kind.array:
         auto array = context.newArray();
@@ -132,7 +132,7 @@ private Value keptQuery(ref Context context, ref ScriptRun run, ref const Script
     const set = kept.value.value.match!((const ComputedRecords s) => s, (_) => ComputedRecords.init);
     // its log as it was: a log read anew since is an error, as for a set kept as a list. The caveats
     // kept are of all its program asked: the query gives its own, of the records it reads now
-    auto now = rebound(run.logs, Caveated!ComputedRecords(set, Caveats.init), op);
+    auto now = rebound(run.host.logs, Caveated!ComputedRecords(set, Caveats.init), op);
     Rebindable!(const RecordNode) node = query; // a query cut by a slice is found anew as it is
     if (!query.sliced)
     {
@@ -159,17 +159,17 @@ private Value keptValue(ref Context context, ref ScriptRun run, ref const Engine
     import std.sumtype : match;
 
     return stored.value.match!(
-        (const ComputedRecords set) => records(context, run, rebound(run.logs,
+        (const ComputedRecords set) => records(context, run, rebound(run.host.logs,
             Caveated!ComputedRecords(set, stored.caveats), op)),
         (const Scalar scalar) => scalar.match!((const Number n) => plain(context, run, cast(double) n.value,
             stored.caveats), (const Real r) => plain(context, run, r.value, stored.caveats),
             (const Moment m) => run.classes.moment.wrap(context, JsMoment(Caveated!Moment(m, stored.caveats))),
-            (const RecordRef r) => record(context, run, reboundRecord(run.logs,
+            (const RecordRef r) => record(context, run, reboundRecord(run.host.logs,
                 Caveated!RecordRef(r, stored.caveats), op)),
             (const NoValue _) => plainNull(context, run, stored.caveats),
             (_) => context.make(null)),
-        (const Table t) => table(context, run, rebound(run.logs, Caveated!Table(t, stored.caveats), op)),
-        (const SpanSet s) => spans(context, run, rebound(run.logs, Caveated!SpanSet(s, stored.caveats), op)),
+        (const Table t) => table(context, run, rebound(run.host.logs, Caveated!Table(t, stored.caveats), op)),
+        (const SpanSet s) => spans(context, run, rebound(run.host.logs, Caveated!SpanSet(s, stored.caveats), op)),
         (const TimeWindows w) => run.classes.windows.wrap(context, JsWindows(Caveated!TimeWindows(w, stored.caveats))));
 }
 

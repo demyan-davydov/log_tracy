@@ -136,7 +136,7 @@ package string bootColumnOf(ref ScriptRun run, const LogRef log, string op)
 {
     import log_core.column_lookup : bootDurationColumn;
 
-    const columns = run.logs.outline(log.log, op).columns;
+    const columns = run.host.logs.outline(log.log, op).columns;
     const at = bootDurationColumn(columns);
     return at >= 0 ? columns[at].id : null;
 }
@@ -151,7 +151,7 @@ package RecordNode bootRange(ref ScriptRun run, const RecordNode set, string col
     import std.algorithm : find;
     import std.format : format;
 
-    const columns = run.logs.outline(set.log.log, op).columns;
+    const columns = run.host.logs.outline(set.log.log, op).columns;
     const found = columns.find!(c => c.id == column);
     const perSecond = found.length && found[0].unitsPerSecond > 0 ? found[0].unitsPerSecond : 1;
     const unitNs = perSecond >= 1_000_000_000 ? 1 : 1_000_000_000 / perSecond;
@@ -193,7 +193,7 @@ private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, const RecordNode se
     const one = force(run, tree.get, op);
     if (one.value.numbers.length == 0)
         return Caveated!(Nullable!long)(Nullable!long.init, one.caveats);
-    const row = materialize(run.logs, one, [column], 0, 1);
+    const row = materialize(run.host.logs, one, [column], 0, 1);
     Nullable!long ns;
     if (row.value.rowCount == 1)
         row.value.cell(0, 1).match!((long units) { ns = units; }, (_) {});
@@ -205,7 +205,7 @@ private auto edgeTime(ref ScriptRun run, const Caveated!ComputedRecords set, boo
 {
     import log_algebra.aggregates : firstTime, lastTime;
 
-    return first ? firstTime(run.logs, set) : lastTime(run.logs, set);
+    return first ? firstTime(run.host.logs, set) : lastTime(run.host.logs, set);
 }
 
 // A time UTC of an argument: a time of a set, milliseconds since 1970 UTC or a Date
@@ -315,7 +315,7 @@ package Value materializeMethod(Context context, ref JsRecords self, scope Value
         const columns = args.length == 1 ? columnsOf(run, self, args[0], true, op, usage) : null;
         const set = force(run, self.node, op);
         withinTableRows(run, set, op);
-        return table(context, run, materialize(run.logs, set, columns, 0, run.limits.tableRows));
+        return table(context, run, materialize(run.host.logs, set, columns, 0, run.limits.tableRows));
     });
 }
 
@@ -329,7 +329,7 @@ package immutable(string)[] columnsOf(ref ScriptRun run, ref JsRecords self, ref
         throw badArgument(op, "the columns are an array of their ids", usage);
     // Each column named once at most: no more than the log has, checked before they are copied
     const n = v.length;
-    const has = run.logs.outline(self.node.log.log, op).columns.length;
+    const has = run.host.logs.outline(self.node.log.log, op).columns.length;
     if ((n == 0 && !canBeNone) || n > has)
         throw badArgument(op, n == 0 ? "no column named" : format!"%s columns named: the log has %s"(n, has), usage);
     immutable(string)[] ids;
