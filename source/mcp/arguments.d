@@ -236,7 +236,7 @@ unittest
 {
     import std.algorithm.searching : canFind;
     import std.exception : collectException;
-    import std.path : buildPath;
+    import std.path : buildNormalizedPath, buildPath;
 
     version (Windows)
         enum root = `C:\logs`;
@@ -244,7 +244,8 @@ unittest
         enum root = "/logs";
     assert(resolvePath(buildPath(root, "a.dlt"), "/home/u") == buildPath(root, "a.dlt"));
     assert(resolvePath("~", "/home/u") == "/home/u");
-    assert(resolvePath("~/logs/a.dlt", "/home/u") == buildPath("/home/u", "logs", "a.dlt"));
+    // Normalized: on Windows the separators of the home folder become \ too
+    assert(resolvePath("~/logs/a.dlt", "/home/u") == buildNormalizedPath("/home/u", "logs", "a.dlt"));
     assert(resolvePath(buildPath(root, "x", "..", "a.dlt"), "/home/u") == buildPath(root, "a.dlt"));
     assert(collectException!ToolError(resolvePath("logs/a.dlt", "/home/u")).msg.canFind("absolute"));
     assert(collectException!ToolError(resolvePath("~other/a.dlt", "/home/u")).msg.canFind("~other"));

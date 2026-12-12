@@ -214,6 +214,7 @@ unittest
 @("serveHeadless: a session over pipes answers, opens a log and finds its errors by a program, ends at the end of the input")
 unittest
 {
+    import mcp.tool_testing : scriptStringInJson;
     import core.thread : Thread;
     import core.time : MonoTime, seconds;
     import domain.document : Document;
@@ -246,6 +247,9 @@ unittest
         atomicStore(served, true);
     });
     server.start();
+    // Even when an assert below fails: a server left waiting for its input would hold the process at its end
+    scope (exit)
+        input.writeEnd.close();
 
     string ask(string message)
     {
@@ -259,7 +263,7 @@ unittest
     ask(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
         ~ ` "goal": "the errors"}}}`);
     const found = ask(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
-        ~ `"task": "q", "script": "const log = openLog(\"` ~ path ~ `\"); log.waitLoaded(); `
+        ~ `"task": "q", "script": "const log = openLog(` ~ scriptStringInJson(path) ~ `); log.waitLoaded(); `
         ~ `return log.records().where(text(re(\"ERROR\")));"}}}`);
     assert(found.canFind("#42"), found);
 
@@ -298,6 +302,9 @@ unittest
         atomicStore(served, true);
     });
     server.start();
+    // Even when an assert below fails: a server left waiting for its input would hold the process at its end
+    scope (exit)
+        input.writeEnd.close();
     input.writeEnd.writeln(`{"jsonrpc": "2.0", "id": 7, "method": "ping"}`);
     input.writeEnd.flush();
     assert(output.readEnd.readln().canFind(`"id":7`), "answered");
@@ -335,6 +342,9 @@ unittest
         atomicStore(served, true);
     });
     server.start();
+    // Even when an assert below fails: a server left waiting for its input would hold the process at its end
+    scope (exit)
+        input.writeEnd.close();
     output.readEnd.close(); // the client went away, its input still open
     input.writeEnd.writeln(`{"jsonrpc": "2.0", "id": 0, "method": "ping"}`);
     input.writeEnd.flush();
@@ -351,6 +361,7 @@ unittest
 @("serveHttp: a session over HTTP opens a log and finds its errors by a program; told to stop, it ends")
 unittest
 {
+    import mcp.tool_testing : scriptStringInJson;
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
     import core.time : MonoTime, msecs, seconds;
@@ -384,6 +395,9 @@ unittest
         atomicStore(served, true);
     });
     server.start();
+    // Even when an assert below fails: a server never told to stop would hold the process at its end
+    scope (exit)
+        atomicStore(stop, true);
     const deadline = MonoTime.currTime + 5.seconds;
     while (atomicLoad(port) == 0 && MonoTime.currTime < deadline)
         Thread.sleep(1.msecs);
@@ -422,7 +436,7 @@ unittest
     post(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
         ~ ` "goal": "the errors"}}}`, session);
     const found = post(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
-        ~ `"task": "q", "script": "const log = openLog(\"` ~ path ~ `\"); log.waitLoaded(); `
+        ~ `"task": "q", "script": "const log = openLog(` ~ scriptStringInJson(path) ~ `); log.waitLoaded(); `
         ~ `return log.records().where(text(re(\"ERROR\")));"}}}`, session);
     assert(found.canFind("#42"), found);
 

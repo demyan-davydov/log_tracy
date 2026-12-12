@@ -215,6 +215,7 @@ final class LogSession
 @("LogSession: end on the store's thread, with a call waiting for it and a program going on, ends at once")
 unittest
 {
+    import mcp.tool_testing : scriptStringInJson;
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
     import core.time : MonoTime, msecs, seconds;
@@ -284,7 +285,7 @@ unittest
         "arguments": {"name": "q", "goal": "the lines"}}}`);
     pumpUntil(2);
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",
-        "arguments": {"task": "q", "script": "return openLog(\"` ~ first ~ `\");"}}}`);
+        "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(first) ~ `);"}}}`);
     pumpUntil(3);
     string opened;
     synchronized (sink)
@@ -411,6 +412,7 @@ unittest
 @("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")
 unittest
 {
+    import mcp.tool_testing : scriptStringInJson;
     import domain.document : Document;
     import domain.log_document : LogDocument;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
@@ -465,7 +467,7 @@ unittest
     session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",`
         ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLog(\"` ~ path ~ `\");"}}}`);
+        ~ ` "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}}}`);
     const log = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["logId"].integer;
     assert(status.summary.logs == [SessionLog(cast(uint) log, path)], "the log it holds");
     assert(status.summary.calls == 0, "answered: no call runs");

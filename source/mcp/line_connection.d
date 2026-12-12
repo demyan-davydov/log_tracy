@@ -217,9 +217,13 @@ unittest
     import std.range : repeat;
 
     const path = tempPath("threads");
+    auto file = File(path, "wb");
     scope (exit)
+    {
+        file.close(); // the output's copy too: Windows removes no file still open
         remove(path);
-    auto output = new LineOutput(File(path, "wb"), () {});
+    }
+    auto output = new LineOutput(file, () {});
     Thread[] threads;
     foreach (t; 0 .. 4)
         threads ~= new Thread({

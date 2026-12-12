@@ -1183,6 +1183,7 @@ unittest
 @("WindowMcpHost: the findings of a session with what finds their reading, its journal of calls; none of no session")
 unittest
 {
+    import mcp.tool_testing : scriptStringInJson;
     import domain.document : Document;
     import domain.log_document : LogDocument;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
@@ -1204,7 +1205,7 @@ unittest
     post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",`
         ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
     const opened = post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLog(\"` ~ log ~ `\");"}}}`);
+        ~ ` "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(log) ~ `);"}}}`);
     assert(opened.canFind(`\"logId\": 1`) || opened.canFind(`"logId":1`), opened);
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": 1, "records": "[1, 3)", "comment": "here"}}}`).canFind("isError"));
@@ -1225,7 +1226,7 @@ unittest
     const other = buildPath(t.folder, "b.log");
     write(other, "one\n");
     post(port, id, `{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLog(\"` ~ other ~ `\");"}}}`);
+        ~ ` "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(other) ~ `);"}}}`);
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": 2, "records": "0", "comment": "there"}}}`).canFind("isError"));
     const second = t.host.findings(1)[1];
