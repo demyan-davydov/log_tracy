@@ -2,12 +2,9 @@
 //! (log_core/column_values) as text, `|` between them, on one line. Times in ISO 8601 (an
 //! absolute one in the local zone with its offset, a time of unknown zone as it is),
 //! levels and enumerations by name, durations in seconds; a long text cut with what is left
-//! said, line breaks written `\n`. And what every tool that answers records shares: the
-//! record as a line and as data (recordText), the columns the model chose (chosenColumns),
-//! the size of an answer (answerBudget).
+//! said, line breaks written `\n`: the record as a line and as data (recordText).
 module mcp.record_text;
 
-import core.time : Duration;
 import domain.index.record_store : Records;
 import log_core.log_format : ColumnInfo;
 import log_core.log_level : LogLevel;
@@ -119,58 +116,6 @@ struct RecordLine
     }
 }
 
-//! @returns the part of `value` around [start, end) (UTF-16 units of a match), about
-//!   `maxChars` characters, with what is left out on each side said in characters as cutText
-//!   counts them: `(120 chars before) …text MATCH text… (300 chars more)`; the whole value cut
-//!   as cutText when it fits or the match is at its start
-string snippetText(const(wchar)[] value, size_t start, size_t end, size_t maxChars)
-{
-    import std.algorithm.comparison : min;
-    import std.format : format;
-
-    assert(start <= end && end <= value.length);
-    if (value.length <= maxChars || charCount(value) <= maxChars)
-        return cutText(value, maxChars);
-    // The match in the middle of the window, as much of it as fits
-    const side = maxChars > end - start ? (maxChars - (end - start)) / 2 : 0;
-    size_t begin = start > side ? start - side : 0;
-    if (begin == 0)
-        return cutText(value, maxChars);
-    size_t stop = min(value.length, begin + maxChars);
-    if (stop == value.length)
-        begin = value.length - maxChars;
-    // Not between the halves of a pair or of a \r\n line break
-    if (begin > 0 && (isLowSurrogate(value[begin]) || value[begin] == '\n' && value[begin - 1] == '\r'))
-        begin++;
-    if (stop < value.length && (isHighSurrogate(value[stop - 1]) || value[stop - 1] == '\r' && value[stop] == '\n'))
-        stop--;
-    auto text = format!"(%s chars before) …"(charCount(value[0 .. begin])) ~ cutText(value[begin .. stop], stop - begin);
-    if (stop < value.length)
-        text ~= format!"… (%s chars more)"(charCount(value[stop .. $]));
-    return text;
-}
-
-// The characters of `value` as cutText counts them: a pair is one, \r\n is one
-private size_t charCount(const(wchar)[] value) pure nothrow @nogc @safe
-{
-    size_t count;
-    for (size_t i = 0; i < value.length; i++, count++)
-        if (i + 1 < value.length && (value[i] == '\r' && value[i + 1] == '\n'
-                || isHighSurrogate(value[i]) && isLowSurrogate(value[i + 1])))
-            i++;
-    return count;
-}
-
-private bool isHighSurrogate(wchar c) pure nothrow @nogc @safe
-{
-    return c >= 0xD800 && c <= 0xDBFF;
-}
-
-private bool isLowSurrogate(wchar c) pure nothrow @nogc @safe
-{
-    return c >= 0xDC00 && c <= 0xDFFF;
-}
-
 //! @returns `value` with its line breaks as one `\n` each, cut after `maxChars` characters
 //!   (code points: a pair is one) with how many are left: `… (6 chars more)`
 string cutText(const(wchar)[] value, size_t maxChars)
@@ -221,42 +166,6 @@ string cutText(const(wchar)[] value, size_t maxChars)
     if (total > taken)
         text.formattedWrite!"… (%s chars more)"(total - taken);
     return text.data;
-}
-
-
-//! The most characters of the records of one answer: clients cut a larger one (Claude Code at
-//! about 25 thousand tokens), and the same goes again as data
-enum size_t answerBudget = 40_000;
-
-//! @returns the columns `ids` of `columns` (those of the log `log`), in that order; all of
-//!   them if none are given
-//! @throws ToolError for an id the log has no column of, naming those it has
-const(ColumnInfo)[] chosenColumns(return const(ColumnInfo)[] columns, const(string)[] ids, uint log)
-{
-    import log_core.column_lookup : columnIndex;
-
-    if (ids.length == 0)
-        return columns;
-    const(ColumnInfo)[] chosen;
-    foreach (id; ids)
-    {
-        const at = columnIndex(columns, id);
-        if (at < 0)
-            throw noColumnError(columns, id, log);
-        chosen ~= columns[at];
-    }
-    return chosen;
-}
-
-//! @returns the error (a ToolError) of a column `id` the log `log` of `columns` hasn't,
-//!   naming those it has
-Exception noColumnError(const(ColumnInfo)[] columns, string id, uint log)
-{
-    import log_core.column_lookup : columnIdsText;
-    import mcp.session : ToolError;
-    import std.format : format;
-
-    return new ToolError(format!`no column "%s" in log %s; its columns: %s`(id, log, columnIdsText(columns)));
 }
 
 //! @brief Writes the record `record` < records.length as a line of `line` and as data
@@ -359,20 +268,4 @@ unittest
     const wchar[] broken = ['x', cast(wchar) 0xDC00, 'y']; // half of a pair
     line.text(0, broken);
     assert(line.line == "#8 | x\uFFFDy");
-}
-
-@("snippetText: the part around a match, what is left out said on both sides")
-unittest
-{
-    const text = "0123456789 the error happened here 0123456789"w;
-    const at = 15; // "error"
-    assert(snippetText(text, at, at + 5, 100) == cutText(text, 100), "it fits");
-    assert(snippetText(text, at, at + 5, 15) == "(10 chars before) … the error happ… (20 chars more)");
-    assert(snippetText(text, 0, 4, 10) == cutText(text, 10), "a match at the start");
-    assert(snippetText(text, 40, 45, 10) == "(35 chars before) …0123456789", "a match at the end");
-    // Characters before and after are counted as cutText counts them: a pair, a \r\n is one
-    const wide = "😀😀😀😀😀\r\n\r\n error 😀😀😀😀😀\r\n"w;
-    assert(snippetText(wide, 15, 20, 7) == "(7 chars before) … error … (6 chars more)", snippetText(wide, 15, 20, 7));
-    assert(snippetText(wide, 15, 20, 9) == "(7 chars before) … error … (6 chars more)", "not between \\r and \\n, nor the halves of a pair");
-    assert(snippetText("ab😀"w, 0, 1, 3) == "ab😀", "fits in characters, not in units");
 }

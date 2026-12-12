@@ -58,13 +58,10 @@ struct LogWaits
     //! (waitFirst) reads it no more often
     //! @param readGeneration - the generation of the log the run read, if it read it: a log of another one now was
     //!   read anew, and is closed for the run
-    //! @param reached - set once the log has `records` records, even if the wait then ends by a cancel (the caller
-    //!   notes the log on every path); false while `records` is null
     //! @returns true if it did; false if the time ran out, or the log won't grow any more
     //! @throws CoreException: logClosed for a log gone or read anew since the run read it; badArgument for one that
     //!   failed to load; cancelled (the call's cancel, or the store refusing but busy, as ScriptLogs.served says it)
-    bool wait(DocumentId log, Nullable!size_t records, Duration timeout, Nullable!uint readGeneration,
-        out bool reached)
+    bool wait(DocumentId log, Nullable!size_t records, Duration timeout, Nullable!uint readGeneration)
     {
         import core.thread : Thread;
         import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
@@ -80,7 +77,7 @@ struct LogWaits
         const paced = ended !is null && MonoTime.currTime - *ended < pollSlice && timeout > Duration.zero;
         Nullable!bool found;
         if (!paced && !stopped)
-            found = look(log, records, readGeneration, reached);
+            found = look(log, records, readGeneration);
         if (found.isNull && timeout > Duration.zero)
         {
             void poll()
@@ -89,7 +86,7 @@ struct LogWaits
                 {
                     Thread.sleep(min(pollSlice, timeout));
                     if (!stopped)
-                        found = look(log, records, readGeneration, reached);
+                        found = look(log, records, readGeneration);
                 }
                 while (found.isNull && !stopped)
                 {
@@ -98,7 +95,7 @@ struct LogWaits
                         break;
                     Thread.sleep(min(pollSlice, left));
                     if (!stopped)
-                        found = look(log, records, readGeneration, reached);
+                        found = look(log, records, readGeneration);
                 }
             }
 
@@ -114,7 +111,7 @@ struct LogWaits
 
     // Whether the wait of wait() is over, and how it ended; null: not yet. A log read, then read anew, is
     // closed: what the program found of it no longer holds
-    private Nullable!bool look(DocumentId log, Nullable!size_t records, Nullable!uint readGeneration, ref bool reached)
+    private Nullable!bool look(DocumentId log, Nullable!size_t records, Nullable!uint readGeneration)
     {
         import log_algebra.core_error : badArgument, CoreError, CoreErrorKind, CoreException, logClosed;
         import mcp.logs : NoSuchLog, StoreRefusal, StoreRefused;
@@ -123,7 +120,7 @@ struct LogWaits
         try
             info = _logs.info(log.toInt, _cancelled);
         catch (NoSuchLog e)
-            throw logClosed("wait", e.msg, "list_logs tells the logs of the session");
+            throw logClosed("wait", e.msg, "list_tasks tells the logs of the tasks");
         catch (StoreRefused e)
         {
             if (e.why == StoreRefusal.busy)
@@ -137,11 +134,7 @@ struct LogWaits
         if (!state.loaded && state.sourceLost)
             throw badArgument("wait", "log " ~ log.toString ~ " failed to load: its source is lost");
         if (records.isNull ? state.loaded : state.records >= records.get)
-        {
-            if (!records.isNull)
-                reached = true;
             return Nullable!bool(true);
-        }
         return state.loaded && !state.expectsMore ? Nullable!bool(false) : Nullable!bool.init;
     }
 }

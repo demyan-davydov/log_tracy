@@ -47,8 +47,11 @@ ScriptError stoppedError(const ScriptStop stop, string where = null)
         if (growth.groups > stop.passGroups)
             return ScriptError(ScriptErrorKind.memory, format!"more than %,d groups in one pass: the engine stopped it"(
                 stop.passGroups), growth.where, hint);
-        return ScriptError(ScriptErrorKind.memory, format!"one pass took more than %,d MB: the engine stopped it"(
-            stop.passBytes >> 20), growth.where, hint);
+        // A pass weighs what it keeps a record of its set before it reads one (groupBy, topMessages, extract): too
+        // many records for it, the groups may still be counted without them; not so when its groups are too many
+        enum countHint = hint ~ "; to count the groups, distinct() keeps no records";
+        return ScriptError(ScriptErrorKind.memory, format!"one pass would take more than %,d MB: the engine stopped it"(
+            stop.passBytes >> 20), growth.where, growth.ofRecords ? countHint : hint);
     case StopReason.roomNeeded:
         return ScriptError(ScriptErrorKind.roomNeeded, "a stream the program read needed the room of its records",
             where, "run the program again: the earlier records of the stream are going");
@@ -199,7 +202,14 @@ unittest
     assert(groups.hint.length > 0);
     const bytes = stoppedError(overgrown(PassGrowth("around", 0, 3 << 20)));
     assert(bytes.kind == ScriptErrorKind.memory && bytes.where == "around");
-    assert(bytes.message == "one pass took more than 2 MB: the engine stopped it", bytes.message);
+    assert(bytes.message == "one pass would take more than 2 MB: the engine stopped it", bytes.message);
+    import std.algorithm.searching : canFind;
+
+    assert(!bytes.hint.canFind("distinct"), bytes.hint);
+    const records = stoppedError(overgrown(PassGrowth("topMessages", 0, 3 << 20, true)));
+    assert(records.hint.canFind("distinct()"), "the groups counted without their records: " ~ records.hint);
+    const groupsBuilt = stoppedError(overgrown(PassGrowth("groupBy", 3, 3 << 20)));
+    assert(!groupsBuilt.hint.canFind("distinct"), "its groups too big: distinct() takes them too: " ~ groupsBuilt.hint);
 }
 
 @("scriptErrorOf: a cancel of the engine in a run stopped for memory is the error of memory")

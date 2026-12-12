@@ -77,7 +77,8 @@ class MainWindow : SciterWindow
         auto source = TableSource(_session, _session.findDocument(shown.doc), shown.search, _tables.hostOf(shown.doc), _tables.wrapPayload,
             _tables.dateOrder);
         return new LogTableBehavior(source, _tables.look,
-            TableHooks(id, (TableControl control) { _tables.attached(id, control, hears, shown.doc); }, &_tables.detached, &_tableCalls.put));
+            TableHooks(id, (TableControl control) { _tables.attached(id, control, hears, shown.doc); }, &_tables.detached, &_tableCalls.put,
+            () { _tables.chosen(id); }));
     }
 
     /// The menu of the window on `platform`, in the language of the interface

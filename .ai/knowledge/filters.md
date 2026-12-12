@@ -70,15 +70,17 @@
   `RegexSet` joins its expressions with those of the window.
   `TextRegex.capture` gives a group of the first match, or not found if the group took no part.
   The engine of the record sets (`docs/stories/record-sets.md`) takes only this dialect; the
-  filters of the window still take the engine's own syntax.
+  filters of the window still take the engine's own syntax. One exception: `tab(id).filter()` of a program
+  (`Predicate.rules`) is the filter of a tab as the window compiles it (`RuleFilter.compile`), its regular
+  expressions in the window's dialect, so that a program keeps the records the tab shows; a rule switched on
+  that the log can't take refuses it (`ruleError`).
 - The filters of the main view are rules, the same for every format
   (`log_core/rule_filter`):
   - a `FilterRule` (include / exclude / marker) is a set of `Condition`s on **column ids** of
     the format; a condition on a column the log doesn't have makes the rule "not applied"
     (`ruleError`), it is kept, never dropped silently;
-  - `checksOf(kind)` names the checks a condition on a column of that kind may make (those
-    `compileCondition` accepts): for another writer of conditions, such as the MCP tools
-    (`get_columns`); the rule editor of the window has its own copy in `resources/rule-form.js`;
+  - the checks a condition on a column of each kind may make are those `compileCondition` accepts;
+    the rule editor of the window has its own list in `resources/rule-form.js`;
   - one condition compiled alone is a `ColumnCondition` (`compileCondition`, its regular
     expression in the engine's own syntax; `regexCondition` takes one compiled by the caller,
     `TextRegex.of` for the portable dialect; `regexSetCondition` any of several on one column
@@ -88,8 +90,8 @@
     `log_core/condition_values`, with English errors (`ConditionValueError`):
     `modelCondition` of a `ModelCondition` (a value is a text or a JSON number, read by the kind of the column:
     seconds of a duration, a decimal number in a hex column, a level by name) over
-    `readBound`, `secondsToUnits`, `hexDigits`; `mcp/query` reads its JSON into `ModelValue`s
-    and calls it, the predicates of the record sets too. A column is found by its id by
+    `readBound`, `secondsToUnits`, `hexDigits`; the predicates of the record sets
+    (`log_algebra/predicate`) call it. A column is found by its id by
     `log_core/column_lookup` (`columnIndex`; `columnIdsText` lists them for an error);
   - a `FilterSet` is what one filter file holds; `RuleFilter.compile` builds the view filter
     from the enabled rules of the enabled sets (shown: an include rule matches, or there is
@@ -132,7 +134,7 @@
   `resources/search-editor.js`, `search-query.js`, `search-editing.js`, `edit-history.js`).
   A chip joined with the one before it (`SearchChip.withPrevious`, AND) makes a group with it;
   a record is found when all chips of any group are. `chipGroups` splits a query into its
-  groups, for `SearchFilter.fromChips` and the MCP's retelling of a tab's search (`chipsQuery`)
+  groups, for `SearchFilter.fromChips` and the MCP's words for a tab's search (`chipsText`)
   alike. Only the chips alone in their group go to the `RegexSet`s above; the groups are tried
   rule by rule.
   Each group has a match color (`resources/match-colors.*`), a chip alone being one; a chip keeps its color while the query

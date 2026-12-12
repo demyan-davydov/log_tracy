@@ -1,5 +1,5 @@
 //! LogSession: one MCP session over the logs, made whole: its protocol (McpSession), its
-//! logs (SessionLogs), its background jobs (Jobs), its findings (Findings) and the tools
+//! logs (SessionLogs), its findings (Findings), the tasks of its programs and the tools
 //! over them, what the user sees of it (SessionStatus: kept up to date here, from the threads
 //! of its calls), and the one place that ends them in order (docs/stories/mcp.md, «Потоки:
 //! правила»). Whoever owns a connection (the window, an adapter of a transport) makes one
@@ -10,16 +10,13 @@ import domain.document_store : DocumentStore;
 import mcp.agent_scans : AgentScans;
 import mcp.app_state : AppState;
 import mcp.findings : Finding, Findings;
-import mcp.jobs : Jobs;
 import mcp.logs : OpenDocument, SessionLogs;
 import mcp.run_script : ScriptSettings;
-import mcp.script_values : ScriptValues;
-import mcp.counts : CountStates, maxGroupsDefault;
+import mcp.script_tasks : ScriptTasks;
+import mcp.task_fields : TaskFields;
 import mcp.store_thread : StoreThread;
 import mcp.session : CallObserver, McpSession, MessageSink, ServerInfo, StartCall;
-import mcp.log_zones : LogZones;
 import mcp.session_status : SessionStatus;
-import core.time : Duration, seconds;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 
@@ -33,11 +30,11 @@ struct LogServer
     AgentScans scans;
     string home; // the home folder of the user, for paths starting with ~
     immutable(TimeZone) zone; // of the times of the answers
-    Duration wait = 20.seconds; // the longest a call waits for a scan: then it answers how far it has got
-    size_t maxGroups = maxGroupsDefault; // of a count: more is an error that asks to narrow it
-    Duration idle = 60.seconds; // a job of a session nobody asked for this long goes
     AppState state; // of the app, with the tabs of the window, while the user shares it; null: none
     ScriptSettings script; // what the programs of run_script run under
+    // The folder of the folders of the processes where the files sent in logs opened as logs are written
+    // (mcp/attachment_files); null: no session opens them
+    string attachmentsRoot;
 }
 
 //! @brief The server over the logs of `store` as it runs on this machine: the home folder of
@@ -54,22 +51,31 @@ LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocumen
         const home = environment.get("USERPROFILE", "");
     else
         const home = environment.get("HOME", "");
-    return LogServer(ServerInfo("log-tracy", version_, serverInstructions), store, storeThread, open, scans, home,
-        LocalTime());
+    import mcp.attachment_files : attachmentsRoot, sweepAttachmentFolders;
+    import std.process : thisProcessID;
+
+    const root = attachmentsRoot();
+    sweepAttachmentFolders(root, thisProcessID); // left by a process that ended badly
+    auto server = LogServer(ServerInfo("log-tracy", version_, serverInstructions), store, storeThread, open, scans,
+        home, LocalTime());
+    server.attachmentsRoot = root;
+    return server;
 }
+
+// Sessions made in this process: the number of the folder of the next one's attachments
+private shared size_t sessionsMade;
 
 //! What the server tells the model of its tools in `initialize`
 enum string serverInstructions = "Log Tracy reads log files of any size (DLT, logcat, syslog, "
-    ~ "plain text and others) without loading them into the conversation. Open a log by its absolute path "
-    ~ "with open_log, then use its id: get_columns tells its columns, read_records reads records by "
-    ~ "number, search finds records by regex or by column filters, count_by and top_messages give an "
-    ~ "overview, time_range turns a time span into record numbers, list_attachments and save_attachment "
-    ~ "handle the files sent inside a DLT log. Record numbers are positions in the log, the same in every "
-    ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the "
-    ~ "findings in the app, and list_findings recalls them later. A long search or count answers what it "
-    ~ "has so far: call it again with the same arguments to go on. A question a few calls would answer may be one "
-    ~ "program of run_script over the record sets of the logs. Once the user shares the state of the app, "
-    ~ "list_logs shows the user's tabs too: their logs, filters, search and the records selected.";
+    ~ "plain text and others) without loading them into the conversation. Ask about logs with run_script: a short "
+    ~ "program opens a log by its absolute path (openLog) and reads, finds, counts, groups and relates records by "
+    ~ "time, one program a question, everything it needs returned at once. It runs in a task of the question "
+    ~ "(create_task; list_tasks, close_task): the logs it opens are the task's, what its programs keep is in the "
+    ~ "fields of the task, and close_task lets both go. Record numbers are positions in the log, the same in every "
+    ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the findings in "
+    ~ "the app, and list_findings recalls them later. A program lists the files sent inside a DLT log with "
+    ~ "log.attachments() and opens one that is a log with log.openAttachment(id). Once the user shares the state of the app, list_tabs shows the user's tabs: their logs, "
+    ~ "filters, search, the records selected and anchored; a program takes one by its id (openLogById, tab).";
 
 //! @brief One session over the logs: give it the messages received (receive), end it once
 //! the connection ends (end)
@@ -77,10 +83,9 @@ final class LogSession
 {
     private McpSession _session;
     private SessionLogs _logs;
-    private Jobs _jobs;
-    private CountStates _counts; // what the counts that may go on leave for the next ones
     private Findings _findings;
-    private ScriptValues _values; // what run_script kept, by name
+    private TaskFields _fields; // of the tasks of run_script
+    private ScriptTasks _tasks;
     private SessionStatus _status; // null: none kept
     private bool _clientTold; // to _status
 
@@ -88,22 +93,21 @@ final class LogSession
     //! @param status - kept up to date with the session; null: none
     this(LogServer server, MessageSink sink, StartCall startCall = null, SessionStatus status = null)
     {
-        import mcp.attachments : attachmentTools;
-        import mcp.counts : countByTool, topMessagesTool;
+        import core.atomic : atomicFetchAdd;
+        import mcp.attachment_files : AttachmentFiles;
         import mcp.findings : findingTools;
-        import mcp.log_tools : logTools;
-        import mcp.read_records : readRecordsTool;
         import mcp.run_script : runScriptTool, ScriptSession;
-        import mcp.script_values : scriptValueTools;
-        import mcp.search : searchTool;
-        import mcp.time_range : timeRangeTool;
+        import mcp.tab_tools : tabTools;
+        import mcp.task_tools : taskTools;
 
-        _logs = new SessionLogs(server.store, server.storeThread, server.open, null, server.state);
-        _jobs = new Jobs(server.scans, server.idle);
-        _counts = new CountStates;
+        import std.process : thisProcessID;
+
+        auto files = server.attachmentsRoot.length ? new AttachmentFiles(server.attachmentsRoot, thisProcessID,
+            atomicFetchAdd(sessionsMade, 1)) : null;
+        _logs = new SessionLogs(server.store, server.storeThread, server.open, null, server.state, files);
         _findings = new Findings;
-        _values = new ScriptValues;
-        auto zones = new LogZones; // of this session alone
+        _fields = new TaskFields;
+        _tasks = new ScriptTasks(_fields);
         _status = status;
         if (status !is null)
         {
@@ -123,15 +127,9 @@ final class LogSession
             };
             sink = new StatusSink(sink, this);
         }
-        auto counts = _counts;
-        auto tools = logTools(_logs, _jobs, server.home, (uint log) { counts.forget(log); }, zones)
-            ~ readRecordsTool(_logs, server.zone)
-            ~ searchTool(_logs, _jobs, server.zone, server.wait)
-            ~ timeRangeTool(_logs, _jobs, server.zone, server.wait)
-            ~ countByTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
-            ~ topMessagesTool(_logs, _jobs, _counts, server.zone, server.wait, server.maxGroups)
-            ~ attachmentTools(_logs, server.home) ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_values, zones), server.home) ~ scriptValueTools(_logs, _values);
+        auto tools = tabTools(_logs)
+            ~ findingTools(_logs, _findings)
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, ScriptSession(_tasks, _fields), server.home) ~ taskTools(_logs, _tasks, _fields);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status) : null);
     }
@@ -197,20 +195,17 @@ final class LogSession
 
     //! @brief Ends the session, in this order: the calls waiting for the store's thread are
     //! refused (this thread may be the store's: it can't run them while it waits for them);
-    //! the calls are cancelled and waited for; the jobs are cancelled and waited for (their
-    //! leases let go); what the counts left is let go (after the jobs: a count that goes leaves
-    //! it); the logs are let go. Any thread, the store's too.
+    //! the calls are cancelled and waited for (their leases let go); the logs are let go. Any
+    //! thread, the store's too.
     void end()
     {
         _logs.refuse();
         _session.end();
-        _jobs.end();
-        _counts.clear();
         _logs.closeAll();
     }
 }
 
-@("LogSession: end on the store's thread, with a call waiting for it and a search going on, ends at once")
+@("LogSession: end on the store's thread, with a call waiting for it and a program going on, ends at once")
 unittest
 {
     import core.atomic : atomicLoad, atomicStore;
@@ -218,7 +213,7 @@ unittest
     import core.time : MonoTime, msecs, seconds;
     import domain.document : Document;
     import domain.log_document : LogDocument;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import mcp.store_thread : QueueStoreThread;
     import std.conv : to;
     import std.datetime.timezone : UTC;
@@ -261,7 +256,7 @@ unittest
     scope (exit)
         scans.finish();
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, queue,
-        (string path, FormatChoice choice) => cast(Document) new LogDocument(path, choice), scans, "/home/u", UTC());
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin), scans, "/home/u", UTC());
     auto sink = new Sink;
     auto session = new LogSession(server, sink);
 
@@ -278,17 +273,20 @@ unittest
     }
 
     session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
-    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open_log",
-        "arguments": {"path": "` ~ first ~ `"}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",
+        "arguments": {"name": "q", "goal": "the lines"}}}`);
     pumpUntil(2);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",
+        "arguments": {"task": "q", "script": "return openLog(\"` ~ first ~ `\");"}}}`);
+    pumpUntil(3);
     string opened;
     synchronized (sink)
         opened = sink.last;
     import std.json : parseJSON;
 
-    const log = parseJSON(opened)["result"]["structuredContent"]["log"].integer.to!string;
+    const log = parseJSON(opened)["result"]["structuredContent"]["logId"].integer.to!string;
 
-    // The turn of the scans taken: the search waits for it in a job, its call waits for the job
+    // The turn of the scans taken: the program waits for it
     shared bool holding, released;
     auto holder = new Thread({
         scans.runTurn((TaskPool pool) {
@@ -305,31 +303,31 @@ unittest
     }
     while (!atomicLoad(holding))
         Thread.sleep(1.msecs);
-    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search",
-        "arguments": {"log": ` ~ log ~ `, "regex": "line"}}}`);
-    foreach (_; 0 .. 50) // the search leases its records on the store's thread
+    session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",
+        "arguments": {"task": "q", "script": "return openLogById(` ~ log ~ `).records().where(text(re(\"line\"))).count();"}}}`);
+    foreach (_; 0 .. 50) // the program leases its records on the store's thread
     {
         queue.pump();
         Thread.sleep(1.msecs);
     }
     // A call waiting for the store's thread, which doesn't pump any more
-    session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "open_log",
-        "arguments": {"path": "` ~ second ~ `"}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add_finding",
+        "arguments": {"logId": ` ~ log ~ `, "records": "1", "comment": "a line"}}}`);
     Thread.sleep(20.msecs);
-    assert(atomicLoad(sink.sent) == 2, "the search and the second open_log wait");
+    assert(atomicLoad(sink.sent) == 3, "the program and add_finding wait");
 
     const started = MonoTime.currTime;
     session.end(); // on the store's thread, nothing pumped
     assert(MonoTime.currTime - started < 2.seconds, "ended at once");
     assert(store.length == 0, "the logs of the session let go");
-    assert(!atomicLoad(released), "the other scan still runs: the search left the queue");
+    assert(!atomicLoad(released), "the other scan still runs: the program left the queue");
 }
 
 @("newLogServer: the name, version and instructions, the home folder and the zone of this machine")
 unittest
 {
     import domain.document : Document;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import mcp.store_thread : DirectStoreThread;
     import std.algorithm.searching : canFind;
     import std.datetime.timezone : LocalTime;
@@ -339,10 +337,19 @@ unittest
     scope (exit)
         scans.finish();
     auto server = newLogServer(new DocumentStore, new DirectStoreThread,
-        (string path, FormatChoice choice) => cast(Document) null, scans, "1.2.3");
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "1.2.3");
     assert(server.info.name == "log-tracy" && server.info.version_ == "1.2.3");
-    assert(server.info.instructions.canFind("open_log") && server.info.instructions.canFind("add_finding")
-        && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script"));
+    assert(server.info.instructions.canFind("openLog") && server.info.instructions.canFind("add_finding")
+        && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
+        && server.info.instructions.canFind("create_task"));
+    foreach (tool; ["list_tasks", "close_task", "list_tabs", "list_findings", "log.attachments()", "log.openAttachment"])
+        assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
+    assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
+        "the files sent in a log are read by programs");
+    assert(server.attachmentsRoot.length, "its sessions open attachments");
+    foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",
+            "call it again"])
+        assert(!server.info.instructions.canFind(going), "records are read by programs alone: " ~ going);
     version (Windows)
         assert(server.home == environment.get("USERPROFILE", ""));
     else
@@ -350,11 +357,11 @@ unittest
     assert(server.zone is LocalTime() && server.scans is scans && server.open !is null);
 }
 
-@("LogSession: its tools are those over the logs, the counts, time_range, the attachments, the findings, run_script and its values")
+@("LogSession: its tools are those over the logs, the attachments, the findings, run_script and its tasks")
 unittest
 {
     import domain.document : Document;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import mcp.store_thread : DirectStoreThread;
     import std.algorithm.iteration : map;
     import std.algorithm.sorting : sort;
@@ -379,7 +386,7 @@ unittest
     scope (exit)
         scans.finish();
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
-        (string path, FormatChoice choice) => cast(Document) null, scans, "/home/u", UTC());
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "/home/u", UTC());
     auto sink = new Sink;
     auto session = new LogSession(server, sink);
     scope (exit)
@@ -390,9 +397,8 @@ unittest
     synchronized (sink)
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
-    assert(names == ["add_finding", "close_log", "count_by", "forget_value", "get_columns", "list_attachments",
-        "list_findings", "list_logs", "list_values", "open_log", "read_records", "remove_finding", "run_script",
-        "save_attachment", "search", "time_range", "top_messages"], names.to!string);
+    assert(names == ["add_finding", "close_task", "create_task", "list_findings", "list_tabs", "list_tasks",
+        "remove_finding", "run_script"], names.to!string);
 }
 
 @("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")
@@ -400,14 +406,14 @@ unittest
 {
     import domain.document : Document;
     import domain.log_document : LogDocument;
-    import log_core.log_format : FormatChoice;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
     import mcp.session_status : SessionLog, SessionStatus;
     import mcp.store_thread : DirectStoreThread;
     import std.conv : to;
     import std.datetime.systime : Clock;
     import std.datetime.timezone : UTC;
     import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
-    import std.algorithm.searching : endsWith;
+    import std.algorithm.searching : canFind;
     import std.json : parseJSON;
     import std.path : buildPath;
     import std.process : thisProcessID;
@@ -438,7 +444,7 @@ unittest
         scans.finish();
     LogDocument opened; // the log the session opens, to wait for its load
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
-        (string p, FormatChoice c) { opened = new LogDocument(p, c); return cast(Document) opened; }, scans,
+        (string p, FormatChoice c, ChoiceOrigin o) { opened = new LogDocument(p, c, o); return cast(Document) opened; }, scans,
         "/home/u", UTC());
     int told;
     auto status = new SessionStatus(1, Clock.currTime, () nothrow { ++told; });
@@ -449,9 +455,11 @@ unittest
         ~ ` "clientInfo": {"name": "claude-code", "version": "2.1"}}}`);
     assert(status.summary.client == "claude-code" && status.summary.clientVersion == "2.1");
 
-    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open_log",`
-        ~ ` "arguments": {"path": "` ~ path ~ `"}}}`);
-    const log = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["log"].integer;
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",`
+        ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"task": "q", "script": "return openLog(\"` ~ path ~ `\");"}}}`);
+    const log = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["logId"].integer;
     assert(status.summary.logs == [SessionLog(cast(uint) log, path)], "the log it holds");
     assert(status.summary.calls == 0, "answered: no call runs");
 
@@ -468,20 +476,20 @@ unittest
         }
         assert(opened.state.loaded);
     }
-    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "add_finding",`
-        ~ ` "arguments": {"log": ` ~ log.to!string ~ `, "records": "0", "comment": "the first"}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
+        ~ ` "arguments": {"logId": ` ~ log.to!string ~ `, "records": "0", "comment": "the first"}}}`);
     assert(status.summary.findings.length == 1 && status.summary.findings[0].comment == "the first"
         && status.summary.findings[0].log.path == path, sink.sent[$ - 1]);
-    session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "close_log",`
-        ~ ` "arguments": {"log": ` ~ log.to!string ~ `}}}`);
-    assert(status.summary.logs.length == 0, "let go");
+    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "close_task",`
+        ~ ` "arguments": {"name": "q"}}}`);
+    assert(status.summary.logs.length == 0, "let go with its task");
     assert(status.summary.findings.length == 1, "a finding outlives its log");
     const journal = status.summary.journal;
-    assert(journal.length == 3 && journal[0].tool == "open_log" && journal[0].arguments.endsWith(`a.log"`)
-        && journal[1].tool == "add_finding" && journal[2].tool == "close_log", "the journal of the calls");
+    assert(journal.length == 4 && journal[1].tool == "run_script" && journal[1].arguments.canFind(`openLog`)
+        && journal[2].tool == "add_finding" && journal[3].tool == "close_task", "the journal of the calls");
     import mcp.call_journal : CallState;
 
-    assert(journal[2].state == CallState.done);
+    assert(journal[3].state == CallState.done);
     assert(told > 0);
     session.end();
 }

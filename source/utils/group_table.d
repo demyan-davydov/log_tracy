@@ -64,8 +64,7 @@ struct GroupTable
     }
 
     //! @brief Adds the groups of `later`, counted over items after the ones of this table
-    //! @returns false once there are more than `maxGroups` groups (counted then all the same)
-    bool merge(ref const GroupTable later, size_t maxGroups = size_t.max) nothrow @nogc
+    void merge(ref const GroupTable later) nothrow @nogc
     {
         foreach (ref other; later.slots)
         {
@@ -78,7 +77,6 @@ struct GroupTable
             group.last = other.last;
         }
         _items += later._items;
-        return _length <= maxGroups;
     }
 
     //! @returns the group `key`; null if there is none
@@ -215,23 +213,12 @@ unittest
     second.add(2, 2);
     second.add(3, 3);
     second.add(1, 4);
-    assert(all.merge(first) && all.merge(second));
+    all.merge(first);
+    all.merge(second);
     assert(all.length == 3 && all.items == 5);
     assert(*all.find(1) == Group(1, 2, 0, 4));
     assert(*all.find(2) == Group(2, 2, 1, 2));
     assert(*all.find(3) == Group(3, 1, 3, 3));
-}
-
-@("GroupTable: a merge past the most groups allowed says so")
-unittest
-{
-    GroupTable all, part;
-    foreach (item; 0 .. 5)
-        part.add(item, item);
-    assert(all.merge(part, 5));
-    GroupTable more;
-    more.add(5, 5);
-    assert(!all.merge(more, 5));
 }
 
 @("GroupTable: select picks the most or the least, equal counts by their first item")

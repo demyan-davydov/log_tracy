@@ -79,7 +79,11 @@ behaviour: `.ai/knowledge/sciter.md`.
   record is filtered out (the nearest row) or not in the log. Under the summary, while the server runs, the switch that
   shares the state of the app with the AI clients (`backend.setMcpSharing`, off at each start,
   never saved; the focus stays on it); the records selected are asked of the
-  log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs.
+  log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs: intervals of records, a row's record
+  found without reading it (`DocumentView.recordAt`), the end of a run of rows by steps 1, 2, 4… then halves
+  (`pickedRecordsOf`), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
+  (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `SharedSelection.hasMore`): only
+  the rows of those are walked.
   Its parts: the filters, `FilterPanel` (`filter-panel.js`, chips on the Filters page,
   `.filter-page`; the tab's mark: `active` of `DocumentFilters.toJson`, decided by the
   backend with the predicates the view and the rows use),

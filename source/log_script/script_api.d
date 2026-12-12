@@ -2,12 +2,14 @@
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
 //! they share (ScriptRun). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in
-//! script_kinds; a log (logs(n)), its properties and its zone in script_logs; the sets of a set in script_sets; the
-//! aggregates in script_tables.
+//! script_kinds; a log (openLog, openLogById), its properties and its zone in script_logs; the sets of a set in script_sets; the
+//! aggregates in script_tables; the files sent in a log (log.attachments(), log.openAttachment(id)) in
+//! script_attachments.
 //!
 //! The run's state takes two more cares of its own: the memory of what its trees computed (TreeCache: counted
-//! as the program's, dropped for what it holds) and the logs let go before a wait (letLogsGo). The values saved
-//! before, read again (saved), are script_saved's: the run keeps the queries it read (KeptQueries).
+//! as the program's, dropped for what it holds) and the logs let go before a wait (letLogsGo). The task of the run,
+//! its fields read and written, is script_task's; a value kept, read again, script_kept's: the run keeps the queries
+//! it read (KeptQueries).
 module log_script.script_api;
 
 import core.time : Duration;
@@ -26,7 +28,8 @@ import log_algebra.predicate : Predicate;
 import log_algebra.table : Table;
 import log_algebra.value : RecordRef;
 import log_script.script_result : ScriptResult;
-import log_script.script_saved : KeptQueries, savedFunction;
+import log_script.script_kept : KeptQueries;
+import log_script.script_task : installTask, TaskState;
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
@@ -45,8 +48,11 @@ import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, 
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, withinMethod;
 import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
-    loadingMethod, logRecordsMethod, logsFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod, logToJsonMethod, notOfLogMethod, numberMethod, setLogMethod, setOnlyMethods,
-    setTimeZoneMethod, timeKindMethod, timeZoneMethod;
+    idMethod, loadingMethod, logRecordsMethod, openLogByIdFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod,
+    logToJsonMethod, notOfLogMethod, recordsAtMethod, setLogMethod, setOnlyMethods, setTimeZoneMethod, timeKindMethod, timeZoneMethod;
+import log_script.script_attachments : AttachmentHost, attachmentsMethod, openAttachmentMethod;
+import log_script.script_tabs : JsTab, TabHost, tabActiveIndexMethod, tabAnchorIndexesMethod, tabFilterMethod,
+    tabFunction, TabPart, tabSelectedIndexesMethod, tabToJsonMethod;
 import log_script.script_wait : waitFirstMethod;
 import quickjs_ng;
 import std.typecons : Nullable, Rebindable;
@@ -75,6 +81,7 @@ package struct ScriptClasses
     JSClass!JsWindows windows;
     JSClass!JsSpans spans;
     JSClass!JsLog log;
+    JSClass!JsTab tab;
 }
 
 //! One run of a program, on the stack of its thread: what its calls share
@@ -92,12 +99,17 @@ package struct ScriptRun
     NodeUses uses;
     private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
     private size_t _cacheKept; // of those, of the numbers snapshot() made sets of: they live on past the cache
-    ScriptResult delegate(string name) saved; //!< the value kept under a name (ScriptHost.saved); may be null
+    TaskState task; //!< the task of the run: its fields (ScriptHost.task)
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven; //!< keeps a zone given (ScriptHost.zoneGiven); may be null
-    DocumentId delegate(string path) openLog; //!< opens a log (ScriptHost.openLog); may be null
+    DocumentId delegate(string path, string format) openLog; //!< opens a log (ScriptHost.openLog); may be null
+    DocumentId delegate(DocumentId id) openLogById; //!< takes a log by its id (ScriptHost.openLogById); may be null
+    TabHost tabs; //!< the tabs of the user (ScriptHost.tabs); may be null
+    AttachmentHost attachments; //!< the files sent in the logs (ScriptHost.attachments); may be null
+    //! the records selected and anchored in the tabs, each as first read in the run (script_tabs): a snapshot
+    TabPart[DocumentId] tabSelections, tabAnchors;
     bool delegate(DocumentId log) loading; //!< whether it still loads (ScriptHost.loading); may be null
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog; //!< ScriptHost.waitLog; may be null
-    KeptQueries queries; //!< the sets kept as queries the run read (saved)
+    KeptQueries queries; //!< the sets kept as queries the run read (the fields of its task)
     //! the trees of the first or last time since boot of a set (script_kinds.bootEdge), by the set and the column and
     //! the end: built and counted in `uses` once a set, however often a program asks
     Rebindable!(const RecordNode)[string][const(RecordNode)] bootEdges;
@@ -151,12 +163,14 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!waitFirstMethod("waitFirst")
         .method!(refusedToJsonMethod!JsRecords)("toJSON").build();
     auto log = context.defineClass!JsLog("Log");
-    log.method!logRecordsMethod("records").method!numberMethod("number").method!logCountMethod("count")
+    log.method!logRecordsMethod("records").method!recordsAtMethod("recordsAt").method!idMethod("id")
+        .method!logCountMethod("count")
         .method!growingMethod("growing").method!firstRecordNumberMethod("firstRecordNumber")
         .method!columnsMethod("columns").method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
         .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON")
         .method!loadingMethod("loading").method!waitLoadedMethod("waitLoaded")
-        .method!waitRecordsMethod("waitRecords");
+        .method!waitRecordsMethod("waitRecords").method!attachmentsMethod("attachments")
+        .method!openAttachmentMethod("openAttachment");
     static foreach (op; setOnlyMethods)
         log.method!(notOfLogMethod!op)(op);
     run.classes.log = log.build();
@@ -180,14 +194,18 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.regex = context.defineClass!JsRegex("Regex").build();
     run.classes.predicate = context.defineClass!JsPredicate("Predicate")
         .method!andMethod("and").method!orMethod("or").method!notMethod("not").build();
-    context.setGlobalFunction!logsFunction("logs");
+    run.classes.tab = context.defineClass!JsTab("Tab").method!tabFilterMethod("filter")
+        .method!tabSelectedIndexesMethod("selectedIndexes").method!tabAnchorIndexesMethod("anchorIndexes")
+        .method!tabActiveIndexMethod("activeIndex").method!tabToJsonMethod("toJSON").build();
     context.setGlobalFunction!openLogFunction("openLog");
+    context.setGlobalFunction!openLogByIdFunction("openLogById");
+    context.setGlobalFunction!tabFunction("tab");
     context.setGlobalFunction!colFunction("col");
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
-    context.setGlobalFunction!savedFunction("saved");
     context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");
     context.setGlobalFunction!timeWindowFunction("timeWindow");
+    installTask(context, run);
 }
 
 // Every call of a program goes through here, its errors named by it. A wrong argument is an
@@ -562,8 +580,8 @@ package Value records(ref Context context, ref ScriptRun run, Caveated!ComputedR
     return records(context, run, RecordNode.of(set.value, set.caveats));
 }
 
-// The predicate `p` as a value of the program, if within the limits
-private Value predicate(ref Context context, ref ScriptRun run, JsPredicate p, string op)
+//! The predicate `p` as a value of the program, if within the limits
+package Value predicate(ref Context context, ref ScriptRun run, JsPredicate p, string op)
 {
     if (p.nodes > run.limits.predicateNodes || p.depth > run.limits.predicateDepth)
         throw badArgument(op, "the predicate is too large",
@@ -665,58 +683,58 @@ version (unittest)
 @("logs: a log by its number: its count and its records")
 unittest
 {
-    assert(numberOf(run("return logs(1).count();")) == 4);
-    assert(recordsOf(run("return logs(1).records();")) == [0, 1, 2, 3]);
+    assert(numberOf(run("return openLogById(1).count();")) == 4);
+    assert(recordsOf(run("return openLogById(1).records();")) == [0, 1, 2, 3]);
 }
 
 @("where: conditions of a column")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Net"));`)) == [0, 1]);
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("net"));`)) == []);
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("net", {ignoreCase: true}));`)) == [0, 1]);
-    assert(recordsOf(run(`return logs(1).records().where(col("payload").contains("id="));`)) == [0, 2]);
-    assert(recordsOf(run(`return logs(1).records().where(col("level").range("error", "warn"));`)) == [1, 2]);
-    assert(recordsOf(run(`return logs(1).records().where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net"));`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("net"));`)) == []);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("net", {ignoreCase: true}));`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("payload").contains("id="));`)) == [0, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("level").range("error", "warn"));`)) == [1, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
 }
 
 @("where: regular expressions of a column or of the text of a record")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").matches(re("^d", "i")));`)) == [2, 3]);
-    assert(recordsOf(run(`return logs(1).records().where(text(re("id=\\d")));`)) == [0, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").matches(re("^d", "i")));`)) == [2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().where(text(re("id=\\d")));`)) == [0, 2]);
 }
 
 @("where: predicates joined by and, or, not")
 unittest
 {
     assert(recordsOf(run(`const net = col("tag").eq("Net");
-        return logs(1).records().where(net.and(text(re("retry"))));`)) == [1]);
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Net").or(text(re("flushed"))));`)) == [0, 1, 3]);
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Net").not());`)) == [2, 3]);
+        return openLogById(1).records().where(net.and(text(re("retry"))));`)) == [1]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net").or(text(re("flushed"))));`)) == [0, 1, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net").not());`)) == [2, 3]);
 }
 
 @("count: a plain number, its caveats kept with the answer")
 unittest
 {
-    assert(numberOf(run(`const n = logs(1).records().where(col("tag").eq("Net")).count(); return n * 10;`)) == 20);
-    const trimmed = run(`const n = logs(2).records().count(); return n > 0 ? 1 : 0;`);
+    assert(numberOf(run(`const n = openLogById(1).records().where(col("tag").eq("Net")).count(); return n * 10;`)) == 20);
+    const trimmed = run(`const n = openLogById(2).records().count(); return n > 0 ? 1 : 0;`);
     assert(numberOf(trimmed) == 1 && trimmed.value.caveats.trimmed.length == 1, "the head of the stream is gone");
-    assert(run(`return logs(1).records().count();`).value.caveats.empty);
+    assert(run(`return openLogById(1).records().count();`).value.caveats.empty);
 }
 
 @("guarded: a wrong argument is an error the program may catch, with the operation and a hint")
 unittest
 {
-    assert(numberOf(run(`try { logs(1).records().where(col("nope").eq("x")); } catch (e) { return 7; } return 0;`)) == 7);
-    const column = errorOf(run("const all = logs(1).records();\nreturn all.where(col(\"nope\").eq(\"x\"));"));
+    assert(numberOf(run(`try { openLogById(1).records().where(col("nope").eq("x")); } catch (e) { return 7; } return 0;`)) == 7);
+    const column = errorOf(run("const all = openLogById(1).records();\nreturn all.where(col(\"nope\").eq(\"x\"));"));
     assert(column.kind == ScriptErrorKind.badArgument && column.where == "where" && column.hint.canFind("payload")
         && column.line == 2, column.message ~ " | " ~ column.hint);
     const regex = errorOf(run(`return re("(a)\\1");`));
     assert(regex.kind == ScriptErrorKind.badArgument && regex.where == "re" && regex.message.canFind("character"),
         regex.message);
-    foreach (code; [`return logs("1");`, `return logs(0);`, `return logs(1.5);`, `return logs();`,
-            `return logs(1).records().where(1);`, `return logs(1).records().where();`, `return col(5);`, `return col("tag").eq({});`,
+    foreach (code; [`return openLogById("1");`, `return openLogById(0);`, `return openLogById(1.5);`, `return openLogById();`,
+            `return openLogById(1).records().where(1);`, `return openLogById(1).records().where();`, `return col(5);`, `return col("tag").eq({});`,
             `return col("tag").eq("a").and(1);`, `return text("a");`, `return col("tag").matches("a");`,
             `return col("tag").range(1);`])
     {
@@ -728,18 +746,18 @@ unittest
 @("install: its values can't be made but by its calls")
 unittest
 {
-    foreach (code; ["const C = logs(1).records().constructor; return new C();", "const C = logs(1).constructor; return new C();",
-            `const C = col("a").constructor; C(); return 1;`, "const f = logs(1).records().count; return f.call({});",
-            "const f = logs(1).count; return f.call({});"])
+    foreach (code; ["const C = openLogById(1).records().constructor; return new C();", "const C = openLogById(1).constructor; return new C();",
+            `const C = col("a").constructor; C(); return 1;`, "const f = openLogById(1).records().count; return f.call({});",
+            "const f = openLogById(1).count; return f.call({});"])
         assert(errorOf(run(code)).kind == ScriptErrorKind.script, code);
 }
 
 @("guarded: a log closed stops the program, whatever it catches")
 unittest
 {
-    const closed = errorOf(run(`try { logs(7); } catch (e) {} return 1;`));
+    const closed = errorOf(run(`try { openLogById(7); } catch (e) {} return 1;`));
     assert(closed.kind == ScriptErrorKind.logClosed, closed.message);
-    assert(errorOf(run(`try { logs(7); } catch (e) { for (;;); } return 1;`)).kind == ScriptErrorKind.logClosed,
+    assert(errorOf(run(`try { openLogById(7); } catch (e) { for (;;); } return 1;`)).kind == ScriptErrorKind.logClosed,
         "and ends at once");
 }
 
@@ -753,20 +771,20 @@ unittest
         import log_algebra.core_error : CoreException;
 
         auto logs = new FailingLogs(cast(CoreException) fault);
-        return errorOf(runScript(`try { logs(1).records(); } catch (e) {} return 1;`,
-            ScriptHost(logs, new ScriptStop(10.seconds))));
+        return errorOf(runScript(`try { openLogById(1).records(); } catch (e) {} return 1;`,
+            testHost(logs, new ScriptStop(10.seconds))));
     }
 
     assert(of(roomNeeded("all")).kind == ScriptErrorKind.roomNeeded);
     const fault = of(internalFault("all", "broken"));
-    assert(fault.kind == ScriptErrorKind.internal && fault.message == "broken" && fault.where == "logs",
+    assert(fault.kind == ScriptErrorKind.internal && fault.message == "broken" && fault.where == "openLogById",
         "named by the call of the program, not by the engine");
 }
 
 @("guarded: a wrong argument the engine finds is named by the call of the program")
 unittest
 {
-    const error = errorOf(run(`return logs(1).records().union(logs(3).records());`)); // the engine's unite refuses
+    const error = errorOf(run(`return openLogById(1).records().union(openLogById(3).records());`)); // the engine's unite refuses
     assert(error.kind == ScriptErrorKind.badArgument && error.where == "union", error.where);
 }
 
@@ -785,8 +803,8 @@ unittest
     auto evaluation = new Evaluation(&logs.open, ScanResources(pool, null, () => true));
     scope (exit)
         evaluation.close();
-    const error = errorOf(runScript(`try { logs(1).records().where(col("tag").eq("Net")).count(); } catch (e) {} return 1;`,
-        ScriptHost(evaluation, new ScriptStop(10.seconds))));
+    const error = errorOf(runScript(`try { openLogById(1).records().where(col("tag").eq("Net")).count(); } catch (e) {} return 1;`,
+        testHost(evaluation, new ScriptStop(10.seconds))));
     assert(error.kind == ScriptErrorKind.cancelled && error.where == "count", error.message);
 }
 
@@ -806,7 +824,7 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 64;
-    const error = errorOf(run(`const all = logs(1).records(); for (;;) all.where(col("tag").eq("Net"));`, limits));
+    const error = errorOf(run(`const all = openLogById(1).records(); for (;;) all.where(col("tag").eq("Net"));`, limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
 }
 
@@ -824,8 +842,8 @@ unittest
 @("guarded: a promise doesn't hold back the end of the run")
 unittest
 {
-    assert(errorOf(run(`new Promise(() => logs(7)); return 1;`)).kind == ScriptErrorKind.logClosed);
-    assert(errorOf(run(`for (;;) new Promise(() => logs(7));`)).kind == ScriptErrorKind.logClosed);
+    assert(errorOf(run(`new Promise(() => openLogById(7)); return 1;`)).kind == ScriptErrorKind.logClosed);
+    assert(errorOf(run(`for (;;) new Promise(() => openLogById(7));`)).kind == ScriptErrorKind.logClosed);
 }
 
 @("col, re, eq: a string past its limit is a wrong argument")
@@ -855,21 +873,21 @@ unittest
 @("slice: a window of a set by position, fewer at its end, none past it")
 unittest
 {
-    assert(recordsOf(run(`return logs(1).records().slice(1, 2);`)) == [1, 2]);
-    assert(recordsOf(run(`return logs(1).records().slice(3, 10);`)) == [3], "fewer at the end");
-    assert(recordsOf(run(`return logs(1).records().slice(4, 1);`)) == [] && recordsOf(run(`return logs(1).records().slice(9, 1);`)) == []);
-    assert(recordsOf(run(`return logs(1).records().slice(0, 0);`)) == [], "a limit of none");
-    assert(recordsOf(run(`return logs(1).records().where(col("tag").eq("Disk")).slice(1, 1);`)) == [3], "of a set, by its positions");
-    assert(numberOf(run(`return logs(1).records().slice(1, 3).count();`)) == 3);
-    assert(recordsOf(run(`return logs(1).records().slice(1, 3).slice(1, 1);`)) == [2]);
+    assert(recordsOf(run(`return openLogById(1).records().slice(1, 2);`)) == [1, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().slice(3, 10);`)) == [3], "fewer at the end");
+    assert(recordsOf(run(`return openLogById(1).records().slice(4, 1);`)) == [] && recordsOf(run(`return openLogById(1).records().slice(9, 1);`)) == []);
+    assert(recordsOf(run(`return openLogById(1).records().slice(0, 0);`)) == [], "a limit of none");
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).slice(1, 1);`)) == [3], "of a set, by its positions");
+    assert(numberOf(run(`return openLogById(1).records().slice(1, 3).count();`)) == 3);
+    assert(recordsOf(run(`return openLogById(1).records().slice(1, 3).slice(1, 1);`)) == [2]);
 }
 
 @("slice: whole non-negative offset and limit only")
 unittest
 {
-    foreach (code; [`return logs(1).records().slice(1);`, `return logs(1).records().slice();`, `return logs(1).records().slice(-1, 2);`,
-            `return logs(1).records().slice(1, -2);`, `return logs(1).records().slice("a", 1);`, `return logs(1).records().slice(1.5, 1);`,
-            `return logs(1).records().slice(1, 2, 3);`, `return logs(1).records().slice(0, 1e300);`, `return logs(1).records().slice(NaN, 1);`])
+    foreach (code; [`return openLogById(1).records().slice(1);`, `return openLogById(1).records().slice();`, `return openLogById(1).records().slice(-1, 2);`,
+            `return openLogById(1).records().slice(1, -2);`, `return openLogById(1).records().slice("a", 1);`, `return openLogById(1).records().slice(1.5, 1);`,
+            `return openLogById(1).records().slice(1, 2, 3);`, `return openLogById(1).records().slice(0, 1e300);`, `return openLogById(1).records().slice(NaN, 1);`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "slice" && error.hint.canFind("slice("),
@@ -903,10 +921,10 @@ unittest
 unittest
 {
     assert(numberOf(run(`return isTimeComparable(1, 1) ? 1 : 0;`)) == 1, "one log");
-    assert(numberOf(run(`return isTimeComparable(logs(1).records(), logs(1).records().slice(1, 1)) ? 1 : 0;`)) == 1, "one log, by sets");
-    assert(numberOf(run(`return isTimeComparable(3, logs(3).records()) ? 1 : 0;`)) == 1, "since boot, of one log");
+    assert(numberOf(run(`return isTimeComparable(openLogById(1).records(), openLogById(1).records().slice(1, 1)) ? 1 : 0;`)) == 1, "one log, by sets");
+    assert(numberOf(run(`return isTimeComparable(3, openLogById(3).records()) ? 1 : 0;`)) == 1, "since boot, of one log");
     assert(numberOf(run(`return isTimeComparable(1, 2) ? 1 : 0;`)) == 0, "a local time and UTC");
-    assert(numberOf(run(`return isTimeComparable(logs(2).records(), 3) ? 1 : 0;`)) == 0, "UTC and since boot");
+    assert(numberOf(run(`return isTimeComparable(openLogById(2).records(), 3) ? 1 : 0;`)) == 0, "UTC and since boot");
     foreach (code; [`return isTimeComparable(1);`, `return isTimeComparable(1, "a");`, `return isTimeComparable(0, 1);`,
             `return isTimeComparable(1, 2, 3);`])
         assert(errorOf(run(code)).where == "isTimeComparable", code);
@@ -925,9 +943,9 @@ unittest
 @("optionsOf: the options of a call are an object, an array of them a wrong argument with a hint")
 unittest
 {
-    foreach (code; [`logs(1).records().groupBy(re("id=(\\d+)"), 1, [])`, `logs(1).records().extract(re("id=(\\d+)"), 1, [])`,
-            `logs(1).records().topMessages(3, [])`, `logs(1).records().histogram(1000, [])`, `logs(1).records().groupBy("tag").sortBy("count", [])`,
-            `logs(1).records().precededBy(logs(1).records(), 1000, [])`, `col("tag").eq("Net", [])`])
+    foreach (code; [`openLogById(1).records().groupBy(re("id=(\\d+)"), 1, [])`, `openLogById(1).records().extract(re("id=(\\d+)"), 1, [])`,
+            `openLogById(1).records().topMessages(3, [])`, `openLogById(1).records().histogram(1000, [])`, `openLogById(1).records().groupBy("tag").sortBy("count", [])`,
+            `openLogById(1).records().precededBy(openLogById(1).records(), 1000, [])`, `col("tag").eq("Net", [])`])
     {
         const error = errorOf(run(`return ` ~ code ~ `;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("options"), code ~ ": "

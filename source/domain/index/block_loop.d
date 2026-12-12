@@ -62,7 +62,8 @@ bool eachPosition(alias visit)(Records records, size_t from, size_t lo, size_t h
 }
 
 //! @brief eachPosition over the records of the positions (`messageAt`), each decoded into the message of the block:
-//! `visit(record, msg)` for each that could be decoded, one that couldn't is skipped
+//! `visit(position, record, msg)` for each that could be decoded (the position absolute, as eachPosition gives it),
+//! one that couldn't is skipped
 //! @param messageAt - the record of a position; called from many threads at once, so it may only read what doesn't
 //!   change while the scan runs
 //! @return false if the block gave up
@@ -74,7 +75,7 @@ bool eachDecoded(alias visit)(Records records, size_t from, size_t lo, size_t hi
     return eachPosition!((size_t position) {
         const record = messageAt(position);
         if (records.decode(record, msg))
-            visit(record, msg);
+            visit(position, record, msg);
     })(records, from, lo, hi, cancelled, stop, progress);
 }
 
@@ -122,21 +123,42 @@ unittest
     assert(visited == stopCheckRecords, "first checked at position 0, the cancel seen at the next check, 256 later");
 }
 
-@("eachDecoded: the record of each position with its message, in order")
+@("eachDecoded: a record that can't be decoded is skipped, the others visited at their positions")
+unittest
+{
+    import domain.index.test_store : unreadableStoreOf;
+
+    auto records = unreadableStoreOf(30).records;
+    size_t[] positions;
+    bool done;
+    inABlock((ScanStop stop) {
+        done = eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+            positions ~= position;
+        })(records, 0, 0, 30, (size_t p) => p, () => false, stop, null);
+    });
+    assert(done && positions.length == 27);
+    foreach (p; positions)
+        assert(p % 10 != 3, "the unreadable records 3, 13 and 23 skipped");
+}
+
+@("eachDecoded: the position and the record of each position with its message, in order")
 unittest
 {
     import std.algorithm.searching : canFind;
 
     auto records = storeOf(30).records;
     uint[] sevens;
+    size_t[] positions;
     bool done;
     inABlock((ScanStop stop) {
         // The record of a position is the position counted from the end: the order the messageAt asks for
-        done = eachDecoded!((size_t record, ref const(LogMessage!wchar) msg) {
+        done = eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+            positions ~= position;
             if (msg.payloadText.canFind("seven"w))
                 sevens ~= cast(uint) record;
-        })(records, 0, 0, 30, (size_t p) => 29 - p, () => false, stop, null);
+        })(records, 2, 1, 28, (size_t p) => 29 - p, () => false, stop, null);
     });
     assert(done);
-    assert(sevens == [28, 21, 14, 7, 0], "the lines with seven are the multiples of 7, found in the order of the positions");
+    assert(sevens == [21, 14, 7, 0], "the lines with seven are the multiples of 7, found in the order of the positions");
+    assert(positions.length == 27 && positions[0] == 3 && positions[$ - 1] == 29, "absolute: from + lo .. from + hi");
 }

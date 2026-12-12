@@ -1,5 +1,5 @@
 //! AgentScans: the threads the scans of AI agents run on, apart from the shared pool the
-//! window indexes and filters on, and the turns they take on it: a run (a program, a job) scans
+//! window indexes and filters on, and the turns they take on it: a run (a program) scans
 //! in portions, one portion of the pool at a time of every session, in the order they asked, so an
 //! agent never slows the window down much and a short question doesn't wait for a long scan. At most
 //! defaultMaxRuns runs are admitted at once; up to maxWaiting of those waiting for a log leave
@@ -47,7 +47,7 @@ struct AgentPool
 }
 
 //! @brief The pool of agent scans (of the lowest priority unless the settings say) and the turns the scans take on it.
-//! A run (a program of `run_script`, a job of `search`, `count_by`, `time_range`) is admitted, no more than `maxRuns`
+//! A run (a program of `run_script`) is admitted, no more than `maxRuns`
 //! at a time, and scans in portions: each takes the one turn there is (take), scans for `portion`, and gives it back
 //! (give); the turn goes to those waiting in the order they asked (the scans of every session take turns, not whole
 //! scans: a short question doesn't wait for a long one). The pool is the one of the turn: it changes between portions,
@@ -365,6 +365,19 @@ final class AgentScans : ScanTurns
             ++_active;
         }
         return true;
+    }
+
+    version (unittest)
+    {
+        //! @returns the runs admitted now: a test of what runs inside the queue
+        size_t admittedForTest() nothrow
+        {
+            try
+                synchronized (_lock)
+                    return _active;
+            catch (Exception)
+                assert(false);
+        }
     }
 
     private void leave()

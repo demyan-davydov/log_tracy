@@ -54,6 +54,7 @@ struct TableHooks
     void delegate(TableControl) attached;
     void delegate(TableControl) detached;
     void delegate(string name, const(wchar)[] text) tell; /// what the table has to tell the script, queued by the window: never called from inside an event
+    void delegate() chosen; /// the user chose a row in it (not one it followed the other table to); may be null
 }
 
 /// A call of the script to `control`, handed over by the main window: Sciter doesn't deliver `element.xcall` to a
@@ -165,6 +166,8 @@ final class LogTableBehavior : SciterEventHandler
     // A row was selected by the user (the script follows it in the other table): which table, the item, the message, and whether it may move on
     private void rowChosen(size_t item, ulong id, bool delayed)
     {
+        if (_hooks.chosen !is null)
+            _hooks.chosen();
         _hooks.tell("logTableRowChosen", rowChosenJson(_hooks.id, item, id, delayed).toUTF16);
     }
 
@@ -385,7 +388,10 @@ final class LogTableBehavior : SciterEventHandler
 
         PickedRecords pickedRecords(size_t max)
         {
-            return pickedRecordsOf(_log.table.selectedRanges, max, &_log.messageOf);
+            auto picked = pickedRecordsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.messageOf);
+            long row;
+            picked.hasCurrent = _log.table.currentRow(row) && _log.messageOf(cast(size_t) row, picked.current);
+            return picked;
         }
 
         long rowOf(size_t message, bool nearest)

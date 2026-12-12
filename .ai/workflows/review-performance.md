@@ -71,7 +71,7 @@ a reused buffer will do.
 6. **The cost is measured, not guessed,** when the change is on a hot path:
    `scripts/utils/bench_rows.d` (per-row work against decode), `scripts/utils/bench_index.d` (indexing),
    against `master` by `node scripts/build.mjs bench` (`--bench index`); the record sets
-   (`log_algebra`, the keys of `log_core/column_key`) by `--bench exact-keys|group-extract|key-bytes`
+   (`log_algebra`, the keys of `log_core/column_key`) by `--bench exact-keys|group-extract|time-summary`
    against a commit of `record-sets` or later, their answers checked alike. A finding without a
    measurement is **suspected**.
 

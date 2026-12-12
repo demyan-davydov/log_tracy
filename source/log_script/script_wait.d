@@ -65,11 +65,11 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
         const snapshot = run.logs.of(id, op).reading.snapshot;
         const gains = mayGain(node, snapshot);
         if (first && !gains)
-            throw badArgument(op, "the set can't grow: it is of records found already (snapshot(), saved() of a snapshot, "
+            throw badArgument(op, "the set can't grow: it is of records found already (snapshot(), a field kept of a snapshot, "
                 ~ "a group, timeRange, timeRangeBootMs of a log whose time is since boot, within, precededBy and the like, "
                 ~ "spans.starts() and ends()) or before a record",
                 "wait for a set of the log: "
-                ~ "logs(1).records().where(p).after(r).waitFirst()");
+                ~ "log.records().where(p).after(r).waitFirst()");
         const found = looked == 0 ? recordAt(run, node, 0, op) : firstSince(run, node, looked, op);
         const left = deadline - MonoTime.currTime;
         if (!found.value.isNull || !gains || left <= Duration.zero)

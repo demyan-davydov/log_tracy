@@ -83,6 +83,12 @@ interface DocumentView
 
     bool fetchItem(size_t index, scope ref DocumentItem item);
 
+    //! @brief The record (its realIndex) at the position `index`, as fetchItem finds it but not read: cheap, for
+    //!   many rows (the records of a selection). The records rise with the positions, each once: a run of positions
+    //!   whose records follow one another is found by its ends (ui/table_script, pickedRecordsOf)
+    //! @return false past the rows, or for a row gone with the head of the log
+    bool recordAt(size_t index, out size_t record) nothrow;
+
     //! @brief The position in the view of the message with index `realIndex`
     //! @return false if the view doesn't show that message
     bool positionOf(size_t realIndex, out size_t position);

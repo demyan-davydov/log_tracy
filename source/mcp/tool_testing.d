@@ -1,5 +1,5 @@
 //! What the tests of the tools over logs share (unittest builds only): a session's logs over
-//! a store, the agent scans and the jobs, its own folder of logs written by the test
+//! a store, the agent scans, its own folder of logs written by the test
 //! (ToolFixture); the turn of the agent scans held by a test (TurnHeld); the message of a
 //! ToolError (errorOf).
 module mcp.tool_testing;
@@ -9,16 +9,74 @@ version (unittest)
     import core.time : Duration, msecs, seconds;
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
-    import mcp.jobs : Jobs;
     import mcp.logs : SessionLogs;
     import mcp.session : ToolResult;
     import domain.document : DocumentState;
     import domain.index.test_store : RingMemory;
     import domain.log_document : LogDocument;
     import log_core.byte_source : ByteSource;
-    import log_core.log_format : LogFormat;
+    import log_core.log_format : FormatChoice, LogFormat;
+    import mcp.task_id : TaskId;
     import std.parallelism : TaskPool;
     import utils.parallel_scan : ScanTurns;
+
+    import mcp.store_thread : StoreThread;
+
+    //! The store's thread of a session as a real one is to a caller cancelled: what it asks then is dropped
+    //! (StoreUnavailable) before it runs; else run at once, on the calling thread
+    final class RefusingWhenCancelled : StoreThread
+    {
+        void run(scope void delegate() work, scope bool delegate() refused = null)
+        {
+            import mcp.store_thread : StoreUnavailable;
+
+            if (refused !is null && refused())
+                throw new StoreUnavailable;
+            work();
+        }
+
+        void later(void delegate() nothrow work) nothrow
+        {
+            work();
+        }
+    }
+
+    //! @returns a DLT log that sends 4 files: an LZ4 file of 7 bytes in 3 packets (record 1); a file whose start is
+    //!   not in the log (serial 9, record 7); a whole file of no bytes (record 8); a file of 3 packets of which 2
+    //!   came (record 10)
+    ubyte[] attachmentsLog(string firstName = "logs/a.tar.lz4")
+    {
+        import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+
+        ubyte[] data = buildDltMessage();
+        data ~= VerboseArgs().str("FLST").u32(7).str(firstName).u32(7).str("Mon Nov  3 10:19:51 2025\n").u32(3)
+            .u32(3).str("FLST").record();
+        data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([0x04, 0x22, 0x4D]).str("FLDA").record();
+        data ~= buildDltMessage();
+        data ~= VerboseArgs().str("FLDA").u32(7).u32(2).raw([0x18, 5, 6]).str("FLDA").record();
+        data ~= VerboseArgs().str("FLDA").u32(7).u32(3).raw([7, 0, 0]).str("FLDA").record();
+        data ~= VerboseArgs().str("FLFI").u32(7).str("FLFI").record();
+        data ~= VerboseArgs(false).str("FLDA").u32(9).u32(5).raw([1]).str("FLDA").record();
+        data ~= VerboseArgs().str("FLST").u32(8).str("empty").u32(0).str("today").u32(0).u32(3).str("FLST").record();
+        data ~= VerboseArgs().str("FLFI").u32(8).str("FLFI").record();
+        data ~= VerboseArgs().str("FLST").u32(6).str("part.bin").u32(9).str("today").u32(3).u32(3).str("FLST").record();
+        data ~= VerboseArgs().str("FLDA").u32(6).u32(1).raw([1, 2, 3]).str("FLDA").record();
+        data ~= VerboseArgs().str("FLDA").u32(6).u32(2).raw([4, 5, 6]).str("FLDA").record();
+        return data;
+    }
+
+    //! @returns a DLT log that sends, in one packet, the file `name`: `inner`, a log of its own
+    ubyte[] nestedLog(const(ubyte)[] inner, string name = "inner.dlt")
+    {
+        import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+
+        ubyte[] data = buildDltMessage();
+        data ~= VerboseArgs().str("FLST").u32(1).str(name).u32(cast(uint) inner.length).str("today").u32(1)
+            .u32(4096).str("FLST").record();
+        data ~= VerboseArgs().str("FLDA").u32(1).u32(1).raw(inner).str("FLDA").record();
+        data ~= VerboseArgs().str("FLFI").u32(1).str("FLFI").record();
+        return data;
+    }
 
     //! The parts of a session the tools run over, and a folder for its logs
     struct ToolFixture
@@ -26,40 +84,48 @@ version (unittest)
         DocumentStore store;
         SessionLogs logs;
         AgentScans scans;
-        Jobs jobs;
         string folder;
+        string attachments; // where the files sent in logs opened as logs are written: in `folder`
         GrowingSources growing; // the logs over a source in memory: opened over these, not the file
 
+        //! The task the logs of the fixture are opened for: a task of no session's tasks, so a program takes them by
+        //! id as it takes a log of another task (openLogById)
+        enum TaskId owner = TaskId(1_000_000);
+
         //! @param name - names the folder of the logs, apart from other tests
-        static ToolFixture make(string name)
+        //! @param thread - the store's thread of its session; null: one that runs every work at once
+        static ToolFixture make(string name, StoreThread thread = null)
         {
             import domain.document : Document;
             import domain.log_document : LogDocument;
-            import log_core.log_format : FormatChoice;
+            import log_core.log_format : ChoiceOrigin;
             import mcp.store_thread : DirectStoreThread;
             import std.conv : to;
             import std.file : mkdirRecurse, tempDir;
             import std.path : buildPath;
             import std.process : thisProcessID;
 
+            import mcp.attachment_files : AttachmentFiles;
+
             ToolFixture f;
+            f.folder = buildPath(tempDir, "mcp_" ~ name ~ "_test_" ~ thisProcessID.to!string);
+            mkdirRecurse(f.folder);
+            auto files = new AttachmentFiles(buildPath(f.folder, "attachments"), thisProcessID, 0);
+            f.attachments = files.folder;
             f.store = new DocumentStore;
             auto growing = new GrowingSources;
             f.growing = growing;
-            f.logs = new SessionLogs(f.store, new DirectStoreThread, (string path, FormatChoice choice) {
+            f.logs = new SessionLogs(f.store, thread !is null ? thread : new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
                 import formats.plain_text : PlainTextFormat;
 
                 if (auto source = path in growing.byPath)
-                    return cast(Document) new GrowingDocument(*source);
+                    return cast(Document) new GrowingDocument(*source, growing.formats.get(path, null));
                 if (auto ring = path in growing.rings)
                     return cast(Document) new LogDocument(*ring, growing.streamFormat !is null
                         ? growing.streamFormat : new PlainTextFormat(), 1); // a trim cuts by a byte
-                return cast(Document) new LogDocument(path, choice);
-            });
+                return cast(Document) new LogDocument(path, choice, origin);
+            }, null, null, files);
             f.scans = new AgentScans(2);
-            f.jobs = new Jobs(f.scans);
-            f.folder = buildPath(tempDir, "mcp_" ~ name ~ "_test_" ~ thisProcessID.to!string);
-            mkdirRecurse(f.folder);
             return f;
         }
 
@@ -67,7 +133,6 @@ version (unittest)
         {
             import std.file : rmdirRecurse;
 
-            jobs.end();
             scans.finish();
             store.closeAll();
             rmdirRecurse(folder);
@@ -83,7 +148,7 @@ version (unittest)
 
             const path = buildPath(folder, name);
             write(path, bytes);
-            const id = logs.open(path).id.toInt;
+            const id = logs.open(path, null, owner).id.toInt;
             const deadline = MonoTime.currTime + 3000.msecs;
             while (!logs.info(id).state.loaded && MonoTime.currTime < deadline)
             {
@@ -139,7 +204,7 @@ version (unittest)
 
             const path = buildPath(folder, name);
             write(path, bytes);
-            const id = logs.open(path).id.toInt;
+            const id = logs.open(path, null, owner).id.toInt;
             const deadline = MonoTime.currTime + 3000.msecs;
             while (logs.info(id).state.records < records && MonoTime.currTime < deadline)
                 Thread.sleep(1.msecs);
@@ -162,9 +227,26 @@ version (unittest)
             auto source = new GrowingSource(1 << 20);
             source.write(testLines(lines));
             growing.byPath[path] = source;
-            const id = logs.open(path).id.toInt;
+            const id = logs.open(path, null, owner).id.toInt;
             waitRecords(id, lines);
             return id.to!string;
+        }
+
+        //! @returns the id of a log of `bytes`, `records` records of `format`, whose load is not over (as openGrowing)
+        uint openGrowing(const(ubyte)[] bytes, size_t records, LogFormat format)
+        {
+            import std.file : write;
+            import std.path : buildPath;
+
+            const path = buildPath(folder, "growing.dlt");
+            write(path, "");
+            auto source = new GrowingSource(1 << 20);
+            source.write(cast(string) bytes.idup);
+            growing.byPath[path] = source;
+            growing.formats[path] = format;
+            const id = logs.open(path, null, owner).id.toInt;
+            waitRecords(id, records);
+            return id;
         }
 
         //! @returns the id, as text, of a stream of `lines` lines (testLines), loaded: it keeps
@@ -187,8 +269,32 @@ version (unittest)
             ring.write(bytes);
             growing.rings[path] = ring;
             growing.streamFormat = format;
-            const id = logs.open(path).id.toInt;
+            const id = logs.open(path, null, owner).id.toInt;
             waitStream(id, records);
+            return id.to!string;
+        }
+
+        //! @returns the id, as text, of a stream of `lines` lines (testLines) in its first pass: its records indexed,
+        //!   what it had at first not yet loaded (the store isn't pumped for the event that ends it)
+        string openStreamLoading(size_t lines)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.conv : to;
+            import std.file : write;
+            import std.path : buildPath;
+
+            const path = buildPath(folder, "stream.log");
+            write(path, "");
+            auto ring = new RingMemory(1 << 20);
+            ring.write(cast(const(ubyte)[]) testLines(lines));
+            growing.rings[path] = ring;
+            growing.streamFormat = null;
+            const id = logs.open(path, null, owner).id.toInt;
+            const deadline = MonoTime.currTime + 3000.msecs;
+            while (logs.info(id).state.records < lines && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+            assert(!logs.info(id).state.loaded && logs.info(id).state.records == lines);
             return id.to!string;
         }
 
@@ -372,6 +478,7 @@ version (unittest)
     final class GrowingSources
     {
         GrowingSource[string] byPath;
+        LogFormat[string] formats; // of a log of byPath not of plain text
         RingMemory[string] rings;
         LogFormat streamFormat; // of the next stream opened; null: plain text
     }
@@ -382,11 +489,12 @@ version (unittest)
     {
         private GrowingSource _source;
 
-        this(GrowingSource source)
+        //! @param format - of its records; null: plain text
+        this(GrowingSource source, LogFormat format = null)
         {
             import formats.plain_text : PlainTextFormat;
 
-            super(source, new PlainTextFormat());
+            super(source, format !is null ? format : new PlainTextFormat());
             _source = source;
         }
 
