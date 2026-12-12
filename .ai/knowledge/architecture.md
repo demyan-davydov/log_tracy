@@ -483,8 +483,8 @@ ptable  ←  ptable_text  ←  ui
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
   surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
-  (`SessionLogs`: each log with the tasks that hold it, let go by `close_task` once no run of the task goes on,
-  `SessionLogs.release`); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log; `SessionLogs` imports it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
+  (`SessionLogs`: each log with the tasks that hold it, let go once the task is closed and no run of it goes on,
+  `SessionLogs.release`, called by `ScriptTasks` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log; `SessionLogs` imports it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
   first bytes read through `Document.openAttachment` (`SessionLogs.openAttachments`: a hold of the log from the start
@@ -527,7 +527,9 @@ ptable  ←  ptable_text  ←  ui
   one budget of characters, the caveats as notes once; written before the evaluation is closed: a
   set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a session keep between calls
   are its tasks, `mcp/script_tasks` (`ScriptTasks`: a task of a question, its name, goal and zones;
-  a run holds it from `begin`, after its admission, to `end`; closed, its name is free once its last run ends), and
+  a run holds it from `begin`, after its admission, to `end`, out of the queue of the scans; closed, its name is free
+  and its logs let go (the delegate `ReleaseLogs`, outside its lock: it may wait for the store's thread) once its last
+  run ends; it alone closes a task), and
   their fields (`ScriptTasks.fields`), `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
   with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
   packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept

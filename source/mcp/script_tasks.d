@@ -2,11 +2,15 @@
 //! the model creates by a name and a goal, and every program of run_script runs in one; its fields are kept
 //! in TaskFields by its id, its zones of logs in a LogZones of its own. A run holds its task from begin to
 //! end; a task closed while a run of it goes on keeps its name taken until the last one ends, and its
-//! fields are let go at once (the commit of that run is refused by TaskFields). Its logs are let go once no run
-//! of it goes on (close or end tells the caller so, which lets them go: SessionLogs.release), so that the answer of
-//! a run still going reads them. Thread-safe, its lock a leaf: TaskFields is called outside it.
+//! fields are let go at once (the commit of that run is refused by TaskFields). It alone closes a task: its logs are
+//! let go by it too (the delegate releaseLogs: SessionLogs.release in a session), once no run of it goes on, so that
+//! the answer of a run still going reads them: by close if none goes on, else by the end of the last one. Letting
+//! logs go may wait for the store's thread (a busy window): ScriptTasks does it outside its lock, on the thread of
+//! close or end, and end is called where a wait may be (mcp/run_script: out of the queue of the scans).
+//! Thread-safe, its lock a leaf: TaskFields and releaseLogs are called outside it.
 module mcp.script_tasks;
 
+import mcp.log_info : LogInfo;
 import mcp.log_zones : LogZones;
 import mcp.task_fields : Released, TaskFields;
 import mcp.task_id : TaskId;
@@ -37,10 +41,15 @@ enum size_t maxGoal = 300;
 struct Closed
 {
     bool found; //!< false: there is no such task, nothing was done
-    Released released; //!< its fields let go and their bytes
     TaskId id; //!< the task's
-    bool releaseLogsNow; //!< no run of it goes on: the caller lets its logs go now (else the last run to end says so)
+    Released fields; //!< its fields let go and their bytes
+    LogInfo[] logs; //!< its logs let go now; none while a run of it goes on (logsAfterRun)
+    bool logsAfterRun; //!< a run of it goes on: its logs are let go as the last one ends
 }
+
+//! Lets the logs of a task go, the one its last run ended or that closed with none going (SessionLogs.release): `name`
+//! for the texts of what happened to them. It may wait for the store's thread. @returns the logs let go
+alias ReleaseLogs = LogInfo[] delegate(TaskId task, string name);
 
 //! @brief The tasks of one session. Thread-safe
 final class ScriptTasks
@@ -57,16 +66,20 @@ final class ScriptTasks
 
     private Mutex _lock;
     private TaskFields _fields;
+    private ReleaseLogs _releaseLogs;
     private SysTime delegate() _now;
     private Task[] _tasks; // in the order they were created, closed ones while a run of them goes on
     private uint _last; // the last id given
 
     //! @param fields - of the tasks: let go as a task is closed
+    //! @param releaseLogs - lets the logs of a task go once it is closed and no run of it goes on: called outside the
+    //!   lock, on the thread of close or end; null: the tasks hold no logs
     //! @param now - the time of a creation and a call; null: the clock
-    this(TaskFields fields, SysTime delegate() now = null)
+    this(TaskFields fields, ReleaseLogs releaseLogs, SysTime delegate() now = null)
     {
         _lock = new Mutex;
         _fields = fields;
+        _releaseLogs = releaseLogs;
         _now = now;
     }
 
@@ -134,31 +147,36 @@ final class ScriptTasks
         return TaskRun(task.info.id, name, task.zones);
     }
 
-    //! @brief Ends the run of `run` (begun by begin): a task closed meanwhile lets its name go after its last run
-    //! @returns true if that was the last run of a task closed meanwhile: its logs are to be let go now
-    bool end(TaskRun run)
+    //! @brief Ends the run of `run` (begun by begin): the last run of a task closed meanwhile lets its name and its
+    //! logs go (releaseLogs). It may wait for that: not to be called where no wait may be (the queue of the scans)
+    void end(TaskRun run)
     {
         import std.algorithm.mutation : remove;
 
-        _lock.lock();
-        scope (exit)
-            _lock.unlock();
-        foreach (i, task; _tasks)
-            if (task.info.id == run.id)
-            {
-                assert(task.running > 0, "a run ended twice");
-                if (--task.running == 0 && task.closed)
-                {
-                    _tasks = _tasks.remove(i);
-                    return true;
-                }
-                return false;
-            }
-        assert(false, "a run of no task");
+        bool last;
+        {
+            _lock.lock();
+            scope (exit)
+                _lock.unlock();
+            last = () {
+                foreach (i, task; _tasks)
+                    if (task.info.id == run.id)
+                    {
+                        assert(task.running > 0, "a run ended twice");
+                        if (--task.running > 0 || !task.closed)
+                            return false;
+                        _tasks = _tasks.remove(i);
+                        return true;
+                    }
+                assert(false, "a run of no task");
+            }();
+        }
+        if (last && _releaseLogs !is null)
+            _releaseLogs(run.id, run.name); // outside the lock: it may wait for the store's thread
     }
 
-    //! @brief Closes the task `name`: its fields let go, its name free once no run of it goes on. The caller lets its
-    //! logs go (SessionLogs.release) if `releaseLogsNow`; else the last run to end says so (end)
+    //! @brief Closes the task `name`: its fields let go; its name free and its logs let go (releaseLogs) now if no run
+    //! of it goes on, else as the last one ends (end). It may wait for letting the logs go
     //! @returns what was closed; `found` false if there is no such task
     Closed close(string name)
     {
@@ -175,7 +193,7 @@ final class ScriptTasks
             task.closed = true;
             closed.found = true;
             closed.id = task.info.id;
-            closed.releaseLogsNow = task.running == 0;
+            closed.logsAfterRun = task.running > 0;
             if (task.running == 0)
                 foreach (i, one; _tasks)
                     if (one is task)
@@ -184,7 +202,9 @@ final class ScriptTasks
                         break;
                     }
         }
-        closed.released = _fields.release(closed.id); // outside the lock, a leaf
+        closed.fields = _fields.release(closed.id); // outside the lock, a leaf
+        if (!closed.logsAfterRun && _releaseLogs !is null)
+            closed.logs = _releaseLogs(closed.id, name); // outside the lock: it may wait for the store's thread
         return closed;
     }
 
@@ -262,21 +282,30 @@ version (unittest)
     import std.datetime.timezone : UTC;
     import std.typecons : Nullable;
 
-    // Tasks over fields of their own, at a time a test moves
+    // Tasks over fields of their own, at a time a test moves; the logs let go are noted (`released`, by the name of
+    // the task), each task holding one log, its id the task's
     private struct Fixture
     {
         TaskFields fields;
         ScriptTasks tasks;
         SysTime* time;
+        string[]* released;
 
         static Fixture make()
         {
+            import domain.document_id : DocumentId;
+
             Fixture f;
             f.fields = new TaskFields;
             auto time = new SysTime;
             *time = SysTime.fromISOExtString("2026-12-11T10:00:00Z");
             f.time = time;
-            f.tasks = new ScriptTasks(f.fields, () => *time);
+            auto released = new string[][](1).ptr; // apart from the fixture, which is copied
+            f.released = released;
+            f.tasks = new ScriptTasks(f.fields, (TaskId task, string name) {
+                *released ~= name;
+                return [LogInfo(DocumentId(task.id))];
+            }, () => *time);
             return f;
         }
     }
@@ -351,14 +380,17 @@ unittest
     auto running = f.tasks.begin("boot");
     auto other = f.tasks.begin("boot");
     const closed = f.tasks.close("boot");
-    assert(closed.found && closed.id == made.id && !closed.releaseLogsNow, "runs go on: its logs not yet");
+    assert(closed.found && closed.id == made.id && closed.logsAfterRun && closed.logs.length == 0, "runs go on");
+    assert(f.released.length == 0, "its logs not yet");
     assert(f.fields.count == 0 && !f.fields.commit(made.id, oneField("y")).ok, "fields let go, a commit refused");
     assert(f.tasks.names.length == 0 && f.tasks.list.length == 0, "closed: not listed");
     assert(errorOf({ f.tasks.begin("boot"); }).canFind("no task"), "no new run of it");
     const closing = errorOf({ f.tasks.create("boot", "again"); });
     assert(closing.canFind("closing") && closing.canFind("still runs"), closing);
-    assert(!f.tasks.end(other), "another run goes on");
-    assert(f.tasks.end(running), "the last run of a task closed: its logs go now");
+    f.tasks.end(other);
+    assert(f.released.length == 0, "another run goes on");
+    f.tasks.end(running);
+    assert(*f.released == ["boot"], "the last run of a task closed lets its logs go");
     const again = f.tasks.create("boot", "again");
     assert(again.id != made.id, "a new task, its fields apart");
     assert(f.fields.commit(again.id, oneField("x")).ok);
@@ -370,8 +402,52 @@ unittest
     auto f = Fixture.make();
     assert(!f.tasks.close("boot").found);
     f.tasks.create("boot", "a goal");
-    assert(!f.tasks.end(f.tasks.begin("boot")), "not closed: its logs stay");
-    assert(f.tasks.close("boot").releaseLogsNow, "no run goes on: its logs go now");
-    assert(!f.tasks.close("boot").found, "closed already");
+    f.tasks.end(f.tasks.begin("boot"));
+    assert(f.released.length == 0, "not closed: its logs stay");
+    const closed = f.tasks.close("boot");
+    assert(!closed.logsAfterRun && closed.logs.length == 1 && *f.released == ["boot"], "no run goes on: its logs go now");
+    assert(!f.tasks.close("boot").found && f.released.length == 1, "closed already");
     f.tasks.create("boot", "a new goal");
+}
+
+@("ScriptTasks: the logs of a task are let go outside its lock, on the thread of close or of the last end")
+unittest
+{
+    import core.thread : Thread;
+    import domain.document_id : DocumentId;
+
+    auto fields = new TaskFields;
+    ScriptTasks tasks;
+    bool[] free; // whether another thread found the lock free, at each release
+    tasks = new ScriptTasks(fields, (TaskId task, string name) {
+        bool got;
+        auto other = new Thread({
+            got = tasks._lock.tryLock(); // the lock is recursive: only another thread tells it is held
+            if (got)
+                tasks._lock.unlock();
+        });
+        other.start();
+        other.join();
+        free ~= got;
+        return [LogInfo(DocumentId(task.id))];
+    });
+    tasks.create("a", "a goal");
+    tasks.close("a");
+    tasks.create("b", "a goal");
+    auto run = tasks.begin("b");
+    tasks.close("b");
+    tasks.end(run);
+    assert(free == [true, true], "by close, then by the last end");
+}
+
+@("ScriptTasks: with no one to let logs go (null) a task closes all the same")
+unittest
+{
+    auto tasks = new ScriptTasks(new TaskFields, null);
+    tasks.create("a", "a goal");
+    auto run = tasks.begin("a");
+    const closed = tasks.close("a");
+    assert(closed.found && closed.logsAfterRun && closed.logs.length == 0);
+    tasks.end(run);
+    tasks.create("a", "again");
 }

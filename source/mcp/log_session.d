@@ -105,7 +105,7 @@ final class LogSession
             atomicFetchAdd(sessionsMade, 1)) : null;
         _logs = new SessionLogs(server.store, server.storeThread, server.open, null, server.state, files);
         _findings = new Findings;
-        _tasks = new ScriptTasks(new TaskFields); // the tasks of run_script, each with its fields
+        _tasks = new ScriptTasks(new TaskFields, &_logs.release); // the tasks of run_script: they close them, logs too
         _status = status;
         if (status !is null)
         {

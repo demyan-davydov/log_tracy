@@ -46,16 +46,6 @@ struct Numbering
     size_t firstRecord;
 }
 
-//! The task was let go (SessionLogs.release): it takes no log any more. A guard: close_task lets a task go only once no
-//! run of it goes (the last run to end does it otherwise), so no program of it asks after; kept should that change
-final class TaskReleased : ToolError
-{
-    this(string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
-    {
-        super("the task is closed: it opens no log", file, line);
-    }
-}
-
 //! Why the store's thread didn't serve a call of the session (StoreRefused)
 enum StoreRefusal
 {
@@ -98,8 +88,6 @@ final class SessionLogs
     // Why an id the model may give is no log of the session: what happened to it last. Not bounded:
     // ids are never used again (DocumentIdGenerator), one entry per document the session let go
     private Gone[uint] _gone;
-    // The tasks let go (release): they take no log any more, a run of one still going included
-    private bool[uint] _released;
 
     //! Told the logs of the session after each change, under its lock (to take a leaf lock
     //! only, mcp/session_status); null: none
@@ -173,7 +161,7 @@ final class SessionLogs
     //!   (utils/archive/archive_path), never a stream
     //! @param cancelled - checked while it waits for the store's thread, as of lease; the file being
     //!   read there is not stopped
-    //! @throws ToolError if the file can't be opened, with why, or `owner` was let go (TaskReleased)
+    //! @throws ToolError if the file can't be opened, with why
     LogInfo open(string path, string formatId, TaskId owner, scope bool delegate() cancelled = null)
     {
         _lock.lock();
@@ -190,7 +178,6 @@ final class SessionLogs
         import utils.archive.archive_path : archiveMemberPath, diskFileOf;
         import utils.ui_text : english, uiTextOf;
 
-        checkOwner(owner);
         const choice = FormatChoice(formatId);
         if (const at = takeStored(path, choice, owner, cancelled)) // read so already: read once
             return infoOf(_logs[at - 1]);
@@ -258,7 +245,6 @@ final class SessionLogs
             _lock.lock();
             scope (exit)
                 _lock.unlock();
-            checkOwner(owner);
             Attachment[] list;
             const info = infoOf(_logs[indexOf(parent)], (Document doc) { list = doc.attachments(); }, cancelled);
             a = fileOf(list, parent, file);
@@ -339,18 +325,12 @@ final class SessionLogs
         if (const at = attachedAt(DocumentId(parent), generation, file, formatId)) // another run opened it meanwhile
         {
             _files.remove(path);
-            checkOwner(owner);
             addOwner(_logs[at - 1], owner);
             return infoOf(_logs[at - 1], null, cancelled);
         }
         LogInfo opened;
         try
             opened = openLocked(path, formatId, owner, cancelled);
-        catch (TaskReleased e)
-        {
-            _files.remove(path);
-            throw e;
-        }
         catch (StoreRefused e) // the app busy, the call cancelled: not a word of the file
         {
             _files.remove(path);
@@ -378,13 +358,12 @@ final class SessionLogs
 
     //! @brief The document `id` for the task `owner`, exactly that one: a log a task of the session holds, or the
     //! document of a tab of the user while the user shares the state of the app. Held as open holds it
-    //! @throws NoSuchLog if it is neither, saying what happened to it; ToolError (TaskReleased) if `owner` was let go
+    //! @throws NoSuchLog if it is neither, saying what happened to it
     LogInfo take(uint id, TaskId owner, scope bool delegate() cancelled = null)
     {
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        checkOwner(owner);
         foreach (ref entry; _logs)
             if (entry.hold.docId.toInt == id)
             {
@@ -396,9 +375,9 @@ final class SessionLogs
         throw noSuchLog(id);
     }
 
-    //! @brief The task `owner` is closed: it holds no log any more, and takes none (open and take refuse it, a run
-    //! of it still going too). A log no other task holds is let go: the store closes it unless another (a tab)
-    //! holds it
+    //! @brief The task `owner` is closed: it holds no log any more. A log no other task holds is let go: the store
+    //! closes it unless another (a tab) holds it. Called by the one that closes tasks (mcp/script_tasks.ScriptTasks)
+    //! once no run of the task goes on: none of it opens or takes a log after, which nothing here checks
     //! @param name - of the task, for what is said of its logs later
     //! @returns the logs let go, as they were last
     LogInfo[] release(TaskId owner, string name)
@@ -409,7 +388,6 @@ final class SessionLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        _released[owner.id] = true;
         LogInfo[] gone;
         foreach_reverse (i, ref entry; _logs)
         {
@@ -657,13 +635,6 @@ final class SessionLogs
             throw new ToolError(list.length ? format!"log %s has no attachment %s; its attachments: [%s, %s)"(parent,
                 file, first, first + list.length) : format!"log %s has no attachments"(parent));
         return list[file - first];
-    }
-
-    // Under the lock: refuses a task let go
-    private void checkOwner(TaskId owner)
-    {
-        if (owner.id in _released)
-            throw new TaskReleased;
     }
 
     private static void addOwner(ref Entry entry, TaskId owner)
@@ -1050,28 +1021,6 @@ unittest
     assert(!store.isOpen(first.id) && logs.list.length == 0);
     const third = logs.open(path, null, TaskId(3));
     assert(third.id != first.id, "read anew");
-}
-
-@("SessionLogs.release: a task let go opens and takes no log, so a run of it still going holds nothing past it")
-unittest
-{
-    import std.exception : collectException;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
-
-    auto store = new DocumentStore;
-    scope (exit)
-        store.closeAll();
-    auto logs = testLogs(store);
-    const path = writeTextLog("released.log", 10);
-    scope (exit)
-        rmdirRecurse(path.dirName);
-    const id = logs.open(path, null, taskB).id.toInt;
-
-    logs.release(taskA, "a"); // nothing held: released all the same
-    assert(collectException!TaskReleased(logs.open(path, null, taskA)) !is null);
-    assert(collectException!TaskReleased(logs.take(id, taskA)) !is null);
-    assert(logs.list.length == 1 && logs.list[0].owners == [taskB], "not added");
 }
 
 @("SessionLogs: a log let go keeps its tab's own hold")
