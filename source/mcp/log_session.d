@@ -71,7 +71,8 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
     ~ "program opens a log by its absolute path (openLog) and reads, finds, counts, groups and relates records by "
     ~ "time, one program a question, everything it needs returned at once. It runs in a task of the question "
     ~ "(create_task; list_tasks, close_task): the logs it opens are the task's, what its programs keep is in the "
-    ~ "fields of the task, and close_task lets both go. Record numbers are positions in the log, the same in every "
+    ~ "fields of the task, and close_task lets both go (close_log one log of it). Record numbers are positions in "
+    ~ "the log, the same in every "
     ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the findings in "
     ~ "the app, and list_findings recalls them later. A program lists the files sent inside a DLT log with "
     ~ "log.attachments() and opens one that is a log with log.openAttachment(id). Once the user shares the state of the app, list_tabs shows the user's tabs: their logs, "
@@ -113,8 +114,9 @@ final class LogSession
         auto tabs = new SessionTabs(server.state, server.store, served, history);
         _logs = new SessionLogs(server.store, served, server.open, tabs, history, null, files);
         _findings = new Findings;
-        // ScriptTasks closes the tasks of run_script and lets their logs go by SessionLogs.release
-        _tasks = new ScriptTasks(new TaskFields, &_logs.release);
+        // ScriptTasks closes the tasks of run_script and lets their logs go by SessionLogs.release, one of them
+        // (close_log) by SessionLogs.releaseOne
+        _tasks = new ScriptTasks(new TaskFields, &_logs.release, &_logs.releaseOne);
         _status = status;
         if (status !is null)
         {
@@ -350,7 +352,8 @@ unittest
     assert(server.info.instructions.canFind("openLog") && server.info.instructions.canFind("add_finding")
         && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
         && server.info.instructions.canFind("create_task"));
-    foreach (tool; ["list_tasks", "close_task", "list_tabs", "list_findings", "log.attachments()", "log.openAttachment"])
+    foreach (tool; ["list_tasks", "close_task", "close_log", "list_tabs", "list_findings", "log.attachments()",
+            "log.openAttachment"])
         assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
     assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
         "the files sent in a log are read by programs");
@@ -405,8 +408,8 @@ unittest
     synchronized (sink)
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
-    assert(names == ["add_finding", "close_task", "create_task", "list_findings", "list_tabs", "list_tasks",
-        "remove_finding", "run_script"], names.to!string);
+    assert(names == ["add_finding", "close_log", "close_task", "create_task", "list_findings", "list_tabs",
+        "list_tasks", "remove_finding", "run_script"], names.to!string);
 }
 
 @("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")
