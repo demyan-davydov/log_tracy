@@ -484,7 +484,8 @@ ptable  ←  ptable_text  ←  ui
   surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
   (`SessionLogs`: each log with the tasks that hold it, let go once the task is closed and no run of it goes on,
-  `SessionLogs.release`, called by `ScriptTasks` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log; `SessionLogs` imports it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
+  `SessionLogs.release`, called by `ScriptTasks` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `SessionLogs` and
+  `SessionTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
   first bytes read through `Document.openAttachment` (`SessionLogs.openAttachments`: a hold of the log from the start
@@ -560,7 +561,8 @@ ptable  ←  ptable_text  ←  ui
   sharing off, a tab closed or moved to another format lets no log of a task go. Why an id is no log (let go
   with its task, or a tab `list_tabs` showed that is a tab no more) is what happened to it last
   (`mcp/id_history.IdHistory`: one object of `SessionLogs` and `SessionTabs`, both write it, the last thing written
-  wins; `SessionLogs` reads the tabs, never the other way), and `NoSuchLog` says so); what their tests
+  wins; `SessionLogs` reads the tabs, never the other way), and `NoSuchLog` says so; the store's thread of the session,
+  `mcp/session_store.SessionStore`, is shared by both too: a work run there for a call, a refusal `StoreRefused`); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
@@ -631,9 +633,11 @@ ptable  ←  ptable_text  ←  ui
   long scan. No call goes on in the background: what does not end in the call's time answers an error (MCP tasks of
   the protocol, later: `docs/backlog.md`).
 
-  `mcp/log_session.LogSession` makes the parts of one session and ends them in order (refuse
+  `mcp/log_session.LogSession` makes the parts of one session (`SessionStore`, `IdHistory`, `SessionTabs`, then
+  `SessionLogs` given them, then `ScriptTasks` given `SessionLogs.release`) and ends them in order (refuse
   the calls waiting for the store, end the calls, let the logs go). Locks: `add_finding` reads `SessionLogs`, then
-  adds to `Findings`, never one under the other.
+  adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`SessionLogs` writes it under its own,
+  `SessionTabs` under none); `ScriptTasks` calls `TaskFields` and `SessionLogs.release` outside its own lock.
   `newLogServer` makes the server of this machine (home folder, zone, the instructions for the
   model). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
   its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and

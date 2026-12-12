@@ -36,7 +36,6 @@ struct ScriptSettings
     size_t budget = answerBudget; //!< characters of the rows of an answer (mcp/session)
 }
 
-
 //! The most bytes of a program
 enum size_t maxScriptBytes = 64 << 10;
 

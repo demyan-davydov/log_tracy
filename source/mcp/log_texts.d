@@ -4,13 +4,15 @@
 //! (attachedData). And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that
 //! it was read anew (renumberedNote: SessionLogs.markSaid says it once), that records asked for are gone (markGone);
 //! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
-//! opens one). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
+//! opens one); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
+//! texts of NoSuchLog that SessionLogs and SessionTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
 //! (mcp/script_answer), list_tabs (mcp/tab_tools), list_tasks (mcp/task_tools), the findings and SessionLogs (mcp/logs)
 //! say them; it knows none of them.
 module mcp.log_texts;
 
 import domain.attachments : Attachment;
 import mcp.attachment_files : attachedName;
+import mcp.id_history : IdEvent;
 import mcp.log_info : AttachedFrom, LogInfo;
 import mcp.session : ToolResult;
 import std.json : JSONValue;
@@ -36,6 +38,35 @@ string renumberedNote(in LogInfo info)
 
     return info.renumbered ? format!("Note: log %s was read anew from its file; its records may be numbered "
         ~ "otherwise than in earlier answers")(info.id.toInt) : null;
+}
+
+//! @returns why `id` is no log of the session, from what happened to it last (IdHistory.last); null if nothing did
+//! @param sharing - the user's tabs are shared now: a tab no more is told to see list_tabs, else to ask to share them
+string pastText(uint id, in IdEvent last, bool sharing)
+{
+    import log_core.stream_address : isStreamAddress;
+    import mcp.app_state : askToShare;
+    import std.format : format;
+
+    final switch (last.kind)
+    {
+    case IdEvent.Kind.none:
+        return null;
+    case IdEvent.Kind.released:
+        if (last.from.isSet)
+            return format!("log %s (%s) was let go when task \"%s\" was closed; open it again from its log: "
+                ~ "openLogById(%s).openAttachment(%s)")(id, attachedText(last.from), last.task, last.from.parent.toInt,
+                last.from.file);
+        return format!"log %s was let go when task \"%s\" was closed; %s"(id, last.task, isStreamAddress(last.path)
+            ? "a stream is taken again from a tab of the user (list_tabs, openLogById)" : "open it again by its path");
+    case IdEvent.Kind.ended:
+        return format!"log %s was let go: the session ended"(id);
+    case IdEvent.Kind.shown: // a tab no more (reopened in another format, or closed), or the tabs not shared now
+        if (!sharing)
+            return format!("log %s was the user's tab of %s as list_tabs showed it; the user's tabs are not shared "
+                ~ "with you now: to take it, %s")(id, last.path, askToShare);
+        return format!"log %s was the user's tab of %s, no longer a tab: see list_tabs"(id, last.path);
+    }
 }
 
 //! @returns what is said of a stream whose ring let the records before `first` go; they keep

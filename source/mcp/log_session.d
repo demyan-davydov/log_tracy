@@ -98,14 +98,23 @@ final class LogSession
         import mcp.run_script : runScriptTool;
         import mcp.tab_tools : tabTools;
         import mcp.task_tools : taskTools;
+        import mcp.id_history : IdHistory;
+        import mcp.session_store : SessionStore;
+        import mcp.session_tabs : SessionTabs;
 
         import std.process : thisProcessID;
 
         auto files = server.attachmentsRoot.length ? new AttachmentFiles(server.attachmentsRoot, thisProcessID,
             atomicFetchAdd(sessionsMade, 1)) : null;
-        _logs = new SessionLogs(server.store, server.storeThread, server.open, null, server.state, files);
+        // The parts of the session, each made here and given to those that use it: the store's thread and the history
+        // of the ids to the tabs and the logs, the tabs to the logs (read and taken there), the logs to the tasks
+        auto served = new SessionStore(server.storeThread);
+        auto history = new IdHistory;
+        auto tabs = new SessionTabs(server.state, server.store, served, history);
+        _logs = new SessionLogs(server.store, served, server.open, tabs, history, null, files);
         _findings = new Findings;
-        _tasks = new ScriptTasks(new TaskFields, &_logs.release); // the tasks of run_script: they close them, logs too
+        // ScriptTasks closes the tasks of run_script and lets their logs go by SessionLogs.release
+        _tasks = new ScriptTasks(new TaskFields, &_logs.release);
         _status = status;
         if (status !is null)
         {

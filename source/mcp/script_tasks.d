@@ -42,13 +42,14 @@ struct Closed
 {
     bool found; //!< false: there is no such task, nothing was done
     TaskId id; //!< the task's
-    Released fields; //!< its fields let go and their bytes
+    Released fieldsReleased; //!< how many of its fields were let go, and their bytes
     LogInfo[] logs; //!< its logs let go now; none while a run of it goes on (logsAfterRun)
     bool logsAfterRun; //!< a run of it goes on: its logs are let go as the last one ends
 }
 
-//! Lets the logs of a task go, the one its last run ended or that closed with none going (SessionLogs.release): `name`
-//! for the texts of what happened to them. It may wait for the store's thread. @returns the logs let go
+//! Lets the logs of the task `task` go (SessionLogs.release): called once per task, when it is closed and no run of it
+//! goes on, outside the lock of ScriptTasks; `name` for the texts of what happened to them later. It may wait for the
+//! store's thread. @returns the logs let go
 alias ReleaseLogs = LogInfo[] delegate(TaskId task, string name);
 
 //! @brief The tasks of one session. Thread-safe
@@ -202,7 +203,7 @@ final class ScriptTasks
                         break;
                     }
         }
-        closed.fields = _fields.release(closed.id); // outside the lock, a leaf
+        closed.fieldsReleased = _fields.release(closed.id); // outside the lock, a leaf
         if (!closed.logsAfterRun && _releaseLogs !is null)
             closed.logs = _releaseLogs(closed.id, name); // outside the lock: it may wait for the store's thread
         return closed;
