@@ -232,6 +232,27 @@ async function main(options) {
         const listed = await client.call("list_tasks", {});
         const fields = listed.data.tasks.find((t) => t.name === "smoke")?.fields ?? [];
         if (!fields.some((f) => f.name === "errors" && f.count === set.data.count)) throw new Error(`list_tasks doesn't show errors: ${listed.text}`);
+        // close_log: a log two tasks hold stays the other's; let go by its last task, it is no log any more
+        await client.call("create_task", { name: "other", goal: "a smoke test of close_log" });
+        const taken = await client.call("run_script", { task: "other", script: `return openLogById(${id}).id();` });
+        if (taken.data.value !== id) throw new Error(`openLogById took no log: ${taken.text}`);
+        const kept = await client.call("close_log", { task: "other", logId: id });
+        if (kept.data.letGo !== false || !kept.data.heldBy?.includes("smoke")) throw new Error(`close_log let go a log another task holds: ${kept.text}`);
+        const still = await script({ script: `return openLogById(${id}).id();` });
+        if (still.data.value !== id) throw new Error(`the log close_log left to task smoke can't be taken: ${still.text}`);
+        await client.call("create_task", { name: "own", goal: "a log of its own" });
+        const own = await client.call("run_script", { task: "own", script: `task.n = openLog(${JSON.stringify(log)}, "text").records().count(); return openLog(${JSON.stringify(log)}, "text").id();` });
+        const ownId = own.data.value;
+        const letGo = await client.call("close_log", { task: "own", logId: ownId });
+        if (letGo.data.letGo !== true) throw new Error(`close_log kept the log: ${letGo.text}`);
+        let gone = null;
+        try {
+            await client.call("run_script", { task: "own", script: `return openLogById(${ownId});` });
+        } catch (e) {
+            gone = e.message;
+        }
+        if (!gone || !gone.includes("close_log")) throw new Error(`a log let go by close_log was taken, or the refusal is wrong: ${gone}`);
+        console.log(`close_log: ${kept.text.split("\n")[0]}; ${letGo.text.split("\n")[0]}`);
         const deleted = await script({ script: `delete task.errors; return Object.keys(task).includes("errors");` });
         if (deleted.data.kind !== "boolean" || deleted.data.flag !== false || !deleted.data.saved?.deleted.includes("errors")) throw new Error(`delete task.errors kept it: ${deleted.text}`);
         const closed = await client.call("close_task", { name: "smoke" });

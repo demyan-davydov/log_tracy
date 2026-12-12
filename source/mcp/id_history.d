@@ -1,6 +1,7 @@
 //! IdHistory: what happened last to each id of a document an MCP session showed or let go, so that an id the model
 //! gives that is no log of the session (SessionLogs.noSuchLog) or no tab (SessionTabs.noSuchTab) is told why: shown
-//! as a tab by list_tabs (shown), let go as its last task was closed (released), let go as the session ended (ended).
+//! as a tab by list_tabs (shown), let go as its last task was closed (released), let go by close_log of its last task
+//! (closed), let go as the session ended (ended).
 //! One object of both, written by both: the last thing written of an id wins. Not bounded: ids are never used again
 //! (DocumentIdGenerator), one entry per document the session showed or let go. Thread-safe, its lock a leaf.
 module mcp.id_history;
@@ -15,13 +16,14 @@ struct IdEvent
         none, /// nothing the session said or did of it
         shown, /// list_tabs showed it as a tab of the user (`path`)
         released, /// let go as its last task (`task`) was closed (`path`, `from`)
+        closed, /// let go by close_log of its last task (`task`) (`path`, `from`)
         ended, /// let go as the session ended
     }
 
     Kind kind;
-    string task; //!< released: the name of the task
-    string path; //!< shown, released: the path of its log
-    AttachedFrom from; //!< released: of a file sent in a log, where it came from
+    string task; //!< released, closed: the name of the task
+    string path; //!< shown, released, closed: the path of its log
+    AttachedFrom from; //!< released, closed: of a file sent in a log, where it came from
 }
 
 //! @brief What happened last to the ids of one session. Thread-safe
@@ -48,6 +50,13 @@ final class IdHistory
     void released(uint id, string task, string path, AttachedFrom from)
     {
         note(id, IdEvent(IdEvent.Kind.released, task, path, from));
+    }
+
+    //! @brief The id `id` was let go by close_log of its last task, `task` by name: its log at `path`, of a file sent
+    //! in a log `from`
+    void closed(uint id, string task, string path, AttachedFrom from)
+    {
+        note(id, IdEvent(IdEvent.Kind.closed, task, path, from));
     }
 
     //! @brief The id `id` was let go as the session ended

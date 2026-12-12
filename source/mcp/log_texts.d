@@ -53,11 +53,13 @@ string pastText(uint id, in IdEvent last, bool sharing)
     case IdEvent.Kind.none:
         return null;
     case IdEvent.Kind.released:
+    case IdEvent.Kind.closed:
+        const how = last.kind == IdEvent.Kind.closed ? format!"by close_log of task \"%s\""(last.task)
+            : format!"when task \"%s\" was closed"(last.task);
         if (last.from.isSet)
-            return format!("log %s (%s) was let go when task \"%s\" was closed; open it again from its log: "
-                ~ "openLogById(%s).openAttachment(%s)")(id, attachedText(last.from), last.task, last.from.parent.toInt,
-                last.from.file);
-        return format!"log %s was let go when task \"%s\" was closed; %s"(id, last.task, isStreamAddress(last.path)
+            return format!"log %s (%s) was let go %s; open it again from its log: openLogById(%s).openAttachment(%s)"(
+                id, attachedText(last.from), how, last.from.parent.toInt, last.from.file);
+        return format!"log %s was let go %s; %s"(id, how, isStreamAddress(last.path)
             ? "a stream is taken again from a tab of the user (list_tabs, openLogById)" : "open it again by its path");
     case IdEvent.Kind.ended:
         return format!"log %s was let go: the session ended"(id);
@@ -514,6 +516,19 @@ unittest
 
     info.state = DocumentState(sourceLost: true, records: 40); // lost while loading: nothing more comes
     assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments");
+}
+
+@("pastText: a log let go by close_log, of a file, of a file sent in a log")
+unittest
+{
+    import domain.document_id : DocumentId;
+
+    IdEvent closed = {kind: IdEvent.Kind.closed, task: "boot", path: "/logs/a.dlt"};
+    assert(pastText(3, closed, true) == `log 3 was let go by close_log of task "boot"; open it again by its path`,
+        pastText(3, closed, true));
+    closed.from = AttachedFrom(parent: DocumentId(2), generation: 1, file: 0, whole: true);
+    assert(pastText(3, closed, true) == `log 3 (attachment 0 of log 2) was let go by close_log of task "boot"; open `
+        ~ `it again from its log: openLogById(2).openAttachment(0)`, pastText(3, closed, true));
 }
 
 @("sendingText: how much of a file still sending came")

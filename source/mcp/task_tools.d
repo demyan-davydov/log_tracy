@@ -1,8 +1,9 @@
 //! The tools of the tasks of a session (docs/stories/scripts.md, the plan of tasks): create_task makes the
 //! scope the programs of run_script run in, list_tasks tells the tasks with their goals, logs and fields (what
 //! each field is, its weight, whether it is stale: its log let go or read anew), close_task lets a task, its
-//! fields and its logs go (ScriptTasks.close; those of a run still going once it ends). The tasks are ScriptTasks',
-//! their fields TaskFields', their logs SessionLogs'.
+//! fields and its logs go (ScriptTasks.close; those of a run still going once it ends), close_log one log of a task
+//! (ScriptTasks.closeLog), naming its fields of the log. The tasks are ScriptTasks', their fields TaskFields', their
+//! logs SessionLogs'.
 module mcp.task_tools;
 
 import domain.document_id : DocumentId;
@@ -18,8 +19,8 @@ import std.json : JSONValue;
 //! The fields of an object list_tasks names, and the characters of each
 private enum size_t fieldsListed = 10, fieldChars = 40;
 
-//! @returns the tools create_task, list_tasks and close_task over `tasks` and their fields (ScriptTasks.fields), the
-//!   logs of the session `logs` telling which fields are no longer of a log there
+//! @returns the tools create_task, list_tasks, close_task and close_log over `tasks` and their fields
+//!   (ScriptTasks.fields), the logs of the session `logs` telling which fields are no longer of a log there
 Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
 {
     import mcp.session : ToolAnnotations;
@@ -91,7 +92,26 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
         annotations: ToolAnnotations(false, true, true),
         run: (const JSONValue arguments, CallContext context) => closeTask(tasks, arguments),
     };
-    return [create, list, close];
+    Tool closeOne = {
+        name: "close_log", title: "Close a log of a task",
+        description: "Let one log of a task go, the task kept: when its program no longer needs it (a big log, a port "
+            ~ "of a device), which frees its room. Only the task's hold goes: a log another task holds, or a tab of "
+            ~ "the user, stays theirs. A program of the task still running reads it until it ends. Fields of the "
+            ~ "task that hold sets or records of the log go stale once no task holds it (list_tasks says which). "
+            ~ "close_task lets all the logs of a task go.",
+        inputSchema: parseJSON(`{"type": "object", "properties": {
+            "task": {"type": "string", "description": "The name of the task"},
+            "logId": {"type": "integer", "description": "Id of the log (log.id() of a program, list_tasks)"}},
+            "required": ["task", "logId"]}`),
+        outputSchema: parseJSON(`{"type": "object", "properties": {"logId": {"type": "integer"},
+            "task": {"type": "string"}, "letGo": {"type": "boolean"}, "afterRun": {"type": "boolean"},
+            "heldBy": {"type": "array", "items": {"type": "string"}},
+            "fields": {"type": "array", "items": {"type": "string"}},
+            "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["logId", "task"]}`),
+        annotations: ToolAnnotations(false, true, true),
+        run: (const JSONValue arguments, CallContext context) => closeLog(logs, tasks, arguments),
+    };
+    return [create, list, close, closeOne];
 }
 
 // The answer of create_task
@@ -223,6 +243,56 @@ private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
     return notedResult(text, "", "", data);
 }
 
+// The answer of close_log: the task lets one log go, now or once its running program ends
+private ToolResult closeLog(SessionLogs logs, ScriptTasks tasks, const JSONValue arguments)
+{
+    import mcp.arguments : Arguments;
+    import mcp.session : notedResult, ToolError;
+    import std.algorithm.iteration : filter, map;
+    import std.algorithm.searching : any, canFind;
+    import std.array : array;
+    import std.format : format;
+
+    auto args = Arguments(arguments, ["task", "logId"]);
+    const name = args.text("task");
+    const id = cast(uint) args.integer("logId", 1, uint.max);
+    TaskFields.checkName(name);
+    const quoted = JSONValue(name).toString;
+    const task = tasks.idOf(name);
+    const info = logs.info(id); // no log of the session: told why
+    if (!info.owners.canFind(task))
+    {
+        auto own = logs.list.filter!(l => l.owners.canFind(task)).map!(l => l.id.toInt).array;
+        throw new ToolError(format!"task %s doesn't hold log %s; %s"(quoted, id, own.length
+            ? format!"its logs: %-(%s, %)"(own) : "it holds no log"));
+    }
+    // Its fields of the log, said before it goes: a set, a record or spans of it, or the log itself
+    const fields = tasks.fields.list(task).filter!(f => isOfLog(f.value, id)).map!(f => f.name).array;
+    const closing = tasks.closeLog(name, id);
+    string[] heldBy;
+    if (!closing.letGo && !closing.afterRun)
+        foreach (other; tasks.list)
+            if (other.id != task && info.owners.canFind(other.id))
+                heldBy ~= other.name;
+    JSONValue data = ["logId": JSONValue(cast(long) id), "task": JSONValue(name),
+        "letGo": JSONValue(closing.letGo), "afterRun": JSONValue(closing.afterRun),
+        "heldBy": JSONValue(heldBy.map!(n => JSONValue(n)).array),
+        "fields": JSONValue(fields.map!(n => JSONValue(n)).array)];
+    string text;
+    if (closing.afterRun)
+        text = format!"Log %s of task %s is let go once its running program ends"(id, quoted);
+    else if (closing.letGo)
+        text = format!"Log %s let go by task %s: no task holds it now"(id, quoted);
+    else
+        text = format!"Task %s let log %s go; %s hold%s it still"(quoted, id, heldBy.length ? format!"task%s %-(%s, %)"(
+            heldBy.length == 1 ? "" : "s", heldBy) : "other tasks", heldBy.length == 1 ? "s" : "");
+    if (fields.length)
+        text ~= format!"; its field%s %-(task.%s, %) hold%s it: %s"(fields.length == 1 ? "" : "s", fields,
+            fields.length == 1 ? "s" : "", closing.letGo ? "stale now"
+            : closing.afterRun ? "stale then, unless another task holds it" : "readable while another task holds it");
+    return notedResult(text, "", "", data);
+}
+
 //! What a field is, as list_tasks tells it: its item of the data and its words
 struct FieldDescription
 {
@@ -248,7 +318,7 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
 
     JSONValue item = ["name": JSONValue(field.name), "bytes": JSONValue(cast(long) field.bytes)];
     string what;
-    const of = field.value.logs; // its numbers are of these logs
+    const of = field.value.logs; // its numbers are of these logs; logsKept below: the other way (isOfLog)
 
     void single() { field.value.value.value.match!((const ComputedRecords set) {
         const log = set.reading.log.log.toInt, count = set.numbers.length;
@@ -375,6 +445,16 @@ FieldDescription describeField(in TaskField field, const uint[uint] generations)
     return FieldDescription(item, what);
 }
 
+// Whether `value` is of the log `id`: the two ways a value is of a log, the numbers of its values (a set, a record,
+// spans: ScriptResult.logs) or a log kept itself (logsKept); describeField reads them apart, as each goes stale
+// another way
+private bool isOfLog(ref const ScriptResult value, uint id)
+{
+    import std.algorithm.searching : any, canFind;
+
+    return value.logs.any!(l => l.log.toInt == id) || logsKept(value).canFind!(l => l.toInt == id);
+}
+
 // The logs (Kind.log) of `value` and of what it holds
 private DocumentId[] logsKept(ref const ScriptResult value)
 {
@@ -423,7 +503,7 @@ version (unittest)
             Fixture x;
             x.f = ToolFixture.make(name);
             x.fields = new TaskFields;
-            x.tasks = new ScriptTasks(x.fields, &x.f.logs.release);
+            x.tasks = new ScriptTasks(x.fields, &x.f.logs.release, &x.f.logs.releaseOne);
             x.tools = taskTools(x.f.logs, x.tasks);
             return x;
         }
@@ -726,6 +806,66 @@ unittest
     assert(x.f.logs.list.length == 2, "its run reads it still");
     x.tasks.end(run);
     assert(x.f.logs.list.length == 1, "the last run lets its logs go");
+}
+
+@("close_log: the task lets one log go, its other kept; another task's hold keeps it; its fields said stale")
+unittest
+{
+    auto x = Fixture.make("close_log");
+    scope (exit)
+        x.f.close();
+    const text = cast(const(ubyte)[]) "one\ntwo\n";
+    const big = x.f.open("big.log", text), other = x.f.open("other.log", text), shared_ = x.f.open("shared.log", text);
+    x.f.logs.take(big, x.task("boot"));
+    x.f.logs.take(other, x.task("boot"));
+    x.f.logs.take(shared_, x.task("boot"));
+    x.f.logs.take(shared_, x.task("net"));
+    x.f.logs.release(ToolFixture.owner, "the fixture"); // the tasks alone hold them
+    x.put("boot", "errors", setOf(big, 1, [0]));
+    x.put("boot", "count", numberOf(2));
+
+    const closed = x.call("close_log", `{"task": "boot", "logId": ` ~ big.to!string ~ `}`);
+    assert(!closed.isError && closed.structured["letGo"].boolean && !closed.structured["afterRun"].boolean
+        && closed.structured["fields"].array.length == 1 && closed.structured["fields"][0].str == "errors", closed.text);
+    assert(closed.text.canFind("Log " ~ big.to!string ~ " let go by task \"boot\"")
+        && closed.text.canFind("task.errors"), closed.text);
+    const listed = x.call("list_tasks", `{}`);
+    assert(listed.structured["tasks"][0]["logs"].array.length == 2, "its other logs kept: " ~ listed.text);
+    foreach (field; listed.structured["tasks"][0]["fields"].array)
+        assert((field["name"].str == "errors") == ("stale" in field.object && field["stale"].boolean), listed.text);
+
+    const kept = x.call("close_log", `{"task": "boot", "logId": ` ~ shared_.to!string ~ `}`);
+    assert(!kept.structured["letGo"].boolean && kept.structured["heldBy"].array.length == 1
+        && kept.structured["heldBy"][0].str == "net" && kept.text.canFind("net"), kept.text);
+    assert(x.f.logs.info(shared_).owners == [x.task("net")]);
+}
+
+@("close_log: a log the task doesn't hold, a task not there, an id no log are refused saying why; a run going: once it ends")
+unittest
+{
+    auto x = Fixture.make("close_log_refused");
+    scope (exit)
+        x.f.close();
+    const text = cast(const(ubyte)[]) "one\ntwo\n";
+    const mine = x.f.open("mine.log", text), theirs = x.f.open("theirs.log", text);
+    x.f.logs.take(mine, x.task("boot"));
+    x.f.logs.take(theirs, x.task("net"));
+    x.f.logs.release(ToolFixture.owner, "the fixture");
+
+    const notHeld = errorOf({ x.call("close_log", `{"task": "boot", "logId": ` ~ theirs.to!string ~ `}`); });
+    assert(notHeld.canFind("task \"boot\" doesn't hold log " ~ theirs.to!string ~ "; its logs: " ~ mine.to!string),
+        notHeld);
+    assert(errorOf({ x.call("close_log", `{"task": "bot", "logId": 1}`); }).canFind("there is no task \"bot\""));
+    const noLog = errorOf({ x.call("close_log", `{"task": "boot", "logId": 999}`); });
+    assert(noLog.canFind("999"), noLog);
+
+    auto run = x.tasks.begin("boot");
+    const later = x.call("close_log", `{"task": "boot", "logId": ` ~ mine.to!string ~ `}`);
+    assert(later.structured["afterRun"].boolean && !later.structured["letGo"].boolean
+        && later.text.canFind("once its running program ends"), later.text);
+    assert(x.f.logs.info(mine).owners == [x.task("boot")], "its run reads it");
+    x.tasks.end(run);
+    assert(errorOf({ x.f.logs.info(mine); }).canFind("by close_log of task \"boot\""), "let go as the run ended");
 }
 
 @("close_task: the fields let go with their weight said; a name no task has is closed already, not an error")

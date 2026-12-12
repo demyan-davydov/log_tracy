@@ -5,9 +5,9 @@
 //! opens a file (open) or takes a document by its id (take): a log of another task, or the document of a tab of the
 //! user while the user shares the state of the app (mcp/app_state), or opens a file sent in a log of the session as a
 //! log (openAttachedLog: written to a file of the session, mcp/attachment_files, the log knowing where it came from,
-//! AttachedFrom); nothing is taken otherwise. A log is held until every task that holds it is closed (release,
-//! called by mcp/script_tasks alone, once no run of the task goes on: none opens or takes a log after, which nothing
-//! here checks):
+//! AttachedFrom); nothing is taken otherwise. A log is held until every task that holds it is closed (release) or
+//! lets it go alone (releaseOne, close_log); both called by mcp/script_tasks alone, once no run of the task goes on:
+//! none opens or takes a log after, which nothing here checks;
 //! sharing tells the model what the user has open, not which documents a task may keep, so sharing off lets nothing
 //! go; the file of an attachment goes with its log. The tabs are read by mcp/session_tabs (userTabs), on the same
 //! store's thread; a log is looked at here without holding it (look, for findings). The files sent in a log are read
@@ -354,7 +354,8 @@ final class SessionLogs
 
     //! @brief The task `owner` is closed: it holds no log any more. A log no other task holds is let go: the store
     //! closes it unless another (a tab) holds it. Called by the one that closes tasks (mcp/script_tasks.ScriptTasks)
-    //! once no run of the task goes on: none of it opens or takes a log after, which nothing here checks
+    //! once no run of the task goes on: none of it opens or takes a log after, which nothing here checks. It may wait
+    //! for the store's thread (letGo)
     //! @param name - of the task, for what is said of its logs later
     //! @returns the logs let go, as they were last
     LogInfo[] release(TaskId owner, string name)
@@ -374,13 +375,47 @@ final class SessionLogs
             entry.owners = entry.owners.remove(at);
             if (entry.owners.length)
                 continue;
-            gone = LogInfo(entry.hold.docId, entry.path) ~ gone; // the store isn't asked: it may be busy
+            gone = LogInfo(entry.hold.docId, entry.path) ~ gone; // its id and path alone: infoOf would ask the store
             letGo(entry);
             _history.released(entry.hold.docId.toInt, name, entry.path, entry.from);
             _logs = _logs.remove(i);
         }
         tellChanged();
         return gone;
+    }
+
+    //! @brief The task `owner` lets the log `id` go (close_log): its hold alone. A log no other task holds is let go,
+    //! as release lets it go: the store closes it unless another (a tab) holds it. A log the session no longer has, or
+    //! one the task doesn't hold, is left as it is: whether it holds it the caller asks first (info), and a log let go
+    //! later (ScriptTasks.end, a run ending) may be gone by then. It may wait for the store's thread (letGo)
+    //! @param taskName - of `owner`, for what is said of the log later
+    //! @returns true if the log was let go: no task holds it any more
+    bool releaseOne(TaskId owner, uint id, string taskName)
+    {
+        import std.algorithm.mutation : remove;
+        import std.algorithm.searching : countUntil;
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        const i = _logs.countUntil!(e => e.hold.docId.toInt == id);
+        if (i < 0)
+            return false;
+        auto entry = &_logs[i];
+        const at = entry.owners.countUntil(owner);
+        if (at < 0)
+            return false;
+        entry.owners = entry.owners.remove(at);
+        if (entry.owners.length)
+        {
+            tellChanged();
+            return false;
+        }
+        letGo(*entry);
+        _history.closed(id, taskName, entry.path, entry.from);
+        _logs = _logs.remove(i);
+        tellChanged();
+        return true;
     }
 
     //! @returns the log `id` of the session now
@@ -711,8 +746,8 @@ final class SessionLogs
     }
 
     // Lets `hold` go for good: the session has it no more. Now, if the store's thread takes it
-    // in time; else (a modal loop of the window, a server that restarts, the session ending) once
-    // it has the time
+    // in time (a wait up to the budget of StoreThread.run, under the lock of the caller); else (a modal loop of the
+    // window, a server that restarts, the session ending) once it has the time
     // An error of a document as it closes is swallowed, now or later: nobody is left to tell, and the caller's answer
     // and the logs it lets go after this one are not to be lost to it
     // The file of an attachment is removed once the store closed its document: not while a tab still reads it.
@@ -953,6 +988,61 @@ unittest
     assert(!store.isOpen(first.id) && logs.list.length == 0);
     const third = logs.open(path, null, TaskId(3));
     assert(third.id != first.id, "read anew");
+}
+
+@("SessionLogs.releaseOne: a task lets one log go, its others kept; another task's hold keeps it; one not held or gone is left")
+unittest
+{
+    import mcp.tool_testing : errorOf;
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const big = writeTextLog("big.log", 10);
+    const small = writeTextLog("small.log", 10); // in the same folder
+    scope (exit)
+        rmdirRecurse(big.dirName);
+
+    const one = logs.open(big, null, taskA);
+    const other = logs.open(small, null, taskA);
+    assert(logs.releaseOne(taskA, one.id.toInt, "boot"), "its only task let it go");
+    assert(!store.isOpen(one.id) && logs.list.length == 1 && logs.list[0].id == other.id, "the other log is kept");
+    const why = errorOf({ logs.info(one.id.toInt); });
+    assert(why.canFind(`log ` ~ one.id.toString ~ ` was let go by close_log of task "boot"; open it again by its path`),
+        why);
+
+    const shared_ = logs.open(big, null, taskA);
+    logs.open(big, null, taskB);
+    assert(!logs.releaseOne(taskA, shared_.id.toInt, "boot") && store.isOpen(shared_.id), "task b holds it still");
+    assert(logs.info(shared_.id.toInt).owners == [taskB]);
+    assert(!logs.releaseOne(taskA, shared_.id.toInt, "boot") && logs.info(shared_.id.toInt).owners == [taskB],
+        "one it doesn't hold: nothing done");
+    assert(!logs.releaseOne(taskA, one.id.toInt, "boot"), "one gone already: nothing done, nothing thrown");
+}
+
+@("SessionLogs.releaseOne: a log let go keeps its tab's own hold")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("d.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+
+    const opened = logs.open(path, null, taskA);
+    const tab = store.hold(opened.id); // a tab of the window took it too
+    assert(logs.releaseOne(taskA, opened.id.toInt, "boot"), "no task holds it");
+    assert(store.isOpen(opened.id) && store.holders(opened.id) == 1 && logs.list.length == 0);
+    store.release(tab);
 }
 
 @("SessionLogs: a log let go keeps its tab's own hold")

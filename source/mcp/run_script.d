@@ -117,7 +117,8 @@ private string description(Duration time, size_t tableRows)
         ~ format!"It runs for %s at most, sharing the threads of the scans with the programs of all agents.\n"(timeText(time))
         ~ "  openLog(\"/path/a.dlt\")      opens a log file of this machine, its format detected, ~/ for the home "
         ~ "folder; openLog(path, \"text\") in the format of that id (a format list_tabs or the answer of a log names). "
-        ~ "The log is the task's from then on, until close_task: keep it in a field (task.ecu = openLog(path)) "
+        ~ "The log is the task's from then on, until close_log or close_task: keep it in a field "
+        ~ "(task.ecu = openLog(path)) "
         ~ "and the later programs read task.ecu. A file already open in the session (as a log of a task, or a tab) in the format asked is "
         ~ "not read again. A program opens 8 at most; the answer names them with their ids\n"
         ~ "  openLogById(7)             the log of that id: a tab of the user (its id in list_tabs, not "
@@ -1389,7 +1390,7 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.tasks);
-    foreach (word; ["create_task", "task.errors = ", "delete task.", ".slice(", "list_tasks", "close_task"])
+    foreach (word; ["create_task", "task.errors = ", "delete task.", ".slice(", "list_tasks", "close_task", "close_log"])
         assert(tool.description.canFind(word), word);
     foreach (word; ["saved(", "`name`", "forget_value", "list_values"])
         assert(!tool.description.canFind(word), word);

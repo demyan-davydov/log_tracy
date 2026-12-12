@@ -68,7 +68,8 @@ final class SessionStore
     }
 
     //! @brief Runs `work` on the store's thread now, or later if it is busy or stopping (StoreThread.later): what lets
-    //! a hold go for good, which waits for nothing
+    //! a hold go for good. It waits for the thread as run does, up to its budget, and leaves the work to later after
+    //! that: it never fails, it may wait
     void runOrLater(void delegate() nothrow work)
     {
         import core.atomic : atomicLoad;

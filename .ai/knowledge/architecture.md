@@ -484,7 +484,8 @@ ptable  ←  ptable_text  ←  ui
   surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
   (`SessionLogs`: each log with the tasks that hold it, let go once the task is closed and no run of it goes on,
-  `SessionLogs.release`, called by `ScriptTasks` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `SessionLogs` and
+  `SessionLogs.release`, or one log of an open task by `close_log`, `SessionLogs.releaseOne`; both called by
+  `ScriptTasks` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `SessionLogs` and
   `SessionTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
@@ -530,7 +531,8 @@ ptable  ←  ptable_text  ←  ui
   are its tasks, `mcp/script_tasks` (`ScriptTasks`: a task of a question, its name, goal and zones;
   a run holds it from `begin`, after its admission, to `end`, out of the queue of the scans; closed, its name is free
   and its logs let go (the delegate `ReleaseLogs`, outside its lock: it may wait for the store's thread) once its last
-  run ends; it alone closes a task), and
+  run ends; it alone closes a task; one log of a task (`closeLog`, the delegate `ReleaseLog`) is let go the same way:
+  now, or as the last run ends), and
   their fields (`ScriptTasks.fields`), `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
   with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
   packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept
@@ -541,7 +543,7 @@ ptable  ←  ptable_text  ←  ui
   error, what the program wrote and the zones it gave are saved at once by `TaskFields.commit` (versions the same,
   the task not closed, the limit kept) or none (`mcp/script_answer.noteSaving` says which; `noteRest` how to read
   the rest of a field returned as it is). `create_task`, `list_tasks` (stale by `logsOf`: a set, a record or a
-  table of sets of a log closed or read anew) and `close_task` are `mcp/task_tools`; records named in answers,
+  table of sets of a log closed or read anew), `close_task` and `close_log` are `mcp/task_tools`; records named in answers,
   `mcp/record_range` (`recordsText` writes a slice of records as `[#from, #to)`, `rangesData` intervals as
   `[[from, to], ...]`); arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
@@ -594,7 +596,7 @@ ptable  ←  ptable_text  ←  ui
   document run on the store's thread; `run` (`mcp/store_thread`) either runs the work or
   throws `StoreUnavailable` and never runs it (`StoreStopping`: it stops and closes the
   documents itself; `QueueStoreThread` without a window, `DirectStoreThread` for tests only).
-  A hold the session lets go for good while the thread is busy or stopping goes by `later`: no wait.
+  A hold the session lets go for good is tried by `run` first (a wait up to its budget), then left to `later`.
   In the window (`ui/mcp_window`, the only module of `ui` that knows the core) the store's
   thread is the window's: `WindowStoreThread` posts a work to its event loop
   (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
@@ -634,10 +636,11 @@ ptable  ←  ptable_text  ←  ui
   the protocol, later: `docs/backlog.md`).
 
   `mcp/log_session.LogSession` makes the parts of one session (`SessionStore`, `IdHistory`, `SessionTabs`, then
-  `SessionLogs` given them, then `ScriptTasks` given `SessionLogs.release`) and ends them in order (refuse
+  `SessionLogs` given them, then `ScriptTasks` given `SessionLogs.release` and `releaseOne`) and ends them in order (refuse
   the calls waiting for the store, end the calls, let the logs go). Locks: `add_finding` reads `SessionLogs`, then
   adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`SessionLogs` writes it under its own,
-  `SessionTabs` under none); `ScriptTasks` calls `TaskFields` and `SessionLogs.release` outside its own lock.
+  `SessionTabs` under none); `ScriptTasks` calls `TaskFields`, `SessionLogs.release` and `releaseOne` outside its own
+  lock.
   `newLogServer` makes the server of this machine (home folder, zone, the instructions for the
   model). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
   its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and
