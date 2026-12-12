@@ -4,7 +4,7 @@
 //! (attachedData). And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that
 //! it was read anew (renumberedNote: SessionLogs.markSaid says it once), that records asked for are gone (markGone);
 //! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
-//! opens one); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
+//! opens one), and why a log has no file asked for, none so far while it loads (noAttachmentText); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
 //! texts of NoSuchLog that SessionLogs and SessionTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
 //! (mcp/script_answer), list_tabs (mcp/tab_tools), list_tasks (mcp/task_tools), the findings and SessionLogs (mcp/logs)
 //! say them; it knows none of them.
@@ -150,6 +150,24 @@ string sendingText(in Attachment a, uint log, bool stream = false)
     const wait = stream ? format!"a stream sends the rest later: log.waitRecords(%s) waits for more of it, then try again"(
         a.lastRecord + 2) : "log.waitLoaded() first";
     return format!"attachment %s of log %s is still sending: %s so far; %s"(a.id, log, came, wait);
+}
+
+//! @returns why the log `log` (`info`) has no file `file`: its files are [first, first + count). While it loads, or a
+//!   stream goes on, it has none such so far: a file comes in turn with the records that carry it, so the text says
+//!   what to wait for
+string noAttachmentText(size_t file, uint log, size_t first, size_t count, in LogInfo info)
+{
+    import std.format : format;
+
+    const name = count ? format!"log %s has no attachment %s"(log, file) : format!"log %s has no attachments"(log);
+    const listed = count ? format!"its attachments: [%s, %s)"(first, first + count) : "";
+    const loading = !info.state.loaded && !info.state.sourceLost && info.state.error.empty;
+    if (!loading && !goesOn(info))
+        return count ? name ~ "; " ~ listed : name;
+    const soFar = name ~ " so far" ~ (count ? ", " ~ listed : "") ~ ": ";
+    return loading ? soFar ~ "it is " ~ loadStatus(info) ~ "; log.waitLoaded() first" : soFar
+        ~ format!"a stream sends more later: log.waitRecords(%s) waits for more of it, then try again"(
+            info.state.records + 1);
 }
 
 //! @returns the summary of a log as the model reads it: what it is, how far it loaded, its
@@ -470,6 +488,32 @@ unittest
     info.state.loadedBytes = 0;
     assert(loadStatus(info) == "loading 0%");
     assert(secondsText(0.42) == "0.4 s" && secondsText(200) == "3 min 20 s");
+}
+
+@("noAttachmentText: a file a log doesn't have; while it loads, that it has none so far and what to wait for")
+unittest
+{
+    import core.time : seconds;
+    import domain.document : DocumentState;
+
+    LogInfo info;
+    info.state = DocumentState(loaded: true, records: 40);
+    assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments");
+    assert(noAttachmentText(9, 2, 0, 4, info) == "log 2 has no attachment 9; its attachments: [0, 4)");
+
+    info.state = DocumentState(loadedBytes: 99, totalBytes: 100, records: 40);
+    info.elapsed = 99.seconds;
+    assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments so far: it is loading 99%, about 1 s "
+        ~ "left; log.waitLoaded() first", noAttachmentText(0, 2, 0, 0, info));
+    assert(noAttachmentText(9, 2, 0, 4, info) == "log 2 has no attachment 9 so far, its attachments: [0, 4): it is "
+        ~ "loading 99%, about 1 s left; log.waitLoaded() first", noAttachmentText(9, 2, 0, 4, info));
+
+    info.state = DocumentState(loaded: true, expectsMore: true, records: 40); // a stream that goes on
+    assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments so far: a stream sends more later: "
+        ~ "log.waitRecords(41) waits for more of it, then try again", noAttachmentText(0, 2, 0, 0, info));
+
+    info.state = DocumentState(sourceLost: true, records: 40); // lost while loading: nothing more comes
+    assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments");
 }
 
 @("sendingText: how much of a file still sending came")

@@ -2266,8 +2266,17 @@ unittest
         f.close();
     const innermost = buildDltMessage() ~ buildDltMessage() ~ buildDltMessage();
     const id = f.open("outer.dlt", nestedLog(nestedLog(innermost))).to!string;
-    const nested = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(0).openAttachment(0)`
-        ~ `.records().count();`));
+    // A log opened from a file loads on: its file is listed, its records counted, once it is loaded
+    string openedLoaded(string parent)
+    {
+        const opened = f.call(Fixture.program(`return openLogById(` ~ parent ~ `).openAttachment(0).id();`));
+        assert(!opened.isError, opened.text);
+        f.waitLoaded(valueLine(opened).to!uint);
+        return valueLine(opened);
+    }
+
+    const inner = openedLoaded(openedLoaded(id));
+    const nested = f.call(Fixture.program(`return openLogById(` ~ inner ~ `).records().count();`));
     assert(!nested.isError && valueLine(nested) == "3", nested.text);
 
     ubyte[] png = cast(ubyte[]) "\x89PNG\r\n\x1A\n".dup;
@@ -2287,9 +2296,6 @@ unittest
     import std.conv : to;
     import utils.archive.samples : gzipped;
 
-    import core.thread : Thread;
-    import core.time : MonoTime, msecs;
-
     auto f = Fixture.make("attachment_gz");
     scope (exit)
         f.close();
@@ -2298,12 +2304,7 @@ unittest
     const opened = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(0).id();`));
     assert(!opened.isError, opened.text);
     const inner = valueLine(opened);
-    const deadline = MonoTime.currTime + 3000.msecs;
-    while (!f.logs.info(inner.to!uint).state.loaded && MonoTime.currTime < deadline)
-    {
-        f.store.dispatchEvents(); // its load is followed from there
-        Thread.sleep(1.msecs);
-    }
+    f.waitLoaded(inner.to!uint);
     const counted = f.call(Fixture.program(`return openLogById(` ~ inner ~ `).records().count();`));
     assert(!counted.isError && valueLine(counted) == "2", counted.text);
 }

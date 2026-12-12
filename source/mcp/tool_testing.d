@@ -141,21 +141,29 @@ version (unittest)
         //! @returns the id of the log `name` of `bytes`, opened and loaded
         uint open(string name, const(ubyte)[] bytes)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
             import std.file : write;
             import std.path : buildPath;
 
             const path = buildPath(folder, name);
             write(path, bytes);
             const id = logs.open(path, null, owner).id.toInt;
+            waitLoaded(id);
+            return id;
+        }
+
+        //! Waits, 3 s at most, until the log `id` is loaded: its load is followed by the events of the store, which
+        //!   nothing dispatches in a test but this (a program's log.waitLoaded() would wait in vain)
+        void waitLoaded(uint id)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+
             const deadline = MonoTime.currTime + 3000.msecs;
             while (!logs.info(id).state.loaded && MonoTime.currTime < deadline)
             {
                 store.dispatchEvents();
                 Thread.sleep(1.msecs);
             }
-            return id;
         }
 
         //! @returns the id of the log `name` of `bytes`, opened, loaded and complete: every
