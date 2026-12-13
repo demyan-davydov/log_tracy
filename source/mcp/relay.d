@@ -7,7 +7,7 @@
 //! window (it restarted) or the token refused (it changed) ends the relay: the client
 //! starts the server again. The end of the input waits for the requests going on, then
 //! ends the session. A stateless request (revision 2026-07-28, its version in `_meta`) has no session: it goes apart,
-//! its headers saying its version, method and tool; the client's cancel of it, or the end of the input, closes its
+//! its headers saying its version, method and tool or task (mcp/request_meta.statelessHeaders); the client's cancel of it, or the end of the input, closes its
 //! connection; a window gone or restarted (its token changed) is looked for anew and the request sent there, the
 //! relay going on (docs/stories/mcp-stateless.md).
 module mcp.relay;
@@ -843,7 +843,7 @@ version (unittest)
     }
 }
 
-@("relay: requests of the new era go each apart, without a session, their headers saying version, method and tool")
+@("relay: requests of the new era go each apart, without a session, their headers saying version, method, tool, task")
 unittest
 {
     import std.algorithm.sorting : sort;
@@ -854,11 +854,14 @@ unittest
     });
     f.send(statelessRequest(`"server-discover-probe-1"`, "server/discover"));
     f.send(statelessRequest("1", "tools/call", `"name": "echo"`));
-    string[] ids = [parseJSON(f.receive())["id"].toString, parseJSON(f.receive())["id"].toString];
-    assert(ids.sort.release == [`"server-discover-probe-1"`, "1"], ids[0] ~ " " ~ ids[1]);
+    f.send(statelessRequest("2", "tasks/get", `"taskId": "t-1"`));
+    string[] ids = [parseJSON(f.receive())["id"].toString, parseJSON(f.receive())["id"].toString,
+        parseJSON(f.receive())["id"].toString];
+    assert(ids.sort.release == [`"server-discover-probe-1"`, "1", "2"], ids[0] ~ " " ~ ids[1]);
     assert(f.finish() == 0);
     const all = f.seen.all;
     assert(all.canFind("2026-07-28 server/discover - -") && all.canFind("2026-07-28 tools/call echo -"), all[0]);
+    assert(all.canFind("2026-07-28 tasks/get t-1 -"), "the task in Mcp-Name");
     assert(!all.any!(l => l.canFind("DELETE")), "no session to end");
 }
 

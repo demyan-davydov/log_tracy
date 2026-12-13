@@ -88,6 +88,18 @@ curl -i http://127.0.0.1:8765/mcp -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
+A client that declares the extension of tasks (`"clientCapabilities":{"extensions":{"io.modelcontextprotocol/tasks":{}}}`)
+gets a `run_script` that runs longer than 10 s by default as a task: the answer has `"resultType":"task"` and a
+`taskId`. Ask for it until its `status` is no longer `working`; a completed one carries the answer of the call in
+`result`, kept 10 minutes after the program ended by default (both trial values of `TaskSettings`) (`tasks/cancel` with the same params cancels it):
+
+```sh
+curl -i http://127.0.0.1:8765/mcp -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <token>' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tasks/get' \
+  -H 'Mcp-Name: <taskId>' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"taskId":"<taskId>","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
 Claude Code: `claude mcp add --transport http log-tracy-http
 http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"`, with the program running
 (the token changes with each run: add it again).

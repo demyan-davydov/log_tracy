@@ -6,12 +6,14 @@
 //! protocol, lists its tools and calls them; what a tool does is the tool's (a Tool of its registry).
 module mcp.session;
 
+import core.time : Duration;
 import mcp.call_journal : InvestigationStep;
 import mcp.json_rpc : ErrorCode, Message, RequestError;
 import std.json : JSONValue;
 
 import mcp.request_meta : legacyProtocolVersions, statelessProtocolVersions;
 import mcp.request_meta : RequestMeta;
+import mcp.running_calls : Call, CallObserver, RunningCalls, StartCall;
 
 //! Where a session sends its messages (responses, notifications), each one a text. Its
 //! implementation is the transport's; it may be called from any thread
@@ -21,7 +23,8 @@ interface MessageSink
     //!   response, or a notification of its progress; null for a message of no request (the
     //!   error of a message that couldn't be read). A transport with a channel per request
     //!   (HTTP) sends the message there; one with a single stream (stdio) ignores it
-    //! @param answers - the message is the response of `request`: nothing more comes for it
+    //! @param answers - the message is the response of `request` (its result, an error, or the task it became):
+    //!   nothing more comes for it
     void send(string message, const JSONValue request, bool answers);
 }
 
@@ -111,13 +114,11 @@ struct CallContext
     private JSONValue _progressToken; // null if the client asked for no progress
     private Call _call; // null: a call nobody cancels
 
-    //! @returns true once the call was cancelled (`notifications/cancelled`, the session
-    //!   ended): nobody waits for its answer any more. Any thread
+    //! @returns true once the call was cancelled (`notifications/cancelled`, tasks/cancel of the task it became, the
+    //!   session ended): nobody wants its answer any more. Any thread
     bool cancelled() const nothrow @nogc
     {
-        import core.atomic : atomicLoad;
-
-        return _call !is null && atomicLoad(_call.cancelled);
+        return _call !is null && _call.cancelled;
     }
 
     //! @returns true if the client asked to be told how far the call has got
@@ -127,13 +128,14 @@ struct CallContext
     }
 
     //! @brief Tells the client how far the call has got, if it asked to be told
-    //! (`_meta.progressToken` of the call); nothing otherwise
+    //! (`_meta.progressToken` of the call) and the call still answers its request; nothing otherwise: a task of MCP
+    //! has no progress (its statusMessage tells how long it runs)
     //! @param total - 0 if unknown
     void progress(double done, double total = 0, string message = null)
     {
         import mcp.json_rpc : notificationText;
 
-        if (_progressToken.isNull || cancelled)
+        if (_progressToken.isNull)
             return;
         JSONValue params = ["progress": JSONValue(done)];
         params["progressToken"] = _progressToken;
@@ -141,7 +143,10 @@ struct CallContext
             params["total"] = total;
         if (message.length)
             params["message"] = message;
-        _sink.send(notificationText("notifications/progress", params), _request, false);
+        const text = notificationText("notifications/progress", params);
+        if (_call is null)
+            return _sink.send(text, _request, false);
+        _call.whileAnswering({ _sink.send(text, _request, false); });
     }
 }
 
@@ -163,88 +168,57 @@ struct Tool
     //! apart from the short text of the other arguments, up to maxCode of mcp.call_journal (16 KB, cut past it with
     //! "…"). Empty: none
     string codeArgument;
+    //! The longest a call runs, if it may become a task of MCP (mcp/running_calls): a call of a client that takes
+    //! tasks that runs longer than TaskSettings.answerWithin answers by a task. Zero: it never becomes one
+    Duration taskLimit;
     //! Runs a call: `arguments` is an object (empty if none were given). Throws ToolError
     //! for a call it can't do; any other exception is an internal error of the server
     ToolResult delegate(const JSONValue arguments, CallContext context) run;
 }
 
-// A call of a tool running
-private final class Call
-{
-    shared bool cancelled;
-}
-
-//! Starts `call` to run apart from the thread of the session (its own thread by default)
-alias StartCall = void delegate(void delegate() call);
-
-//! Told of each call of a tool of a session, on the thread of the call: once it starts,
-//! before the tool runs, and once it ended (answered, or cancelled and not answered)
-interface CallObserver
-{
-    import mcp.call_journal : CallState;
-
-    //! @param key - the id of its request, as text
-    void callStarted(string key, string tool, const JSONValue arguments);
-    //! @param error - what the answer of a failed call says; of a cancelled one too, if its tool failed (the tool
-    //!   runs to its end, its answer is not sent)
-    void callEnded(string key, CallState state, string error);
-}
-
 //! @brief One MCP session (see the module): give it every message received, in order (`receive`), on one
-//! thread; it sends its answers to the sink. A call of a tool runs apart (StartCall) and its
+//! thread; it sends its answers to the sink. A call of a tool runs apart (mcp/running_calls) and its
 //! answer is sent from there: the session goes on reading messages, so a call can be
-//! cancelled (`notifications/cancelled`), and other requests are answered meanwhile. end()
-//! cancels the calls running and waits for them.
+//! cancelled (`notifications/cancelled`), and other requests are answered meanwhile. A call of a stateless request
+//! may be answered by a task of MCP instead (Tool.taskLimit), its result asked for later (tasks/get). end()
+//! cancels the calls running, those of tasks too, and waits for them.
 final class McpSession
 {
-    import core.sync.condition : Condition;
     import core.sync.mutex : Mutex;
+    import core.time : MonoTime;
 
     private ServerInfo _server;
     private Tool[] _tools;
     private MessageSink _sink;
-    private ClientInfo _client; // under _lock: read by the calls, written by receive()
-    private string _protocolVersion; // agreed in `initialize`; empty before
-    private StartCall _startCall;
-    private Mutex _lock; // over _calls, _ended and _client: the calls end on their own threads
-    private Condition _callEnded;
-    private Call[string] _calls; // running, by the text of their request id
-    private bool _ended;
-    private CallObserver _observer; // null: none
+    private ClientInfo _client; // under _clientLock: read by the calls, written by receive()
+    private string _protocolVersion; // agreed in `initialize`; empty before; written under _clientLock
+    private Mutex _clientLock;
+    private RunningCalls _calls;
 
-    //! @param startCall - runs a call of a tool apart; null: on a thread of its own
-    //! @param observer - told of the calls of tools; null: none
-    this(ServerInfo server, Tool[] tools, MessageSink sink, StartCall startCall = null, CallObserver observer = null)
+    //! @param calls - runs the calls of tools (made by the owner, with the tasks they may become); null: on threads
+    //!   of their own, no observer, tasks of their own
+    this(ServerInfo server, Tool[] tools, MessageSink sink, RunningCalls calls = null)
     {
+        import mcp.mcp_tasks : McpTasks;
+
         _server = server;
-        _observer = observer;
         _tools = tools;
         _sink = sink;
-        _startCall = startCall !is null ? startCall : (void delegate() call) {
-            import core.thread : Thread;
-
-            auto thread = new Thread(call);
-            thread.isDaemon = true; // end() waits for it; a stuck call never keeps the program from exiting
-            thread.start();
-        };
-        _lock = new Mutex;
-        _callEnded = new Condition(_lock);
+        _calls = calls !is null ? calls : new RunningCalls(new McpTasks);
+        _clientLock = new Mutex;
     }
 
-    //! @brief The session ends: cancels the calls running (they send no answer) and waits
-    //! for them to return; messages received after it are ignored
+    //! @brief The session ends: cancels the calls running (they send no answer; the tasks of those that became one
+    //! end cancelled) and waits for them to return; messages received after it are ignored
     void end()
     {
-        import core.atomic : atomicStore;
+        _calls.end();
+    }
 
-        synchronized (_lock)
-        {
-            _ended = true;
-            foreach (call; _calls)
-                atomicStore(call.cancelled, true);
-            while (_calls.length)
-                _callEnded.wait();
-        }
+    //! @returns true while a call runs or the result of a task is kept, at `now`: the session is not idle. Any thread
+    bool keepsWork(MonoTime now)
+    {
+        return _calls.keepsWork(now);
     }
 
     //! @returns true once `initialize` was answered
@@ -257,7 +231,7 @@ final class McpSession
     //!   client read. Any thread
     bool clientKnown() const
     {
-        synchronized (_lock)
+        synchronized (_clientLock)
             return clientKnownLocked;
     }
 
@@ -266,11 +240,11 @@ final class McpSession
     //!   thread
     ClientInfo client() const
     {
-        synchronized (_lock)
+        synchronized (_clientLock)
             return _client;
     }
 
-    // clientKnown, _lock held
+    // clientKnown, _clientLock held
     private bool clientKnownLocked() const pure nothrow @nogc
     {
         return initialized || _client != ClientInfo.init;
@@ -288,9 +262,8 @@ final class McpSession
     {
         import mcp.json_rpc : MessageException, MessageKind, errorText, parseMessage, responseText;
 
-        synchronized (_lock)
-            if (_ended)
-                return;
+        if (_calls.ended)
+            return;
         Message message;
         try
             message = parseMessage(text);
@@ -302,7 +275,7 @@ final class McpSession
             // `notifications/initialized` needs nothing
             if (message.method == "notifications/cancelled")
                 if (const id = memberOf(message.params, "requestId"))
-                    cancel(*id);
+                    _calls.cancel(id.toString);
             return;
         case MessageKind.response:
             return; // the server sends no requests yet
@@ -365,17 +338,46 @@ final class McpSession
             markCacheable(result);
             markComplete(result, _server.name, _server.version_);
             return result;
+        case "tasks/get":
+            auto task = _calls.tasks.get(taskIdOf(request.params), MonoTime.currTime);
+            markComplete(task, _server.name, _server.version_);
+            return task;
+        case "tasks/cancel":
+            _calls.tasks.cancel(taskIdOf(request.params), MonoTime.currTime);
+            return completeEmpty();
+        case "tasks/update": // no tool asks the client anything: nothing to take, the task is only looked for
+            _calls.tasks.ensureKnown(taskIdOf(request.params), MonoTime.currTime);
+            return completeEmpty();
         default: // ping, logging/setLevel and initialize too: the new era has none of them
             throw new RequestError(ErrorCode.methodNotFound, "Method not found in protocol version "
                 ~ statelessProtocolVersions[0] ~ ": " ~ request.method);
         }
     }
 
+    // An empty result of a stateless request, marked complete
+    private JSONValue completeEmpty()
+    {
+        import mcp.request_meta : markComplete;
+
+        JSONValue result = JSONValue(string[string].init);
+        markComplete(result, _server.name, _server.version_);
+        return result;
+    }
+
+    // The task a request of tasks/* names; throws RequestError for none
+    private string taskIdOf(const JSONValue params)
+    {
+        const id = stringOf(params, "taskId");
+        if (!id.length)
+            throw new RequestError(ErrorCode.invalidParams, "Missing the taskId");
+        return id;
+    }
+
     // The client a stateless request names, kept if none is known yet: what the user sees of the session
     // doesn't change with every request
     private void noteClient(in RequestMeta meta)
     {
-        synchronized (_lock)
+        synchronized (_clientLock)
             if (!clientKnownLocked)
                 _client = ClientInfo(meta.clientName, meta.clientVersion);
     }
@@ -387,7 +389,7 @@ final class McpSession
         const asked = stringOf(params, "protocolVersion");
         if (asked.length == 0)
             throw new RequestError(ErrorCode.invalidParams, "initialize needs the protocolVersion of the client");
-        synchronized (_lock)
+        synchronized (_clientLock)
         {
             _protocolVersion = legacyProtocolVersions.canFind(asked) ? asked : legacyProtocolVersions[0];
             if (const info = memberOf(params, "clientInfo"))
@@ -426,84 +428,58 @@ final class McpSession
     }
 
     // Starts a call of a tool apart; its answer is sent once it returns, unless cancelled; that of a stateless request
-    // (`meta` read from it; RequestMeta.init for a request of a legacy session) marked complete. Throws RequestError for
-    // a wrong call, answered here
+    // (`meta` read from it; RequestMeta.init for a request of a legacy session) marked complete, and a call of a
+    // client that takes tasks may become one (Tool.taskLimit). Throws RequestError for a wrong call, answered here
     private void startToolCall(ref const Message request, in RequestMeta meta)
     {
-        import core.atomic : atomicLoad;
         import mcp.json_rpc : errorText, responseText;
+        import mcp.running_calls : CallError, CallOutcome, CallResponder;
 
         CallContext context;
         const tool = toolOf(request.params, context);
         JSONValue arguments = argumentsOf(request.params);
-        const key = request.id.toString;
-        auto call = new Call;
-        synchronized (_lock)
-        {
-            if (_ended) // ended since receive() looked: end() won't wait for it
-                return;
-            if (key in _calls)
-                throw new RequestError(ErrorCode.invalidRequest, "A request with the id " ~ key ~ " is still running");
-            _calls[key] = call;
-        }
-        // In a cleanup: plain calls only (ldc for Windows breaks on a synchronized block there)
-        void countOut() nothrow
-        {
-            _lock.lock_nothrow();
-            _calls.remove(key);
-            try
-                _callEnded.notifyAll();
-            catch (Exception)
-            {
-                // never: a condition signals or fails with an Error
-            }
-            _lock.unlock_nothrow();
-        }
-
-        context._call = call;
-        const stateless = meta.stateless;
         JSONValue id = request.id;
+        auto call = _calls.begin(id.toString, meta.wantsTasks ? tool.taskLimit : Duration.zero, CallResponder(
+            (ref const CallOutcome outcome) {
+                _sink.send(outcome.error.isNull ? responseText(id, outcome.result)
+                    : errorText(id, outcome.error.get.code, outcome.error.get.message), id, true);
+            },
+            (JSONValue task) {
+                import mcp.request_meta : markTask;
+
+                markTask(task, _server.name, _server.version_);
+                _sink.send(responseText(id, task), id, true);
+            }));
+        if (call is null) // the session ended since receive() looked
+            return;
+        context._call = call;
         context._request = id;
-        scope (failure)
-            countOut(); // the call didn't start
-        _startCall(() {
-            import mcp.call_journal : CallState;
+        const stateless = meta.stateless;
+        _calls.run(call, tool.name, arguments, () {
             import mcp.request_meta : markComplete;
 
-            scope (exit)
-                countOut(); // whatever happens, an Error too: end() waits for it
-            if (_observer !is null)
-                _observer.callStarted(key, tool.name, arguments);
-            string response;
+            CallOutcome outcome;
             ToolResult result;
             try
             {
                 auto answer = callTool(tool, arguments, context, result);
                 if (stateless)
                     markComplete(answer, _server.name, _server.version_);
-                response = responseText(id, answer);
+                // Written whole once here, on purpose, and the text dropped: a result that can't be written (NaN,
+                // or whatever JSON can't hold) fails here, where it is still an error of the call, not where it is
+                // sent, or later in every tasks/get of the task it became. The cost is one more writing of an answer
+                // of at most answerBudget characters a call
+                cast(void) answer.toString;
+                outcome.result = answer;
             }
             catch (Exception e) // a result JSON can't hold (NaN), a bug of the server
             {
                 result = ToolResult("Internal error of the server: " ~ e.msg, JSONValue(null), true);
-                response = errorText(id, ErrorCode.internalError, result.text);
+                outcome.error = CallError(ErrorCode.internalError, result.text);
             }
-            const cancelled = atomicLoad(call.cancelled);
-            if (!cancelled) // a cancelled request is not answered (MCP)
-                _sink.send(response, id, true);
-            if (_observer !is null)
-                _observer.callEnded(key, cancelled ? CallState.cancelled : result.isError ? CallState.failed
-                    : CallState.done, result.isError ? result.text : null);
+            outcome.failure = result.isError ? result.text : null;
+            return outcome;
         });
-    }
-
-    private void cancel(const JSONValue requestId)
-    {
-        import core.atomic : atomicStore;
-
-        synchronized (_lock)
-            if (auto call = requestId.toString in _calls)
-                atomicStore(call.cancelled, true);
     }
 
     // The tool a call names, and its context; throws RequestError for a wrong one
@@ -588,6 +564,7 @@ private string stringOf(const ref JSONValue json, string name)
 
 version (unittest)
 {
+    import mcp.mcp_tasks : McpTasks;
     import std.functional : toDelegate;
 
     private final class Collector : MessageSink
@@ -651,7 +628,7 @@ version (unittest)
     // A session with two tools: `echo` (read-only, with an output schema) answers its
     // argument `text`, tells progress and fails as asked; `save` changes something
     private McpSession testSession(Collector sink, void delegate(void delegate()) startCall = toDelegate(&inline),
-        CallObserver observer = null)
+        CallObserver observer = null, Alarms alarms = null, McpTasks tasks = null)
     {
         import std.functional : toDelegate;
         import std.json : parseJSON;
@@ -679,7 +656,7 @@ version (unittest)
         };
         Tool wait = {
             name: "wait", description: "Waits until the test lets it go, or its call is cancelled",
-            inputSchema: parseJSON(`{"type": "object"}`),
+            inputSchema: parseJSON(`{"type": "object"}`), taskLimit: 1.minutes,
             run: (const JSONValue arguments, CallContext context) {
                 import core.atomic : atomicLoad, atomicStore;
                 import core.thread : Thread;
@@ -698,8 +675,8 @@ version (unittest)
             annotations: ToolAnnotations(false, true, false),
             run: (const JSONValue arguments, CallContext context) => ToolResult("saved"),
         };
-        return new McpSession(ServerInfo("log-tracy", "1.2.3", "Logs by number."), [echo, save, wait], sink, startCall,
-            observer);
+        return new McpSession(ServerInfo("log-tracy", "1.2.3", "Logs by number."), [echo, save, wait], sink,
+            new RunningCalls(tasks !is null ? tasks : new McpTasks, startCall, observer, alarms));
     }
 
     private void initialize(McpSession session, Collector sink)
@@ -1137,21 +1114,37 @@ unittest
     import mcp.call_journal : CallState;
     import std.conv : to;
 
+    // Names each call by the order the observer first heard of it: #1, #2 (its key is a number of its own)
     static final class Observer : CallObserver
     {
         string[] told;
+        string[] keys;
         Collector sink;
 
         void callStarted(string key, string tool, const JSONValue arguments)
         {
             synchronized (this)
-                told ~= "start " ~ key ~ " " ~ tool ~ " " ~ arguments.toString ~ " answers " ~ sink.messages.length.to!string;
+                told ~= "start " ~ name(key) ~ " " ~ tool ~ " " ~ arguments.toString ~ " answers "
+                    ~ sink.messages.length.to!string;
         }
 
         void callEnded(string key, CallState state, string error)
         {
             synchronized (this)
-                told ~= "end " ~ key ~ " " ~ state.to!string ~ (error.length ? " " ~ error : "");
+                told ~= "end " ~ name(key) ~ " " ~ state.to!string ~ (error.length ? " " ~ error : "");
+        }
+
+        private string name(string key)
+        {
+            import std.algorithm.searching : countUntil;
+
+            auto index = keys.countUntil(key);
+            if (index < 0)
+            {
+                keys ~= key;
+                index = keys.length - 1;
+            }
+            return "#" ~ (index + 1).to!string;
         }
     }
 
@@ -1164,19 +1157,21 @@ unittest
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "fail"}}}`);
     session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope"}}`); // never started
     session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "ping"}`);
-    assert(observer.told == [`start 1 echo {"text":"hi"} answers 0`, "end 1 done",
-        `start 2 echo {"text":"fail"} answers 1`, "end 2 failed no log with id 7; open logs: 3, 5"], observer.told.to!string);
+    assert(observer.told == [`start #1 echo {"text":"hi"} answers 0`, "end #1 done",
+        `start #2 echo {"text":"fail"} answers 1`, "end #2 failed no log with id 7; open logs: 3, 5"],
+        observer.told.to!string);
 
     atomicStore(waitOver, false);
     atomicStore(waitSawCancel, false);
     auto apart = testSession(sink, null, observer);
     initialize(apart, sink);
     observer.told = null;
+    observer.keys = null;
     apart.receive(`{"jsonrpc": "2.0", "id": "w", "method": "tools/call", "params": {"name": "wait"}}`);
     apart.receive(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "w"}}`);
     apart.end();
     synchronized (observer)
-        assert(observer.told.length == 2 && observer.told[1] == `end "w" cancelled`, observer.told.to!string);
+        assert(observer.told.length == 2 && observer.told[1] == `end #1 cancelled`, observer.told.to!string);
 }
 
 @("McpSession: end cancels the calls running, waits for them, and takes no message after it")
@@ -1237,6 +1232,150 @@ unittest
     while (!atomicLoad(ended) && MonoTime.currTime < deadline)
         Thread.sleep(1.msecs);
     assert(atomicLoad(ended));
+}
+
+version (unittest)
+{
+    import core.time : Duration, minutes;
+    import utils.alarms : Alarms, ManualAlarms;
+
+    // A stateless request `method` (`id` its id as JSON) with `params` (members, no braces) of a client that takes
+    // tasks
+    private string taskRequest(string id, string method, string params)
+    {
+        return `{"jsonrpc": "2.0", "id": ` ~ id ~ `, "method": "` ~ method ~ `", "params": {` ~ params
+            ~ (params.length ? ", " : "") ~ statelessMeta ~ `}}`;
+    }
+
+    // Asks for the task `taskId` till its status is not `working` (up to 3 s): @returns its last tasks/get
+    private JSONValue taskEnded(McpSession session, Collector sink, string taskId)
+    {
+        import core.thread : Thread;
+        import core.time : MonoTime, msecs, seconds;
+
+        const deadline = MonoTime.currTime + 3.seconds;
+        for (;;)
+        {
+            session.receive(taskRequest(`"g"`, "tasks/get", `"taskId": "` ~ taskId ~ `"`));
+            auto got = sink.take(1)[0];
+            if ("error" in got.object || got["result"]["status"].str != "working" || MonoTime.currTime > deadline)
+                return got;
+            Thread.sleep(1.msecs);
+        }
+    }
+}
+
+@("McpSession: a call that may become a task, of a client that takes tasks, becomes one once it runs too long")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    atomicStore(waitOver, false);
+    auto sink = new Collector;
+    auto alarms = new ManualAlarms;
+    auto session = testSession(sink, null, null, alarms);
+    session.receive(taskRequest("8", "tools/call", `"name": "wait"`));
+    assert(alarms.fire() == 1, "the call is given its time");
+    auto created = sink.take(1);
+    assert(created.length == 1 && created[0]["id"].integer == 8, "its request answered at once by the task");
+    auto task = created[0]["result"];
+    assert(task["resultType"].str == "task" && task["status"].str == "working", task.toString);
+    const taskId = task["taskId"].str;
+    assert(taskId.length >= 32 && task["ttlMs"].integer > 0 && task["pollIntervalMs"].integer > 0);
+
+    session.receive(taskRequest("8", "tools/call", `"name": "echo", "arguments": {"text": "again"}`));
+    auto again = sink.take(1);
+    assert(again.length == 1 && again[0]["result"]["content"][0]["text"].str == "said: again",
+        "its request id is free: " ~ (again.length ? again[0].toString : ""));
+    session.receive(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 8}}`);
+
+    atomicStore(waitOver, true);
+    auto ended = taskEnded(session, sink, taskId)["result"];
+    assert(ended["status"].str == "completed", "notifications/cancelled doesn't reach a task: " ~ ended.toString);
+    assert(ended["resultType"].str == "complete" && ended["result"]["content"][0]["text"].str == "waited");
+    session.end();
+}
+
+@("McpSession: a call is answered by itself for a client that takes no tasks, or a tool that never becomes one")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    atomicStore(waitOver, true); // the call runs on this thread: it returns at once
+    auto sink = new Collector;
+    auto alarms = new ManualAlarms;
+    auto session = testSession(sink, toDelegate(&inline), null, alarms);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "wait", "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}}`);
+    session.receive(taskRequest("2", "tools/call", `"name": "echo", "arguments": {"text": "hi"}`));
+    assert(alarms.fire() == 0, "no call given a time to become a task");
+    assert(sink.take().length == 2, "both answered by themselves");
+}
+
+@("McpSession: tasks/cancel cancels the call of a task, which ends cancelled; tasks/update is acknowledged")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+
+    atomicStore(waitOver, false);
+    atomicStore(waitSawCancel, false);
+    auto sink = new Collector;
+    auto alarms = new ManualAlarms;
+    auto session = testSession(sink, null, null, alarms);
+    session.receive(taskRequest("1", "tools/call", `"name": "wait"`));
+    alarms.fire();
+    const taskId = sink.take(1)[0]["result"]["taskId"].str;
+    session.receive(taskRequest("2", "tasks/update", `"taskId": "` ~ taskId ~ `", "inputResponses": {}`));
+    session.receive(taskRequest("3", "tasks/cancel", `"taskId": "` ~ taskId ~ `"`));
+    auto acks = sink.take(2);
+    foreach (ack; acks)
+        assert(ack["result"]["resultType"].str == "complete" && ack["result"].object.length == 2, ack.toString);
+    auto ended = taskEnded(session, sink, taskId)["result"];
+    assert(ended["status"].str == "cancelled" && "result" !in ended.object, ended.toString);
+    assert(atomicLoad(waitSawCancel));
+    session.end();
+}
+
+@("McpSession: tasks/get, tasks/cancel, tasks/update of a task it doesn't know are refused; a legacy session has none")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    foreach (method; ["tasks/get", "tasks/cancel", "tasks/update"])
+    {
+        session.receive(taskRequest("1", method, `"taskId": "no-such"`));
+        session.receive(taskRequest("2", method, ``));
+        foreach (refused; sink.take())
+            assert(refused["error"]["code"].integer == ErrorCode.invalidParams, method ~ ": " ~ refused.toString);
+    }
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tasks/get", "params": {"taskId": "x"}}`);
+    assert(sink.take()[0]["error"]["code"].integer == ErrorCode.methodNotFound);
+}
+
+@("McpSession: end cancels the call of a task and waits for it; the task ends cancelled; keepsWork while it runs")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : MonoTime;
+    import mcp.mcp_tasks : McpTasks;
+
+    atomicStore(waitOver, false);
+    atomicStore(waitSawCancel, false);
+    auto sink = new Collector;
+    auto alarms = new ManualAlarms;
+    auto tasks = new McpTasks;
+    auto session = testSession(sink, null, null, alarms, tasks);
+    assert(!session.keepsWork(MonoTime.currTime));
+    session.receive(taskRequest("1", "tools/call", `"name": "wait"`));
+    alarms.fire();
+    const taskId = sink.take(1)[0]["result"]["taskId"].str;
+    assert(session.keepsWork(MonoTime.currTime), "a call that became a task runs");
+    session.end();
+    assert(atomicLoad(waitSawCancel), "cancelled, and waited for");
+    assert(tasks.get(taskId, MonoTime.currTime)["status"].str == "cancelled");
 }
 
 @("notedResult: the lines of the text besides its rows are the notes of the data; addNote adds one")

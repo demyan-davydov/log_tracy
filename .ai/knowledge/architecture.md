@@ -76,7 +76,7 @@ ptable  ←  ptable_text  ←  ui
   uses PCRE2; no `std.regex` left in `source/`),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), a 64-bit hash of a
-  stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), steps of time from an origin
+  stream (`utils/hash64`), actions run later at their time on one thread (`utils/alarms`), counts by group without the GC (`utils/group_table`), steps of time from an origin
   rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a time in
   nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic
   of times saturated at the ends of long (`utils/saturated`: the steps, the clock of the record
@@ -598,7 +598,22 @@ ptable  ←  ptable_text  ←  ui
   library lost the input. `mcp/headless` runs either without a window
   (`serveHeadless`, `serveHttp` over `McpServer`) on one loop of the store's thread. A call of a tool runs apart (its
   own thread by default) and sends its answer from there: the session goes on reading, so
-  a cancel of the client reaches it (`CallContext.cancelled`). The logs of a session
+  a cancel of the client reaches it (`CallContext.cancelled`). The life of the calls is
+  `mcp/running_calls.RunningCalls` (made by the owner of the session and given to `McpSession`): one registry of the
+  calls running, the fate of each (`CallFate`: answering its request, cancelled, a task, its task cancelled,
+  answered; each change one compare-and-swap), `end` (cancel all, wait), `keepsWork`; the session makes and marks
+  the answers (`CallResponder`; a task by `request_meta.markTask`), a message to a request (progress) goes only while
+  its call still answers it (`Call.whileAnswering`). A call of a client that takes
+  tasks of MCP (the extension io.modelcontextprotocol/tasks of revision 2026-07-28 in its `_meta`, a request
+  without a session) of a tool that may become one (`Tool.taskLimit`: run_script, its turn and program) and that
+  gives no answer within `TaskSettings.answerWithin` becomes a task: its request is answered by the task at once,
+  the id of the request is free again (notifications/cancelled doesn't reach a task), its answer goes to
+  `mcp/mcp_tasks.McpTasks` (the records of the tasks alone, no thread, its clocks parameters; an unguessable id;
+  a result kept `TaskSettings.keep` after the call ends, at most `maxEnded`), asked for by tasks/get, cancelled by
+  tasks/cancel. The time of a call is given by `utils/alarms` (one thread for the calls of a session, made by
+  the first; a test runs the alarms itself). A task has no progress: its `statusMessage` tells how long it runs.
+  The tasks are those of the session: ending it (the user, idle, the server) ends them; an HTTP session is not idle
+  while its MCP session keeps work (`Served.keepsWork`: a call running, a result kept). The logs of a session
   (`mcp/logs.SessionLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
   stream going on (`goesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
   are held in the `DocumentStore` through a `StoreThread`: only holding and short reads of a
@@ -614,7 +629,7 @@ ptable  ←  ptable_text  ←  ui
   `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. What the user sees of a
   session is its `mcp/session_status.SessionStatus` (client, logs, calls running, the journal
   of its calls, its findings, why it ended), kept up to date by `LogSession` from the threads
-  of its calls under a leaf lock: `McpSession` tells a `CallObserver` of each call on the
+  of its calls under a leaf lock: `RunningCalls` tells a `CallObserver` of each call, by the call's own number, on the
   call's thread (started before the tool runs, ended done, failed or cancelled), the journal
   is `mcp/call_journal.CallJournal` (the last 200 to 250 calls: past 250 the oldest go at once, down to 200, so the window lays out its top anew once
   in 50 calls; the arguments as a short line by
@@ -645,8 +660,8 @@ ptable  ←  ptable_text  ←  ui
   session taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
   admitted at once (`maxRuns`; up to 2 more while runs wait for a log: `AgentScans.maxWaiting`, above): its program is
   a run of its own, its call waiting; a scan of a run takes a turn per portion, so a short question doesn't wait for a
-  long scan. No call goes on in the background: what does not end in the call's time answers an error (MCP tasks of
-  the protocol, later: `docs/backlog.md`).
+  long scan. A call goes on past its request only as a task of MCP, for a client that takes them (above); for any
+  other, what does not end in the call's time answers an error.
 
   `mcp/log_session.LogSession` makes the parts of one session (`SessionStore`, `IdHistory`, `SessionTabs`, then
   `SessionLogs` given them, then `Investigations` given `SessionLogs.release` and `releaseOne`) and ends them in order (refuse

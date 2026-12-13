@@ -31,7 +31,20 @@ struct RequestMeta
     {
         return protocolVersion.length != 0;
     }
+
+    //! @returns true if the client of the request takes an answer as a task of MCP (the extension
+    //!   tasksExtension among its capabilities); a request of a legacy session never does
+    bool wantsTasks() const
+    {
+        if (!stateless)
+            return false;
+        const extensions = memberOf(capabilities, "extensions");
+        return extensions && memberOf(*extensions, tasksExtension) !is null;
+    }
 }
+
+//! The extension of MCP that answers a call later, as a task (tasks/get): the name a client and the server declare
+enum string tasksExtension = "io.modelcontextprotocol/tasks";
 
 //! The keys of `_meta` of a stateless request and its result
 private enum
@@ -56,14 +69,21 @@ string statelessVersion(const JSONValue params)
 }
 
 //! @returns the headers of HTTP a stateless request of `method` with `params`, of the version `version_`, carries:
-//!   its version, its method and, for tools/call, the tool (if it names one). The relay sends them; the transport
-//!   checks a request against them
+//!   its version, its method and, for tools/call, the tool (if it names one), for tasks/get, tasks/cancel and
+//!   tasks/update the task (taskId). The relay sends them; the transport checks a request against them
 string[2][] statelessHeaders(string version_, string method, const JSONValue params)
 {
     string[2][] headers = [["MCP-Protocol-Version", version_], ["Mcp-Method", method]];
     if (method == "tools/call")
+    {
         if (const tool = stringOf(params, "name"))
             headers ~= ["Mcp-Name", tool];
+    }
+    else if (method == "tasks/get" || method == "tasks/cancel" || method == "tasks/update")
+    {
+        if (const task = stringOf(params, "taskId"))
+            headers ~= ["Mcp-Name", task];
+    }
     return headers;
 }
 
@@ -108,6 +128,7 @@ JSONValue discoverResult(string name, string version_, string instructions)
 {
     JSONValue result = ["supportedVersions": JSONValue(statelessProtocolVersions.dup)];
     result["capabilities"] = ["tools": JSONValue(string[string].init)];
+    result["capabilities"]["extensions"] = [tasksExtension: JSONValue(string[string].init)];
     if (instructions.length)
         result["instructions"] = instructions;
     markCacheable(result);
@@ -122,6 +143,14 @@ void markComplete(ref JSONValue result, string name, string version_)
     JSONValue meta = memberOf(result, "_meta") ? result["_meta"] : JSONValue(string[string].init);
     meta[serverKey] = ["name": name, "version": version_];
     result["_meta"] = meta;
+}
+
+//! @brief Marks `result`, the fields of a task of MCP (mcp/mcp_tasks), as the answer of a call by its task, of the
+//! server named `name`, `version_`
+void markTask(ref JSONValue result, string name, string version_)
+{
+    markComplete(result, name, version_);
+    result["resultType"] = "task";
 }
 
 //! @brief Adds to `result` (a list) how long a client may keep it and that it is the client's own
@@ -270,6 +299,40 @@ unittest
         "a version it doesn't speak is still one: requestMeta refuses it");
     assert(statelessVersion(paramsOf(`{"progressToken": 3}`)) is null);
     assert(statelessVersion(JSONValue(null)) is null);
+}
+
+@("statelessHeaders: the task for tasks/get, tasks/cancel and tasks/update")
+unittest
+{
+    foreach (method; ["tasks/get", "tasks/cancel", "tasks/update"])
+        assert(statelessHeaders("2026-07-28", method, parseJSON(`{"taskId": "t-1"}`))
+            == [["MCP-Protocol-Version", "2026-07-28"], ["Mcp-Method", method], ["Mcp-Name", "t-1"]], method);
+    assert(statelessHeaders("2026-07-28", "tasks/get", parseJSON(`{}`)).length == 2, "no task named");
+}
+
+@("RequestMeta.wantsTasks: the extension of tasks among the capabilities of the client")
+unittest
+{
+    assert(requestMeta(paramsOf(claudeMeta)).wantsTasks);
+    foreach (capabilities; [`{}`, `{"extensions": {}}`, `{"extensions": 1}`, `{"extensions": {"other": {}}}`])
+        assert(!requestMeta(paramsOf(`{"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": ` ~ capabilities ~ `}`)).wantsTasks, capabilities);
+    assert(!RequestMeta.init.wantsTasks, "a request of a legacy session");
+}
+
+@("markTask: a result of the kind task, naming the server")
+unittest
+{
+    JSONValue task = ["taskId": "t"];
+    markTask(task, "log-tracy", "1.2.3");
+    assert(task["resultType"].str == "task" && task["_meta"][serverKey]["name"].str == "log-tracy");
+}
+
+@("discoverResult: the extension of tasks declared")
+unittest
+{
+    const result = discoverResult("log-tracy", "1.2.3", null);
+    assert(result["capabilities"]["extensions"]["io.modelcontextprotocol/tasks"].object.length == 0);
 }
 
 @("statelessHeaders: the version and the method; the tool for tools/call only")

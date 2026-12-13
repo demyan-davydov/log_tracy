@@ -8,16 +8,19 @@
 //! (docs/stories/mcp-stateless.md).
 module mcp.log_session;
 
+import core.time : MonoTime;
 import domain.document_store : DocumentStore;
 import mcp.agent_scans : AgentScans;
 import mcp.app_state : AppState;
 import mcp.findings : Finding, Findings;
 import mcp.logs : OpenDocument, SessionLogs;
+import mcp.mcp_tasks : TaskSettings;
 import mcp.run_script : ScriptSettings;
 import mcp.investigations : Investigations;
 import mcp.investigation_fields : InvestigationFields;
 import mcp.store_thread : StoreThread;
-import mcp.session : CallObserver, McpSession, MessageSink, ServerInfo, StartCall;
+import mcp.running_calls : CallObserver, StartCall;
+import mcp.session : McpSession, MessageSink, ServerInfo;
 import mcp.session_status : SessionStatus;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
@@ -34,6 +37,7 @@ struct LogServer
     immutable(TimeZone) zone; // of the times of the answers
     AppState state; // of the app, with the tabs of the window, while the user shares it; null: none
     ScriptSettings script; // what the programs of run_script run under
+    TaskSettings tasks; // how a call that runs long answers a client that takes tasks of MCP
     // The folder of the folders of the processes where the files sent in logs opened as logs are written
     // (mcp/attachment_files); null: no session opens them
     string attachmentsRoot;
@@ -142,15 +146,26 @@ final class LogSession
         }
         auto tools = tabTools(_logs)
             ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, _investigations, server.home) ~ investigationTools(_logs, _investigations);
-        _session = new McpSession(server.info, tools, sink, startCall,
-            status !is null ? new StatusCalls(status, tools) : null);
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, _investigations, server.home, server.tasks)
+            ~ investigationTools(_logs, _investigations);
+        import mcp.mcp_tasks : McpTasks;
+        import mcp.running_calls : RunningCalls;
+
+        // The tasks of MCP the calls become are the session's for now: a session ends them with it
+        _session = new McpSession(server.info, tools, sink, new RunningCalls(new McpTasks(server.tasks), startCall,
+            status !is null ? new StatusCalls(status, tools) : null));
     }
 
     //! @brief Handles one message received; on one thread, in order
     void receive(const(char)[] message)
     {
         _session.receive(message);
+    }
+
+    //! @returns true while a call runs or the result of a task of MCP is kept, at `now`: not idle. Any thread
+    bool keepsWork(MonoTime now)
+    {
+        return _session.keepsWork(now);
     }
 
     // The calls of the session to its status: the text of the arguments is made on the

@@ -1,6 +1,7 @@
 //! HttpSession: a session of the Streamable HTTP transport (mcp/http_transport), between the MCP session it feeds and
 //! the POSTs waiting for their answers. It hands each message the MCP session sends to the request it belongs to (its
-//! channel), where the thread of that POST waits for it; it knows when it was last busy (idle) and ends its MCP
+//! channel), where the thread of that POST waits for it; it knows when a request of it last waited, and whether its
+//! MCP session keeps work (a call running, the result of a task of MCP kept), so when it is idle; it ends its MCP
 //! session once.
 module mcp.http_session;
 
@@ -9,11 +10,16 @@ import mcp.session : MessageSink;
 import mcp.session_status : SessionEnd;
 import std.json : JSONValue;
 
-//! One session as a transport feeds it: every message received, in order; its end, and why
+//! One session as a transport feeds it: every message received, in order; its end, and why; and asks it whether it
+//! is idle
 struct Served
 {
     void delegate(const(char)[] message) receive;
     void delegate(SessionEnd why) end;
+    //! @returns true while it has work at `now`: a call runs (a call that became a task of MCP too), or the result
+    //!   of a task is kept (McpSession.keepsWork); the requests waiting the transport counts itself. null: never.
+    //!   Any thread
+    bool delegate(MonoTime now) keepsWork;
 }
 
 //! Why a request waiting gets no answer any more
@@ -127,11 +133,15 @@ final class HttpSession : MessageSink
         _lock.unlock_nothrow();
     }
 
-    // True if no request of it waits and none ended in `limit` before `now`
+    // True if no request of it waits, none ended in `limit` before `now`, and its MCP session keeps no work: idle is
+    // counted from its last request, so one whose limit passed while it kept work is idle once its work is done.
+    // Its MCP session is asked outside the lock
     bool idle(Duration limit, MonoTime now)
     {
         synchronized (_lock)
-            return _channels.length == 0 && now - _active >= limit;
+            if (_channels.length != 0 || now - _active < limit)
+                return false;
+        return served.keepsWork is null || !served.keepsWork(now);
     }
 
     //! @brief Waits for the next messages of the request `key`, its answer, or that none comes, at most `upTo`
@@ -236,4 +246,19 @@ unittest
     session.abandon("2", Gone.cancelled);
     const cancelled = session.wait("2");
     assert(cancelled.messages.length == 0 && cancelled.gone == Gone.cancelled && !cancelled.timedOut);
+}
+
+@("HttpSession: idle once no request waits for the limit and its MCP session keeps no work; counted from the last request")
+unittest
+{
+    import core.time : hours, minutes;
+
+    auto session = new HttpSession("s");
+    MonoTime workUntil;
+    session.served = Served((const(char)[] message) {}, (SessionEnd why) {}, (MonoTime now) => now < workUntil);
+    const start = MonoTime.currTime;
+    workUntil = start + 3.hours; // a task of MCP runs, then its result is kept
+    assert(!session.idle(1.hours, start + 2.hours), "it keeps work");
+    assert(session.idle(1.hours, start + 3.hours), "its work done, idle at once: its limit passed meanwhile");
+    assert(!session.idle(1.hours, start + 59.minutes), "counted from its last request");
 }

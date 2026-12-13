@@ -17,7 +17,8 @@ struct McpServerSettings
 {
     ushort port; /// 0: any free one (McpServer.port tells which)
     string token; /// what every request must carry (`Authorization: Bearer`), not empty
-    Duration idleLimit = 1.hours; /// a session without requests this long ends
+    /// a session without requests this long ends, once no call of it runs and no result of a task is kept
+    Duration idleLimit = 1.hours;
     Duration idleCheck = 1.minutes; /// how often the idle sessions are looked for
     uint firstSession = 1; /// the number of its first session: those of a server before keep theirs
 }
@@ -95,7 +96,7 @@ final class McpServer
                 status.ended(why);
                 if (why == SessionEnd.refused && forget(number) && changed !is null)
                     changed();
-            });
+            }, &session.keepsWork);
         }, settings.token, null, log);
         _http = http;
         try

@@ -22,6 +22,7 @@ import mcp.log_zones : GivenZone;
 import mcp.investigations : quoted, Investigations, InvestigationRun, investigationNameSchema;
 import std.typecons : Nullable;
 import mcp.investigation_fields : InvestigationFields;
+import mcp.mcp_tasks : TaskSettings;
 import mcp.session : Tool, ToolResult;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
@@ -49,9 +50,10 @@ enum size_t maxValueChars = 20_000;
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
 //!   what its programs keep between calls in `investigations`: the investigations of the session, their fields and zones of files; `home`, the
-//!   folder ~/ of a path stands for (openLog, mcp/arguments.resolvePath)
+//!   folder ~/ of a path stands for (openLog, mcp/arguments.resolvePath). A call may become a task of MCP, for the
+//!   time of its turn and its program (Tool.taskLimit); its description tells how, by `tasks`: those of the session
 Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
-    Investigations investigations, string home = null)
+    Investigations investigations, string home, TaskSettings tasks)
 {
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
@@ -59,7 +61,7 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
     auto runner = new ScriptRunner(logs, scans, zone, settings, investigations, home);
     Tool tool = {
         name: "run_script", title: "Run a program over logs",
-        description: description(settings.time, settings.limits.tableRows),
+        description: description(settings.time, settings.limits.tableRows, tasks),
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "investigation": ` ~ investigationNameSchema("The investigation the program runs in (create_investigation): its fields are the program's investigation")
                 ~ `,
@@ -96,14 +98,16 @@ Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, 
             "notes": {"type": "array", "items": {"type": "string"}}}}`),
         investigationArgument: "investigation",
         codeArgument: "script",
+        taskLimit: settings.queue + settings.time,
         annotations: ToolAnnotations(false, false, false),
         run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled),
     };
     return tool;
 }
 
-// What the model is told of the tool: its calls, with the time a program has
-private string description(Duration time, size_t tableRows)
+// What the model is told of the tool: its calls, with the time a program has, and how a call that runs long answers
+// a client that takes tasks of MCP (`tasks`)
+private string description(Duration time, size_t tableRows, TaskSettings tasks)
 {
     import std.format : format;
 
@@ -116,7 +120,11 @@ private string description(Duration time, size_t tableRows)
         ~ "question, branch inside it and return everything you need at once ({total: s.count(), first: s.at(0), "
         ~ "top: s.topMessages(5)}); return when your judgement is needed. Calls are "
         ~ "synchronous, no await; no network or console, and no files but the logs it opens. "
-        ~ format!"It runs for %s at most, sharing the threads of the scans with the programs of all agents.\n"(timeText(time))
+        ~ format!"It runs for %s at most, sharing the threads of the scans with the programs of all agents. "(
+            timeText(time))
+        ~ format!"If your client takes tasks of MCP, a call that runs longer than %s answers by a task (tasks/get); "(
+            timeText(tasks.answerWithin))
+        ~ format!"its result is kept %s after it ends.\n"(timeText(tasks.keep))
         ~ "  openLog(\"/path/a.dlt\")      opens a log file of this machine, its format detected, ~/ for the home "
         ~ "folder; openLog(path, \"text\") in the format of that id (a format list_tabs or the answer of a log names). "
         ~ "The log is the investigation's from then on, until close_log or close_investigation: keep it in a field "
@@ -1384,7 +1392,23 @@ unittest
     auto f = Fixture.make("description");
     scope (exit)
         f.close();
-    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations).description.canFind("10 minutes at most"));
+    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init)
+        .description.canFind("10 minutes at most"));
+}
+
+@("runScriptTool: a call may become a task of MCP for its turn and its program; the description says how")
+unittest
+{
+    import mcp.mcp_tasks : TaskSettings;
+
+    auto f = Fixture.make("task");
+    scope (exit)
+        f.close();
+    ScriptSettings settings;
+    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations, null, TaskSettings.init);
+    assert(tool.taskLimit == settings.queue + settings.time);
+    assert(tool.description.canFind("runs longer than 10 s answers by a task")
+        && tool.description.canFind("its result is kept 10 minutes after it ends"), tool.description);
 }
 
 @("run_script: its description tells the investigation, its fields and slice")
@@ -1393,7 +1417,7 @@ unittest
     auto f = Fixture.make("description_values");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     assert(tool.investigationArgument == "investigation", "its investigation named for the journal of the window");
     foreach (word; ["create_investigation", "investigation.errors = ", "delete investigation.", ".slice(", "list_investigations", "close_investigation", "close_log"])
         assert(tool.description.canFind(word), word);
@@ -1409,7 +1433,7 @@ unittest
     auto f = Fixture.make("description_boot");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     foreach (word; ["timestamp of DLT", `where(col("ecu")`, "JSON.stringify"])
         assert(tool.description.canFind(word), word);
 }
@@ -1728,7 +1752,7 @@ unittest
     auto f = Fixture.make("description_stage4");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "firstBootTimeMs()", "isTimeComparable(", ".at(",
             ".materialize(", "milliseconds"])
         assert(tool.description.canFind(word), word);
@@ -1740,7 +1764,7 @@ unittest
     auto f = Fixture.make("description_sets");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     foreach (word; [".first(", ".last(", ".union(", ".intersection(", ".difference(", ".after(", ".before(",
             ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "[from, to)", "to excluded"])
         assert(tool.description.canFind(word), word);
@@ -1752,7 +1776,7 @@ unittest
     auto f = Fixture.make("description_tables");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     foreach (word; [".groupBy(", ".distinct(", ".topMessages(", ".extract(", ".histogram(", "table.at(",
             "table.count()", ".sortBy(", "row.records", "a field is read once",
             "{per: \"app\"}", "n rows in all, not n for each", ".around(", "timeWindow(", ".within(",
@@ -1787,7 +1811,7 @@ unittest
         f.close();
     ScriptSettings settings;
     settings.limits.tableRows = 50;
-    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations, null, TaskSettings.init);
     assert(tool.description.canFind("a set of 50 records at most") && !tool.description.canFind("1000"), tool.description);
 }
 
@@ -1945,7 +1969,7 @@ unittest
 @("run_script: its description tells a log is not a set: its records, its properties, the log of a set")
 unittest
 {
-    const text = description(10.seconds, 1000);
+    const text = description(10.seconds, 1000, TaskSettings.init);
     foreach (word; ["openLog(", "openLogById(", "tab(", "not a set", "log.records()", "log.records(from, to)", "count()", "growing()",
             "firstRecordNumber()", "columns()", "timeKind()", "set.log()"])
         assert(text.canFind(word), word);
@@ -1955,7 +1979,7 @@ unittest
 @("run_script: its description tells the waits, what a set found is after one, and the ranges of kept values and errors")
 unittest
 {
-    const text = description(10.seconds, 1000);
+    const text = description(10.seconds, 1000, TaskSettings.init);
     foreach (word; ["set.waitFirst({timeout})", "After a wait", "a list of those records", "found in",
             "An error names no ranges"])
         assert(text.canFind(word), word);
@@ -1967,12 +1991,12 @@ unittest
 {
     import std.json : JSONType;
 
-    const text = description(10.seconds, 1000);
+    const text = description(10.seconds, 1000, TaskSettings.init);
     assert(!text.canFind("partial") && text.canFind("log.waitLoaded()") && text.canFind("as far as it is loaded"), text);
     auto f = Fixture.make("schema_partial");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.investigations, null, TaskSettings.init);
     assert("partial" !in tool.inputSchema["properties"].object);
     const output = tool.outputSchema["properties"];
     assert("partial" !in output.object && "loading" !in output.object && "whileLoading" in output.object);
@@ -1988,7 +2012,7 @@ unittest
     auto f = Fixture.make("description_zone");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     foreach (word; [".setTimeZone(", ".timeZone()", "minutes east of UTC"])
         assert(tool.description.canFind(word), word);
 }
@@ -1999,7 +2023,7 @@ unittest
     auto f = Fixture.make("description_tools");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search,"])
         assert(!tool.description.canFind(going), going);
 }
@@ -2010,7 +2034,7 @@ unittest
     auto f = Fixture.make("description_spans");
     scope (exit)
         f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations);
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     foreach (word; ["set.blocks(open, close", "maxSpanMs", "set.gapRuns(gapMs", "spans.at(k)", "spans.unclosed()",
             "spans.orphans()", "spans.overLimit()", "spans.atDepth(", "spans.starts()", "spans.durations()",
             "s.overlapping(t)", "s.containing(t)", "s.during(t)", "set.within(spans)", "spans.windows()",
@@ -2205,7 +2229,7 @@ unittest
 {
     import std.algorithm.searching : canFind;
 
-    const text = description(10.seconds, 1000);
+    const text = description(10.seconds, 1000, TaskSettings.init);
     assert(text.canFind("log.attachments()") && text.canFind("log.openAttachment(id)"), text);
 }
 

@@ -77,8 +77,8 @@ final class StreamableHttp
     }
 
     //! @brief Ends the sessions idle for `limit` or longer at `now`: no request of theirs
-    //! waits, and the last one ended (or the session started) that long ago. A client that
-    //! comes back is answered 404 and starts anew. From any thread
+    //! waits, the last one ended (or the session started) that long ago, and they keep no work
+    //! (Served.keepsWork: no call runs, no result of a task of MCP is kept). A client that comes back is answered 404 and starts anew. From any thread
     //! @returns how many ended
     size_t endIdle(Duration limit, MonoTime now)
     {
@@ -472,7 +472,7 @@ version (unittest)
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
+    import core.time : hours, minutes, MonoTime, msecs, seconds;
     import mcp.session : CallContext, McpSession, ServerInfo, Tool, ToolAnnotations, ToolResult;
     import std.json : parseJSON;
 
@@ -579,10 +579,25 @@ version (unittest)
                     return ToolResult("waited");
                 },
             };
+            Tool long_ = {
+                name: "long", description: "Runs till the test lets it go: one that may become a task",
+                inputSchema: parseJSON(`{"type": "object"}`), taskLimit: 1.minutes,
+                run: (const JSONValue arguments, CallContext context) {
+                    while (!atomicLoad(*release) && !context.cancelled)
+                        Thread.sleep(1.msecs);
+                    return ToolResult("done long");
+                },
+            };
             auto next = new size_t;
             auto ids = f.ids;
             f.http = new StreamableHttp((MessageSink sink, string id) {
-                auto session = new McpSession(ServerInfo("test", "1"), [echo, wait], sink);
+                import mcp.mcp_tasks : McpTasks, TaskSettings;
+                import mcp.running_calls : RunningCalls;
+
+                TaskSettings soon; // a call of `long` becomes a task at once
+                soon.answerWithin = 1.msecs;
+                auto session = new McpSession(ServerInfo("test", "1"), [echo, wait, long_], sink,
+                    new RunningCalls(new McpTasks(soon)));
                 return Served(&session.receive, (SessionEnd why) {
                     import core.atomic : atomicOp;
                     import std.conv : to;
@@ -591,7 +606,7 @@ version (unittest)
                     synchronized
                         endsSeen ~= id ~ " " ~ why.to!string;
                     atomicOp!"+="(*ended, 1);
-                });
+                }, &session.keepsWork);
             }, token, () => ids[(*next)++]);
             return f;
         }
@@ -677,6 +692,45 @@ version (unittest)
     }
 
     private enum statelessEcho = `"name": "echo", "arguments": {"text": "a"}`;
+
+    // A request of revision 2026-07-28 of a client that takes tasks of MCP
+    private string taskRequest(string id, string method, string params)
+    {
+        return `{"jsonrpc": "2.0", "id": ` ~ id ~ `, "method": "` ~ method ~ `", "params": {` ~ params
+            ~ `, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/`
+            ~ `clientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}}}}`;
+    }
+}
+
+@("StreamableHttp: a long call of the new era answers by its task, which outlives its POST; idle once its result went")
+unittest
+{
+    import mcp.mcp_tasks : TaskSettings;
+
+    auto f = Fixture.make();
+    scope (exit)
+        atomicStore(*f.release, true); // a failed test doesn't keep the call running
+    auto created = f.send("POST", taskRequest("1", "tools/call", `"name": "long"`), null,
+        statelessHeaders("tools/call", "long"));
+    assert(created.status == 200, created.content);
+    const task = parseJSON(created.content)["result"];
+    assert(task["resultType"].str == "task" && task["status"].str == "working", created.content);
+    const taskId = task["taskId"].str;
+    assert(f.http.endIdle(Duration.zero, MonoTime.currTime + 1.hours) == 0, "the call of the task runs: not idle");
+
+    atomicStore(*f.release, true);
+    JSONValue got;
+    waitFor(() {
+        auto reply = f.send("POST", taskRequest("2", "tasks/get", `"taskId": "` ~ taskId ~ `"`), null,
+            statelessHeaders("tasks/get", taskId));
+        got = parseJSON(reply.content);
+        return reply.status == 200 && got["result"]["status"].str != "working";
+    }, "the task ended");
+    assert(got["result"]["status"].str == "completed", got.toString);
+    assert(got["result"]["result"]["content"][0]["text"].str == "done long");
+    const ended = MonoTime.currTime;
+    assert(f.http.endIdle(Duration.zero, ended + 1.minutes) == 0, "its result is kept: not idle");
+    assert(f.http.endIdle(Duration.zero, ended + TaskSettings.init.keep + 1.minutes) == 1, "idle once it expired");
 }
 
 @("StreamableHttp: a request of the new era is served without a session: answered in its response, no session named")
