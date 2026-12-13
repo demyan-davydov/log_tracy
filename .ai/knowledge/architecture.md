@@ -674,7 +674,10 @@ ptable  ←  ptable_text  ←  ui
   is one session over it: its tools, its `McpSession`; its `end` ends its calls, then closes the investigations whose
   last call was its own (`Investigations.closeLastCalledBy`: a call knows its client and legacy session,
   `CallContext.caller`, `Caller`; the investigation keeps that of its last call, `lastCaller`); not on the store's
-  thread, since it takes the lock of the logs. Locks: `add_finding` reads `InvestigationLogs`, then
+  thread, since it takes the lock of the logs. The idle look of `McpServer` closes the investigations idle past
+  `McpServerSettings.investigationIdle` too (`Investigations.closeIdle`, by `lastActivity`; one whose program runs is
+  never idle); a name closed is remembered with why and when (`closedNames`, the last `maxClosedNames`) for the
+  answer to a call that names it. Locks: `add_finding` reads `InvestigationLogs`, then
   adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
   `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne` outside its own
   lock.

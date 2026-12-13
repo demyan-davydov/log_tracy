@@ -8,6 +8,7 @@ module mcp.mcp_tasks;
 
 import core.time : Duration, MonoTime, minutes, seconds;
 import mcp.json_rpc : ErrorCode, RequestError;
+import mcp.time_text : minutesText, wallTimeText;
 import std.datetime.systime : SysTime;
 import std.json : JSONValue;
 
@@ -226,8 +227,8 @@ final class McpTasks
     {
         JSONValue fields = ["taskId": id];
         fields["status"] = statusText(task.status);
-        fields["createdAt"] = isoText(task.createdAt);
-        fields["lastUpdatedAt"] = isoText(task.updatedAt);
+        fields["createdAt"] = wallTimeText(task.createdAt);
+        fields["lastUpdatedAt"] = wallTimeText(task.updatedAt);
         // counted from its creation: while the call runs up to the end of its limit (or now, past it), then the
         // time it is kept
         const until = task.ended ? task.endedAt : later(task.started + task.limit, now);
@@ -293,27 +294,9 @@ private string statusText(TaskStatus status) pure @safe
     return status.to!string;
 }
 
-// @returns `time` in ISO 8601, UTC, as the tools write a time (utils/iso_time)
-private string isoText(SysTime time)
-{
-    import std.datetime.systime : unixTimeToStdTime;
-    import utils.iso_time : isoUtcText;
-
-    return isoUtcText((time.stdTime - unixTimeToStdTime(0)) * 100);
-}
-
 private MonoTime later(MonoTime a, MonoTime b) pure nothrow @nogc @safe
 {
     return a > b ? a : b;
-}
-
-// @returns `time` as text: "10 minutes"
-private string minutesText(Duration time)
-{
-    import std.conv : to;
-
-    const minutes = time.total!"minutes";
-    return minutes == 1 ? "1 minute" : minutes.to!string ~ " minutes";
 }
 
 version (unittest)

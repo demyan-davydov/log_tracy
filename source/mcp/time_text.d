@@ -1,11 +1,14 @@
 //! Times as the answers write them: the time of a record as text (timeText, durationText: ISO
 //! 8601, an absolute time in the zone of the answers with its offset, a time of unknown zone as
 //! the log wrote it, a time since boot and a duration in seconds), and a time of a time column
-//! (columnTimeText; domain/time_column finds the time of a record in it).
+//! (columnTimeText; domain/time_column finds the time of a record in it); and the times of the server itself: a moment
+//! (wallTimeText) and a span in minutes (minutesText).
 module mcp.time_text;
 
+import core.time : Duration;
 import domain.time_column : TimeColumn;
 import log_core.log_message : TimeKind;
+import std.datetime.systime : SysTime;
 import std.datetime.timezone : TimeZone;
 import utils.time_steps : floorDiv;
 
@@ -112,3 +115,31 @@ unittest
     assert(durationText(2047, 1024) == "1.999023"); // units not a power of ten: six digits
 }
 
+//! @returns a moment of the server (an investigation created, a task updated) in ISO 8601, UTC, as the answers write
+//!   a time (utils/iso_time): `2026-12-11T10:00:00Z`
+string wallTimeText(in SysTime time)
+{
+    import std.datetime.systime : unixTimeToStdTime;
+    import utils.iso_time : isoUtcText;
+
+    return isoUtcText((time.stdTime - unixTimeToStdTime(0)) * 100);
+}
+
+//! @returns `time` in whole minutes as text: "1 minute", "10 minutes"
+string minutesText(Duration time)
+{
+    import std.conv : to;
+
+    const minutes = time.total!"minutes";
+    return minutes == 1 ? "1 minute" : minutes.to!string ~ " minutes";
+}
+
+@("wallTimeText, minutesText: a moment of the server in UTC, a span in minutes")
+unittest
+{
+    import core.time : minutes, seconds;
+    import std.algorithm.searching : canFind;
+
+    assert(wallTimeText(SysTime.fromISOExtString("2026-12-11T12:00:00+02:00")).canFind("2026-12-11T10:00:00"));
+    assert(minutesText(1.minutes + 30.seconds) == "1 minute" && minutesText(60.minutes) == "60 minutes");
+}

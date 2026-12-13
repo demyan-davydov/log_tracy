@@ -11,6 +11,7 @@ import log_script.script_result : ScriptResult;
 import mcp.log_info : LogInfo;
 import mcp.logs : InvestigationLogs;
 import mcp.script_answer : cutText;
+import mcp.time_text : wallTimeText;
 import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
     investigationNameSchema;
 import mcp.session : CallContext, Caller, Tool, ToolResult;
@@ -38,7 +39,8 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
             ~ "what it needs later in fields of the investigation: `investigation.errors = ...` in one program, `investigation.errors` in the "
             ~ "next. Fields of one investigation are not seen by another. Create a new investigation for a new question rather than "
             ~ "stretching the goal of an old one; list_investigations tells the investigations by their goals when the conversation "
-            ~ "has lost them. The investigations are shared by every client of the server: keep the name of yours.",
+            ~ "has lost them. The investigations are shared by every client of the server: keep the name of yours. One "
+            ~ "left without calls long is closed; a call that names it then says so.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "name": ` ~ investigationNameSchema("A short name: " ~ investigationNameChars) ~ `,
             "goal": {"type": "string", "maxLength": 300,
@@ -136,7 +138,7 @@ private ToolResult createInvestigation(Investigations investigations, const JSON
     const made = investigations.create(args.text("name"), args.text("goal"), caller);
     const name = quoted(made.name);
     JSONValue data = ["name": JSONValue(made.name), "goal": JSONValue(made.goal),
-        "created": JSONValue(timeText(made.created))];
+        "created": JSONValue(wallTimeText(made.created))];
     return notedResult(format!"Investigation %s created: %s"(name, made.goal), "",
         format!"\nRun programs in it: run_script with investigation %s; what a program keeps for the next is a field of it, investigation.<name>"(
             name), data);
@@ -166,12 +168,12 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
     foreach (ref investigation; all)
     {
         JSONValue item = ["name": JSONValue(investigation.name), "goal": JSONValue(investigation.goal),
-            "created": JSONValue(timeText(investigation.created))];
-        rows ~= format!"\n%s: %s (created %s"(quoted(investigation.name), investigation.goal, timeText(investigation.created));
+            "created": JSONValue(wallTimeText(investigation.created))];
+        rows ~= format!"\n%s: %s (created %s"(quoted(investigation.name), investigation.goal, wallTimeText(investigation.created));
         if (investigation.lastCalled != SysTime.init)
         {
-            item["lastCalled"] = timeText(investigation.lastCalled);
-            rows ~= ", last run " ~ timeText(investigation.lastCalled);
+            item["lastCalled"] = wallTimeText(investigation.lastCalled);
+            rows ~= ", last run " ~ wallTimeText(investigation.lastCalled);
         }
         rows ~= ")";
         JSONValue[] held;
@@ -202,15 +204,6 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
     return notedResult(format!"%s investigation%s, their fields %s of %s"(all.length, all.length == 1 ? "" : "s",
         bytesText(total), bytesText(fields.maxBytes)), rows, "", JSONValue(["investigations": JSONValue(items),
         "bytes": JSONValue(cast(long) total), "limit": limit]));
-}
-
-// A time of an investigation as the answers write it: UTC
-private string timeText(in SysTime time)
-{
-    import utils.iso_time : isoUtcText;
-
-    enum long unixEpoch = 621_355_968_000_000_000; // of the hnsecs of SysTime, since year 1
-    return isoUtcText((time.stdTime - unixEpoch) * 100);
 }
 
 // The answer of close_investigation: its logs let go now if no run of it goes on, else by the last run as it ends

@@ -1,7 +1,9 @@
 //! Investigations: the investigations of a server, shared by its sessions (mcp/shared_work; docs/stories/scripts.md, the
 //! plan of investigations; docs/stories/mcp-stateless.md, stage 5): an investigation is a scope the model creates by a
 //! name and a goal, and every program of run_script runs in one; it knows who called it last (Caller): a legacy session
-//! that ends closes those it called last (closeLastCalledBy). Its
+//! that ends closes those it called last (closeLastCalledBy). One without a call too long is closed (closeIdle, asked by
+//! the idle look of the server: lastActivity). A name closed is remembered with why and when (closedNames, the last
+//! maxClosedNames) till an investigation is made under it again: a call naming it is told so. Its
 //! fields are kept in InvestigationFields by its id, its zones of logs in a LogZones of its own. A run holds its
 //! investigation from begin to end; an investigation closed while a run of it goes on keeps its name taken until the
 //! last one ends, and its fields are let go at once (the commit of that run is refused by InvestigationFields). It
@@ -18,6 +20,7 @@ import mcp.log_info : LogInfo;
 import mcp.log_zones : LogZones;
 import mcp.investigation_fields : Released, InvestigationFields;
 import mcp.investigation_id : InvestigationId;
+import core.time : Duration, MonoTime;
 import mcp.session : Caller;
 import std.datetime.systime : SysTime;
 
@@ -38,7 +41,31 @@ struct InvestigationInfo
     SysTime created;
     SysTime lastCalled; //!< SysTime.init: no program ran in it yet
     Caller lastCaller; //!< of the last call that named it: create_investigation, run_script, close_log
+    //! when it was last made, named by a call (create, check, close_log) or a program of it ended: idle since
+    //! (closeIdle), unless a program of it runs. Not lastCalled, the start of its last program the model is told
+    MonoTime lastActivity;
 }
+
+//! Why an investigation was closed
+enum ClosedBy
+{
+    model, //!< close_investigation
+    idle, //!< no call for the limit (closeIdle)
+    sessionEnded, //!< the legacy session that called it last ended (closeLastCalledBy)
+}
+
+//! A name of an investigation closed, remembered till one is made under it again (Investigations.closedNames)
+struct ClosedName
+{
+    string name;
+    string goal;
+    ClosedBy by;
+    SysTime when;
+    Duration idle; //!< the limit it went past, for ClosedBy.idle
+}
+
+//! The most names closed Investigations remembers: the oldest go first
+enum size_t maxClosedNames = 100;
 
 //! The most characters of the goal of an investigation
 enum size_t maxGoal = 300;
@@ -149,7 +176,7 @@ enum LogClosing
     released, //!< its hold went now (or was gone already); the log may be there still: held by another, or by it again
 }
 
-//! @brief The investigations of one session. Thread-safe
+//! @brief The investigations of a server. Thread-safe
 final class Investigations
 {
     import core.sync.mutex : Mutex;
@@ -169,6 +196,7 @@ final class Investigations
     private ReleaseLog _releaseLog;
     private SysTime delegate() _now;
     private Investigation[] _investigations; // in the order they were created, closed ones while a run of them goes on
+    private ClosedName[] _closedNames; // the oldest first, at most maxClosedNames
     private uint _last; // the last id given
 
     //! @param fields - of the investigations: let go as an investigation is closed
@@ -223,6 +251,7 @@ final class Investigations
             if (found is null)
                 return LogClosing.investigationNotOpen;
             found.info.lastCaller = caller;
+            found.info.lastActivity = MonoTime.currTime;
             if (found.running > 0)
             {
                 if (!found.closing.canFind(log))
@@ -290,6 +319,8 @@ final class Investigations
         auto investigation = new Investigation;
         investigation.info = InvestigationInfo(InvestigationId(++_last), name, goal, now);
         investigation.info.lastCaller = caller;
+        investigation.info.lastActivity = MonoTime.currTime;
+        forgetClosed(name);
         investigation.zones = new LogZones;
         _investigations ~= investigation;
         return investigation.info;
@@ -307,6 +338,7 @@ final class Investigations
         if (investigation is null)
             throw missing(name);
         investigation.info.lastCaller = caller;
+        investigation.info.lastActivity = MonoTime.currTime;
     }
 
     //! @returns the investigation `name`, held by a run until end; the time of its call noted
@@ -343,6 +375,7 @@ final class Investigations
                     if (investigation.info.id == run.id)
                     {
                         assert(investigation.running > 0, "a run ended twice");
+                        investigation.info.lastActivity = MonoTime.currTime; // idle from the end of its program
                         if (--investigation.running > 0)
                             return false;
                         if (!investigation.closed)
@@ -366,9 +399,54 @@ final class Investigations
 
     //! @brief Closes the investigation `name`: its fields let go; its name free and its logs let go (releaseLogs) now
     //!   if no run
-    //! of it goes on, else as the last one ends (end). It may wait for letting the logs go
+    //! of it goes on, else as the last one ends (end); its name remembered as closed `by` (closedNames). It may wait for
+    //! letting the logs go
     //! @returns what was closed; `found` false if there is no such investigation
-    Closed close(string name)
+    Closed close(string name, ClosedBy by = ClosedBy.model)
+    {
+        return closeIf(name, ClosedName(name, null, by), (Investigation) => true);
+    }
+
+    //! @brief Closes the investigations without a call for `limit` till `now` (lastActivity), none of whose programs
+    //!   runs (close): the idle look of the server asks it. It may wait for letting the logs go: not on the store's thread
+    //! @returns what was closed
+    Closed[] closeIdle(Duration limit, MonoTime now)
+    {
+        bool idle(Investigation investigation) => investigation.running == 0
+            && now - investigation.info.lastActivity >= limit;
+
+        string[] names;
+        {
+            _lock.lock();
+            scope (exit)
+                _lock.unlock();
+            foreach (investigation; _investigations)
+                if (!investigation.closed && idle(investigation))
+                    names ~= investigation.info.name;
+        }
+        Closed[] closed;
+        foreach (name; names) // idle still as it closes: a call may have come meanwhile
+        {
+            auto one = closeIf(name, ClosedName(name, null, ClosedBy.idle, SysTime.init, limit), &idle);
+            if (one.found)
+                closed ~= one;
+        }
+        return closed;
+    }
+
+    //! @returns the names closed remembered, the oldest first (at most maxClosedNames): forgotten as one is made
+    //!   under it again
+    ClosedName[] closedNames()
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return _closedNames.dup;
+    }
+
+    // close of the investigation `name` if `still` says so of it under the lock; `record` remembered of it, its goal
+    // and time filled in here
+    private Closed closeIf(string name, ClosedName record, scope bool delegate(Investigation) still)
     {
         import std.algorithm.mutation : remove;
 
@@ -378,8 +456,11 @@ final class Investigations
             scope (exit)
                 _lock.unlock();
             auto investigation = open(name);
-            if (investigation is null)
+            if (investigation is null || !still(investigation))
                 return closed;
+            record.goal = investigation.info.goal;
+            record.when = now;
+            remember(record);
             investigation.closed = true;
             closed.found = true;
             closed.id = investigation.info.id;
@@ -417,7 +498,7 @@ final class Investigations
         Closed[] closed;
         foreach (name; names) // one another session calls meanwhile is closed still: it called as it ended
         {
-            auto one = close(name);
+            auto one = close(name, ClosedBy.sessionEnded);
             if (one.found)
                 closed ~= one;
         }
@@ -478,17 +559,47 @@ final class Investigations
         return null;
     }
 
-    // The error of no investigation `name`: the names of the investigations and how to create one. Under the lock
+    // The error of no investigation `name`: why, if it was closed (closedNames), else that investigations end with the
+    // server; the names of the investigations and how to create one. Under the lock
     private Exception missing(string name)
     {
         import mcp.session : ToolError;
+        import mcp.time_text : minutesText, wallTimeText;
         import std.format : format;
-        import std.json : JSONValue;
 
         const names = openNames;
-        return new ToolError(format!"there is no investigation %s: %s"(quoted(name), names.length
-            ? format!"the investigations: %s; create another with create_investigation"(quotedNames(names))
+        const others = names.length ? format!"the investigations: %s"(quotedNames(names)) : "no investigation now";
+        foreach_reverse (ref c; _closedNames)
+            if (c.name == name)
+            {
+                const why = c.by == ClosedBy.model ? "by close_investigation"
+                    : c.by == ClosedBy.idle ? "after " ~ minutesText(c.idle) ~ " without a call"
+                    : "as the MCP session that called it last ended";
+                return new ToolError(format!"investigation %s was closed %s at %s: its fields and logs were let go; %s. create_investigation makes it again; list_investigations lists those there are"(
+                    quoted(name), why, wallTimeText(c.when), others));
+            }
+        return new ToolError(format!"there is no investigation %s: %s (investigations live while the MCP server runs: one made before Log Tracy or its server restarted is gone)"(
+            quoted(name), names.length ? others ~ "; create another with create_investigation"
             : "no investigation yet: create one with create_investigation (a name and its goal)"));
+    }
+
+    // Remembers the name closed `record`, the oldest forgotten past maxClosedNames. Under the lock
+    private void remember(ClosedName record)
+    {
+        import std.algorithm.mutation : remove;
+
+        forgetClosed(record.name);
+        if (_closedNames.length == maxClosedNames)
+            _closedNames = _closedNames.remove(0);
+        _closedNames ~= record;
+    }
+
+    // Forgets the name closed `name`, if remembered. Under the lock
+    private void forgetClosed(string name)
+    {
+        import std.algorithm.mutation : remove;
+
+        _closedNames = _closedNames.remove!(c => c.name == name);
     }
 
     // The names of the investigations not closed. Under the lock
@@ -599,6 +710,68 @@ unittest
     assert(closed.length == 2 && *f.released == ["boot", "can"], f.investigations.names.to!string);
     assert(f.investigations.names == ["net", "disk"]);
     assert(f.investigations.closeLastCalledBy(1).length == 0, "nothing more of it");
+}
+
+@("Investigations.closeIdle: those without a call for the limit close; one a program of runs stays, idle from its end")
+unittest
+{
+    import core.time : hours, minutes, MonoTime;
+    import std.conv : to;
+
+    auto f = Fixture.make();
+    f.investigations.create("boot", "a goal");
+    f.investigations.create("net", "a goal");
+    f.investigations.create("disk", "a goal");
+    auto run = f.investigations.begin("net");
+    assert(f.investigations.closeIdle(1.hours, MonoTime.currTime + 30.minutes).length == 0, "none idle yet");
+    const closed = f.investigations.closeIdle(1.hours, MonoTime.currTime + 2.hours);
+    assert(closed.length == 2 && *f.released == ["boot", "disk"], f.investigations.names.to!string);
+    assert(f.investigations.names == ["net"], "a program of it runs: never idle");
+
+    f.investigations.end(run);
+    assert(f.investigations.closeIdle(1.hours, MonoTime.currTime + 30.minutes).length == 0, "idle from the end");
+    f.investigations.create("can", "a goal");
+    f.investigations.check("net"); // a call names it
+    assert(f.investigations.list[0].lastActivity <= MonoTime.currTime);
+    assert(f.investigations.closeIdle(1.hours, MonoTime.currTime + 2.hours).length == 2 && f.investigations.names.length == 0);
+}
+
+@("Investigations: a name closed is told why and when till it is made again, at most 100 kept; one never known names a restart")
+unittest
+{
+    import core.time : hours, MonoTime;
+    import mcp.session : ClientInfo;
+    import std.conv : to;
+
+    auto f = Fixture.make();
+    f.investigations.create("boot", "a goal");
+    f.investigations.create("net", "a goal");
+    f.investigations.create("disk", "a goal", Caller(ClientInfo("codex", "1"), 3));
+    *f.time += 60.seconds;
+    f.investigations.close("boot");
+    f.investigations.closeLastCalledBy(3);
+    f.investigations.closeIdle(1.hours, MonoTime.currTime + 2.hours);
+
+    string said(string name) => errorOf({ f.investigations.check(name); });
+    assert(said("boot").canFind(`investigation "boot" was closed by close_investigation at 2026-12-11T10:01:00`)
+        && said("boot").canFind("create_investigation"), said("boot"));
+    assert(said("net").canFind("after 60 minutes without a call"), said("net"));
+    assert(said("disk").canFind("as the MCP session that called it last ended"), said("disk"));
+    assert(errorOf({ f.investigations.begin("net"); }) == said("net"), "a run is told the same");
+    assert(f.investigations.closedNames.length == 3 && f.investigations.closedNames[0].by == ClosedBy.model);
+
+    const never = said("never");
+    assert(never.canFind(`there is no investigation "never"`) && never.canFind("restart"), never);
+
+    f.investigations.create("boot", "made again");
+    assert(f.investigations.closedNames.length == 2, "made again: forgotten");
+    foreach (i; 0 .. 105)
+    {
+        f.investigations.create("n" ~ i.to!string, "a goal");
+        f.investigations.close("n" ~ i.to!string);
+    }
+    assert(f.investigations.closedNames.length == maxClosedNames && f.investigations.closedNames[0].name == "n5",
+        "the oldest forgotten first");
 }
 
 @("Investigations.create: a name not allowed or taken, a goal empty or too long, are refused")

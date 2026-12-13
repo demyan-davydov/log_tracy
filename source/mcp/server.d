@@ -1,7 +1,8 @@
 //! McpServer: the MCP server over Streamable HTTP on a port of this machine, over a store of
 //! documents it doesn't own (the window's, or one of a loop without a window: mcp/headless).
 //! It makes a session for each client (mcp/log_session over mcp/http_transport), serves them
-//! on utils/http_server and ends those idle too long on a thread of its own. It keeps the
+//! on utils/http_server and ends those idle too long on a thread of its own, closing there the investigations idle too
+//! long as well (Investigations.closeIdle, a limit of their own). It keeps the
 //! summary of each session (mcp/session_status), ended ones too until forgotten, for the
 //! user to see, and ends one when the user asks. Its sessions share the work its owner made (mcp/shared_work); the
 //! owner keeps the order of docs/stories/mcp.md («Потоки: правила»): it ends the work around stop()
@@ -14,15 +15,17 @@ import mcp.log_session : LogServer;
 import mcp.shared_work : SharedWork;
 import mcp.session_status : SessionEnd, SessionStatus, SessionSummary;
 
-//! How the server is reached and how long a session may stay idle
+//! How the server is reached and how long a session and an investigation may stay idle
 struct McpServerSettings
 {
     ushort port; /// 0: any free one (McpServer.port tells which)
     string token; /// what every request must carry (`Authorization: Bearer`), not empty
     /// a session without requests this long ends, once no call of it runs and no result of a task is kept
     Duration idleLimit = 1.hours;
-    Duration idleCheck = 1.minutes; /// how often the idle sessions are looked for
+    Duration idleCheck = 1.minutes; /// how often the idle sessions and investigations are looked for
     uint firstSession = 1; /// the number of its first session: those of a server before keep theirs
+    /// an investigation without a call this long is closed, once no program of it runs (a trial value)
+    Duration investigationIdle = 1.hours;
 }
 
 //! @brief The server: made listening, serving once started, until stopped
@@ -36,6 +39,7 @@ final class McpServer
     import utils.http_server : HttpServer;
 
     private StreamableHttp _http;
+    private SharedWork _work;
     private HttpServer _listener;
     private McpServerSettings _settings;
     private void delegate(string) nothrow _log;
@@ -68,6 +72,7 @@ final class McpServer
         import utils.http_message : HttpReply, HttpRequest;
 
         _settings = settings;
+        _work = work;
         _log = log;
         _lock = new Mutex;
         _stopped = new Condition(_lock);
@@ -206,7 +211,8 @@ final class McpServer
             ending.join();
     }
 
-    // The thread of the idle look: every `idleCheck` until stopped
+    // The thread of the idle look: every `idleCheck` until stopped, the sessions, then the investigations (a close may
+    // wait for the store's thread: never on it)
     private void lookForIdle()
     {
         import core.time : MonoTime;
@@ -224,6 +230,10 @@ final class McpServer
                 _http.endIdle(_settings.idleLimit, MonoTime.currTime);
             catch (Exception e)
                 say("idle sessions can't be ended: " ~ e.msg);
+            try
+                _work.investigations.closeIdle(_settings.investigationIdle, MonoTime.currTime);
+            catch (Exception e)
+                say("idle investigations can't be closed: " ~ e.msg);
         }
     }
 
@@ -385,6 +395,26 @@ unittest
         Thread.sleep(5.msecs);
     assert(t.server.sessions == 0, "ended, idle");
     assert(post(t.server.port, ping, id).startsWith("HTTP/1.1 404"), "its client is told");
+}
+
+@("McpServer: an investigation without a call for its limit is closed by the idle look, by a limit of its own")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : hours, MonoTime;
+    import mcp.investigations : ClosedBy;
+
+    auto settings = McpServerSettings(0, null, 1.hours, 10.msecs);
+    settings.investigationIdle = 1.msecs;
+    auto t = TestServer.make(settings);
+    scope (exit)
+        t.finish();
+    t.work.investigations.create("boot", "a goal");
+    t.server.start();
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (t.work.investigations.names.length && MonoTime.currTime < deadline)
+        Thread.sleep(5.msecs);
+    assert(t.work.investigations.names.length == 0 && t.work.investigations.closedNames[0].by == ClosedBy.idle);
 }
 
 @("McpServer: the summaries of its sessions, from the number it starts at; the user ends one, an ended one is forgotten")
