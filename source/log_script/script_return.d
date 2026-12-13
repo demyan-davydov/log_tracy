@@ -1,7 +1,7 @@
-//! What a program returned, or wrote to a field of its task, read from the values of JS into a ScriptResult before
-//! the program ends: arrays and plain objects walked to any depth, the sets in them computed, under the limits of the
-//! program; and what can't be a result refused, with the path to it. By the same rules, a snapshot of a field read
-//! (Snapshot) and whether a value is still what it was (unchanged): a field the program changed is written.
+//! What a program returned, or wrote to a field of its investigation, read from the values of JS into a ScriptResult
+//! before the program ends: arrays and plain objects walked to any depth, the sets in them computed, under the limits
+//! of the program; and what can't be a result refused, with the path to it. By the same rules, a snapshot of a field
+//! read (Snapshot) and whether a value is still what it was (unchanged): a field the program changed is written.
 module log_script.script_return;
 
 import log_algebra.caveats : Caveated, Caveats;
@@ -46,7 +46,7 @@ package ScriptResult returnedResult(ref Context context, ref ScriptRun run, ref 
     return read;
 }
 
-//! @returns what the program wrote to a field of its task, `value`, at `path` (task.errors)
+//! @returns what the program wrote to a field of its investigation, `value`, at `path` (investigation.errors)
 //! @throws ReturnRefused for what can't be kept, or once the run has to stop (its fault latched): the run tells
 //!   which; JSException of a getter of it that threw
 package ScriptResult fieldResult(ref Context context, ref ScriptRun run, ref Value value, string path)
@@ -58,14 +58,14 @@ package ScriptResult fieldResult(ref Context context, ref ScriptRun run, ref Val
     return read;
 }
 
-// What Walk reads: what the program returned, or a field of its task, each refused in words of its own
+// What Walk reads: what the program returned, or a field of its investigation, each refused in words of its own
 private enum Reading : bool
 {
     returned,
     field,
 }
 
-// What can't be returned, or kept in a field of a task
+// What can't be returned, or kept in a field of an investigation
 private ReturnRefused refused(string message, Reading reading)
 {
     return new ReturnRefused(ScriptError(ScriptErrorKind.script, message, null, reading == Reading.field
@@ -279,7 +279,7 @@ package bool ownNames(ref Context context, ref Value v, out string[] names, OwnN
     return true;
 }
 
-//! What a field of the task was when a program read it, to tell whether it changed (unchanged): its arrays and
+//! What a field of the investigation was when a program read it, to tell whether it changed (unchanged): its arrays and
 //! objects as Walk reads them, its texts, numbers, true and false by value, null and undefined as one (both are
 //! kept as null), a value of a class of the program by the value of the engine it holds, as bits (a set by its node:
 //! two readings of one value are the same). Holds no value of JS: it outlives none of them. Counted in the memory of

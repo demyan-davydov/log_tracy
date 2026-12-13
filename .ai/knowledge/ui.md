@@ -72,10 +72,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`Element.patch`, the calls keyed by the session and their ids), not made anew, and keeps the scroll on the call read
   while the oldest go above it (`scrollAnchor`, `anchoredTop`). Under a call of run_script the code it ran, up to
   16 KB, colored by `code-marks.js` (`tokenMark` over Sciter's `Tokenizer`, `platform.js markTokens`) only within a
-  screen of the view (`codeToColor`), each block once. The calls of a task of run_script are a block under its name,
+  screen of the view (`codeToColor`), each block once. The calls of an investigation of run_script are a block under its name,
   a check mark once closed, the call that closed it in the check mark's color, those after it
   (refused) grey (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
-  call did to its task: `taskStep`). A finding leads where `ui/finding_jump.findingJump` says
+  call did to its investigation: `investigationStep`). A finding leads where `ui/finding_jump.findingJump` says
   (`AppSession.mcpSessionJson`, `goToMcpFinding`): the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or
   gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document

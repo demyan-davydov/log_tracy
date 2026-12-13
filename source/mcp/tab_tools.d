@@ -1,8 +1,8 @@
 //! list_tabs: the tabs of the user while the user shares the state of the app (docs/stories/scripts.md, the plan of
-//! tasks, stage 3): each tab's log (its id, which openLogById and tab(id) of a program take), its filters, markers and
-//! search in words (mcp/tab_words), the records selected and anchored. Reading a tab takes nothing: a program
-//! takes its log (openLogById) for its task. The text is for the model, in English; the data matches the output
-//! schema.
+//! investigations, stage 3): each tab's log (its id, which openLogById and tab(id) of a program take), its filters,
+//! markers and search in words (mcp/tab_words), the records selected and anchored. Reading a tab takes nothing: a
+//! program takes its log (openLogById) for its investigation. The text is for the model, in English; the data matches
+//! the output schema.
 module mcp.tab_tools;
 
 import mcp.log_texts : grouped, logData, logSchema, summaryText;

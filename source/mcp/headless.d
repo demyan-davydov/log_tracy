@@ -260,10 +260,10 @@ unittest
 
     const init = parseJSON(ask(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`));
     assert(init["result"]["serverInfo"]["version"].str == "9.9.9");
-    ask(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
+    ask(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation", "arguments": {"name": "q",`
         ~ ` "goal": "the errors"}}}`);
     const found = ask(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
-        ~ `"task": "q", "script": "const log = openLog(` ~ scriptStringInJson(path) ~ `); log.waitLoaded(); `
+        ~ `"investigation": "q", "script": "const log = openLog(` ~ scriptStringInJson(path) ~ `); log.waitLoaded(); `
         ~ `return log.records().where(text(re(\"ERROR\")));"}}}`);
     assert(found.canFind("#42"), found);
 
@@ -433,10 +433,10 @@ unittest
     const session = named[0 .. named.countUntil("\r\n")].strip;
     assert(session.length == 32, first);
 
-    post(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task", "arguments": {"name": "q",`
+    post(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation", "arguments": {"name": "q",`
         ~ ` "goal": "the errors"}}}`, session);
     const found = post(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
-        ~ `"task": "q", "script": "const log = openLog(` ~ scriptStringInJson(path) ~ `); log.waitLoaded(); `
+        ~ `"investigation": "q", "script": "const log = openLog(` ~ scriptStringInJson(path) ~ `); log.waitLoaded(); `
         ~ `return log.records().where(text(re(\"ERROR\")));"}}}`, session);
     assert(found.canFind("#42"), found);
 

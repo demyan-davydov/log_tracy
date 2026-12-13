@@ -1,15 +1,15 @@
 //! ScriptLogs: the logs of one run of a program (mcp/run_script), opened for the engine as it
 //! asks for them (open: a log_algebra/evaluation.LogOpener over SessionLogs.lease), those the program opens
-//! (openPath, openById, and the files sent in a log opened as logs: openAttachment) held for the task of the run, the
-//! files sent in a log as the program lists them (AttachmentHost: their kinds by their first bytes, read a few at a
-//! time) and the tabs of the user as the program reads them (TabHost), each
+//! (openPath, openById, and the files sent in a log opened as logs: openAttachment) held for the investigation of the
+//! run, the files sent in a log as the program lists them (AttachmentHost: their kinds by their first bytes, read a few
+//! at a time) and the tabs of the user as the program reads them (TabHost), each
 //! with a lease of its own beside the evaluation's, for the answer to read. A wait of the program
 //! lets them go, so that it holds nothing of a stream meanwhile (the waits: mcp/log_waits); a log read again takes the lease's
 //! place, and one not read again is leased for the answer alone (leaseAgain). A log still loading
 //! is read as far as it is loaded (whileLoading); and what the answer says of
-//! the logs read (mark); each read by the zone its task gave its file (mcp/log_zones), or the one the program
-//! gave it (giveZone), noted for the task until run_script saves it (givenZones); whether the ring of a stream read
-//! needs its room back
+//! the logs read (mark); each read by the zone its investigation gave its file (mcp/log_zones), or the one the program
+//! gave it (giveZone), noted for the investigation until run_script saves it (givenZones); whether the ring of a stream
+//! read needs its room back
 //! (yields, asked by the stop of the run from any thread). Its errors are of the engine (CoreException), told from the types of
 //! SessionLogs, never from their text. Used by the thread of the script while it runs, by the
 //! thread of the call after it; closed on every path (docs/stories/scripts.md, the plan of scripts, stage 2).
@@ -29,7 +29,7 @@ import log_script.script_tabs : TabHost, TabPart;
 import mcp.session_tabs : SessionTabs;
 import mcp.log_texts : attachedData, attachedText;
 import mcp.logs : LogInfo, SessionLogs;
-import mcp.task_id : TaskId;
+import mcp.investigation_id : InvestigationId;
 import utils.interval_set : Interval;
 import mcp.session : ToolResult;
 import std.typecons : Nullable;
@@ -90,7 +90,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     }
 
     private SessionLogs _logs;
-    private TaskId _task; // of the run: what it opens is held for it
+    private InvestigationId _investigation; // of the run: what it opens is held for it
     private LogZones _zones;
     private GivenZones _given; // the zones the program gave the files
     private bool delegate() _cancelled;
@@ -106,16 +106,16 @@ final class ScriptLogs : TabHost, AttachmentHost
     private LogWaits _waits; // the waits for logs and what loading() said last
     private shared Watched _watched; // the records of _opened, for yields() alone: read without a lock; null: none
 
-    //! @param task - of the run: the logs the program opens are held for it
-    //! @param zones - the task gave the files of logs: each is read by its own; null: none is
+    //! @param investigation - of the run: the logs the program opens are held for it
+    //! @param zones - the investigation gave the files of logs: each is read by its own; null: none is
     //! @param cancelled - of the call: stops a wait for the store's thread; null: never
     //! @param home - of the user, for a path starting with ~
     //! @param scans - bounds the runs waiting at once (AgentScans.waiting); null: no bound
-    this(SessionLogs logs, TaskId task, LogZones zones, bool delegate() cancelled = null, string home = null,
+    this(SessionLogs logs, InvestigationId investigation, LogZones zones, bool delegate() cancelled = null, string home = null,
         AgentScans scans = null)
     {
         _logs = logs;
-        _task = task;
+        _investigation = investigation;
         _zones = zones;
         _cancelled = cancelled;
         _home = home;
@@ -144,7 +144,7 @@ final class ScriptLogs : TabHost, AttachmentHost
         try
             return ask();
         catch (NoSuchLog e)
-            throw logClosed(where, e.msg, "list_tasks tells the logs of the tasks");
+            throw logClosed(where, e.msg, "list_investigations tells the logs of the investigations");
         catch (StoreRefused e)
             throw unserved(where, e);
         catch (Exception e)
@@ -205,7 +205,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     }
 
     //! @brief Opens the log at `path` for a program (openLog), its format detected, or the format of the id `format`
-    //! (null: detected), held for the task of the run (SessionLogs.open)
+    //! (null: detected), held for the investigation of the run (SessionLogs.open)
     //! @throws CoreException: badArgument for a path that can't be opened, a format there is none of or past
     //!   maxOpenedByProgram logs; cancelled
     DocumentId openPath(string path, string format)
@@ -220,23 +220,24 @@ final class ScriptLogs : TabHost, AttachmentHost
             const resolved = resolvePath(path, _home);
             // counted by logs: another format of a file is another log
             const string[2] ask = [resolved, format];
-            refuseOverOpened(where, _asked.canFind(ask), "keep the logs in fields of the task: task.ecu = openLog(path)");
+            refuseOverOpened(where, _asked.canFind(ask), "keep the logs in fields of the investigation: investigation.ecu = openLog(path)");
             scope (success)
                 if (!_asked.canFind(ask))
                     _asked ~= ask;
-            return _logs.open(resolved, format, _task, _cancelled);
+            return _logs.open(resolved, format, _investigation, _cancelled);
         });
         noteByProgram(info);
         return info.id;
     }
 
-    //! @brief Takes the log `id` for a program (openLogById), held for the task of the run (SessionLogs.take); the
+    //! @brief Takes the log `id` for a program (openLogById), held for the investigation of the run (SessionLogs.take);
+    //!   the
     //! answer doesn't name it as opened: the model gave its id
     //! @throws CoreException: badArgument for an id it may not take, saying why; cancelled
     DocumentId openById(DocumentId id)
     {
-        return asked("openLogById", "the id of a tab of the user (list_tabs) or of a log of a task, as log.id() gives "
-            ~ "it", () => _logs.take(id.toInt, _task, _cancelled)).id;
+        return asked("openLogById", "the id of a tab of the user (list_tabs) or of a log of an investigation, as log.id() gives "
+            ~ "it", () => _logs.take(id.toInt, _investigation, _cancelled)).id;
     }
 
     //! The filter sets of a tab (TabHost.rules)
@@ -337,8 +338,9 @@ final class ScriptLogs : TabHost, AttachmentHost
         return files;
     }
 
-    //! The file `file` sent in the log `log` opened as a log for the task of the run (AttachmentHost.openAttachment,
-    //! SessionLogs.openAttachedLog): named in the answer as a log the program opened, counted in maxOpenedByProgram
+    //! The file `file` sent in the log `log` opened as a log for the investigation of the run
+    //! (AttachmentHost.openAttachment, SessionLogs.openAttachedLog): named in the answer as a log the program opened,
+    //! counted in maxOpenedByProgram
     DocumentId openAttachment(DocumentId log, size_t file, string format, scope bool delegate() stopped)
     {
         import log_algebra.core_error : logClosed;
@@ -351,13 +353,13 @@ final class ScriptLogs : TabHost, AttachmentHost
             knownFormat(format);
         const ask = AttachmentAsked(log, file, format);
         refuseOverOpened(where, _askedFiles.canFind(ask),
-            "keep the logs in fields of the task: task.inner = log.openAttachment(0)");
+            "keep the logs in fields of the investigation: investigation.inner = log.openAttachment(0)");
         LogInfo info = asked(where, usage, () {
             try
-                return _logs.openAttachedLog(log.toInt, file, format, _task,
+                return _logs.openAttachedLog(log.toInt, file, format, _investigation,
                     () => stopped() || (_cancelled !is null && _cancelled()));
             catch (NoSuchLog e) // let go meanwhile: closed, not a wrong argument
-                throw logClosed(where, e.msg, "list_tasks tells the logs of the tasks");
+                throw logClosed(where, e.msg, "list_investigations tells the logs of the investigations");
         });
         if (!_askedFiles.canFind(ask))
             _askedFiles ~= ask;
@@ -465,7 +467,8 @@ final class ScriptLogs : TabHost, AttachmentHost
     }
 
     //! @brief Notes the zone `minutes` a program gave the log `log` (null: lets it go) for the file of the log, as
-    //! the run read it (log_script ScriptHost.zoneGiven): the run reads it so, its task once run_script saves it
+    //! the run read it (log_script ScriptHost.zoneGiven): the run reads it so, its investigation once run_script saves
+    //! it
     //! @throws CoreException (internal) for a log the run didn't read: the program names a set of it
     void giveZone(DocumentId log, Nullable!int minutes)
     {
@@ -491,7 +494,7 @@ final class ScriptLogs : TabHost, AttachmentHost
         return _given.all;
     }
 
-    // The zone of the file `path`: given by the program, else by the task; null: none
+    // The zone of the file `path`: given by the program, else by the investigation; null: none
     private Nullable!int zoneOf(string path) const
     {
         Nullable!int given;
@@ -866,7 +869,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(10).to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     auto opened = logs.open(DocumentId(id));
     assert(opened.log.log == DocumentId(id) && opened.log.generation == f.logs.info(id).generation);
     assert(opened.lease.records.length == 10);
@@ -887,7 +890,7 @@ unittest
     scope (exit)
         f.close();
     const stream = f.openStream(10);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     logs.open(DocumentId(stream.to!uint));
     logs.close();
     assert(f.trimStream(stream, 5) == 5, "no lease holds them");
@@ -901,7 +904,7 @@ unittest
         f.close();
     const text = f.openText(10).to!uint;
     const stream = f.openStream(10);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     assert(!logs.yields, "nothing read");
@@ -920,12 +923,12 @@ unittest
     auto f = ToolFixture.make("script_logs_none");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     auto e = openError(logs, 7);
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed && e.error.message.canFind("no log with id 7")
-        && e.error.hint.canFind("list_tasks"), e is null ? "none" : e.msg);
+        && e.error.hint.canFind("list_investigations"), e is null ? "none" : e.msg);
 }
 
 @("ScriptLogs.open: a store that didn't serve is a cancel of the engine: cancelled, stopping, busy with a hint")
@@ -953,12 +956,12 @@ unittest
     {
         auto session = new SessionLogs(store, new QueueStoreThread(budget),
             (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
-        const id = session.open(path, null, TaskId(1)).id.toInt;
+        const id = session.open(path, null, InvestigationId(1)).id.toInt;
         scope (exit)
             session.closeAll();
         if (refusing)
             session.refuse();
-        auto logs = new ScriptLogs(session, TaskId(1), null, cancelled);
+        auto logs = new ScriptLogs(session, InvestigationId(1), null, cancelled);
         scope (exit)
             logs.close();
         CoreException e;
@@ -986,7 +989,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openLoading(20).to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     assert(logs.open(DocumentId(id)).lease.records.length == 20, "no stop");
@@ -1010,7 +1013,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openLoading(20).to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     logs.open(DocumentId(id));
@@ -1033,7 +1036,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openStreamLoading(5).to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     logs.open(DocumentId(id));
@@ -1062,7 +1065,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openLoading(20).to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     logs.open(DocumentId(id));
@@ -1106,7 +1109,7 @@ unittest
     scope (exit)
         f.close();
     const id = DocumentId(f.openText(10).to!uint);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     assert(logs.wait(id, Nullable!size_t(1), 5.seconds));
@@ -1130,7 +1133,7 @@ unittest
     scope (exit)
         f.close();
     const id = DocumentId(f.openText(10).to!uint);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, null, null, f.scans);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null, null, null, f.scans);
     scope (exit)
         logs.close();
     shared bool done;
@@ -1174,7 +1177,7 @@ unittest
         f.close();
     const id = DocumentId(f.openText(10).to!uint);
     const path = f.logs.info(id.toInt).path;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     logs.open(id);
@@ -1207,11 +1210,11 @@ unittest
         store.closeAll();
     auto session = new SessionLogs(store, new QueueStoreThread(30.seconds),
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
-    const id = session.open(path, null, TaskId(1)).id;
+    const id = session.open(path, null, InvestigationId(1)).id;
     scope (exit)
         session.closeAll();
     session.refuse(); // the session ends
-    auto logs = new ScriptLogs(session, TaskId(1), null);
+    auto logs = new ScriptLogs(session, InvestigationId(1), null);
     scope (exit)
         logs.close();
     CoreException e;
@@ -1237,7 +1240,7 @@ unittest
         f.close();
     const stream = f.openStream(10);
     const id = DocumentId(stream.to!uint);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, null, null, f.scans);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null, null, null, f.scans);
     scope (exit)
         logs.close();
     shared bool done;
@@ -1282,7 +1285,7 @@ unittest
     scope (exit)
         f.close();
     const id = DocumentId(f.openLoading(20).to!uint);
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     assert(logs.loading(id));
@@ -1304,7 +1307,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.open("a.log", cast(const(ubyte)[]) "one\ntwo\n").to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     logs.open(DocumentId(id));
@@ -1323,7 +1326,7 @@ unittest
     scope (exit)
         f.close();
     const stream = f.openStream(5).to!uint;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     logs.open(DocumentId(stream));
@@ -1367,7 +1370,7 @@ unittest
         f.close();
     const id = f.openLoading(20).to!uint;
     bool stopped;
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null, () => stopped);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null, () => stopped);
     scope (exit)
         logs.close();
     logs.open(DocumentId(id));
@@ -1380,14 +1383,14 @@ unittest
 @("ScriptLogs.attachments: given up once stopped, before the first bytes of a file are read")
 unittest
 {
-    import mcp.task_id : TaskId;
+    import mcp.investigation_id : InvestigationId;
     import mcp.tool_testing : attachmentsLog;
 
     auto f = ToolFixture.make("script_logs_attachments_stop");
     scope (exit)
         f.close();
     const id = f.openComplete("a.dlt", attachmentsLog());
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     assert(logs.attachments(DocumentId(id), () => false).length == 4);
@@ -1402,7 +1405,7 @@ unittest
     import domain.log_document : LogDocument;
     import log_algebra.core_error : CoreErrorKind, CoreException;
     import log_core.log_format : FormatChoice;
-    import mcp.task_id : TaskId;
+    import mcp.investigation_id : InvestigationId;
     import mcp.tool_testing : attachmentsLog;
     import std.algorithm.searching : canFind;
     import std.exception : collectException;
@@ -1411,7 +1414,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openComplete("a.dlt", attachmentsLog());
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
     logs.beforeKinds = {

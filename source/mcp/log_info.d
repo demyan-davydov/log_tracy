@@ -8,7 +8,7 @@ import domain.document : DocumentState;
 import domain.document_id : DocumentId;
 import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
 import mcp.session : ToolError;
-import mcp.task_id : TaskId;
+import mcp.investigation_id : InvestigationId;
 import utils.file_stamp : FileStamp;
 
 //! A log of the session, at one moment
@@ -24,7 +24,7 @@ struct LogInfo
     bool renumbered; // read anew since an answer last said so (SessionLogs.markSaid): numbers of earlier answers may be wrong
     FormatChoice choice; // the format it was read in, to read it so again
     FileStamp stamp; // of its file when the session opened it: its numbers are of that file
-    immutable(TaskId)[] owners; // the tasks that hold it; none for a tab looked at (SessionLogs.look)
+    immutable(InvestigationId)[] owners; // the investigations that hold it; none for a tab looked at (SessionLogs.look)
     AttachedFrom attachedFrom; // of a file sent in another log (SessionLogs.openAttachedLog): where it came from
 }
 

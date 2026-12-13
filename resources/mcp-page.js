@@ -4,7 +4,7 @@
 // is shown. A summary line of the server with "Configure…", then the sessions:
 // a list on the left, the one selected on the right with its logs, findings
 // (each record a link to it, «Этап 10») and the journal of its calls, those of
-// a task of run_script in a block under its name. What it
+// an investigation of run_script in a block under its name. What it
 // shows is decided by mcp-page-model.js; it renders and binds its own element.
 // Under a call of run_script the code it ran (up to 16 KB, cut by the backend),
 // colored as it comes into view only (markShownCode). Rendered by Element.patch
@@ -269,21 +269,22 @@ export class McpPage {
     // @param number - of the session (in the keys: calls of two sessions have the same ids)
     renderJournal(number, journal) {
         if (!journal.length) return [<div class="mcp-none">{tr("No calls yet")}</div>];
-        // A block of a task: its name, a check mark once closed (.mcp-task-closed draws it), its calls: the one that
-        // closed it marked, those after it (refused) greyed
+        // A block of an investigation: its name, a check mark once closed (.mcp-investigation-closed draws it), its
+        // calls: the one that closed it marked, those after it (refused) greyed
         // Keyed by the session and the first call: a patch keeps each block and call while the journal grows, or
         // loses its oldest calls once full
         return journalGroups(journal).flatMap(group => group.kind === "call" ? this.renderCall(number, group.call)
-            : [<div key={`task ${number} ${group.calls[0].id}`} class="mcp-task">
-                <div class="mcp-task-head">
-                    <span class="mcp-task-name">{group.name}</span>
-                    {group.closed ? <span class="mcp-task-closed" /> : []}
+            : [<div key={`investigation ${number} ${group.calls[0].id}`} class="mcp-investigation">
+                <div class="mcp-investigation-head">
+                    <span class="mcp-investigation-name">{group.name}</span>
+                    {group.closed ? <span class="mcp-investigation-closed" /> : []}
                 </div>
                 {group.calls.flatMap((call, i) => this.renderCall(number, call, group.marks[i]))}
             </div>]);
     }
 
-    // @param number - of the session; mark - of a call of a task (journalGroups): "closing", "afterClose", "" or none
+    // @param number - of the session; mark - of a call of an investigation (journalGroups): "closing", "afterClose", ""
+    //   or none
     // @returns the row of the call, and under it the code it ran if any (as the model wrote it, up to maxCode of
     //   call_journal.d, 16 KB: past that cut with "…"). Each with its key as `anchor` too (journalRows)
     renderCall(number, call, mark = "") {

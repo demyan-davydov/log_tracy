@@ -2,7 +2,7 @@
 // Sciter (tests/js): the summary of the server, which view the page has, how a
 // session is named and what it says of itself, which session stays selected,
 // its findings and its journal of calls (each call's text, the blocks of the
-// calls of a task: journalGroups); when the page renders (PageRenders, not while
+// calls of an investigation: journalGroups); when the page renders (PageRenders, not while
 // hidden: HiddenUpdates), what keeps its scroll on the call read (scrollAnchor)
 // and which code it colors (codeToColor).
 // The state, settings and sessions are those of backend.mcpState().
@@ -111,31 +111,31 @@ export function callText(call) {
 }
 
 // The journal as the page shows it, in its order: { kind: "call", call } for a call
-// of no task, { kind: "task", name, calls, marks, closed } for the calls of a task
-// of run_script (call.task), the block where its first call was; marks[i] of
+// of no investigation, { kind: "investigation", name, calls, marks, closed } for the calls of an investigation
+// of run_script (call.investigation), the block where its first call was; marks[i] of
 // calls[i]: "closing" (the call that closed it), "afterClose" (a call after that:
 // refused), "" else. What a call did to
-// its task is the backend's word (call.taskStep): "opens" begins a block of its
-// own, "closes" closes it; a call of the name of a task closed, made again by
-// nothing, goes with that task (it was refused)
+// its investigation is the backend's word (call.investigationStep): "opens" begins a block of its
+// own, "closes" closes it; a call of the name of an investigation closed, made again by
+// nothing, goes with that investigation (it was refused)
 export function journalGroups(journal) {
     const groups = [];
     const blocks = new Map(); // the last block of each name, closed or not
     for (const call of journal) {
-        if (!call.task) {
+        if (!call.investigation) {
             groups.push({ kind: "call", call });
             continue;
         }
-        let block = blocks.get(call.task);
-        if (!block || call.taskStep === "opens") {
-            block = { kind: "task", name: call.task, calls: [], marks: [], closed: false };
-            blocks.set(call.task, block);
+        let block = blocks.get(call.investigation);
+        if (!block || call.investigationStep === "opens") {
+            block = { kind: "investigation", name: call.investigation, calls: [], marks: [], closed: false };
+            blocks.set(call.investigation, block);
             groups.push(block);
         }
         block.calls.push(call);
-        // A close of a task closed already closed nothing ("nothing to close"): after it, as the others
-        block.marks.push(block.closed ? "afterClose" : call.taskStep === "closes" ? "closing" : "");
-        if (call.taskStep === "closes") block.closed = true;
+        // A close of an investigation closed already closed nothing ("nothing to close"): after it, as the others
+        block.marks.push(block.closed ? "afterClose" : call.investigationStep === "closes" ? "closing" : "");
+        if (call.investigationStep === "closes") block.closed = true;
     }
     return groups;
 }

@@ -6,8 +6,8 @@
 //! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
 //! opens one), and why a log has no file asked for, none so far while it loads (noAttachmentText); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
 //! texts of NoSuchLog that SessionLogs and SessionTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
-//! (mcp/script_answer), list_tabs (mcp/tab_tools), list_tasks (mcp/task_tools), the findings and SessionLogs (mcp/logs)
-//! say them; it knows none of them.
+//! (mcp/script_answer), list_tabs (mcp/tab_tools), list_investigations (mcp/investigation_tools), the findings and
+//! SessionLogs (mcp/logs) say them; it knows none of them.
 module mcp.log_texts;
 
 import domain.attachments : Attachment;
@@ -54,8 +54,8 @@ string pastText(uint id, in IdEvent last, bool sharing)
         return null;
     case IdEvent.Kind.released:
     case IdEvent.Kind.closed:
-        const how = last.kind == IdEvent.Kind.closed ? format!"by close_log of task \"%s\""(last.task)
-            : format!"when task \"%s\" was closed"(last.task);
+        const how = last.kind == IdEvent.Kind.closed ? format!"by close_log of investigation \"%s\""(last.investigation)
+            : format!"when investigation \"%s\" was closed"(last.investigation);
         if (last.from.isSet)
             return format!"log %s (%s) was let go %s; open it again from its log: openLogById(%s).openAttachment(%s)"(
                 id, attachedText(last.from), how, last.from.parent.toInt, last.from.file);
@@ -523,11 +523,11 @@ unittest
 {
     import domain.document_id : DocumentId;
 
-    IdEvent closed = {kind: IdEvent.Kind.closed, task: "boot", path: "/logs/a.dlt"};
-    assert(pastText(3, closed, true) == `log 3 was let go by close_log of task "boot"; open it again by its path`,
+    IdEvent closed = {kind: IdEvent.Kind.closed, investigation: "boot", path: "/logs/a.dlt"};
+    assert(pastText(3, closed, true) == `log 3 was let go by close_log of investigation "boot"; open it again by its path`,
         pastText(3, closed, true));
     closed.from = AttachedFrom(parent: DocumentId(2), generation: 1, file: 0, whole: true);
-    assert(pastText(3, closed, true) == `log 3 (attachment 0 of log 2) was let go by close_log of task "boot"; open `
+    assert(pastText(3, closed, true) == `log 3 (attachment 0 of log 2) was let go by close_log of investigation "boot"; open `
         ~ `it again from its log: openLogById(2).openAttachment(0)`, pastText(3, closed, true));
 }
 

@@ -121,7 +121,7 @@ struct LogWaits
         try
             info = _logs.info(log.toInt, _cancelled);
         catch (NoSuchLog e)
-            throw logClosed("wait", e.msg, "list_tasks tells the logs of the tasks");
+            throw logClosed("wait", e.msg, "list_investigations tells the logs of the investigations");
         catch (StoreRefused e)
         {
             if (e.why == StoreRefusal.busy)

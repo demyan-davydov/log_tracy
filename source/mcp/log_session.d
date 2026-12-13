@@ -1,10 +1,10 @@
 //! LogSession: one MCP session over the logs, made whole: its protocol (McpSession), its
-//! logs (SessionLogs), its findings (Findings), the tasks of its programs and the tools
+//! logs (SessionLogs), its findings (Findings), the investigations of its programs and the tools
 //! over them, what the user sees of it (SessionStatus: kept up to date here, from the threads
 //! of its calls), and the one place that ends them in order (docs/stories/mcp.md, «Потоки:
 //! правила»). Whoever owns a connection (the window, an adapter of a transport) makes one
 //! per connection and ends it; over HTTP one serves the stateless requests of every client
-//! (mcp/http_stateless), its logs, findings and tasks shared by them
+//! (mcp/http_stateless), its logs, findings and investigations shared by them
 //! (docs/stories/mcp-stateless.md).
 module mcp.log_session;
 
@@ -14,8 +14,8 @@ import mcp.app_state : AppState;
 import mcp.findings : Finding, Findings;
 import mcp.logs : OpenDocument, SessionLogs;
 import mcp.run_script : ScriptSettings;
-import mcp.script_tasks : ScriptTasks;
-import mcp.task_fields : TaskFields;
+import mcp.investigations : Investigations;
+import mcp.investigation_fields : InvestigationFields;
 import mcp.store_thread : StoreThread;
 import mcp.session : CallObserver, McpSession, MessageSink, ServerInfo, StartCall;
 import mcp.session_status : SessionStatus;
@@ -71,9 +71,9 @@ private shared size_t sessionsMade;
 enum string serverInstructions = "Log Tracy reads log files of any size (DLT, logcat, syslog, "
     ~ "plain text and others) without loading them into the conversation. Ask about logs with run_script: a short "
     ~ "program opens a log by its absolute path (openLog) and reads, finds, counts, groups and relates records by "
-    ~ "time, one program a question, everything it needs returned at once. It runs in a task of the question "
-    ~ "(create_task; list_tasks, close_task): the logs it opens are the task's, what its programs keep is in the "
-    ~ "fields of the task, and close_task lets both go (close_log one log of it). Record numbers are positions in "
+    ~ "time, one program a question, everything it needs returned at once. It runs in an investigation of the question "
+    ~ "(create_investigation; list_investigations, close_investigation): the logs it opens are the investigation's, what its programs keep is in the "
+    ~ "fields of the investigation, and close_investigation lets both go (close_log one log of it). Record numbers are positions in "
     ~ "the log, the same in every "
     ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the findings in "
     ~ "the app, and list_findings recalls them later. A program lists the files sent inside a DLT log with "
@@ -87,7 +87,7 @@ final class LogSession
     private McpSession _session;
     private SessionLogs _logs;
     private Findings _findings;
-    private ScriptTasks _tasks;
+    private Investigations _investigations;
     private SessionStatus _status; // null: none kept
     private shared bool _clientTold; // to _status; the calls answer on threads of their own
 
@@ -100,7 +100,7 @@ final class LogSession
         import mcp.findings : findingTools;
         import mcp.run_script : runScriptTool;
         import mcp.tab_tools : tabTools;
-        import mcp.task_tools : taskTools;
+        import mcp.investigation_tools : investigationTools;
         import mcp.id_history : IdHistory;
         import mcp.session_store : SessionStore;
         import mcp.session_tabs : SessionTabs;
@@ -110,16 +110,17 @@ final class LogSession
         auto files = server.attachmentsRoot.length ? new AttachmentFiles(server.attachmentsRoot, thisProcessID,
             atomicFetchAdd(sessionsMade, 1)) : null;
         // The parts of the session, each made here and given to those that use it: the store's thread and the history
-        // of the ids to the tabs and the logs, the tabs to the logs (read and taken there), the logs to the tasks
+        // of the ids to the tabs and the logs, the tabs to the logs (read and taken there), the logs to the
+        // investigations
         auto served = new SessionStore(server.storeThread);
         auto history = new IdHistory;
         auto tabs = new SessionTabs(server.state, server.store, served, history);
         _logs = new SessionLogs(server.store, served, server.open, tabs, history, null, files);
         _findings = new Findings;
-        // ScriptTasks closes the tasks of run_script and lets their logs go by SessionLogs.release, one of them
-        // (close_log) by SessionLogs.releaseOne
-        _tasks = new ScriptTasks(new TaskFields, &_logs.release, &_logs.releaseOne);
-        _logs.onTaken = &_tasks.taken; // a log taken again cancels a close_log waiting for a run
+        // Investigations closes the investigations of run_script and lets their logs go by SessionLogs.release, one of
+        // them (close_log) by SessionLogs.releaseOne
+        _investigations = new Investigations(new InvestigationFields, &_logs.release, &_logs.releaseOne);
+        _logs.onTaken = &_investigations.taken; // a log taken again cancels a close_log waiting for a run
         _status = status;
         if (status !is null)
         {
@@ -141,7 +142,7 @@ final class LogSession
         }
         auto tools = tabTools(_logs)
             ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, _tasks, server.home) ~ taskTools(_logs, _tasks);
+            ~ runScriptTool(_logs, server.scans, server.zone, server.script, _investigations, server.home) ~ investigationTools(_logs, _investigations);
         _session = new McpSession(server.info, tools, sink, startCall,
             status !is null ? new StatusCalls(status, tools) : null);
     }
@@ -156,18 +157,18 @@ final class LogSession
     // thread of the call
     private static final class StatusCalls : CallObserver
     {
-        import mcp.call_journal : CallState, TaskStep;
+        import mcp.call_journal : CallState, InvestigationStep;
         import mcp.session : Tool;
 
-        // What a tool says of the task of run_script its calls are of
-        private static struct TaskOfCalls
+        // What a tool says of the investigation of run_script its calls are of
+        private static struct InvestigationOfCalls
         {
-            string argument; // Tool.taskArgument
-            TaskStep step; // Tool.taskStep
+            string argument; // Tool.investigationArgument
+            InvestigationStep step; // Tool.investigationStep
         }
 
         private SessionStatus _status;
-        private TaskOfCalls[string] _tasks; // by the name of the tool: those of a task only
+        private InvestigationOfCalls[string] _investigations; // by the name of the tool: those of an investigation only
         private string[string] _codeArguments; // Tool.codeArgument by the name of the tool: those that run code only
 
         this(SessionStatus status, const Tool[] tools)
@@ -175,8 +176,8 @@ final class LogSession
             _status = status;
             foreach (ref tool; tools)
             {
-                if (tool.taskArgument.length)
-                    _tasks[tool.name] = TaskOfCalls(tool.taskArgument, tool.taskStep);
+                if (tool.investigationArgument.length)
+                    _investigations[tool.name] = InvestigationOfCalls(tool.investigationArgument, tool.investigationStep);
                 if (tool.codeArgument.length)
                     _codeArguments[tool.name] = tool.codeArgument;
             }
@@ -186,11 +187,11 @@ final class LogSession
         {
             import mcp.call_journal : callArguments;
 
-            const task = tool in _tasks; // what the tool says of its task (Tool.taskArgument, taskStep)
+            const investigation = tool in _investigations; // what the tool says of its investigation (Tool.investigationArgument, investigationStep)
             const codeArgument = tool in _codeArguments;
-            _status.callStarted(key, tool, callArguments(arguments, task !is null ? task.argument : null,
+            _status.callStarted(key, tool, callArguments(arguments, investigation !is null ? investigation.argument : null,
                     codeArgument !is null ? *codeArgument : null),
-                task !is null ? task.step : TaskStep.none);
+                investigation !is null ? investigation.step : InvestigationStep.none);
         }
 
         void callEnded(string key, CallState state, string error)
@@ -309,11 +310,11 @@ unittest
     }
 
     session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
-    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",
         "arguments": {"name": "q", "goal": "the lines"}}}`);
     pumpUntil(2);
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",
-        "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(first) ~ `);"}}}`);
+        "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(first) ~ `);"}}}`);
     pumpUntil(3);
     string opened;
     synchronized (sink)
@@ -340,7 +341,7 @@ unittest
     while (!atomicLoad(holding))
         Thread.sleep(1.msecs);
     session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",
-        "arguments": {"task": "q", "script": "return openLogById(` ~ log ~ `).records().where(text(re(\"line\"))).count();"}}}`);
+        "arguments": {"investigation": "q", "script": "return openLogById(` ~ log ~ `).records().where(text(re(\"line\"))).count();"}}}`);
     foreach (_; 0 .. 50) // the program leases its records on the store's thread
     {
         queue.pump();
@@ -377,8 +378,8 @@ unittest
     assert(server.info.name == "log-tracy" && server.info.version_ == "1.2.3");
     assert(server.info.instructions.canFind("openLog") && server.info.instructions.canFind("add_finding")
         && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
-        && server.info.instructions.canFind("create_task"));
-    foreach (tool; ["list_tasks", "close_task", "close_log", "list_tabs", "list_findings", "log.attachments()",
+        && server.info.instructions.canFind("create_investigation"));
+    foreach (tool; ["list_investigations", "close_investigation", "close_log", "list_tabs", "list_findings", "log.attachments()",
             "log.openAttachment"])
         assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
     assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
@@ -394,7 +395,7 @@ unittest
     assert(server.zone is LocalTime() && server.scans is scans && server.open !is null);
 }
 
-@("LogSession: its tools are those over the logs, the attachments, the findings, run_script and its tasks")
+@("LogSession: its tools are those over the logs, the attachments, the findings, run_script and its investigations")
 unittest
 {
     import domain.document : Document;
@@ -434,8 +435,8 @@ unittest
     synchronized (sink)
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
-    assert(names == ["add_finding", "close_log", "close_task", "create_task", "list_findings", "list_tabs",
-        "list_tasks", "remove_finding", "run_script"], names.to!string);
+    assert(names == ["add_finding", "close_investigation", "close_log", "create_investigation", "list_findings",
+        "list_investigations", "list_tabs", "remove_finding", "run_script"], names.to!string);
 }
 
 @("LogSession: its status names the client of a request of the new era, without initialize")
@@ -526,10 +527,10 @@ unittest
         ~ ` "clientInfo": {"name": "claude-code", "version": "2.1"}}}`);
     assert(status.summary.client == "claude-code" && status.summary.clientVersion == "2.1");
 
-    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",`
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",`
         ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}}}`);
+        ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}}}`);
     const log = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["logId"].integer;
     assert(status.summary.logs == [SessionLog(cast(uint) log, path)], "the log it holds");
     assert(status.summary.calls == 0, "answered: no call runs");
@@ -551,21 +552,21 @@ unittest
         ~ ` "arguments": {"logId": ` ~ log.to!string ~ `, "records": "0", "comment": "the first"}}}`);
     assert(status.summary.findings.length == 1 && status.summary.findings[0].comment == "the first"
         && status.summary.findings[0].log.path == path, sink.sent[$ - 1]);
-    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "close_task",`
+    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "close_investigation",`
         ~ ` "arguments": {"name": "q"}}}`);
-    assert(status.summary.logs.length == 0, "let go with its task");
+    assert(status.summary.logs.length == 0, "let go with its investigation");
     assert(status.summary.findings.length == 1, "a finding outlives its log");
     const journal = status.summary.journal;
     assert(journal.length == 4 && journal[1].tool == "run_script" && journal[1].code.canFind(`openLog`)
         && !journal[1].arguments.canFind("script=")
-        && journal[2].tool == "add_finding" && journal[3].tool == "close_task", "the journal of the calls");
-    assert(journal[0].task == "q" && journal[1].task == "q" && journal[2].task.length == 0 && journal[3].task == "q"
-        && !journal[1].arguments.canFind("task=") && journal[0].arguments == `goal="the lines"`,
-        "the calls of the task named apart: " ~ journal[1].arguments);
-    import mcp.call_journal : CallState, TaskStep;
+        && journal[2].tool == "add_finding" && journal[3].tool == "close_investigation", "the journal of the calls");
+    assert(journal[0].investigation == "q" && journal[1].investigation == "q" && journal[2].investigation.length == 0 && journal[3].investigation == "q"
+        && !journal[1].arguments.canFind("investigation=") && journal[0].arguments == `goal="the lines"`,
+        "the calls of the investigation named apart: " ~ journal[1].arguments);
+    import mcp.call_journal : CallState, InvestigationStep;
 
-    assert(journal[0].taskStep == TaskStep.opens && journal[1].taskStep == TaskStep.none
-        && journal[3].taskStep == TaskStep.closes, "what each did to its task");
+    assert(journal[0].investigationStep == InvestigationStep.opens && journal[1].investigationStep == InvestigationStep.none
+        && journal[3].investigationStep == InvestigationStep.closes, "what each did to its investigation");
 
     assert(journal[3].state == CallState.done);
     assert(told > 0);

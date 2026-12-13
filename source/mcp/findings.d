@@ -1,9 +1,10 @@
 //! The findings of a session (docs/stories/mcp.md, «Находки»): records of a log the model
 //! notes with a comment, for the user to go to. Findings keeps them while the session goes
 //! on, thread-safe (its lock a leaf: nothing is called under it); the tools add_finding,
-//! list_findings and remove_finding over it. A finding is of a log of a task or of a tab of the user, and takes
-//! none (SessionLogs.look). It outlives the log it names: closed or read anew, the list says so (SessionLogs.numbering);
-//! it keeps what finds that reading again (FindingLog) for the user to go to it after the log is let go.
+//! list_findings and remove_finding over it. A finding is of a log of an investigation or of a tab of the user, and
+//! takes none (SessionLogs.look). It outlives the log it names: closed or read anew, the list says so
+//! (SessionLogs.numbering); it keeps what finds that reading again (FindingLog) for the user to go to it after the log
+//! is let go.
 module mcp.findings;
 
 import mcp.logs : SessionLogs;
@@ -146,7 +147,7 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
             ~ "session in the app and goes to the records with a click; list_findings lists them again later, "
             ~ "when the conversation has lost the details. Returns the id of the finding.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "logId": {"type": "integer", "description": "Id of the log: of a task (log.id() of a program) or of a tab of the user (list_tabs)"},
+            "logId": {"type": "integer", "description": "Id of the log: of an investigation (log.id() of a program) or of a tab of the user (list_tabs)"},
             "records": {"type": ["string", "integer"],
                 "description": "A record number, or records and intervals [from, to), to excluded: [1200, 1211), 1300, as the answer of a record set of run_script gives them"},
             "comment": {"type": "string", "maxLength": 4000,
@@ -224,7 +225,7 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
     if (records.empty)
         throw new ToolError(`argument "records" names no records: give numbers or intervals [from, to), to excluded, like [1200, 1211), 1300`);
 
-    const info = logs.look(log); // of a task or a tab of the user: a finding takes no log
+    const info = logs.look(log); // of an investigation or a tab of the user: a finding takes no log
     const available = info.state.records;
     const left = info.state.firstRecord; // of a stream whose head went; 0 otherwise
     const last = records.intervals[$ - 1].last;
@@ -272,7 +273,7 @@ private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONV
     uint[] ids;
     foreach (ref f; chosen)
         ids ~= f.log.id;
-    const seen = logs.numbering(ids); // whoever holds them: a tab, a task
+    const seen = logs.numbering(ids); // whoever holds them: a tab, an investigation
     if (chosen.length == 0)
     {
         const text = after ? format!"No findings after %s"(after) : ofLog ? format!"No findings of log %s"(ofLog)

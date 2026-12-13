@@ -1,8 +1,8 @@
 //! A run of a program of the record sets (runScript): the body of a function of JS run on a
 //! thread and a runtime of its own over the logs of an evaluation, under its limits, answering
-//! what it returns (ScriptResult) and what it wrote to the fields of its task (TaskWrites, the host saves them or
-//! not), or an error (ScriptOutcome). What a run is given, ScriptHost, is script_api's (the run holds it),
-//! re-exported here, so that mcp need not import script_api. docs/stories/scripts.md.
+//! what it returns (ScriptResult) and what it wrote to the fields of its investigation (InvestigationWrites, the host
+//! saves them or not), or an error (ScriptOutcome). What a run is given, ScriptHost, is script_api's (the run holds
+//! it), re-exported here, so that mcp need not import script_api. docs/stories/scripts.md.
 module log_script.script_run;
 
 import core.time : Duration;
@@ -20,11 +20,11 @@ public import log_script.script_api : ScriptHost; // what a run is given, beside
 public import log_script.script_result : ScriptResult;
 public import log_script.script_error : ScriptError, ScriptErrorKind;
 public import log_script.script_limits : ScriptLimits;
-public import log_script.script_task : TaskHost, TaskWrite, TaskWrites;
+public import log_script.script_investigation : InvestigationHost, InvestigationWrite, InvestigationWrites;
 import log_script.script_error : stoppedError;
 import log_script.script_stop : ScriptStop, StopReason;
 import log_script.script_return : ReturnRefused, returnedResult;
-import log_script.script_task : returnedField, taskWrites;
+import log_script.script_investigation : returnedField, investigationWrites;
 import quickjs_ng;
 import std.typecons : Nullable;
 
@@ -34,23 +34,23 @@ private enum string prefix = "(function () { ";
 version (unittest)
 {
     //! @returns the host of a test: every log of `logs` taken by its id as it is (openLogById)
-    package ScriptHost testHost(LogSources logs, ScriptStop stop, int priority = 0, TaskHost task = TaskHost.init)
+    package ScriptHost testHost(LogSources logs, ScriptStop stop, int priority = 0, InvestigationHost investigation = InvestigationHost.init)
     {
-        auto host = ScriptHost(logs, stop, priority, task);
+        auto host = ScriptHost(logs, stop, priority, investigation);
         host.openLogById = (DocumentId id) => id;
         return host;
     }
 }
 
 //! What a run gives: what the program returned, with the caveats of everything it asked, and what it wrote to its
-//! task; or an error, and nothing written
+//! investigation; or an error, and nothing written
 struct ScriptOutcome
 {
     bool ok;
     ScriptResult result;
     ScriptError error;
-    TaskWrites writes; //!< of a program that ended well
-    string returnedField; //!< the field of the task the program returned as it was (`return task.errors`); null: none
+    InvestigationWrites writes; //!< of a program that ended well
+    string returnedField; //!< the field of the investigation the program returned as it was (`return investigation.errors`); null: none
 
     //! @returns the value of a program that returned one value of the engine (or a number, or null)
     EngineValue value() const
@@ -112,15 +112,15 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
         return failed(run.faults.fault);
     if (host.stop.reason != StopReason.none) // ditto: a promise rejects with the interrupt
         return failed(stoppedError(host.stop));
-    // The sets returned, and those written to the task, are computed now: under the limits of the program, an error
-    // of one of the run
+    // The sets returned, and those written to the investigation, are computed now: under the limits of the program, an
+    // error of one of the run
     ScriptResult returned;
-    TaskWrites writes;
+    InvestigationWrites writes;
     string field;
     try
     {
         returned = returnedResult(context, run, result);
-        writes = taskWrites(context, run);
+        writes = investigationWrites(context, run);
         field = returnedField(context, run, result);
     }
     catch (Exception e)
@@ -322,7 +322,7 @@ private void locate(ref ScriptError error, string stack)
 
 version (unittest)
 {
-    import log_script.script_task : taskOf;
+    import log_script.script_investigation : investigationOf;
     import core.time : Duration, msecs, seconds;
     import domain.document_id : DocumentId;
     import domain.index.record_store : RecordStore;
@@ -359,11 +359,11 @@ version (unittest)
     // 3 of dmesg (since boot), 4 of dmesg -T (a local time with a year)
     // The scans stopped and weighed by the stop of the run, as run_script does
     ScriptOutcome run(string code, ScriptLimits limits = ScriptLimits.init, Duration time = 10.seconds,
-        bool delegate() cancelled = null, TaskHost task = TaskHost.init)
+        bool delegate() cancelled = null, InvestigationHost investigation = InvestigationHost.init)
     {
         auto stop = new ScriptStop(time, cancelled, null, limits);
         auto t = TestEvaluation(testStores(), () => stop.requested, &stop.grown);
-        return runScript(code, testHost(t.evaluation, stop, 0, task), limits);
+        return runScript(code, testHost(t.evaluation, stop, 0, investigation), limits);
     }
 
     // A DLT log of 4 records: the time of storage of each 1000 s + n, the time since its ECU started
@@ -874,7 +874,7 @@ version (unittest)
 
             t.evaluation.release(); // a program reads the logs as they are when it starts
             const before = t.progress.positions;
-            auto host = testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits), 0, taskOf(kept.dup));
+            auto host = testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits), 0, investigationOf(kept.dup));
             host.waitLog = (DocumentId, Nullable!size_t, Duration) {
                 write(written + grows);
                 return true;
@@ -889,45 +889,45 @@ version (unittest)
     }
 }
 
-@("runScript: a field of the task: a set kept as it was returned goes on with the log: the records written since alone are read")
+@("runScript: a field of the investigation: a set kept as it was returned goes on with the log: the records written since alone are read")
 unittest
 {
     auto g = Growing.of(10_000);
     g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 1,429 of 10,000
     g.write(10_100);
-    const now = g.run(`return task.s.count();`);
+    const now = g.run(`return investigation.s.count();`);
     assert(numberOf(now) == 1443, format!"%s"(numberOf(now))); // of its records only those since are decoded (node_scan)
     assert(!now.result.value.caveats.undecided, "found as the log is now: nothing undecided");
     // a snapshot returned is a list of the records it had: it stays so
     g.run(`return openLogById(1).records().where(text(re("seven"))).snapshot();`, "old");
     g.write(10_200);
-    const kept = g.run(`return task.old.count() * 100000 + openLogById(1).records().where(text(re("seven")))`
-        ~ `.difference(task.old).count();`);
+    const kept = g.run(`return investigation.old.count() * 100000 + openLogById(1).records().where(text(re("seven")))`
+        ~ `.difference(investigation.old).count();`);
     assert(numberOf(kept) == 1443 * 100_000 + 15, format!"%s"(numberOf(kept)));
 }
 
-@("runScript: a field of the task: a set cut by first, last or slice is found anew as the log is now, not gone on with")
+@("runScript: a field of the investigation: a set cut by first, last or slice is found anew as the log is now, not gone on with")
 unittest
 {
     auto g = Growing.of(100);
     g.run(`return openLogById(1).records().last(text(re("seven")), 2);`, "last");
     g.write(120);
-    assert(recordsOf(g.run(`return task.last;`)) == [112, 119]);
+    assert(recordsOf(g.run(`return investigation.last;`)) == [112, 119]);
 }
 
-@("runScript: a field of the task: a set read twice by one program is one set: its new records are read once")
+@("runScript: a field of the investigation: a set read twice by one program is one set: its new records are read once")
 unittest
 {
     auto g = Growing.of(10_000);
     g.run(`return openLogById(1).records().where(text(re("seven")));`, "s");
     g.write(12_000);
-    const both = g.run(`const a = task.s, b = task.s; return a.count() + b.count();`);
+    const both = g.run(`const a = investigation.s, b = investigation.s; return a.count() + b.count();`);
     assert(numberOf(both) == 2 * 1715, format!"%s"(numberOf(both)));
     // the blocks of the log once (of the records kept none decoded: node_scan), not twice
     assert(g.read <= 12_000 + 64, format!"once: %s read"(g.read));
 }
 
-@("runScript: a field of the task: a set found of a set kept is kept as its own query: no numbers of the earlier one in it")
+@("runScript: a field of the investigation: a set found of a set kept is kept as its own query: no numbers of the earlier one in it")
 unittest
 {
     import log_algebra.record_node : NodeKind, RecordNode;
@@ -935,7 +935,7 @@ unittest
     auto g = Growing.of(1000);
     g.run(`return openLogById(1).records().where(text(re("seven")));`, "s");
     g.write(1100);
-    const narrower = g.run(`return task.s.where(text(re("line 1")));`, "t");
+    const narrower = g.run(`return investigation.s.where(text(re("line 1")));`, "t");
     bool frozen(const RecordNode node) // a set of numbers in it
     {
         import std.algorithm.searching : any;
@@ -946,35 +946,35 @@ unittest
     assert(narrower.result.query !is null && !frozen(narrower.result.query));
     g.write(1200);
     const expected = g.run(`return openLogById(1).records().where(text(re("seven"))).where(text(re("line 1"))).count();`);
-    assert(numberOf(g.run(`return task.t.count();`)) == numberOf(expected));
+    assert(numberOf(g.run(`return investigation.t.count();`)) == numberOf(expected));
     import log_algebra.value : bytesOf;
 
     assert(narrower.result.bytes > bytesOf(narrower.result.value), "the query weighs too");
 }
 
-@("runScript: a field of the task: a set kept with its query carries the caveats of the query alone, not of what its program asked on the way")
+@("runScript: a field of the investigation: a set kept with its query carries the caveats of the query alone, not of what its program asked on the way")
 unittest
 {
     auto g = Growing.of(1000);
     g.run(`return openLogById(1).records().snapshot();`, "old");
     g.write(1100);
     // the list read of a log grown since is undecided: the set returned is not
-    const found = g.run(`task.old.count(); return openLogById(1).records().where(text(re("seven")));`, "s");
+    const found = g.run(`investigation.old.count(); return openLogById(1).records().where(text(re("seven")));`, "s");
     g.write(1200);
-    const now = g.run(`return task.s.count();`);
+    const now = g.run(`return investigation.s.count();`);
     assert(numberOf(now) == 172 && !now.result.value.caveats.undecided, "of the query alone");
 }
 
-@("runScript: a field of the task: a set kept with its query as deep as a program may build one is read")
+@("runScript: a field of the investigation: a set kept with its query as deep as a program may build one is read")
 unittest
 {
     auto g = Growing.of(100);
     g.run(`let s = openLogById(1).records(); for (let i = 0; i < 255; ++i) s = s.where(text(re("e"))); return s;`, "deep");
     g.write(120);
-    assert(numberOf(g.run(`return task.deep.count();`)) == 120);
+    assert(numberOf(g.run(`return investigation.deep.count();`)) == 120);
 }
 
-@("runScript: a field of the task: a node of its query built on twice is read over the records written since alone")
+@("runScript: a field of the investigation: a node of its query built on twice is read over the records written since alone")
 unittest
 {
     auto g = Growing.of(20_000);
@@ -983,14 +983,14 @@ unittest
     g.write(20_100);
     const fresh = g.run(`const e = openLogById(1).records().where(text(re("line"))); `
         ~ `return e.where(text(re("seven"))).union(e.where(text(re("9$")))).count();`);
-    const now = g.run(`return task.s.count();`);
+    const now = g.run(`return investigation.s.count();`);
     assert(numberOf(now) == numberOf(fresh));
     // e computed apart over the records written since (100), then the tree over the span of the set (20 100):
     // e is not computed whole for it (40 100)
     assert(g.read <= 20_100 + 100 + 64, format!"%s read"(g.read));
 }
 
-@("runScript: a field of the task: a set kept with its query returned again takes its memory once")
+@("runScript: a field of the investigation: a set kept with its query returned again takes its memory once")
 unittest
 {
     auto g = Growing.of(10_000);
@@ -998,11 +998,11 @@ unittest
     g.write(10_100);
     ScriptLimits limits;
     limits.valueBytes = 10_000; // once, not twice
-    const again = g.attempt(`return task.s;`, limits);
+    const again = g.attempt(`return investigation.s;`, limits);
     assert(again.ok, again.error.message);
 }
 
-@("runScript: a field of the task: a set kept with its query built on many times does not copy its numbers kept")
+@("runScript: a field of the investigation: a set kept with its query built on many times does not copy its numbers kept")
 unittest
 {
     auto g = Growing.of(10_000);
@@ -1012,7 +1012,7 @@ unittest
     // the patterns, the sets and their steps (some 5,100 bytes), not the numbers kept copied for the cache (5,884),
     // for which the room is
     limits.valueBytes = 9_000;
-    const many = g.attempt(`const s = task.s; `
+    const many = g.attempt(`const s = investigation.s; `
         ~ `return [s.where(text(re("99"))).count(), s.where(text(re("98"))).count(), s.where(text(re("97"))).count()];`,
         limits);
     assert(many.ok, many.error.message);
@@ -1024,12 +1024,12 @@ unittest
     auto g = Growing.of(100); // the last seven is 98
     g.run(`return openLogById(1).records().where(text(re("seven")));`, "s");
     g.grows = 10; // 105 comes
-    const outcome = g.run(`const r = task.s.after(98).waitFirst({timeout: 1000}); `
+    const outcome = g.run(`const r = investigation.s.after(98).waitFirst({timeout: 1000}); `
         ~ `return r === null ? -1 : openLogById(1).records().rank(r);`);
     assert(numberOf(outcome) == 105, format!"%s"(numberOf(outcome)));
 }
 
-@("runScript: a field of the task: a set kept as a query of a log read anew since is a log closed")
+@("runScript: a field of the investigation: a set kept as a query of a log read anew since is a log closed")
 unittest
 {
     auto g = Growing.of(100);
@@ -1042,8 +1042,8 @@ unittest
     auto later = new Evaluation(&g.t.logs.open, ScanResources(g.t.pool, g.t.progress), &g.t.logs.describe);
     scope (exit)
         later.close();
-    auto host = testHost(later, new ScriptStop(10.seconds), 0, taskOf(["s": g.kept["s"]]));
-    const stale = runScript(`try { task.s; } catch (e) {} return 1;`, host);
+    auto host = testHost(later, new ScriptStop(10.seconds), 0, investigationOf(["s": g.kept["s"]]));
+    const stale = runScript(`try { investigation.s; } catch (e) {} return 1;`, host);
     assert(!stale.ok && stale.error.kind == ScriptErrorKind.logClosed, stale.error.message);
 }
 

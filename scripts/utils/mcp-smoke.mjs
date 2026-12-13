@@ -1,9 +1,11 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
-// stdio as a client would: initialize, the list of tools, a task, a log opened by a program and waited for till it
-// loads, programs of run_script over it (a number, a record set, a time, a table, fields of a task kept and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram, windows of time and the records within them, runs by gaps as spans kept and read again, the task listed and closed), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC
-// messages, one a line, and that it ends at the end of its input. A check of the whole
-// process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless).
-// `node scripts/utils/mcp-smoke.mjs --help` for the options.
+// stdio as a client would: initialize, the list of tools, an investigation, a log opened by a program and waited for
+// till it loads, programs of run_script over it (a number, a record set, a time, a table, fields of an investigation
+// kept and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram,
+// windows of time and the records within them, runs by gaps as spans kept and read again, the investigation listed and
+// closed), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC messages, one a line,
+// and that it ends at the end of its input. A check of the whole process by hand; the session over pipes is tested in
+// `build.mjs test` (mcp/headless). `node scripts/utils/mcp-smoke.mjs --help` for the options.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -157,43 +159,43 @@ async function main(options) {
         const tools = await client.ask("tools/list");
         console.log(`tools/list: ${tools.tools.map((t) => t.name).join(", ")}`);
 
-        const made = await client.call("create_task", { name: "smoke", goal: "a smoke test of the programs" });
-        if (made.data.name !== "smoke") throw new Error(`create_task made no task: ${made.text}`);
-        const script = (args) => client.call("run_script", { task: "smoke", ...args });
-        const opened = await script({ script: `return task.log = openLog(${JSON.stringify(log)});` });
+        const made = await client.call("create_investigation", { name: "smoke", goal: "a smoke test of the programs" });
+        if (made.data.name !== "smoke") throw new Error(`create_investigation made no investigation: ${made.text}`);
+        const script = (args) => client.call("run_script", { investigation: "smoke", ...args });
+        const opened = await script({ script: `return investigation.log = openLog(${JSON.stringify(log)});` });
         if (opened.data.kind !== "log") throw new Error(`openLog answered no log: ${opened.text}`);
         const id = opened.data.logId;
         console.log(opened.text.split("\n")[0]);
         const started = Date.now();
-        const loaded = await script({ script: `for (let i = 0; i < 2; ++i) if (task.log.waitLoaded()) return true; return false;` });
+        const loaded = await script({ script: `for (let i = 0; i < 2; ++i) if (investigation.log.waitLoaded()) return true; return false;` });
         if (loaded.data.flag !== true) throw new Error(`the log didn't load in 2 minutes: ${loaded.text}`);
         console.log(`loaded in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-        const listedLogs = await client.call("list_tasks", {});
-        if (!listedLogs.data.tasks.find((t) => t.name === "smoke")?.logs.some((l) => l.logId === id))
-            throw new Error(`list_tasks doesn't show the log of the task: ${listedLogs.text}`);
+        const listedLogs = await client.call("list_investigations", {});
+        if (!listedLogs.data.investigations.find((t) => t.name === "smoke")?.logs.some((l) => l.logId === id))
+            throw new Error(`list_investigations doesn't show the log of the investigation: ${listedLogs.text}`);
         const number = await script({ script: `return openLogById(${id}).records().where(text(re("error", "i"))).count();` });
         if (number.data.kind !== "number") throw new Error(`run_script answered no number: ${number.text}`);
         console.log(`run_script, a count: ${number.text.split("\n")[0]}`);
         const set = await script({ script: `return openLogById(${id}).records().where(col("level").eq("error"));`, limit: 2 });
         if (set.data.kind !== "records") throw new Error(`run_script answered no record set: ${set.text}`);
         console.log(`run_script, a set: ${set.text.split("\n")[0]}`);
-        const named = await script({ script: `return task.errors = openLogById(${id}).records().where(col("level").eq("error"));`, limit: 2 });
+        const named = await script({ script: `return investigation.errors = openLogById(${id}).records().where(col("level").eq("error"));`, limit: 2 });
         if (!named.data.saved?.fields.includes("errors")) throw new Error(`run_script kept no field errors: ${named.text}`);
-        const again = await script({ script: `return task.errors.count();` });
-        if (again.data.kind !== "number" || again.data.value !== set.data.count) throw new Error(`task.errors.count() is ${again.text}, expected ${set.data.count}`);
-        const page = await script({ script: `return task.errors.slice(1, 1);`, limit: 1 });
-        if (page.data.kind !== "records" || page.data.count !== Math.min(1, set.data.count - 1)) throw new Error(`the page of task.errors is wrong: ${page.text}`);
+        const again = await script({ script: `return investigation.errors.count();` });
+        if (again.data.kind !== "number" || again.data.value !== set.data.count) throw new Error(`investigation.errors.count() is ${again.text}, expected ${set.data.count}`);
+        const page = await script({ script: `return investigation.errors.slice(1, 1);`, limit: 1 });
+        if (page.data.kind !== "records" || page.data.count !== Math.min(1, set.data.count - 1)) throw new Error(`the page of investigation.errors is wrong: ${page.text}`);
         console.log(`run_script, saved: ${again.text.split("\n")[0]} records, a page of ${page.data.count}`);
-        const start = await script({ script: `return task.start = openLogById(${id}).records().firstTimeUtc();` });
+        const start = await script({ script: `return investigation.start = openLogById(${id}).records().firstTimeUtc();` });
         if (start.data.kind !== "time" || !start.data.saved?.fields.includes("start")) throw new Error(`firstTimeUtc() kept no time: ${start.text}`);
-        const span = await script({ script: `return openLogById(${id}).records().lastTimeUtc() - task.start;` });
-        if (span.data.kind !== "number" || !(span.data.value >= 0)) throw new Error(`lastTimeUtc() - task.start is ${span.text}`);
-        const rows = await script({ script: `return task.rows = openLogById(${id}).records().slice(0, 5).materialize(["level"]);`, limit: 2 });
+        const span = await script({ script: `return openLogById(${id}).records().lastTimeUtc() - investigation.start;` });
+        if (span.data.kind !== "number" || !(span.data.value >= 0)) throw new Error(`lastTimeUtc() - investigation.start is ${span.text}`);
+        const rows = await script({ script: `return investigation.rows = openLogById(${id}).records().slice(0, 5).materialize(["level"]);`, limit: 2 });
         if (rows.data.kind !== "table" || rows.data.count !== 5 || !rows.data.saved?.fields.includes("rows")) throw new Error(`materialize kept no table: ${rows.text}`);
-        const rest = await script({ script: `return task.rows.slice(2, 3);` });
-        if (rest.data.kind !== "table" || rest.data.count !== 3) throw new Error(`the rest of task.rows is wrong: ${rest.text}`);
+        const rest = await script({ script: `return investigation.rows.slice(2, 3);` });
+        if (rest.data.kind !== "table" || rest.data.count !== 3) throw new Error(`the rest of investigation.rows is wrong: ${rest.text}`);
         console.log(`run_script, a time and a table: ${start.text.split("\n")[0]}, ${span.data.value} ms to the last, ${rows.data.count} rows`);
-        const zoned = await script({ script: `openLogById(${id}).setTimeZone(-60); return openLogById(${id}).records().firstTimeUtc() - task.start;` });
+        const zoned = await script({ script: `openLogById(${id}).setTimeZone(-60); return openLogById(${id}).records().firstTimeUtc() - investigation.start;` });
         if (zoned.data.kind !== "number" || Math.round(zoned.data.value) !== 3600000) throw new Error(`a zone of UTC-1 moved the first time by ${zoned.text} ms, not an hour`);
         const zone = await script({ script: `return openLogById(${id}).timeZone();` });
         if (zone.data.value !== -60) throw new Error(`timeZone() after setTimeZone(-60) is ${zone.text}`);
@@ -207,9 +209,9 @@ async function main(options) {
         console.log(`run_script, sets of one log: ${chain.text.split("\n")[0]}`);
         const groups = await script({ script: `const t = openLogById(${id}).records().groupBy("level").sortBy("count", {descending: true});
             if (t.at(0).records.count() !== t.at(0).count) throw new Error("the records of a group are not its count");
-            return task.levels = t;`, limit: 3 });
+            return investigation.levels = t;`, limit: 3 });
         if (groups.data.kind !== "table" || !groups.data.saved?.fields.includes("levels")) throw new Error(`run_script kept no table of groups: ${groups.text}`);
-        const group = await script({ script: `return task.levels.at(0).records.count();` });
+        const group = await script({ script: `return investigation.levels.at(0).records.count();` });
         if (group.data.kind !== "number" || group.data.value !== groups.data.rows[0].count) throw new Error(`run_script read no group kept: ${group.text}`);
         const histogram = await script({ script: `return openLogById(${id}).records().histogram(60000);` });
         if (histogram.data.kind !== "table") throw new Error(`run_script answered no histogram: ${histogram.text}`);
@@ -222,50 +224,51 @@ async function main(options) {
             return within;` });
         if (near.data.kind !== "number") throw new Error(`run_script answered no count of records by time: ${near.text}`);
         console.log(`run_script, by time: ${windows.data.count} windows around errors, ${near.data.value} records in them`);
-        const runs = await script({ script: `return task.runs = openLogById(${id}).records().gapRuns(1000);`, limit: 1 });
+        const runs = await script({ script: `return investigation.runs = openLogById(${id}).records().gapRuns(1000);`, limit: 1 });
         if (runs.data.kind !== "spans" || !runs.data.saved?.fields.includes("runs")) throw new Error(`run_script kept no spans: ${runs.text}`);
-        const inRuns = await script({ script: `const s = task.runs;
+        const inRuns = await script({ script: `const s = investigation.runs;
             if (s.count() !== ${runs.data.count}) throw new Error("spans kept: " + s.count());
             return openLogById(${id}).records().within(s).count() + openLogById(${id}).records().within(s.windows()).count() - s.starts().count();` });
         if (inRuns.data.kind !== "number") throw new Error(`run_script answered no count of records in spans: ${inRuns.text}`);
         console.log(`run_script, spans: ${runs.text.split("\n")[0]}`);
-        const listed = await client.call("list_tasks", {});
-        const fields = listed.data.tasks.find((t) => t.name === "smoke")?.fields ?? [];
-        if (!fields.some((f) => f.name === "errors" && f.count === set.data.count)) throw new Error(`list_tasks doesn't show errors: ${listed.text}`);
-        // close_log: a log two tasks hold stays the other's; let go by its last task, it is no log any more
-        await client.call("create_task", { name: "other", goal: "a smoke test of close_log" });
-        const taken = await client.call("run_script", { task: "other", script: `return openLogById(${id}).id();` });
+        const listed = await client.call("list_investigations", {});
+        const fields = listed.data.investigations.find((t) => t.name === "smoke")?.fields ?? [];
+        if (!fields.some((f) => f.name === "errors" && f.count === set.data.count)) throw new Error(`list_investigations doesn't show errors: ${listed.text}`);
+        // close_log: a log two investigations hold stays the other's; let go by its last investigation, it is no log
+        // any more
+        await client.call("create_investigation", { name: "other", goal: "a smoke test of close_log" });
+        const taken = await client.call("run_script", { investigation: "other", script: `return openLogById(${id}).id();` });
         if (taken.data.value !== id) throw new Error(`openLogById took no log: ${taken.text}`);
-        const kept = await client.call("close_log", { task: "other", logId: id });
-        if (kept.data.letGo !== false || !kept.data.heldBy?.includes("smoke")) throw new Error(`close_log let go a log another task holds: ${kept.text}`);
+        const kept = await client.call("close_log", { investigation: "other", logId: id });
+        if (kept.data.letGo !== false || !kept.data.heldBy?.includes("smoke")) throw new Error(`close_log let go a log another investigation holds: ${kept.text}`);
         const still = await script({ script: `return openLogById(${id}).id();` });
-        if (still.data.value !== id) throw new Error(`the log close_log left to task smoke can't be taken: ${still.text}`);
-        await client.call("create_task", { name: "own", goal: "a log of its own" });
-        const own = await client.call("run_script", { task: "own", script: `task.n = openLog(${JSON.stringify(log)}, "text").records().count(); return openLog(${JSON.stringify(log)}, "text").id();` });
+        if (still.data.value !== id) throw new Error(`the log close_log left to investigation smoke can't be taken: ${still.text}`);
+        await client.call("create_investigation", { name: "own", goal: "a log of its own" });
+        const own = await client.call("run_script", { investigation: "own", script: `investigation.n = openLog(${JSON.stringify(log)}, "text").records().count(); return openLog(${JSON.stringify(log)}, "text").id();` });
         const ownId = own.data.value;
-        const letGo = await client.call("close_log", { task: "own", logId: ownId });
+        const letGo = await client.call("close_log", { investigation: "own", logId: ownId });
         if (letGo.data.letGo !== true) throw new Error(`close_log kept the log: ${letGo.text}`);
         let gone = null;
         try {
-            await client.call("run_script", { task: "own", script: `return openLogById(${ownId});` });
+            await client.call("run_script", { investigation: "own", script: `return openLogById(${ownId});` });
         } catch (e) {
             gone = e.message;
         }
         if (!gone || !gone.includes("close_log")) throw new Error(`a log let go by close_log was taken, or the refusal is wrong: ${gone}`);
         console.log(`close_log: ${kept.text.split("\n")[0]}; ${letGo.text.split("\n")[0]}`);
-        const deleted = await script({ script: `delete task.errors; return Object.keys(task).includes("errors");` });
-        if (deleted.data.kind !== "boolean" || deleted.data.flag !== false || !deleted.data.saved?.deleted.includes("errors")) throw new Error(`delete task.errors kept it: ${deleted.text}`);
-        const closed = await client.call("close_task", { name: "smoke" });
-        if (closed.data.closed !== true) throw new Error(`close_task kept the task: ${closed.text}`);
-        if (!closed.data.logs?.includes(id)) throw new Error(`close_task let the log of the task stay: ${closed.text}`);
+        const deleted = await script({ script: `delete investigation.errors; return Object.keys(investigation).includes("errors");` });
+        if (deleted.data.kind !== "boolean" || deleted.data.flag !== false || !deleted.data.saved?.deleted.includes("errors")) throw new Error(`delete investigation.errors kept it: ${deleted.text}`);
+        const closed = await client.call("close_investigation", { name: "smoke" });
+        if (closed.data.closed !== true) throw new Error(`close_investigation kept the investigation: ${closed.text}`);
+        if (!closed.data.logs?.includes(id)) throw new Error(`close_investigation let the log of the investigation stay: ${closed.text}`);
         let refused = null;
         try {
             await script({ script: `return 1;` });
         } catch (e) {
             refused = e.message; // call() throws the answer of a failed call
         }
-        if (!refused || !refused.includes("create_task")) throw new Error(`a program ran in a task closed, or the refusal is wrong: ${refused}`);
-        console.log(`list_tasks, delete, close_task: ${closed.text.split("\n")[0]}`);
+        if (!refused || !refused.includes("create_investigation")) throw new Error(`a program ran in an investigation closed, or the refusal is wrong: ${refused}`);
+        console.log(`list_investigations, delete, close_investigation: ${closed.text.split("\n")[0]}`);
     } finally {
         child.stdin.end(); // the client is done: the session ends
     }

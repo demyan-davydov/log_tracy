@@ -171,7 +171,7 @@ ptable  ←  ptable_text  ←  ui
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own and for
   windows, which are times), `readingsOf` (the snapshots of the records a value holds, none for windows:
-  `run_script` notes those of what a field of the task read as it was kept, and names no range of a log past them,
+  `run_script` notes those of what a field of the investigation read as it was kept, and names no range of a log past them,
   `mcp/script_logs.keptRead`; a set kept with its query goes on with its log and bounds none),
   `compacted` of a value kept by a caller: sets, scalars, tables and windows, their sets compacted
   (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
@@ -350,14 +350,14 @@ ptable  ←  ptable_text  ←  ui
   function on a thread and a runtime of its own, answering what it returns with the
   caveats of all it asked, or a `ScriptError`), `script_result` (`ScriptResult`: any structure of
   arrays and objects, its leaves values of the engine, texts and booleans; what is answered, kept
-  and read back as a field of the task; its weight, logs and compaction; `packed`: a field keeps each array and
+  and read back as a field of the investigation; its weight, logs and compaction; `packed`: a field keeps each array and
   object of plain values (`isPlain`: texts, booleans, null, numbers) as one node of JSON, `packedArray` or
   `packedObject`, written by `script_result` alone (the names in their order) and parsed by `script_kept`, never in
   an answer; a set that may gain records carries the
   query it was found by, `RecordNode.rebuiltWith` of its tree with the queries kept it was built on in place of their
   sets of the run), `script_return` (reads what the
   program returned into it before the program ends, its sets computed; refuses what can't be a
-  result, with the path to it, and cycles; a field of the task by the same `Walk`, its own texts, `fieldResult`; the
+  result, with the path to it, and cycles; a field of the investigation by the same `Walk`, its own texts, `fieldResult`; the
   `Snapshot` of a field read, D values alone, that `unchanged` compares it with), `script_api` (what a program calls; a record set of a program is a
   `RecordNode`: a method that gives a set builds on it, one that gives a value runs it (`force` all of
   its records, `counted`, `recordAt`), `set.snapshot()` is the one way to fix it; a predicate is checked
@@ -377,10 +377,10 @@ ptable  ←  ptable_text  ←  ui
   promise turns an interrupt into a rejection; the stop is looked at after the program too. A
   string of a program is measured before it is copied to D (`stringBytes`) and counted in
   `valueBytes`.
-  The global `task` (`log_script/script_task`) is the task of the run: its fields those the host keeps
-  (`ScriptHost.task`, `TaskHost`: delegates, `log_script` knows no store, MCP, session or version). A field is
+  The global `investigation` (`log_script/script_investigation`) is the investigation of the run: its fields those the host keeps
+  (`ScriptHost.investigation`, `InvestigationHost`: delegates, `log_script` knows no store, MCP, session or version). A field is
   an accessor read once, as the program first asks (`readField`: it becomes a plain property, its `Snapshot` taken;
-  the state of each field is D's, `FieldState`); what the program wrote is told at its end (`taskWrites`, in
+  the state of each field is D's, `FieldState`); what the program wrote is told at its end (`investigationWrites`, in
   `ScriptOutcome.writes`): a field assigned before it was read, one read that changed, one deleted or undefined; a
   value no field keeps refuses them all, the program still answering. A value kept is read as it was
   (`log_script/script_kept`, `keptNode`): a set is judged by the log of this run when read
@@ -412,8 +412,8 @@ ptable  ←  ptable_text  ←  ui
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
   `openLog(path[, format])` gives a log (`Log`, `JsLog`), not a set, once the host opened it
   (`ScriptHost.openLog`: its format detected, or the format of that id), `openLogById(id)` once the host took
-  it (`ScriptHost.openLogById`: a tab of the user, a log of a task); a log is a value of the answer and of the
-  fields of a task (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
+  it (`ScriptHost.openLogById`: a tab of the user, a log of an investigation); a log is a value of the answer and of the
+  fields of an investigation (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
   of the user through `TabHost` (`ScriptHost.tabs`): `filter()` the predicate of its rules
   (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selectedIndexes()` and
   `anchorIndexes()` the intervals of the records selected and anchored (`TabHost.selection`, `anchors`:
@@ -422,7 +422,7 @@ ptable  ←  ptable_text  ←  ui
   only, the log not taken. `log.recordsAt(intervals)` (`script_logs`) makes any intervals a set of the log, a
   balanced union of ranges (a selection cut is told by `hasMore` of the array alone, no caveat follows the set).
   `script_attachments`: `log.attachments()` (an array of plain objects, `AttachedFile`, the fields known only) and
-  `log.openAttachment(id)` (a log of the task) through `AttachmentHost` (`ScriptHost.attachments`), as `script_tabs`
+  `log.openAttachment(id)` (a log of the investigation) through `AttachmentHost` (`ScriptHost.attachments`), as `script_tabs`
   through `TabHost`: `log_script` knows no catalog of a document and no MCP. The log is asked about at once (`LogSources.outline`, a log
   not open stops the program there) but not leased: a description takes only its columns and
   clock (`LogOutline`, a node of a log not read is of no generation), the snapshot is taken by the
@@ -463,7 +463,7 @@ ptable  ←  ptable_text  ←  ui
   their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
   `notPrecededBy`, `notFollowedBy`; `{undecided: true}` is `Verdict.undecided`), `clockOffsets`
   (a table). Windows are answered (`mcp/script_answer`: each kind of value by `mcp/script_answer_kinds`, an array or an object by `mcp/script_answer_structure`; its rows by `AnswerRows` like those of a
-  set and a table) and kept in a field of a task like every value. An option true or false of a
+  set and a table) and kept in a field of an investigation like every value. An option true or false of a
   call is read by `script_api.flagOf`.
   `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
   `{key, group, column, maxSpanMs}`, `gapRuns`; the class `SpanSet` of `script_kinds`, `JsSpans`,
@@ -485,10 +485,10 @@ ptable  ←  ptable_text  ←  ui
   session agreed by `initialize`, or a request of revision 2026-07-28 served alone: its version, client and
   capabilities in `_meta`, read and checked by `mcp/request_meta`, which also names the headers of HTTP such a request
   carries, writes the answer to server/discover and marks the results; `docs/stories/mcp-stateless.md`), and its tools
-  (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
-  (`SessionLogs`: each log with the tasks that hold it, let go once the task is closed and no run of it goes on,
-  `SessionLogs.release`, or one log of an open task by `close_log`, `SessionLogs.releaseOne`; both called by
-  `ScriptTasks` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `SessionLogs` and
+  (the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
+  (`SessionLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
+  `SessionLogs.release`, or one log of an open investigation by `close_log`, `SessionLogs.releaseOne`; both called by
+  `Investigations` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `SessionLogs` and
   `SessionTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
@@ -496,7 +496,7 @@ ptable  ←  ptable_text  ←  ui
   of each file, closed once read) for their kind (`domain/attachment_kind`: `utils/file_kind`, an archive by
   `utils/file_type`, one file compressed by gzip none: `utils/archive` reads it, a log by
   `formats/registry.detectStructuredFormat`); one opened as a log
-  (`SessionLogs.openAttachedLog`: the third way a task takes a log, beside `open` and `take`) is written by
+  (`SessionLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
   `mcp/attachment_files` (a folder of the process and the session under a root of the user's alone in the temp
   folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
@@ -523,7 +523,7 @@ ptable  ←  ptable_text  ←  ui
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
   a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
   by `RunEnd`; a field saved of it is said, `noteSaving`); each log read by the
-  zone the program gave its file, else the one its task did, `mcp/log_zones` (`LogZones`, one per task, by path;
+  zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by path;
   nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
   app); the zones a program gives are its run's (`GivenZones`, `ScriptLogs.givenZones`) until `run_script` saves
   them with the fields, without the versions of the fields read when it wrote none) and
@@ -531,22 +531,22 @@ ptable  ←  ptable_text  ←  ui
   (what was returned or the error as text and data, a structure as an outline and `parts`, within
   one budget of characters, the caveats as notes once; written before the evaluation is closed: a
   set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a session keep between calls
-  are its tasks, `mcp/script_tasks` (`ScriptTasks`: a task of a question, its name, goal and zones;
+  are its investigations, `mcp/investigations` (`Investigations`: an investigation of a question, its name, goal and zones;
   a run holds it from `begin`, after its admission, to `end`, out of the queue of the scans; closed, its name is free
   and its logs let go (the delegate `ReleaseLogs`, outside its lock: it may wait for the store's thread) once its last
-  run ends; it alone closes a task; one log of a task (`closeLog`, the delegate `ReleaseLog`) is let go the same way:
-  now, or as the last run ends, unless the task takes it again meanwhile: `SessionLogs.onTaken` → `taken`), and
-  their fields (`ScriptTasks.fields`), `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
+  run ends; it alone closes an investigation; one log of an investigation (`closeLog`, the delegate `ReleaseLog`) is let go the same way:
+  now, or as the last run ends, unless the investigation takes it again meanwhile: `SessionLogs.onTaken` → `taken`), and
+  their fields (`Investigations.fields`), `mcp/investigation_fields` (`InvestigationFields`: the fields of all investigations of the session by `InvestigationId` and name, each
   with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
   packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept
   compacted (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
   logs it is of), a set that may gain records with its query too (`ScriptResult.follows`, its weight
-  `bytesOfTree`); it knows no log: a set or a record is judged when read). `run_script` takes a `task`; its
-  `TaskReads` read the fields for the program and note the versions it saw; once its answer is built without an
-  error, what the program wrote and the zones it gave are saved at once by `TaskFields.commit` (versions the same,
-  the task not closed, the limit kept) or none (`mcp/script_answer.noteSaving` says which; `noteRest` how to read
-  the rest of a field returned as it is). `create_task`, `list_tasks` (stale by `logsOf`: a set, a record or a
-  table of sets of a log closed or read anew), `close_task` and `close_log` are `mcp/task_tools`; records named in answers,
+  `bytesOfTree`); it knows no log: a set or a record is judged when read). `run_script` takes a `investigation`; its
+  `InvestigationReads` read the fields for the program and note the versions it saw; once its answer is built without an
+  error, what the program wrote and the zones it gave are saved at once by `InvestigationFields.commit` (versions the same,
+  the investigation not closed, the limit kept) or none (`mcp/script_answer.noteSaving` says which; `noteRest` how to read
+  the rest of a field returned as it is). `create_investigation`, `list_investigations` (stale by `logsOf`: a set, a record or a
+  table of sets of a log closed or read anew), `close_investigation` and `close_log` are `mcp/investigation_tools`; records named in answers,
   `mcp/record_range` (`recordsText` writes a slice of records as `[#from, #to)`, `rangesData` intervals as
   `[[from, to], ...]`); arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
@@ -561,10 +561,10 @@ ptable  ←  ptable_text  ←  ui
   what both tell of a log, `LogInfo`, `NoSuchLog`, `NotShared`, in `mcp/log_info`; the selection of the table the user
   chose a row in last, `LogTables.chosen`):
   a tab's id is a log of `SessionLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
-  task's till the task is closed; findings look at a tab without taking it
-  (`SessionLogs.look`); the files sent in a log are read of a log of the session only. Sharing tells the model what the user has open, not which documents a task may keep:
-  sharing off, a tab closed or moved to another format lets no log of a task go. Why an id is no log (let go
-  with its task, or a tab `list_tabs` showed that is a tab no more) is what happened to it last
+  investigation's till the investigation is closed; findings look at a tab without taking it
+  (`SessionLogs.look`); the files sent in a log are read of a log of the session only. Sharing tells the model what the user has open, not which documents an investigation may keep:
+  sharing off, a tab closed or moved to another format lets no log of an investigation go. Why an id is no log (let go
+  with its investigation, or a tab `list_tabs` showed that is a tab no more) is what happened to it last
   (`mcp/id_history.IdHistory`: one object of `SessionLogs` and `SessionTabs`, both write it, the last thing written
   wins; `SessionLogs` reads the tabs, never the other way), and `NoSuchLog` says so; the store's thread of the session,
   `mcp/session_store.SessionStore`, is shared by both too: a work run there for a call, a refusal `StoreRefused`); what their tests
@@ -618,9 +618,9 @@ ptable  ←  ptable_text  ←  ui
   call's thread (started before the tool runs, ended done, failed or cancelled), the journal
   is `mcp/call_journal.CallJournal` (the last 200 to 250 calls: past 250 the oldest go at once, down to 200, so the window lays out its top anew once
   in 50 calls; the arguments as a short line by
-  `argumentsText`; the task of run_script a call is of apart, `callArguments`, by the argument its
-  `Tool.taskArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
-  shown under its row), and what a call answered without an error did to it, `Tool.taskStep`:
+  `argumentsText`; the investigation of run_script a call is of apart, `callArguments`, by the argument its
+  `Tool.investigationArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
+  shown under its row), and what a call answered without an error did to it, `Tool.investigationStep`:
   `LogSession`'s observer reads them from its tools, `McpSession` only keeps them); `McpServer` keeps them (ended ones too, until `forget`) and ends one as the user asks
   through the transport (`StreamableHttp.end`, as a DELETE: the client gets 404), on a thread
   of its own. The window reads only the summaries, never the session: its locks may be held
@@ -649,10 +649,10 @@ ptable  ←  ptable_text  ←  ui
   the protocol, later: `docs/backlog.md`).
 
   `mcp/log_session.LogSession` makes the parts of one session (`SessionStore`, `IdHistory`, `SessionTabs`, then
-  `SessionLogs` given them, then `ScriptTasks` given `SessionLogs.release` and `releaseOne`) and ends them in order (refuse
+  `SessionLogs` given them, then `Investigations` given `SessionLogs.release` and `releaseOne`) and ends them in order (refuse
   the calls waiting for the store, end the calls, let the logs go). Locks: `add_finding` reads `SessionLogs`, then
   adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`SessionLogs` writes it under its own,
-  `SessionTabs` under none); `ScriptTasks` calls `TaskFields`, `SessionLogs.release` and `releaseOne` outside its own
+  `SessionTabs` under none); `Investigations` calls `InvestigationFields`, `SessionLogs.release` and `releaseOne` outside its own
   lock.
   `newLogServer` makes the server of this machine (home folder, zone, the instructions for the
   model). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
@@ -820,7 +820,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   document the store has of that file read as asked (a tab's too, shared or not: a file is no state of the
   app; `SessionLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
   format was detected, a format picked one of that id), never one done for (`DocumentState.doneFor`): an
-  optimization, the program sees the log it asked for. Its task holds it until it is closed, as a tab taken by
+  optimization, the program sees the log it asked for. Its investigation holds it until it is closed, as a tab taken by
   its id while the user shares the tabs.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its

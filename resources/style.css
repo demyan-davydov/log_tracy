@@ -942,14 +942,14 @@ frameset > splitter:active {
     font-size: 0.9em;
 }
 
-/* The calls of a task of run_script: its name (a check mark once closed), its calls under it,
+/* The calls of an investigation of run_script: its name (a check mark once closed), its calls under it,
    set off by a line on the left; the rows as far apart as the single ones (.mcp-session) */
-.mcp-task {
+.mcp-investigation {
     flow: vertical;
     border-spacing: 3pt;
 }
 
-.mcp-task-head {
+.mcp-investigation-head {
     flow: horizontal;
     vertical-align: middle;
     border-spacing: 3.75pt;
@@ -957,7 +957,7 @@ frameset > splitter:active {
 }
 
 /* The name wraps, whole: as wide as its text, the check mark right after it */
-.mcp-task-name {
+.mcp-investigation-name {
     width: *;
     max-width: max-content;
     overflow-x: hidden;
@@ -965,7 +965,7 @@ frameset > splitter:active {
     font-weight: 600;
 }
 
-.mcp-task-closed {
+.mcp-investigation-closed {
     size: 7.5pt;
     min-width: 7.5pt; /* not squeezed by a long name beside it */
     foreground-image: url(icons/check.svg);
@@ -976,18 +976,18 @@ frameset > splitter:active {
     stroke: none;
 }
 
-.mcp-task > .mcp-call,
-.mcp-task > .mcp-call-code {
+.mcp-investigation > .mcp-call,
+.mcp-investigation > .mcp-call-code {
     margin-left: 3.75pt;
     border-left: 1dip solid var(--border-color);
 }
 
-/* The call that closed its task: its tool in the color of the check mark */
+/* The call that closed its investigation: its tool in the color of the check mark */
 .mcp-call.closing .mcp-call-tool {
     color: var(--file-complete);
 }
 
-/* A call of a task after it was closed: refused, greyed; its error grey too, still readable */
+/* A call of an investigation after it was closed: refused, greyed; its error grey too, still readable */
 .mcp-call.after-close,
 .mcp-call-code.after-close {
     opacity: 0.55;
@@ -1047,7 +1047,7 @@ frameset > splitter:active {
 
 /* The code a call ran (the script of run_script) under its row: up to 16 KB (cut by the backend), the lines and
    indents of the model kept, a line longer than the row wrapped. It begins where the text of its row does; a gap
-   under it sets the next call apart (padding, not margin: the line of a task's block runs on through it) */
+   under it sets the next call apart (padding, not margin: the line of an investigation's block runs on through it) */
 .mcp-call-code {
     padding: 0 3.75pt 4.5pt; /* the 5dip of .mcp-call; 6dip under it */
     white-space: pre-wrap;

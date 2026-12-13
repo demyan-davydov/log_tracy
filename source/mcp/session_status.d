@@ -6,7 +6,7 @@
 //! called under it but `changed`, which only marks that something changed.
 module mcp.session_status;
 
-import mcp.call_journal : CallArguments, CallEntry, CallJournal, CallState, TaskStep;
+import mcp.call_journal : CallArguments, CallEntry, CallJournal, CallState, InvestigationStep;
 import mcp.findings : Finding;
 import std.datetime.systime : SysTime;
 
@@ -80,9 +80,10 @@ final class SessionStatus
         update({ _summary.client = name; _summary.clientVersion = version_; });
     }
 
-    //! @brief A call of `tool`, of the request `key`, started with `arguments` (call_journal.callArguments: its task
-    //! apart); `step`, what it does to its task once answered without an error
-    void callStarted(string key, string tool, in CallArguments arguments, TaskStep step = TaskStep.none)
+    //! @brief A call of `tool`, of the request `key`, started with `arguments` (call_journal.callArguments: its
+    //!   investigation
+    //! apart); `step`, what it does to its investigation once answered without an error
+    void callStarted(string key, string tool, in CallArguments arguments, InvestigationStep step = InvestigationStep.none)
     {
         import std.datetime.systime : Clock;
 
@@ -167,7 +168,7 @@ unittest
     assert(s.calls == 1, "one still runs");
     assert(s.logs == [SessionLog(5, "/logs/a.dlt")] && s.findings.length == 2 && s.end == SessionEnd.none);
     assert(s.journal.length == 2 && s.journal[0].tool == "run_script" && s.journal[0].state == CallState.failed
-        && s.journal[0].error == "no file /logs/a.dlt" && s.journal[0].task == "a" && s.journal[1].task == "b"
+        && s.journal[0].error == "no file /logs/a.dlt" && s.journal[0].investigation == "a" && s.journal[1].investigation == "b"
         && s.journal[0].arguments == "limit=5" && s.journal[0].code == "return 1;"
         && s.journal[1].state == CallState.running, "the journal");
     assert(told == 6, "every change, not the end of no call");

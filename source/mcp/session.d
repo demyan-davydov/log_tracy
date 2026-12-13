@@ -6,7 +6,7 @@
 //! protocol, lists its tools and calls them; what a tool does is the tool's (a Tool of its registry).
 module mcp.session;
 
-import mcp.call_journal : TaskStep;
+import mcp.call_journal : InvestigationStep;
 import mcp.json_rpc : ErrorCode, Message, RequestError;
 import std.json : JSONValue;
 
@@ -154,11 +154,11 @@ struct Tool
     JSONValue inputSchema; // JSON Schema of its arguments: an object
     JSONValue outputSchema; // JSON Schema of `ToolResult.structured`; null if none
     ToolAnnotations annotations;
-    //! The argument that names the task of run_script a call is of (`task`, `name`), and what a call answered
-    //! without an error does to it: for the journal of the window (mcp/log_session reads them, call_journal); the
-    //! session only keeps them. Empty: a call of no task
-    string taskArgument;
-    TaskStep taskStep;
+    //! The argument that names the investigation of run_script a call is of (`investigation`, `name`), and what a call
+    //! answered without an error does to it: for the journal of the window (mcp/log_session reads them, call_journal);
+    //! the session only keeps them. Empty: a call of no investigation
+    string investigationArgument;
+    InvestigationStep investigationStep;
     //! The argument that is the code a call runs (`script`): the journal of the window shows it, its lines kept,
     //! apart from the short text of the other arguments, up to maxCode of mcp.call_journal (16 KB, cut past it with
     //! "…"). Empty: none

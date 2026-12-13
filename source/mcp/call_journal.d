@@ -1,6 +1,6 @@
 //! The journal of the calls of a session (docs/stories/mcp.md, «Этап 10»): the last calls of
-//! tools, each with a short text of its arguments, the task of run_script it is of (apart from
-//! the text: the window groups the calls of a task, docs/stories/scripts.md), when it started, how
+//! tools, each with a short text of its arguments, the investigation of run_script it is of (apart from
+//! the text: the window groups the calls of an investigation, docs/stories/scripts.md), when it started, how
 //! long it took and how it ended, and the code it ran (of run_script: up to maxCode, cut past it); the oldest go a
 //! batch at a time once it is full (CallJournal.capacity). What the user reads to see how the model came to what it
 //! found. Plain data, not thread-safe: SessionStatus keeps it under its leaf lock.
@@ -19,12 +19,13 @@ enum CallState : ubyte
     cancelled, /// by the client or the end of the session: not answered
 }
 
-//! What a call of a tool does to the task of run_script it names, once its tool ran without an error (Tool.taskStep)
-enum TaskStep : ubyte
+//! What a call of a tool does to the investigation of run_script it names, once its tool ran without an error
+//! (Tool.investigationStep)
+enum InvestigationStep : ubyte
 {
     none,
-    opens, /// it made the task (create_task)
-    closes, /// it closed the task (close_task)
+    opens, /// it made the investigation (create_investigation)
+    closes, /// it closed the investigation (close_investigation)
 }
 
 //! A call of a tool
@@ -32,13 +33,13 @@ struct CallEntry
 {
     uint id; /// from 1, in the order the calls started
     string tool;
-    string task; /// the name of the task of run_script it is of (Tool.taskArgument); empty: of none
-    string arguments; /// short: argumentsText, without the task and the code
+    string investigation; /// the name of the investigation of run_script it is of (Tool.investigationArgument); empty: of none
+    string arguments; /// short: argumentsText, without the investigation and the code
     SysTime started;
     Duration took; /// once it ended
     CallState state;
     string error; /// the first line of the error, short; empty unless failed
-    TaskStep taskStep; /// what it did to its task: once its tool ran without an error, answered (done) or not
+    InvestigationStep investigationStep; /// what it did to its investigation: once its tool ran without an error, answered (done) or not
                        /// (cancelled, no error); none before and otherwise
     string code; /// the code it ran (Tool.codeArgument), its lines kept: up to maxCode (16 KB), cut past it with
                  /// "…" on a line of its own; empty: none
@@ -56,19 +57,20 @@ struct CallJournal
     private CallEntry[] _entries; // the oldest first
     private uint _lastId;
     private uint[string] _running; // ids by the key of their request
-    private TaskStep[uint] _steps; // of the calls running, by their ids: what each does to its task once done
+    private InvestigationStep[uint] _steps; // of the calls running, by their ids: what each does to its investigation once done
 
-    //! @brief A call of `tool` with `arguments` (its task apart: callArguments) of the request `key` started at
-    //! `time`; `step`, what it does to its task if answered without an error (Tool.taskStep)
-    void started(string key, string tool, in CallArguments arguments, TaskStep step, SysTime time)
+    //! @brief A call of `tool` with `arguments` (its investigation apart: callArguments) of the request `key` started
+    //!   at
+    //! `time`; `step`, what it does to its investigation if answered without an error (Tool.investigationStep)
+    void started(string key, string tool, in CallArguments arguments, InvestigationStep step, SysTime time)
     {
-        auto entry = CallEntry(++_lastId, tool, arguments.task, arguments.text, time);
+        auto entry = CallEntry(++_lastId, tool, arguments.investigation, arguments.text, time);
         entry.code = arguments.code;
         if (_entries.length == capacity)
             dropOldest(capacity + 1 - kept);
         _entries ~= entry;
         _running[key] = entry.id;
-        if (step != TaskStep.none)
+        if (step != InvestigationStep.none)
             _steps[entry.id] = step;
     }
 
@@ -103,7 +105,7 @@ struct CallJournal
                 const ran = state == CallState.done || (toldByTool && state == CallState.cancelled && !error.length);
                 if (ran)
                     if (const step = *id in _steps)
-                        e.taskStep = *step;
+                        e.investigationStep = *step;
                 break;
             }
         _steps.remove(*id);
@@ -133,20 +135,20 @@ struct CallJournal
 //! refused for its size (run_script's maxScriptBytes) or many long ones don't make the journal heavy to keep and show
 enum size_t maxCode = 16 << 10;
 
-//! The arguments of a call as the journal keeps them: the task they name and the code they run apart from the
+//! The arguments of a call as the journal keeps them: the investigation they name and the code they run apart from the
 //! text of the rest
 struct CallArguments
 {
-    string task; //!< the value of the argument that names the task, if a string; else empty
+    string investigation; //!< the value of the argument that names the investigation, if a string; else empty
     string text; //!< argumentsText of the others
     string code; //!< the value of the argument that is code, if a string, up to maxCode (cut past it); else empty
 }
 
-//! @returns `arguments` split: the task named by the argument `taskArgument` (Tool.taskArgument; empty: none),
-//!   the code of the argument `codeArgument` (Tool.codeArgument; empty: none; up to maxCode, 16 KB, cut past it
-//!   with "…") and the text of the others. An
+//! @returns `arguments` split: the investigation named by the argument `investigationArgument`
+//!   (Tool.investigationArgument; empty: none), the code of the argument `codeArgument` (Tool.codeArgument; empty:
+//!   none; up to maxCode, 16 KB, cut past it with "…") and the text of the others. An
 //!   argument of either that is not a string stays in the text
-CallArguments callArguments(const JSONValue arguments, string taskArgument, string codeArgument = null)
+CallArguments callArguments(const JSONValue arguments, string investigationArgument, string codeArgument = null)
 {
     import std.json : JSONType;
 
@@ -161,13 +163,13 @@ CallArguments callArguments(const JSONValue arguments, string taskArgument, stri
         return value !is null && value.type == JSONType.string ? value.str : null;
     }
 
-    const task = apart(taskArgument);
+    const investigation = apart(investigationArgument);
     const code = apart(codeArgument);
     JSONValue rest = JSONValue(string[string].init);
     foreach (name, value; arguments.object)
-        if (!(task !is null && name == taskArgument) && !(code !is null && name == codeArgument))
+        if (!(investigation !is null && name == investigationArgument) && !(code !is null && name == codeArgument))
             rest[name] = value;
-    return CallArguments(task, argumentsText(rest), code.length > maxCode ? cutCode(code) : code);
+    return CallArguments(investigation, argumentsText(rest), code.length > maxCode ? cutCode(code) : code);
 }
 
 // `code` cut to maxCode bytes, not inside a character of UTF-8, then "…" on a line of its own (as argumentsText cuts)
@@ -266,16 +268,16 @@ unittest
 
     CallJournal journal;
     const t = Clock.currTime;
-    journal.started("1", "run_script", CallArguments("a"), TaskStep.none, t);
-    journal.started("2", "run_script", CallArguments("q", `script="return 1;"`), TaskStep.none, t);
-    journal.started("3", "list_tasks", CallArguments.init, TaskStep.none, t);
+    journal.started("1", "run_script", CallArguments("a"), InvestigationStep.none, t);
+    journal.started("2", "run_script", CallArguments("q", `script="return 1;"`), InvestigationStep.none, t);
+    journal.started("3", "list_investigations", CallArguments.init, InvestigationStep.none, t);
     journal.ended("1", CallState.done, null, t + 30.msecs);
     journal.ended("2", CallState.failed, "no log with id 1\nmore", t + 5.msecs);
     journal.ended("9", CallState.done, null, t); // no such call
     auto e = journal.entries;
     assert(e.length == 3 && e[0].id == 1 && e[0].tool == "run_script" && e[0].state == CallState.done);
-    assert(e[0].task == "a" && e[1].task == "q" && e[1].arguments == `script="return 1;"` && e[2].task.length == 0,
-        "the task apart from the arguments");
+    assert(e[0].investigation == "a" && e[1].investigation == "q" && e[1].arguments == `script="return 1;"` && e[2].investigation.length == 0,
+        "the investigation apart from the arguments");
     assert(e[0].took == 30.msecs && e[0].error.length == 0);
     assert(e[1].state == CallState.failed && e[1].error == "no log with id 1 …");
     assert(e[2].state == CallState.running);
@@ -285,22 +287,22 @@ unittest
     assert(journal.entries[2].state == CallState.cancelled);
 }
 
-@("CallJournal: what a call does to its task is told once it ended done, not while it runs nor if it failed")
+@("CallJournal: what a call does to its investigation is told once it ended done, not while it runs nor if it failed")
 unittest
 {
     import std.datetime.systime : Clock;
 
     CallJournal journal;
     const t = Clock.currTime;
-    journal.started("1", "create_task", CallArguments("a"), TaskStep.opens, t);
-    journal.started("2", "create_task", CallArguments("a"), TaskStep.opens, t);
-    journal.started("3", "close_task", CallArguments("a"), TaskStep.closes, t);
-    assert(journal.entries[0].taskStep == TaskStep.none, "not while it runs");
+    journal.started("1", "create_investigation", CallArguments("a"), InvestigationStep.opens, t);
+    journal.started("2", "create_investigation", CallArguments("a"), InvestigationStep.opens, t);
+    journal.started("3", "close_investigation", CallArguments("a"), InvestigationStep.closes, t);
+    assert(journal.entries[0].investigationStep == InvestigationStep.none, "not while it runs");
     journal.ended("1", CallState.done, null, t);
     journal.ended("2", CallState.failed, "the name is taken", t);
     journal.ended("3", CallState.done, null, t);
     const e = journal.entries;
-    assert(e[0].taskStep == TaskStep.opens && e[1].taskStep == TaskStep.none && e[2].taskStep == TaskStep.closes);
+    assert(e[0].investigationStep == InvestigationStep.opens && e[1].investigationStep == InvestigationStep.none && e[2].investigationStep == InvestigationStep.closes);
 }
 
 @("CallJournal: a call cancelled whose tool ran without an error did its step; one ended by endAll did none")
@@ -310,14 +312,14 @@ unittest
 
     CallJournal journal;
     const t = Clock.currTime;
-    journal.started("1", "create_task", CallArguments("a"), TaskStep.opens, t);
-    journal.started("2", "create_task", CallArguments("b"), TaskStep.opens, t);
-    journal.started("3", "close_task", CallArguments("a"), TaskStep.closes, t);
-    journal.ended("1", CallState.cancelled, null, t); // the answer not sent: the task was made
+    journal.started("1", "create_investigation", CallArguments("a"), InvestigationStep.opens, t);
+    journal.started("2", "create_investigation", CallArguments("b"), InvestigationStep.opens, t);
+    journal.started("3", "close_investigation", CallArguments("a"), InvestigationStep.closes, t);
+    journal.ended("1", CallState.cancelled, null, t); // the answer not sent: the investigation was made
     journal.ended("2", CallState.cancelled, "the name is taken", t);
     journal.endAll(t); // the session ended: whether its tool ran is not known
     const e = journal.entries;
-    assert(e[0].taskStep == TaskStep.opens && e[1].taskStep == TaskStep.none && e[2].taskStep == TaskStep.none,
+    assert(e[0].investigationStep == InvestigationStep.opens && e[1].investigationStep == InvestigationStep.none && e[2].investigationStep == InvestigationStep.none,
         "the step of a tool that ran without an error, answered or not");
 }
 
@@ -330,9 +332,9 @@ unittest
     CallJournal journal;
     const t = Clock.currTime;
     foreach (i; 0 .. CallJournal.capacity)
-        journal.started(i.to!string, "create_task", CallArguments.init, TaskStep.opens, t);
+        journal.started(i.to!string, "create_investigation", CallArguments.init, InvestigationStep.opens, t);
     assert(journal.entries.length == CallJournal.capacity && journal.entries[0].id == 1, "full: none gone yet");
-    journal.started(CallJournal.capacity.to!string, "list_tasks", CallArguments.init, TaskStep.none, t);
+    journal.started(CallJournal.capacity.to!string, "list_investigations", CallArguments.init, InvestigationStep.none, t);
     const e = journal.entries;
     assert(e.length == CallJournal.kept, "down to kept: " ~ e.length.to!string);
     const first = CallJournal.capacity + 1 - CallJournal.kept + 1;
@@ -367,19 +369,19 @@ unittest
     assert(all.length == 100 + "…".length && all[$ - 3 .. $] == "…");
 }
 
-@("callArguments: the task named apart, the text of the others; no task argument, or not a string: none")
+@("callArguments: the investigation named apart, the text of the others; no investigation argument, or not a string: none")
 unittest
 {
     import std.json : parseJSON;
 
-    const run = callArguments(parseJSON(`{"task": "boot", "script": "return 1;"}`), "task");
-    assert(run.task == "boot" && run.text == `script="return 1;"`, run.text);
+    const run = callArguments(parseJSON(`{"investigation": "boot", "script": "return 1;"}`), "investigation");
+    assert(run.investigation == "boot" && run.text == `script="return 1;"`, run.text);
     const made = callArguments(parseJSON(`{"name": "boot", "goal": "why"}`), "name");
-    assert(made.task == "boot" && made.text == `goal="why"`, made.text);
-    const none = callArguments(parseJSON(`{"task": "boot"}`), null);
-    assert(none.task.length == 0 && none.text == `task="boot"`, "a tool of no task keeps it in the text");
-    const odd = callArguments(parseJSON(`{"task": 3}`), "task");
-    assert(odd.task.length == 0 && odd.text == "task=3", "not a name: kept in the text");
+    assert(made.investigation == "boot" && made.text == `goal="why"`, made.text);
+    const none = callArguments(parseJSON(`{"investigation": "boot"}`), null);
+    assert(none.investigation.length == 0 && none.text == `investigation="boot"`, "a tool of no investigation keeps it in the text");
+    const odd = callArguments(parseJSON(`{"investigation": 3}`), "investigation");
+    assert(odd.investigation.length == 0 && odd.text == "investigation=3", "not a name: kept in the text");
 }
 
 @("callArguments: the code named apart with its lines; not a string: kept in the text")
@@ -389,9 +391,9 @@ unittest
     import std.json : JSONValue;
 
     const script = "const a = 1;\n" ~ "x".replicate(200) ~ "\nreturn a;";
-    const run = callArguments(JSONValue(["task": JSONValue("boot"), "script": JSONValue(script),
-        "limit": JSONValue(5)]), "task", "script");
-    assert(run.task == "boot" && run.code == script && run.text == "limit=5", run.text);
+    const run = callArguments(JSONValue(["investigation": JSONValue("boot"), "script": JSONValue(script),
+        "limit": JSONValue(5)]), "investigation", "script");
+    assert(run.investigation == "boot" && run.code == script && run.text == "limit=5", run.text);
     const odd = callArguments(JSONValue(["script": JSONValue(3)]), null, "script");
     assert(odd.code.length == 0 && odd.text == "script=3", "not code: kept in the text");
 }

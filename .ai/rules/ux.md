@@ -506,7 +506,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     session can safely share (a file, its index, its numbers) is shared either way: turning
     sharing off, closing a tab or reopening it in another format lets no log an AI session
     holds go (user, 2026-12-07).
-68. **The calls of the MCP journal are read whole.** A call's arguments and the name of a task
+68. **The calls of the MCP journal are read whole.** A call's arguments and the name of an investigation
     wrap onto as many lines as they need, never cut by the layout (an exception to rule 10;
     the text of the arguments is the backend's short one: a long value cut at 60 characters,
     the line at 160); the time, the tool and how the call ended stay on its first line. The

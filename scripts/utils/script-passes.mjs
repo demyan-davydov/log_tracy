@@ -28,8 +28,8 @@ Takes the program as it is: build it first (the experiment note tells how). No s
 The table goes to stdout and to build/script-passes.md, the stderr of the processes to
 build/script-passes.log, the answer of each scenario (its last run) to build/script-passes/<id>.json.`;
 
-// The scenarios: a program (logs(1), logs(2) are the two logs: of a build of open_log, or fields of the task) and the
-// logs it needs
+// The scenarios: a program (logs(1), logs(2) are the two logs: of a build of open_log, or fields of the investigation)
+// and the logs it needs
 const scenarios = [
     { id: "C1", logs: 1, script: `return logs(1).records().where(text(re("zzzz_none"))).count();`, what: "a pass, nothing built" },
     { id: "A1", logs: 1, script: `return logs(1).records().groupBy("payload").count();`, what: "groupBy of payload" },
@@ -148,22 +148,26 @@ async function measure(program, scenario, paths, logStream) {
         await client.ask("initialize", { protocolVersion: "2025-06-18", capabilities: {},
             clientInfo: { name: "script-passes", version: "1" } });
         client.notify("notifications/initialized");
-        // A program runs in a task, of a build that has them
+        // A program runs in an investigation, or a task before the rename of docs/stories/mcp-stateless.md (stage 3), of a
+        // build that has them: `object` is the program's name of it
         const tools = await client.ask("tools/list", {});
-        const task = tools.tools.some((tool) => tool.name === "create_task") ? { task: "passes" } : {};
-        if (task.task) await client.call("create_task", { name: "passes", goal: "the memory of the passes of programs" });
+        const has = (name) => tools.tools.some((tool) => tool.name === name);
+        const [create, object] = has("create_investigation") ? ["create_investigation", "investigation"]
+            : has("create_task") ? ["create_task", "task"] : [null, "investigation"];
+        const scoped = create ? { [object]: "passes" } : {}; // the argument of run_script that names it
+        if (create) await client.call(create, { name: "passes", goal: "the memory of the passes of programs" });
         let records = [];
         const needed = paths.slice(0, scenario.logs);
-        // A build of open_log opens the logs by the tool; a later one by a program, kept in fields of the task
+        // A build of open_log opens the logs by the tool; a later one by a program, kept in fields of the investigation
         const byTool = tools.tools.some((tool) => tool.name === "open_log");
-        const program = (script, more = {}) => client.call("run_script", { ...task, script, ...more });
+        const program = (script, more = {}) => client.call("run_script", { ...scoped, script, ...more });
         if (byTool) {
             for (const path of needed) {
                 const opened = await client.call("open_log", { path });
                 if (opened.error) throw new Error(opened.text);
             }
         } else {
-            const opened = await program(needed.map((path, i) => `task.l${i + 1} = openLog(${JSON.stringify(path)});`)
+            const opened = await program(needed.map((path, i) => `${object}.l${i + 1} = openLog(${JSON.stringify(path)});`)
                 .join(" ") + " return 1;");
             if (opened.error) throw new Error(opened.text);
         }
@@ -178,7 +182,7 @@ async function measure(program, scenario, paths, logStream) {
                     records.push(again.data.records);
                 }
             } else {
-                const logs = needed.map((_, i) => `task.l${i + 1}`);
+                const logs = needed.map((_, i) => `${object}.l${i + 1}`);
                 const waited = await program(`return [${logs.join(", ")}].every((l) => l.waitLoaded());`);
                 loaded = waited.data?.flag === true;
                 if (loaded) {
@@ -203,10 +207,10 @@ async function measure(program, scenario, paths, logStream) {
             }
         })();
         const started = Date.now();
-        // logs(n) of a scenario: of the build of open_log itself, else the log of the task's field
+        // logs(n) of a scenario: of the build of open_log itself, else the log of the investigation's field
         const script = byTool ? scenario.script
-            : `const logs = (n) => [${needed.map((_, i) => `task.l${i + 1}`).join(", ")}][n - 1];\n${scenario.script}`;
-        const answer = await client.call("run_script", { ...task, script });
+            : `const logs = (n) => [${needed.map((_, i) => `${object}.l${i + 1}`).join(", ")}][n - 1];\n${scenario.script}`;
+        const answer = await client.call("run_script", { ...scoped, script });
         const seconds = (Date.now() - started) / 1000;
         sampling = false;
         await sampler;

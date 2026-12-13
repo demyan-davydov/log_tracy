@@ -230,8 +230,8 @@ final class WindowMcpHost : McpControl
         JSONValue[] calls;
         foreach (c; summaryOf(number).journal)
         {
-            JSONValue j = ["id": JSONValue(c.id), "tool": JSONValue(c.tool), "task": JSONValue(c.task),
-                "taskStep": JSONValue(c.taskStep.to!string), "arguments": JSONValue(c.arguments),
+            JSONValue j = ["id": JSONValue(c.id), "tool": JSONValue(c.tool), "investigation": JSONValue(c.investigation),
+                "investigationStep": JSONValue(c.investigationStep.to!string), "arguments": JSONValue(c.arguments),
                 "code": JSONValue(c.code), "state": JSONValue(c.state.to!string), "error": JSONValue(c.error)];
             j.object["started"] = JSONValue((c.started - SysTime(DateTime(1970, 1, 1), UTC())).total!"msecs");
             j.object["took"] = JSONValue(c.took.total!"msecs");
@@ -1203,10 +1203,10 @@ unittest
     const port = cast(ushort) t.state()["port"].integer;
     const id = startSession(port);
     post(port, id, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
-    post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",`
+    post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",`
         ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
     const opened = post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(log) ~ `);"}}}`);
+        ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(log) ~ `);"}}}`);
     assert(opened.canFind(`\"logId\": 1`) || opened.canFind(`"logId":1`), opened);
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": 1, "records": "[1, 3)", "comment": "here"}}}`).canFind("isError"));
@@ -1221,9 +1221,9 @@ unittest
     assert(journal.length >= 3 && journal[1]["tool"].str == "run_script" && journal[1]["state"].str == "done"
         && journal[1]["code"].str.canFind("openLog") && journal[$ - 1]["tool"].str == "add_finding", journal.to!string);
     assert(journal[0]["code"].str == "", "a call of no code: " ~ journal.to!string);
-    assert(journal[0]["task"].str == "q" && journal[1]["task"].str == "q" && journal[$ - 1]["task"].str == "",
-        "the task of each call: " ~ journal.to!string);
-    assert(journal[0]["taskStep"].str == "opens" && journal[1]["taskStep"].str == "none", journal.to!string);
+    assert(journal[0]["investigation"].str == "q" && journal[1]["investigation"].str == "q" && journal[$ - 1]["investigation"].str == "",
+        "the investigation of each call: " ~ journal.to!string);
+    assert(journal[0]["investigationStep"].str == "opens" && journal[1]["investigationStep"].str == "none", journal.to!string);
     assert(journal[0]["started"].integer > 0 && journal[0]["took"].integer >= 0);
     assert(t.host.journalJson(7) == "[]");
 
@@ -1231,7 +1231,7 @@ unittest
     const other = buildPath(t.folder, "b.log");
     write(other, "one\n");
     post(port, id, `{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(other) ~ `);"}}}`);
+        ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(other) ~ `);"}}}`);
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": 2, "records": "0", "comment": "there"}}}`).canFind("isError"));
     const second = t.host.findings(1)[1];
@@ -1319,10 +1319,10 @@ unittest
     t.host.share(true);
     assert(t.state()["sharing"].boolean && t.host.takeChanged(), "said, marked");
     assert(post(port, id, list).canFind("Tabs of the user"));
-    post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_task",`
+    post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_investigation",`
         ~ ` "arguments": {"name": "q", "goal": "the tab"}}}`);
     const taken = post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLogById(` ~ tabId.to!string ~ `).id();"}}}`);
+        ~ ` "arguments": {"investigation": "q", "script": "return openLogById(` ~ tabId.to!string ~ `).id();"}}}`);
     assert(!taken.canFind("isError"), taken);
     waitFor(() => t.host.sessionsJson().canFind(`"path":"` ~ log));
     assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the session holds the tab");

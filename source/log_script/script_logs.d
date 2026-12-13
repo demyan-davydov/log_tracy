@@ -1,15 +1,15 @@
-//! The logs of a program: a log (Log), not a set of its records, of a task. openLog(path) opens a file, its format
-//! detected, openLog(path, format) in the format of that id; openLogById(id) takes the log of that id (a tab of the
-//! user, a log of a task); the host holds each for the task of the run (ScriptHost.openLog, openLogById). Its records
-//! are records() (or records(from, to): numbered [from, to); recordsAt(intervals): those of an array of {first, end},
-//! as tab(id).selectedIndexes() gives them), and its properties are its methods:
+//! The logs of a program: a log (Log), not a set of its records, of an investigation. openLog(path) opens a file, its
+//! format detected, openLog(path, format) in the format of that id; openLogById(id) takes the log of that id (a tab of
+//! the user, a log of an investigation); the host holds each for the investigation of the run (ScriptHost.openLog,
+//! openLogById). Its records are records() (or records(from, to): numbered [from, to); recordsAt(intervals): those of
+//! an array of {first, end}, as tab(id).selectedIndexes() gives them), and its properties are its methods:
 //! id, count, growing, firstRecordNumber, columns (id, title, kind, time, values), timeKind (its files sent,
 //! attachments and openAttachment, are script_attachments') and
 //! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
-//! UTC; null: as the log says), timeZone() reads it. The host notes it for the task of the run, which keeps it for
-//! its next programs if the run's fields are saved (ScriptHost.zoneGiven), and the log reads its times by it from then on (LogSource.reclock); what
-//! was read before stays as it was (docs/stories/scripts.md, the clocks of logs). A method of a set
-//! called on a log is a wrong argument that says so; set.log() is the log of a set.
+//! UTC; null: as the log says), timeZone() reads it. The host notes it for the investigation of the run, which keeps it
+//! for its next programs if the run's fields are saved (ScriptHost.zoneGiven), and the log reads its times by it from
+//! then on (LogSource.reclock); what was read before stays as it was (docs/stories/scripts.md, the clocks of logs). A
+//! method of a set called on a log is a wrong argument that says so; set.log() is the log of a set.
 module log_script.script_logs;
 
 import log_algebra.log_ref : LogRef;
@@ -27,7 +27,7 @@ import std.typecons : Nullable;
 //! The zones a log may be given, minutes east of UTC: from UTC-12:00 to UTC+14:00
 enum int westmostZone = -12 * 60, eastmostZone = 14 * 60;
 
-//! A log of a program: openLog(path), openLogById(id), a field of its task
+//! A log of a program: openLog(path), openLogById(id), a field of its investigation
 package struct JsLog
 {
     DocumentId id;
@@ -62,7 +62,7 @@ package Value openLogFunction(Context context, Value, scope Value[] args)
 package Value openLogByIdFunction(Context context, Value, scope Value[] args)
 {
     return guarded(context, "openLogById", (ref ScriptRun run) {
-        enum usage = "openLogById(7): the log 7, a tab of the user (list_tabs) or a log of a task, as log.id() names it";
+        enum usage = "openLogById(7): the log 7, a tab of the user (list_tabs) or a log of an investigation, as log.id() names it";
         if (run.host.openLogById is null)
             throw badArgument("openLogById", "this run takes no log by its id", usage);
         if (args.length != 1)

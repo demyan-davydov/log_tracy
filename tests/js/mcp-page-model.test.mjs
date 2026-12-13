@@ -91,9 +91,10 @@ test("a call of the journal: when it started, how it ended", () => {
         { time: "09:05:07", state: "no log with id 7", failed: true });
 });
 
-test("the journal grouped by task: a block where its first call was, calls of no task apart, a task made again after its close a new block", () => {
-    // taskStep: what the backend says the call did to its task ("opens", "closes" once answered without an error)
-    const call = (id, task = "", taskStep = "none") => ({ id, tool: "t", task, taskStep, state: "done", arguments: "",
+test("the journal grouped by investigation: a block where its first call was, calls of no investigation apart, an investigation made again after its close a new block", () => {
+    // investigationStep: what the backend says the call did to its investigation ("opens", "closes" once answered
+    // without an error)
+    const call = (id, investigation = "", investigationStep = "none") => ({ id, tool: "t", investigation, investigationStep, state: "done", arguments: "",
         started: 0, took: 1 });
     const journal = [
         call(1),
@@ -104,7 +105,7 @@ test("the journal grouped by task: a block where its first call was, calls of no
         call(6, "boot"),
         call(7, "net"),
         call(8, "net", "closes"),
-        call(9, "net"), // refused (no task, or its name still taken): of the task closed
+        call(9, "net"), // refused (no investigation, or its name still taken): of the investigation closed
         call(10, "net", "opens"),
         call(11, "old"), // made before the first call the journal keeps
     ];
@@ -114,14 +115,14 @@ test("the journal grouped by task: a block where its first call was, calls of no
     assert.deepEqual(journalGroups([]), []);
 });
 
-test("the calls of a task: its close marked, those after it refused (greyed), a run begun before it not", () => {
-    const call = (id, taskStep = "none") => ({ id, tool: "t", task: "boot", taskStep, state: "done", arguments: "",
+test("the calls of an investigation: its close marked, those after it refused (greyed), a run begun before it not", () => {
+    const call = (id, investigationStep = "none") => ({ id, tool: "t", investigation: "boot", investigationStep, state: "done", arguments: "",
         started: 0, took: 1 });
     const [block] = journalGroups([call(1, "opens"), call(2), call(3, "closes"), call(4), call(5, "closes")]);
     assert.deepEqual(block.calls.map(c => c.id), [1, 2, 3, 4, 5]);
     assert.deepEqual(block.marks, ["", "", "closing", "afterClose", "afterClose"], "a second close closed nothing");
     const [open] = journalGroups([call(1, "opens"), call(2)]);
-    assert.deepEqual(open.marks, ["", ""], "an open task marks nothing");
+    assert.deepEqual(open.marks, ["", ""], "an open investigation marks nothing");
 });
 
 test("a jump to a record: goes to its row, waits for the load and the filter, then tells it hidden or missing", () => {

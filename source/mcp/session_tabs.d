@@ -1,7 +1,7 @@
 //! SessionTabs: the tabs of the user as an MCP session reads them while the user shares the state of the app
 //! (mcp/app_state): the list of them with their logs (list, for list_tabs), the filter, the selection and the anchors
-//! of one (rules, selection, anchors, for tab(id) of a program). Reading a tab takes nothing: a task takes its log
-//! through SessionLogs (take). The ids it shows as tabs are written to the history of the ids of the session
+//! of one (rules, selection, anchors, for tab(id) of a program). Reading a tab takes nothing: an investigation takes
+//! its log through SessionLogs (take). The ids it shows as tabs are written to the history of the ids of the session
 //! (mcp/id_history), to say of one that is a tab no more that it was. Every read of the window runs on the store's
 //! thread of the session (mcp/session_store), shared with SessionLogs; it knows nothing of SessionLogs.
 module mcp.session_tabs;

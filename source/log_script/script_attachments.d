@@ -1,8 +1,8 @@
 //! The files sent in a log in a program: log.attachments() lists them, an array of plain objects of JS, one a file
 //! in the order of the catalog of the log, each with the fields known of it only (AttachedFile); a log whose format
 //! carries no files gives an empty one. log.openAttachment(id), log.openAttachment(id, format) opens a file that is a
-//! log as a log of the task, its format detected or the one given, as openLog(path) does. The host reads and opens
-//! them (AttachmentHost): log_script knows no MCP and no catalog of a document.
+//! log as a log of the investigation, its format detected or the one given, as openLog(path) does. The host reads and
+//! opens them (AttachmentHost): log_script knows no MCP and no catalog of a document.
 module log_script.script_attachments;
 
 import domain.document_id : DocumentId;
@@ -39,8 +39,8 @@ interface AttachmentHost
     //!   from their first bytes one after another, given up once `stopped` (the run stops then)
     AttachedFile[] attachments(DocumentId log, scope bool delegate() stopped);
 
-    //! @returns the log the file `file` of the log `log` is, opened for the task of the run: its format detected
-    //!   (`format` null) or the format of that id. Its bytes are written while `stopped` is false
+    //! @returns the log the file `file` of the log `log` is, opened for the investigation of the run: its format
+    //!   detected (`format` null) or the format of that id. Its bytes are written while `stopped` is false
     DocumentId openAttachment(DocumentId log, size_t file, string format, scope bool delegate() stopped);
 }
 

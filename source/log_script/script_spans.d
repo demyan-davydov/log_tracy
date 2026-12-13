@@ -311,7 +311,7 @@ private Key optionalKey(ref Context context, ref ScriptRun run, ref JsRecords se
 
 version (unittest)
 {
-    import log_script.script_task : taskOf;
+    import log_script.script_investigation : investigationOf;
     import core.time : seconds;
     import domain.document_id : DocumentId;
     import domain.index.record_store : RecordStore;
@@ -549,10 +549,10 @@ unittest
     ScriptOutcome runKept(string code)
     {
         auto t = TestEvaluation(logs);
-        return runScript(code, testHost(t.evaluation, new ScriptStop(10.seconds, null), 0, taskOf(["b": ScriptResult.of(kept)])));
+        return runScript(code, testHost(t.evaluation, new ScriptStop(10.seconds, null), 0, investigationOf(["b": ScriptResult.of(kept)])));
     }
 
-    assert(numberOf(runKept(`const s = task.b; return s.count() == 3 && s.orphans().count() == 1 ? 1 : 0;`)) == 1);
-    assert(recordsOf(runKept(`return task.b.starts();`)) == [0, 1, 4]);
-    assert(spansOf(runKept(`return task.b;`)) == [Interval(0, 3), Interval(1, 2), Interval(4, 4)]);
+    assert(numberOf(runKept(`const s = investigation.b; return s.count() == 3 && s.orphans().count() == 1 ? 1 : 0;`)) == 1);
+    assert(recordsOf(runKept(`return investigation.b.starts();`)) == [0, 1, 4]);
+    assert(spansOf(runKept(`return investigation.b;`)) == [Interval(0, 3), Interval(1, 2), Interval(4, 4)]);
 }
