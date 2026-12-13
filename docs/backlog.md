@@ -2498,12 +2498,14 @@ Actual: the variable stays "light".
 - Пояса фиксации применяются к `LogZones` задачи после фиксации полей, вне ее замка: соседний
   запуск той же задачи на миг видит новые поля со старыми поясами. Безвредно: пояса без версий.
 
-**Текущая версия протокола MCP и задачи MCP** (пользователь, 2026-12-11: поддержать текущую версию, затем
-задачи — вариант (а) шага 2 этапа 2 запросных инструментов, `docs/stories/scripts.md`). Claude Code ведет задачи
-только на ревизии 2026-07-28 (расширение `io.modelcontextprotocol/tasks`, опрос `tasks/get`), а она убирает
-`initialize` и `Mcp-Session-Id` (`server/discover`, `_meta` в каждом запросе): переделка `mcp/session` и
-транспортов, не одни задачи. До того долгий `run_script` молчит: по HTTP он обрывается после 5 минут простоя
-(Claude Code: `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`), по stdio — после 30.
+**Живая проверка `mcp-stateless` настоящим клиентом** (этап 0 `docs/stories/mcp-stateless.md`, сделан
+наполовину). Ревизия 2026-07-28 и задачи MCP сделаны (этапы 1–6) и проверены тестами и `mcp-smoke.mjs`, но не
+настоящим Claude Code. Проверить, подключив его к серверу без окна (`--mcp-http`, `--mcp --headless`) и к окну:
+пробует ли он `server/discover` и откатывается ли на `initialize`; какие ключи шлет в `_meta`; объявляет ли
+расширение задач; шлет ли `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`; как отменяет (закрывает поток или
+`notifications/cancelled`); как опрашивает задачу (уважает ли `pollIntervalMs`); видит ли модель `statusMessage`.
+Итог — в `docs/experiments/`. Если `Mcp-Name` шлет, сделать его обязательным, как велит спецификация (сейчас
+принимается и без него, `checkHeaders`). Нужен вход пользователя в Claude Code.
 
 **`runScriptTool`: семь параметров, пять из них — поля `LogServer`** (ревью этапа 4 `mcp-stateless`, 2026-12-13).
 `log_session` передаёт подряд `scans`, `zone`, `script`, `home`, `tasks`: Data Clump. Свести в одну структуру того,

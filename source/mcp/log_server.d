@@ -62,7 +62,7 @@ LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocumen
     return server;
 }
 
-//! What the server tells the model of its tools in `initialize`
+//! What the server tells the model of its tools: in the answer to `initialize` and to `server/discover`
 enum string serverInstructions = "Log Tracy reads log files of any size (DLT, logcat, syslog, "
     ~ "plain text and others) without loading them into the conversation. Ask about logs with run_script: a short "
     ~ "program opens a log by its absolute path (openLog) and reads, finds, counts, groups and relates records by "
@@ -77,3 +77,42 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
     ~ "investigations and the findings are shared by every client of the server (list_investigations and "
     ~ "list_findings say which client called last and when): keep the name of your investigation and run your "
     ~ "programs in it.";
+
+@("newLogServer: the name, version and instructions, the home folder and the zone of this machine")
+unittest
+{
+    import domain.document : Document;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
+    import mcp.store_thread : DirectStoreThread;
+    import std.algorithm.searching : canFind;
+    import std.datetime.timezone : LocalTime;
+    import std.process : environment;
+
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto server = newLogServer(new DocumentStore, new DirectStoreThread,
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "1.2.3");
+    assert(server.info.name == "log-tracy" && server.info.version_ == "1.2.3");
+    assert(server.info.instructions.canFind("openLog") && server.info.instructions.canFind("add_finding")
+        && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
+        && server.info.instructions.canFind("create_investigation"));
+    assert(server.info.instructions.canFind("shared by every client of the server"), "said once for all the tools");
+    assert(!server.info.instructions.canFind("session"), "the investigations, not a session, keep the work: a client "
+        ~ "of revision 2026-07-28 has none");
+    foreach (tool; ["list_investigations", "close_investigation", "close_log", "list_tabs", "list_findings", "log.attachments()",
+            "log.openAttachment"])
+        assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
+    assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
+        "the files sent in a log are read by programs");
+    assert(server.attachmentsRoot.length, "its sessions open attachments");
+    assert(server.findings !is null, "findings of its own: the window gives those it keeps");
+    foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",
+            "call it again"])
+        assert(!server.info.instructions.canFind(going), "records are read by programs alone: " ~ going);
+    version (Windows)
+        assert(server.home == environment.get("USERPROFILE", ""));
+    else
+        assert(server.home == environment.get("HOME", ""));
+    assert(server.zone is LocalTime() && server.scans is scans && server.open !is null);
+}

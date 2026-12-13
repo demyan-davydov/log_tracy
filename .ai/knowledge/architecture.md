@@ -484,7 +484,11 @@ ptable  ←  ptable_text  ←  ui
   surrogate pair of a program string as U+FFFD) that knows no transport and speaks both eras of the protocol (a
   session agreed by `initialize`, or a request of revision 2026-07-28 served alone: its version, client and
   capabilities in `_meta`, read and checked by `mcp/request_meta`, which also names the headers of HTTP such a request
-  carries, writes the answer to server/discover and marks the results; `docs/stories/mcp-stateless.md`), and its tools
+  carries, writes the answer to server/discover and marks the results; `docs/stories/mcp-stateless.md`; a session is a
+  channel and owns its calls and their tasks alone, never the work: a legacy client has a session of its own, while
+  every request of 2026-07-28 of a transport goes to one session shared by those clients (over HTTP
+  `mcp/http_stateless`; over stdio the one session of the process, both eras), which owns their calls and tasks; the
+  investigations, their logs and fields, the findings and the journal are the server's, shared by every client, below), and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
   (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
   `InvestigationLogs.release`, or one log of an open investigation by `close_log`, `InvestigationLogs.releaseOne`; both called by
@@ -503,7 +507,7 @@ ptable  ←  ptable_text  ←  ui
   reading of its parent and a format; named by `attachedText`, not its file, in every text and the status);
   its file goes once the store closed it;
   `mcp/findings`
-  (the notes of the model: `Findings` of the server, `LogServer.findings`, shared by its sessions and kept by
+  (the notes of the model: `Findings` of the server, `LogServer.findings`, shared by its clients and kept by
   `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
   server opened it, so it leads to that reading after the log is let go, and the name of the investigation the model
@@ -516,7 +520,7 @@ ptable  ←  ptable_text  ←  ui
   answer by `noteOpened`) and waits for (`wait`: lets its leases go, so the run holds nothing of a
   stream meanwhile, then `mcp/log_waits.LogWaits` polls `InvestigationLogs.info`, one wait of a log a poll at most; up to
   `AgentScans.maxWaiting` waiting runs leave their places among the admitted to others and go on at once after, so
-  for a while that many more run, `AgentScans.waiting`); the errors of the session told
+  for a while that many more run, `AgentScans.waiting`); the errors of the logs of the server told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
   for the answer (a log not read again after a wait is leased for it by `leaseAgain`, its range of the
   answer still what the program computed over; what names records of a log closed or read anew meanwhile (a set, a
@@ -526,7 +530,7 @@ ptable  ←  ptable_text  ←  ui
   a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
   by `RunEnd`; a field saved of it is said, `noteSaving`); each log read by the
   zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by path;
-  nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
+  nothing keeps it past the investigation and the window doesn't see it: an AI changes nothing of the
   app); the zones a program gives are its run's (`GivenZones`, `ScriptLogs.givenZones`) until `run_script` saves
   them with the fields, without the versions of the fields read when it wrote none) and
   `mcp/script_answer`
@@ -666,7 +670,7 @@ ptable  ←  ptable_text  ←  ui
   its lock while it waits for the store, but for the logs it lets go. A program waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
   the settings: half the cores, the lowest priority, full speed by default), the scans of every
-  session taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
+  run taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
   admitted at once (`maxRuns`; up to 2 more while runs wait for a log: `AgentScans.maxWaiting`, above): its program is
   a run of its own, its call waiting; a scan of a run takes a turn per portion, so a short question doesn't wait for a
   long scan. A call goes on past its request only as a task of MCP, for a client that takes them (above); for any

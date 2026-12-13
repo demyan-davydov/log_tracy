@@ -1,11 +1,14 @@
 // Drives the MCP adapter of a debug build (`log_tracy --mcp --headless`, docs/mcp-debug.md) through
-// stdio as a client would: initialize, the list of tools, an investigation, a log opened by a program and waited for
+// stdio as a client would, in both eras of the protocol: a session of 2025-06-18 (initialize, the list of tools, an investigation, a log opened by a program and waited for
 // till it loads, programs of run_script over it (a number, a record set, a time, a table, fields of an investigation
 // kept and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram,
 // windows of time and the records within them, runs by gaps as spans kept and read again, the investigation listed and
-// closed), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC messages, one a line,
-// and that it ends at the end of its input. A check of the whole process by hand; the session over pipes is tested in
-// `build.mjs test` (mcp/headless). `node scripts/utils/mcp-smoke.mjs --help` for the options.
+// closed) and requests of revision 2026-07-28 without a session in the same process (server/discover, the list of tools,
+// the investigation open seen without initialize, a long run_script become a task of MCP asked for by tasks/get, another
+// cancelled by tasks/cancel), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC messages, one a line,
+// and that it ends at the end of its input. Over stdio both eras go to the one session of the process: that the
+// investigations are shared between sessions is tested in `build.mjs test` (mcp/log_session), not here. A check of the
+// whole process by hand; the session over pipes is tested in `build.mjs test` (mcp/headless). `node scripts/utils/mcp-smoke.mjs --help` for the options.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -22,6 +25,9 @@ export const smokeUsage = `Checks the MCP adapter of a debug build over stdio, a
   --help         this text
 
 The log of the process (its stderr) goes to build/mcp-smoke.log.`;
+
+const statelessVersion = "2026-07-28";
+const tasksExtension = "io.modelcontextprotocol/tasks";
 
 /// What the command line asks: `{ log, build, help }`
 export function parseSmokeArgs(argv) {
@@ -107,11 +113,71 @@ class Client {
         });
     }
 
+    /// A request of revision 2026-07-28: no session, its version, capabilities and client in its _meta. `tasks`: the
+    /// client takes tasks of MCP; `timeoutMs`: how long to wait for the answer, that of ask() (30 s) if none
+    askStateless(method, params = {}, { tasks = false, timeoutMs } = {}) {
+        const capabilities = tasks ? { extensions: { [tasksExtension]: {} } } : {};
+        const _meta = {
+            "io.modelcontextprotocol/protocolVersion": statelessVersion,
+            "io.modelcontextprotocol/clientCapabilities": capabilities,
+            "io.modelcontextprotocol/clientInfo": { name: "mcp-smoke", version: "1" },
+        };
+        return this.ask(method, { ...params, _meta }, timeoutMs);
+    }
+
     async call(name, args) {
         const result = await this.ask("tools/call", { name, arguments: args });
         const text = result.content.map((c) => c.text).join("\n");
         if (result.isError) throw new Error(`${name}: ${text}`);
         return { text, data: result.structuredContent };
+    }
+}
+
+/// Requests of revision 2026-07-28 to the same process while the investigation `investigation`, made by requests of
+/// the session of initialize, is open: requests without initialize see it and run programs in it. Over stdio both
+/// eras go to the one session of the process, so this shows no sharing between sessions (mcp/log_session tests that)
+async function statelessChecks(client, investigation) {
+    const discovered = await client.askStateless("server/discover");
+    if (!discovered.supportedVersions?.includes(statelessVersion)) throw new Error(`server/discover names no ${statelessVersion}: ${JSON.stringify(discovered)}`);
+    if (!discovered.capabilities?.extensions?.[tasksExtension]) throw new Error(`server/discover declares no tasks of MCP: ${JSON.stringify(discovered.capabilities)}`);
+    if (!discovered.instructions) throw new Error("server/discover gives no instructions");
+    const tools = await client.askStateless("tools/list");
+    if (tools.resultType !== "complete" || !(tools.ttlMs > 0) || !tools.cacheScope || !tools.tools?.length)
+        throw new Error(`tools/list of ${statelessVersion} lacks resultType, ttlMs, cacheScope or tools: ${JSON.stringify({ ...tools, tools: tools.tools?.length })}`);
+    const listed = await client.askStateless("tools/call", { name: "list_investigations", arguments: {} });
+    if (listed.resultType !== "complete" || !listed.structuredContent?.investigations?.some((i) => i.name === investigation))
+        throw new Error(`a request without initialize doesn't see investigation ${investigation}: ${JSON.stringify(listed)}`);
+    console.log(`${statelessVersion}: server/discover (${discovered.supportedVersions.join(", ")}, tasks), tools/list of ${tools.tools.length}, investigation ${investigation} seen without initialize`);
+
+    // a program longer than TaskSettings.answerWithin (10 s) becomes a task; asked for until it ends
+    const started = Date.now();
+    const long = await client.askStateless("tools/call", { name: "run_script", arguments: { investigation,
+        script: "const t = Date.now(); while (Date.now() - t < 11000) {} return 7;" } }, { tasks: true, timeoutMs: 60000 });
+    if (long.resultType !== "task" || !long.taskId || long.status !== "working") throw new Error(`a long run_script didn't become a task: ${JSON.stringify(long)}`);
+    const ended = await pollTask(client, long.taskId, (t) => t.status !== "working", 60000);
+    if (ended.status !== "completed" || ended.result?.structuredContent?.value !== 7)
+        throw new Error(`the task of the long run_script ended wrong: ${JSON.stringify(ended)}`);
+    console.log(`a task of MCP: run_script answered by a task, completed with its result in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+
+    // cancelled: its program stops, the task says so
+    const endless = await client.askStateless("tools/call", { name: "run_script", arguments: { investigation,
+        script: "const t = Date.now(); while (Date.now() - t < 120000) {} return 8;" } }, { tasks: true, timeoutMs: 60000 });
+    if (endless.resultType !== "task") throw new Error(`the second long run_script didn't become a task: ${JSON.stringify(endless)}`);
+    await client.askStateless("tasks/cancel", { taskId: endless.taskId });
+    const cancelled = await pollTask(client, endless.taskId, (t) => t.status !== "working", 20000);
+    if (cancelled.status !== "cancelled" || cancelled.result) throw new Error(`tasks/cancel didn't cancel the task: ${JSON.stringify(cancelled)}`);
+    console.log("tasks/cancel: the program stopped, the task cancelled");
+}
+
+/// Asks tasks/get of `taskId` until `done(task)` is true, every pollIntervalMs of the task (1 s if it names none, at
+/// most 2 s apart). @returns that task; throws once `timeoutMs` passed
+async function pollTask(client, taskId, done, timeoutMs) {
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+        const task = await client.askStateless("tasks/get", { taskId });
+        if (done(task)) return task;
+        if (Date.now() > until) throw new Error(`the task ${taskId} still ${task.status} after ${timeoutMs / 1000} s: ${task.statusMessage}`);
+        await new Promise((wake) => setTimeout(wake, Math.min(task.pollIntervalMs ?? 1000, 2000)));
     }
 }
 
@@ -258,6 +324,7 @@ async function main(options) {
         console.log(`close_log: ${kept.text.split("\n")[0]}; ${letGo.text.split("\n")[0]}`);
         const deleted = await script({ script: `delete investigation.errors; return Object.keys(investigation).includes("errors");` });
         if (deleted.data.kind !== "boolean" || deleted.data.flag !== false || !deleted.data.saved?.deleted.includes("errors")) throw new Error(`delete investigation.errors kept it: ${deleted.text}`);
+        await statelessChecks(client, "smoke"); // before close_investigation: it needs smoke open
         const closed = await client.call("close_investigation", { name: "smoke" });
         if (closed.data.closed !== true) throw new Error(`close_investigation kept the investigation: ${closed.text}`);
         if (!closed.data.logs?.includes(id)) throw new Error(`close_investigation let the log of the investigation stay: ${closed.text}`);

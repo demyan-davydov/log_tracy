@@ -19,7 +19,6 @@ version (unittest)
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
     import mcp.findings : Findings;
-    import mcp.log_server : newLogServer;
     import mcp.session : ServerInfo;
 }
 import std.json : JSONValue;
@@ -264,43 +263,6 @@ unittest
     assert(MonoTime.currTime - started < 2.seconds, "ended at once");
     assert(store.length == 0, "the logs of the work let go");
     assert(!atomicLoad(released), "the other scan still runs: the program left the queue");
-}
-
-@("newLogServer: the name, version and instructions, the home folder and the zone of this machine")
-unittest
-{
-    import domain.document : Document;
-    import log_core.log_format : ChoiceOrigin, FormatChoice;
-    import mcp.store_thread : DirectStoreThread;
-    import std.algorithm.searching : canFind;
-    import std.datetime.timezone : LocalTime;
-    import std.process : environment;
-
-    auto scans = new AgentScans(1);
-    scope (exit)
-        scans.finish();
-    auto server = newLogServer(new DocumentStore, new DirectStoreThread,
-        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "1.2.3");
-    assert(server.info.name == "log-tracy" && server.info.version_ == "1.2.3");
-    assert(server.info.instructions.canFind("openLog") && server.info.instructions.canFind("add_finding")
-        && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
-        && server.info.instructions.canFind("create_investigation"));
-    assert(server.info.instructions.canFind("shared by every client of the server"), "said once for all the tools");
-    foreach (tool; ["list_investigations", "close_investigation", "close_log", "list_tabs", "list_findings", "log.attachments()",
-            "log.openAttachment"])
-        assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
-    assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
-        "the files sent in a log are read by programs");
-    assert(server.attachmentsRoot.length, "its sessions open attachments");
-    assert(server.findings !is null, "findings of its own: the window gives those it keeps");
-    foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",
-            "call it again"])
-        assert(!server.info.instructions.canFind(going), "records are read by programs alone: " ~ going);
-    version (Windows)
-        assert(server.home == environment.get("USERPROFILE", ""));
-    else
-        assert(server.home == environment.get("HOME", ""));
-    assert(server.zone is LocalTime() && server.scans is scans && server.open !is null);
 }
 
 @("LogSession: its tools are those over the logs, the attachments, the findings, run_script and its investigations")
