@@ -99,7 +99,7 @@
     "Filtering... {percent}%": "Фильтрация... {percent}%",
     "Filters": "Фильтры",
     "Find": "Найти",
-    "Findings": "Находки",
+    "Findings of all clients": "Находки всех клиентов",
     "Fix the marked conditions": "Исправьте отмеченные условия",
     "Font size": "Размер шрифта",
     "Format": "Формат",
@@ -132,7 +132,7 @@
     "Loaded from {file}": "Загружен из {file}",
     "Log Files": "Файлы журналов",
     "Log Tracy Filters": "Фильтры Log Tracy",
-    "Logs": "Логи",
+    "Logs of all clients": "Логи всех клиентов",
     "Low: the window first": "Низкий: сначала окно",
     "MCP Server": "MCP-сервер",
     "MIT License": "Лицензия MIT",
@@ -453,11 +453,6 @@
       "few": "{n} вызова идут",
       "many": "{n} вызовов идут"
     },
-    "{n} finding": {
-      "one": "{n} находка",
-      "few": "{n} находки",
-      "many": "{n} находок"
-    },
     "{n} hour ago": {
       "many": "{n} часов назад",
       "one": "{n} час назад",
@@ -506,6 +501,7 @@
     "Decoding": "Декодирование",
     "Details / Search Results": "Подробности / результаты поиска",
     "Don't slow down in the background while an agent scans": "Не замедляться в фоне, пока агент сканирует",
+    "Findings": "Находки",
     "Full speed while an agent scans": "Полная скорость, пока агент сканирует",
     "Light": "Светлая",
     "Load": "Загрузить",
@@ -515,6 +511,7 @@
     "Load Folder...": "Загрузить папку...",
     "Loading file... {percent}%": "Загрузка файла... {percent}%",
     "Log table font size": "Размер шрифта таблицы журнала",
+    "Logs": "Логи",
     "No file open": "Нет открытых файлов",
     "Not while searching or filtering": "Не во время поиска или фильтрации",
     "Off": "Выключен",
@@ -547,6 +544,11 @@
       "one": "{n} AI-сессия",
       "few": "{n} AI-сессии",
       "many": "{n} AI-сессий"
+    },
+    "{n} finding": {
+      "one": "{n} находка",
+      "few": "{n} находки",
+      "many": "{n} находок"
     },
     "{open} a log": "{open} журнал",
     "{open} a log with {shortcut}": "{open} журнал ({shortcut})"

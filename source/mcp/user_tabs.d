@@ -1,9 +1,9 @@
 //! UserTabs: the tabs of the user as an MCP session reads them while the user shares the state of the app
 //! (mcp/app_state): the list of them with their logs (list, for list_tabs), the filter, the selection and the anchors
 //! of one (rules, selection, anchors, for tab(id) of a program). Reading a tab takes nothing: an investigation takes
-//! its log through InvestigationLogs (take). The ids it shows as tabs are written to the history of the ids of the session
+//! its log through InvestigationLogs (take). The ids it shows as tabs are written to the history of the ids of the server
 //! (mcp/id_history), to say of one that is a tab no more that it was. Every read of the window runs on the store's
-//! thread of the session (mcp/store_access), shared with InvestigationLogs; it knows nothing of InvestigationLogs.
+//! thread of the server (mcp/store_access), shared with InvestigationLogs; it knows nothing of InvestigationLogs.
 module mcp.user_tabs;
 
 import domain.document : Document;
@@ -40,8 +40,8 @@ final class UserTabs
     private IdHistory _history; // of the session: the ids shown as tabs written there
 
     //! @param state - of the app, with the tabs of the window; null: none
-    //! @param history - of the ids of the session: list writes the ids it shows there, noSuchTab reads it
-    //! @param served - the store's thread of the session, as InvestigationLogs has it: every read of the window runs there
+    //! @param history - of the ids of the server: list writes the ids it shows there, noSuchTab reads it
+    //! @param served - the store's thread of the server, as InvestigationLogs has it: every read of the window runs there
     this(AppState state, DocumentStore store, StoreAccess served, IdHistory history)
     {
         _state = state;

@@ -65,8 +65,11 @@ behaviour: `.ai/knowledge/sciter.md`.
   the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown
   and before a panel is destroyed; the selected session stays. `onMcpChanged` (the backend: the
   server or its sessions changed) makes it ask `backend.mcpState()` again and marks the tab of
-  every panel (`markMcpTab`: the mark while the server runs). The session selected shows its
-  findings and the journal of its calls (`backend.mcpSession`, asked again on a change only while the page is shown,
+  every panel (`markMcpTab`: the mark while the server runs). The logs the investigations hold and the findings are
+  of the server, of every session: a block of their own above the sessions till the page shows the investigations
+  (docs/stories/mcp-stateless.md, stage 5d); the logs come with `mcpState`, the findings from `backend.mcpFindings`
+  (the file of each is looked at). The session selected shows the journal of its calls (`backend.mcpSession`). Both
+  are asked again on a change only while the page is shown,
   its size not 0: hidden, in `#mcp-park`, a page not selected or a collapsed panel, only `mcpState` is asked, and what
   it missed is asked and rendered once, by `sizechange` of its element: `HiddenUpdates`); the page is patched
   (`Element.patch`, the calls keyed by the session and their ids), not made anew, and keeps the scroll on the call read
@@ -76,7 +79,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   a check mark once closed, the call that closed it in the check mark's color, those after it
   (refused) grey (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
   call did to its investigation: `investigationStep`). A finding leads where `ui/finding_jump.findingJump` says
-  (`AppSession.mcpSessionJson`, `goToMcpFinding`): the tab of its file read in its format, else
+  (`AppSession.mcpFindingsJson`, `goToMcpFinding`): the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or
   gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document
   in the same generation (`streamJump`), never to a new connection; grey too once the ring cut

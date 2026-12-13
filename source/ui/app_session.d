@@ -1702,7 +1702,7 @@ final class AppSession
     }
 
     /// The MCP page: {"state" (McpControl.stateJson), "sessions" (McpControl.sessionsJson),
-    /// "settings" (as mcpSettingsJson, without the token: its summary)}
+    /// "settings" (as mcpSettingsJson, without the token: its summary), "logs" (McpControl.heldLogsJson)}
     string mcpStateJson()
     {
         import std.json : parseJSON;
@@ -1712,22 +1712,34 @@ final class AppSession
         JSONValue j = ["state": settings["state"], "sessions": parseJSON(_mcp !is null ? _mcp.sessionsJson() : "[]")];
         settings.object.remove("state");
         j.object["settings"] = settings;
+        j.object["logs"] = parseJSON(_mcp !is null ? _mcp.heldLogsJson() : "[]");
         return j.toString;
     }
 
-    /// The findings and the journal of the MCP session `number`, for its page: {"findings":
-    /// [{"id", "path", "name" (of its tab), "records": [[first, last]], "count", "comment", "jump" (where
-    /// it leads: FindingJump), "firstRecord" (the first left of a stream it leads to, else 0)}], "journal" (McpControl.journalJson)}
+    /// The journal of the MCP session `number`, for its page: {"journal" (McpControl.journalJson)}
     string mcpSessionJson(int number)
+    {
+        if (_mcp is null || number <= 0)
+            return `{"journal": []}`;
+        // The journal as McpControl writes it, not parsed and written again: with the code of its calls it is the
+        // most of the answer (hundreds of KB), asked on each change of the session
+        return `{"journal": ` ~ _mcp.journalJson(number) ~ `}`;
+    }
+
+    /// The findings of the MCP server, of every session, for its page: [{"id", "path", "name" (of its tab), "records":
+    /// [[first, last]], "count", "comment", "jump" (where it leads: FindingJump), "firstRecord" (the first left of a
+    /// stream it leads to, else 0)}]. Apart from mcpStateJson, asked on each change of the server: the file of each
+    /// finding is looked at, so the page asks only while it is shown
+    string mcpFindingsJson()
     {
         import std.conv : to;
         import utils.file_stamp : FileStamp;
 
-        if (_mcp is null || number <= 0)
-            return `{"findings": [], "journal": []}`;
         JSONValue[] findings;
+        if (_mcp is null)
+            return "[]";
         FileStamp[string] stamps; // each file looked at once
-        foreach (f; _mcp.findings(number))
+        foreach (f; _mcp.findings())
         {
             auto now = f.path in stamps;
             if (now is null)
@@ -1746,25 +1758,23 @@ final class AppSession
             j.object["count"] = JSONValue(f.count);
             findings ~= j;
         }
-        // The journal as McpControl writes it, not parsed and written again: with the code of its calls it is the
-        // most of the answer (hundreds of KB), asked on each change of the session
-        return `{"findings": ` ~ JSONValue(findings).toString ~ `, "journal": ` ~ _mcp.journalJson(number) ~ `}`;
+        return JSONValue(findings).toString;
     }
 
-    /// Goes to the finding `id` of the MCP session `number`: shows the tab of its log, or opens
+    /// Goes to the finding `id` of the MCP server: shows the tab of its log, or opens
     /// its file in the finding's format (a stream is never opened by it). Returns: {"docId", "record"}, the document that has it
     /// and the first of its records left,
     /// {"refused": FindingJump, or "gone": no such finding} if it leads nowhere, {"failure":
     /// {"path", "error"}} if its file can't be opened
-    string goToMcpFinding(int number, int id)
+    string goToMcpFinding(int id)
     {
         import std.conv : to;
         import std.json : parseJSON;
         import ui.finding_jump : firstLeft;
 
-        if (_mcp is null || number <= 0)
+        if (_mcp is null)
             return `{"refused": "gone"}`;
-        foreach (f; _mcp.findings(number))
+        foreach (f; _mcp.findings())
         {
             if (f.id != id)
                 continue;
@@ -4919,11 +4929,16 @@ version (unittest)
             return `[{"number": 1, "client": "claude-code", "end": "none"}]`;
         }
 
-        McpFinding[] findingsOf; // of session 1
+        McpFinding[] findingsOf; // of the server
 
-        McpFinding[] findings(uint number)
+        McpFinding[] findings()
         {
-            return number == 1 ? findingsOf : null;
+            return findingsOf;
+        }
+
+        string heldLogsJson()
+        {
+            return `[{"id": 4, "path": "/logs/a.log"}]`;
         }
 
         string journalJson(uint number)
@@ -5022,7 +5037,7 @@ unittest
     assert(f.session.newMcpToken().length == 32 && f.session.newMcpToken() != f.session.newMcpToken());
 }
 
-@("AppSession: the MCP page gets the state and the sessions; a change of the server is told the script once, from the idle loop")
+@("AppSession: the MCP page gets the state, the sessions, the logs and the findings of the server; a change of the server is told the script once, from the idle loop")
 unittest
 {
     auto f = Fixture.make();
@@ -5031,6 +5046,8 @@ unittest
     const j = parseJSON(f.session.mcpStateJson());
     assert(j["state"]["sessions"].integer == 2 && j["sessions"].array[0]["client"].str == "claude-code", j.toString);
     assert(j["settings"]["port"].integer == 47_231, "the summary of the settings too");
+    assert(j["logs"].array[0]["path"].str == "/logs/a.log", "the logs of the server, of no session");
+    assert(parseJSON(f.session.mcpFindingsJson()).array.length == 0, "its findings, apart");
 
     f.session.takeScriptCalls();
     mcp.changed = true;
@@ -5073,36 +5090,35 @@ unittest
     string[] jumps()
     {
         string[] all;
-        foreach (j; parseJSON(f.session.mcpSessionJson(1))["findings"].array)
+        foreach (j; parseJSON(f.session.mcpFindingsJson()).array)
             all ~= j["jump"].str;
         return all;
     }
 
-    const j = parseJSON(f.session.mcpSessionJson(1));
-    assert(j["journal"].array[0]["tool"].str == "search", "the journal of the session");
-    const second = j["findings"].array[1];
+    assert(parseJSON(f.session.mcpSessionJson(1))["journal"].array[0]["tool"].str == "search", "the journal of the session");
+    const second = parseJSON(f.session.mcpFindingsJson()).array[1];
     assert(second["id"].integer == 2 && second["path"].str == b && second["comment"].str == "there"
         && second["count"].integer == 5 && second["records"].array[1].array[0].integer == 7, second.toString);
     assert(jumps() == ["open", "open", "fileMissing", "fileChanged"], jumps().to!string);
-    assert(parseJSON(f.session.mcpSessionJson(2))["findings"].array.length == 0, "no such session");
+    assert(parseJSON(f.session.mcpSessionJson(2))["journal"].array.length == 0, "no such session");
 
     f.session.takeScriptCalls();
-    const opened = parseJSON(f.session.goToMcpFinding(1, 2));
+    const opened = parseJSON(f.session.goToMcpFinding(2));
     assert(f.lastChoice == dlt, "opened in the finding's format, not detected nor the recent one");
     assert(opened["docId"].integer == f.session.findDocument(cast(int) opened["docId"].integer).toInt);
     assert(namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"), "the script shows it");
     assert(jumps()[1] == "formatDiffers", "its tab reads another format now: " ~ jumps().to!string);
-    assert(parseJSON(f.session.goToMcpFinding(1, 2))["refused"].str == "formatDiffers");
+    assert(parseJSON(f.session.goToMcpFinding(2))["refused"].str == "formatDiffers");
 
-    const first = parseJSON(f.session.goToMcpFinding(1, 1))["docId"].integer;
+    const first = parseJSON(f.session.goToMcpFinding(1))["docId"].integer;
     assert(jumps()[0] == "tab");
     f.session.switchTab(cast(int) opened["docId"].integer);
-    assert(parseJSON(f.session.goToMcpFinding(1, 1))["docId"].integer == first, "its tab shown again");
+    assert(parseJSON(f.session.goToMcpFinding(1))["docId"].integer == first, "its tab shown again");
     assert(parseJSON(f.session.workspaceInfoJson()).array.length == 2, "no tab more");
 
-    assert(parseJSON(f.session.goToMcpFinding(1, 3))["refused"].str == "fileMissing");
-    assert(parseJSON(f.session.goToMcpFinding(1, 4))["refused"].str == "fileChanged");
-    assert(parseJSON(f.session.goToMcpFinding(1, 9))["refused"].str == "gone");
+    assert(parseJSON(f.session.goToMcpFinding(3))["refused"].str == "fileMissing");
+    assert(parseJSON(f.session.goToMcpFinding(4))["refused"].str == "fileChanged");
+    assert(parseJSON(f.session.goToMcpFinding(9))["refused"].str == "gone");
 }
 
 @("AppSession: a finding of a file in an archive leads by the archive: there to open, changed once it is written again")
@@ -5129,7 +5145,7 @@ unittest
     f.session.setMcpControl(mcp, true);
     mcp.findingsOf = [McpFinding(1, archiveMemberPath(zip, "b.log"), FormatChoice("plain-text", 0), fileStamp(zip),
         [Interval(0, 0)], 1, "here")];
-    string jump() => parseJSON(f.session.mcpSessionJson(1))["findings"].array[0]["jump"].str;
+    string jump() => parseJSON(f.session.mcpFindingsJson()).array[0]["jump"].str;
 
     assert(jump() == "open", jump());
     write(zip, zipOf("b.log", textOf(20)));
@@ -5151,25 +5167,25 @@ unittest
     const read = FormatChoice("dlt", 0); // the format doesn't matter: the document is the one
     mcp.findingsOf = [McpFinding(1, address, read, FileStamp.init, [Interval(2, 4)], 3, "here", id.toInt, 1),
         McpFinding(2, address, read, FileStamp.init, [Interval(2, 4)], 3, "before", id.toInt, 7)];
-    string jumpOf(size_t i) => parseJSON(f.session.mcpSessionJson(1))["findings"].array[i]["jump"].str;
+    string jumpOf(size_t i) => parseJSON(f.session.mcpFindingsJson()).array[i]["jump"].str;
 
     assert(jumpOf(0) == "tab", jumpOf(0));
     assert(jumpOf(1) == "streamClosed", "of another reading of it");
     f.session.takeScriptCalls();
-    assert(parseJSON(f.session.goToMcpFinding(1, 1))["docId"].integer == id.toInt);
+    assert(parseJSON(f.session.goToMcpFinding(1))["docId"].integer == id.toInt);
     assert(namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"), "the script shows it");
     assert(f.session.workspaceInfoJson().parseJSON.array.length == 2, "no tab more");
-    JSONValue found() => parseJSON(f.session.mcpSessionJson(1))["findings"].array[0];
+    JSONValue found() => parseJSON(f.session.mcpFindingsJson()).array[0];
     assert(found["name"].str == "TCP 127.0.0.1:3490" && found["firstRecord"].integer == 0, "named as its tab");
-    assert(parseJSON(f.session.goToMcpFinding(1, 1))["record"].integer == 2);
+    assert(parseJSON(f.session.goToMcpFinding(1))["record"].integer == 2);
 
     f.docOf(address).shownState.firstRecord = 3;
     assert(jumpOf(0) == "tab" && found["firstRecord"].integer == 3);
-    assert(parseJSON(f.session.goToMcpFinding(1, 1))["record"].integer == 3, "the first record of it left");
+    assert(parseJSON(f.session.goToMcpFinding(1))["record"].integer == 3, "the first record of it left");
     f.docOf(address).shownState.firstRecord = 5;
-    assert(jumpOf(0) == "trimmed" && parseJSON(f.session.goToMcpFinding(1, 1))["refused"].str == "trimmed");
+    assert(jumpOf(0) == "trimmed" && parseJSON(f.session.goToMcpFinding(1))["refused"].str == "trimmed");
     f.session.closeTab(id.toInt);
-    assert(jumpOf(0) == "streamClosed" && parseJSON(f.session.goToMcpFinding(1, 1))["refused"].str == "streamClosed");
+    assert(jumpOf(0) == "streamClosed" && parseJSON(f.session.goToMcpFinding(1))["refused"].str == "streamClosed");
     assert(f.session.workspaceInfoJson().parseJSON.array.length == 1, "not connected to anew");
 }
 

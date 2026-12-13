@@ -1,12 +1,15 @@
-//! The findings of a session (docs/stories/mcp.md, «Находки»): records of a log the model
-//! notes with a comment, for the user to go to. Findings keeps them while the session goes
-//! on, thread-safe (its lock a leaf: nothing is called under it); the tools add_finding,
-//! list_findings and remove_finding over it. A finding is of a log of an investigation or of a tab of the user, and
+//! The findings of a server (docs/stories/mcp.md, «Находки»; docs/stories/mcp-stateless.md, stage 5): records of a log
+//! the model notes with a comment, for the user to go to, shared by every session of the server; the owner of the
+//! server keeps them (LogServer.findings: the window over a restart of its server). Findings keeps them, thread-safe
+//! (its lock a leaf: nothing is called under it); the tools add_finding, list_findings and remove_finding over it. A
+//! finding may name the investigation it is of (given by the model, checked as it is added). A finding is of a log of
+//! an investigation or of a tab of the user, and
 //! takes none (InvestigationLogs.look). It outlives the log it names: closed or read anew, the list says so
 //! (InvestigationLogs.numbering); it keeps what finds that reading again (FindingLog) for the user to go to it after the log
 //! is let go.
 module mcp.findings;
 
+import mcp.investigations : Investigations, investigationNameSchema, quoted;
 import mcp.logs : InvestigationLogs;
 import mcp.record_range : rangesData, recordsText;
 import mcp.session : notedResult, Tool, ToolError, ToolResult;
@@ -33,14 +36,15 @@ struct Finding
     immutable(Interval)[] records; // ascending, disjoint
     size_t count; // of the records
     string comment;
+    string investigation; // the name of the investigation it is of, as the model gave it; empty: none given
 }
 
-//! The findings of one session, in the order they were added. Thread-safe
+//! The findings of a server, in the order they were added. Thread-safe
 final class Findings
 {
     import core.sync.mutex : Mutex;
 
-    //! The most findings of a session, and characters of a comment: more is an error
+    //! The most findings of a server, and characters of a comment: more is an error
     enum size_t maxFindings = 1000, maxComment = 4000;
 
     private Mutex _lock;
@@ -55,10 +59,11 @@ final class Findings
         _lock = new Mutex;
     }
 
-    //! @brief Adds a finding of the records `records` (ascending, disjoint)
+    //! @brief Adds a finding of the records `records` (ascending, disjoint), of the investigation `investigation` (its
+    //!   name; null: none)
     //! @returns it, with its id
     //! @throws ToolError past the most findings or with a comment too long or empty
-    Finding add(in FindingLog log, immutable(Interval)[] records, string comment)
+    Finding add(in FindingLog log, immutable(Interval)[] records, string comment, string investigation = null)
     {
         import std.algorithm.iteration : map, sum;
 
@@ -80,9 +85,9 @@ final class Findings
             scope (exit)
                 _lock.unlock();
             if (_findings.length >= maxFindings)
-                throw new ToolError(format!"the session has %s findings, the most it keeps: remove some with remove_finding"(
+                throw new ToolError(format!"there are %s findings, the most kept: remove some with remove_finding"(
                     maxFindings));
-            _findings ~= Finding(++_lastId, log, records, records.map!(i => i.length).sum, comment);
+            _findings ~= Finding(++_lastId, log, records, records.map!(i => i.length).sum, comment, investigation);
             added = _findings[$ - 1];
             now = _findings.dup;
         }
@@ -135,18 +140,21 @@ final class Findings
     }
 }
 
-//! @returns the tools over the findings `findings` of the session whose logs are `logs`
-Tool[] findingTools(InvestigationLogs logs, Findings findings)
+//! @returns the tools over the findings `findings` of the server whose logs are `logs`, its investigations
+//!   `investigations`
+Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations investigations)
 {
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
     Tool add = {
         name: "add_finding", title: "Note records of a log",
-        description: "Note what you found: records of a log with a comment. The user sees the findings of the "
-            ~ "session in the app and goes to the records with a click; list_findings lists them again later, "
-            ~ "when the conversation has lost the details. Returns the id of the finding.",
+        description: "Note what you found: records of a log with a comment. The user sees the findings in the app "
+            ~ "and goes to the records with a click; list_findings lists them again later, when the conversation has "
+            ~ "lost the details. The findings are shared by every client of the server. Returns the id of the finding.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
+            "investigation": ` ~ investigationNameSchema("Name of the investigation the finding is of, if any")
+            ~ `,
             "logId": {"type": "integer", "description": "Id of the log: of an investigation (log.id() of a program) or of a tab of the user (list_tabs)"},
             "records": {"type": ["string", "integer"],
                 "description": "A record number, or records and intervals [from, to), to excluded: [1200, 1211), 1300, as the answer of a record set of run_script gives them"},
@@ -160,19 +168,21 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings)
                 "notes": {"type": "array", "items": {"type": "string"}}},
             "required": ["id", "logId", "records", "count"]}`),
         annotations: ToolAnnotations(false, false, false),
-        run: (const JSONValue arguments, CallContext context) => addFinding(logs, findings, arguments),
+        run: (const JSONValue arguments, CallContext context) => addFinding(logs, findings, investigations,
+            arguments),
     };
     Tool list = {
         name: "list_findings", title: "List the findings",
-        description: "List the findings of this session (add_finding), all of them or those of one log, in the "
-            ~ "order they were added: their ids, records and comments.",
+        description: "List the findings (add_finding) of every client of the server, all of them or those of one "
+            ~ "log, in the order they were added: their ids, records, comments and investigations.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "logId": {"type": "integer", "description": "Only the findings of this log"},
             "after": {"type": "integer", "minimum": 0, "description": "Only the findings after this id: to go on"}}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"findings": {"type": "array", "items": {
             "type": "object", "properties": {"id": {"type": "integer"}, "logId": {"type": "integer"},
                 "records": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
-                "count": {"type": "integer"}, "comment": {"type": "string"}, "logClosed": {"type": "boolean"},
+                "count": {"type": "integer"}, "comment": {"type": "string"}, "investigation": {"type": "string"},
+                "logClosed": {"type": "boolean"},
                 "goneBefore": {"type": "integer"},
                 "renumbered": {"type": "boolean"}}, "required": ["id", "logId", "records", "count", "comment"]}},
             "next": {"type": "integer"}, "notes": {"type": "array", "items": {"type": "string"}}},
@@ -182,7 +192,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings)
     };
     Tool remove = {
         name: "remove_finding", title: "Remove a finding",
-        description: "Remove a finding of this session that turned out wrong.",
+        description: "Remove a finding that turned out wrong; the findings are shared by every client of the server.",
         inputSchema: parseJSON(`{"type": "object", "properties": {"id": {"type": "integer",
             "description": "Id of the finding"}}, "required": ["id"]}`),
         annotations: ToolAnnotations(false, false, true),
@@ -201,7 +211,8 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings)
 
 // The answer of add_finding. The log is read before the finding is added, never under the
 // lock of the findings (docs/stories/mcp.md, «Потоки: правила»)
-private ToolResult addFinding(InvestigationLogs logs, Findings findings, const JSONValue arguments)
+private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investigations investigations,
+    const JSONValue arguments)
 {
     import mcp.arguments : Arguments;
     import mcp.log_texts : goneText, loadStatus, markGone;
@@ -209,9 +220,12 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, const J
     import std.json : JSONType;
     import utils.interval_set : IntervalSet, IntervalTextException;
 
-    auto args = Arguments(arguments, ["logId", "records", "comment"]);
+    auto args = Arguments(arguments, ["logId", "records", "comment", "investigation"]);
     const log = cast(uint) args.integer("logId", 1, uint.max);
     const comment = args.text("comment");
+    const investigation = args.has("investigation") ? args.text("investigation") : null;
+    if (investigation.length)
+        cast(void) investigations.idOf(investigation); // one there is: its name as the model knows it
     IntervalSet records;
     if (args.has("records") && arguments["records"].type == JSONType.integer)
         records.add(cast(size_t) args.integer("records", 0, long.max));
@@ -246,8 +260,10 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, const J
     }
     const intervals = cast(immutable(Interval)[]) records.intervals;
     const finding = findings.add(FindingLog(log, info.generation, info.path, info.choice, info.stamp), intervals,
-        comment);
+        comment, investigation);
     auto text = format!"Finding %s: log %s, %s"(finding.id, log, findingRecordsText(finding));
+    if (investigation.length)
+        text ~= format!" (investigation %s)"(quoted(investigation));
     auto result = ToolResult(text, JSONValue(["id": JSONValue(cast(long) finding.id), "logId": JSONValue(cast(long) log),
         "records": rangesData(finding.records), "count": JSONValue(cast(long) finding.count)]));
     if (goneAsked)
@@ -299,6 +315,8 @@ private ToolResult listFindings(InvestigationLogs logs, Findings findings, const
         if (gone)
             line ~= f.records[$ - 1].last < left ? " (gone: the stream keeps only its latest records)"
                 : format!" (those before #%s are gone)"(left);
+        if (f.investigation.length)
+            line ~= format!" (investigation %s)"(quoted(f.investigation));
         line ~= ": " ~ f.comment;
         if (items.length && used + line.length > answerBudget)
         {
@@ -309,6 +327,8 @@ private ToolResult listFindings(InvestigationLogs logs, Findings findings, const
         lines ~= line;
         JSONValue item = ["id": JSONValue(cast(long) f.id), "logId": JSONValue(cast(long) f.log.id),
             "records": rangesData(f.records), "count": JSONValue(cast(long) f.count), "comment": JSONValue(f.comment)];
+        if (f.investigation.length)
+            item["investigation"] = f.investigation;
         if (closed)
             item["logClosed"] = true;
         if (renumbered)
@@ -352,14 +372,18 @@ version (unittest)
     {
         ToolFixture f;
         Findings findings;
+        Investigations investigations;
         Tool[] tools;
 
         static Fixture make(string name)
         {
             Fixture x;
             x.f = ToolFixture.make(name);
+            import mcp.investigation_fields : InvestigationFields;
+
             x.findings = new Findings;
-            x.tools = findingTools(x.f.logs, x.findings);
+            x.investigations = new Investigations(new InvestigationFields, null);
+            x.tools = findingTools(x.f.logs, x.findings, x.investigations);
             return x;
         }
 
@@ -507,6 +531,28 @@ unittest
     const after = cut.structured["next"].integer;
     const rest = x.call("list_findings", `{"after": ` ~ after.to!string ~ `}`);
     assert(rest.structured["findings"][0]["id"].integer == after + 1);
+}
+
+@("add_finding: of an investigation named, one there is; list_findings says it")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("findings_investigation");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(5);
+    x.investigations.create("boot", "the restarts");
+    const wrong = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "1", "comment": "c",`
+        ~ ` "investigation": "net"}`); });
+    assert(wrong.canFind(`"net"`) && x.findings.list.length == 0, wrong);
+    const added = x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "1", "comment": "c", "investigation": "boot"}`);
+    assert(!added.isError && added.text.canFind(`(investigation "boot")`), added.text);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "of none"}`);
+    const listed = x.call("list_findings", `{}`);
+    assert(listed.structured["findings"][0]["investigation"].str == "boot"
+        && "investigation" !in listed.structured["findings"][1].object, listed.text);
+    assert(x.findings.list[0].investigation == "boot" && x.findings.list[1].investigation.length == 0);
 }
 
 @("add_finding and list_findings: numbers of a log read anew are said")

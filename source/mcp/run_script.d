@@ -23,7 +23,7 @@ import mcp.investigations : quoted, Investigations, InvestigationRun, investigat
 import std.typecons : Nullable;
 import mcp.investigation_fields : InvestigationFields;
 import mcp.mcp_tasks : TaskSettings;
-import mcp.session : Tool, ToolResult;
+import mcp.session : Caller, Tool, ToolResult;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 
@@ -100,7 +100,8 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
         codeArgument: "script",
         taskLimit: settings.queue + settings.time,
         annotations: ToolAnnotations(false, false, false),
-        run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled),
+        run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled,
+            context.caller),
     };
     return tool;
 }
@@ -389,8 +390,8 @@ package final class ScriptRunner
         _investigations = investigations;
     }
 
-    // The answer of run_script; `cancelled`: of the call
-    ToolResult call(const JSONValue arguments, bool delegate() cancelled)
+    // The answer of run_script; `cancelled`: of the call; `caller` makes it
+    ToolResult call(const JSONValue arguments, bool delegate() cancelled, Caller caller = Caller.init)
     {
         import core.time : MonoTime;
         import mcp.arguments : Arguments;
@@ -406,7 +407,7 @@ package final class ScriptRunner
         const rows = cast(size_t) args.capped("limit", _settings.rows, 1, maxRows);
         const maxChars = cast(size_t) args.capped("max_chars", AnswerShape.init.maxChars, 1, maxValueChars);
 
-        _investigations.check(investigation); // a name no investigation has is told at once, not after the queue
+        _investigations.check(investigation, caller); // a name no investigation has is told at once, not after the queue
         const queueEnd = MonoTime.currTime + _settings.queue;
         ToolResult result;
         // The run ends out of the queue of the scans, once its answer has read its logs: the last run of an

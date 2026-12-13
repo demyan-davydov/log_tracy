@@ -1,14 +1,16 @@
 //! The MCP server without a window: the documents in a store of its own, the store's thread
 //! the caller's. The loop of that thread waits for a work of the store
 //! (QueueStoreThread.pump(wait)) and dispatches the events of the documents; it ends in the
-//! order of docs/stories/mcp.md («Потоки: правила»): the sessions, the agent scans, the
-//! store's thread, the documents. Over two transports: serveHeadless, one session over lines
+//! order of docs/stories/mcp.md («Потоки: правила»): the work of the sessions (mcp/shared_work: the calls waiting for
+//! the store's thread refused, the sessions ended, the logs let go), the agent scans, the store's thread, the
+//! documents. Over two transports: serveHeadless, one session over lines
 //! of JSON (mcp/line_connection), its input read on a thread of its own, until the input ends
 //! or the output can't be written; serveHttp, the sessions of Streamable HTTP on a port
 //! of this machine (mcp/server), until it is told to stop. The MCP adapters of main() run them; they touch no descriptor of the process.
 module mcp.headless;
 
 import mcp.log_session : LogServer;
+import mcp.shared_work : SharedWork;
 import mcp.logs : OpenDocument;
 import mcp.session : MessageSink;
 import std.json : JSONValue;
@@ -29,10 +31,10 @@ private void delegate(string) nothrow quiet(void delegate(string line) log)
 }
 
 // Runs the store's thread of a server without a window on this thread: `begin` starts the
-// serving over the server it is given (`end` ends the loop, from any thread) and returns what
-// ends the sessions; the loop runs until `end` is called or `stopped` says so
+// serving over the server and the work of its sessions it is given (`end` ends the loop, from any thread) and returns
+// what ends the sessions; the loop runs until `end` is called or `stopped` says so
 private void runStore(OpenDocument open, string version_, void delegate(string) nothrow say,
-    scope void delegate() delegate(LogServer server, void delegate() nothrow end) begin,
+    scope void delegate() delegate(LogServer server, SharedWork work, void delegate() nothrow end) begin,
     scope bool delegate() nothrow stopped = null)
 {
     import core.atomic : atomicLoad, atomicStore;
@@ -64,9 +66,11 @@ private void runStore(OpenDocument open, string version_, void delegate(string) 
         queue.stop();
     scope (exit)
         scans.finish();
-    auto endSessions = begin(newLogServer(store, queue, open, scans, version_), &end);
+    auto server = newLogServer(store, queue, open, scans, version_);
+    auto work = new SharedWork(server);
+    auto endSessions = begin(server, work, &end);
     scope (exit)
-        endSessions(); // refuses the calls waiting for this thread, ends the calls
+        work.end(endSessions); // refuses the calls waiting for this thread, ends the sessions, lets the logs go
     while (!atomicLoad(ended) && (stopped is null || !stopped()))
     {
         queue.pump(period);
@@ -96,11 +100,11 @@ void serveHeadless(File input, File output, OpenDocument open, string version_,
     *source = input;
     *target = output;
     const logged = log !is null;
-    runStore(open, version_, say, (LogServer server, void delegate() nothrow end) {
+    runStore(open, version_, say, (LogServer server, SharedWork work, void delegate() nothrow end) {
         MessageSink sink = new LineOutput(*target, end);
         if (logged)
             sink = new LoggedSink(sink, say);
-        auto session = new LogSession(server, sink);
+        auto session = new LogSession(server, work, sink);
         // A daemon: blocked in a read when the loop ends otherwise (the output gone), it doesn't
         // keep the process
         auto reader = new Thread({
@@ -134,8 +138,8 @@ void serveHttp(ushort port, string token, OpenDocument open, string version_, sc
     import mcp.server : McpServer, McpServerSettings;
 
     auto say = quiet(log);
-    runStore(open, version_, say, (LogServer server, void delegate() nothrow end) {
-        auto mcp = new McpServer(server, McpServerSettings(port, token), say);
+    runStore(open, version_, say, (LogServer server, SharedWork work, void delegate() nothrow end) {
+        auto mcp = new McpServer(server, work, McpServerSettings(port, token), say);
         if (listening !is null)
             listening(mcp.port);
         mcp.start();

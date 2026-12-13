@@ -4,17 +4,17 @@
 //! to it goes through a StoreThread (mcp/store_thread), and only holding and short reads run there; the files are
 //! resolved here. A program of an investigation opens a file (open) or takes a document by its id (take): a log of
 //! another investigation, or the document of a tab of the user while the user shares the state of the app
-//! (mcp/app_state), or opens a file sent in a log of the session as a log (openAttachedLog: written to a file of the
+//! (mcp/app_state), or opens a file sent in a log of the server as a log (openAttachedLog: written to a file of the
 //! session, mcp/attachment_files, the log knowing where it came from, AttachedFrom); nothing is taken otherwise. A log
 //! is held until every investigation that holds it is closed (release) or lets it go alone (releaseOne, close_log);
 //! both called by mcp/investigations alone, once no run of the investigation goes on: none opens or takes a log after,
 //! which nothing here checks; sharing tells the model what the user has open, not which documents an investigation may
 //! keep, so sharing off lets nothing go; the file of an attachment goes with its log. The tabs are read by
 //! mcp/user_tabs (userTabs), on the same store's thread; a log is looked at here without holding it (look, for
-//! findings). The files sent in a log are read of a log of the session only (attachments, openAttachments). Why an id
-//! the model gives is no log of the session is what happened to it last (mcp/id_history, one object with the tabs: the
+//! findings). The files sent in a log are read of a log of the server only (attachments, openAttachments). Why an id
+//! the model gives is no log of the server is what happened to it last (mcp/id_history, one object with the tabs: the
 //! logs let go written here, the tabs shown there), said in the words of mcp/log_texts (pastText). The store's thread
-//! is the session's (mcp/store_access), shared with the tabs too; the session makes all three and gives them here, and
+//! is the server's (mcp/store_access), shared with the tabs too; the work makes all three and gives them here, and
 //! the tabs know nothing of InvestigationLogs.
 //! That a log was read anew is said once (markSaid, in the words of mcp/log_texts).
 module mcp.logs;
@@ -54,7 +54,7 @@ struct Numbering
     size_t firstRecord;
 }
 
-//! @brief The logs of one session. Thread-safe: the calls of a session run on threads of
+//! @brief The logs of a server. Thread-safe: the calls of a server run on threads of
 //! their own. The store only through the StoreThread, its own lock held meanwhile: the
 //! store's thread calls nothing of it but closeAll() after refuse(), or it would wait for a
 //! call waiting for it (docs/stories/mcp.md, «Потоки: правила»).
@@ -72,11 +72,11 @@ final class InvestigationLogs
     private MonoTime delegate() _now;
     private Entry[] _logs; // in the order they were opened
     private UserTabs _tabs; // of the user: read there, taken here (take)
-    // What happened last to an id the model may give that is no log of the session (noSuchLog): written here (let
+    // What happened last to an id the model may give that is no log of the server (noSuchLog): written here (let
     // go) and by the tabs (shown)
     private IdHistory _history;
 
-    //! Told the logs of the session after each change, under its lock (to take a leaf lock
+    //! Told the logs of the server after each change, under its lock (to take a leaf lock
     //! only, mcp/session_status); null: none
     void delegate(const(SessionLog)[] logs) nothrow onChanged;
 
@@ -96,9 +96,9 @@ final class InvestigationLogs
         AttachedFrom from; // of a file sent in a log: where it came from; its path is the file written, removed with it
     }
 
-    //! @param served - the store's thread of the session, the one `tabs` reads the window on
+    //! @param served - the store's thread of the server, the one `tabs` reads the window on
     //! @param tabs - of the user, read here and taken (take)
-    //! @param history - of the ids of the session, shared with `tabs`: the logs let go are written there
+    //! @param history - of the ids of the server, shared with `tabs`: the logs let go are written there
     //! @param files - where the files sent in logs opened as logs are written (openAttachedLog); null: none are
     this(DocumentStore store, StoreAccess served, OpenDocument open, UserTabs tabs, IdHistory history,
         MonoTime delegate() now = null, AttachmentFiles files = null)
@@ -123,7 +123,7 @@ final class InvestigationLogs
         this(store, served, open, new UserTabs(state, store, served, history), history, now, files);
     }
 
-    //! @brief The session ends: every call waiting for the store's thread, and every later one, is refused with a tool
+    //! @brief The server stops: every call waiting for the store's thread, and every later one, is refused with a tool
     //! error at once (StoreAccess.refuse); closeAll still runs
     void refuse() nothrow @nogc
     {
@@ -200,16 +200,16 @@ final class InvestigationLogs
         return infoOf(_logs[$ - 1]);
     }
 
-    //! @brief Opens the file `file` sent in the log `parent` (a log of the session) as a log for the investigation
+    //! @brief Opens the file `file` sent in the log `parent` (a log of the server) as a log for the investigation
     //!   `owner`: its
-    //! bytes as far as they came in turn written to a file of the session (AttachmentFiles), opened as open opens a
+    //! bytes as far as they came in turn written to a file of the server (AttachmentFiles), opened as open opens a
     //! file, its format detected (`formatId` null) or picked. The same file of the same reading of the parent (its
     //! generation) in the same format is one log: a later call, of this investigation or another, takes it; another
     //! format is another log, as open opens a file in another format. The file goes with the log (release)
     //! @param owner - an investigation with a run going (Investigations.begin .. end): it is not let go meanwhile; not
     //!   checked here
     //! @param cancelled - stops the writing (nothing is left) and the waits for the store's thread
-    //! @throws NoSuchLog if `parent` is no log of the session; StoreRefused if the store's thread didn't serve or the
+    //! @throws NoSuchLog if `parent` is no log of the server; StoreRefused if the store's thread didn't serve or the
     //!   call was cancelled (the writing too); ToolError if the file is not in it, is still sending, can't be read (its
     //!   start is not in the log), is an archive (told by its first bytes: it isn't written whole) or a log no format
     //!   reads, or the parent was read anew meanwhile
@@ -224,7 +224,7 @@ final class InvestigationLogs
         import utils.ui_text : UiTextException;
 
         if (_files is null)
-            throw new ToolError("this session opens no attachments");
+            throw new ToolError("this server opens no attachments");
         Attachment a;
         uint generation;
         {
@@ -342,7 +342,7 @@ final class InvestigationLogs
         return opened;
     }
 
-    //! @brief The document `id` for the investigation `owner`, exactly that one: a log an investigation of the session
+    //! @brief The document `id` for the investigation `owner`, exactly that one: a log an investigation of the server
     //!   holds, or the
     //! document of a tab of the user while the user shares the state of the app. Held as open holds it
     //! @param owner - an investigation with a run going (Investigations.begin .. end): it is not let go meanwhile; not
@@ -399,7 +399,7 @@ final class InvestigationLogs
 
     //! @brief The investigation `owner` lets the log `id` go (close_log): its hold alone. A log no other investigation
     //!   holds is let go,
-    //! as release lets it go: the store closes it unless another (a tab) holds it. A log the session no longer has, or
+    //! as release lets it go: the store closes it unless another (a tab) holds it. A log the server no longer has, or
     //! one the investigation doesn't hold, is left as it is: whether it holds it the caller asks first (info), and a
     //! log let go later (Investigations.end, a run ending) may be gone by then. It may wait for the store's thread
     //! (letGo)
@@ -433,8 +433,8 @@ final class InvestigationLogs
         return true;
     }
 
-    //! @returns the log `id` of the session now
-    //! @throws ToolError if the session has no such log, naming those it has
+    //! @returns the log `id` of the server now
+    //! @throws ToolError if the server has no such log, naming those it has
     //! @param cancelled - as of lease
     LogInfo info(uint id, scope bool delegate() cancelled = null)
     {
@@ -459,7 +459,7 @@ final class InvestigationLogs
     //!   destroy()) once read; `info`, the log at the same moment (`info.state` tells of the records leased). The
     //!   time summary of the log is asked for too (Document.wantTimeSummary), in the same work on the store's thread:
     //!   the lease has what of it is built; a later one, more
-    //! @throws ToolError if the session has no such log
+    //! @throws ToolError if the server has no such log
     //! @param cancelled - checked while it waits for the store's thread: once true, it stops
     //!   waiting (StoreRefused, cancelled); null: never
     RecordsLease lease(uint id, out LogInfo info, scope bool delegate() cancelled = null)
@@ -475,7 +475,7 @@ final class InvestigationLogs
         return lease;
     }
 
-    //! @returns the log `id` now without holding it: a log of the session, or the document of a tab of the user
+    //! @returns the log `id` now without holding it: a log of the server, or the document of a tab of the user
     //!   while the user shares the state of the app (a finding of a tab no investigation opened). Its stamp is of its
     //!   file now; `renumbered` is false for a tab
     //! @throws NoSuchLog if it is neither
@@ -507,10 +507,10 @@ final class InvestigationLogs
         return found;
     }
 
-    //! @returns the files sent in the log `id` of the session found so far (Document.attachments; none of a format
+    //! @returns the files sent in the log `id` of the server found so far (Document.attachments; none of a format
     //!   that carries none), and the log at the same moment
     //! @param cancelled - stops the wait for the store's thread (StoreRefused); null: never
-    //! @throws NoSuchLog if the session has no such log
+    //! @throws NoSuchLog if the server has no such log
     Attachment[] attachments(uint id, out LogInfo info, scope bool delegate() cancelled = null)
     {
         Attachment[] list;
@@ -527,7 +527,7 @@ final class InvestigationLogs
     //! @returns each file opened, null for one that can't be: `refusals` tells why (the text of
     //!   its UiTextException). close() each once read. `info`: the log then (its generation: the reading the ids are of)
     //! @param cancelled - stops the wait for the store's thread (StoreRefused); null: never
-    //! @throws NoSuchLog if the session has no log `id`
+    //! @throws NoSuchLog if the server has no log `id`
     AttachmentBytes[] openAttachments(uint id, const(size_t)[] files, out string[] refusals, out LogInfo info,
         scope bool delegate() cancelled = null)
     {
@@ -555,7 +555,7 @@ final class InvestigationLogs
         return opened;
     }
 
-    //! @returns the logs of the session, in the order they were opened, each with the investigations that hold it
+    //! @returns the logs of the server, in the order they were opened, each with the investigations that hold it
     LogInfo[] list()
     {
         LogInfo[] infos;
@@ -567,7 +567,7 @@ final class InvestigationLogs
         return infos;
     }
 
-    //! @brief Lets every log of the session go: the session ends
+    //! @brief Lets every log of the server go: the server stops
     void closeAll()
     {
         _lock.lock();
@@ -586,7 +586,7 @@ final class InvestigationLogs
 
     version (unittest)
     {
-        //! @brief Lets the log `id` go whoever holds it, as the end of the session does: a test of what is said of
+        //! @brief Lets the log `id` go whoever holds it, as the end of the server does: a test of what is said of
         //! a value of a log gone (no investigation lets a log go while it holds a value of it)
         void letGoForTest(uint id)
         {
@@ -625,7 +625,7 @@ final class InvestigationLogs
                 entry.generation = info.generation;
     }
 
-    //! @returns the tabs of the user, as the session reads them
+    //! @returns the tabs of the user, as the server reads them
     UserTabs userTabs()
     {
         return _tabs;
@@ -678,7 +678,7 @@ final class InvestigationLogs
     }
 
     // Under the lock: holds for `owner` the document the store has of the file `path` read as `choice` asks
-    // (FormatRequest.readBy of the window: detected, or picked by its id), not one done for; a log of the session
+    // (FormatRequest.readBy of the window: detected, or picked by its id), not one done for; a log of the server
     // already gets the owner. A stream is no file to open
     // @returns 1 + the index in _logs of the log taken; 0 if none is read so
     private size_t takeStored(string path, FormatChoice choice, InvestigationId owner, scope bool delegate() cancelled)
@@ -742,7 +742,7 @@ final class InvestigationLogs
         return true;
     }
 
-    // Under the lock: runs `work` on the store's thread with the document of the log `id`: a log of the session, or
+    // Under the lock: runs `work` on the store's thread with the document of the log `id`: a log of the server, or
     // a tab while shared (found there, in the same work: it can't close meanwhile)
     // @returns the log then, after `work`
     private LogInfo onLooked(uint id, scope void delegate(Document doc) work)
@@ -771,9 +771,9 @@ final class InvestigationLogs
         return info;
     }
 
-    // Lets `hold` go for good: the session has it no more. Now, if the store's thread takes it
+    // Lets `hold` go for good: the server has it no more. Now, if the store's thread takes it
     // in time (a wait up to the budget of StoreThread.run, under the lock of the caller); else (a modal loop of the
-    // window, a server that restarts, the session ending) once it has the time
+    // window, a server that restarts or stops) once it has the time
     // An error of a document as it closes is swallowed, now or later: nobody is left to tell, and the caller's answer
     // and the logs it lets go after this one are not to be lost to it
     // The file of an attachment is removed once the store closed its document: not while a tab still reads it.
@@ -828,7 +828,7 @@ final class InvestigationLogs
         throw noSuchLog(id);
     }
 
-    // Under the lock: what is said of the id `id` that is no log of the session
+    // Under the lock: what is said of the id `id` that is no log of the server
     private NoSuchLog noSuchLog(uint id)
     {
         import std.algorithm.iteration : map;
@@ -1217,7 +1217,7 @@ unittest
     const second = logs.open(b, null, investigationB);
     logs.closeAll();
     assert(!store.isOpen(first.id) && !store.isOpen(second.id) && logs.list.length == 0);
-    assert(errorOf(() { logs.info(first.id.toInt); }).canFind("the session ended"));
+    assert(errorOf(() { logs.info(first.id.toInt); }).canFind("the server stopped"));
 }
 
 @("InvestigationLogs: a file the format can't open is refused with why")

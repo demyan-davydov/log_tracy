@@ -3,13 +3,15 @@
 //! It makes a session for each client (mcp/log_session over mcp/http_transport), serves them
 //! on utils/http_server and ends those idle too long on a thread of its own. It keeps the
 //! summary of each session (mcp/session_status), ended ones too until forgotten, for the
-//! user to see, and ends one when the user asks. Its owner keeps
-//! the rest of the order of docs/stories/mcp.md («Потоки: правила»): after stop(), it
-//! finishes the agent scans, stops the store's thread and closes the documents.
+//! user to see, and ends one when the user asks. Its sessions share the work its owner made (mcp/shared_work); the
+//! owner keeps the order of docs/stories/mcp.md («Потоки: правила»): it ends the work around stop()
+//! (SharedWork.end(&stop): the calls waiting for the store's thread refused before the idle look is waited for, the
+//! logs let go after), then finishes the agent scans, stops the store's thread and closes the documents.
 module mcp.server;
 
 import core.time : Duration, hours, minutes;
 import mcp.log_session : LogServer;
+import mcp.shared_work : SharedWork;
 import mcp.session_status : SessionEnd, SessionStatus, SessionSummary;
 
 //! How the server is reached and how long a session may stay idle
@@ -50,12 +52,13 @@ final class McpServer
 
     //! @brief Listens on the port of `settings` of 127.0.0.1
     //! @param server - the store, its thread, the documents, the agent scans of the sessions
+    //! @param work - shared by its sessions; ended by the owner around stop()
     //! @param log - takes a line on each message in and out (not its text), from any thread;
     //!   null: none
     //! @param changed - told that the summaries changed, from any thread: it only marks so
     //!   (the summaries are read later, never under its call); null: none
     //! @throws McpPortUnavailable if the port can't be listened on (taken by another program)
-    this(LogServer server, McpServerSettings settings, void delegate(string line) nothrow log = null,
+    this(LogServer server, SharedWork work, McpServerSettings settings, void delegate(string line) nothrow log = null,
         void delegate() nothrow changed = null)
     {
         import mcp.http_session : Served;
@@ -82,7 +85,7 @@ final class McpServer
             }
             if (changed !is null)
                 changed();
-            auto session = new LogSession(server, sink, null, status);
+            auto session = new LogSession(server, work, sink, null, status);
             synchronized (_registry)
                 _live[status.summary.number] = session;
             return Served(&session.receive, (SessionEnd why) {
@@ -183,8 +186,8 @@ final class McpServer
         _idleLook.start();
     }
 
-    //! @brief Stops: no idle look any more, no new connection, every session ended (its
-    //! calls too, its logs let go). Once; from the store's thread too
+    //! @brief Stops: no idle look any more, no new connection, every session ended (its calls too, the investigations
+    //! it called last closed). Once; from the store's thread too, within SharedWork.end
     void stop()
     {
         synchronized (_lock)
@@ -256,6 +259,7 @@ version (unittest)
         import mcp.agent_scans : AgentScans;
 
         McpServer server;
+        SharedWork work;
         AgentScans scans;
         enum token = "0123456789abcdef0123456789abcdef";
 
@@ -272,13 +276,14 @@ version (unittest)
             auto logServer = newLogServer(new DocumentStore, new DirectStoreThread,
                 (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, t.scans, "9.9.9");
             settings.token = token;
-            t.server = new McpServer(logServer, settings, null, changed);
+            t.work = new SharedWork(logServer);
+            t.server = new McpServer(logServer, t.work, settings, null, changed);
             return t;
         }
 
         void finish()
         {
-            server.stop();
+            work.end(&server.stop);
             scans.finish();
         }
     }

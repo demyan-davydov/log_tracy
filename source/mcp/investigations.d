@@ -1,5 +1,7 @@
-//! Investigations: the investigations of one session (docs/stories/scripts.md, the plan of investigations): an
-//! investigation is a scope the model creates by a name and a goal, and every program of run_script runs in one; its
+//! Investigations: the investigations of a server, shared by its sessions (mcp/shared_work; docs/stories/scripts.md, the
+//! plan of investigations; docs/stories/mcp-stateless.md, stage 5): an investigation is a scope the model creates by a
+//! name and a goal, and every program of run_script runs in one; it knows who called it last (Caller): a legacy session
+//! that ends closes those it called last (closeLastCalledBy). Its
 //! fields are kept in InvestigationFields by its id, its zones of logs in a LogZones of its own. A run holds its
 //! investigation from begin to end; an investigation closed while a run of it goes on keeps its name taken until the
 //! last one ends, and its fields are let go at once (the commit of that run is refused by InvestigationFields). It
@@ -16,6 +18,7 @@ import mcp.log_info : LogInfo;
 import mcp.log_zones : LogZones;
 import mcp.investigation_fields : Released, InvestigationFields;
 import mcp.investigation_id : InvestigationId;
+import mcp.session : Caller;
 import std.datetime.systime : SysTime;
 
 //! An investigation as a run of it holds it: what the run needs; its id and name don't change while it runs
@@ -34,6 +37,7 @@ struct InvestigationInfo
     string goal;
     SysTime created;
     SysTime lastCalled; //!< SysTime.init: no program ran in it yet
+    Caller lastCaller; //!< of the last call that named it: create_investigation, run_script, close_log
 }
 
 //! The most characters of the goal of an investigation
@@ -202,14 +206,14 @@ final class Investigations
     //! made again under its name is another; an id no open investigation has is told (investigationNotOpen), not an
     //! error: to a caller that has just found the id (idOf), the investigation was closed since, and its logs go with
     //! it. Whether the investigation holds the log is not checked here
-    //! @throws ToolError if this session lets no log go alone (no releaseLog)
-    LogClosing closeLog(InvestigationId investigation, uint log)
+    //! @throws ToolError if no log goes alone here (no releaseLog)
+    LogClosing closeLog(InvestigationId investigation, uint log, Caller caller = Caller.init)
     {
         import mcp.session : ToolError;
         import std.algorithm.searching : canFind;
 
         if (_releaseLog is null)
-            throw new ToolError("this session lets no log go apart from its investigation: close_investigation lets them all go");
+            throw new ToolError("no log goes apart from its investigation here: close_investigation lets them all go");
         string name;
         {
             _lock.lock();
@@ -218,6 +222,7 @@ final class Investigations
             auto found = openById(investigation);
             if (found is null)
                 return LogClosing.investigationNotOpen;
+            found.info.lastCaller = caller;
             if (found.running > 0)
             {
                 if (!found.closing.canFind(log))
@@ -257,9 +262,9 @@ final class Investigations
         return _fields;
     }
 
-    //! @returns the investigation made of `name` and `goal`
+    //! @returns the investigation made of `name` and `goal`, by `caller`
     //! @throws ToolError for a name not allowed or taken, a goal empty or too long
-    InvestigationInfo create(string name, string goal)
+    InvestigationInfo create(string name, string goal, Caller caller = Caller.init)
     {
         import mcp.session : ToolError;
         import std.format : format;
@@ -280,24 +285,28 @@ final class Investigations
                 throw new ToolError(investigation.closed
                     ? format!"investigation %s is closing: a program of it still runs; create it once it ends, or take another name"(
                         quoted(name))
-                    : format!"the name %s is taken by an investigation of this session (its goal: %s): run programs in it, or take another name"(
+                    : format!"the name %s is taken by an investigation (its goal: %s): run programs in it, or take another name"(
                         quoted(name), investigation.info.goal));
         auto investigation = new Investigation;
         investigation.info = InvestigationInfo(InvestigationId(++_last), name, goal, now);
+        investigation.info.lastCaller = caller;
         investigation.zones = new LogZones;
         _investigations ~= investigation;
         return investigation.info;
     }
 
-    //! @brief Checks there is an investigation `name` now, before a run waits for its turn (begin checks it again)
+    //! @brief Checks there is an investigation `name` now, before a run waits for its turn (begin checks it again);
+    //! `caller` called it last
     //! @throws ToolError if there is none: the names of the investigations and how to create one
-    void check(string name)
+    void check(string name, Caller caller = Caller.init)
     {
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        if (open(name) is null)
+        auto investigation = open(name);
+        if (investigation is null)
             throw missing(name);
+        investigation.info.lastCaller = caller;
     }
 
     //! @returns the investigation `name`, held by a run until end; the time of its call noted
@@ -389,6 +398,32 @@ final class Investigations
         return closed;
     }
 
+    //! @brief Closes the investigations whose last call came from the legacy session `session` (Caller.session), as it
+    //! ends (close): one another session called since is left, its client goes on with it. It may wait for letting the
+    //! logs go: not on the store's thread
+    //! @returns what was closed
+    Closed[] closeLastCalledBy(uint session)
+    {
+        assert(session != 0, "0 is no session");
+        string[] names;
+        {
+            _lock.lock();
+            scope (exit)
+                _lock.unlock();
+            foreach (investigation; _investigations)
+                if (!investigation.closed && investigation.info.lastCaller.session == session)
+                    names ~= investigation.info.name;
+        }
+        Closed[] closed;
+        foreach (name; names) // one another session calls meanwhile is closed still: it called as it ended
+        {
+            auto one = close(name);
+            if (one.found)
+                closed ~= one;
+        }
+        return closed;
+    }
+
     //! @returns the investigations open, in the order they were created
     InvestigationInfo[] list()
     {
@@ -451,7 +486,7 @@ final class Investigations
         import std.json : JSONValue;
 
         const names = openNames;
-        return new ToolError(format!"there is no investigation %s in this session: %s"(quoted(name), names.length
+        return new ToolError(format!"there is no investigation %s: %s"(quoted(name), names.length
             ? format!"the investigations: %s; create another with create_investigation"(quotedNames(names))
             : "no investigation yet: create one with create_investigation (a name and its goal)"));
     }
@@ -542,6 +577,28 @@ unittest
     assert(boot.id != net.id && boot.lastCalled == SysTime.init);
     const listed = f.investigations.list;
     assert(listed.length == 2 && listed[0].name == "boot" && listed[1].name == "net" && f.investigations.names == ["boot", "net"]);
+}
+
+@("Investigations.closeLastCalledBy: those a legacy session called last close as it ends; one another called since stays")
+unittest
+{
+    import mcp.session : ClientInfo;
+    import std.conv : to;
+
+    auto f = Fixture.make();
+    const a = Caller(ClientInfo("codex", "1"), 1), b = Caller(ClientInfo("claude-code", "2"), 2);
+    f.investigations.create("boot", "a goal", a);
+    f.investigations.create("net", "a goal", a);
+    f.investigations.check("net", b); // another session went on with it
+    f.investigations.create("disk", "a goal", Caller(ClientInfo("claude-code", "2"))); // a stateless request: no session
+    const id = f.investigations.create("can", "a goal", b).id;
+    f.investigations.closeLog(id, 3, a);
+    assert(f.investigations.list[1].lastCaller == b && f.investigations.list[3].lastCaller == a);
+
+    const closed = f.investigations.closeLastCalledBy(1);
+    assert(closed.length == 2 && *f.released == ["boot", "can"], f.investigations.names.to!string);
+    assert(f.investigations.names == ["net", "disk"]);
+    assert(f.investigations.closeLastCalledBy(1).length == 0, "nothing more of it");
 }
 
 @("Investigations.create: a name not allowed or taken, a goal empty or too long, are refused")

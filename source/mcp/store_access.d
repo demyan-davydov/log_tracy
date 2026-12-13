@@ -1,15 +1,15 @@
 //! StoreAccess: the store's thread (mcp/store_thread) as the calls of one MCP session use it: a work run there for a
 //! call (run) or, as a hold is let go for good, later if the thread can't now (runOrLater); a call it didn't serve is
-//! a tool error that says why (StoreRefused: the app busy past the budget, the call cancelled, the session ending).
-//! The session ends by refuse: every call waiting for the thread, and every later one, is refused at once (the thread
+//! a tool error that says why (StoreRefused: the app busy past the budget, the call cancelled, the server stopping).
+//! The server stops by refuse: every call waiting for the thread, and every later one, is refused at once (the thread
 //! that ends the session may be the store's: it couldn't run them while it waits for them). One object of the logs
-//! (mcp/logs) and the tabs (mcp/user_tabs) of a session, made apart from both. Thread-safe.
+//! (mcp/logs) and the tabs (mcp/user_tabs) of a server, made apart from both. Thread-safe.
 module mcp.store_access;
 
 import mcp.session : ToolError;
 import mcp.store_thread : StoreThread, StoreUnavailable;
 
-//! Why the store's thread didn't serve a call of the session (StoreRefused)
+//! Why the store's thread didn't serve a call of the server (StoreRefused)
 enum StoreRefusal
 {
     busy, /// the app was busy past the budget of the work: another try may work
@@ -17,7 +17,7 @@ enum StoreRefusal
     cancelled, /// the call itself was cancelled while it waited
 }
 
-//! The store's thread didn't serve a call of the session: the work was never done
+//! The store's thread didn't serve a call of the server: the work was never done
 final class StoreRefused : ToolError
 {
     StoreRefusal why;
@@ -29,7 +29,7 @@ final class StoreRefused : ToolError
     }
 }
 
-//! @brief The store's thread for the calls of one session. Thread-safe
+//! @brief The store's thread for the calls of a server. Thread-safe
 final class StoreAccess
 {
     private StoreThread _thread;
@@ -40,7 +40,7 @@ final class StoreAccess
         _thread = thread;
     }
 
-    //! @brief The session ends: every call waiting for the store's thread, and every later one, is refused at once
+    //! @brief The server stops: every call waiting for the store's thread, and every later one, is refused at once
     void refuse() nothrow @nogc
     {
         import core.atomic : atomicStore;
@@ -50,7 +50,7 @@ final class StoreAccess
 
     //! @brief Runs `work` on the store's thread for a call, and waits for it
     //! @param cancelled - of the call, checked while it waits; null: never
-    //! @throws StoreRefused if the thread didn't run it: the app busy, the call cancelled, the session ending
+    //! @throws StoreRefused if the thread didn't run it: the app busy, the call cancelled, the server stopping
     void run(scope void delegate() work, scope bool delegate() cancelled = null)
     {
         import core.atomic : atomicLoad;
@@ -60,7 +60,7 @@ final class StoreAccess
         catch (StoreUnavailable)
         {
             if (atomicLoad(_refused))
-                throw new StoreRefused(StoreRefusal.stopping, "the session is stopping: the call was cancelled");
+                throw new StoreRefused(StoreRefusal.stopping, "the server is stopping: the call was cancelled");
             if (cancelled !is null && cancelled())
                 throw new StoreRefused(StoreRefusal.cancelled, "the call was cancelled");
             throw new StoreRefused(StoreRefusal.busy, "the app is busy and didn't answer in time: try again in a moment");

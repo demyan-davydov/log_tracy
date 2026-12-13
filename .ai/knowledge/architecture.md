@@ -491,7 +491,7 @@ ptable  ←  ptable_text  ←  ui
   `Investigations` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `InvestigationLogs` and
   `UserTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
-  `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
+  `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the server only, their
   first bytes read through `Document.openAttachment` (`InvestigationLogs.openAttachments`: a hold of the log from the start
   of each file, closed once read) for their kind (`domain/attachment_kind`: `utils/file_kind`, an archive by
   `utils/file_type`, one file compressed by gzip none: `utils/archive` reads it, a log by
@@ -503,9 +503,11 @@ ptable  ←  ptable_text  ←  ui
   reading of its parent and a format; named by `attachedText`, not its file, in every text and the status);
   its file goes once the store closed it;
   `mcp/findings`
-  (the notes of the model: `Findings` per session, its lock a leaf; a finding keeps its
+  (the notes of the model: `Findings` of the server, `LogServer.findings`, shared by its sessions and kept by
+  `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
-  session opened it, so it leads to that reading after the log is let go), `mcp/run_script`
+  server opened it, so it leads to that reading after the log is let go, and the name of the investigation the model
+  gave, checked as it is added), `mcp/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its
   scans taking turns by portions, its time counted from its admission; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
@@ -562,11 +564,11 @@ ptable  ←  ptable_text  ←  ui
   chose a row in last, `LogTables.chosen`):
   a tab's id is a log of `InvestigationLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
   investigation's till the investigation is closed; findings look at a tab without taking it
-  (`InvestigationLogs.look`); the files sent in a log are read of a log of the session only. Sharing tells the model what the user has open, not which documents an investigation may keep:
+  (`InvestigationLogs.look`); the files sent in a log are read of a log of the server only. Sharing tells the model what the user has open, not which documents an investigation may keep:
   sharing off, a tab closed or moved to another format lets no log of an investigation go. Why an id is no log (let go
   with its investigation, or a tab `list_tabs` showed that is a tab no more) is what happened to it last
   (`mcp/id_history.IdHistory`: one object of `InvestigationLogs` and `UserTabs`, both write it, the last thing written
-  wins; `InvestigationLogs` reads the tabs, never the other way), and `NoSuchLog` says so; the store's thread of the session,
+  wins; `InvestigationLogs` reads the tabs, never the other way), and `NoSuchLog` says so; the store's thread of the server,
   `mcp/store_access.StoreAccess`, is shared by both too: a work run there for a call, a refusal `StoreRefused`); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
@@ -627,8 +629,9 @@ ptable  ←  ptable_text  ←  ui
   once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
   window's `DocumentStore` (a log an agent holds without a tab gets the tab when the user opens it:
   `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. What the user sees of a
-  session is its `mcp/session_status.SessionStatus` (client, logs, calls running, the journal
-  of its calls, its findings, why it ended), kept up to date by `LogSession` from the threads
+  session is its `mcp/session_status.SessionStatus` (client, calls running, the journal
+  of its calls, why it ended; the logs held and the findings are of the server: `SharedWork.heldLogs`,
+  `LogServer.findings`, one subscriber each, `WindowMcpHost`), kept up to date by `LogSession` from the threads
   of its calls under a leaf lock: `RunningCalls` tells a `CallObserver` of each call, by the call's own number, on the
   call's thread (started before the tool runs, ended done, failed or cancelled), the journal
   is `mcp/call_journal.CallJournal` (the last 200 to 250 calls: past 250 the oldest go at once, down to 200, so the window lays out its top anew once
@@ -663,9 +666,15 @@ ptable  ←  ptable_text  ←  ui
   long scan. A call goes on past its request only as a task of MCP, for a client that takes them (above); for any
   other, what does not end in the call's time answers an error.
 
-  `mcp/log_session.LogSession` makes the parts of one session (`StoreAccess`, `IdHistory`, `UserTabs`, then
-  `InvestigationLogs` given them, then `Investigations` given `InvestigationLogs.release` and `releaseOne`) and ends them in order (refuse
-  the calls waiting for the store, end the calls, let the logs go). Locks: `add_finding` reads `InvestigationLogs`, then
+  `mcp/shared_work.SharedWork` is what the sessions of one start of a server share (docs/stories/mcp-stateless.md,
+  stage 5): it makes the parts (`StoreAccess`, `IdHistory`, `UserTabs`, then `InvestigationLogs` given them, then
+  `Investigations` given `InvestigationLogs.release` and `releaseOne`); `runStore` (headless) and `WindowMcp.start`
+  make it beside `LogServer`, and it keeps the order of the end, `end(endSessions)`: refuse the calls waiting for the
+  store, end the sessions (`McpServer.stop`, or the one session of stdio), let the logs go. `mcp/log_session.LogSession`
+  is one session over it: its tools, its `McpSession`; its `end` ends its calls, then closes the investigations whose
+  last call was its own (`Investigations.closeLastCalledBy`: a call knows its client and legacy session,
+  `CallContext.caller`, `Caller`; the investigation keeps that of its last call, `lastCaller`); not on the store's
+  thread, since it takes the lock of the logs. Locks: `add_finding` reads `InvestigationLogs`, then
   adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
   `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne` outside its own
   lock.

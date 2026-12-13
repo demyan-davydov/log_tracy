@@ -40,7 +40,7 @@ string renumberedNote(in LogInfo info)
         ~ "otherwise than in earlier answers")(info.id.toInt) : null;
 }
 
-//! @returns why `id` is no log of the session, from what happened to it last (IdHistory.last); null if nothing did
+//! @returns why `id` is no log of the server, from what happened to it last (IdHistory.last); null if nothing did
 //! @param sharing - the user's tabs are shared now: a tab no more is told to see list_tabs, else to ask to share them
 string pastText(uint id, in IdEvent last, bool sharing)
 {
@@ -62,7 +62,7 @@ string pastText(uint id, in IdEvent last, bool sharing)
         return format!"log %s was let go %s; %s"(id, how, isStreamAddress(last.path)
             ? "a stream is taken again from a tab of the user (list_tabs, openLogById)" : "open it again by its path");
     case IdEvent.Kind.ended:
-        return format!"log %s was let go: the session ended"(id);
+        return format!"log %s was let go: the server stopped (or restarted)"(id);
     case IdEvent.Kind.shown: // a tab no more (reopened in another format, or closed), or the tabs not shared now
         if (!sharing)
             return format!("log %s was the user's tab of %s as list_tabs showed it; the user's tabs are not shared "

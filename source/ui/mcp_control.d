@@ -88,13 +88,16 @@ interface McpControl
 
     //! @returns the sessions, in the order they started, ended ones too until forgotten (of
     //!   servers before a restart too): [{"number", "client", "clientVersion", "started" (ms
-    //!   since 1970), "logs": [{"id", "path"}], "calls", "findings", "end" ("none", "client",
-    //!   "idle", "user", "server")}]
+    //!   since 1970), "calls", "end" ("none", "client", "idle", "user", "server")}]
     string sessionsJson();
 
-    //! @returns the findings of the session `number`, in the order they were added; none if
-    //!   there is no such session
-    McpFinding[] findings(uint number);
+    //! @returns the logs the investigations of the server hold, of every session: [{"id", "path"}]; none while it
+    //!   doesn't serve
+    string heldLogsJson();
+
+    //! @returns the findings of the server, of every session, in the order they were added; those of the servers
+    //!   before a restart too
+    McpFinding[] findings();
 
     //! @returns the last calls of the session `number`, the oldest first: [{"id", "tool", "investigation" (the name of
     //!   the investigation of run_script it is of, "" if none), "investigationStep" (what it did to its investigation

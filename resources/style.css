@@ -760,6 +760,17 @@ frameset > splitter:active {
     margin: 0 * *;
 }
 
+/* The logs and the findings of the server, of every session: a block of their own, its height bounded, till the
+   page shows the investigations (docs/stories/mcp-stateless.md, stage 5d) */
+.mcp-shared {
+    flow: vertical;
+    border-spacing: 4dip;
+    max-height: 40%;
+    overflow-y: auto;
+    padding: 4dip 10dip 6dip;
+    border-top: 1dip solid var(--border-color);
+}
+
 /* The sessions: a narrow list on the left, the one selected on the right */
 .mcp-body {
     size: *;

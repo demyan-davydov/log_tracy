@@ -1,4 +1,4 @@
-//! The tools of the investigations of a session (docs/stories/scripts.md, the plan of investigations):
+//! The tools of the investigations of a server, shared by its sessions (docs/stories/scripts.md, the plan of investigations):
 //! create_investigation makes the scope the programs of run_script run in, list_investigations tells the investigations
 //! with their goals, logs and fields (what each field is, its weight, whether it is stale: its log let go or read
 //! anew), close_investigation lets an investigation, its fields and its logs go (Investigations.close; those of a run
@@ -13,7 +13,7 @@ import mcp.logs : InvestigationLogs;
 import mcp.script_answer : cutText;
 import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
     investigationNameSchema;
-import mcp.session : CallContext, Tool, ToolResult;
+import mcp.session : CallContext, Caller, Tool, ToolResult;
 import mcp.investigation_id : InvestigationId;
 import mcp.investigation_fields : Released, InvestigationField, InvestigationFields;
 import std.datetime.systime : SysTime;
@@ -33,12 +33,12 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
 
     Tool create = {
         name: "create_investigation", title: "Create an investigation",
-        description: "Create an investigation: a scope of its own in this session for one question about the logs, with a "
+        description: "Create an investigation: a scope of its own for one question about the logs, with a "
             ~ "goal you state in one sentence. Every run_script runs in an investigation (its `investigation` argument) and keeps "
             ~ "what it needs later in fields of the investigation: `investigation.errors = ...` in one program, `investigation.errors` in the "
             ~ "next. Fields of one investigation are not seen by another. Create a new investigation for a new question rather than "
             ~ "stretching the goal of an old one; list_investigations tells the investigations by their goals when the conversation "
-            ~ "has lost them.",
+            ~ "has lost them. The investigations are shared by every client of the server: keep the name of yours.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "name": ` ~ investigationNameSchema("A short name: " ~ investigationNameChars) ~ `,
             "goal": {"type": "string", "maxLength": 300,
@@ -49,11 +49,12 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["name", "goal"]}`),
         investigationArgument: "name", investigationStep: InvestigationStep.opens,
         annotations: ToolAnnotations(false, false, false),
-        run: (const JSONValue arguments, CallContext context) => createInvestigation(investigations, arguments),
+        run: (const JSONValue arguments, CallContext context) => createInvestigation(investigations, arguments,
+            context.caller),
     };
     Tool list = {
         name: "list_investigations", title: "List the investigations",
-        description: "List the investigations of this session: the name, the goal, when it was created and last run, its logs "
+        description: "List the investigations of every client of the server: the name, the goal, when it was created and last run, its logs "
             ~ "(those its programs opened or took, with their ids: openLogById(id) reads one), and its "
             ~ "fields: the name, what it is (a record set or a record of a log, spans of a log, a number, a time, a "
             ~ "table, windows of time, a string, an array or an object of such values), its size, whether a set "
@@ -118,20 +119,21 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["logId", "investigation"]}`),
         investigationArgument: "investigation",
         annotations: ToolAnnotations(false, true, true),
-        run: (const JSONValue arguments, CallContext context) => closeLog(logs, investigations, arguments),
+        run: (const JSONValue arguments, CallContext context) => closeLog(logs, investigations, arguments,
+            context.caller),
     };
     return [create, list, close, closeOne];
 }
 
 // The answer of create_investigation
-private ToolResult createInvestigation(Investigations investigations, const JSONValue arguments)
+private ToolResult createInvestigation(Investigations investigations, const JSONValue arguments, Caller caller)
 {
     import mcp.arguments : Arguments;
     import mcp.session : notedResult;
     import std.format : format;
 
     auto args = Arguments(arguments, ["name", "goal"]);
-    const made = investigations.create(args.text("name"), args.text("goal"));
+    const made = investigations.create(args.text("name"), args.text("goal"), caller);
     const name = quoted(made.name);
     JSONValue data = ["name": JSONValue(made.name), "goal": JSONValue(made.goal),
         "created": JSONValue(timeText(made.created))];
@@ -329,7 +331,8 @@ private ToolResult closeLogAnswer(const InvestigationInfo investigation, uint lo
 }
 
 // The answer of close_log: the investigation lets one log go, now or once its running program ends
-private ToolResult closeLog(InvestigationLogs logs, Investigations investigations, const JSONValue arguments)
+private ToolResult closeLog(InvestigationLogs logs, Investigations investigations, const JSONValue arguments,
+    Caller caller)
 {
     import mcp.arguments : Arguments;
     import mcp.session : ToolError;
@@ -352,7 +355,7 @@ private ToolResult closeLog(InvestigationLogs logs, Investigations investigation
     }
     // Its fields of the log, said before it goes: a set, a record or spans of it, or the log itself
     const fields = investigations.fields.list(investigation).filter!(f => isOfLog(f.value, logId)).map!(f => f.name).array;
-    const closing = investigations.closeLog(investigation, logId); // the investigation checked, not another made since under its name
+    const closing = investigations.closeLog(investigation, logId, caller); // the investigation checked, not another made since under its name
     const after = logs.list.filter!(l => l.id.toInt == logId).array; // who holds it after that
     return closeLogAnswer(InvestigationInfo(investigation, name), logId, closing, after.length ? &after[0] : null, investigations.list, investigations.closing,
         fields);

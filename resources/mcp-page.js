@@ -1,17 +1,20 @@
 // The content of the MCP Server page of the bottom panel (docs/stories/mcp.md,
 // «Этап 9»): one for the whole window, put into the panel of the document on
 // screen (placeIn), so the session selected and the scroll stay whichever tab
-// is shown. A summary line of the server with "Configure…", then the sessions:
-// a list on the left, the one selected on the right with its logs, findings
-// (each record a link to it, «Этап 10») and the journal of its calls, those of
+// is shown. A summary line of the server with "Configure…", the logs and the
+// findings of the server (each record a link to it, «Этап 10»), of every
+// session: a block of their own till the page shows the investigations
+// (docs/stories/mcp-stateless.md, stage 5d); then the sessions: a list on the
+// left, the one selected on the right with the journal of its calls, those of
 // an investigation of run_script in a block under its name. What it
 // shows is decided by mcp-page-model.js; it renders and binds its own element.
 // Under a call of run_script the code it ran (up to 16 KB, cut by the backend),
 // colored as it comes into view only (markShownCode). Rendered by Element.patch
 // with keys, not made anew: what didn't change keeps its layout and colors.
-// The state comes from backend.mcpState() on each change (update()); the
-// findings and the journal from backend.mcpSession() of the session selected,
-// asked only while the page is shown, once more when it is shown again.
+// The state and the logs come from backend.mcpState() on each change
+// (update()); the findings from backend.mcpFindings() and the journal from
+// backend.mcpSession() of the session selected, asked only while the page is
+// shown, once more when it is shown again.
 import * as backend from "backend.js";
 import { tokenMark } from "code-marks.js";
 import { tr, trn } from "i18n/i18n.js";
@@ -25,13 +28,13 @@ import { summaryOf, pageKind, sessionTitle, sessionStatus, selectedAfter, findin
 export class McpPage {
     // @param host - what the page asks of the window:
     //   openSettings() - the Settings dialog on its MCP section
-    //   goToFinding(number, id, record) - goes to the record `record` of the
-    //     finding `id` of the session `number` (null: to the first one left)
+    //   goToFinding(id, record) - goes to the record `record` of the finding
+    //     `id` (null: to the first one left)
     constructor(host) {
         this.host = host;
-        this.data = { state: null, settings: null, sessions: [] };
+        this.data = { state: null, settings: null, sessions: [], logs: [] };
         this.selected = null; // the number of the session selected
-        this.detail = { findings: [], journal: [] }; // of the session selected (backend.mcpSession)
+        this.detail = { findings: [], journal: [] }; // of the server; the journal of the session selected
         this.listTop = 0; // the scroll of the list, kept over a move to another panel
         this.detailTop = 0; // and of the session selected
         this.renders = new PageRenders();
@@ -47,7 +50,7 @@ export class McpPage {
     // Asks the backend again for its state; while the page is shown, for the session selected too, and renders
     // what they say if it is anything new. Hidden, the rest waits till it is shown (HiddenUpdates)
     update() {
-        const next = backend.mcpState() ?? { state: null, settings: null, sessions: [] };
+        const next = backend.mcpState() ?? { state: null, settings: null, sessions: [], logs: [] };
         this.selected = selectedAfter(this.data.sessions, next.sessions, this.selected);
         this.data = next;
         if (this.updates.changed(this.shown())) this.refresh();
@@ -78,8 +81,10 @@ export class McpPage {
         if (this.renders.needed(JSON.stringify([this.data, this.detail, this.selected]))) this.render();
     }
 
+    // What is asked only while the page is shown: the findings and the journal of the session selected
     askDetail() {
-        return this.selected !== null ? backend.mcpSession(this.selected) : { findings: [], journal: [] };
+        const { journal } = this.selected !== null ? backend.mcpSession(this.selected) : { journal: [] };
+        return { findings: backend.mcpFindings(), journal };
     }
 
     // The element of the finding `id` shown, null if none: what a notice of it is by
@@ -117,7 +122,7 @@ export class McpPage {
     // Patched, not made anew: what didn't change stays as it is (the calls of the journal by their keys, so a new
     // call doesn't lay out and color the code of the others again)
     renderKept(anchor = null) {
-        const { state, settings, sessions } = this.data;
+        const { state, settings, sessions, logs } = this.data;
         const summary = summaryOf(state, settings);
         const kind = pageKind(state, sessions);
         const focused = this.focusedPart(); // kept: a part may be made anew
@@ -131,6 +136,7 @@ export class McpPage {
                 <span class="mcp-share-label">{tr("Share the app state with AI clients")}</span>
                 <span class="mcp-share-hint">{tr("tabs, their filters and search, the records selected")}</span>
             </div> : []}
+            {this.renderShared(logs ?? [], this.detail.findings)}
             {kind === "empty" ? <div class="mcp-empty">
                 <div class="mcp-empty-title">{tr("No AI sessions")}</div>
                 <div class="mcp-empty-hint">{tr("An AI client connected to the server shows up here.")}</div>
@@ -213,33 +219,37 @@ export class McpPage {
         </div>;
     }
 
+    // The logs the investigations hold and the findings, of every session of the server: none, no block
+    renderShared(logs, findings) {
+        if (!logs.length && !findings.length) return [];
+        return <div class="mcp-shared">
+            <div class="mcp-label">{tr("Logs of all clients")}</div>
+            {logs.length
+                // The title, not the overflow tooltip: path-ellipsis cuts only a path with "/" (not one of Windows,
+                // nor "attachment 4 of log 3"), and the tooltip of a text not cut so isn't sure
+                ? logs.map(log => <div class="mcp-log" title={log.path}>{log.path}</div>)
+                : [<div class="mcp-none">{tr("No logs open")}</div>]}
+            <div class="mcp-label">{tr("Findings of all clients")}</div>
+            {this.renderFindings(findings)}
+        </div>;
+    }
+
     renderSession(s) {
         const status = sessionStatus(s);
-        const logs = s.logs.length
-            // The title, not the overflow tooltip: path-ellipsis cuts only a path with "/" (not one of Windows,
-            // nor "attachment 4 of log 3"), and the tooltip of a text not cut so isn't sure
-            ? s.logs.map(log => <div class="mcp-log" title={log.path}>{log.path}</div>)
-            : [<div class="mcp-none">{tr("No logs open")}</div>];
         return <div class="mcp-session">
             <div class="mcp-session-head">
                 <div class="mcp-session-name">{sessionTitle(s)}</div>
                 {status.ended ? [] : <button class="mcp-end">{tr("End Session")}</button>}
             </div>
             <div class="mcp-session-line">
-                {status.text + " · " + tr("Started: {when}", { when: lastUsedText(s.started, Date.now()) })
-                    + " · " + trn("{n} finding", "{n} findings", s.findings)}
+                {status.text + " · " + tr("Started: {when}", { when: lastUsedText(s.started, Date.now()) })}
             </div>
-            <div class="mcp-label">{tr("Logs")}</div>
-            {logs}
-            <div class="mcp-label">{tr("Findings")}</div>
-            {this.renderFindings(s.number, this.detail.findings)}
             <div class="mcp-label">{tr("Calls")}</div>
             {this.renderJournal(s.number, this.detail.journal)}
         </div>;
     }
 
-    // @param number - of the session (in the keys: findings of two sessions have the same ids)
-    renderFindings(number, findings) {
+    renderFindings(findings) {
         if (!findings.length) return [<div class="mcp-none">{tr("No findings yet")}</div>];
         return findings.map(f => {
             const reason = findingReason(f.jump);
@@ -254,7 +264,7 @@ export class McpPage {
                 links.push(<span class="mcp-record" record={String(part.last)}>{String(part.last)}</span>);
             });
             if (more) links.push(<span>{" " + trn("and {n} more range", "and {n} more ranges", more)}</span>);
-            return <div key={`finding ${number} ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"}
+            return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"}
                 tabindex="0" finding={String(f.id)}>
                 <div class="mcp-finding-head">
                     <span class="mcp-records">{trn("Record", "Records", left.count)}{" "}{links}</span>
@@ -310,7 +320,7 @@ export class McpPage {
         const finding = this.detail.findings.find(f => f.id === id);
         const reason = finding ? findingReason(finding.jump) : null;
         if (reason) return showNotice(element, reason);
-        this.host.goToFinding(this.selected, id, record);
+        this.host.goToFinding(id, record);
     }
 
     bind() {

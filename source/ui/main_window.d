@@ -247,11 +247,14 @@ class MainWindow : SciterWindow
         case "setMcpSharing":
             _session.setMcpSharing(param!bool(0));
             return true;
+        case "getMcpFindings":
+            answer(_session.mcpFindingsJson());
+            return true;
         case "getMcpSession":
             answer(_session.mcpSessionJson(param!int(0)));
             return true;
         case "goToMcpFinding":
-            answer(_session.goToMcpFinding(param!int(0), param!int(1)));
+            answer(_session.goToMcpFinding(param!int(0)));
             return true;
 
         // ── Files and tabs ──────────────────────────────────────────────────

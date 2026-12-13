@@ -1,7 +1,7 @@
 // What the MCP Server page shows (docs/stories/mcp.md, «Этап 9»), without
 // Sciter (tests/js): the summary of the server, which view the page has, how a
 // session is named and what it says of itself, which session stays selected,
-// its findings and its journal of calls (each call's text, the blocks of the
+// the findings of the server and the journal of calls of a session (each call's text, the blocks of the
 // calls of an investigation: journalGroups); when the page renders (PageRenders, not while
 // hidden: HiddenUpdates), what keeps its scroll on the call read (scrollAnchor)
 // and which code it colors (codeToColor).

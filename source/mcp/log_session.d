@@ -1,23 +1,21 @@
-//! LogSession: one MCP session over the logs, made whole: its protocol (McpSession), its
-//! logs (InvestigationLogs), its findings (Findings), the investigations of its programs and the tools
-//! over them, what the user sees of it (SessionStatus: kept up to date here, from the threads
-//! of its calls), and the one place that ends them in order (docs/stories/mcp.md, «Потоки:
-//! правила»). Whoever owns a connection (the window, an adapter of a transport) makes one
-//! per connection and ends it; over HTTP one serves the stateless requests of every client
-//! (mcp/http_stateless), its logs, findings and investigations shared by them
-//! (docs/stories/mcp-stateless.md).
+//! LogSession: one MCP session over the logs: its protocol (McpSession), the tools over the work of its server
+//! (mcp/shared_work: the investigations, their logs and fields, shared by every session of the server) and over the
+//! findings of the server (LogServer.findings), what the user sees of it (SessionStatus: kept up to date here, from the
+//! threads of its calls). Whoever owns a connection (the window, an adapter of a transport) makes one per connection
+//! and ends it; over HTTP one serves the stateless requests of every client (mcp/http_stateless). A legacy session that
+//! ends closes the investigations it called last (docs/stories/mcp-stateless.md, stage 5); the work itself ends with
+//! the server (SharedWork.end).
 module mcp.log_session;
 
 import core.time : MonoTime;
 import domain.document_store : DocumentStore;
 import mcp.agent_scans : AgentScans;
 import mcp.app_state : AppState;
-import mcp.findings : Finding, Findings;
-import mcp.logs : OpenDocument, InvestigationLogs;
+import mcp.findings : Findings;
+import mcp.logs : OpenDocument;
 import mcp.mcp_tasks : TaskSettings;
 import mcp.run_script : ScriptSettings;
-import mcp.investigations : Investigations;
-import mcp.investigation_fields : InvestigationFields;
+import mcp.shared_work : SharedWork;
 import mcp.store_thread : StoreThread;
 import mcp.running_calls : CallObserver, StartCall;
 import mcp.session : McpSession, MessageSink, ServerInfo;
@@ -38,6 +36,7 @@ struct LogServer
     AppState appState; // of the app, with the tabs of the window, while the user shares it; null: none
     ScriptSettings script; // what the programs of run_script run under
     TaskSettings tasks; // how a call that runs long answers a client that takes tasks of MCP
+    Findings findings; // of every session: the owner's, the window's over a restart of its server
     // The folder of the folders of the processes where the files sent in logs opened as logs are written
     // (mcp/attachment_files); null: no session opens them
     string attachmentsRoot;
@@ -65,11 +64,12 @@ LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocumen
     auto server = LogServer(ServerInfo("log-tracy", version_, serverInstructions), store, storeThread, open, scans,
         home, LocalTime());
     server.attachmentsRoot = root;
+    server.findings = new Findings;
     return server;
 }
 
-// Sessions made in this process: the number of the folder of the next one's attachments
-private shared size_t sessionsMade;
+// Sessions made in this process: the key of the next one (McpSession), never 0
+private shared uint sessionsMade;
 
 //! What the server tells the model of its tools in `initialize`
 enum string serverInstructions = "Log Tracy reads log files of any size (DLT, logcat, syslog, "
@@ -89,71 +89,38 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
 final class LogSession
 {
     private McpSession _session;
-    private InvestigationLogs _logs;
-    private Findings _findings;
-    private Investigations _investigations;
+    private SharedWork _work;
+    private uint _key; // of the session among those of the process: its calls carry it (Caller.session)
     private SessionStatus _status; // null: none kept
     private shared bool _clientTold; // to _status; the calls answer on threads of their own
 
+    //! @param work - of its server, shared by its sessions
     //! @param startCall - how a call of a tool runs apart; null: a thread of its own
     //! @param status - kept up to date with the session; null: none
-    this(LogServer server, MessageSink sink, StartCall startCall = null, SessionStatus status = null)
+    this(LogServer server, SharedWork work, MessageSink sink, StartCall startCall = null, SessionStatus status = null)
     {
-        import core.atomic : atomicFetchAdd;
-        import mcp.attachment_files : AttachmentFiles;
+        import core.atomic : atomicOp;
         import mcp.findings : findingTools;
-        import mcp.run_script : runScriptTool;
-        import mcp.tab_tools : tabTools;
         import mcp.investigation_tools : investigationTools;
-        import mcp.id_history : IdHistory;
-        import mcp.store_access : StoreAccess;
-        import mcp.user_tabs : UserTabs;
+        import mcp.mcp_tasks : McpTasks;
+        import mcp.run_script : runScriptTool;
+        import mcp.running_calls : RunningCalls;
+        import mcp.tab_tools : tabTools;
 
-        import std.process : thisProcessID;
-
-        auto files = server.attachmentsRoot.length ? new AttachmentFiles(server.attachmentsRoot, thisProcessID,
-            atomicFetchAdd(sessionsMade, 1)) : null;
-        // The parts of the session, each made here and given to those that use it: the store's thread and the history
-        // of the ids to the tabs and the logs, the tabs to the logs (read and taken there), the logs to the
-        // investigations
-        auto served = new StoreAccess(server.storeThread);
-        auto history = new IdHistory;
-        auto tabs = new UserTabs(server.appState, server.store, served, history);
-        _logs = new InvestigationLogs(server.store, served, server.open, tabs, history, null, files);
-        _findings = new Findings;
-        // Investigations closes the investigations of run_script and lets their logs go by InvestigationLogs.release, one of
-        // them (close_log) by InvestigationLogs.releaseOne
-        _investigations = new Investigations(new InvestigationFields, &_logs.release, &_logs.releaseOne);
-        _logs.onTaken = &_investigations.taken; // a log taken again cancels a close_log waiting for a run
+        assert(server.findings !is null, "the findings of the server");
+        _work = work;
+        _key = atomicOp!"+="(sessionsMade, 1);
         _status = status;
         if (status !is null)
-        {
-            _logs.onChanged = (logs) nothrow {
-                try
-                    status.logs(logs);
-                catch (Exception)
-                {
-                }
-            };
-            _findings.onChanged = (const(Finding)[] findings) nothrow {
-                try
-                    status.findings(findings);
-                catch (Exception)
-                {
-                }
-            };
             sink = new StatusSink(sink, this);
-        }
-        auto tools = tabTools(_logs)
-            ~ findingTools(_logs, _findings)
-            ~ runScriptTool(_logs, server.scans, server.zone, server.script, _investigations, server.home, server.tasks)
-            ~ investigationTools(_logs, _investigations);
-        import mcp.mcp_tasks : McpTasks;
-        import mcp.running_calls : RunningCalls;
-
-        // The tasks of MCP the calls become are the session's for now: a session ends them with it
+        auto logs = work.logs, investigations = work.investigations;
+        auto tools = tabTools(logs)
+            ~ findingTools(logs, server.findings, investigations)
+            ~ runScriptTool(logs, server.scans, server.zone, server.script, investigations, server.home, server.tasks)
+            ~ investigationTools(logs, investigations);
+        // The tasks of MCP the calls become are the session's: a session ends them with it
         _session = new McpSession(server.info, tools, sink, new RunningCalls(new McpTasks(server.tasks), startCall,
-            status !is null ? new StatusCalls(status, tools) : null));
+            status !is null ? new StatusCalls(status, tools) : null), _key);
     }
 
     //! @brief Handles one message received; on one thread, in order
@@ -244,19 +211,18 @@ final class LogSession
         }
     }
 
-    //! @brief Ends the session, in this order: the calls waiting for the store's thread are
-    //! refused (this thread may be the store's: it can't run them while it waits for them);
-    //! the calls are cancelled and waited for (their leases let go); the logs are let go. Any
-    //! thread, the store's too.
+    //! @brief Ends the session: its calls cancelled and waited for (a call waiting for the store's thread ends by its
+    //! cancel), then the investigations it called last closed (Investigations.closeLastCalledBy): their logs let go,
+    //! which waits for the store's thread unless the work ends (SharedWork.end refused it first). Not on the store's
+    //! thread but within SharedWork.end
     void end()
     {
-        _logs.refuse();
         _session.end();
-        _logs.closeAll();
+        _work.investigations.closeLastCalledBy(_key);
     }
 }
 
-@("LogSession: end on the store's thread, with a call waiting for it and a program going on, ends at once")
+@("SharedWork.end on the store's thread, with a call of one session waiting for it and a program of another going on, ends at once")
 unittest
 {
     import mcp.tool_testing : scriptStringInJson;
@@ -309,8 +275,10 @@ unittest
         scans.finish();
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, queue,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin), scans, "/home/u", UTC());
-    auto sink = new Sink;
-    auto session = new LogSession(server, sink);
+    server.findings = new Findings;
+    auto work = new SharedWork(server);
+    auto sink = new Sink, otherSink = new Sink;
+    auto session = new LogSession(server, work, sink), other = new LogSession(server, work, otherSink);
 
     void pumpUntil(int sent)
     {
@@ -325,6 +293,7 @@ unittest
     }
 
     session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
+    other.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
     session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",
         "arguments": {"name": "q", "goal": "the lines"}}}`);
     pumpUntil(2);
@@ -362,16 +331,16 @@ unittest
         queue.pump();
         Thread.sleep(1.msecs);
     }
-    // A call waiting for the store's thread, which doesn't pump any more
-    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add_finding",
+    // A call of the other session, of the log of the first, waiting for the store's thread, which doesn't pump any more
+    other.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add_finding",
         "arguments": {"logId": ` ~ log ~ `, "records": "1", "comment": "a line"}}}`);
     Thread.sleep(20.msecs);
-    assert(atomicLoad(sink.sent) == 3, "the program and add_finding wait");
+    assert(atomicLoad(sink.sent) == 3 && atomicLoad(otherSink.sent) == 1, "the program and add_finding wait");
 
     const started = MonoTime.currTime;
-    session.end(); // on the store's thread, nothing pumped
+    work.end({ session.end(); other.end(); }); // on the store's thread, nothing pumped
     assert(MonoTime.currTime - started < 2.seconds, "ended at once");
-    assert(store.length == 0, "the logs of the session let go");
+    assert(store.length == 0, "the logs of the work let go");
     assert(!atomicLoad(released), "the other scan still runs: the program left the queue");
 }
 
@@ -400,6 +369,7 @@ unittest
     assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
         "the files sent in a log are read by programs");
     assert(server.attachmentsRoot.length, "its sessions open attachments");
+    assert(server.findings !is null, "findings of its own: the window gives those it keeps");
     foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",
             "call it again"])
         assert(!server.info.instructions.canFind(going), "records are read by programs alone: " ~ going);
@@ -440,10 +410,12 @@ unittest
         scans.finish();
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "/home/u", UTC());
+    server.findings = new Findings;
+    auto work = new SharedWork(server);
     auto sink = new Sink;
-    auto session = new LogSession(server, sink);
+    auto session = new LogSession(server, work, sink);
     scope (exit)
-        session.end();
+        work.end(&session.end);
     session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
     session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`);
     string listed;
@@ -477,17 +449,19 @@ unittest
         scans.finish();
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "/home/u", UTC());
+    server.findings = new Findings;
+    auto work = new SharedWork(server);
     auto status = new SessionStatus(1, Clock.currTime, () nothrow {});
-    auto session = new LogSession(server, new Sink, (void delegate() call) { call(); }, status);
+    auto session = new LogSession(server, work, new Sink, (void delegate() call) { call(); }, status);
     scope (exit)
-        session.end();
+        work.end(&session.end);
     session.receive(`{"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": {"_meta": {`
         ~ `"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {},`
         ~ ` "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.345"}}}}`);
     assert(status.summary.client == "claude-code" && status.summary.clientVersion == "2.1.345", status.summary.client);
 }
 
-@("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")
+@("LogSession: its status follows its client and calls; the logs held and the findings are of the server")
 unittest
 {
     import mcp.tool_testing : scriptStringInJson;
@@ -533,11 +507,13 @@ unittest
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
         (string p, FormatChoice c, ChoiceOrigin o) { opened = new LogDocument(p, c, o); return cast(Document) opened; }, scans,
         "/home/u", UTC());
-    int told;
+    server.findings = new Findings;
+    int told, heldChanged;
+    auto work = new SharedWork(server, () nothrow { ++heldChanged; });
     auto status = new SessionStatus(1, Clock.currTime, () nothrow { ++told; });
     auto sink = new Sink;
     // Calls on this thread: the status sees each start and its answer
-    auto session = new LogSession(server, sink, (void delegate() call) { call(); }, status);
+    auto session = new LogSession(server, work, sink, (void delegate() call) { call(); }, status);
     session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18",`
         ~ ` "clientInfo": {"name": "claude-code", "version": "2.1"}}}`);
     assert(status.summary.client == "claude-code" && status.summary.clientVersion == "2.1");
@@ -547,7 +523,7 @@ unittest
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
         ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}}}`);
     const log = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["logId"].integer;
-    assert(status.summary.logs == [SessionLog(cast(uint) log, path)], "the log it holds");
+    assert(work.heldLogs == [SessionLog(cast(uint) log, path)] && heldChanged > 0, "the log held, told");
     assert(status.summary.calls == 0, "answered: no call runs");
 
     // A finding is of records loaded: under load the three lines may not be yet
@@ -565,12 +541,12 @@ unittest
     }
     session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": ` ~ log.to!string ~ `, "records": "0", "comment": "the first"}}}`);
-    assert(status.summary.findings.length == 1 && status.summary.findings[0].comment == "the first"
-        && status.summary.findings[0].log.path == path, sink.sent[$ - 1]);
+    const findings = server.findings.list;
+    assert(findings.length == 1 && findings[0].comment == "the first" && findings[0].log.path == path, sink.sent[$ - 1]);
     session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "close_investigation",`
         ~ ` "arguments": {"name": "q"}}}`);
-    assert(status.summary.logs.length == 0, "let go with its investigation");
-    assert(status.summary.findings.length == 1, "a finding outlives its log");
+    assert(work.heldLogs.length == 0, "let go with its investigation");
+    assert(server.findings.list.length == 1, "a finding outlives its log");
     const journal = status.summary.journal;
     assert(journal.length == 4 && journal[1].tool == "run_script" && journal[1].code.canFind(`openLog`)
         && !journal[1].arguments.canFind("script=")
@@ -585,5 +561,195 @@ unittest
 
     assert(journal[3].state == CallState.done);
     assert(told > 0);
-    session.end();
+    work.end(&session.end);
+}
+
+@("LogSession: sessions share the investigations and the findings; one ends closing those it called last, not another's")
+unittest
+{
+    import mcp.tool_testing : scriptStringInJson;
+    import domain.document : Document;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
+    import mcp.store_thread : DirectStoreThread;
+    import std.algorithm.iteration : map;
+    import std.array : array;
+    import std.conv : to;
+    import std.datetime.timezone : UTC;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.json : parseJSON;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    static final class Sink : MessageSink
+    {
+        string last;
+
+        void send(string message, const JSONValue request, bool answers)
+        {
+            synchronized (this)
+                last = message;
+        }
+    }
+
+    const folder = buildPath(tempDir, "mcp_log_session_shared_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const path = buildPath(folder, "a.log");
+    write(path, "one\ntwo\nthree\n");
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
+        (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o), scans, "/home/u", UTC());
+    server.findings = new Findings;
+    auto work = new SharedWork(server);
+    scope (exit)
+        work.end({});
+    LogSession[] sessions;
+    Sink[] sinks;
+    int ids;
+    foreach (client; ["codex", "claude-code"])
+    {
+        sinks ~= new Sink;
+        sessions ~= new LogSession(server, work, sinks[$ - 1], (void delegate() call) { call(); });
+        sessions[$ - 1].receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion":`
+            ~ ` "2025-06-18", "clientInfo": {"name": "` ~ client ~ `", "version": "1"}}}`);
+    }
+    JSONValue call(size_t session, string tool, string arguments)
+    {
+        sessions[session].receive(`{"jsonrpc": "2.0", "id": ` ~ (++ids).to!string ~ `, "method": "tools/call",`
+            ~ ` "params": {"name": "` ~ tool ~ `", "arguments": ` ~ arguments ~ `}}`);
+        return parseJSON(sinks[session].last)["result"];
+    }
+    string[] named()
+    {
+        return work.investigations.list.map!(i => i.name).array;
+    }
+
+    call(0, "create_investigation", `{"name": "boot", "goal": "the restarts"}`);
+    call(0, "create_investigation", `{"name": "net", "goal": "the drops"}`);
+    call(1, "create_investigation", `{"name": "disk", "goal": "the writes"}`);
+    const log = call(0, "run_script", `{"investigation": "boot", "script": "return openLog(` ~ scriptStringInJson(path)
+        ~ `);"}`)["structuredContent"]["logId"].integer;
+    call(1, "run_script", `{"investigation": "net", "script": "return 1;"}`); // the other session goes on with it
+    const listed = call(1, "list_investigations", `{}`);
+    assert("isError" !in listed.object && named() == ["boot", "net", "disk"], listed.toString);
+    assert(work.investigations.list[1].lastCaller.client.name == "claude-code", "who called it last");
+
+    call(0, "add_finding", `{"logId": ` ~ log.to!string ~ `, "records": "1", "comment": "two", "investigation": "boot"}`);
+    const found = call(1, "list_findings", `{}`);
+    assert(found["structuredContent"]["findings"].array.length == 1, "the finding of one session is the other's too");
+
+    sessions[0].end();
+    assert(named() == ["net", "disk"], "the one it called last closed: " ~ named().to!string);
+    assert(work.heldLogs.length == 0 && store.length == 0, "its log let go with it");
+    const missing = call(1, "run_script", `{"investigation": "boot", "script": "return 1;"}`);
+    assert(missing["isError"].boolean, "closed for the other session too");
+    assert(log > 0);
+    sessions[1].end();
+    assert(named().length == 0, "the rest as the other ends");
+}
+
+@("LogSession.end while a call of another session holds the logs, waiting for the store's thread: ends once it is served")
+unittest
+{
+    import mcp.tool_testing : scriptStringInJson;
+    import core.atomic : atomicLoad, atomicOp;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import domain.document : Document;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
+    import mcp.store_thread : QueueStoreThread;
+    import std.conv : to;
+    import std.datetime.timezone : UTC;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.json : parseJSON;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    static final class Sink : MessageSink
+    {
+        shared int sent;
+        string last;
+
+        void send(string message, const JSONValue request, bool answers)
+        {
+            synchronized (this)
+                last = message;
+            atomicOp!"+="(sent, 1);
+        }
+    }
+
+    const folder = buildPath(tempDir, "mcp_log_session_lock_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const path = buildPath(folder, "a.log");
+    write(path, "one\ntwo\nthree\n");
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto server = LogServer(ServerInfo("log-tracy", "1"), store, queue,
+        (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o), scans, "/home/u", UTC());
+    server.findings = new Findings;
+    auto work = new SharedWork(server);
+    auto sink = new Sink, otherSink = new Sink;
+    auto session = new LogSession(server, work, sink), other = new LogSession(server, work, otherSink);
+    scope (exit)
+        work.end({ other.end(); });
+
+    void pumpWhile(scope bool delegate() going)
+    {
+        const deadline = MonoTime.currTime + 3.seconds;
+        while (going() && MonoTime.currTime < deadline)
+        {
+            queue.pump();
+            store.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+        assert(!going(), "served");
+    }
+
+    session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
+    other.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",
+        "arguments": {"name": "q", "goal": "the lines"}}}`);
+    pumpWhile(() => atomicLoad(sink.sent) < 2); // each call on a thread of its own: one after the other
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",
+        "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}}}`);
+    pumpWhile(() => atomicLoad(sink.sent) < 3);
+    string opened;
+    synchronized (sink)
+        opened = sink.last;
+    const log = parseJSON(opened)["result"]["structuredContent"]["logId"].integer.to!string;
+
+    // The other session reads the log under the lock of the logs, waiting for the store's thread, not pumped now
+    other.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "add_finding",
+        "arguments": {"logId": ` ~ log ~ `, "records": "1", "comment": "a line"}}}`);
+    Thread.sleep(20.msecs);
+    assert(atomicLoad(otherSink.sent) == 1, "add_finding waits");
+    auto ending = new Thread({ session.end(); }); // as the user or the transport ends it: not on the store's thread
+    ending.start();
+    Thread.sleep(20.msecs);
+    assert(ending.isRunning, "closing its investigation waits for the lock of the logs");
+
+    pumpWhile(() => ending.isRunning || atomicLoad(otherSink.sent) < 2);
+    ending.join();
+    string added;
+    synchronized (otherSink)
+        added = otherSink.last;
+    assert("isError" !in parseJSON(added)["result"].object && server.findings.list.length == 1, added);
+    assert(work.investigations.list.length == 0 && store.length == 0, "its investigation closed, its log let go");
 }

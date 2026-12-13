@@ -16,7 +16,8 @@ import mcp.logs : OpenDocument;
 import mcp.store_thread : StoreThread;
 import mcp.agent_scans : AgentPool, AgentThreads;
 import ui.app_settings : McpAgents, McpAgentThreads, McpEnabled, McpSettings;
-import mcp.session_status : SessionSummary;
+import mcp.findings : Finding, Findings;
+import mcp.session_status : SessionLog, SessionSummary;
 import std.datetime.date : DateTime;
 import std.datetime.systime : SysTime;
 import std.datetime.timezone : UTC;
@@ -127,6 +128,7 @@ final class WindowMcpHost : McpControl
     private UiText _failure; // why it doesn't serve though on; "": it does
     private bool _stopped;
     private SessionSummary[] _past; // of the servers before a restart: ended
+    private Findings _findings; // of every server it starts: they outlive a restart
     private WindowAppState _state; // shared with the AI clients as the user allows
     private uint _nextSession = 1; // the number of the first session of the next server
     private shared bool _changed; // the state or the sessions, since takeChanged
@@ -148,6 +150,8 @@ final class WindowMcpHost : McpControl
         _debugBuild = debugBuild;
         _log = log;
         _state = new WindowAppState;
+        _findings = new Findings;
+        _findings.onChanged = (const(Finding)[] findings) nothrow { markChanged(); };
     }
 
     void apply(in McpSettings settings)
@@ -171,7 +175,7 @@ final class WindowMcpHost : McpControl
         _failure = UiText.init;
         if (on)
             _server = WindowMcp.start(_store, _post, _open, _version, settings, _endpointPath, _log, _failure,
-                _nextSession, &markChanged, _state);
+                _nextSession, &markChanged, _state, _findings);
         else
             writeTurnedOff();
         markChanged();
@@ -185,18 +189,23 @@ final class WindowMcpHost : McpControl
         JSONValue[] all;
         foreach (s; _server !is null ? _past ~ _server.summaries : _past)
         {
-            JSONValue[] logs;
-            foreach (log; s.logs)
-                logs ~= JSONValue(["id": JSONValue(log.id), "path": JSONValue(log.path)]);
             JSONValue j = ["number": JSONValue(s.number), "client": JSONValue(s.client),
                 "clientVersion": JSONValue(s.clientVersion), "end": JSONValue(s.end.to!string)];
             j.object["started"] = JSONValue((s.started - SysTime(DateTime(1970, 1, 1), UTC())).total!"msecs");
-            j.object["logs"] = JSONValue(logs);
             j.object["calls"] = JSONValue(s.calls);
-            j.object["findings"] = JSONValue(s.findings.length);
             all ~= j;
         }
         return JSONValue(all).toString;
+    }
+
+    string heldLogsJson()
+    {
+        import std.json : JSONValue;
+
+        JSONValue[] logs;
+        foreach (log; _server !is null ? _server.heldLogs : null)
+            logs ~= JSONValue(["id": JSONValue(log.id), "path": JSONValue(log.path)]);
+        return JSONValue(logs).toString;
     }
 
     void share(bool on)
@@ -213,10 +222,10 @@ final class WindowMcpHost : McpControl
         _state.source = tabs;
     }
 
-    McpFinding[] findings(uint number)
+    McpFinding[] findings()
     {
         McpFinding[] found;
-        foreach (f; summaryOf(number).findings)
+        foreach (f; _findings.list)
             found ~= McpFinding(f.id, f.log.path, f.log.choice, f.log.stamp, f.records, f.count, f.comment,
                 f.log.id, f.log.generation);
         return found;
@@ -384,17 +393,21 @@ final class WindowMcp
 {
     import mcp.agent_scans : AgentScans;
     import mcp.server : McpServer;
+    import mcp.shared_work : SharedWork;
 
     private WindowStoreThread _storeThread;
     private AgentScans _scans;
+    private SharedWork _work;
     private McpServer _server;
     private string _endpointPath;
     private bool _stopped;
 
-    private this(WindowStoreThread storeThread, AgentScans scans, McpServer server, string endpointPath)
+    private this(WindowStoreThread storeThread, AgentScans scans, SharedWork work, McpServer server,
+        string endpointPath)
     {
         _storeThread = storeThread;
         _scans = scans;
+        _work = work;
         _server = server;
         _endpointPath = endpointPath;
     }
@@ -413,10 +426,11 @@ final class WindowMcp
 
     //! @brief As above; `failure` says why if it can't be started
     //! @param firstSession - the number of its first session
-    //! @param changed - told that the summaries of the sessions changed, from any thread
+    //! @param changed - told that the summaries of the sessions or the logs held changed, from any thread
+    //! @param findings - of its sessions, kept by the caller over a restart; null: of its own
     static WindowMcp start(DocumentStore store, Poster post, OpenDocument open, string version_,
         McpSettings settings, string endpointPath, void delegate(string line) nothrow log, ref UiText failure,
-        uint firstSession = 1, void delegate() nothrow changed = null, AppState state = null)
+        uint firstSession = 1, void delegate() nothrow changed = null, AppState state = null, Findings findings = null)
     {
         import core.time : seconds;
         import mcp.endpoint_file : Endpoint, writeEndpoint;
@@ -427,13 +441,17 @@ final class WindowMcp
         auto storeThread = new WindowStoreThread(post, 5.seconds);
         auto scans = new AgentScans(agentPoolOf(settings.agents));
         McpServer server;
+        SharedWork work;
         try
         {
             auto serverSettings = McpServerSettings(settings.port, settings.token);
             serverSettings.firstSession = firstSession;
             auto logServer = newLogServer(store, storeThread, open, scans, version_);
             logServer.appState = state;
-            server = new McpServer(logServer, serverSettings, log, changed);
+            if (findings !is null)
+                logServer.findings = findings;
+            work = new SharedWork(logServer, changed);
+            server = new McpServer(logServer, work, serverSettings, log, changed);
         }
         catch (McpPortUnavailable e)
         {
@@ -444,7 +462,7 @@ final class WindowMcp
             log("MCP server not started: " ~ e.msg);
             return null;
         }
-        auto mcp = new WindowMcp(storeThread, scans, server, endpointPath);
+        auto mcp = new WindowMcp(storeThread, scans, work, server, endpointPath);
         server.start();
         try
             writeEndpoint(endpointPath, Endpoint(thisProcessID, server.port, settings.token));
@@ -474,6 +492,12 @@ final class WindowMcp
         return _server.summaries;
     }
 
+    //! @returns the logs the investigations of its sessions hold (SharedWork.heldLogs)
+    const(SessionLog)[] heldLogs()
+    {
+        return _work.heldLogs;
+    }
+
     //! @brief Ends the session `number`, as the user asks
     bool end(uint number)
     {
@@ -493,8 +517,8 @@ final class WindowMcp
     }
 
     //! @brief Stops, in the order of «Потоки: правила»: works of other threads refused, the
-    //! sessions ended, the agent scans finished, the endpoint file removed. Once; on the
-    //! window's thread
+    //! sessions ended and the logs let go (SharedWork.end), the agent scans finished, the endpoint file removed. Once;
+    //! on the window's thread
     void stop()
     {
         import mcp.endpoint_file : removeEndpoint;
@@ -504,7 +528,7 @@ final class WindowMcp
             return;
         _stopped = true;
         _storeThread.stop(); // after the event loop nobody would take a posted work
-        _server.stop(); // the sessions end here: their works run at once on this thread
+        _work.end(&_server.stop); // the sessions end here: their works run at once on this thread
         _scans.finish();
         removeEndpoint(_endpointPath, thisProcessID);
     }
@@ -1181,7 +1205,7 @@ unittest
     assert(t.host.forgetSession(1) && parseJSON(t.host.sessionsJson()).array.length == 0);
 }
 
-@("WindowMcpHost: the findings of a session with what finds their reading, its journal of calls; none of no session")
+@("WindowMcpHost: the findings and the logs held of the server, the findings over a restart; the journal of a session")
 unittest
 {
     import mcp.tool_testing : scriptStringInJson;
@@ -1211,11 +1235,11 @@ unittest
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": 1, "records": "[1, 3)", "comment": "here"}}}`).canFind("isError"));
 
-    const found = t.host.findings(1);
+    assert(parseJSON(t.host.heldLogsJson()).array[0]["path"].str == log, "the logs held, of the server");
+    const found = t.host.findings();
     assert(found.length == 1 && found[0].id == 1 && found[0].path == log && found[0].comment == "here"
         && found[0].count == 2 && found[0].records.length == 1 && found[0].records[0].first == 1, found.to!string);
     assert(found[0].choice.id.length && found[0].stamp == fileStamp(log), "what finds the reading again");
-    assert(t.host.findings(7).length == 0, "no such session");
 
     const journal = parseJSON(t.host.journalJson(1)).array;
     assert(journal.length >= 3 && journal[1]["tool"].str == "run_script" && journal[1]["state"].str == "done"
@@ -1234,8 +1258,12 @@ unittest
         ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(other) ~ `);"}}}`);
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": 2, "records": "0", "comment": "there"}}}`).canFind("isError"));
-    const second = t.host.findings(1)[1];
+    const second = t.host.findings()[1];
     assert(second.path == other && second.log == 2 && second.generation == 1, second.to!string);
+
+    t.host.apply(serving("another")); // a new token: restarted
+    assert(t.host.findings().length == 2, "the findings outlive the server");
+    assert(parseJSON(t.host.heldLogsJson()).array.length == 0, "its logs went with it");
 }
 
 @("WindowMcpHost: the sessions of a server restarted stay, ended so; the new ones are numbered on")
@@ -1324,11 +1352,11 @@ unittest
     const taken = post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",`
         ~ ` "arguments": {"investigation": "q", "script": "return openLogById(` ~ tabId.to!string ~ `).id();"}}}`);
     assert(!taken.canFind("isError"), taken);
-    waitFor(() => t.host.sessionsJson().canFind(`"path":"` ~ log));
-    assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the session holds the tab");
+    waitFor(() => t.host.heldLogsJson().canFind(`"path":"` ~ log));
+    assert(parseJSON(t.host.heldLogsJson()).array.length == 1, "the investigation holds the tab");
 
     t.host.share(false);
     assert(!t.state()["sharing"].boolean);
     assert(post(port, id, list).canFind("not shared with you"), "the tabs aren't told");
-    assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the log taken is the session's still");
+    assert(parseJSON(t.host.heldLogsJson()).array.length == 1, "the log taken is the investigation's still");
 }

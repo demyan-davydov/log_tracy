@@ -43,6 +43,13 @@ struct ClientInfo
     string version_;
 }
 
+//! Who a call of a tool comes from, as the tools record it (the investigation it names, the finding it adds)
+struct Caller
+{
+    ClientInfo client; //!< of its request: in `_meta` (stateless), or `initialize` (a legacy session)
+    uint session; //!< the legacy session of its request, as its owner keys it (McpSession); 0: none, a stateless one
+}
+
 //! The hints MCP gives a client about a tool (`annotations`): a client may ask the user
 //! before it calls one that changes something
 struct ToolAnnotations
@@ -113,6 +120,13 @@ struct CallContext
     private JSONValue _request; // the id of the request of the call
     private JSONValue _progressToken; // null if the client asked for no progress
     private Call _call; // null: a call nobody cancels
+    private Caller _caller;
+
+    //! @returns who the call comes from
+    Caller caller() const pure nothrow @nogc
+    {
+        return _caller;
+    }
 
     //! @returns true once the call was cancelled (`notifications/cancelled`, tasks/cancel of the task it became, the
     //!   session ended): nobody wants its answer any more. Any thread
@@ -194,13 +208,18 @@ final class McpSession
     private string _protocolVersion; // agreed in `initialize`; empty before; written under _clientLock
     private Mutex _clientLock;
     private RunningCalls _calls;
+    private uint _key;
 
     //! @param calls - runs the calls of tools (made by the owner, with the tasks they may become); null: on threads
     //!   of their own, no observer, tasks of their own
-    this(ServerInfo server, Tool[] tools, MessageSink sink, RunningCalls calls = null)
+    //! @param key - of this session among the sessions of its server, as its owner keys them: the calls of its legacy
+    //!   requests carry it (Caller.session); not 0
+    this(ServerInfo server, Tool[] tools, MessageSink sink, RunningCalls calls = null, uint key = 1)
     {
         import mcp.mcp_tasks : McpTasks;
 
+        assert(key != 0, "0 is the key of no session");
+        _key = key;
         _server = server;
         _tools = tools;
         _sink = sink;
@@ -454,6 +473,7 @@ final class McpSession
             return;
         context._call = call;
         context._request = id;
+        context._caller = meta.stateless ? Caller(ClientInfo(meta.clientName, meta.clientVersion)) : Caller(client, _key);
         const stateless = meta.stateless;
         _calls.run(call, tool.name, arguments, () {
             import mcp.request_meta : markComplete;
@@ -739,6 +759,32 @@ version (unittest)
     private enum statelessMeta = `"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.345"},
         "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}}`;
+}
+
+@("McpSession: a call knows its caller: the client of initialize and the session's key, or the client of _meta and none")
+unittest
+{
+    import std.json : parseJSON;
+
+    Caller[] seen;
+    Tool who = {
+        name: "who", description: "Who calls",
+        inputSchema: parseJSON(`{"type": "object"}`),
+        run: (const JSONValue arguments, CallContext context) {
+            seen ~= context.caller;
+            return ToolResult("you");
+        },
+    };
+    auto sink = new Collector;
+    auto session = new McpSession(ServerInfo("log-tracy", "1"), [who], sink,
+        new RunningCalls(new McpTasks, toDelegate(&inline)), 7);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18",
+        "clientInfo": {"name": "codex", "version": "0.9"}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "who"}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "who", ` ~ statelessMeta
+        ~ `}}`);
+    session.end();
+    assert(seen == [Caller(ClientInfo("codex", "0.9"), 7), Caller(ClientInfo("claude-code", "2.1.345"), 0)]);
 }
 
 @("McpSession: initialize never agrees on a version of the new era")

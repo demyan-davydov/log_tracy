@@ -1,6 +1,6 @@
-//! InvestigationFields: the fields of the investigations of one session (docs/stories/scripts.md, the plan of
+//! InvestigationFields: the fields of the investigations of a server (docs/stories/scripts.md, the plan of
 //! investigations, stage 1), what the programs of run_script keep between their calls under `investigation.<name>`: one
-//! store for every investigation of a session, so its limits (a number of fields and their bytes) are of the session. A
+//! store for every investigation of a server, so its limits (a number of fields and their bytes) are of the server. A
 //! run commits all it wrote at once (commit), checked against the versions of the fields it read or wrote blind: a
 //! field another run changed meanwhile refuses the whole commit, and so does a limit or an investigation let go;
 //! nothing is dropped to make room. Each value is kept packed (ScriptResult.packed: an array or an object of plain
@@ -53,12 +53,12 @@ struct Released
     size_t bytes;
 }
 
-//! @brief The fields of the investigations of one session. Thread-safe
+//! @brief The fields of the investigations of a server. Thread-safe
 final class InvestigationFields
 {
     import core.sync.mutex : Mutex;
 
-    //! The most fields of a session and bytes of them, unless told otherwise (first guesses, to be tuned)
+    //! The most fields of a server and bytes of them, unless told otherwise (first guesses, to be tuned)
     enum size_t defaultFields = 100, defaultBytes = 64 << 20;
 
     private Mutex _lock;
@@ -144,7 +144,7 @@ final class InvestigationFields
 
     //! @brief Applies the writes of `commit` to `investigation` at once, if every version it saw is still the field's,
     //!   the
-    //! investigation is not let go and the fields of the session fit their limits after them, or take no more than
+    //! investigation is not let go and the fields of the server fit their limits after them, or take no more than
     //! before; else changes nothing. Each value is kept packed (ScriptResult.packed: arrays and objects of plain values
     //! as JSON) and weighed so. Judged before the values of the engine are copied and again after: a big table takes a
     //! while to copy, outside the lock, and none is copied to be refused (packing writes JSON of plain values alone,

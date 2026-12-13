@@ -600,7 +600,7 @@ const panes = new Map();
 // The content of the MCP Server page: one for the window, in the panel shown
 const mcpPage = new McpPage({
     openSettings: () => openSettingsAction("mcp"),
-    goToFinding: (number, id, record) => goToFinding(number, id, record),
+    goToFinding: (id, record) => goToFinding(id, record),
 });
 
 // A jump to a record of a finding of an AI session not done yet: { docId,
@@ -609,11 +609,11 @@ const mcpPage = new McpPage({
 // drops it (docs/stories/mcp.md, «Этап 10»)
 let pendingJump = null;
 
-// Goes to the record `record` (null: the first one left) of the finding `id` of the MCP session `number`:
+// Goes to the record `record` (null: the first one left) of the finding `id` of the MCP server:
 // the tab of its log is shown (its file opened in the finding's format if no
 // tab has it), the bottom panel stays on the MCP Server page
-function goToFinding(number, id, record) {
-    const result = backend.goToMcpFinding(number, id);
+function goToFinding(id, record) {
+    const result = backend.goToMcpFinding(id);
     const owner = () => mcpPage.findingElement(id) ?? mcpPage.root;
     if (result.refused) {
         mcpPage.update(); // the finding greyed, why said under it
