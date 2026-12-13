@@ -272,7 +272,8 @@ final class McpTasks
         JSONValue fields = ["taskId": id];
         fields["status"] = statusText(task.status);
         fields["createdAt"] = wallTimeText(task.createdAt);
-        fields["lastUpdatedAt"] = wallTimeText(task.updatedAt);
+        // while it works, its statusMessage is of `now` ("12 s so far"), and so is its update; once ended, its end
+        fields["lastUpdatedAt"] = wallTimeText(task.ended ? task.updatedAt : task.createdAt + (now - task.created));
         // counted from its creation: while the call runs up to the end of its limit (or now, past it), then the
         // time it is kept
         const until = task.ended ? task.endedAt : later(task.started + task.limit, now);
@@ -370,7 +371,8 @@ unittest
     const task = tasks.get(id, t0 + 11.seconds);
     assert(task["taskId"].str == id && task["status"].str == "working", task.toString);
     assert(task["createdAt"].str == "2026-12-13T10:00:00.000+00:00");
-    assert(task["lastUpdatedAt"].str == task["createdAt"].str);
+    assert(task["lastUpdatedAt"].str == "2026-12-13T10:00:01.000+00:00",
+        "while it works its statusMessage is of the moment asked, and so is its update: " ~ task.toString);
     assert(task["ttlMs"].integer == (10.minutes - 10.seconds + trial.keep).total!"msecs",
         "the call may run to its limit, then its result is kept: " ~ task.toString);
     assert(task["pollIntervalMs"].integer == 2000);
