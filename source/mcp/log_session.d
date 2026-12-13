@@ -197,8 +197,8 @@ final class LogSession
         }
     }
 
-    // The sink of the session with its status kept: the client is told once `initialize` is
-    // answered
+    // The sink of the session with its status kept: the client is told once it is known (`initialize` answered, or
+    // a request of the new era read)
     private static final class StatusSink : MessageSink
     {
         private MessageSink _sink;
@@ -215,7 +215,7 @@ final class LogSession
             _sink.send(message, request, answers);
             if (!answers)
                 return;
-            if (!_owner._clientTold && _owner._session !is null && _owner._session.initialized)
+            if (!_owner._clientTold && _owner._session !is null && _owner._session.clientKnown)
             {
                 _owner._clientTold = true;
                 const client = _owner._session.client;
@@ -432,6 +432,39 @@ unittest
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
     assert(names == ["add_finding", "close_log", "close_task", "create_task", "list_findings", "list_tabs",
         "list_tasks", "remove_finding", "run_script"], names.to!string);
+}
+
+@("LogSession: its status names the client of a request of the new era, without initialize")
+unittest
+{
+    import domain.document : Document;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
+    import mcp.session_status : SessionStatus;
+    import mcp.store_thread : DirectStoreThread;
+    import std.datetime.systime : Clock;
+    import std.datetime.timezone : UTC;
+
+    static final class Sink : MessageSink
+    {
+        void send(string message, const JSONValue request, bool answers)
+        {
+        }
+    }
+
+    auto store = new DocumentStore;
+    auto scans = new AgentScans(1);
+    scope (exit)
+        scans.finish();
+    auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "/home/u", UTC());
+    auto status = new SessionStatus(1, Clock.currTime, () nothrow {});
+    auto session = new LogSession(server, new Sink, (void delegate() call) { call(); }, status);
+    scope (exit)
+        session.end();
+    session.receive(`{"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": {"_meta": {`
+        ~ `"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {},`
+        ~ ` "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.345"}}}}`);
+    assert(status.summary.client == "claude-code" && status.summary.clientVersion == "2.1.345", status.summary.client);
 }
 
 @("LogSession: its status follows it: the client, the logs it holds, its findings, the calls running")

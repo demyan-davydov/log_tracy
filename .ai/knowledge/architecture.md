@@ -481,7 +481,10 @@ ptable  ←  ptable_text  ←  ui
   in a field like a set and read again (`operations.rebound`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
-  surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
+  surrogate pair of a program string as U+FFFD) that knows no transport and speaks both eras of the protocol (a
+  session agreed by `initialize`, or a request of revision 2026-07-28 served alone: its version, client and
+  capabilities in `_meta`, read and checked by `mcp/request_meta`, which also writes the answer to server/discover and marks the
+  results; `docs/stories/mcp-stateless.md`), and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
   (`SessionLogs`: each log with the tasks that hold it, let go once the task is closed and no run of it goes on,
   `SessionLogs.release`, or one log of an open task by `close_log`, `SessionLogs.releaseOne`; both called by

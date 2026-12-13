@@ -156,7 +156,7 @@ final class StreamableHttp
     private void post(ref const HttpRequest request, HttpReply reply)
     {
         import mcp.json_rpc : ErrorCode, Message, MessageException, MessageKind, parseMessage;
-        import mcp.session : protocolVersions;
+        import mcp.session : legacyProtocolVersions;
         import std.algorithm.searching : canFind;
         import std.format : format;
 
@@ -168,9 +168,9 @@ final class StreamableHttp
 
         // Before a session starts: a version refused starts none
         const version_ = request.header("mcp-protocol-version");
-        if (version_.length && !protocolVersions.canFind(version_))
+        if (version_.length && !legacyProtocolVersions.canFind(version_))
             return refuse(reply, 400, format!"unknown MCP-Protocol-Version %s; the server speaks: %-(%s, %)"(version_,
-                    protocolVersions));
+                    legacyProtocolVersions));
 
         const sessionId = request.header("mcp-session-id");
         HttpSession session;

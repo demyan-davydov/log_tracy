@@ -8,8 +8,8 @@ import mcp.call_journal : TaskStep;
 import mcp.json_rpc : ErrorCode, Message;
 import std.json : JSONValue;
 
-//! The versions of the protocol this server speaks, the latest first
-immutable string[] protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+public import mcp.request_meta : legacyProtocolVersions, statelessProtocolVersions;
+import mcp.request_meta : RequestMeta;
 
 //! Where a session sends its messages (responses, notifications), each one a text. Its
 //! implementation is the transport's; it may be called from any thread
@@ -251,6 +251,12 @@ final class McpSession
         return _protocolVersion.length != 0;
     }
 
+    //! @returns true once the client said who it is: `initialize` answered, or a request of the new era read
+    bool clientKnown() const
+    {
+        return initialized || _client != ClientInfo.init;
+    }
+
     //! @returns the client, as it told in `initialize`
     ClientInfo client() const pure nothrow @nogc
     {
@@ -288,13 +294,21 @@ final class McpSession
         case MessageKind.response:
             return; // the server sends no requests yet
         case MessageKind.request:
+            import mcp.request_meta : isStateless, MetaException, requestMeta;
+
             string response;
             try
             {
-                if (message.method == "tools/call" && initialized)
-                    return startToolCall(message); // answered by the call
-                response = responseText(message.id, answer(message));
+                // A request of the new era is served alone, whatever came before it: no session to agree on
+                const stateless = isStateless(message.params);
+                if (stateless)
+                    noteClient(requestMeta(message.params));
+                if (message.method == "tools/call" && (stateless || initialized))
+                    return startToolCall(message, stateless); // answered by the call
+                response = responseText(message.id, stateless ? statelessAnswer(message) : answer(message));
             }
+            catch (MetaException e)
+                response = errorText(message.id, e.code, e.msg, e.data);
             catch (RequestException e)
                 response = errorText(message.id, e.code, e.msg);
             catch (Exception e) // a bug of the server, or a result JSON can't hold (NaN): the request is still answered
@@ -326,6 +340,35 @@ final class McpSession
         }
     }
 
+    // The result of a request of the new era but tools/call, or a RequestException for its error response
+    private JSONValue statelessAnswer(ref const Message request)
+    {
+        import mcp.request_meta : discoverResult, markCacheable, markComplete;
+
+        switch (request.method)
+        {
+        case "server/discover":
+            return discoverResult(_server.name, _server.version_, _server.instructions);
+        case "tools/list":
+            auto result = listTools();
+            markCacheable(result);
+            markComplete(result, _server.name, _server.version_);
+            return result;
+        default: // ping, logging/setLevel and initialize too: the new era has none of them
+            throw new RequestException(ErrorCode.methodNotFound, "Method not found in protocol version "
+                ~ statelessProtocolVersions[0] ~ ": " ~ request.method);
+        }
+    }
+
+    // The client a request of the new era names, kept if none is known yet: what the user sees of the session
+    // doesn't change with every request
+    private void noteClient(in RequestMeta meta)
+    {
+        synchronized (_lock)
+            if (!clientKnown)
+                _client = ClientInfo(meta.clientName, meta.clientVersion);
+    }
+
     private JSONValue initialize(const JSONValue params)
     {
         import std.algorithm.searching : canFind;
@@ -333,7 +376,7 @@ final class McpSession
         const asked = stringOf(params, "protocolVersion");
         if (asked.length == 0)
             throw new RequestException(ErrorCode.invalidParams, "initialize needs the protocolVersion of the client");
-        _protocolVersion = protocolVersions.canFind(asked) ? asked : protocolVersions[0];
+        _protocolVersion = legacyProtocolVersions.canFind(asked) ? asked : legacyProtocolVersions[0];
         if (const info = memberOf(params, "clientInfo"))
             _client = ClientInfo(stringOf(*info, "name"), stringOf(*info, "version"));
 
@@ -368,9 +411,9 @@ final class McpSession
         return JSONValue(["tools": tools]);
     }
 
-    // Starts a call of a tool apart; its answer is sent once it returns, unless cancelled.
-    // Throws RequestException for a wrong call, answered here
-    private void startToolCall(ref const Message request)
+    // Starts a call of a tool apart; its answer is sent once it returns, unless cancelled; of the new era
+    // (`stateless`), marked complete. Throws RequestException for a wrong call, answered here
+    private void startToolCall(ref const Message request, bool stateless)
     {
         import core.atomic : atomicLoad;
         import mcp.json_rpc : errorText, responseText;
@@ -409,6 +452,7 @@ final class McpSession
             countOut(); // the call didn't start
         _startCall(() {
             import mcp.call_journal : CallState;
+            import mcp.request_meta : markComplete;
 
             scope (exit)
                 countOut(); // whatever happens, an Error too: end() waits for it
@@ -417,7 +461,12 @@ final class McpSession
             string response;
             ToolResult result;
             try
-                response = responseText(id, callTool(tool, arguments, context, result));
+            {
+                auto answer = callTool(tool, arguments, context, result);
+                if (stateless)
+                    markComplete(answer, _server.name, _server.version_);
+                response = responseText(id, answer);
+            }
             catch (Exception e) // a result JSON can't hold (NaN), a bug of the server
             {
                 result = ToolResult("Internal error of the server: " ~ e.msg, JSONValue(null), true);
@@ -685,7 +734,7 @@ unittest
     auto session = testSession(sink);
     session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01",
         "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}}}`);
-    assert(sink.take()[0]["result"]["protocolVersion"].str == protocolVersions[0]);
+    assert(sink.take()[0]["result"]["protocolVersion"].str == legacyProtocolVersions[0]);
 }
 
 @("McpSession: before initialize only ping is answered")
@@ -701,6 +750,162 @@ unittest
     assert(sent.length == 2);
     assert(sent[0]["id"].integer == 1 && sent[0]["error"]["code"].integer == ErrorCode.invalidRequest);
     assert(sent[1]["id"].integer == 2 && sent[1]["result"].object.length == 0);
+}
+
+version (unittest)
+{
+    // The _meta of a request of revision 2026-07-28, as Claude Code 2.1.345 sends it
+    private enum statelessMeta = `"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.345"},
+        "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}}`;
+}
+
+@("McpSession: initialize never agrees on a version of the new era")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2026-07-28",
+        "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}}}`);
+    assert(sink.take()[0]["result"]["protocolVersion"].str == "2025-11-25");
+}
+
+@("McpSession: server/discover of the new era is answered without initialize")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": {`
+        ~ statelessMeta ~ `}}`);
+    auto sent = sink.take();
+    assert(sent.length == 1 && sent[0]["id"].str == "server-discover-probe-1", sent.length ? sent[0].toString : "");
+    auto result = sent[0]["result"];
+    assert(result["resultType"].str == "complete" && result["supportedVersions"][0].str == "2026-07-28");
+    assert(result["instructions"].str == "Logs by number.");
+    assert(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"].str == "log-tracy");
+    assert(!session.initialized, "no session was agreed");
+}
+
+@("McpSession: server/discover without _meta is a request of a legacy session: refused before initialize")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}`);
+    assert(sink.take()[0]["error"]["code"].integer == ErrorCode.invalidRequest);
+}
+
+@("McpSession: tools/list of the new era is complete, says how long to keep it, names the server")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {` ~ statelessMeta ~ `}}`);
+    auto result = sink.take()[0]["result"];
+    assert(result["tools"].array.length == 3 && result["tools"][0]["name"].str == "echo");
+    assert(result["resultType"].str == "complete");
+    assert(result["ttlMs"].integer > 0 && result["cacheScope"].str == "private");
+    assert(result["_meta"]["io.modelcontextprotocol/serverInfo"]["version"].str == "1.2.3");
+}
+
+@("McpSession: tools/call of the new era is answered complete, with its progress, without initialize")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "echo",
+        "arguments": {"text": "hi"}, "_meta": {"progressToken": "p", "io.modelcontextprotocol/protocolVersion":
+        "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}}`);
+    auto sent = sink.take();
+    assert(sent.length == 2, "the progress, the answer");
+    assert(sent[0]["method"].str == "notifications/progress" && sent[0]["params"]["progressToken"].str == "p");
+    auto result = sent[1]["result"];
+    assert(result["resultType"].str == "complete" && result["content"][0]["text"].str == "said: hi");
+    assert(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"].str == "log-tracy");
+}
+
+@("McpSession: a tool that failed answers complete too, marked an error")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "echo",
+        "arguments": {"text": "fail"}, ` ~ statelessMeta ~ `}}`);
+    auto result = sink.take()[0]["result"];
+    assert(result["isError"].boolean && result["resultType"].str == "complete");
+}
+
+@("McpSession: the answers of a legacy session carry nothing of the new era")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {}}}`);
+    foreach (sent; sink.take())
+        assert("resultType" !in sent["result"].object && "_meta" !in sent["result"].object, sent.toString);
+}
+
+@("McpSession: a request of a version it doesn't speak is refused with the versions it speaks")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {}}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {}}}}`);
+    foreach (sent; sink.take(2))
+    {
+        assert(sent["error"]["code"].integer == ErrorCode.unsupportedProtocolVersion, sent.toString);
+        assert(sent["error"]["data"]["supported"][0].str == "2026-07-28" && sent["error"]["data"]["requested"].str
+            == "1900-01-01");
+    }
+}
+
+@("McpSession: ping, logging/setLevel and initialize are not of the new era")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    foreach (i, method; ["ping", "logging/setLevel", "initialize"])
+        session.receive(`{"jsonrpc": "2.0", "id": ` ~ (cast(char)('0' + i)) ~ `, "method": "` ~ method ~ `", "params": {`
+            ~ statelessMeta ~ `}}`);
+    auto sent = sink.take();
+    assert(sent.length == 3);
+    foreach (answer; sent)
+        assert(answer["error"]["code"].integer == ErrorCode.methodNotFound, answer.toString);
+    assert(!session.initialized);
+}
+
+@("McpSession: the client of the new era is known from its first request")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    assert(!session.clientKnown);
+    session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "server/discover", "params": {` ~ statelessMeta ~ `}}`);
+    assert(session.clientKnown && session.client == ClientInfo("claude-code", "2.1.345"));
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": {"name": "other", "version": "9"}}}}`);
+    assert(session.client.name == "claude-code", "the first one stays: what the user sees doesn't flicker");
+}
+
+@("McpSession: the client of a legacy session is known once initialize is answered")
+unittest
+{
+    auto sink = new Collector;
+    auto session = testSession(sink);
+    initialize(session, sink);
+    assert(session.clientKnown && session.client.name == "claude-code");
 }
 
 @("McpSession: tools/list gives every tool with its schemas and hints")
