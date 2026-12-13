@@ -1,14 +1,16 @@
-//! McpSession: one MCP connection, from `initialize` to its end, over a stream of messages.
-//! It takes each message received as text and sends what it answers to a MessageSink: it
-//! knows no transport (stdio, HTTP, a socket of the window). It negotiates the protocol,
-//! lists its tools and calls them; what a tool does is the tool's (a Tool of its registry).
+//! McpSession: one MCP session over a stream of messages: of one client, from `initialize` to
+//! its end, or of the stateless requests (revision 2026-07-28, served without `initialize`) a
+//! transport hands it, of any number of clients, their ids told apart by the transport (they
+//! key the calls running). It takes each message received as text and sends what it answers to
+//! a MessageSink: it knows no transport (stdio, HTTP, a socket of the window). It negotiates the
+//! protocol, lists its tools and calls them; what a tool does is the tool's (a Tool of its registry).
 module mcp.session;
 
 import mcp.call_journal : TaskStep;
-import mcp.json_rpc : ErrorCode, Message;
+import mcp.json_rpc : ErrorCode, Message, RequestError;
 import std.json : JSONValue;
 
-public import mcp.request_meta : legacyProtocolVersions, statelessProtocolVersions;
+import mcp.request_meta : legacyProtocolVersions, statelessProtocolVersions;
 import mcp.request_meta : RequestMeta;
 
 //! Where a session sends its messages (responses, notifications), each one a text. Its
@@ -31,7 +33,7 @@ struct ServerInfo
     string instructions; // for the model: how to use the tools; empty for none
 }
 
-//! What a client told about itself in `initialize`
+//! What a client told about itself: in `initialize`, or in `_meta` of a stateless request
 struct ClientInfo
 {
     string name;
@@ -188,7 +190,7 @@ interface CallObserver
     void callEnded(string key, CallState state, string error);
 }
 
-//! @brief One MCP session: give it every message received, in order (`receive`), on one
+//! @brief One MCP session (see the module): give it every message received, in order (`receive`), on one
 //! thread; it sends its answers to the sink. A call of a tool runs apart (StartCall) and its
 //! answer is sent from there: the session goes on reading messages, so a call can be
 //! cancelled (`notifications/cancelled`), and other requests are answered meanwhile. end()
@@ -201,10 +203,10 @@ final class McpSession
     private ServerInfo _server;
     private Tool[] _tools;
     private MessageSink _sink;
-    private ClientInfo _client;
+    private ClientInfo _client; // under _lock: read by the calls, written by receive()
     private string _protocolVersion; // agreed in `initialize`; empty before
     private StartCall _startCall;
-    private Mutex _lock; // over _calls and _ended: the calls end on their own threads
+    private Mutex _lock; // over _calls, _ended and _client: the calls end on their own threads
     private Condition _callEnded;
     private Call[string] _calls; // running, by the text of their request id
     private bool _ended;
@@ -251,16 +253,27 @@ final class McpSession
         return _protocolVersion.length != 0;
     }
 
-    //! @returns true once the client said who it is: `initialize` answered, or a request of the new era read
+    //! @returns true once the client said who it is: `initialize` answered, or a stateless request that named its
+    //!   client read. Any thread
     bool clientKnown() const
     {
-        return initialized || _client != ClientInfo.init;
+        synchronized (_lock)
+            return clientKnownLocked;
     }
 
-    //! @returns the client, as it told in `initialize`
-    ClientInfo client() const pure nothrow @nogc
+    //! @returns the first client known: the one `initialize` named, or the first a stateless request named; the
+    //!   requests after it don't change it (a session over HTTP serves the stateless requests of every client). Any
+    //!   thread
+    ClientInfo client() const
     {
-        return _client;
+        synchronized (_lock)
+            return _client;
+    }
+
+    // clientKnown, _lock held
+    private bool clientKnownLocked() const pure nothrow @nogc
+    {
+        return initialized || _client != ClientInfo.init;
     }
 
     //! @returns the version of the protocol agreed in `initialize`; empty before
@@ -294,23 +307,21 @@ final class McpSession
         case MessageKind.response:
             return; // the server sends no requests yet
         case MessageKind.request:
-            import mcp.request_meta : isStateless, MetaException, requestMeta;
+            import mcp.request_meta : isStateless, requestMeta;
 
             string response;
             try
             {
-                // A request of the new era is served alone, whatever came before it: no session to agree on
-                const stateless = isStateless(message.params);
-                if (stateless)
-                    noteClient(requestMeta(message.params));
-                if (message.method == "tools/call" && (stateless || initialized))
-                    return startToolCall(message, stateless); // answered by the call
-                response = responseText(message.id, stateless ? statelessAnswer(message) : answer(message));
+                // A stateless request is served alone, whatever came before it: no session to agree on
+                const meta = isStateless(message.params) ? requestMeta(message.params) : RequestMeta.init;
+                if (meta.stateless)
+                    noteClient(meta);
+                if (message.method == "tools/call" && (meta.stateless || initialized))
+                    return startToolCall(message, meta); // answered by the call
+                response = responseText(message.id, meta.stateless ? statelessAnswer(message) : answer(message));
             }
-            catch (MetaException e)
+            catch (RequestError e)
                 response = errorText(message.id, e.code, e.msg, e.data);
-            catch (RequestException e)
-                response = errorText(message.id, e.code, e.msg);
             catch (Exception e) // a bug of the server, or a result JSON can't hold (NaN): the request is still answered
                 response = errorText(message.id, ErrorCode.internalError, "Internal error of the server: " ~ e.msg);
             _sink.send(response, message.id, true);
@@ -318,7 +329,7 @@ final class McpSession
         }
     }
 
-    // The result of a request, or a RequestException for its error response
+    // The result of a request, or a RequestError for its error response
     private JSONValue answer(ref const Message request)
     {
         if (request.method == "ping")
@@ -326,21 +337,21 @@ final class McpSession
         if (request.method == "initialize")
         {
             if (initialized)
-                throw new RequestException(ErrorCode.invalidRequest, "Already initialized: a session is initialized once");
+                throw new RequestError(ErrorCode.invalidRequest, "Already initialized: a session is initialized once");
             return initialize(request.params);
         }
         if (!initialized)
-            throw new RequestException(ErrorCode.invalidRequest, "Server not initialized: send initialize first");
+            throw new RequestError(ErrorCode.invalidRequest, "Server not initialized: send initialize first");
         switch (request.method)
         {
         case "tools/list":
             return listTools();
         default:
-            throw new RequestException(ErrorCode.methodNotFound, "Method not found: " ~ request.method);
+            throw new RequestError(ErrorCode.methodNotFound, "Method not found: " ~ request.method);
         }
     }
 
-    // The result of a request of the new era but tools/call, or a RequestException for its error response
+    // The result of a stateless request but tools/call, or a RequestError for its error response
     private JSONValue statelessAnswer(ref const Message request)
     {
         import mcp.request_meta : discoverResult, markCacheable, markComplete;
@@ -355,17 +366,17 @@ final class McpSession
             markComplete(result, _server.name, _server.version_);
             return result;
         default: // ping, logging/setLevel and initialize too: the new era has none of them
-            throw new RequestException(ErrorCode.methodNotFound, "Method not found in protocol version "
+            throw new RequestError(ErrorCode.methodNotFound, "Method not found in protocol version "
                 ~ statelessProtocolVersions[0] ~ ": " ~ request.method);
         }
     }
 
-    // The client a request of the new era names, kept if none is known yet: what the user sees of the session
+    // The client a stateless request names, kept if none is known yet: what the user sees of the session
     // doesn't change with every request
     private void noteClient(in RequestMeta meta)
     {
         synchronized (_lock)
-            if (!clientKnown)
+            if (!clientKnownLocked)
                 _client = ClientInfo(meta.clientName, meta.clientVersion);
     }
 
@@ -375,10 +386,13 @@ final class McpSession
 
         const asked = stringOf(params, "protocolVersion");
         if (asked.length == 0)
-            throw new RequestException(ErrorCode.invalidParams, "initialize needs the protocolVersion of the client");
-        _protocolVersion = legacyProtocolVersions.canFind(asked) ? asked : legacyProtocolVersions[0];
-        if (const info = memberOf(params, "clientInfo"))
-            _client = ClientInfo(stringOf(*info, "name"), stringOf(*info, "version"));
+            throw new RequestError(ErrorCode.invalidParams, "initialize needs the protocolVersion of the client");
+        synchronized (_lock)
+        {
+            _protocolVersion = legacyProtocolVersions.canFind(asked) ? asked : legacyProtocolVersions[0];
+            if (const info = memberOf(params, "clientInfo"))
+                _client = ClientInfo(stringOf(*info, "name"), stringOf(*info, "version"));
+        }
 
         JSONValue result = ["protocolVersion": _protocolVersion];
         result["capabilities"] = ["tools": ["listChanged": false]];
@@ -411,9 +425,10 @@ final class McpSession
         return JSONValue(["tools": tools]);
     }
 
-    // Starts a call of a tool apart; its answer is sent once it returns, unless cancelled; of the new era
-    // (`stateless`), marked complete. Throws RequestException for a wrong call, answered here
-    private void startToolCall(ref const Message request, bool stateless)
+    // Starts a call of a tool apart; its answer is sent once it returns, unless cancelled; that of a stateless request
+    // (`meta` read from it; RequestMeta.init for a request of a legacy session) marked complete. Throws RequestError for
+    // a wrong call, answered here
+    private void startToolCall(ref const Message request, in RequestMeta meta)
     {
         import core.atomic : atomicLoad;
         import mcp.json_rpc : errorText, responseText;
@@ -428,7 +443,7 @@ final class McpSession
             if (_ended) // ended since receive() looked: end() won't wait for it
                 return;
             if (key in _calls)
-                throw new RequestException(ErrorCode.invalidRequest, "A request with the id " ~ key ~ " is still running");
+                throw new RequestError(ErrorCode.invalidRequest, "A request with the id " ~ key ~ " is still running");
             _calls[key] = call;
         }
         // In a cleanup: plain calls only (ldc for Windows breaks on a synchronized block there)
@@ -446,6 +461,7 @@ final class McpSession
         }
 
         context._call = call;
+        const stateless = meta.stateless;
         JSONValue id = request.id;
         context._request = id;
         scope (failure)
@@ -490,13 +506,13 @@ final class McpSession
                 atomicStore(call.cancelled, true);
     }
 
-    // The tool a call names, and its context; throws RequestException for a wrong one
+    // The tool a call names, and its context; throws RequestError for a wrong one
     private const(Tool)* toolOf(const JSONValue params, ref CallContext context)
     {
         const name = stringOf(params, "name");
         const tool = toolNamed(name);
         if (!tool)
-            throw new RequestException(ErrorCode.invalidParams, name.length ? "Unknown tool: " ~ name : "Missing the tool name");
+            throw new RequestError(ErrorCode.invalidParams, name.length ? "Unknown tool: " ~ name : "Missing the tool name");
         context._sink = _sink;
         if (const meta = memberOf(params, "_meta"))
             if (const token = memberOf(*meta, "progressToken"))
@@ -513,7 +529,7 @@ final class McpSession
         if (const given = memberOf(params, "arguments"))
         {
             if (given.type != JSONType.object)
-                throw new RequestException(ErrorCode.invalidParams, "The arguments of a tool are an object");
+                throw new RequestError(ErrorCode.invalidParams, "The arguments of a tool are an object");
             arguments = *given;
         }
         return arguments;
@@ -550,18 +566,6 @@ final class McpSession
             if (tool.name == name)
                 return &tool;
         return null;
-    }
-}
-
-// The error response of a request
-private class RequestException : Exception
-{
-    ErrorCode code;
-
-    this(ErrorCode code, string msg, string file = __FILE__, size_t line = __LINE__) @safe
-    {
-        super(msg, file, line);
-        this.code = code;
     }
 }
 

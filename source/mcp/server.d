@@ -57,7 +57,7 @@ final class McpServer
     this(LogServer server, McpServerSettings settings, void delegate(string line) nothrow log = null,
         void delegate() nothrow changed = null)
     {
-        import mcp.http_transport : Served;
+        import mcp.http_session : Served;
         import mcp.log_session : LogSession;
         import mcp.session : MessageSink;
         import std.socket : SocketException;

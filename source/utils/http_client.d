@@ -317,8 +317,9 @@ unittest
     import core.time : MonoTime, msecs, seconds;
     import std.exception : collectException;
 
-    shared bool sawGone, served;
+    shared bool reached, sawGone, served;
     auto server = serving((ref const HttpRequest request, HttpReply reply) {
+        atomicStore(reached, true);
         const deadline = MonoTime.currTime + 3.seconds;
         while (!reply.clientGone() && MonoTime.currTime < deadline)
             Thread.sleep(1.msecs);
@@ -336,9 +337,9 @@ unittest
     });
     call.start();
     const deadline = MonoTime.currTime + 3.seconds;
-    while (!atomicLoad(opened) && MonoTime.currTime < deadline)
+    while (!atomicLoad(reached) && MonoTime.currTime < deadline) // the request sent: the call waits for its response
         Thread.sleep(1.msecs);
-    Thread.sleep(20.msecs); // the call waits for its response
+    assert(atomicLoad(opened));
     abort();
     call.join();
     assert(failed !is null, "the call ended without a response");

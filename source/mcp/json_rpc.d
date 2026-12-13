@@ -19,6 +19,21 @@ enum ErrorCode : int
     unsupportedProtocolVersion = -32_022, // data: the versions the server speaks, the one asked
 }
 
+//! Thrown for a request that can't be served: the error to answer it with
+class RequestError : Exception
+{
+    ErrorCode code;
+    JSONValue data; // what the error tells besides its message; null for none
+
+    this(ErrorCode code, string msg, JSONValue data = JSONValue(null), string file = __FILE__, size_t line = __LINE__)
+        @safe
+    {
+        super(msg, file, line);
+        this.code = code;
+        this.data = data;
+    }
+}
+
 //! What a message is
 enum MessageKind : ubyte
 {

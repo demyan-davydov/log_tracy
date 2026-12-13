@@ -350,9 +350,10 @@ unittest
     import core.time : MonoTime, msecs, seconds;
     import std.socket : InternetAddress, TcpSocket;
 
-    shared bool goneAtFirst = true, goneLater, served;
+    shared bool goneAtFirst = true, looked, goneLater, served;
     auto server = new HttpServer(0, (ref const HttpRequest request, HttpReply reply) {
         atomicStore(goneAtFirst, reply.clientGone());
+        atomicStore(looked, true);
         const deadline = MonoTime.currTime + 3.seconds;
         while (!reply.clientGone() && MonoTime.currTime < deadline)
             Thread.sleep(1.msecs);
@@ -364,9 +365,10 @@ unittest
         server.stop();
     auto client = new TcpSocket(new InternetAddress("127.0.0.1", server.port));
     client.send("POST /mcp HTTP/1.1\r\nContent-Length: 2\r\n\r\nhi");
-    Thread.sleep(50.msecs); // the handler looks while the client waits
-    client.close();
     const deadline = MonoTime.currTime + 5.seconds;
+    while (!atomicLoad(looked) && MonoTime.currTime < deadline) // the handler looks while the client waits
+        Thread.sleep(1.msecs);
+    client.close();
     while (!atomicLoad(served) && MonoTime.currTime < deadline)
         Thread.sleep(1.msecs);
     assert(!atomicLoad(goneAtFirst), "the client waits for its answer");

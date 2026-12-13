@@ -3,7 +3,9 @@
 //! over them, what the user sees of it (SessionStatus: kept up to date here, from the threads
 //! of its calls), and the one place that ends them in order (docs/stories/mcp.md, «Потоки:
 //! правила»). Whoever owns a connection (the window, an adapter of a transport) makes one
-//! per connection and ends it.
+//! per connection and ends it; over HTTP one serves the stateless requests of every client
+//! (mcp/http_stateless), its logs, findings and tasks shared by them
+//! (docs/stories/mcp-stateless.md).
 module mcp.log_session;
 
 import domain.document_store : DocumentStore;
@@ -87,7 +89,7 @@ final class LogSession
     private Findings _findings;
     private ScriptTasks _tasks;
     private SessionStatus _status; // null: none kept
-    private bool _clientTold; // to _status
+    private shared bool _clientTold; // to _status; the calls answer on threads of their own
 
     //! @param startCall - how a call of a tool runs apart; null: a thread of its own
     //! @param status - kept up to date with the session; null: none
@@ -215,9 +217,11 @@ final class LogSession
             _sink.send(message, request, answers);
             if (!answers)
                 return;
-            if (!_owner._clientTold && _owner._session !is null && _owner._session.clientKnown)
+            import core.atomic : atomicLoad, cas;
+
+            if (!atomicLoad(_owner._clientTold) && _owner._session !is null && _owner._session.clientKnown
+                && cas(&_owner._clientTold, false, true))
             {
-                _owner._clientTold = true;
                 const client = _owner._session.client;
                 _owner._status.client(client.name, client.version_);
             }

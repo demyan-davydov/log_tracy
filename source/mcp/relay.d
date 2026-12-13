@@ -6,10 +6,10 @@
 //! POST of its own, so a long search doesn't hold the others. The session ended by the
 //! window (it restarted) or the token refused (it changed) ends the relay: the client
 //! starts the server again. The end of the input waits for the requests going on, then
-//! ends the session. A request of revision 2026-07-28 (its version in `_meta`) has no session: it goes apart, its
-//! headers saying its version, method and tool; the client's cancel of it closes its connection; a window gone or
-//! restarted (its token changed) is looked for anew and the request sent there, the relay going on
-//! (docs/stories/mcp-stateless.md).
+//! ends the session. A stateless request (revision 2026-07-28, its version in `_meta`) has no session: it goes apart,
+//! its headers saying its version, method and tool; the client's cancel of it, or the end of the input, closes its
+//! connection; a window gone or restarted (its token changed) is looked for anew and the request sent there, the
+//! relay going on (docs/stories/mcp-stateless.md).
 module mcp.relay;
 
 import mcp.endpoint_file : Endpoint;
@@ -19,7 +19,7 @@ import std.stdio : File;
 //! `output`, until the input ends or the window can't serve any more
 //! @param log - a line on what ends the relay or a message the window refused, from any
 //!   thread; what it throws is dropped; null: none
-//! @param refind - finds the window anew (its endpoint file), for a request of the new era that found it gone or
+//! @param refind - finds the window anew (its endpoint file), for a stateless request that found it gone or
 //!   its token changed; null: none is looked for
 //! @returns the exit code: 0 the input ended, 1 the window doesn't answer, ended the
 //!   session or refused the token
@@ -109,7 +109,7 @@ private final class Relay
                 return;
             if (message.method == "notifications/cancelled" && message.params.type == JSONType.object)
                 if (const id = "requestId" in message.params)
-                    if (_cancels.cancel(id.toString)) // of the new era: its connection closed is the cancel
+                    if (_cancels.cancel(id.toString) == CancelBy.closedConnection)
                         return;
             if (stateless)
                 _cancels.begin(message.id.toString);
@@ -134,7 +134,8 @@ private final class Relay
         post(line, message);
     }
 
-    // The input ended: once the requests going on are answered, the session ends
+    // The input ended: the stateless requests going on are cancelled (their connections closed); once the others
+    // are answered, the session ends
     void inputEnded() nothrow
     {
         import utils.http_client : httpCall;
@@ -142,6 +143,7 @@ private final class Relay
         string session;
         try
         {
+            _cancels.cancelAll();
             synchronized (_lock)
             {
                 while (_going > 0 && !_ended)
@@ -241,10 +243,10 @@ private final class Relay
 
     private bool wasCancelled(string id)
     {
-        return _cancels.taken(id);
+        return _cancels.takeLegacyCancel(id);
     }
 
-    // Posts a request of the new era and writes what the window answers: to the window as it is now if it was
+    // Posts a stateless request and writes what the window answers: to the window as it is now if it was
     // gone or its token changed; an error of the request if it can't be served there either. The relay goes on
     private void postStateless(const(char)[] text, const Message message)
     {
@@ -293,19 +295,13 @@ private final class Relay
         }
     }
 
-    // The headers of a request of the new era to `endpoint`: what it says, for the window to check
+    // The headers of a stateless request to `endpoint`: what it says, for the window to check
     private static string[2][] statelessHeaders(const Message message, Endpoint endpoint)
     {
-        import std.json : JSONType;
+        import mcp.request_meta : statelessHeaders, statelessVersion;
 
-        string[2][] all = [["Content-Type", "application/json"], ["Authorization", "Bearer " ~ endpoint.token],
-            ["MCP-Protocol-Version", message.params["_meta"]["io.modelcontextprotocol/protocolVersion"].str],
-            ["Mcp-Method", message.method]];
-        if (message.method == "tools/call")
-            if (const name = "name" in message.params.object)
-                if (name.type == JSONType.string)
-                    all ~= ["Mcp-Name", name.str];
-        return all;
+        string[2][] all = [["Content-Type", "application/json"], ["Authorization", "Bearer " ~ endpoint.token]];
+        return all ~ statelessHeaders(statelessVersion(message.params), message.method, message.params);
     }
 
     // Whether the message `text` of the window answers a request
@@ -404,15 +400,22 @@ private final class Window
     }
 }
 
-// The requests the client cancelled, and how to close the connections of those of the new era going on: their
-// cancel is that. Thread-safe
+// What a cancel of the client does to its request
+private enum CancelBy : ubyte
+{
+    notification, // of a legacy session: the window is told by notifications/cancelled
+    closedConnection, // stateless: its connection is closed, now or once open; the window is told nothing more
+}
+
+// The requests the client cancelled, and how to close the connections of the stateless ones going on: their cancel
+// is that. Thread-safe
 private final class Cancels
 {
     private bool[string] _cancelled; // by the id of the request, as text: they get no answer
-    private void delegate() nothrow[string] _aborts; // of the requests of the new era going on, once connected
-    private bool[string] _stateless; // the requests of the new era going on
+    private void delegate() nothrow[string] _aborts; // of the stateless requests going on, once connected
+    private bool[string] _stateless; // the stateless requests going on
 
-    // A request of the new era starts: a cancel of an earlier request of its id is not its own
+    // A stateless request starts: a cancel of an earlier request of its id is not its own
     void begin(string id)
     {
         synchronized (this)
@@ -422,7 +425,7 @@ private final class Cancels
         }
     }
 
-    // The connection of the request `id` of the new era is open: `abort` closes it; at once if it was cancelled
+    // The connection of the stateless request `id` is open: `abort` closes it; at once if it was cancelled
     void opened(string id, void delegate() nothrow abort) nothrow
     {
         bool now;
@@ -439,7 +442,7 @@ private final class Cancels
             abort();
     }
 
-    // The request of the new era `id` ended
+    // The stateless request `id` ended
     void end(string id) nothrow
     {
         try
@@ -454,8 +457,8 @@ private final class Cancels
         }
     }
 
-    // The client cancelled `id`: true if it is a request of the new era, its connection closed now or once open
-    bool cancel(string id)
+    // The client cancelled `id`
+    CancelBy cancel(string id)
     {
         void delegate() nothrow abort;
         bool stateless;
@@ -468,17 +471,33 @@ private final class Cancels
         }
         if (abort !is null)
             abort();
-        return stateless;
+        return stateless ? CancelBy.closedConnection : CancelBy.notification;
     }
 
+    // Cancels every stateless request going on (the client is gone): their connections closed now or once open
+    void cancelAll()
+    {
+        void delegate() nothrow[] aborts;
+        synchronized (this)
+            foreach (id; _stateless.byKey)
+            {
+                _cancelled[id] = true;
+                if (auto found = id in _aborts)
+                    aborts ~= *found;
+            }
+        foreach (abort; aborts)
+            abort();
+    }
+
+    // Whether the client cancelled the stateless request `id`: it gets no answer
     bool cancelled(string id)
     {
         synchronized (this)
             return (id in _cancelled) !is null;
     }
 
-    // Whether `id` was cancelled, forgotten then (a request of a legacy session)
-    bool taken(string id)
+    // Whether the client cancelled the request `id` of a legacy session, forgotten then
+    bool takeLegacyCancel(string id)
     {
         synchronized (this)
             return _cancelled.remove(id);
@@ -862,6 +881,25 @@ unittest
     assert(f.seen.all.canFind("gone"), "the window saw the connection closed");
     assert(f.finish() == 0);
     assert(!f.seen.all.any!(l => l.canFind("notifications/cancelled")), "the cancel is the closed connection");
+    synchronized (f.seen)
+        assert(f.received.length == 0, "no answer to the one cancelled");
+}
+
+@("relay: the end of the input closes the connections of the stateless requests going on: that is their cancel")
+unittest
+{
+    auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
+        const deadline = MonoTime.currTime + 3.seconds;
+        while (!reply.clientGone() && MonoTime.currTime < deadline)
+            Thread.sleep(1.msecs);
+        seen.add(reply.clientGone() ? "gone" : "still there");
+    });
+    f.send(statelessRequest("5", "tools/call", `"name": "wait"`));
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (!f.seen.all.any!(l => l.canFind("tools/call")) && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    assert(f.finish() == 0);
+    assert(f.seen.all.canFind("gone"), "the window saw the connection closed, before the request ended by itself");
     synchronized (f.seen)
         assert(f.received.length == 0, "no answer to the one cancelled");
 }

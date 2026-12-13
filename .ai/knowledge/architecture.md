@@ -87,7 +87,7 @@ ptable  ←  ptable_text  ←  ui
   there, size, time written; of any source, a file of an archive or a stream,
   `log_core/stream_address.sourceStamp`), a request to a server of this machine and
   its response, whole or event by event (`utils/http_client`), reads and writes of a
-  socket that a signal (EINTR) doesn't end (`utils/socket_io`), the program kept at full
+  socket that a signal (EINTR) doesn't end and whether its peer closed it (`utils/socket_io`), the program kept at full
   speed in the background while held (`utils/full_speed`: App Nap of macOS, power throttling
   of Windows), whether a process runs
   (`utils/process_alive`), a work posted to another thread's queue and waited for, given up
@@ -483,8 +483,8 @@ ptable  ←  ptable_text  ←  ui
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
   surrogate pair of a program string as U+FFFD) that knows no transport and speaks both eras of the protocol (a
   session agreed by `initialize`, or a request of revision 2026-07-28 served alone: its version, client and
-  capabilities in `_meta`, read and checked by `mcp/request_meta`, which also writes the answer to server/discover and marks the
-  results; `docs/stories/mcp-stateless.md`), and its tools
+  capabilities in `_meta`, read and checked by `mcp/request_meta`, which also names the headers of HTTP such a request
+  carries, writes the answer to server/discover and marks the results; `docs/stories/mcp-stateless.md`), and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
   (`SessionLogs`: each log with the tasks that hold it, let go once the task is closed and no run of it goes on,
   `SessionLogs.release`, or one log of an open task by `close_log`, `SessionLogs.releaseOne`; both called by
@@ -578,10 +578,11 @@ ptable  ←  ptable_text  ←  ui
   no socket of its own: requests read by `utils/http_message`, served by `utils/http_server`
   on 127.0.0.1, session ids from `utils/secure_random`; every request carries the token of
   the server, `Authorization: Bearer`, compared by `utils/secure_random.sameSecret`, else
-  401; a session without requests for an hour is ended by `endIdle`; a request of revision 2026-07-28 carries no
-  session: one session of the transport serves them all, each under an id of its own given back in its answer,
-  its headers checked against what it says, and its connection closed by the client cancels it, seen through
-  `HttpReply.clientGone`, `utils/socket_io.peerClosed`). `mcp/server`
+  401; a session without requests for an hour is ended by `endIdle`; a session of the transport, between its MCP
+  session and the POSTs waiting for their answers, is `mcp/http_session.HttpSession`; a request of revision
+  2026-07-28 carries no session: `mcp/http_stateless.StatelessRequests` serves them all in one session, each under
+  an id of its own given back in its answer, and checks its headers against what it says; its connection closed by
+  the client cancels it, seen through `HttpReply.clientGone`, `utils/socket_io.peerClosed`). `mcp/server`
   (`McpServer`) is the HTTP server over a store it doesn't own: the transport, the listener,
   the thread that ends idle sessions; its owner finishes the agent scans, stops the store's
   thread and closes the documents after `stop`. `mcp/endpoint_file`: the file a window
@@ -589,8 +590,8 @@ ptable  ←  ptable_text  ←  ui
   same folder; a file of a process gone counts as none. `mcp/relay`: `log_tracy --mcp`
   with a window running relays the lines of stdio to its HTTP server (`utils/http_client`):
   `initialize` alone first, notifications in order, each request in a POST of its own; 404 or
-  401 ends it (exit code 1); a request of 2026-07-28 goes apart without a session, its cancel closing its
-  connection (`httpCall`'s abort), the window looked for anew when it is gone or refuses the token, the relay
+  401 ends it (exit code 1); a request of 2026-07-28 goes apart without a session, its cancel (or the end of the
+  input) closing its connection (`httpCall`'s abort), the window looked for anew when it is gone or refuses the token, the relay
   going on; `--mcp --headless` is the stdio server without a window.
   `readLines` (`mcp/line_connection`) reads the descriptor itself and reads again on EINTR:
   the GC of macOS suspending a thread ends its blocking read so, and the reading of the C

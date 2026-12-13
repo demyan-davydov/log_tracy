@@ -1,11 +1,11 @@
-//! The two eras of the MCP protocol as a request shows them (docs/stories/mcp-stateless.md): the legacy one, a
-//! session agreed by `initialize`, and that of revision 2026-07-28, where every request carries its version, its
-//! client and the client's capabilities in `_meta` and is served alone. It tells a request of the new era, reads and
-//! checks its `_meta`, and writes what the new era adds to a result (`resultType`, the server in `_meta`, the
-//! cache fields of a list); what the server answers is mcp/session's.
+//! The two kinds of request of the MCP protocol (docs/stories/mcp-stateless.md): of a legacy session agreed by
+//! `initialize`, or stateless (revision 2026-07-28), carrying its version, its client and the client's capabilities in
+//! `_meta`, served alone. It tells a stateless request, reads and checks its `_meta`, names the headers of HTTP that
+//! must say what it does (the relay sends them, the transport checks them), and writes what a stateless result adds
+//! (`resultType`, the server in `_meta`, the cache fields of a list); what the server answers is mcp/session's.
 module mcp.request_meta;
 
-import mcp.json_rpc : ErrorCode;
+import mcp.json_rpc : ErrorCode, RequestError;
 import std.json : JSONValue;
 
 //! The versions an `initialize` agrees on, the latest first
@@ -18,30 +18,22 @@ immutable string[] statelessProtocolVersions = ["2026-07-28"];
 //! change while it runs, the client asks again once it connects anew. A trial value
 enum long listTtlMs = 3_600_000;
 
-//! What `_meta` of a request of the new era says
+//! What `_meta` of a stateless request says; RequestMeta.init stands for a request of a legacy session
 struct RequestMeta
 {
-    string protocolVersion;
+    string protocolVersion; // empty: a request of a legacy session
     string clientName; // empty if the client didn't say
     string clientVersion;
     JSONValue capabilities; // the client's, an object
-}
 
-//! A request of the new era that can't be served: the error to answer it with
-class MetaException : Exception
-{
-    ErrorCode code;
-    JSONValue data; // null for none
-
-    this(ErrorCode code, string msg, JSONValue data = JSONValue(null), string file = __FILE__, size_t line = __LINE__)
+    //! @returns true for a stateless request: one read by requestMeta
+    bool stateless() const pure nothrow @nogc @safe
     {
-        super(msg, file, line);
-        this.code = code;
-        this.data = data;
+        return protocolVersion.length != 0;
     }
 }
 
-//! The keys of `_meta` of a request and of a result in the new era
+//! The keys of `_meta` of a stateless request and its result
 private enum
 {
     versionKey = "io.modelcontextprotocol/protocolVersion",
@@ -50,20 +42,41 @@ private enum
     serverKey = "io.modelcontextprotocol/serverInfo",
 }
 
-//! @returns true if `params` of a request carry a protocol version in `_meta`: a request of the new era
+//! @returns true if `params` of a request carry a protocol version in `_meta`: a stateless request
 bool isStateless(const JSONValue params)
 {
-    import std.json : JSONType;
-
-    const meta = memberOf(params, "_meta");
-    if (!meta)
-        return false;
-    const version_ = memberOf(*meta, versionKey);
-    return version_ && version_.type == JSONType.string;
+    return statelessVersion(params) !is null;
 }
 
-//! @brief Reads `_meta` of a request of the new era (isStateless).
-//! @throws MetaException for a version this server doesn't speak (unsupportedProtocolVersion, with the versions it
+//! @returns the protocol version `params` of a request carry in `_meta`; null if none: a request of a legacy session
+string statelessVersion(const JSONValue params)
+{
+    const meta = memberOf(params, "_meta");
+    return meta ? stringOf(*meta, versionKey) : null;
+}
+
+//! @returns the headers of HTTP a stateless request of `method` with `params`, of the version `version_`, carries:
+//!   its version, its method and, for tools/call, the tool (if it names one). The relay sends them; the transport
+//!   checks a request against them
+string[2][] statelessHeaders(string version_, string method, const JSONValue params)
+{
+    string[2][] headers = [["MCP-Protocol-Version", version_], ["Mcp-Method", method]];
+    if (method == "tools/call")
+        if (const tool = stringOf(params, "name"))
+            headers ~= ["Mcp-Name", tool];
+    return headers;
+}
+
+//! @returns the data of an error for a version `requested` the server doesn't speak: the versions it does
+JSONValue unsupportedVersionData(string requested)
+{
+    JSONValue data = ["requested": requested];
+    data["supported"] = JSONValue(statelessProtocolVersions.dup);
+    return data;
+}
+
+//! @brief Reads `_meta` of a stateless request (isStateless).
+//! @throws RequestError for a version this server doesn't speak (unsupportedProtocolVersion, with the versions it
 //!   speaks) or no capabilities of the client (invalidParams)
 RequestMeta requestMeta(const JSONValue params)
 {
@@ -72,16 +85,13 @@ RequestMeta requestMeta(const JSONValue params)
 
     const meta = memberOf(params, "_meta");
     RequestMeta read;
-    read.protocolVersion = meta ? stringOf(*meta, versionKey) : null;
+    read.protocolVersion = statelessVersion(params);
     if (!statelessProtocolVersions.canFind(read.protocolVersion))
-    {
-        JSONValue data = ["requested": read.protocolVersion];
-        data["supported"] = JSONValue(statelessProtocolVersions.dup);
-        throw new MetaException(ErrorCode.unsupportedProtocolVersion, "Unsupported protocol version", data);
-    }
+        throw new RequestError(ErrorCode.unsupportedProtocolVersion, "Unsupported protocol version",
+            unsupportedVersionData(read.protocolVersion));
     const capabilities = memberOf(*meta, capabilitiesKey);
     if (!capabilities || capabilities.type != JSONType.object)
-        throw new MetaException(ErrorCode.invalidParams, "The request names no capabilities of the client: _meta needs "
+        throw new RequestError(ErrorCode.invalidParams, "The request names no capabilities of the client: _meta needs "
             ~ capabilitiesKey);
     read.capabilities = *capabilities;
     if (const client = memberOf(*meta, clientKey))
@@ -105,7 +115,7 @@ JSONValue discoverResult(string name, string version_, string instructions)
     return result;
 }
 
-//! @brief Marks `result` of a request of the new era complete, the server named in its `_meta`
+//! @brief Marks `result` of a stateless request complete, the server named in its `_meta`
 void markComplete(ref JSONValue result, string name, string version_)
 {
     result["resultType"] = "complete";
@@ -153,7 +163,7 @@ version (unittest)
         "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}}`;
 }
 
-@("isStateless: a version in _meta is the new era; no _meta, or _meta without it, is the legacy one")
+@("isStateless: a version in _meta is a stateless request; no _meta, or _meta without it, a legacy one")
 unittest
 {
     assert(isStateless(paramsOf(claudeMeta)));
@@ -185,12 +195,12 @@ unittest
 {
     import std.exception : collectException;
 
-    auto e = collectException!MetaException(requestMeta(paramsOf(`{"io.modelcontextprotocol/protocolVersion":
+    auto e = collectException!RequestError(requestMeta(paramsOf(`{"io.modelcontextprotocol/protocolVersion":
         "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {}}`)));
     assert(e !is null && e.code == ErrorCode.unsupportedProtocolVersion);
     assert(e.data["requested"].str == "1900-01-01");
     assert(e.data["supported"].array.length == 1 && e.data["supported"][0].str == "2026-07-28",
-        "a legacy version is no answer to a request of the new era: " ~ e.data.toString);
+        "a legacy version is no answer to a stateless request: " ~ e.data.toString);
 }
 
 @("requestMeta: a legacy version in _meta is refused too")
@@ -198,7 +208,7 @@ unittest
 {
     import std.exception : collectException;
 
-    auto e = collectException!MetaException(requestMeta(paramsOf(`{"io.modelcontextprotocol/protocolVersion":
+    auto e = collectException!RequestError(requestMeta(paramsOf(`{"io.modelcontextprotocol/protocolVersion":
         "2025-11-25", "io.modelcontextprotocol/clientCapabilities": {}}`)));
     assert(e !is null && e.code == ErrorCode.unsupportedProtocolVersion);
 }
@@ -211,7 +221,7 @@ unittest
     foreach (meta; [`{"io.modelcontextprotocol/protocolVersion": "2026-07-28"}`,
             `{"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": 1}`])
     {
-        auto e = collectException!MetaException(requestMeta(paramsOf(meta)));
+        auto e = collectException!RequestError(requestMeta(paramsOf(meta)));
         assert(e !is null && e.code == ErrorCode.invalidParams, meta);
     }
 }
@@ -250,4 +260,32 @@ unittest
     auto result = parseJSON(`{"tools": []}`);
     markCacheable(result);
     assert(result["ttlMs"].integer == listTtlMs && result["cacheScope"].str == "private");
+}
+
+@("statelessVersion: the version in _meta; null for a request without it")
+unittest
+{
+    assert(statelessVersion(paramsOf(claudeMeta)) == "2026-07-28");
+    assert(statelessVersion(paramsOf(`{"io.modelcontextprotocol/protocolVersion": "1900-01-01"}`)) == "1900-01-01",
+        "a version it doesn't speak is still one: requestMeta refuses it");
+    assert(statelessVersion(paramsOf(`{"progressToken": 3}`)) is null);
+    assert(statelessVersion(JSONValue(null)) is null);
+}
+
+@("statelessHeaders: the version and the method; the tool for tools/call only")
+unittest
+{
+    assert(statelessHeaders("2026-07-28", "tools/list", parseJSON(`{}`))
+        == [["MCP-Protocol-Version", "2026-07-28"], ["Mcp-Method", "tools/list"]]);
+    assert(statelessHeaders("2026-07-28", "tools/call", parseJSON(`{"name": "run_script"}`))
+        == [["MCP-Protocol-Version", "2026-07-28"], ["Mcp-Method", "tools/call"], ["Mcp-Name", "run_script"]]);
+    assert(statelessHeaders("2026-07-28", "tools/call", parseJSON(`{"name": 7}`)).length == 2, "no tool named");
+    assert(statelessHeaders("2026-07-28", "server/discover", parseJSON(`{"name": "x"}`)).length == 2);
+}
+
+@("unsupportedVersionData: the version asked and those it speaks")
+unittest
+{
+    const data = unsupportedVersionData("1900-01-01");
+    assert(data["requested"].str == "1900-01-01" && data["supported"][0].str == "2026-07-28");
 }

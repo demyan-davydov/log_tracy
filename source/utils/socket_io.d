@@ -1,6 +1,7 @@
 //! Reads and writes of a blocking socket that a signal doesn't end: one broken by it (EINTR) is
 //! done again. The GC of D stops the threads by signals, and on macOS a read may end with EINTR
-//! then, SA_RESTART or not (as in mcp/line_connection).
+//! then, SA_RESTART or not (as in mcp/line_connection). Also whether the peer closed the
+//! connection, without waiting and without taking anything from it (peerClosed).
 module utils.socket_io;
 
 import std.socket : Socket;
