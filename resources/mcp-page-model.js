@@ -1,7 +1,7 @@
 // What the MCP Server page shows (docs/stories/mcp.md, «Этап 9»; docs/stories/mcp-stateless.md, 5d), without
 // Sciter (tests/js): the summary of the server, which view the page has, the clients that called, the list on the
-// left (the findings, the investigations, the calls outside them: listItems) and what each item says of itself,
-// which item stays selected, what the item selected shows (its calls, findings, logs), the text of a call (a task of
+// left (the findings, the investigations, the calls outside them: listItems) and what each item says of itself
+// (itemLine, the results waiting found in one pass of the journal: waitingTasks), whether it may be closed, which item stays selected, what the item selected shows (its calls, findings, logs), the text of a call (a task of
 // MCP too) and the blocks of the calls of an investigation (journalGroups); when the page renders (PageRenders, not
 // while hidden: HiddenUpdates), what keeps its scroll on the call read (scrollAnchor) and which code it colors
 // (codeToColor).
@@ -77,38 +77,79 @@ export function listItems({ investigations, closed }, journal, dismissed) {
     return items;
 }
 
-// Why an investigation was closed: its by of the backend ("model", "idle", "sessionEnded", "user")
+// Why an investigation was closed: its by of the backend ("model", "idle", "sessionEnded", "user"); a reason not known
+// is only that it was
 function closedText(by) {
     switch (by) {
         case "model": return tr("closed by the model");
         case "idle": return tr("closed: no calls for long");
         case "sessionEnded": return tr("closed: its session ended");
+        case "user": return tr("closed by you");
     }
-    return tr("closed by you");
+    return tr("closed");
+}
+
+// When and why an investigation was closed: its by as closedText, at `time` (HH:MM); the time before the reason
+function closedAtText(by, time) {
+    switch (by) {
+        case "model": return tr("closed by the model at {time}", { time });
+        case "idle": return tr("closed at {time}: no calls for long", { time });
+        case "sessionEnded": return tr("closed at {time}: its session ended", { time });
+        case "user": return tr("closed by you at {time}", { time });
+    }
+    return tr("closed at {time}", { time });
+}
+
+// The results of tasks of MCP waiting for the client, of `journal` in one pass: a Map of the name of an investigation
+// to the latest time (keptUntil) one of its results waits till; calls of no investigation left out. Whether that time
+// passed is itemLine's
+export function waitingTasks(journal) {
+    const waiting = new Map();
+    for (const c of journal)
+        if (c.investigation && c.task === "waiting" && c.keptUntil > (waiting.get(c.investigation) ?? 0))
+            waiting.set(c.investigation, c.keptUntil);
+    return waiting;
 }
 
 // The line under an item of the list (listItems) at `now`: of an investigation, why it was closed, that it closes
-// while its program runs, that a program of it runs, that a result of a task of it waits for the client (a call of
-// `journal`), else who called it last and when; "" for the others
-export function itemLine(item, journal, now) {
+// while its program runs, that a program of it runs, till when a result of a task of it waits for the client
+// (`waiting`: waitingTasks), else who called it last and when; "" for the others. The time a result waits is told,
+// not that it still does: the line isn't rendered again when it passes
+export function itemLine(item, waiting, now) {
     if (item.kind !== "investigation") return "";
     const { info } = item;
     if (!info) return closedText(item.closed.by);
     if (info.closing) return tr("closing: a program runs");
     if (info.running) return tr("a program runs");
-    if (journal.some(c => c.investigation === item.name && c.task === "waiting" && c.keptUntil > now))
-        return tr("a result waits for the client");
+    const until = waiting.get(item.name) ?? 0;
+    if (until > now) return tr("a result waits for the client till {time}", { time: clockText(until) });
     return `${clientName(info.lastCallBy)} · ${clockText(info.lastCallAt)}`;
 }
 
-// The line of the investigation selected under its goal: when it was made and its last call, why and when it was
+// The line of the investigation selected under its goal: when it was made and its last call, when and why it was
 // closed
 export function investigationLine({ info, closed }) {
     const parts = [];
     if (info) parts.push(tr("Created {created} · last call by {client} at {time}", { created: clockText(info.created),
         client: clientName(info.lastCallBy), time: clockText(info.lastCallAt) }));
-    if (closed) parts.push(tr("{why} at {time}", { why: closedText(closed.by), time: clockText(closed.when) }));
+    if (closed) parts.push(closedAtText(closed.by, clockText(closed.when)));
     return parts.join(" · ");
+}
+
+// Whether the user may close the investigation of `item` ("Close Investigation"): one open, not closing
+export function canClose(item) {
+    return item.kind === "investigation" && !!item.info && !item.info.closing;
+}
+
+// The name of an item of the list
+export function itemTitle(item) {
+    if (item.kind === "findings") return tr("Findings");
+    return item.kind === "outside" ? tr("Outside investigations") : item.name;
+}
+
+// What a call is kept by in a patch: its id with its start, since the ids begin anew with a server restarted
+export function callKey(call) {
+    return `${call.id} ${call.started}`;
 }
 
 // The key of the item selected once the items `before` are `after`: `selected` while it is there; when it went,
@@ -187,7 +228,7 @@ export function recordLinks(records, max = 8) {
 
 // A call of the journal at `now`: { time (HH:MM:SS of its start), state (how it ended, or that it runs), failed,
 // task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
-// fetched or let go unfetched; "" else) }. `took` in ms. The time a result waits is told once: no timer
+// fetched or let go unfetched, by its time or before it; "" else) }. `took` in ms. The time a result waits is told once: no timer
 export function callText(call, now = Date.now()) {
     const at = new Date(call.started);
     const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(n => String(n).padStart(2, "0")).join(":");
@@ -209,6 +250,7 @@ function taskText(call, now) {
         case "waiting": return call.keptUntil > now ? tr("waits for the client till {time}", { time: clockText(call.keptUntil) })
             : tr("not fetched, deleted");
         case "fetched": return tr("fetched");
+        case "dropped": return tr("not fetched, deleted"); // evicted, or its session ended, before its time
     }
     return "";
 }

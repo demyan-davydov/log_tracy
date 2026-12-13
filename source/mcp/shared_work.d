@@ -9,9 +9,9 @@
 module mcp.shared_work;
 
 import mcp.investigations : Investigations;
-import mcp.log_session : LogServer;
+import mcp.log_server : LogServer;
 import mcp.logs : InvestigationLogs;
-import mcp.session_status : SessionLog;
+import mcp.logs : HeldLog;
 import mcp.work_journal : WorkJournal;
 
 //! @brief The work of the sessions of a server: made with it, ended with it (end)
@@ -23,7 +23,7 @@ final class SharedWork
     private Investigations _investigations;
     private WorkJournal _journal;
     private Mutex _seen; // over _held: a leaf
-    private const(SessionLog)[] _held;
+    private const(HeldLog)[] _held;
     private void delegate() nothrow _changed;
 
     //! @param changed - told that the logs held or the journal changed, from the thread that changed them: it only
@@ -75,7 +75,7 @@ final class SharedWork
     }
 
     //! @returns the logs held now, as the user sees them. Any thread, the window's too
-    const(SessionLog)[] heldLogs()
+    const(HeldLog)[] heldLogs()
     {
         synchronized (_seen)
             return _held;
@@ -91,7 +91,7 @@ final class SharedWork
         _logs.closeAll();
     }
 
-    private void held(const(SessionLog)[] logs) nothrow
+    private void held(const(HeldLog)[] logs) nothrow
     {
         _seen.lock_nothrow();
         _held = logs;

@@ -145,7 +145,7 @@ string withId(const(char)[] message, const JSONValue id)
 
 version (unittest)
 {
-    import mcp.session_status : SessionEnd;
+    import mcp.http_session : SessionEnd;
 
     private StatelessRequests requests(size_t* made)
     {

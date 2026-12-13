@@ -17,8 +17,9 @@ import utils.alarms : Alarms;
 //! Starts `call` to run apart from the thread of the session (its own thread by default)
 alias StartCall = void delegate(void delegate() call);
 
-//! Told of each call of a tool of a session, on the thread of the call: once it starts,
-//! before the tool runs, and once it ended (answered, or cancelled and not answered)
+//! Told of each call of a tool of a session: once it starts, before the tool runs, and once it ended (answered, or
+//! cancelled and not answered), on the thread of the call; of its task, as each says (the thread of the call, of the
+//! alarms, of a request)
 interface CallObserver
 {
     import mcp.call_journal : CallState;
@@ -36,6 +37,9 @@ interface CallObserver
     //! @brief The client fetched the result of the task of the call `key` (tasks/get), once; from the thread of the
     //! request
     void taskFetched(string key);
+    //! @brief The result of the task of the call `key` was let go before the client fetched it (McpTasks evicted
+    //! it, or the session ended: RunningCalls.end), once; from the thread of a call that ended or of end()
+    void taskDropped(string key);
 }
 
 //! What became of a call: where its answer goes, whether it was cancelled. A call starts `running`; each change is
@@ -262,7 +266,7 @@ final class RunningCalls
     }
 
     //! @brief Cancels every call (those of tasks too: their tasks end cancelled) and waits for them to return; begins
-    //! no call after it
+    //! no call after it. The tasks are forgotten then: the results not fetched are told gone (taskDropped)
     void end()
     {
         import core.atomic : cas;
@@ -277,6 +281,7 @@ final class RunningCalls
             while (_running.length)
                 _callEnded.wait();
         }
+        _tasks.forgetAll();
     }
 
     //! @returns true while a call runs (one that answers its request too) or the result of a task is kept, at
@@ -347,7 +352,7 @@ final class RunningCalls
             const now = MonoTime.currTime;
             const id = _tasks.create(call._started, call._taskLimit, () nothrow {
                 cas(&call._fate, CallFate.task, CallFate.taskCancelled);
-            }, now, Clock.currTime, () nothrow { tellFetched(call); });
+            }, now, Clock.currTime, () nothrow { tellFetched(call); }, () nothrow { tellDropped(call); });
             auto created = _tasks.get(id, now);
             call._taskId = id;
             bool became;
@@ -377,6 +382,19 @@ final class RunningCalls
         catch (Exception)
         {
             // what the user sees of a task, not its answer: the client has its result all the same
+        }
+    }
+
+    // The result of the task of `call` went unfetched: to the observer
+    private void tellDropped(Call call) nothrow
+    {
+        if (_observer is null)
+            return;
+        try
+            _observer.taskDropped(call._number);
+        catch (Exception)
+        {
+            // what the user sees of a task only
         }
     }
 
@@ -577,6 +595,10 @@ unittest
         void taskFetched(string key)
         {
         }
+
+        void taskDropped(string key)
+        {
+        }
     }
 
     auto seen = new Seen;
@@ -592,7 +614,7 @@ unittest
     assert(seen.ended == [seen.started[1], seen.started[0]]);
 }
 
-@("RunningCalls: the observer is told that a call became a task before it ended, and once its result was fetched")
+@("RunningCalls: the observer is told that a call became a task before it ended, once its result was fetched, and that one never fetched went with the end")
 unittest
 {
     import core.time : minutes;
@@ -622,6 +644,11 @@ unittest
         {
             told ~= "fetched";
         }
+
+        void taskDropped(string key)
+        {
+            told ~= "dropped";
+        }
     }
 
     auto seen = new Seen;
@@ -638,7 +665,12 @@ unittest
     calls.tasks.get(taskId, MonoTime.currTime);
     calls.tasks.get(taskId, MonoTime.currTime);
     assert(seen.told[$ - 1] == "fetched" && seen.told[$ - 2] == "end", "fetched once: " ~ seen.told.to!string);
+    calls.run(calls.begin("3", 1.minutes, answers.responder), "t", "codex 0.9", JSONValue(null), () {
+        alarms.fire();
+        return said("long");
+    });
     calls.end();
+    assert(seen.told[$ - 1] == "dropped", "the result never fetched went with the end: " ~ seen.told.to!string);
 }
 
 @("RunningCalls: tasks/cancel reaches a task's call, notifications/cancelled doesn't; keepsWork till its end expires")

@@ -7,7 +7,8 @@
 // and closed, the calls outside them) and the item selected on the right: of
 // an investigation its goal, times, "Close Investigation", its logs, findings
 // (each record a link to it, «Этап 10») and calls, those of each time it was
-// made in a block under its name. What it shows is decided by
+// made parted from the others by a line, with no head of their own. What it
+// shows is decided by
 // mcp-page-model.js; it renders and binds its own element. Under a call of
 // run_script the code it ran (up to 16 KB, cut by the backend), colored as it
 // comes into view only (markShownCode). Rendered by Element.patch with keys,
@@ -15,14 +16,15 @@
 // logs and the investigations come from backend.mcpState() on each change
 // (update()); the findings from backend.mcpFindings() and the journal from
 // backend.mcpJournal(), asked only while the page is shown, once more when it
-// is shown again.
+// is shown again; the journal only once its revision (mcpState "journal")
+// changed.
 import * as backend from "backend.js";
 import { tokenMark } from "code-marks.js";
 import { tr, trn } from "i18n/i18n.js";
-import { copyText, markTokens } from "platform.js";
+import { copyText, isMac, markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
-import { summaryOf, pageKind, listItems, dismissKey, itemLine, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
+import { summaryOf, pageKind, listItems, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
     investigationLine, findingOwner, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
     PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
 
@@ -35,8 +37,11 @@ export class McpPage {
     //     `id` (null: to the first one left)
     constructor(host) {
         this.host = host;
-        this.data = { state: null, settings: null, logs: [], investigations: noInvestigations };
+        this.data = { state: null, settings: null, logs: [], investigations: noInvestigations, journal: 0 };
         this.detail = { findings: [], journal: [] }; // of the server, asked while the page is shown
+        this.journalRevision = 0; // of detail.journal: asked again only for another (data.journal)
+        this.copiedId = null; // the finding copied a moment ago: a check mark on its button (copyFinding)
+        this.copiedTimer = 0;
         this.items = []; // of the list on the left (listItems), as rendered last
         this.selected = null; // the key of the item selected
         this.dismissed = new Set(); // the closed investigations removed from the page (dismissKey)
@@ -58,13 +63,18 @@ export class McpPage {
     update() {
         const next = backend.mcpState();
         this.data = { state: next?.state ?? null, settings: next?.settings ?? null, logs: next?.logs ?? [],
-            investigations: next?.investigations ?? noInvestigations };
+            investigations: next?.investigations ?? noInvestigations, journal: next?.journal ?? 0 };
         if (this.updates.changed(this.shown())) this.refresh();
     }
 
-    // The findings and the journal asked again, the item selected kept, rendered if anything is new
+    // The findings asked again, the journal once its revision changed, the item selected kept, rendered if anything is
+    // new
     refresh() {
-        this.detail = { findings: backend.mcpFindings(), journal: backend.mcpJournal() };
+        if (this.data.journal !== this.journalRevision) {
+            this.detail.journal = this.data.journal ? backend.mcpJournal() : [];
+            this.journalRevision = this.data.journal;
+        }
+        this.detail = { findings: backend.mcpFindings(), journal: this.detail.journal };
         this.reselect();
         this.renderNew();
     }
@@ -92,7 +102,8 @@ export class McpPage {
     }
 
     renderNew() {
-        if (this.renders.needed(JSON.stringify([this.data, this.detail, this.selected, [...this.dismissed]]))) this.render();
+        const content = [this.data, this.detail.findings, this.journalRevision, this.selected, [...this.dismissed], this.copiedId];
+        if (this.renders.needed(JSON.stringify(content))) this.render();
     }
 
     // The element of the finding `id` shown, null if none: what a notice of it is by
@@ -226,10 +237,11 @@ export class McpPage {
     // The list on the left and the item selected on the right
     renderWork() {
         const now = Date.now();
+        const waiting = waitingTasks(this.detail.journal);
         const rows = this.items.map(item => {
             const gone = item.kind === "investigation" && !item.info; // closed: greyed, × removes it from the page
             const classes = ["mcp-item", gone ? "closed" : "", item.key === this.selected ? "selected" : ""];
-            const line = itemLine(item, this.detail.journal, now);
+            const line = itemLine(item, waiting, now);
             return <div key={item.key} class={classes.join(" ")} item={item.key}>
                 <div class="mcp-item-texts">
                     <div class="mcp-item-title">{itemTitle(item)}</div>
@@ -250,18 +262,17 @@ export class McpPage {
     // from its children, so the findings and the button are not in one
     renderItem(item, now) {
         const { findings, journal } = this.detail;
-        if (item.kind === "findings") return this.renderFindings(findingsOf(findings, item), true);
+        if (item.kind === "findings") return this.renderFindings(findingsOf(findings, item), { owners: true });
         const calls = [<div class="mcp-label">{tr("Calls")}</div>,
             <div class="mcp-calls">{this.renderJournal(callsOf(journal, item), now)}</div>];
         if (item.kind === "outside") return calls;
-        const open = item.info && !item.info.closing;
         const logs = logsOf(this.data.logs, item);
         // A log's path in its title, not the overflow tooltip: path-ellipsis cuts only a path with "/" (not one of
         // Windows, nor "attachment 4 of log 3"), and the tooltip of a text not cut so isn't sure
         return [
             <div class="mcp-detail-head">
                 <div class="mcp-detail-name">{item.name}</div>
-                {open ? <button class="mcp-close-investigation">{tr("Close Investigation")}</button> : []}
+                {canClose(item) ? <button class="mcp-close-investigation">{tr("Close Investigation")}</button> : []}
             </div>,
             <div class="mcp-detail-goal">{(item.info ?? item.closed).goal}</div>,
             <div class="mcp-detail-line">{investigationLine(item)}</div>,
@@ -269,13 +280,13 @@ export class McpPage {
             ...(logs.length ? logs.map(log => <div class="mcp-log" title={log.path}>{log.path}</div>)
                 : [<div class="mcp-none">{tr("No logs open")}</div>]),
             <div class="mcp-label">{tr("Findings")}</div>,
-            ...this.renderFindings(findingsOf(findings, item), false),
+            ...this.renderFindings(findingsOf(findings, item), { owners: false }),
             ...calls,
         ];
     }
 
     // @param owners - each finding says whose it is (findingOwner): all of them are shown
-    renderFindings(findings, owners) {
+    renderFindings(findings, { owners }) {
         if (!findings.length) return [<div class="mcp-none">{tr("No findings yet")}</div>];
         return findings.map(f => {
             const reason = findingReason(f.jump);
@@ -295,7 +306,7 @@ export class McpPage {
                 <div class="mcp-finding-head">
                     <span class="mcp-records">{trn("Record", "Records", left.count)}{" "}{links}</span>
                     <span class="mcp-finding-file" title={f.path}>{f.name}</span>
-                    <span class="mcp-copy-finding" title={tr("Copy")} />
+                    <span class={f.id === this.copiedId ? "mcp-copy-finding copied" : "mcp-copy-finding"} title={tr("Copy")} />
                 </div>
                 <div class="mcp-finding-comment">{f.comment}</div>
                 {owners ? <div class="mcp-finding-owner">{findingOwner(f)}</div> : []}
@@ -379,17 +390,9 @@ export class McpPage {
             const item = this.items.find(i => i.key === this.selected);
             if (item?.kind === "investigation") backend.closeMcpInvestigation(item.name); // onMcpChanged tells once closed
         });
-        // Copied: a check mark in place of the icon for a moment, no notice; a failure is said. The press focused
-        // the finding (its frame): the focus goes back to the list
+        // The press focused the finding (its frame): the focus goes back to the list
         on("click", ".mcp-copy-finding", (evt, button) => {
-            const id = parseInt(button.closest(".mcp-finding").getAttribute("finding"));
-            const finding = this.detail.findings.find(f => f.id === id);
-            if (!finding) return true;
-            if (!copyText(findingCopy(finding))) showNotice(button, tr("Can't copy to the clipboard"));
-            else {
-                button.classList.add("copied");
-                setTimeout(() => button.classList.remove("copied"), 1500);
-            }
+            this.copyFinding(button.closest(".mcp-finding"), button);
             const list = this.root.$(".mcp-items");
             if (list) list.state.focus = true;
             return true; // not a jump to its records
@@ -400,6 +403,11 @@ export class McpPage {
             this.goTo(finding, link ? parseInt(link.getAttribute("record")) : null);
         });
         on("keydown", ".mcp-finding", (evt, finding) => {
+            const command = isMac() ? evt.metaKey : evt.ctrlKey;
+            if (command && !evt.altKey && !evt.shiftKey && evt.code === "KeyC") {
+                this.copyFinding(finding, finding.$(".mcp-copy-finding"));
+                return true;
+            }
             if (evt.code !== "Enter" && evt.code !== "NumpadEnter") return;
             this.goTo(finding, null);
             return true;
@@ -409,9 +417,28 @@ export class McpPage {
             if (!step) return;
             const index = this.items.findIndex(i => i.key === this.selected);
             const next = this.items[Math.min(this.items.length - 1, Math.max(0, index + step))];
-            if (next) this.select(next.key);
+            if (!next) return true;
+            this.select(next.key);
+            this.root.$(`.mcp-item[item="${next.key}"]`)?.scrollIntoView(); // the list follows the arrows
             return true;
         });
+    }
+
+    // Copies the finding of `element` (its copy button, Cmd+C or Ctrl+C on it): a check mark in place of the icon of
+    // `button` for a moment, no notice; a failure is said at it. The mark is of the page's state, not a class of the
+    // button: a render in that moment would take a class off
+    copyFinding(element, button) {
+        const id = parseInt(element.getAttribute("finding"));
+        const finding = this.detail.findings.find(f => f.id === id);
+        if (!finding) return;
+        if (!copyText(findingCopy(finding))) return showNotice(button, tr("Can't copy to the clipboard"));
+        this.copiedId = id;
+        this.renderNew();
+        clearTimeout(this.copiedTimer);
+        this.copiedTimer = setTimeout(() => {
+            this.copiedId = null;
+            this.renderNew();
+        }, 1500);
     }
 
     select(key) {
@@ -439,15 +466,4 @@ export class McpPage {
         const top = anchoredTop(anchor, this.journalRows(detail)) ?? this.detailTop;
         if (detail.scrollTop !== top) detail.scrollTo(0, this.detailTop = top);
     }
-}
-
-// The name of an item of the list
-function itemTitle(item) {
-    if (item.kind === "findings") return tr("Findings");
-    return item.kind === "outside" ? tr("Outside investigations") : item.name;
-}
-
-// What a call is kept by in a patch: its id with its start, since the ids begin anew with a server restarted
-function callKey(call) {
-    return `${call.id} ${call.started}`;
 }

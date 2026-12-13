@@ -17,7 +17,7 @@ import core.time : Duration, MonoTime, msecs;
 import mcp.http_session : Gone, HttpSession, Opened, Served;
 import mcp.http_stateless : StatelessRequests;
 import mcp.session : MessageSink;
-import mcp.session_status : SessionEnd;
+import mcp.http_session : SessionEnd;
 import std.json : JSONType, JSONValue, parseJSON;
 import mcp.json_rpc : Message;
 import utils.http_message : HttpReply, HttpRequest;
@@ -575,7 +575,7 @@ version (unittest)
                 TaskSettings soon; // a call of `long` becomes a task at once
                 soon.answerWithin = 1.msecs;
                 auto session = new McpSession(ServerInfo("test", "1"), [echo, wait, long_], sink,
-                    new RunningCalls(new McpTasks(soon)));
+                    new RunningCalls(new McpTasks(soon)), 1);
                 return Served(&session.receive, (SessionEnd why) {
                     import core.atomic : atomicOp;
                     import std.conv : to;

@@ -1,4 +1,4 @@
-//! The tools of the investigations of a server, shared by its sessions (docs/stories/scripts.md, the plan of investigations):
+//! The tools of the investigations of a server, shared by its clients (docs/stories/scripts.md, the plan of investigations):
 //! create_investigation makes the scope the programs of run_script run in, list_investigations tells the investigations
 //! with their goals, logs and fields (what each field is, its weight, whether it is stale: its log let go or read
 //! anew), close_investigation lets an investigation, its fields and its logs go (Investigations.close; those of a run
@@ -24,7 +24,7 @@ import std.json : JSONValue;
 private enum size_t fieldsListed = 10, fieldChars = 40;
 
 //! @returns the tools create_investigation, list_investigations, close_investigation and close_log over
-//!   `investigations` and their fields (Investigations.fields), the logs of the session `logs` telling which fields are
+//!   `investigations` and their fields (Investigations.fields), the logs of the server `logs` telling which fields are
 //!   no longer of a log there
 Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
 {
@@ -64,12 +64,12 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
             ~ "written since too), and whether a set, a record, spans or a table of sets is stale: its log was "
             ~ "closed or read anew, so reading the field fails, as it does for an array or an object that holds "
             ~ "one. Numbers, times, strings, tables of values and windows of time are never stale. Also the weight "
-            ~ "of all fields of the session and the room there is. The values themselves are read by a program: "
+            ~ "of all fields of the server, those of other clients too, and the room there is. The values themselves are read by a program: "
             ~ "`return investigation.errors`.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"investigations": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "goal": {"type": "string"},
-                "created": {"type": "string"}, "lastCalled": {"type": "string"}, "lastCallBy": {"type": "string"},
+                "created": {"type": "string"}, "lastRun": {"type": "string"}, "lastCallBy": {"type": "string"},
                 "lastCallAt": {"type": "string"}, "bytes": {"type": "integer"},
                 "logs": {"type": "array", "items": {"type": "object", "properties": {"logId": {"type": "integer"},
                     "path": {"type": "string"}, "format": {"type": "string"}, "records": {"type": "integer"}, "loading": {"type": "boolean"}}}},
@@ -89,7 +89,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
     Tool close = {
         name: "close_investigation", title: "Close an investigation",
         description: "Close an investigation you are done with: its fields and its logs are let go, which frees their room (the "
-            ~ "fields of all investigations of the session share one limit; a log another investigation holds stays its). A program of "
+            ~ "fields of all investigations of the server share one limit, those of other clients too; a log another investigation holds stays its). A program of "
             ~ "it still running keeps nothing, its logs let go once it ends. A name no investigation has is closed already, "
             ~ "not an error.",
         inputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string",
@@ -175,10 +175,10 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
         JSONValue item = ["name": JSONValue(investigation.name), "goal": JSONValue(investigation.goal),
             "created": JSONValue(wallTimeText(investigation.created))];
         rows ~= format!"\n%s: %s (created %s"(quoted(investigation.name), investigation.goal, wallTimeText(investigation.created));
-        if (investigation.lastCalled != SysTime.init)
+        if (investigation.lastRun != SysTime.init)
         {
-            item["lastCalled"] = wallTimeText(investigation.lastCalled);
-            rows ~= ", last run " ~ wallTimeText(investigation.lastCalled);
+            item["lastRun"] = wallTimeText(investigation.lastRun);
+            rows ~= ", last run " ~ wallTimeText(investigation.lastRun);
         }
         // Who called it last: a hint for a client to tell its own among those of others
         const by = clientText(investigation.lastCaller.client);
@@ -259,7 +259,7 @@ private ToolResult closeInvestigation(Investigations investigations, const JSONV
 }
 
 // The answer of close_log once Investigations.closeLog did `closing` for the investigation `investigation` and its log
-// `logId`; `after`: the log as the session has it after that, null if it has it no more. Who holds the log is told as
+// `logId`; `after`: the log as the server has it after that, null if it has it no more. Who holds the log is told as
 // `after` says, not as the check before saw: a close_investigation or another close_log may have let it go meanwhile, a
 // new run of the investigation may have taken it again. `openInvestigations` and `closingInvestigations` (closed, a run
 // of theirs going on: Investigations.closing) name those holding it; `fields`, the investigation's fields of the log,
@@ -350,7 +350,7 @@ private ToolResult closeLog(InvestigationLogs logs, Investigations investigation
     const logId = cast(uint) args.integer("logId", 1, uint.max);
     checkInvestigationName(name);
     const investigation = investigations.idOf(name);
-    const info = logs.info(logId); // no log of the session: told why
+    const info = logs.info(logId); // no log of the server: told why
     if (!info.owners.canFind(investigation))
     {
         auto own = logs.list.filter!(l => l.owners.canFind(investigation)).map!(l => l.id.toInt).array;
@@ -594,7 +594,7 @@ version (unittest)
             foreach (info; investigations.list)
                 if (info.name == name)
                     return info.id;
-            return investigations.create(name, "the goal of " ~ name).id;
+            return investigations.create(name, "the goal of " ~ name, Caller.init).id;
         }
 
         // Writes the field `name` of the investigation `of`
@@ -618,6 +618,19 @@ unittest
         named[tool.name] = tool.investigationArgument ~ (tool.investigationStep != InvestigationStep.none ? ":" ~ tool.investigationStep.to!string : "");
     assert(named == ["create_investigation": "name:opens", "list_investigations": "", "close_investigation": "name:closes", "close_log": "investigation"],
         named.to!string);
+}
+
+@("investigationTools: the descriptions say the fields are of the server, every client's, not of a session")
+unittest
+{
+    auto x = Fixture.make("investigation_server_words");
+    scope (exit)
+        x.f.close();
+    foreach (tool; x.tools)
+        assert(!tool.description.canFind("session"), tool.name ~ ": " ~ tool.description);
+    foreach (tool; x.tools)
+        if (tool.name == "list_investigations" || tool.name == "close_investigation")
+            assert(tool.description.canFind("of the server"), tool.name ~ ": " ~ tool.description);
 }
 
 @("create_investigation: made with its goal, the answer says how to run in it; a name taken is an error")
@@ -673,7 +686,7 @@ unittest
         && listed.text.canFind("no fields"), listed.text);
     const investigations = listed.structured["investigations"].array;
     assert(investigations.length == 2 && investigations[0]["name"].str == "boot" && investigations[0]["goal"].str == "the goal of boot"
-        && investigations[0]["created"].str.length && "lastCalled" !in investigations[0].object && investigations[1]["fields"].array.length == 0);
+        && investigations[0]["created"].str.length && "lastRun" !in investigations[0].object && investigations[1]["fields"].array.length == 0);
     const fields = investigations[0]["fields"].array;
     assert(fields.length == 2 && fields[0]["name"].str == "errors" && fields[0]["kind"].str == "records"
         && fields[0]["logId"].integer == log && fields[0]["count"].integer == 3 && fields[0]["bytes"].integer > 0
@@ -681,7 +694,7 @@ unittest
     assert(investigations[0]["bytes"].integer == x.fields.bytes && listed.structured["bytes"].integer == x.fields.bytes
         && listed.structured["limit"].integer == x.fields.maxBytes);
     x.investigations.end(x.investigations.begin("net"));
-    assert("lastCalled" in x.call("list_investigations", `{}`).structured["investigations"][1].object, "once a program ran in it");
+    assert("lastRun" in x.call("list_investigations", `{}`).structured["investigations"][1].object, "once a program ran in it");
 }
 
 @("list_investigations: the client of the last call of each and when, for a client to tell its own; none unknown")
@@ -693,7 +706,7 @@ unittest
     scope (exit)
         x.f.close();
     x.investigations.create("boot", "a goal", Caller(ClientInfo("codex", "0.9"), 1));
-    x.investigations.create("net", "a goal");
+    x.investigations.create("net", "a goal", Caller.init);
     const listed = x.call("list_investigations", `{}`);
     const items = listed.structured["investigations"].array;
     assert(listed.text.canFind("last call by codex 0.9 at ") && items[0]["lastCallBy"].str == "codex 0.9"
@@ -992,7 +1005,7 @@ unittest
 {
     const boot = InvestigationId(1), net = InvestigationId(2);
     const openInvestigations = [InvestigationInfo(boot, "boot"), InvestigationInfo(net, "net")];
-    // `held`: who holds the log after the release, `gone`: the session has it no more
+    // `held`: who holds the log after the release, `gone`: the server has it no more
     ToolResult answer(LogClosing closing, immutable(InvestigationId)[] held, bool gone = false, string[] fields = null)
     {
         LogInfo after = {owners: held};

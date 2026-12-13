@@ -1,4 +1,4 @@
-//! The files sent in logs that a session opens as logs (a program's log.openAttachment), written to disk:
+//! The files sent in logs that the programs of a server open as logs (a program's log.openAttachment), written to disk:
 //! AttachmentFiles, the folder of a server under the folder of its process
 //! (`<temp>/log-tracy-attachments-<uid>/<pid>/<n>`), where each file is written whole or not at all, its owner's only
 //! (utils/whole_file) under a name of its own fit for any system (fileNameOf; attachedName reads it back), and removed when its log is let go or
@@ -69,14 +69,14 @@ final class AttachmentFiles
 
     //! @param root - the folder of the folders of the processes (attachmentsRoot)
     //! @param pid - this process
-    //! @param session - a number of the work of a server (mcp/shared_work), one of its own in the process
-    this(string root, int pid, size_t session)
+    //! @param work - a number of the work of a server (mcp/shared_work), one of its own in the process
+    this(string root, int pid, size_t work)
     {
         import std.conv : to;
         import std.path : buildPath;
 
         _root = root;
-        _folder = buildPath(root, pid.to!string, session.to!string);
+        _folder = buildPath(root, pid.to!string, work.to!string);
     }
 
     //! @returns the folder of the server (made at its first file)
@@ -105,7 +105,7 @@ final class AttachmentFiles
         return path;
     }
 
-    //! @brief Removes the file `path` this session wrote; one that can't be removed (still open on Windows)
+    //! @brief Removes the file `path` this server wrote; one that can't be removed (still open on Windows)
     //! stays for the end of the server or a later sweep
     void remove(string path) nothrow
     {
@@ -256,7 +256,7 @@ version (unittest)
     }
 }
 
-@("AttachmentFiles: a file written whole in the folder of the session, named after it; removed; the folder at the end")
+@("AttachmentFiles: a file written whole in the folder of the server, named after it; removed; the folder at the end")
 unittest
 {
     import std.algorithm.searching : endsWith;

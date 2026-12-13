@@ -235,7 +235,7 @@ final class McpSession
     //!   of their own, no observer, tasks of their own
     //! @param key - of this session among the sessions of its server, as its owner keys them: the calls of its legacy
     //!   requests carry it (Caller.session); not 0
-    this(ServerInfo server, Tool[] tools, MessageSink sink, RunningCalls calls = null, uint key = 1)
+    this(ServerInfo server, Tool[] tools, MessageSink sink, RunningCalls calls, uint key)
     {
         import mcp.mcp_tasks : McpTasks;
 
@@ -717,7 +717,7 @@ version (unittest)
             run: (const JSONValue arguments, CallContext context) => ToolResult("saved"),
         };
         return new McpSession(ServerInfo("log-tracy", "1.2.3", "Logs by number."), [echo, save, wait], sink,
-            new RunningCalls(tasks !is null ? tasks : new McpTasks, startCall, observer, alarms));
+            new RunningCalls(tasks !is null ? tasks : new McpTasks, startCall, observer, alarms), 1);
     }
 
     private void initialize(McpSession session, Collector sink)
@@ -1209,6 +1209,10 @@ unittest
         {
         }
 
+        void taskDropped(string key)
+        {
+        }
+
         private string name(string key)
         {
             import std.algorithm.searching : countUntil;
@@ -1430,12 +1434,14 @@ unittest
     assert(sink.take()[0]["error"]["code"].integer == ErrorCode.methodNotFound);
 }
 
-@("McpSession: end cancels the call of a task and waits for it; the task ends cancelled; keepsWork while it runs")
+@("McpSession: end cancels the call of a task and waits for it; the task is forgotten; keepsWork while it runs")
 unittest
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.time : MonoTime;
+    import mcp.json_rpc : RequestError;
     import mcp.mcp_tasks : McpTasks;
+    import std.exception : collectException;
 
     atomicStore(waitOver, false);
     atomicStore(waitSawCancel, false);
@@ -1450,7 +1456,8 @@ unittest
     assert(session.keepsWork(MonoTime.currTime), "a call that became a task runs");
     session.end();
     assert(atomicLoad(waitSawCancel), "cancelled, and waited for");
-    assert(tasks.get(taskId, MonoTime.currTime)["status"].str == "cancelled");
+    assert(collectException!RequestError(tasks.get(taskId, MonoTime.currTime)) !is null,
+        "forgotten with the session: no client asks for it");
 }
 
 @("notedResult: the lines of the text besides its rows are the notes of the data; addNote adds one")

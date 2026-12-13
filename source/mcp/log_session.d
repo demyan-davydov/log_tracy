@@ -8,84 +8,24 @@
 module mcp.log_session;
 
 import core.time : MonoTime;
-import domain.document_store : DocumentStore;
-import mcp.agent_scans : AgentScans;
-import mcp.app_state : AppState;
-import mcp.findings : Findings;
-import mcp.logs : OpenDocument;
-import mcp.mcp_tasks : TaskSettings;
-import mcp.run_script : ScriptSettings;
+import mcp.log_server : LogServer;
 import mcp.shared_work : SharedWork;
-import mcp.store_thread : StoreThread;
 import mcp.running_calls : CallObserver, StartCall;
-import mcp.session : McpSession, MessageSink, ServerInfo;
+import mcp.session : McpSession, MessageSink;
 import mcp.work_journal : WorkJournal;
-import std.datetime.timezone : TimeZone;
+
+version (unittest)
+{
+    import domain.document_store : DocumentStore;
+    import mcp.agent_scans : AgentScans;
+    import mcp.findings : Findings;
+    import mcp.log_server : newLogServer;
+    import mcp.session : ServerInfo;
+}
 import std.json : JSONValue;
-
-//! What every session of a server shares
-struct LogServer
-{
-    ServerInfo info;
-    DocumentStore store;
-    StoreThread storeThread;
-    OpenDocument open;
-    AgentScans scans;
-    string home; // the home folder of the user, for paths starting with ~
-    immutable(TimeZone) zone; // of the times of the answers
-    AppState appState; // of the app, with the tabs of the window, while the user shares it; null: none
-    ScriptSettings script; // what the programs of run_script run under
-    TaskSettings tasks; // how a call that runs long answers a client that takes tasks of MCP
-    Findings findings; // of every session: the owner's, the window's over a restart of its server
-    // The folder of the folders of the processes where the files sent in logs opened as logs are written
-    // (mcp/attachment_files); null: no session opens them
-    string attachmentsRoot;
-}
-
-//! @brief The server over the logs of `store` as it runs on this machine: the home folder of
-//! the user (HOME, on Windows USERPROFILE), the local time zone, the instructions for the
-//! model; the defaults of LogServer otherwise. The MCP adapter makes it so, the window will
-//! @param version_ - of the application
-LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocument open, AgentScans scans,
-    string version_)
-{
-    import std.datetime.timezone : LocalTime;
-    import std.process : environment;
-
-    version (Windows)
-        const home = environment.get("USERPROFILE", "");
-    else
-        const home = environment.get("HOME", "");
-    import mcp.attachment_files : attachmentsRoot, sweepAttachmentFolders;
-    import std.process : thisProcessID;
-
-    const root = attachmentsRoot();
-    sweepAttachmentFolders(root, thisProcessID); // left by a process that ended badly
-    auto server = LogServer(ServerInfo("log-tracy", version_, serverInstructions), store, storeThread, open, scans,
-        home, LocalTime());
-    server.attachmentsRoot = root;
-    server.findings = new Findings;
-    return server;
-}
 
 // Sessions made in this process: the key of the next one (McpSession), never 0
 private shared uint sessionsMade;
-
-//! What the server tells the model of its tools in `initialize`
-enum string serverInstructions = "Log Tracy reads log files of any size (DLT, logcat, syslog, "
-    ~ "plain text and others) without loading them into the conversation. Ask about logs with run_script: a short "
-    ~ "program opens a log by its absolute path (openLog) and reads, finds, counts, groups and relates records by "
-    ~ "time, one program a question, everything it needs returned at once. It runs in an investigation of the question "
-    ~ "(create_investigation; list_investigations, close_investigation): the logs it opens are the investigation's, what its programs keep is in the "
-    ~ "fields of the investigation, and close_investigation lets both go (close_log one log of it). Record numbers are positions in "
-    ~ "the log, the same in every "
-    ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the findings in "
-    ~ "the app, and list_findings recalls them later. A program lists the files sent inside a DLT log with "
-    ~ "log.attachments() and opens one that is a log with log.openAttachment(id). Once the user shares the state of the app, list_tabs shows the user's tabs: their logs, "
-    ~ "filters, search, the records selected and anchored; a program takes one by its id (openLogById, tab). The "
-    ~ "investigations and the findings are shared by every client of the server (list_investigations and "
-    ~ "list_findings say which client called last and when): keep the name of your investigation and run your "
-    ~ "programs in it.";
 
 //! @brief One session over the logs: give it the messages received (receive), end it once
 //! the connection ends (end)
@@ -185,6 +125,11 @@ final class LogSession
         void taskFetched(string key)
         {
             _journal.taskFetched(key);
+        }
+
+        void taskDropped(string key)
+        {
+            _journal.taskDropped(key);
         }
     }
 
@@ -445,7 +390,7 @@ unittest
     import domain.document : Document;
     import domain.log_document : LogDocument;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
-    import mcp.session_status : SessionLog;
+    import mcp.logs : HeldLog;
     import mcp.store_thread : DirectStoreThread;
     import std.conv : to;
     import std.datetime.timezone : UTC;
@@ -497,7 +442,7 @@ unittest
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
         ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}}}`);
     const log = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["logId"].integer;
-    assert(work.heldLogs == [SessionLog(cast(uint) log, path, [work.investigations.idOf("q")])] && heldChanged > 0,
+    assert(work.heldLogs == [HeldLog(cast(uint) log, path, [work.investigations.idOf("q")])] && heldChanged > 0,
         "the log held by its investigation, told");
 
     // A finding is of records loaded: under load the three lines may not be yet

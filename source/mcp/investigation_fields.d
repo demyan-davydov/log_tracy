@@ -160,9 +160,9 @@ final class InvestigationFields
                 if (const why = nameFault(write.name))
                     return Committed(false, why);
                 written[write.name] = true;
-                // More names than the session keeps: past the limit, whatever the investigations have
+                // More names than the server keeps: past the limit, whatever the investigations have
                 if (written.length > _maxFields)
-                    return Committed(false, format!"the program writes %s fields, the session keeps at most %s: %s"(
+                    return Committed(false, format!"the program writes %s fields, the server keeps at most %s: %s"(
                         written.length, _maxFields, makeRoom));
             }
         // Packed first (cheap: it copies no value of the engine), so that each is weighed as it will be kept
@@ -310,7 +310,7 @@ final class InvestigationFields
     {
         import std.format : format;
 
-        return format!"the session would keep %s fields, at most %s: %s"(count, _maxFields, makeRoom);
+        return format!"the server would keep %s fields, at most %s: %s"(count, _maxFields, makeRoom);
     }
 
     // ditto: too many bytes
@@ -448,7 +448,7 @@ unittest
     assert(fields.names(investigation)[1].name == "count", "keeps its place");
 }
 
-@("InvestigationFields.commit: more new fields than the session keeps are refused at once, nothing changed")
+@("InvestigationFields.commit: more new fields than the server keeps are refused at once, nothing changed")
 unittest
 {
     import core.time : MonoTime, seconds;
@@ -465,14 +465,14 @@ unittest
     assert(MonoTime.currTime - started < 1.seconds, "no work for each pair of names");
 }
 
-@("InvestigationFields.commit: more new fields than the session keeps says how many the program writes")
+@("InvestigationFields.commit: more new fields than the server keeps says how many the program writes")
 unittest
 {
     auto fields = new InvestigationFields(3);
     assert(fields.commit(InvestigationId(1), writing([put("a", numberOf(1)), put("b", numberOf(2))])).ok);
     const refused = fields.commit(InvestigationId(2), writing([put("c", numberOf(1)), put("d", numberOf(1)),
             put("e", numberOf(1)), put("f", numberOf(1))]));
-    assert(!refused.ok && refused.why.canFind("writes 4 fields") && refused.why.canFind("at most 3"), refused.why);
+    assert(!refused.ok && refused.why.canFind("writes 4 fields") && refused.why.canFind("the server keeps at most 3"), refused.why);
 }
 
 @("InvestigationFields.release: tells the fields and bytes it let go")
@@ -559,13 +559,13 @@ unittest
     assert(fields.read(investigation, "y", y) && numberIn(y) == 1);
 }
 
-@("InvestigationFields.commit: past the number of fields of the session, refused whole and it says what to do")
+@("InvestigationFields.commit: past the number of fields of the server, refused whole and it says what to do")
 unittest
 {
     auto fields = new InvestigationFields(3);
     assert(fields.commit(InvestigationId(1), writing([put("a", numberOf(1)), put("b", numberOf(1))])).ok);
     const full = fields.commit(InvestigationId(2), writing([put("c", numberOf(1)), put("d", numberOf(1))]));
-    assert(!full.ok && full.why.canFind("3") && full.why.canFind("delete investigation.") && full.why.canFind("close_investigation")
+    assert(!full.ok && full.why.canFind("the server would keep 4 fields, at most 3") && full.why.canFind("delete investigation.") && full.why.canFind("close_investigation")
         && full.why.canFind("list_investigations"), full.why);
     assert(fields.count == 2 && fields.names(InvestigationId(2)).length == 0);
     assert(fields.commit(InvestigationId(1), writing([put("a", numberOf(2))], ["a": versionOf(fields, InvestigationId(1), "a")])).ok,
@@ -573,7 +573,7 @@ unittest
     assert(fields.commit(InvestigationId(2), writing([put("c", numberOf(1))])).ok);
 }
 
-@("InvestigationFields.commit: past the bytes of the session, refused whole; deleting in the same commit makes room")
+@("InvestigationFields.commit: past the bytes of the server, refused whole; deleting in the same commit makes room")
 unittest
 {
     uint[] many;

@@ -36,6 +36,7 @@ enum CallTask : ubyte
     running, /// a task, its call runs
     waiting, /// its call ended, the result is kept for the client till CallEntry.keptUntil
     fetched, /// the client fetched the result (tasks/get)
+    dropped, /// the result was let go before the client fetched it: evicted (McpTasks), or its session ended
 }
 
 //! A call of a tool
@@ -83,8 +84,8 @@ struct CallJournal
     //! @brief A call of `tool` by `client` (clientText; empty: none named) with `arguments` (its investigation apart:
     //!   callArguments) started at `time`, `key` its own (RunningCalls: one call each in the process); `step`, what it
     //!   does to its investigation if answered without an error (Tool.investigationStep)
-    void started(string key, string tool, in CallArguments arguments, InvestigationStep step, SysTime time,
-        string client = null)
+    void started(string key, string tool, string client, in CallArguments arguments, InvestigationStep step,
+        SysTime time)
     {
         auto entry = CallEntry(++_lastId, tool, client, arguments.investigation, arguments.text, time);
         entry.code = arguments.code;
@@ -151,6 +152,19 @@ struct CallJournal
                 e.task = CallTask.fetched;
                 _tasks.remove(key);
             }
+    }
+
+    //! @brief The result of the task of the call `key` was let go before the client fetched it (McpTasks evicted it,
+    //! or its session ended); nothing if no such task waits
+    void taskDropped(string key)
+    {
+        const id = key in _tasks;
+        if (id is null)
+            return;
+        if (auto e = entry(*id))
+            if (e.task == CallTask.waiting)
+                e.task = CallTask.dropped;
+        _tasks.remove(key);
     }
 
     // The entry of the call `id`, null if gone
@@ -321,9 +335,9 @@ unittest
 
     CallJournal journal;
     const t = Clock.currTime;
-    journal.started("1", "run_script", CallArguments("a"), InvestigationStep.none, t);
-    journal.started("2", "run_script", CallArguments("q", `script="return 1;"`), InvestigationStep.none, t);
-    journal.started("3", "list_investigations", CallArguments.init, InvestigationStep.none, t);
+    journal.started("1", "run_script", null, CallArguments("a"), InvestigationStep.none, t);
+    journal.started("2", "run_script", null, CallArguments("q", `script="return 1;"`), InvestigationStep.none, t);
+    journal.started("3", "list_investigations", null, CallArguments.init, InvestigationStep.none, t);
     journal.ended("1", CallState.done, null, t + 30.msecs);
     journal.ended("2", CallState.failed, "no log with id 1\nmore", t + 5.msecs);
     journal.ended("9", CallState.done, null, t); // no such call
@@ -347,9 +361,9 @@ unittest
 
     auto journal = CallJournal(10.minutes);
     const t = Clock.currTime;
-    journal.started("1", "run_script", CallArguments("a"), InvestigationStep.none, t, "claude-code 2.1");
-    journal.started("2", "run_script", CallArguments("a"), InvestigationStep.none, t);
-    journal.started("3", "run_script", CallArguments("a"), InvestigationStep.none, t);
+    journal.started("1", "run_script", "claude-code 2.1", CallArguments("a"), InvestigationStep.none, t);
+    journal.started("2", "run_script", null, CallArguments("a"), InvestigationStep.none, t);
+    journal.started("3", "run_script", null, CallArguments("a"), InvestigationStep.none, t);
     journal.becameTask("1");
     journal.becameTask("3");
     assert(journal.entries[0].client == "claude-code 2.1" && journal.entries[1].client == "");
@@ -365,6 +379,27 @@ unittest
     assert(journal.entries[0].task == CallTask.fetched && journal._tasks.length == 0);
 }
 
+@("CallJournal: the result of a task let go before the client fetched it is dropped; one fetched stays fetched")
+unittest
+{
+    import core.time : minutes, msecs;
+    import std.datetime.systime : Clock;
+
+    auto journal = CallJournal(10.minutes);
+    const t = Clock.currTime;
+    journal.started("1", "run_script", null, CallArguments("a"), InvestigationStep.none, t);
+    journal.started("2", "run_script", null, CallArguments("a"), InvestigationStep.none, t);
+    journal.becameTask("1");
+    journal.becameTask("2");
+    journal.ended("1", CallState.done, null, t + 5.msecs);
+    journal.ended("2", CallState.done, null, t + 5.msecs);
+    journal.taskFetched("2");
+    journal.taskDropped("1");
+    journal.taskDropped("2");
+    assert(journal.entries[0].task == CallTask.dropped && journal.entries[1].task == CallTask.fetched);
+    assert(journal._tasks.length == 0);
+}
+
 @("CallJournal: what a call does to its investigation is told once it ended done, not while it runs nor if it failed")
 unittest
 {
@@ -372,9 +407,9 @@ unittest
 
     CallJournal journal;
     const t = Clock.currTime;
-    journal.started("1", "create_investigation", CallArguments("a"), InvestigationStep.opens, t);
-    journal.started("2", "create_investigation", CallArguments("a"), InvestigationStep.opens, t);
-    journal.started("3", "close_investigation", CallArguments("a"), InvestigationStep.closes, t);
+    journal.started("1", "create_investigation", null, CallArguments("a"), InvestigationStep.opens, t);
+    journal.started("2", "create_investigation", null, CallArguments("a"), InvestigationStep.opens, t);
+    journal.started("3", "close_investigation", null, CallArguments("a"), InvestigationStep.closes, t);
     assert(journal.entries[0].investigationStep == InvestigationStep.none, "not while it runs");
     journal.ended("1", CallState.done, null, t);
     journal.ended("2", CallState.failed, "the name is taken", t);
@@ -390,8 +425,8 @@ unittest
 
     CallJournal journal;
     const t = Clock.currTime;
-    journal.started("1", "create_investigation", CallArguments("a"), InvestigationStep.opens, t);
-    journal.started("2", "create_investigation", CallArguments("b"), InvestigationStep.opens, t);
+    journal.started("1", "create_investigation", null, CallArguments("a"), InvestigationStep.opens, t);
+    journal.started("2", "create_investigation", null, CallArguments("b"), InvestigationStep.opens, t);
     journal.ended("1", CallState.cancelled, null, t); // the answer not sent: the investigation was made
     journal.ended("2", CallState.cancelled, "the name is taken", t);
     const e = journal.entries;
@@ -408,9 +443,9 @@ unittest
     CallJournal journal;
     const t = Clock.currTime;
     foreach (i; 0 .. CallJournal.capacity)
-        journal.started(i.to!string, "create_investigation", CallArguments.init, InvestigationStep.opens, t);
+        journal.started(i.to!string, "create_investigation", null, CallArguments.init, InvestigationStep.opens, t);
     assert(journal.entries.length == CallJournal.capacity && journal.entries[0].id == 1, "full: none gone yet");
-    journal.started(CallJournal.capacity.to!string, "list_investigations", CallArguments.init, InvestigationStep.none, t);
+    journal.started(CallJournal.capacity.to!string, "list_investigations", null, CallArguments.init, InvestigationStep.none, t);
     const e = journal.entries;
     assert(e.length == CallJournal.kept, "down to kept: " ~ e.length.to!string);
     const first = CallJournal.capacity + 1 - CallJournal.kept + 1;

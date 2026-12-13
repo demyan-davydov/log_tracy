@@ -1,11 +1,11 @@
-//! InvestigationLogs: the logs the investigations of an MCP session hold (docs/stories/scripts.md, the plan of
+//! InvestigationLogs: the logs the investigations of an MCP server hold, of every client (docs/stories/scripts.md, the plan of
 //! investigations, stage 3), held in the document store while an investigation holds them, known to the model by the
 //! ids of their documents. The store lives on one thread (the window's, or the core's own without a window): every call
 //! to it goes through a StoreThread (mcp/store_thread), and only holding and short reads run there; the files are
 //! resolved here. A program of an investigation opens a file (open) or takes a document by its id (take): a log of
 //! another investigation, or the document of a tab of the user while the user shares the state of the app
 //! (mcp/app_state), or opens a file sent in a log of the server as a log (openAttachedLog: written to a file of the
-//! session, mcp/attachment_files, the log knowing where it came from, AttachedFrom); nothing is taken otherwise. A log
+//! server, mcp/attachment_files, the log knowing where it came from, AttachedFrom); nothing is taken otherwise. A log
 //! is held until every investigation that holds it is closed (release) or lets it go alone (releaseOne, close_log);
 //! both called by mcp/investigations alone, once no run of the investigation goes on: none opens or takes a log after,
 //! which nothing here checks; sharing tells the model what the user has open, not which documents an investigation may
@@ -35,7 +35,6 @@ import mcp.log_texts : attachedText, goesOn, noAttachmentText, pastText, renumbe
 import mcp.id_history : IdHistory;
 import mcp.user_tabs : UserTabs;
 import mcp.session : ToolError, ToolResult;
-import mcp.session_status : SessionLog;
 import mcp.store_access : StoreAccess, StoreRefusal, StoreRefused;
 import mcp.store_thread : StoreThread;
 import mcp.investigation_id : InvestigationId;
@@ -47,6 +46,14 @@ import utils.file_stamp : FileStamp, fileStamp;
 //! none as (unset, given): detected
 alias OpenDocument = Document delegate(string path, FormatChoice choice, ChoiceOrigin origin);
 
+//! A log the investigations of a server hold, as the user sees it (SharedWork.heldLogs)
+struct HeldLog
+{
+    uint id;
+    string path; // shown: of a file sent in a log, "attachment 4 of log 3" (its file is a copy in the temp folder)
+    const(InvestigationId)[] owners; // the investigations that hold it
+}
+
 //! Of a document the store has (InvestigationLogs.numbering): what tells the numbers of a finding of it
 struct Numbering
 {
@@ -55,7 +62,8 @@ struct Numbering
 }
 
 //! @brief The logs of a server. Thread-safe: the calls of a server run on threads of
-//! their own. The store only through the StoreThread, its own lock held meanwhile: the
+//! their own. The store only through the StoreThread, its own lock held meanwhile, but for the
+//! logs let go (closerOf: the calls of other clients would wait up to the budget each): the
 //! store's thread calls nothing of it but closeAll() after refuse(), or it would wait for a
 //! call waiting for it (docs/stories/mcp.md, «Потоки: правила»).
 final class InvestigationLogs
@@ -64,9 +72,9 @@ final class InvestigationLogs
     import log_core.rule_filter : FilterSet;
     import utils.interval_set : Interval;
 
-    private Mutex _lock; // over the logs of the session: every public call
+    private Mutex _lock; // over the logs of the server: every public call
     private DocumentStore _store;
-    private StoreAccess _served; // the store's thread for the calls of the session, shared with the tabs
+    private StoreAccess _served; // the store's thread for the calls of the server, shared with the tabs
     private OpenDocument _open;
     private AttachmentFiles _files; // where openAttachedLog writes the files; null: it opens none
     private MonoTime delegate() _now;
@@ -77,8 +85,8 @@ final class InvestigationLogs
     private IdHistory _history;
 
     //! Told the logs of the server after each change, under its lock (to take a leaf lock
-    //! only, mcp/session_status); null: none
-    void delegate(const(SessionLog)[] logs) nothrow onChanged;
+    //! only, SharedWork.held); null: none
+    void delegate(const(HeldLog)[] logs) nothrow onChanged;
 
     //! Told under its lock each time an investigation takes a log (open, take, openAttachedLog), one it holds already
     //! too: what cancels a close_log waiting for a run of that investigation (Investigations.taken; a leaf lock only);
@@ -90,9 +98,9 @@ final class InvestigationLogs
         DocumentHold hold;
         string path;
         MonoTime openedAt;
-        uint generation; // of the document when the session last looked at it
+        uint generation; // of the document when the server last looked at it
         FileStamp stamp; // of the file when it was opened
-        InvestigationId[] owners; // the investigations that hold it: never empty while it is a log of the session
+        InvestigationId[] owners; // the investigations that hold it: never empty while it is a log of the server
         AttachedFrom from; // of a file sent in a log: where it came from; its path is the file written, removed with it
     }
 
@@ -113,7 +121,7 @@ final class InvestigationLogs
         _lock = new Mutex;
     }
 
-    //! @brief ditto, with a store's thread, tabs of `state` (null: none) and a history of their own: a session whose
+    //! @brief ditto, with a store's thread, tabs of `state` (null: none) and a history of their own: logs whose
     //! parts no one else is given (the tests)
     this(DocumentStore store, StoreThread thread, OpenDocument open, MonoTime delegate() now = null,
         AppState state = null, AttachmentFiles files = null)
@@ -368,7 +376,7 @@ final class InvestigationLogs
     //!   go: the store
     //! closes it unless another (a tab) holds it. Called by the one that closes investigations
     //! (mcp/investigations.Investigations) once no run of the investigation goes on: none of it opens or takes a log
-    //! after, which nothing here checks. It may wait for the store's thread (letGo)
+    //! after, which nothing here checks. It may wait for the store's thread, out of its lock (closerOf)
     //! @param name - of the investigation, for what is said of its logs later
     //! @returns the logs let go, as they were last
     LogInfo[] release(InvestigationId owner, string name)
@@ -376,10 +384,13 @@ final class InvestigationLogs
         import std.algorithm.mutation : remove;
         import std.algorithm.searching : countUntil;
 
+        LogInfo[] gone;
+        Closer[] closers;
+        scope (exit)
+            runClosers(closers); // out of the lock: they may wait for the store's thread
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        LogInfo[] gone;
         foreach_reverse (i, ref entry; _logs)
         {
             const at = entry.owners.countUntil(owner);
@@ -389,7 +400,7 @@ final class InvestigationLogs
             if (entry.owners.length)
                 continue;
             gone = LogInfo(entry.hold.docId, entry.path) ~ gone; // its id and path alone: infoOf would ask the store
-            letGo(entry);
+            closers ~= closerOf(entry);
             _history.released(entry.hold.docId.toInt, name, entry.path, entry.from);
             _logs = _logs.remove(i);
         }
@@ -401,8 +412,8 @@ final class InvestigationLogs
     //!   holds is let go,
     //! as release lets it go: the store closes it unless another (a tab) holds it. A log the server no longer has, or
     //! one the investigation doesn't hold, is left as it is: whether it holds it the caller asks first (info), and a
-    //! log let go later (Investigations.end, a run ending) may be gone by then. It may wait for the store's thread
-    //! (letGo)
+    //! log let go later (Investigations.end, a run ending) may be gone by then. It may wait for the store's thread,
+    //! out of its lock (closerOf)
     //! @param investigationName - of `owner`, for what is said of the log later
     //! @returns true if the log was let go: no investigation holds it any more
     bool releaseOne(InvestigationId owner, uint id, string investigationName)
@@ -410,6 +421,9 @@ final class InvestigationLogs
         import std.algorithm.mutation : remove;
         import std.algorithm.searching : countUntil;
 
+        Closer[] closers;
+        scope (exit)
+            runClosers(closers); // out of the lock: it may wait for the store's thread
         _lock.lock();
         scope (exit)
             _lock.unlock();
@@ -426,7 +440,7 @@ final class InvestigationLogs
             tellChanged();
             return false;
         }
-        letGo(*entry);
+        closers ~= closerOf(*entry);
         _history.closed(id, investigationName, entry.path, entry.from);
         _logs = _logs.remove(i);
         tellChanged();
@@ -570,18 +584,22 @@ final class InvestigationLogs
     //! @brief Lets every log of the server go: the server stops
     void closeAll()
     {
-        _lock.lock();
-        scope (exit)
-            _lock.unlock();
-        foreach (ref entry; _logs)
+        Closer[] closers;
         {
-            letGo(entry);
-            _history.ended(entry.hold.docId.toInt);
+            _lock.lock();
+            scope (exit)
+                _lock.unlock();
+            foreach (ref entry; _logs)
+            {
+                closers ~= closerOf(entry);
+                _history.ended(entry.hold.docId.toInt);
+            }
+            _logs = null;
+            tellChanged();
         }
-        _logs = null;
+        runClosers(closers); // out of the lock: they may wait for the store's thread
         if (_files !is null)
             _files.removeAll(); // what is still open (a log let go later, on Windows) a later start sweeps
-        tellChanged();
     }
 
     version (unittest)
@@ -592,11 +610,14 @@ final class InvestigationLogs
         {
             import std.algorithm.mutation : remove;
 
+            Closer[] closers;
+            scope (exit)
+                runClosers(closers);
             _lock.lock();
             scope (exit)
                 _lock.unlock();
             const at = indexOf(id);
-            letGo(_logs[at]);
+            closers ~= closerOf(_logs[at]);
             _history.ended(id);
             _logs = _logs.remove(at);
             tellChanged();
@@ -716,7 +737,7 @@ final class InvestigationLogs
     }
 
     // Under the lock, while shared: holds for `owner` the document of the tab of the log `id`, added to the logs of
-    // the session; false if there is none
+    // the server; false if there is none
     private bool takeTab(uint id, InvestigationId owner, scope bool delegate() cancelled)
     {
         if (!_tabs.sharing)
@@ -771,14 +792,17 @@ final class InvestigationLogs
         return info;
     }
 
-    // Lets `hold` go for good: the server has it no more. Now, if the store's thread takes it
-    // in time (a wait up to the budget of StoreThread.run, under the lock of the caller); else (a modal loop of the
-    // window, a server that restarts or stops) once it has the time
+    // What lets the hold of a log go for good, run by runClosers
+    private alias Closer = void delegate() nothrow;
+
+    // @returns what lets the hold of `entry` go for good: the server has it no more. The caller takes it out of _logs
+    // under the lock and runs it after (runClosers): it waits for the store's thread, and the calls of the
+    // other clients would wait for the lock all that time.
     // An error of a document as it closes is swallowed, now or later: nobody is left to tell, and the caller's answer
     // and the logs it lets go after this one are not to be lost to it
     // The file of an attachment is removed once the store closed its document: not while a tab still reads it.
-    // `entry` is read only: the caller takes it out of _logs
-    private void letGo(const ref Entry entry)
+    // `entry` is read only
+    private Closer closerOf(const ref Entry entry)
     {
         auto hold = entry.hold;
         const file = entry.from.isSet ? entry.path : null;
@@ -797,7 +821,16 @@ final class InvestigationLogs
             }
         }
 
-        _served.runOrLater(&close);
+        return &close;
+    }
+
+    // Runs each of `closers` (closerOf) on the store's thread: now, if it takes them in time (a wait up to the budget
+    // of StoreThread.run each); else (a modal loop of the window, a server that restarts or stops) once it has the
+    // time. Out of the lock
+    private void runClosers(Closer[] closers)
+    {
+        foreach (close; closers)
+            _served.runOrLater(close);
     }
 
     // The logs now to onChanged; under the lock
@@ -805,7 +838,7 @@ final class InvestigationLogs
     {
         if (onChanged is null)
             return;
-        SessionLog[] logs;
+        HeldLog[] logs;
         foreach (ref entry; _logs)
         {
             string name = entry.path;
@@ -815,7 +848,7 @@ final class InvestigationLogs
                 catch (Exception)
                 {
                 }
-            logs ~= SessionLog(entry.hold.docId.toInt, name, entry.owners.dup);
+            logs ~= HeldLog(entry.hold.docId.toInt, name, entry.owners.dup);
         }
         onChanged(logs);
     }
@@ -1014,6 +1047,66 @@ unittest
     assert(!store.isOpen(first.id) && logs.list.length == 0);
     const third = logs.open(path, null, InvestigationId(3));
     assert(third.id != first.id, "read anew");
+}
+
+@("InvestigationLogs: the logs let go wait for the store's thread out of the lock: the calls of other clients don't wait for them")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+    import domain.log_document : LogDocument;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+
+    // The store's thread: as the work of a log let go waits for it, another thread calls the logs
+    static final class Probing : StoreThread
+    {
+        InvestigationLogs logs; // set: each work probes
+        bool othersWaited;
+        Thread[] probes;
+
+        void run(scope void delegate() work, scope bool delegate() refused = null)
+        {
+            if (logs !is null)
+            {
+                shared bool done;
+                auto probe = new Thread({ logs.release(InvestigationId(9), "none"); atomicStore(done, true); });
+                probe.start();
+                probes ~= probe;
+                const until = MonoTime.currTime + 2.seconds;
+                while (!atomicLoad(done) && MonoTime.currTime < until)
+                    Thread.sleep(1.msecs);
+                othersWaited = othersWaited || !atomicLoad(done);
+            }
+            work();
+        }
+
+        void later(void delegate() nothrow work) nothrow
+        {
+            work();
+        }
+    }
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto thread = new Probing;
+    auto logs = new InvestigationLogs(store, thread,
+        (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o));
+    const path = writeTextLog("probe.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const a = logs.open(path, null, investigationA);
+    const b = logs.open(writeTextLog("probe2.log", 10), null, investigationB); // in the same folder
+    thread.logs = logs;
+    logs.release(investigationA, "a");
+    logs.releaseOne(investigationB, b.id.toInt, "b");
+    thread.logs = null;
+    foreach (probe; thread.probes)
+        probe.join();
+    assert(thread.probes.length >= 2 && !thread.othersWaited, "the lock is free while the store's thread is waited for");
+    assert(!store.isOpen(a.id) && !store.isOpen(b.id), "let go all the same");
 }
 
 @("InvestigationLogs.releaseOne: an investigation lets one log go, its others kept; another investigation's hold keeps it; one not held or gone is left")
@@ -1338,7 +1431,7 @@ version (unittest)
     }
 }
 
-@("InvestigationLogs: a store that refuses is a tool error, and the session stays as it was")
+@("InvestigationLogs: a store that refuses is a tool error, and the logs stay as they were")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -1527,7 +1620,7 @@ unittest
     assert(!store.isOpen(third), "release: let go once the store took it too");
 }
 
-@("InvestigationLogs: a tab of the user is no log of the session until an investigation takes it, which it may while shared: the same document")
+@("InvestigationLogs: a tab of the user is no log of the server until an investigation takes it, which it may while shared: the same document")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1555,7 +1648,7 @@ unittest
     assert(store.holders(tab.docId) == 1);
 
     state.share(true);
-    assert(errorOf({ logs.info(id); }).canFind("no log with id"), "shared, not taken: no log of the session");
+    assert(errorOf({ logs.info(id); }).canFind("no log with id"), "shared, not taken: no log of the server");
     assert(store.holders(tab.docId) == 1, "nothing taken by reading it");
     const taken = logs.take(id, investigationA);
     assert(taken.id == tab.docId && taken.path == path && taken.owners == [investigationA], "the tab's own document");
@@ -1697,9 +1790,9 @@ unittest
     auto state = new TestAppState;
     state.all = [SharedTab(tab.docId.toInt, path)];
     state.share(true);
-    const(SessionLog)[] told;
+    const(HeldLog)[] told;
     auto logs = sharedLogs(store, state);
-    logs.onChanged = (const(SessionLog)[] now) nothrow { told = now; };
+    logs.onChanged = (const(HeldLog)[] now) nothrow { told = now; };
     const id = tab.docId.toInt;
 
     logs.take(id, investigationA);
@@ -1901,7 +1994,7 @@ unittest
     assert(looked.id == tab.docId && looked.path == path && looked.owners.length == 0 && looked.columns.length);
     assert(store.holders(tab.docId) == 1 && logs.list.length == 0, "nothing held");
     LogInfo info;
-    assert(errorOf({ logs.attachments(id, info); }).canFind("no log with id"), "the files of a log of the session only");
+    assert(errorOf({ logs.attachments(id, info); }).canFind("no log with id"), "the files of a log of the server only");
 
     const opened = logs.open(other, null, investigationA);
     state.share(false);
@@ -2045,7 +2138,7 @@ unittest
     assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
 }
 
-@("InvestigationLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the files of the session")
+@("InvestigationLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the files of the server")
 unittest
 {
     import core.thread : Thread;
@@ -2073,7 +2166,7 @@ unittest
     assert(second.attachedFrom.generation == first.attachedFrom.generation + 1);
 
     f.logs.closeAll();
-    assert(!exists(f.attachments), "the folder of the session goes with it");
+    assert(!exists(f.attachments), "the folder of the server goes with it");
 }
 
 @("InvestigationLogs.openAttachedLog: another format of the file is another log, as openLog opens a file in another format")
@@ -2097,7 +2190,6 @@ unittest
 unittest
 {
     import formats.dlt.testing_utils : buildDltMessage;
-    import mcp.session_status : SessionLog;
     import mcp.tool_testing : nestedLog, ToolFixture;
     import std.algorithm.searching : canFind;
     import std.conv : to;
@@ -2107,7 +2199,7 @@ unittest
         f.close();
     const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
     string[] told;
-    f.logs.onChanged = (const(SessionLog)[] logs) nothrow {
+    f.logs.onChanged = (const(HeldLog)[] logs) nothrow {
         told = null;
         foreach (log; logs)
             told ~= log.path;

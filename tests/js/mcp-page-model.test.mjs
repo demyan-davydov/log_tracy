@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { summaryOf, pageKind, listItems, dismissKey, itemLine, selectedAfter, clientsLine, clockText, callsOf,
+import { summaryOf, pageKind, listItems, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
     findingsOf, logsOf, investigationLine, findingOwner, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups,
     findingJumpStep, jumpNotice, focusSelector, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
 
@@ -64,23 +64,46 @@ test("the list: the findings, the investigations open and closing as created, th
         ["findings", "inv:can"], "closed again later: shown again");
 });
 
-test("the line under an investigation: its program, a result waiting, else who called last and when; why it was closed", () => {
+test("the line under an investigation: its program, a result waiting till when, else who called last and when; why it was closed", () => {
     const item = info => ({ key: "inv:" + info.name, kind: "investigation", name: info.name, info, closed: null });
     const now = at(10, 45);
-    assert.equal(itemLine(item(boot), [], now), "claude-code 2.1 · 10:41");
-    assert.equal(itemLine(item({ ...boot, lastCallBy: "" }), [], now), "unnamed client · 10:41");
-    assert.equal(itemLine(item({ ...boot, running: 1 }), [], now), "a program runs");
-    const waiting = call(44, "boot", { task: "waiting", keptUntil: at(10, 54) });
-    assert.equal(itemLine(item(boot), [waiting], now), "a result waits for the client");
-    assert.equal(itemLine(item(boot), [waiting], at(10, 55)), "claude-code 2.1 · 10:41", "expired: none waits");
-    assert.equal(itemLine({ ...item(boot), info: { ...boot, closing: true, running: 1 }, closed: { ...can, by: "user" } }, [], now),
+    const none = new Map();
+    assert.equal(itemLine(item(boot), none, now), "claude-code 2.1 · 10:41");
+    assert.equal(itemLine(item({ ...boot, lastCallBy: "" }), none, now), "unnamed client · 10:41");
+    assert.equal(itemLine(item({ ...boot, running: 1 }), none, now), "a program runs");
+    const waiting = waitingTasks([call(44, "boot", { task: "waiting", keptUntil: at(10, 54) })]);
+    assert.equal(itemLine(item(boot), waiting, now), "a result waits for the client till 10:54");
+    assert.equal(itemLine(item(boot), waiting, at(10, 55)), "claude-code 2.1 · 10:41", "expired: none waits");
+    assert.equal(itemLine({ ...item(boot), info: { ...boot, closing: true, running: 1 }, closed: { ...can, by: "user" } }, none, now),
         "closing: a program runs");
-    const closed = by => itemLine({ key: "inv:can", kind: "investigation", name: "can", info: null, closed: { ...can, by } }, [], now);
+    const closed = by => itemLine({ key: "inv:can", kind: "investigation", name: "can", info: null, closed: { ...can, by } }, none, now);
     assert.equal(closed("model"), "closed by the model");
     assert.equal(closed("idle"), "closed: no calls for long");
     assert.equal(closed("sessionEnded"), "closed: its session ended");
     assert.equal(closed("user"), "closed by you");
-    assert.equal(itemLine({ key: "findings", kind: "findings" }, [], now), "");
+    assert.equal(closed("later"), "closed", "a reason not known: not the user's");
+    assert.equal(itemLine({ key: "findings", kind: "findings" }, none, now), "");
+});
+
+test("the results waiting for the client, by investigation, in one pass of the journal: the latest time each waits till", () => {
+    const waiting = waitingTasks([call(1, "boot", { task: "waiting", keptUntil: at(10, 54) }), call(2, "net", { task: "fetched" }),
+        call(3, "boot", { task: "waiting", keptUntil: at(10, 58) }), call(4, "", { task: "waiting", keptUntil: at(11, 0) })]);
+    assert.deepEqual([...waiting], [["boot", at(10, 58)]], "of no investigation: none");
+});
+
+test("an investigation is closed by the user while open, not while closing nor once closed", () => {
+    const item = (info, closed = null) => ({ key: "inv:boot", kind: "investigation", name: "boot", info, closed });
+    assert.equal(canClose(item(boot)), true);
+    assert.equal(canClose(item({ ...boot, closing: true }, can)), false);
+    assert.equal(canClose(item(null, can)), false);
+    assert.equal(canClose({ key: "findings", kind: "findings" }), false);
+});
+
+test("the names of the items; the key of a call: its id with its start (the ids begin anew with the server)", () => {
+    assert.equal(itemTitle({ key: "findings", kind: "findings" }), "Findings");
+    assert.equal(itemTitle({ key: "outside", kind: "outside" }), "Outside investigations");
+    assert.equal(itemTitle({ key: "inv:boot", kind: "investigation", name: "boot" }), "boot");
+    assert.equal(callKey({ id: 3, started: 1000 }), "3 1000");
 });
 
 test("the item selected: kept while there, by its key (an investigation closed stays selected); when it goes, the next; at the start the first open investigation, else the findings", () => {
@@ -127,9 +150,13 @@ test("a finding copied: its records left, each range whole, the path of its log,
         "of a stream whose head went: those left");
 });
 
-test("the line of an investigation selected: when made and the last call; of one closed, why and when", () => {
+test("the line of an investigation selected: when made and the last call; of one closed, when, then why", () => {
     assert.equal(investigationLine({ info: boot, closed: null }), "Created 10:02 · last call by claude-code 2.1 at 10:41");
     assert.equal(investigationLine({ info: null, closed: { ...can, by: "user" } }), "closed by you at 09:30");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "model" } }), "closed by the model at 09:30");
+    assert.equal(investigationLine({ info: null, closed: can }), "closed at 09:30: no calls for long");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "sessionEnded" } }), "closed at 09:30: its session ended");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "later" } }), "closed at 09:30");
     assert.equal(investigationLine({ info: { ...boot, closing: true }, closed: { ...can, by: "user" } }),
         "Created 10:02 · last call by claude-code 2.1 at 10:41 · closed by you at 09:30");
 });
@@ -175,6 +202,7 @@ test("a call that became a task of MCP: running as one, its result waiting for t
     const waiting = { started, took: 2500, state: "done", task: "waiting", keptUntil: at(10, 54) };
     assert.equal(callText(waiting, now).task, "waits for the client till 10:54");
     assert.equal(callText(waiting, at(10, 54)).task, "not fetched, deleted");
+    assert.equal(callText({ ...waiting, task: "dropped" }, at(10, 45)).task, "not fetched, deleted", "let go before its time");
     assert.equal(callText({ ...waiting, task: "fetched" }, now).task, "fetched");
     assert.equal(callText({ ...waiting, task: "none" }, now).task, "");
 });

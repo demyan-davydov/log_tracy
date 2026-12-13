@@ -17,7 +17,9 @@ import mcp.store_thread : StoreThread;
 import mcp.agent_scans : AgentPool, AgentThreads;
 import ui.app_settings : McpAgents, McpAgentThreads, McpEnabled, McpSettings;
 import mcp.findings : Finding, Findings;
-import mcp.session_status : SessionLog;
+import mcp.investigations : Investigations;
+import mcp.logs : HeldLog;
+import mcp.work_journal : WorkJournal;
 import std.datetime.date : DateTime;
 import std.datetime.systime : SysTime;
 import std.datetime.timezone : UTC;
@@ -59,12 +61,13 @@ ConnectCommands connectCommands(string program, ushort port, string token, bool 
     return commands;
 }
 
-// `time` as the milliseconds since 1970, as the page takes it
+// `time` as the page takes it: the milliseconds since 1970 (unixMsecs)
 private auto msecsOf(SysTime time)
 {
     import std.json : JSONValue;
+    import utils.iso_time : unixMsecs;
 
-    return JSONValue((time - SysTime(DateTime(1970, 1, 1), UTC())).total!"msecs");
+    return JSONValue(unixMsecs(time));
 }
 
 // `text` as a string of JSON
@@ -290,6 +293,11 @@ final class WindowMcpHost : McpControl
         return JSONValue(calls).toString;
     }
 
+    ulong journalRevision()
+    {
+        return _server !is null ? _server.journal.revision : 0;
+    }
+
     bool takeChanged()
     {
         import core.atomic : atomicExchange;
@@ -437,7 +445,7 @@ final class WindowMcp
     {
         import core.time : seconds;
         import mcp.endpoint_file : Endpoint, writeEndpoint;
-        import mcp.log_session : newLogServer;
+        import mcp.log_server : newLogServer;
         import mcp.server : McpPortUnavailable, McpServerSettings;
         import std.process : thisProcessID;
 
@@ -490,7 +498,7 @@ final class WindowMcp
 
     //! @returns the investigations of its sessions (SharedWork.investigations): the window may read them, their lock
     //!   is never held while a call waits for the window's thread
-    auto investigations()
+    Investigations investigations()
     {
         return _work.investigations;
     }
@@ -503,13 +511,13 @@ final class WindowMcp
     }
 
     //! @returns the journal of the calls of its sessions (SharedWork.journal)
-    auto journal()
+    WorkJournal journal()
     {
         return _work.journal;
     }
 
     //! @returns the logs the investigations of its sessions hold (SharedWork.heldLogs)
-    const(SessionLog)[] heldLogs()
+    const(HeldLog)[] heldLogs()
     {
         return _work.heldLogs;
     }
@@ -1230,6 +1238,7 @@ unittest
     assert(found[0].choice.id.length && found[0].stamp == fileStamp(log), "what finds the reading again");
 
     const journal = parseJSON(t.host.journalJson()).array;
+    const revision = t.host.journalRevision;
     assert(journal.length >= 3 && journal[0]["client"].str == "claude-code 2.1" && journal[1]["tool"].str == "run_script" && journal[1]["state"].str == "done"
         && journal[1]["code"].str.canFind("openLog") && journal[$ - 1]["tool"].str == "add_finding", journal.to!string);
     assert(journal[0]["code"].str == "", "a call of no code: " ~ journal.to!string);
@@ -1252,6 +1261,7 @@ unittest
     t.host.apply(serving("another")); // a new token: restarted
     assert(t.host.findings().length == 2, "the findings outlive the server");
     assert(parseJSON(t.host.journalJson()).array.length == 0, "the journal starts again");
+    assert(t.host.journalRevision != revision && t.host.journalRevision != 0, "a revision of the new journal");
     assert(parseJSON(t.host.heldLogsJson()).array.length == 0, "its logs went with it");
 }
 

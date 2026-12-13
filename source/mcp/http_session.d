@@ -7,8 +7,17 @@ module mcp.http_session;
 
 import core.time : Duration, MonoTime;
 import mcp.session : MessageSink;
-import mcp.session_status : SessionEnd;
 import std.json : JSONValue;
+
+//! Why a session ended
+enum SessionEnd : ubyte
+{
+    none, /// it goes on
+    client, /// its client ended it (or the client went away)
+    idle, /// no request for too long
+    server, /// the server stopped (or restarted)
+    refused, /// its `initialize` was refused: it never began, nobody sees it
+}
 
 //! One session as a transport feeds it: every message received, in order; its end, and why; and asks it whether it
 //! is idle

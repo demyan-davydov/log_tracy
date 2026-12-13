@@ -128,7 +128,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 22. **Empty states are useful and calm.** Centered; an accented title, a one-line hint with the
     shortcut, then something actionable (recent files that open on click); no decorative
     emoji, muted secondary text via theme variables. A title that only names the state ("No
-    file open") is not written: on the start screen the hint is the title (rule 24).
+    file open") is not written: on the start screen the hint is the title (rule 24). The one
+    exception, the user's (2026-12-14): the empty MCP Server page keeps its title "No
+    investigations" over its hint.
 23. **Prominent in the empty state, compact at work.** A control needed first is labelled while
     there's nothing else and shrinks to its compact form in place once work starts, animated;
     the compact form gets a tooltip instead of the label.
@@ -488,8 +490,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     section of the Settings dialog. The feature's page in the bottom panel shows a short
     summary of them ("running · low priority …") and a "Configure…" button opening
     Settings at that section, and why the feature isn't working (server off, port busy) with
-    the same button; what is live (sessions, findings, a permission asked for in the
-    middle of work) stays on the page.
+    the same button; what is live (investigations, findings, calls, a permission asked for
+    in the middle of work) stays on the page.
 65. **Radio buttons over a drop-down for few choices.** When the choices are few and known to
     stay few (two to four: threads, priority, a client), show them all as radio buttons in one
     row, not a drop-down list: every choice is seen at once and takes one click. A choice that

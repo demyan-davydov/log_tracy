@@ -1,4 +1,4 @@
-//! The tool run_script: a program of the record sets (log_script) over the logs of the session,
+//! The tool run_script: a program of the record sets (log_script) over the logs of the server,
 //! run while the call waits, under a time of its own counted from its admission to the agent scans
 //! (mcp/agent_scans), its scans taking turns by portions; its logs opened, waited for and read as it
 //! names them (mcp/script_logs), its answer written before they are let go (mcp/script_answer). A program
@@ -49,9 +49,9 @@ enum size_t maxValueChars = 20_000;
 
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
-//!   what its programs keep between calls in `investigations`: the investigations of the session, their fields and zones of files; `home`, the
+//!   what its programs keep between calls in `investigations`: the investigations of the server, their fields and zones of files; `home`, the
 //!   folder ~/ of a path stands for (openLog, mcp/arguments.resolvePath). A call may become a task of MCP, for the
-//!   time of its turn and its program (Tool.taskLimit); its description tells how, by `tasks`: those of the session
+//!   time of its turn and its program (Tool.taskLimit); its description tells how, by `tasks`: those of the server
 Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
     Investigations investigations, string home, TaskSettings tasks)
 {
@@ -130,7 +130,7 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "folder; openLog(path, \"text\") in the format of that id (a format list_tabs or the answer of a log names). "
         ~ "The log is the investigation's from then on, until close_log or close_investigation: keep it in a field "
         ~ "(investigation.ecu = openLog(path)) "
-        ~ "and the later programs read investigation.ecu. A file already open in the session (as a log of an investigation, or a tab) in the format asked is "
+        ~ "and the later programs read investigation.ecu. A file already open in Log Tracy (as a log of any investigation, or a tab) in the format asked is "
         ~ "not read again. A program opens 8 at most; the answer names them with their ids\n"
         ~ "  openLogById(7)             the log of that id: a tab of the user (its id in list_tabs, not "
         ~ "the place of the tab), or a log of an investigation (log.id()); it becomes this investigation's too\n"
@@ -292,8 +292,8 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "its times are written in, minutes east of UTC (120: UTC+2; -300: UTC-5), or null: as the log says. From "
         ~ "then on, in this program and the next ones of its investigation, its times are UTC by it (firstTimeUtc, tables, "
         ~ "isTimeComparable); times and tables found before stay as they were, sets hold. The zone is of the file "
-        ~ "for the investigation, saved with its fields (a program whose fields are not saved keeps none); other investigations, "
-        ~ "sessions and the app don't see it. A log written in UTC may take one "
+        ~ "for the investigation, saved with its fields (a program whose fields are not saved keeps none); other investigations "
+        ~ "and the app don't see it. A log written in UTC may take one "
         ~ "too (a device that wrote its local time); one without a year or of a time since boot may not. The rows of "
         ~ "records in answers still write the time as the log does. Ask the user the zone, "
         ~ "don't guess it\n"
@@ -328,7 +328,7 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "again); spans of a log still written are marked as such when read: find them again. A number, a time and a "
         ~ "table of values, a string and windows of time are kept by their value and outlive the log. An array or "
         ~ "an object is kept as it was: read again with its sets and records, it fails "
-        ~ "as a whole once one of them is stale. The fields of all investigations of the session have one limit and none "
+        ~ "as a whole once one of them is stale. The fields of all investigations of the server, those of other clients too, have one limit and none "
         ~ "is dropped to make room: list_investigations tells them and their weight, delete what you don't need or "
         ~ "close_investigation an investigation you are done with. A field written over a log still loading is of what it had then, "
         ~ "the answer says so.\n"
@@ -375,7 +375,7 @@ package final class ScriptRunner
     private AgentScans _scans;
     private immutable TimeZone _zone;
     private ScriptSettings _settings;
-    private Investigations _investigations; // of the session, with their fields and zones
+    private Investigations _investigations; // of the server, with their fields and zones
 
     private string _home;
 
@@ -391,7 +391,7 @@ package final class ScriptRunner
     }
 
     // The answer of run_script; `cancelled`: of the call; `caller` makes it
-    ToolResult call(const JSONValue arguments, bool delegate() cancelled, Caller caller = Caller.init)
+    ToolResult call(const JSONValue arguments, bool delegate() cancelled, Caller caller)
     {
         import core.time : MonoTime;
         import mcp.arguments : Arguments;
@@ -645,14 +645,14 @@ version (unittest)
         Investigations investigations;
         Rebindable!(immutable TimeZone) zone; // of the user: UTC unless set
 
-        // A fixture of the session `name` with the investigation "t", the one of program()
+        // A fixture of the server `name` with the investigation "t", the one of program()
         static Fixture make(string name)
         {
             Fixture f;
             f.base = ToolFixture.make("run_script_" ~ name);
             f.fields = new InvestigationFields;
             f.investigations = new Investigations(f.fields, &f.logs.release);
-            f.investigations.create("t", "the tests");
+            f.investigations.create("t", "the tests", Caller.init);
             return f;
         }
 
@@ -682,7 +682,7 @@ version (unittest)
             import std.json : parseJSON;
 
             return new ScriptRunner(logs, scans, zone is null ? UTC() : zone.get, settings, investigations).call(parseJSON(arguments),
-                cancelled !is null ? cancelled : delegate() => false);
+                cancelled !is null ? cancelled : delegate() => false, Caller.init);
         }
 
         // The arguments of the program `script` (JSON written in a string of JSON) run in the investigation "t", and
@@ -703,7 +703,7 @@ version (unittest)
     }
 }
 
-@("run_script: a count over a log of the session is a number")
+@("run_script: a count over a log of the server is a number")
 unittest
 {
     auto f = Fixture.make("count");
@@ -715,7 +715,7 @@ unittest
     assert(result.structured["kind"].str == "number" && result.structured["value"].integer == 3);
 }
 
-@("run_script: openLog opens a log of the session, kept in it, and the answer names it")
+@("run_script: openLog opens a log of the server, kept in it, and the answer names it")
 unittest
 {
     import std.file : write;
@@ -735,7 +735,7 @@ unittest
     assert(opened.length == 1 && opened[0]["path"].str == path, result.structured.toString);
     const id = opened[0]["logId"].integer;
     assert(result.text.canFind("Opened log " ~ id.to!string ~ ": " ~ path), result.text);
-    assert(f.logs.info(cast(uint) id).path == path, "it stays in the session");
+    assert(f.logs.info(cast(uint) id).path == path, "it stays in the server");
 }
 
 @("run_script: openLog of a path that can't be opened may be caught, and is said where it is written")
@@ -947,7 +947,7 @@ unittest
         ~ "log.waitRecords(20, {timeout: 5000}); return log.records();";
     bool idle = true;
     size_t admittedAtRelease = size_t.max; // the runs of the scans admitted as the logs went
-    f.logs.onChanged = (const(imported!"mcp.session_status".SessionLog)[] left) nothrow {
+    f.logs.onChanged = (const(imported!"mcp.logs".HeldLog)[] left) nothrow {
         if (left.length == 0 && admittedAtRelease == size_t.max)
             admittedAtRelease = f.scans.admittedForTest;
     };
@@ -1450,8 +1450,9 @@ unittest
     assert(tool.investigationArgument == "investigation", "its investigation named for the journal of the window");
     foreach (word; ["create_investigation", "investigation.errors = ", "delete investigation.", ".slice(", "list_investigations", "close_investigation", "close_log"])
         assert(tool.description.canFind(word), word);
-    foreach (word; ["saved(", "`name`", "forget_value", "list_values"])
+    foreach (word; ["saved(", "`name`", "forget_value", "list_values", "investigations of the session", "in the session", "sessions and the app"])
         assert(!tool.description.canFind(word), word);
+    assert(tool.description.canFind("investigations of the server"), "one limit of the fields, every client's");
     assert("investigation" in tool.inputSchema["properties"].object && "name" !in tool.inputSchema["properties"].object
         && "saved" in tool.outputSchema["properties"].object && "notSaved" in tool.outputSchema["properties"].object);
 }
@@ -1539,7 +1540,7 @@ unittest
     auto f = Fixture.make("investigation_apart");
     scope (exit)
         f.close();
-    f.investigations.create("other", "another question");
+    f.investigations.create("other", "another question", Caller.init);
     f.call(Fixture.program(`investigation.n = 1; return 1;`));
     const other = f.call(Fixture.programIn("other", `return Object.keys(investigation).length + (investigation.n === undefined ? 10 : 0);`));
     assert(valueLine(other) == "10", other.text);
@@ -1757,7 +1758,7 @@ unittest
     assert(f.fieldsOf == ["gone", "old"], "the store drops none by itself");
 }
 
-@("run_script: fields past the limit of the session keep nothing more: the answer is whole, a note says why")
+@("run_script: fields past the limit of the server keep nothing more: the answer is whole, a note says why")
 unittest
 {
     auto f = Fixture.make("saved_full");
@@ -1765,7 +1766,7 @@ unittest
         f.close();
     f.fields = new InvestigationFields(1);
     f.investigations = new Investigations(f.fields, &f.logs.release);
-    f.investigations.create("t", "the tests");
+    f.investigations.create("t", "the tests", Caller.init);
     const first = f.call(Fixture.program("investigation.one = 1; return 1;"));
     assert(first.text.canFind("Saved"), first.text);
     const second = f.call(Fixture.program("investigation.two = 2; return 2;"));
@@ -1986,7 +1987,7 @@ unittest
     const refused = f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(120); investigation.f = () => 1; return 1;`));
     assert(refused.text.canFind("Fields not saved") && f.zonesOf.of(path).isNull, "nor of fields not saved: " ~ refused.text);
     f.call(Fixture.program(`openLogById(` ~ id ~ `).setTimeZone(120); return 1;`));
-    f.investigations.create("other", "another question");
+    f.investigations.create("other", "another question", Caller.init);
     const other = f.call(Fixture.programIn("other", `return openLogById(` ~ id ~ `).timeZone();`));
     assert(valueLine(other) == "null (no value)", other.text);
     assert(valueLine(f.call(Fixture.program(`return openLogById(` ~ id ~ `).timeZone();`))) == "120");

@@ -10,9 +10,9 @@
 module mcp.server;
 
 import core.time : Duration, hours, minutes;
-import mcp.log_session : LogServer;
+import mcp.log_server : LogServer;
 import mcp.shared_work : SharedWork;
-import mcp.session_status : SessionEnd;
+import mcp.http_session : SessionEnd;
 
 //! How the server is reached and how long a session and an investigation may stay idle
 struct McpServerSettings
@@ -44,7 +44,7 @@ final class McpServer
     private Mutex _lock; // over _stopping
     private Condition _stopped; // wakes the idle look at once
     private bool _stopping;
-    private Thread[] _ending; // what the user asked done apart (apart): joined by stop()
+    private Thread[] _ending; // what the user asked done apart (apart), those still running: joined by stop()
 
     //! @brief Listens on the port of `settings` of 127.0.0.1
     //! @param server - the store, its thread, the documents, the agent scans of the sessions
@@ -106,15 +106,19 @@ final class McpServer
         });
     }
 
-    // Runs `work` the user asked for on a thread of its own, joined by stop(): @returns false once stopping (none run)
-    private bool apart(void delegate() work)
+    // Runs `job`, which the user asked for, on a thread of its own, joined by stop(); the threads of the jobs before
+    // it that ended are let go. @returns false once stopping (none run)
+    private bool apart(void delegate() job)
     {
-        auto thread = new Thread(work);
+        import std.algorithm.iteration : filter;
+        import std.array : array;
+
+        auto thread = new Thread(job);
         synchronized (_lock)
         {
             if (_stopping)
                 return false; // stop() ends what it would
-            _ending ~= thread;
+            _ending = _ending.filter!(t => t.isRunning).array ~ thread;
         }
         thread.start();
         return true;
@@ -199,6 +203,7 @@ class McpPortUnavailable : Exception
 
 version (unittest)
 {
+    import mcp.session : Caller;
     import core.time : msecs, seconds;
 
     // A server over a store with no documents, its agent scans finished when the test ends
@@ -216,7 +221,7 @@ version (unittest)
             import domain.document : Document;
             import domain.document_store : DocumentStore;
             import log_core.log_format : ChoiceOrigin, FormatChoice;
-            import mcp.log_session : newLogServer;
+            import mcp.log_server : newLogServer;
             import mcp.store_thread : DirectStoreThread;
 
             TestServer t;
@@ -347,7 +352,7 @@ unittest
     auto t = TestServer.make(settings);
     scope (exit)
         t.finish();
-    t.work.investigations.create("boot", "a goal");
+    t.work.investigations.create("boot", "a goal", Caller.init);
     t.server.start();
     const deadline = MonoTime.currTime + 3.seconds;
     while (t.work.investigations.names.length && MonoTime.currTime < deadline)
@@ -355,7 +360,7 @@ unittest
     assert(t.work.investigations.names.length == 0 && t.work.investigations.closedNames[0].by == ClosedBy.idle);
 }
 
-@("McpServer: the user closes an investigation on a thread of its own, closed by the user; none after it stopped")
+@("McpServer: the user closes an investigation on a thread of its own, closed by the user, the threads ended let go; none after it stopped")
 unittest
 {
     import core.thread : Thread;
@@ -365,16 +370,23 @@ unittest
     auto t = TestServer.make(McpServerSettings(0));
     scope (exit)
         t.finish();
-    t.work.investigations.create("boot", "a goal");
+    t.work.investigations.create("boot", "a goal", Caller.init);
     t.server.start();
     assert(t.server.closeInvestigation("boot"));
     const deadline = MonoTime.currTime + 3.seconds;
     while (t.work.investigations.names.length && MonoTime.currTime < deadline)
         Thread.sleep(1.msecs);
     assert(t.work.investigations.closedNames[0].by == ClosedBy.user);
-    t.work.investigations.create("net", "a goal");
+    while (t.server._ending[0].isRunning && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    t.work.investigations.create("net", "a goal", Caller.init);
+    assert(t.server.closeInvestigation("net"));
+    assert(t.server._ending.length == 1, "the thread of the first close, ended, is not kept till the stop");
+    while (t.work.investigations.names.length && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    t.work.investigations.create("disk", "a goal", Caller.init);
     t.server.stop();
-    assert(!t.server.closeInvestigation("net") && t.work.investigations.names == ["net"], "stopped: none");
+    assert(!t.server.closeInvestigation("disk") && t.work.investigations.names == ["disk"], "stopped: none");
 }
 
 @("McpServer: a session whose initialize was refused doesn't stay")

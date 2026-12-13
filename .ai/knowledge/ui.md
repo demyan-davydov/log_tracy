@@ -66,21 +66,24 @@ behaviour: `.ai/knowledge/sciter.md`.
   and before a panel is destroyed; the item selected stays. `onMcpChanged` (the backend: the
   server, its investigations or its journal changed) makes it ask `backend.mcpState()` again (with the logs held,
   each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
-  programs running, the names closed, the clients of the last hour) and marks the tab of every panel (`markMcpTab`:
+  programs running, the names closed, the clients of the last hour, and `journal`, the revision of the journal) and marks the tab of every panel (`markMcpTab`:
   the mark while the server runs). The page is built around the investigations (docs/stories/mcp-stateless.md, 5d):
   the line of the clients under the summary; a list on the left (`listItems`: the findings, the investigations
   open and closing as created, the closed ones of this start of the server greyed, the latest first, × removing one
   from the page only, `dismissKey`; the calls outside investigations if any), keyed by the name, so an investigation
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
-  selected: of an investigation its goal, times, "Close Investigation" (`backend.closeMcpInvestigation`: its programs
-  stop and the model is told so), its logs, findings and calls; all the findings, each with whose it is
+  selected: of an investigation its goal, times, "Close Investigation" while it is open (`canClose`;
+  `backend.closeMcpInvestigation`: its programs stop and the model is told so), its logs, findings and calls; all the findings, each with whose it is
   (`findingOwner`); the calls outside. Of the item selected the calls are `selectable` (`.mcp-calls`, across calls),
   not the whole item: a selectable element keeps the clicks of the findings in it; a finding is copied by its button
-  (`findingCopy`). The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
+  or Cmd+C (Ctrl+C) on it in focus (`findingCopy`), a check mark for a moment kept in the state of the page
+  (`copiedId`: a patch would take a class off). The arrows move the selection of the list, scrolled to it. The line
+  under an investigation (`itemLine`) says till when a result of its task waits (`waitingTasks`, one pass of the
+  journal for the whole list). The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
   limit of either part is eaten by a handler on the element itself (`geometry.wheelAtLimit`). The findings (`backend.mcpFindings`, the file of each is looked at) and the
   journal of the server (`backend.mcpJournal`, of every client; a call that became a task of MCP says so, till when
-  its result waits for the client, or that it was fetched: `callText`) are asked again on a change only while the
-  page is shown,
+  its result waits for the client, or that it was fetched or let go: `callText`) are asked again on a change only
+  while the page is shown, the journal only once its revision changed,
   its size not 0: hidden, in `#mcp-park`, a page not selected or a collapsed panel, only `mcpState` is asked, and what
   it missed is asked and rendered once, by `sizechange` of its element: `HiddenUpdates`); the page is patched
   (`Element.patch`, the calls keyed by their ids and starts: the ids begin anew with a server restarted), not made

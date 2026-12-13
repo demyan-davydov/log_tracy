@@ -2,8 +2,8 @@
 //! plan of investigations; docs/stories/mcp-stateless.md, stage 5): an investigation is a scope the model creates by a
 //! name and a goal, and every program of run_script runs in one; it knows who called it last (Caller): a legacy session
 //! that ends closes those it called last (closeLastCalledBy). One without a call too long is closed (closeIdle, asked by
-//! the idle look of the server: lastActivity). A name closed is remembered with why and when (closedNames, the last
-//! maxClosedNames) till an investigation is made under it again: a call naming it is told so. Its
+//! the idle look of the server: lastActivity). A name closed is remembered with why and when (mcp/closed_names) till an
+//! investigation is made under it again: a call naming it is told so. Its
 //! fields are kept in InvestigationFields by its id, its zones of logs in a LogZones of its own. A run holds its
 //! investigation from begin to end; an investigation closed while a run of it goes on keeps its name taken until the
 //! last one ends, and its fields are let go at once (the commit of that run is refused by InvestigationFields). It
@@ -16,6 +16,8 @@
 //! outside it.
 module mcp.investigations;
 
+public import mcp.closed_names : ClosedBy, ClosedName, maxClosedNames;
+import mcp.closed_names : ClosedNames;
 import mcp.log_info : LogInfo;
 import mcp.log_zones : LogZones;
 import mcp.investigation_fields : Released, InvestigationFields;
@@ -61,36 +63,14 @@ struct InvestigationInfo
     string name;
     string goal;
     SysTime created;
-    SysTime lastCalled; //!< SysTime.init: no program ran in it yet
+    SysTime lastRun; //!< when its last program started (list_investigations: "last run"); SysTime.init: none yet
     Caller lastCaller; //!< of the last call that named it: create_investigation, run_script, close_log
     SysTime lastCallAt; //!< when that call came
     //! when it was last made, named by a call (create, check, close_log) or a program of it ended: idle since
-    //! (closeIdle), unless a program of it runs. Not lastCalled, the start of its last program the model is told
+    //! (closeIdle), unless a program of it runs. Not lastRun, the start of its last program the model is told
     MonoTime lastActivity;
     size_t running; //!< its programs running now, as list and closing tell
 }
-
-//! Why an investigation was closed
-enum ClosedBy
-{
-    model, //!< close_investigation
-    idle, //!< no call for the limit (closeIdle)
-    sessionEnded, //!< the legacy session that called it last ended (closeLastCalledBy)
-    user, //!< the user, in the window: its programs stopped (InvestigationRun.stopped)
-}
-
-//! A name of an investigation closed, remembered till one is made under it again (Investigations.closedNames)
-struct ClosedName
-{
-    string name;
-    string goal;
-    ClosedBy by;
-    SysTime when;
-    Duration idle; //!< the limit it went past, for ClosedBy.idle
-}
-
-//! The most names closed Investigations remembers: the oldest go first
-enum size_t maxClosedNames = 100;
 
 //! The most characters of the goal of an investigation
 enum size_t maxGoal = 300;
@@ -222,7 +202,7 @@ final class Investigations
     private ReleaseLog _releaseLog;
     private SysTime delegate() _now;
     private Investigation[] _investigations; // in the order they were created, closed ones while a run of them goes on
-    private ClosedName[] _closedNames; // the oldest first, at most maxClosedNames
+    private ClosedNames _closed; // the names closed, till one is made under them again
     private uint _last; // the last id given
 
     //! @param fields - of the investigations: let go as an investigation is closed
@@ -238,6 +218,7 @@ final class Investigations
         _releaseLogs = releaseLogs;
         _releaseLog = releaseLog;
         _now = now;
+        _closed = new ClosedNames;
     }
 
     //! @returns the id of the investigation `name`
@@ -261,7 +242,7 @@ final class Investigations
     //! error: to a caller that has just found the id (idOf), the investigation was closed since, and its logs go with
     //! it. Whether the investigation holds the log is not checked here
     //! @throws ToolError if no log goes alone here (no releaseLog)
-    LogClosing closeLog(InvestigationId investigation, uint log, Caller caller = Caller.init)
+    LogClosing closeLog(InvestigationId investigation, uint log, Caller caller)
     {
         import mcp.session : ToolError;
         import std.algorithm.searching : canFind;
@@ -320,7 +301,7 @@ final class Investigations
 
     //! @returns the investigation made of `name` and `goal`, by `caller`
     //! @throws ToolError for a name not allowed or taken, a goal empty or too long
-    InvestigationInfo create(string name, string goal, Caller caller = Caller.init)
+    InvestigationInfo create(string name, string goal, Caller caller)
     {
         import mcp.session : ToolError;
         import std.format : format;
@@ -348,16 +329,16 @@ final class Investigations
         investigation.info.lastCaller = caller;
         investigation.info.lastCallAt = investigation.info.created;
         investigation.info.lastActivity = MonoTime.currTime;
-        forgetClosed(name);
+        _closed.forget(name);
         investigation.zones = new LogZones;
         _investigations ~= investigation;
         return investigation.info;
     }
 
-    //! @brief Checks there is an investigation `name` now, before a run waits for its turn (begin checks it again);
-    //! `caller` called it last
+    //! @brief Checks there is an investigation `name` now, before a run waits for its turn (begin checks it again), and
+    //! notes the call: `caller` called it last, now; it is idle from now (lastActivity, closeIdle)
     //! @throws ToolError if there is none: the names of the investigations and how to create one
-    void check(string name, Caller caller = Caller.init)
+    void check(string name, Caller caller)
     {
         _lock.lock();
         scope (exit)
@@ -381,7 +362,7 @@ final class Investigations
         if (investigation is null)
             throw missing(name);
         ++investigation.running;
-        investigation.info.lastCalled = now;
+        investigation.info.lastRun = now;
         return InvestigationRun(investigation.info.id, name, investigation.zones, &investigation.stopped);
     }
 
@@ -428,8 +409,8 @@ final class Investigations
 
     //! @brief Closes the investigation `name`: its fields let go; its name free and its logs let go (releaseLogs) now
     //!   if no run
-    //! of it goes on, else as the last one ends (end); its name remembered as closed `by` (closedNames). It may wait for
-    //! letting the logs go
+    //! of it goes on, else as the last one ends (end); its name remembered as closed `by` (closedNames). Closed by the
+    //! user (ClosedBy.user), its programs running stop too (InvestigationRun.stopped). It may wait for letting the logs go
     //! @returns what was closed; `found` false if there is no such investigation
     Closed close(string name, ClosedBy by = ClosedBy.model)
     {
@@ -467,12 +448,10 @@ final class Investigations
     //!   told so
     bool closedByUser(string name)
     {
-        import std.algorithm.searching : canFind;
-
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        return _closedNames.canFind!(c => c.name == name && c.by == ClosedBy.user);
+        return _closed.byUser(name);
     }
 
     //! @returns the names closed remembered, the oldest first (at most maxClosedNames): forgotten as one is made
@@ -482,7 +461,7 @@ final class Investigations
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        return _closedNames.dup;
+        return _closed.list;
     }
 
     // close of the investigation `name` if `still` says so of it under the lock; `record` remembered of it, its goal
@@ -501,7 +480,7 @@ final class Investigations
                 return closed;
             record.goal = investigation.info.goal;
             record.when = now;
-            remember(record);
+            _closed.remember(record);
             investigation.closed = true;
             if (record.by == ClosedBy.user)
             {
@@ -624,40 +603,20 @@ final class Investigations
 
         const names = openNames;
         const others = names.length ? format!"the investigations: %s"(quotedNames(names)) : "no investigation now";
-        foreach_reverse (ref c; _closedNames)
-            if (c.name == name && c.by == ClosedBy.user)
+        if (const c = _closed.find(name))
+        {
+            if (c.by == ClosedBy.user)
                 return new ToolError(format!"The user closed investigation %s in Log Tracy at %s. %s; %s"(quoted(name),
                     wallTimeText(c.when), userClosedAdvice, others));
-            else if (c.name == name)
-            {
-                const why = c.by == ClosedBy.model ? "by close_investigation"
-                    : c.by == ClosedBy.idle ? "after " ~ minutesText(c.idle) ~ " without a call"
-                    : "as the MCP session that called it last ended";
-                return new ToolError(format!"investigation %s was closed %s at %s: its fields and logs were let go; %s. create_investigation makes it again; list_investigations lists those there are"(
-                    quoted(name), why, wallTimeText(c.when), others));
-            }
+            const why = c.by == ClosedBy.model ? "by close_investigation"
+                : c.by == ClosedBy.idle ? "after " ~ minutesText(c.idle) ~ " without a call"
+                : "as the MCP session that called it last ended";
+            return new ToolError(format!"investigation %s was closed %s at %s: its fields and logs were let go; %s. create_investigation makes it again; list_investigations lists those there are"(
+                quoted(name), why, wallTimeText(c.when), others));
+        }
         return new ToolError(format!"there is no investigation %s: %s (investigations live while the MCP server runs: one made before Log Tracy or its server restarted is gone)"(
             quoted(name), names.length ? others ~ "; create another with create_investigation"
             : "no investigation yet: create one with create_investigation (a name and its goal)"));
-    }
-
-    // Remembers the name closed `record`, the oldest forgotten past maxClosedNames. Under the lock
-    private void remember(ClosedName record)
-    {
-        import std.algorithm.mutation : remove;
-
-        forgetClosed(record.name);
-        if (_closedNames.length == maxClosedNames)
-            _closedNames = _closedNames.remove(0);
-        _closedNames ~= record;
-    }
-
-    // Forgets the name closed `name`, if remembered. Under the lock
-    private void forgetClosed(string name)
-    {
-        import std.algorithm.mutation : remove;
-
-        _closedNames = _closedNames.remove!(c => c.name == name);
     }
 
     // The names of the investigations not closed. Under the lock
@@ -739,11 +698,11 @@ version (unittest)
 unittest
 {
     auto f = Fixture.make();
-    const boot = f.investigations.create("boot", "why the ECU restarts after 10:40");
+    const boot = f.investigations.create("boot", "why the ECU restarts after 10:40", Caller.init);
     *f.time += 5.seconds;
-    const net = f.investigations.create("net", "what drops the connection");
+    const net = f.investigations.create("net", "what drops the connection", Caller.init);
     assert(boot.name == "boot" && boot.goal == "why the ECU restarts after 10:40" && boot.created == SysTime.fromISOExtString("2026-12-11T10:00:00Z"));
-    assert(boot.id != net.id && boot.lastCalled == SysTime.init);
+    assert(boot.id != net.id && boot.lastRun == SysTime.init);
     const listed = f.investigations.list;
     assert(listed.length == 2 && listed[0].name == "boot" && listed[1].name == "net" && f.investigations.names == ["boot", "net"]);
 }
@@ -777,9 +736,9 @@ unittest
     import std.conv : to;
 
     auto f = Fixture.make();
-    f.investigations.create("boot", "a goal");
-    f.investigations.create("net", "a goal");
-    f.investigations.create("disk", "a goal");
+    f.investigations.create("boot", "a goal", Caller.init);
+    f.investigations.create("net", "a goal", Caller.init);
+    f.investigations.create("disk", "a goal", Caller.init);
     auto run = f.investigations.begin("net");
     assert(f.investigations.closeIdle(1.hours, MonoTime.currTime + 30.minutes).length == 0, "none idle yet");
     const closed = f.investigations.closeIdle(1.hours, MonoTime.currTime + 2.hours);
@@ -788,8 +747,8 @@ unittest
 
     f.investigations.end(run);
     assert(f.investigations.closeIdle(1.hours, MonoTime.currTime + 30.minutes).length == 0, "idle from the end");
-    f.investigations.create("can", "a goal");
-    f.investigations.check("net"); // a call names it
+    f.investigations.create("can", "a goal", Caller.init);
+    f.investigations.check("net", Caller.init); // a call names it
     assert(f.investigations.list[0].lastActivity <= MonoTime.currTime);
     assert(f.investigations.closeIdle(1.hours, MonoTime.currTime + 2.hours).length == 2 && f.investigations.names.length == 0);
 }
@@ -802,15 +761,15 @@ unittest
     import std.conv : to;
 
     auto f = Fixture.make();
-    f.investigations.create("boot", "a goal");
-    f.investigations.create("net", "a goal");
+    f.investigations.create("boot", "a goal", Caller.init);
+    f.investigations.create("net", "a goal", Caller.init);
     f.investigations.create("disk", "a goal", Caller(ClientInfo("codex", "1"), 3));
     *f.time += 60.seconds;
     f.investigations.close("boot");
     f.investigations.closeLastCalledBy(3);
     f.investigations.closeIdle(1.hours, MonoTime.currTime + 2.hours);
 
-    string said(string name) => errorOf({ f.investigations.check(name); });
+    string said(string name) => errorOf({ f.investigations.check(name, Caller.init); });
     assert(said("boot").canFind(`investigation "boot" was closed by close_investigation at 2026-12-11T10:01:00`)
         && said("boot").canFind("create_investigation"), said("boot"));
     assert(said("net").canFind("after 60 minutes without a call"), said("net"));
@@ -821,11 +780,11 @@ unittest
     const never = said("never");
     assert(never.canFind(`there is no investigation "never"`) && never.canFind("restart"), never);
 
-    f.investigations.create("boot", "made again");
+    f.investigations.create("boot", "made again", Caller.init);
     assert(f.investigations.closedNames.length == 2, "made again: forgotten");
     foreach (i; 0 .. 105)
     {
-        f.investigations.create("n" ~ i.to!string, "a goal");
+        f.investigations.create("n" ~ i.to!string, "a goal", Caller.init);
         f.investigations.close("n" ~ i.to!string);
     }
     assert(f.investigations.closedNames.length == maxClosedNames && f.investigations.closedNames[0].name == "n5",
@@ -836,21 +795,21 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    f.investigations.create("boot", "a goal");
-    f.investigations.create("net", "a goal");
+    f.investigations.create("boot", "a goal", Caller.init);
+    f.investigations.create("net", "a goal", Caller.init);
     auto run = f.investigations.begin("boot");
     auto other = f.investigations.begin("net");
     assert(!run.stopped && f.investigations.list[0].running == 1, "a program of it runs");
     const closed = f.investigations.close("boot", ClosedBy.user);
     assert(closed.found && closed.logsAfterRun && run.stopped && !other.stopped, "its runs only");
     assert(f.investigations.closing[0].name == "boot" && f.investigations.closing[0].running == 1);
-    const said = errorOf({ f.investigations.check("boot"); });
+    const said = errorOf({ f.investigations.check("boot", Caller.init); });
     assert(said.canFind(`The user closed investigation "boot" in Log Tracy at 2026-12-11T10:00:00`)
         && said.canFind("Do not create it again or go on with its question unless the user asks you to"), said);
     assert(f.investigations.closedByUser("boot") && !f.investigations.closedByUser("net"));
     f.investigations.end(run);
     f.investigations.end(other);
-    f.investigations.create("boot", "made again");
+    f.investigations.create("boot", "made again", Caller.init);
     assert(!f.investigations.closedByUser("boot"), "made again: forgotten");
 }
 
@@ -860,12 +819,12 @@ unittest
     import std.array : replicate;
 
     auto f = Fixture.make();
-    f.investigations.create("boot", "a goal");
-    assert(errorOf({ f.investigations.create("boot", "another"); }).canFind("taken"));
-    assert(errorOf({ f.investigations.create("no/good", "a goal"); }).canFind("name"));
-    assert(errorOf({ f.investigations.create("x", ""); }).canFind("goal"));
-    assert(errorOf({ f.investigations.create("x", " \n "); }).canFind("goal"));
-    assert(errorOf({ f.investigations.create("x", "g".replicate(maxGoal + 1)); }).canFind("goal"));
+    f.investigations.create("boot", "a goal", Caller.init);
+    assert(errorOf({ f.investigations.create("boot", "another", Caller.init); }).canFind("taken"));
+    assert(errorOf({ f.investigations.create("no/good", "a goal", Caller.init); }).canFind("name"));
+    assert(errorOf({ f.investigations.create("x", "", Caller.init); }).canFind("goal"));
+    assert(errorOf({ f.investigations.create("x", " \n ", Caller.init); }).canFind("goal"));
+    assert(errorOf({ f.investigations.create("x", "g".replicate(maxGoal + 1), Caller.init); }).canFind("goal"));
     assert(f.investigations.names == ["boot"]);
 }
 
@@ -903,7 +862,7 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    const made = f.investigations.create("timeouts (CU7): boot-1.2", "a goal");
+    const made = f.investigations.create("timeouts (CU7): boot-1.2", "a goal", Caller.init);
     assert(made.name == "timeouts (CU7): boot-1.2" && f.investigations.names == ["timeouts (CU7): boot-1.2"]);
     assert(f.investigations.close("timeouts (CU7): boot-1.2").found);
 }
@@ -912,12 +871,12 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    const made = f.investigations.create("boot", "a goal");
+    const made = f.investigations.create("boot", "a goal", Caller.init);
     *f.time += 7.seconds;
     auto run = f.investigations.begin("boot");
     assert(run.id == made.id && run.name == "boot" && run.zones !is null);
     assert(f.investigations.begin("boot").zones is run.zones, "one zones of an investigation");
-    assert(f.investigations.list[0].lastCalled == made.created + 7.seconds);
+    assert(f.investigations.list[0].lastRun == made.created + 7.seconds);
     const missing = errorOf({ f.investigations.begin("bot"); });
     assert(missing.canFind(`"bot"`) && missing.canFind(`the investigations: "boot"`) && missing.canFind("create_investigation"), missing);
     auto empty = Fixture.make();
@@ -929,8 +888,8 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    f.investigations.create("a", "goal a");
-    f.investigations.create("b", "goal b");
+    f.investigations.create("a", "goal a", Caller.init);
+    f.investigations.create("b", "goal b", Caller.init);
     f.investigations.begin("a").zones.give("/x.log", Nullable!int(120));
     assert(f.investigations.begin("b").zones.of("/x.log").isNull && f.investigations.begin("a").zones.of("/x.log").get == 120);
 }
@@ -939,7 +898,7 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    const made = f.investigations.create("boot", "a goal");
+    const made = f.investigations.create("boot", "a goal", Caller.init);
     assert(f.fields.commit(made.id, oneField("x")).ok);
     auto running = f.investigations.begin("boot");
     auto other = f.investigations.begin("boot");
@@ -949,13 +908,13 @@ unittest
     assert(f.fields.count == 0 && !f.fields.commit(made.id, oneField("y")).ok, "fields let go, a commit refused");
     assert(f.investigations.names.length == 0 && f.investigations.list.length == 0, "closed: not listed");
     assert(errorOf({ f.investigations.begin("boot"); }).canFind("no investigation"), "no new run of it");
-    const closing = errorOf({ f.investigations.create("boot", "again"); });
+    const closing = errorOf({ f.investigations.create("boot", "again", Caller.init); });
     assert(closing.canFind("closing") && closing.canFind("still runs"), closing);
     f.investigations.end(other);
     assert(f.released.length == 0, "another run goes on");
     f.investigations.end(running);
     assert(*f.released == ["boot"], "the last run of an investigation closed lets its logs go");
-    const again = f.investigations.create("boot", "again");
+    const again = f.investigations.create("boot", "again", Caller.init);
     assert(again.id != made.id, "a new investigation, its fields apart");
     assert(f.fields.commit(again.id, oneField("x")).ok);
 }
@@ -965,20 +924,20 @@ unittest
 {
     auto f = Fixture.make();
     assert(!f.investigations.close("boot").found);
-    f.investigations.create("boot", "a goal");
+    f.investigations.create("boot", "a goal", Caller.init);
     f.investigations.end(f.investigations.begin("boot"));
     assert(f.released.length == 0, "not closed: its logs stay");
     const closed = f.investigations.close("boot");
     assert(!closed.logsAfterRun && closed.logs.length == 1 && *f.released == ["boot"], "no run goes on: its logs go now");
     assert(!f.investigations.close("boot").found && f.released.length == 1, "closed already");
-    f.investigations.create("boot", "a new goal");
+    f.investigations.create("boot", "a new goal", Caller.init);
 }
 
 @("Investigations.idOf: the id of an investigation by its name; a name no investigation has is an error naming it")
 unittest
 {
     auto f = Fixture.make();
-    const boot = f.investigations.create("boot", "a goal");
+    const boot = f.investigations.create("boot", "a goal", Caller.init);
     assert(f.investigations.idOf("boot") == boot.id);
     assert(errorOf({ f.investigations.idOf("bot"); }).canFind("there is no investigation \"bot\""));
 }
@@ -987,9 +946,9 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    f.investigations.create("boot", "a goal");
-    f.investigations.create("idle", "a goal");
-    f.investigations.create("net", "a goal");
+    f.investigations.create("boot", "a goal", Caller.init);
+    f.investigations.create("idle", "a goal", Caller.init);
+    f.investigations.create("net", "a goal", Caller.init);
     auto run = f.investigations.begin("boot");
     f.investigations.close("boot");
     f.investigations.close("idle");
@@ -1003,23 +962,23 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    const boot = f.investigations.create("boot", "a goal");
-    const none = f.investigations.closeLog(InvestigationId(99), 3);
+    const boot = f.investigations.create("boot", "a goal", Caller.init);
+    const none = f.investigations.closeLog(InvestigationId(99), 3, Caller.init);
     assert(none == LogClosing.investigationNotOpen && f.closedLogs.length == 0, "an id no open investigation has");
 
-    const now = f.investigations.closeLog(boot.id, 3);
+    const now = f.investigations.closeLog(boot.id, 3, Caller.init);
     assert(now == LogClosing.letGo && *f.closedLogs == ["boot:3"]);
     *f.stillHeld = true;
-    const kept = f.investigations.closeLog(boot.id, 5);
+    const kept = f.investigations.closeLog(boot.id, 5, Caller.init);
     assert(kept == LogClosing.released && *f.closedLogs == ["boot:3", "boot:5"], "another investigation holds it still");
     *f.stillHeld = false;
     *f.closedLogs = ["boot:3"];
 
     auto first = f.investigations.begin("boot");
     auto second = f.investigations.begin("boot");
-    const later = f.investigations.closeLog(boot.id, 4);
+    const later = f.investigations.closeLog(boot.id, 4, Caller.init);
     assert(later == LogClosing.afterRun && *f.closedLogs == ["boot:3"], "a run reads it");
-    f.investigations.closeLog(boot.id, 4); // asked twice: let go once
+    f.investigations.closeLog(boot.id, 4, Caller.init); // asked twice: let go once
     f.investigations.end(first);
     assert(*f.closedLogs == ["boot:3"], "another run goes on");
     f.investigations.end(second);
@@ -1032,11 +991,11 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    const old = f.investigations.create("boot", "a goal");
+    const old = f.investigations.create("boot", "a goal", Caller.init);
     f.investigations.close("boot");
-    f.investigations.create("boot", "again");
+    f.investigations.create("boot", "again", Caller.init);
     auto run = f.investigations.begin("boot"); // the new investigation's run, which may hold the log
-    const closing = f.investigations.closeLog(old.id, 4);
+    const closing = f.investigations.closeLog(old.id, 4, Caller.init);
     assert(closing == LogClosing.investigationNotOpen, "the investigation checked is gone: its logs go with it");
     f.investigations.end(run);
     assert(f.closedLogs.length == 0, "the new investigation keeps its logs");
@@ -1046,11 +1005,11 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    const boot = f.investigations.create("boot", "a goal");
-    const net = f.investigations.create("net", "a goal");
+    const boot = f.investigations.create("boot", "a goal", Caller.init);
+    const net = f.investigations.create("net", "a goal", Caller.init);
     auto run = f.investigations.begin("boot");
-    f.investigations.closeLog(boot.id, 4);
-    f.investigations.closeLog(boot.id, 5);
+    f.investigations.closeLog(boot.id, 4, Caller.init);
+    f.investigations.closeLog(boot.id, 5, Caller.init);
     f.investigations.taken(net.id, 5); // not the investigation that closes it
     f.investigations.taken(boot.id, 4); // the run opened it again after close_log
     f.investigations.end(run);
@@ -1061,9 +1020,9 @@ unittest
 unittest
 {
     auto f = Fixture.make();
-    const boot = f.investigations.create("boot", "a goal");
+    const boot = f.investigations.create("boot", "a goal", Caller.init);
     auto run = f.investigations.begin("boot");
-    assert(f.investigations.closeLog(boot.id, 4) == LogClosing.afterRun);
+    assert(f.investigations.closeLog(boot.id, 4, Caller.init) == LogClosing.afterRun);
     f.investigations.close("boot");
     f.investigations.end(run);
     assert(*f.released == ["boot"] && f.closedLogs.length == 0, "its logs let go by the close, that one with them");
@@ -1090,9 +1049,9 @@ unittest
         free ~= got;
         return [LogInfo(DocumentId(investigation.id))];
     });
-    investigations.create("a", "a goal");
+    investigations.create("a", "a goal", Caller.init);
     investigations.close("a");
-    investigations.create("b", "a goal");
+    investigations.create("b", "a goal", Caller.init);
     auto run = investigations.begin("b");
     investigations.close("b");
     investigations.end(run);
@@ -1103,10 +1062,10 @@ unittest
 unittest
 {
     auto investigations = new Investigations(new InvestigationFields, null);
-    investigations.create("a", "a goal");
+    investigations.create("a", "a goal", Caller.init);
     auto run = investigations.begin("a");
     const closed = investigations.close("a");
     assert(closed.found && closed.logsAfterRun && closed.logs.length == 0);
     investigations.end(run);
-    investigations.create("a", "again");
+    investigations.create("a", "again", Caller.init);
 }

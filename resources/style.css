@@ -744,7 +744,7 @@ frameset > splitter:active {
     overflow-x: hidden;
     text-overflow: ellipsis;
     color: var(--text-label);
-    font-size: 0.9em;
+    font-size: var(--font-small);
 }
 
 /* No investigation, finding or call yet: calm, centered (rule 22) */
@@ -763,7 +763,7 @@ frameset > splitter:active {
 
 .mcp-empty-hint {
     color: var(--text-label);
-    font-size: 0.9em;
+    font-size: var(--font-small);
 }
 
 .mcp-empty > .mcp-connect {
@@ -858,17 +858,19 @@ frameset > splitter:active {
 .mcp-detail-name {
     width: *;
     font-weight: 600;
+    overflow-wrap: break-word; /* a long name breaks, never cut, nor pushes "Close Investigation" out */
 }
 
 .mcp-detail-goal {
     white-space: pre-wrap;
+    overflow-wrap: break-word;
 }
 
 .mcp-detail-line,
 .mcp-label,
 .mcp-none {
     color: var(--text-label);
-    font-size: 0.9em;
+    font-size: var(--font-small);
 }
 
 .mcp-label {
@@ -897,7 +899,7 @@ frameset > splitter:active {
 
 .mcp-share-hint {
     color: var(--text-label);
-    font-size: 0.9em;
+    font-size: var(--font-small);
 }
 
 /* A finding: its records (each number a link), the name of its log, the
@@ -960,6 +962,7 @@ frameset > splitter:active {
     foreground-size: auto 80%;
     stroke: var(--text-label);
     visibility: hidden;
+    cursor: default; /* copies an unavailable finding too: not its not-allowed */
 }
 
 .mcp-finding:hover .mcp-copy-finding,
@@ -998,7 +1001,7 @@ frameset > splitter:active {
 .mcp-finding-owner,
 .mcp-finding-reason {
     color: var(--text-label);
-    font-size: 0.9em;
+    font-size: var(--font-small);
 }
 
 /* Between the calls of each time an investigation of the same name was made */

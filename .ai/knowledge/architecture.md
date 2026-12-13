@@ -497,7 +497,7 @@ ptable  ←  ptable_text  ←  ui
   `utils/file_type`, one file compressed by gzip none: `utils/archive` reads it, a log by
   `formats/registry.detectStructuredFormat`); one opened as a log
   (`InvestigationLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
-  `mcp/attachment_files` (a folder of the process and the session under a root of the user's alone in the temp
+  `mcp/attachment_files` (a folder of the process and the work of the server under a root of the user's alone in the temp
   folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
   reading of its parent and a format; named by `attachedText`, not its file, in every text and the status);
@@ -532,13 +532,13 @@ ptable  ←  ptable_text  ←  ui
   `mcp/script_answer`
   (what was returned or the error as text and data, a structure as an outline and `parts`, within
   one budget of characters, the caveats as notes once; written before the evaluation is closed: a
-  set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a session keep between calls
-  are its investigations, `mcp/investigations` (`Investigations`: an investigation of a question, its name, goal and zones;
+  set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a server keep between calls
+  (of every client) are its investigations, `mcp/investigations` (`Investigations`: an investigation of a question, its name, goal and zones;
   a run holds it from `begin`, after its admission, to `end`, out of the queue of the scans; closed, its name is free
   and its logs let go (the delegate `ReleaseLogs`, outside its lock: it may wait for the store's thread) once its last
   run ends; it alone closes an investigation; one log of an investigation (`closeLog`, the delegate `ReleaseLog`) is let go the same way:
   now, or as the last run ends, unless the investigation takes it again meanwhile: `InvestigationLogs.onTaken` → `taken`), and
-  their fields (`Investigations.fields`), `mcp/investigation_fields` (`InvestigationFields`: the fields of all investigations of the session by `InvestigationId` and name, each
+  their fields (`Investigations.fields`), `mcp/investigation_fields` (`InvestigationFields`: the fields of all investigations of the server by `InvestigationId` and name, each
   with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
   packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept
   compacted (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
@@ -581,7 +581,7 @@ ptable  ←  ptable_text  ←  ui
   on 127.0.0.1, session ids from `utils/secure_random`; every request carries the token of
   the server, `Authorization: Bearer`, compared by `utils/secure_random.sameSecret`, else
   401; a session without requests for an hour is ended by `endIdle`; a session of the transport, between its MCP
-  session and the POSTs waiting for their answers, is `mcp/http_session.HttpSession`; a request of revision
+  session and the POSTs waiting for their answers, is `mcp/http_session.HttpSession` (why it ended: `SessionEnd`); a request of revision
   2026-07-28 carries no session: `mcp/http_stateless.StatelessRequests` serves them all in one session, each under
   an id of its own given back in its answer, and checks its headers against what it says; its connection closed by
   the client cancels it, seen through `HttpReply.clientGone`, `utils/socket_io.peerClosed`). `mcp/server`
@@ -614,15 +614,18 @@ ptable  ←  ptable_text  ←  ui
   a result kept `TaskSettings.keep` after the call ends, at most `maxEnded`), asked for by tasks/get, cancelled by
   tasks/cancel. The time of a call is given by `utils/alarms` (one thread for the calls of a session, made by
   the first; a test runs the alarms itself). A task has no progress: its `statusMessage` tells how long it runs.
-  The tasks are those of the session: ending it (the user, idle, the server) ends them; an HTTP session is not idle
-  while its MCP session keeps work (`Served.keepsWork`: a call running, a result kept). The logs of a session
+  The tasks are those of an MCP session (the stateless requests: the one session of the server): ending it (idle, the
+  server) ends them and forgets them (`McpTasks.forgetAll`); a result so let go unfetched before its time, or evicted
+  past `maxEnded`, is told the journal (`CallObserver.taskDropped`). An HTTP session is not idle
+  while its MCP session keeps work (`Served.keepsWork`: a call running, a result kept). The logs of the server
   (`mcp/logs.InvestigationLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
   stream going on (`goesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
   are held in the `DocumentStore` through a `StoreThread`: only holding and short reads of a
   document run on the store's thread; `run` (`mcp/store_thread`) either runs the work or
   throws `StoreUnavailable` and never runs it (`StoreStopping`: it stops and closes the
   documents itself; `QueueStoreThread` without a window, `DirectStoreThread` for tests only).
-  A hold the session lets go for good is tried by `run` first (a wait up to its budget), then left to `later`.
+  A hold the server lets go for good is tried by `run` first (a wait up to its budget), then left to `later`; out of
+  the lock of the logs (`closerOf`: the calls of every client would wait for it).
   In the window (`ui/mcp_window`, the only module of `ui` that knows the core) the store's
   thread is the window's: `WindowStoreThread` posts a work to its event loop
   (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
@@ -630,15 +633,16 @@ ptable  ←  ptable_text  ←  ui
   window's `DocumentStore` (a log an agent holds without a tab gets the tab when the user opens it:
   `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. The user sees no session, only the
   work of the server: the journal of the calls, the logs held and the findings (`SharedWork.journal`,
-  `SharedWork.heldLogs` with the investigations that hold each, `LogServer.findings`, one subscriber each,
+  `SharedWork.heldLogs` (`mcp/logs.HeldLog`) with the investigations that hold each, `LogServer.findings`, one subscriber each,
   `WindowMcpHost`), the journal kept up to date by `LogSession` from the threads of its calls: `RunningCalls` tells a `CallObserver` of each call, by
   the call's own number, on the call's thread (started before the tool runs, with its client, `clientText`; became a
   task of MCP, maybe twice, always before it ended; ended done, failed or cancelled; its task's result fetched, once,
-  told by `McpTasks.get` out of its lock). The journal is `mcp/work_journal.WorkJournal` of the server (its leaf lock,
+  told by `McpTasks.get` out of its lock; its result let go unfetched, once, by `McpTasks` out of its lock). The journal is `mcp/work_journal.WorkJournal` of the server (its leaf lock,
   the clients with the time of their last call for the page) over `mcp/call_journal.CallJournal` (a new one each start
   of a server; the last 800 to 1000 calls of every client: past 1000 the oldest go at once, down to 800, so the window
   lays out its top anew once in 200 calls; a call that became a task waits for its client till `keptUntil`, then
-  is fetched; the arguments as a short line by
+  is fetched, or dropped before it; each change gives the journal a revision of the process, `WorkJournal.revision`:
+  the page asks for the journal, megabytes with its code, only when that changed; the arguments as a short line by
   `argumentsText`; the investigation of run_script a call is of apart, `callArguments`, by the argument its
   `Tool.investigationArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
   shown under its row), and what a call answered without an error did to it, `Tool.investigationStep`:
@@ -659,7 +663,7 @@ ptable  ←  ptable_text  ←  ui
   (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
   endpoint file, then the tabs and the store close.
   The store's thread calls nothing of `InvestigationLogs` but `closeAll` after `refuse`: a call holds
-  its lock while it waits for the store. A program waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
+  its lock while it waits for the store, but for the logs it lets go. A program waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
   the settings: half the cores, the lowest priority, full speed by default), the scans of every
   session taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
@@ -678,7 +682,8 @@ ptable  ←  ptable_text  ←  ui
   `CallContext.caller`, `Caller`; the investigation keeps that of its last call, `lastCaller`); not on the store's
   thread, since it takes the lock of the logs. The idle look of `McpServer` closes the investigations idle past
   `McpServerSettings.investigationIdle` too (`Investigations.closeIdle`, by `lastActivity`; one whose program runs is
-  never idle); a name closed is remembered with why and when (`closedNames`, the last `maxClosedNames`) for the
+  never idle); a name closed is remembered with why and when (`closedNames`: `mcp/closed_names.ClosedNames` under the lock of
+  `Investigations`, the last `maxClosedNames`) for the
   answer to a call that names it. The user closes an investigation from the window (`McpServer.closeInvestigation`,
   on a thread of its own: its logs let go wait for the store's thread; `ClosedBy.user`): its programs stop
   (`InvestigationRun.stopped`, asked by the stop of run_script) and their calls answer `userClosedText`, a later call
@@ -689,8 +694,8 @@ ptable  ←  ptable_text  ←  ui
   adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
   `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne` outside its own
   lock.
-  `newLogServer` makes the server of this machine (home folder, zone, the instructions for the
-  model). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
+  `mcp/log_server` (`LogServer`: what the owner gives a server over the logs, `LogSession` serves over it; `newLogServer` makes the
+  server of this machine: home folder, zone, the instructions for the model, `serverInstructions`). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
   its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and
   dispatches the events of the documents; one session over lines of JSON
   (`mcp/line_connection`: over a pair of `File`s, a write that fails ends it) until the end of
@@ -828,7 +833,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (on macOS Quit the loop never returns: `AppSession.terminate` closes the store then).
 - A document lives while someone holds it (`DocumentStore.hold`/`release`; `add` holds it for
   the caller): a tab of the window (`AppSession`: a tab is a holder, `ui/document_tabs` the
-  order and the active one), an AI session (`mcp/logs.InvestigationLogs`). A hold is a token (`DocumentHold`), released
+  order and the active one), the investigations of the MCP server (`mcp/logs.InvestigationLogs`). A hold is a token (`DocumentHold`), released
   once: a holder releasing its own twice doesn't take another's. The last `release` closes it;
   closing a tab doesn't close a document another still holds. Ids are the store's, the tabs
   know only theirs, and a tab's may change: a document is a file and the format of its records

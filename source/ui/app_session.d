@@ -1703,7 +1703,8 @@ final class AppSession
 
     /// The MCP page: {"state" (McpControl.stateJson),
     /// "settings" (as mcpSettingsJson, without the token: its summary), "logs" (McpControl.heldLogsJson),
-    /// "investigations" (McpControl.investigationsJson)}
+    /// "investigations" (McpControl.investigationsJson), "journal" (the revision of the journal:
+    /// McpControl.journalRevision)}
     string mcpStateJson()
     {
         import std.json : parseJSON;
@@ -1716,12 +1717,13 @@ final class AppSession
         j.object["logs"] = parseJSON(_mcp !is null ? _mcp.heldLogsJson() : "[]");
         j.object["investigations"] = parseJSON(_mcp !is null ? _mcp.investigationsJson()
             : `{"investigations": [], "closed": [], "clients": []}`);
+        j.object["journal"] = JSONValue(_mcp !is null ? _mcp.journalRevision() : 0);
         return j.toString;
     }
 
     /// The journal of the calls of the MCP server, of every client (McpControl.journalJson), for its page. Apart from
-    /// mcpStateJson, asked on each change of the server: with the code of its calls it is hundreds of KB, so the page
-    /// asks only while it is shown. As McpControl writes it, not parsed and written again
+    /// mcpStateJson: with the code of its calls it is up to megabytes, so the page asks only while it is shown and
+    /// only once its revision (mcpStateJson "journal") changed. As McpControl writes it, not parsed and written again
     string mcpJournalJson()
     {
         return _mcp !is null ? _mcp.journalJson() : "[]";
@@ -1742,10 +1744,8 @@ final class AppSession
     string mcpFindingsJson()
     {
         import std.conv : to;
-        import std.datetime.date : DateTime;
-        import std.datetime.systime : SysTime;
-        import std.datetime.timezone : UTC;
         import utils.file_stamp : FileStamp;
+        import utils.iso_time : unixMsecs;
 
         JSONValue[] findings;
         if (_mcp is null)
@@ -1770,7 +1770,7 @@ final class AppSession
             j.object["count"] = JSONValue(f.count);
             j.object["investigation"] = JSONValue(f.investigation);
             j.object["addedBy"] = JSONValue(f.addedBy);
-            j.object["added"] = JSONValue((f.added - SysTime(DateTime(1970, 1, 1), UTC())).total!"msecs");
+            j.object["added"] = JSONValue(unixMsecs(f.added));
             findings ~= j;
         }
         return JSONValue(findings).toString;
@@ -4948,6 +4948,11 @@ version (unittest)
             return `{"investigations": [{"name": "boot"}], "closed": [], "clients": []}`;
         }
 
+        ulong journalRevision()
+        {
+            return 7;
+        }
+
         string[] closed; // the investigations the user closed
 
         bool closeInvestigation(string name)
@@ -5046,6 +5051,7 @@ unittest
     assert(j["settings"]["port"].integer == 47_231, "the summary of the settings too");
     assert(j["logs"].array[0]["path"].str == "/logs/a.log", "the logs of the server, of no session");
     assert(j["investigations"]["investigations"].array[0]["name"].str == "boot", "its investigations");
+    assert(j["journal"].integer == 7, "the revision of its journal: the journal itself is asked only when it changed");
     assert(parseJSON(f.session.mcpFindingsJson()).array.length == 0, "its findings, apart");
     assert(parseJSON(f.session.mcpJournalJson()).array[0]["tool"].str == "search", "its journal, apart");
     assert(f.session.closeMcpInvestigation("boot") && mcp.closed == ["boot"]);

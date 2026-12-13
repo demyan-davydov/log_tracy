@@ -67,8 +67,8 @@ final class Findings
     //!   name; null: none), by `client` at `when`
     //! @returns it, with its id
     //! @throws ToolError past the most findings or with a comment too long or empty
-    Finding add(in FindingLog log, immutable(Interval)[] records, string comment, string investigation = null,
-        ClientInfo client = ClientInfo.init, SysTime when = SysTime.init)
+    Finding add(in FindingLog log, immutable(Interval)[] records, string comment, string investigation,
+        ClientInfo client, SysTime when)
     {
         import std.algorithm.iteration : map, sum;
 
@@ -432,11 +432,11 @@ unittest
 
     auto findings = new Findings;
     immutable(Interval)[] one = [Interval(5, 5)];
-    const a = findings.add(FindingLog(3, 1), one, "first");
-    const b = findings.add(FindingLog(3, 1), one, "second");
+    const a = findings.add(FindingLog(3, 1), one, "first", null, ClientInfo.init, SysTime.init);
+    const b = findings.add(FindingLog(3, 1), one, "second", null, ClientInfo.init, SysTime.init);
     assert(a.id == 1 && b.id == 2 && a.log.id == 3 && a.comment == "first");
     findings.remove(1);
-    const c = findings.add(FindingLog(4, 2), one, "third");
+    const c = findings.add(FindingLog(4, 2), one, "third", null, ClientInfo.init, SysTime.init);
     assert(c.id == 3, "an id is never reused");
     const list = findings.list;
     assert(list.length == 2 && list[0].id == 2 && list[1].id == 3 && list[1].log.generation == 2);
@@ -444,13 +444,14 @@ unittest
     findings.remove(2);
     findings.remove(3);
     assert(errorOf({ findings.remove(3); }) == "no finding 3; there are no findings");
-    assert(new Findings().add(FindingLog(3, 1), [Interval(5, 7), Interval(9, 9)], "four").count == 4, "counted from the records");
+    assert(new Findings().add(FindingLog(3, 1), [Interval(5, 7), Interval(9, 9)], "four", null, ClientInfo.init,
+        SysTime.init).count == 4, "counted from the records");
 
     const(Finding)[][] told;
     auto watched = new Findings;
     watched.onChanged = (const(Finding)[] list) nothrow { told ~= list; };
-    watched.add(FindingLog(3, 1, "/a.log"), one, "a");
-    watched.add(FindingLog(3, 1, "/a.log"), one, "b");
+    watched.add(FindingLog(3, 1, "/a.log"), one, "a", null, ClientInfo.init, SysTime.init);
+    watched.add(FindingLog(3, 1, "/a.log"), one, "b", null, ClientInfo.init, SysTime.init);
     watched.remove(1);
     assert(told.length == 3 && told[1].length == 2 && told[2].length == 1 && told[2][0].comment == "b"
         && told[2][0].log.path == "/a.log", "the whole list after each change");
@@ -464,13 +465,13 @@ unittest
 
     auto findings = new Findings;
     immutable(Interval)[] one = [Interval(5, 5)];
-    assert(errorOf({ findings.add(FindingLog(3, 1), one, "x".replicate(Findings.maxComment + 1)); })
+    assert(errorOf({ findings.add(FindingLog(3, 1), one, "x".replicate(Findings.maxComment + 1), null, ClientInfo.init, SysTime.init); })
         .canFind("at most 4000 characters"));
-    assert(errorOf({ findings.add(FindingLog(3, 1), one, " "); }).canFind("comment is empty"));
-    findings.add(FindingLog(3, 1), one, "ä".replicate(Findings.maxComment)); // characters, not bytes
+    assert(errorOf({ findings.add(FindingLog(3, 1), one, " ", null, ClientInfo.init, SysTime.init); }).canFind("comment is empty"));
+    findings.add(FindingLog(3, 1), one, "ä".replicate(Findings.maxComment), null, ClientInfo.init, SysTime.init); // characters, not bytes
     foreach (i; 1 .. Findings.maxFindings)
-        findings.add(FindingLog(3, 1), one, "x");
-    assert(errorOf({ findings.add(FindingLog(3, 1), one, "x"); }).canFind("1000 findings"));
+        findings.add(FindingLog(3, 1), one, "x", null, ClientInfo.init, SysTime.init);
+    assert(errorOf({ findings.add(FindingLog(3, 1), one, "x", null, ClientInfo.init, SysTime.init); }).canFind("1000 findings"));
 }
 
 @("add_finding: records as text or a number, checked against the log")
@@ -590,7 +591,7 @@ unittest
     scope (exit)
         x.f.close();
     const log = x.f.openText(5);
-    x.investigations.create("boot", "the restarts");
+    x.investigations.create("boot", "the restarts", Caller.init);
     const wrong = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "1", "comment": "c",`
         ~ ` "investigation": "net"}`); });
     assert(wrong.canFind(`"net"`) && x.findings.list.length == 0, wrong);

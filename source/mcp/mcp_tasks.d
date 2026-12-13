@@ -60,6 +60,7 @@ final class McpTasks
         MonoTime endedAt;
         bool fetched; // tasks/get gave its end
         void delegate() nothrow onFetched; // told once it is; null: none
+        void delegate() nothrow onDropped; // told if its result goes before it is fetched (not expired); null: none
 
         bool ended() const pure nothrow @nogc
         {
@@ -84,9 +85,11 @@ final class McpTasks
     //! @param cancel - cancels the call (tasks/cancel)
     //! @param now, wall - the time it becomes a task, on the clock of the process and the wall clock
     //! @param fetched - told once tasks/get gave its end, out of the lock; null: none
+    //! @param dropped - told, out of the lock, if its result is let go before tasks/get gave it: evicted past
+    //!   settings.maxEnded, or forgetAll; not when it expires (who shows it knows when: settings.keep); null: none
     //! @returns its taskId, a secret nobody can guess: tasks/get answers it at once
     string create(MonoTime started, Duration limit, void delegate() nothrow cancel, MonoTime now, SysTime wall,
-        void delegate() nothrow fetched = null)
+        void delegate() nothrow fetched = null, void delegate() nothrow dropped = null)
     {
         import utils.secure_random : secureRandomId;
 
@@ -97,6 +100,7 @@ final class McpTasks
         task.createdAt = task.updatedAt = wall;
         task.cancel = cancel;
         task.onFetched = fetched;
+        task.onDropped = dropped;
         const id = secureRandomId();
         synchronized (_lock)
             _tasks[id] = task;
@@ -142,6 +146,7 @@ final class McpTasks
     //! settings.keep from then. A task forgotten meanwhile (its session ended) is let be
     void end(string id, TaskEnd how, JSONValue answer, MonoTime now, SysTime wall)
     {
+        void delegate() nothrow[] dropped;
         synchronized (_lock)
         {
             auto task = id in _tasks;
@@ -153,8 +158,24 @@ final class McpTasks
             ending.endedAt = now;
             ending.updatedAt = wall;
             ending.cancel = null;
-            evictPastLimit();
+            dropped = evictPastLimit();
         }
+        tell(dropped);
+    }
+
+    //! @brief Forgets every task: their session ended. Those ended whose results were not fetched are told so
+    //! (`dropped` of create); those running have no result to lose
+    void forgetAll()
+    {
+        void delegate() nothrow[] dropped;
+        synchronized (_lock)
+        {
+            foreach (task; _tasks)
+                if (task.ended && !task.fetched && task.onDropped !is null)
+                    dropped ~= task.onDropped;
+            _tasks = null;
+        }
+        tell(dropped);
     }
 
     //! @throws RequestError (invalidParams) for a task `id` it doesn't know at `now` (tasks/update)
@@ -197,6 +218,13 @@ final class McpTasks
         return task;
     }
 
+    // Tells each of `dropped`, out of the lock
+    private static void tell(void delegate() nothrow[] dropped) nothrow
+    {
+        foreach (told; dropped)
+            told();
+    }
+
     // Forgets the ended tasks whose results expired at `now`; under _lock
     private void forgetExpired(MonoTime now)
     {
@@ -209,8 +237,10 @@ final class McpTasks
     }
 
     // Keeps at most settings.maxEnded ended tasks: evicts the oldest, those fetched first; under _lock
-    private void evictPastLimit()
+    // @returns what to tell of those evicted unfetched (their `dropped`), out of the lock
+    private void delegate() nothrow[] evictPastLimit()
     {
+        void delegate() nothrow[] dropped;
         for (;;)
         {
             string oldest;
@@ -229,7 +259,9 @@ final class McpTasks
                 }
             }
             if (ended <= _settings.maxEnded)
-                return;
+                return dropped;
+            if (!oldestTask.fetched && oldestTask.onDropped !is null)
+                dropped ~= oldestTask.onDropped;
             _tasks.remove(oldest);
         }
     }
@@ -314,6 +346,7 @@ private MonoTime later(MonoTime a, MonoTime b) pure nothrow @nogc @safe
 version (unittest)
 {
     import core.time : msecs;
+    import std.conv : to;
     import std.exception : collectException;
 
     private enum TaskSettings trial = TaskSettings.init;
@@ -441,4 +474,29 @@ unittest
     tasks.drop(id);
     assert(collectException!RequestError(tasks.ensureKnown(id, t0)) !is null);
     assert(tasks.counts(t0) == TaskCounts(0, 0));
+}
+
+@("McpTasks: the result of a task let go before the client fetched it is told: evicted past settings.maxEnded, or all at forgetAll; one fetched or running is not")
+unittest
+{
+    TaskSettings settings;
+    settings.maxEnded = 1;
+    auto tasks = new McpTasks(settings);
+    const t0 = MonoTime.currTime;
+    string[] dropped;
+    string make(string name)
+    {
+        return tasks.create(t0, 1.minutes, nothing, t0, wallStart, null, () nothrow { dropped ~= name; });
+    }
+
+    const a = make("a"), b = make("b"), c = make("c"), d = make("d");
+    tasks.end(a, TaskEnd.completed, JSONValue(null), t0 + 1.seconds, wallStart);
+    tasks.end(b, TaskEnd.completed, JSONValue(null), t0 + 2.seconds, wallStart);
+    assert(dropped == ["a"], "a not fetched, evicted");
+    tasks.get(b, t0 + 2.seconds);
+    tasks.end(c, TaskEnd.completed, JSONValue(null), t0 + 3.seconds, wallStart);
+    assert(dropped == ["a"], "b fetched: evicted without a word");
+    tasks.forgetAll();
+    assert(dropped == ["a", "c"], "c waited; d runs still: " ~ dropped.to!string);
+    assert(tasks.counts(t0 + 3.seconds) == TaskCounts(0, 0), "none kept");
 }

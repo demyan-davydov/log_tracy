@@ -9,7 +9,7 @@
 //! of this machine (mcp/server), until it is told to stop. The MCP adapters of main() run them; they touch no descriptor of the process.
 module mcp.headless;
 
-import mcp.log_session : LogServer;
+import mcp.log_server : LogServer;
 import mcp.shared_work : SharedWork;
 import mcp.logs : OpenDocument;
 import mcp.session : MessageSink;
@@ -41,7 +41,7 @@ private void runStore(OpenDocument open, string version_, void delegate(string) 
     import core.time : msecs, seconds;
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
-    import mcp.log_session : newLogServer;
+    import mcp.log_server : newLogServer;
     import mcp.store_thread : QueueStoreThread;
 
     enum period = 20.msecs; // the events of the documents are dispatched at least that often

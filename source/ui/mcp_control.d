@@ -15,7 +15,7 @@ import utils.interval_set : Interval;
 import std.datetime.systime : SysTime;
 import utils.ui_text : UiText;
 
-//! A finding of an AI session: records of one reading of a file (or of a stream), with the model's comment
+//! A finding of the MCP server, of any client: records of one reading of a file (or of a stream), with the model's comment
 struct McpFinding
 {
     uint id;
@@ -118,8 +118,13 @@ interface McpControl
     //!   "code" (what it ran: Tool.codeArgument, up to maxCode of mcp.call_journal, 16 KB, cut past it with "…"; ""
     //!   if none), "started" (ms since 1970), "took" (ms), "state" ("running", "done", "failed", "cancelled"),
     //!   "error", "task" (of a call that became a task of MCP: "running", "waiting" for the client till "keptUntil"
-    //!   (ms since 1970), "fetched"; else "none")}]; "[]" while no server runs
+    //!   (ms since 1970), "fetched", "dropped" (let go unfetched before that time); else "none")}]; "[]" while no
+    //!   server runs
     string journalJson();
+
+    //! @returns the revision of the journal of journalJson: another once it changed (WorkJournal.revision), so the
+    //!   page asks for the journal only then; 0 while no server runs
+    ulong journalRevision();
 
     //! @returns true if the state, the investigations, the journal or the logs held changed since the last call: from any
     //!   thread it is only marked, the window asks on its own

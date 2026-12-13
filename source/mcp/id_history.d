@@ -1,4 +1,4 @@
-//! IdHistory: what happened last to each id of a document an MCP session showed or let go, so that an id the model
+//! IdHistory: what happened last to each id of a document an MCP server showed or let go, so that an id the model
 //! gives that is no log of the server (InvestigationLogs.noSuchLog) or no tab (UserTabs.noSuchTab) is told why: shown
 //! as a tab by list_tabs (shown), let go as its last investigation was closed (released), let go by close_log of its
 //! last investigation (closed), let go as the server stopped (ended).
@@ -13,11 +13,11 @@ struct IdEvent
 {
     enum Kind
     {
-        none, /// nothing the session said or did of it
+        none, /// nothing the server said or did of it
         shown, /// list_tabs showed it as a tab of the user (`path`)
         released, /// let go as its last investigation (`investigation`) was closed (`path`, `from`)
         closed, /// let go by close_log of its last investigation (`investigation`) (`path`, `from`)
-        ended, /// let go as the session ended
+        ended, /// let go as the server stopped
     }
 
     Kind kind;
