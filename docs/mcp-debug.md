@@ -78,7 +78,17 @@ curl -i http://127.0.0.1:8765/mcp -H 'Content-Type: application/json' \
 ```
 
 The response names the session in `Mcp-Session-Id`: send that header with every later
-request. Claude Code: `claude mcp add --transport http log-tracy-http
+request. A request of protocol revision 2026-07-28 needs no session: its version, client and
+capabilities go in `_meta`, and its headers say what it is (a client that knows that revision
+sends it first, `server/discover`, and falls back to `initialize` if it is refused):
+
+```sh
+curl -i http://127.0.0.1:8765/mcp -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <token>' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Claude Code: `claude mcp add --transport http log-tracy-http
 http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"`, with the program running
 (the token changes with each run: add it again).
 

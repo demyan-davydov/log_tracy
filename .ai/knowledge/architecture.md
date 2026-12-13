@@ -578,7 +578,10 @@ ptable  ←  ptable_text  ←  ui
   no socket of its own: requests read by `utils/http_message`, served by `utils/http_server`
   on 127.0.0.1, session ids from `utils/secure_random`; every request carries the token of
   the server, `Authorization: Bearer`, compared by `utils/secure_random.sameSecret`, else
-  401; a session without requests for an hour is ended by `endIdle`). `mcp/server`
+  401; a session without requests for an hour is ended by `endIdle`; a request of revision 2026-07-28 carries no
+  session: one session of the transport serves them all, each under an id of its own given back in its answer,
+  its headers checked against what it says, and its connection closed by the client cancels it, seen through
+  `HttpReply.clientGone`, `utils/socket_io.peerClosed`). `mcp/server`
   (`McpServer`) is the HTTP server over a store it doesn't own: the transport, the listener,
   the thread that ends idle sessions; its owner finishes the agent scans, stops the store's
   thread and closes the documents after `stop`. `mcp/endpoint_file`: the file a window
@@ -586,7 +589,9 @@ ptable  ←  ptable_text  ←  ui
   same folder; a file of a process gone counts as none. `mcp/relay`: `log_tracy --mcp`
   with a window running relays the lines of stdio to its HTTP server (`utils/http_client`):
   `initialize` alone first, notifications in order, each request in a POST of its own; 404 or
-  401 ends it (exit code 1); `--mcp --headless` is the stdio server without a window.
+  401 ends it (exit code 1); a request of 2026-07-28 goes apart without a session, its cancel closing its
+  connection (`httpCall`'s abort), the window looked for anew when it is gone or refuses the token, the relay
+  going on; `--mcp --headless` is the stdio server without a window.
   `readLines` (`mcp/line_connection`) reads the descriptor itself and reads again on EINTR:
   the GC of macOS suspending a thread ends its blocking read so, and the reading of the C
   library lost the input. `mcp/headless` runs either without a window

@@ -6,7 +6,10 @@
 //! POST of its own, so a long search doesn't hold the others. The session ended by the
 //! window (it restarted) or the token refused (it changed) ends the relay: the client
 //! starts the server again. The end of the input waits for the requests going on, then
-//! ends the session.
+//! ends the session. A request of revision 2026-07-28 (its version in `_meta`) has no session: it goes apart, its
+//! headers saying its version, method and tool; the client's cancel of it closes its connection; a window gone or
+//! restarted (its token changed) is looked for anew and the request sent there, the relay going on
+//! (docs/stories/mcp-stateless.md).
 module mcp.relay;
 
 import mcp.endpoint_file : Endpoint;
@@ -16,9 +19,12 @@ import std.stdio : File;
 //! `output`, until the input ends or the window can't serve any more
 //! @param log - a line on what ends the relay or a message the window refused, from any
 //!   thread; what it throws is dropped; null: none
+//! @param refind - finds the window anew (its endpoint file), for a request of the new era that found it gone or
+//!   its token changed; null: none is looked for
 //! @returns the exit code: 0 the input ended, 1 the window doesn't answer, ended the
 //!   session or refused the token
-int relay(File input, File output, Endpoint endpoint, void delegate(string line) log = null)
+int relay(File input, File output, Endpoint endpoint, void delegate(string line) log = null,
+    bool delegate(out Endpoint endpoint) refind = null)
 {
     import core.thread : Thread;
     import mcp.line_connection : readLines;
@@ -26,7 +32,7 @@ int relay(File input, File output, Endpoint endpoint, void delegate(string line)
     // On the heap: a closure can't hold a File
     auto source = new File;
     *source = input;
-    auto session = new Relay(output, endpoint, log);
+    auto session = new Relay(output, new Window(endpoint, refind), log);
     // A daemon: blocked in a read when the relay ends otherwise, it doesn't keep the process
     auto reader = new Thread({
         try
@@ -51,23 +57,24 @@ private final class Relay
     import utils.http_client : HttpResponse;
 
     private LineOutput _output;
-    private Endpoint _endpoint;
+    private Window _window;
     private void delegate(string) _log;
+    private Cancels _cancels;
     private Mutex _lock; // over what follows
     private Condition _changed;
     private string _session; // named by the answer to initialize
-    private bool[string] _cancelled; // the ids of the requests the client cancelled: they get no answer
     private size_t _going; // requests posted, not answered yet
     private bool _ended; // the relay is over: nothing more is posted
     private int _code = -1; // once ended
 
-    this(File output, Endpoint endpoint, void delegate(string) log)
+    this(File output, Window window, void delegate(string) log)
     {
         _lock = new Mutex;
         _changed = new Condition(_lock);
         _output = new LineOutput(output, () nothrow { end(1, "the output can't be written: the client went away"); });
-        _endpoint = endpoint;
+        _window = window;
         _log = log;
+        _cancels = new Cancels;
     }
 
     // Waits for the end: its exit code
@@ -88,19 +95,25 @@ private final class Relay
         import mcp.json_rpc : MessageException, MessageKind, errorText, parseMessage;
         import std.json : JSONType;
 
+        import mcp.request_meta : isStateless;
+
         Message message;
         try
             message = parseMessage(line);
         catch (MessageException e)
             return write(errorText(e.id, e.code, e.msg)); // as the window would answer
+        const stateless = message.kind == MessageKind.request && isStateless(message.params);
         synchronized (_lock)
         {
             if (_ended)
                 return;
             if (message.method == "notifications/cancelled" && message.params.type == JSONType.object)
                 if (const id = "requestId" in message.params)
-                    _cancelled[id.toString] = true;
-            if (message.kind != MessageKind.request || _session is null)
+                    if (_cancels.cancel(id.toString)) // of the new era: its connection closed is the cancel
+                        return;
+            if (stateless)
+                _cancels.begin(message.id.toString);
+            if (message.kind != MessageKind.request || (_session is null && !stateless))
             {
                 // initialize alone, the notifications and answers in order: here, on this thread
             }
@@ -111,7 +124,7 @@ private final class Relay
                 auto apart = new Thread({
                     scope (exit)
                         requestDone();
-                    post(text, message);
+                    stateless ? postStateless(text, message) : post(text, message);
                 });
                 apart.isDaemon = true;
                 apart.start();
@@ -139,7 +152,7 @@ private final class Relay
                 session = _session;
             }
             if (session !is null)
-                httpCall(_endpoint.port, "DELETE", "/mcp", headers(session), null);
+                httpCall(_window.endpoint.port, "DELETE", "/mcp", headers(session), null);
         }
         catch (Exception e)
             say("the session can't be ended: " ~ e.msg);
@@ -188,13 +201,14 @@ private final class Relay
             session = _session;
         HttpResponse response;
         bool answered; // by an event
+        const port = _window.endpoint.port;
         try
-            response = httpCall(_endpoint.port, "POST", "/mcp", headers(session), text, (const(char)[] data) {
+            response = httpCall(port, "POST", "/mcp", headers(session), text, (const(char)[] data) {
                 answered = answered || isAnswer(data);
                 write(data);
             });
         catch (HttpClientException e)
-            return end(1, format!"Log Tracy doesn't answer on port %s (closed?): %s"(_endpoint.port, e.msg));
+            return end(1, format!"Log Tracy doesn't answer on port %s (closed?): %s"(port, e.msg));
         switch (response.status)
         {
         case 200:
@@ -227,8 +241,71 @@ private final class Relay
 
     private bool wasCancelled(string id)
     {
-        synchronized (_lock)
-            return _cancelled.remove(id);
+        return _cancels.taken(id);
+    }
+
+    // Posts a request of the new era and writes what the window answers: to the window as it is now if it was
+    // gone or its token changed; an error of the request if it can't be served there either. The relay goes on
+    private void postStateless(const(char)[] text, const Message message)
+    {
+        import mcp.json_rpc : ErrorCode, errorText;
+        import std.format : format;
+        import utils.http_client : HttpClientException, httpCall;
+
+        const id = message.id.toString;
+        scope (exit)
+            _cancels.end(id);
+        foreach (attempt; 0 .. 2)
+        {
+            const endpoint = _window.endpoint;
+            HttpResponse response;
+            bool answered; // by an event
+            string why; // the window wasn't reached, or refused the token
+            try
+            {
+                response = httpCall(endpoint.port, "POST", "/mcp", statelessHeaders(message, endpoint), text,
+                    (const(char)[] data) {
+                        answered = answered || isAnswer(data);
+                        write(data);
+                    }, (void delegate() nothrow abort) { _cancels.opened(id, abort); });
+                if (response.status == 401)
+                    why = "Log Tracy refused the token: it restarted?";
+            }
+            catch (HttpClientException e)
+                why = format!"Log Tracy doesn't answer on port %s: %s"(endpoint.port, e.msg);
+            if (_cancels.cancelled(id) || answered)
+                return; // the client waits for nothing more
+            if (why is null)
+            {
+                if (response.status == 200 && response.content.length)
+                    return write(response.content);
+                if (response.status == 200)
+                    return write(errorText(message.id, ErrorCode.internalError, "Log Tracy answered nothing"));
+                return write(errorOf(message.id, response.content, response.status));
+            }
+            say(why);
+            if (attempt == 0 && _window.findAnew(endpoint))
+            {
+                say(format!"the window found anew on port %s: the request goes there"(_window.endpoint.port));
+                continue;
+            }
+            return write(errorText(message.id, ErrorCode.internalError, why ~ "; start Log Tracy and call again"));
+        }
+    }
+
+    // The headers of a request of the new era to `endpoint`: what it says, for the window to check
+    private static string[2][] statelessHeaders(const Message message, Endpoint endpoint)
+    {
+        import std.json : JSONType;
+
+        string[2][] all = [["Content-Type", "application/json"], ["Authorization", "Bearer " ~ endpoint.token],
+            ["MCP-Protocol-Version", message.params["_meta"]["io.modelcontextprotocol/protocolVersion"].str],
+            ["Mcp-Method", message.method]];
+        if (message.method == "tools/call")
+            if (const name = "name" in message.params.object)
+                if (name.type == JSONType.string)
+                    all ~= ["Mcp-Name", name.str];
+        return all;
     }
 
     // Whether the message `text` of the window answers a request
@@ -264,7 +341,7 @@ private final class Relay
 
     private string[2][] headers(string session)
     {
-        string[2][] all = [["Content-Type", "application/json"], ["Authorization", "Bearer " ~ _endpoint.token]];
+        string[2][] all = [["Content-Type", "application/json"], ["Authorization", "Bearer " ~ _window.endpoint.token]];
         if (session !is null)
             all ~= ["Mcp-Session-Id", session];
         return all;
@@ -289,6 +366,122 @@ private final class Relay
         _lock.unlock_nothrow();
         if (first && why !is null)
             say(why);
+    }
+}
+
+// Where the window is: its endpoint, found anew when a request of the new era finds it gone. Thread-safe
+private final class Window
+{
+    private Endpoint _endpoint;
+    private bool delegate(out Endpoint) _refind; // null: never found anew
+
+    this(Endpoint endpoint, bool delegate(out Endpoint) refind)
+    {
+        _endpoint = endpoint;
+        _refind = refind;
+    }
+
+    Endpoint endpoint()
+    {
+        synchronized (this)
+            return _endpoint;
+    }
+
+    // Looks for the window again, `failed` the endpoint that didn't serve: true if another one is found (another
+    // request may have found it meanwhile)
+    bool findAnew(Endpoint failed)
+    {
+        synchronized (this)
+        {
+            if (_endpoint != failed)
+                return true;
+            Endpoint found;
+            if (_refind is null || !_refind(found) || found.off || found == failed)
+                return false;
+            _endpoint = found;
+            return true;
+        }
+    }
+}
+
+// The requests the client cancelled, and how to close the connections of those of the new era going on: their
+// cancel is that. Thread-safe
+private final class Cancels
+{
+    private bool[string] _cancelled; // by the id of the request, as text: they get no answer
+    private void delegate() nothrow[string] _aborts; // of the requests of the new era going on, once connected
+    private bool[string] _stateless; // the requests of the new era going on
+
+    // A request of the new era starts: a cancel of an earlier request of its id is not its own
+    void begin(string id)
+    {
+        synchronized (this)
+        {
+            _stateless[id] = true;
+            _cancelled.remove(id);
+        }
+    }
+
+    // The connection of the request `id` of the new era is open: `abort` closes it; at once if it was cancelled
+    void opened(string id, void delegate() nothrow abort) nothrow
+    {
+        bool now;
+        try
+            synchronized (this)
+            {
+                _aborts[id] = abort;
+                now = (id in _cancelled) !is null;
+            }
+        catch (Exception)
+        {
+        }
+        if (now)
+            abort();
+    }
+
+    // The request of the new era `id` ended
+    void end(string id) nothrow
+    {
+        try
+            synchronized (this)
+            {
+                _aborts.remove(id);
+                _stateless.remove(id);
+                _cancelled.remove(id);
+            }
+        catch (Exception)
+        {
+        }
+    }
+
+    // The client cancelled `id`: true if it is a request of the new era, its connection closed now or once open
+    bool cancel(string id)
+    {
+        void delegate() nothrow abort;
+        bool stateless;
+        synchronized (this)
+        {
+            _cancelled[id] = true;
+            stateless = (id in _stateless) !is null;
+            if (auto found = id in _aborts)
+                abort = *found;
+        }
+        if (abort !is null)
+            abort();
+        return stateless;
+    }
+
+    bool cancelled(string id)
+    {
+        synchronized (this)
+            return (id in _cancelled) !is null;
+    }
+
+    // Whether `id` was cancelled, forgotten then (a request of a legacy session)
+    bool taken(string id)
+    {
+        synchronized (this)
+            return _cancelled.remove(id);
     }
 }
 
@@ -337,7 +530,7 @@ version (unittest)
         string[] received; // the lines written to the client, not taken yet (under `seen`)
 
         static Fixture* make(void delegate(ref const HttpRequest request, HttpReply reply, Seen seen) handler,
-            bool listening = true)
+            bool listening = true, bool delegate(out Endpoint endpoint) refind = null)
         {
             import std.process : pipe, thisProcessID;
 
@@ -359,7 +552,7 @@ version (unittest)
                 const code = relay(f.input.readEnd, f.output.writeEnd, Endpoint(thisProcessID, port, token), (string line) {
                     synchronized (f.seen)
                         f.logged ~= line;
-                });
+                }, refind);
                 f.output.writeEnd.close();
                 atomicStore(f.code, code);
             });
@@ -606,4 +799,107 @@ unittest
     assert(f.finish() == 0);
     synchronized (f.seen)
         assert(f.received.length == 0, "nothing to the one cancelled");
+}
+
+version (unittest)
+{
+    // A request of revision 2026-07-28 (`params`: the members besides _meta, without braces)
+    private string statelessRequest(string id, string method, string params = null)
+    {
+        return `{"jsonrpc": "2.0", "id": ` ~ id ~ `, "method": "` ~ method ~ `", "params": {` ~ (params.length ? params ~ ", "
+            : "") ~ `"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",`
+            ~ ` "io.modelcontextprotocol/clientCapabilities": {}}}}`;
+    }
+
+    // `version method name session` of the headers of a request, "-" for one not sent
+    private string headersOf(ref const HttpRequest request)
+    {
+        string or(string value)
+        {
+            return value.length ? value : "-";
+        }
+
+        return or(request.header("mcp-protocol-version")) ~ " " ~ or(request.header("mcp-method")) ~ " "
+            ~ or(request.header("mcp-name")) ~ " " ~ or(request.header("mcp-session-id"));
+    }
+}
+
+@("relay: requests of the new era go each apart, without a session, their headers saying version, method and tool")
+unittest
+{
+    import std.algorithm.sorting : sort;
+
+    auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
+        seen.add(headersOf(request));
+        reply.respond(200, [["Content-Type", "application/json"]], answer(request));
+    });
+    f.send(statelessRequest(`"server-discover-probe-1"`, "server/discover"));
+    f.send(statelessRequest("1", "tools/call", `"name": "echo"`));
+    string[] ids = [parseJSON(f.receive())["id"].toString, parseJSON(f.receive())["id"].toString];
+    assert(ids.sort.release == [`"server-discover-probe-1"`, "1"], ids[0] ~ " " ~ ids[1]);
+    assert(f.finish() == 0);
+    const all = f.seen.all;
+    assert(all.canFind("2026-07-28 server/discover - -") && all.canFind("2026-07-28 tools/call echo -"), all[0]);
+    assert(!all.any!(l => l.canFind("DELETE")), "no session to end");
+}
+
+@("relay: a request of the new era the client cancels has its connection closed: no answer, no notification posted")
+unittest
+{
+    auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
+        const deadline = MonoTime.currTime + 3.seconds;
+        while (!reply.clientGone() && MonoTime.currTime < deadline)
+            Thread.sleep(1.msecs);
+        seen.add(reply.clientGone() ? "gone" : "still there");
+    });
+    f.send(statelessRequest("5", "tools/call", `"name": "wait"`));
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (!f.seen.all.any!(l => l.canFind("tools/call")) && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    f.send(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}}`);
+    while (!f.seen.all.any!(l => l == "gone" || l == "still there") && MonoTime.currTime < deadline + 2.seconds)
+        Thread.sleep(1.msecs);
+    assert(f.seen.all.canFind("gone"), "the window saw the connection closed");
+    assert(f.finish() == 0);
+    assert(!f.seen.all.any!(l => l.canFind("notifications/cancelled")), "the cancel is the closed connection");
+    synchronized (f.seen)
+        assert(f.received.length == 0, "no answer to the one cancelled");
+}
+
+@("relay: a request of the new era that finds the window restarted goes to it anew; the relay goes on")
+unittest
+{
+    import std.process : thisProcessID;
+
+    // The window as it is now: the one the relay knows refuses its token
+    auto now = new HttpServer(0, (ref const HttpRequest request, HttpReply reply) {
+        reply.respond(200, [["Content-Type", "application/json"]], answer(request, `{"window": "new"}`));
+    });
+    now.start();
+    scope (exit)
+        now.stop();
+    const port = now.port;
+    auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
+        reply.respond(401, [["Content-Type", "application/json"]],
+            `{"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "no token"}}`);
+    }, true, (out Endpoint endpoint) { endpoint = Endpoint(thisProcessID, port, token); return true; });
+    f.send(statelessRequest("1", "tools/list"));
+    const answered = parseJSON(f.receive());
+    assert(answered["id"].integer == 1 && answered["result"]["window"].str == "new", answered.toString);
+    f.send(statelessRequest("2", "tools/list"));
+    assert(parseJSON(f.receive())["result"]["window"].str == "new", "the next goes there at once");
+    assert(atomicLoad(f.code) < 0, "the relay goes on");
+    assert(f.finish() == 0);
+}
+
+@("relay: a request of the new era that finds no window is answered by an error; the relay goes on")
+unittest
+{
+    auto f = Fixture.make(toDelegate(&plainWindow), false);
+    f.send(statelessRequest("1", "tools/list"));
+    const error = parseJSON(f.receive());
+    assert(error["id"].integer == 1 && "error" in error, error.toString);
+    assert(atomicLoad(f.code) < 0, "the relay goes on");
+    f.input.writeEnd.close();
+    assert(f.waitEnd() == 0);
 }

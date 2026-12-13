@@ -33,6 +33,22 @@ bool sendAllThroughSignals(Socket socket, scope const(void)[] bytes)
     return true;
 }
 
+//! @returns true if the other side of `socket` closed it (or reset it): what is read is its end. Waits for nothing.
+//! For a connection whose request was read whole: bytes still to read count as not closed, they are not taken
+bool peerClosed(Socket socket)
+{
+    import core.time : Duration;
+    import std.socket : SocketFlags, SocketSet;
+
+    auto readable = new SocketSet(1);
+    readable.add(socket);
+    if (Socket.select(readable, null, null, Duration.zero) <= 0) // nothing to read, or a signal: open
+        return false;
+    ubyte[1] next;
+    const got = socket.receive(next[], SocketFlags.PEEK); // readable: it doesn't wait
+    return got == 0 || (got == Socket.ERROR && !brokenBySignal());
+}
+
 // Whether the error of the last call of a socket is a signal's
 private bool brokenBySignal() nothrow @nogc
 {
@@ -115,4 +131,21 @@ unittest
         });
         assert(sent && taken == much.length);
     }
+}
+
+@("peerClosed: false while the other side is open, data unread or not; true once it closed")
+unittest
+{
+    import std.socket : socketPair;
+
+    auto pair = socketPair();
+    scope (exit)
+        pair[0].close();
+    assert(!peerClosed(pair[0]), "open, nothing to read");
+    pair[1].send("x");
+    assert(!peerClosed(pair[0]), "open, a byte to read");
+    char[1] buffer;
+    assert(pair[0].receive(buffer[]) == 1, "the byte is still there: peerClosed takes nothing");
+    pair[1].close();
+    assert(peerClosed(pair[0]));
 }

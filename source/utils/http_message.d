@@ -47,6 +47,10 @@ interface HttpReply
 
     //! @brief Sends an event of `data` (after startEvents), at once
     void event(const(char)[] data);
+
+    //! @returns true once the client closed its connection: nobody reads the response. Waits for nothing; from the
+    //!   thread serving the request
+    bool clientGone();
 }
 
 //! The limits of a request read

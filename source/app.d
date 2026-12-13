@@ -146,7 +146,8 @@ private int runMcpRelay()
 	auto protocol = protocolOutput();
 	stderr.writeln("MCP over stdio, relayed to Log Tracy at http://127.0.0.1:", endpoint.port, "/mcp (process ",
 		endpoint.pid, ")");
-	return relay(stdin, protocol, endpoint, (string line) { stderr.writeln("mcp ", line); });
+	return relay(stdin, protocol, endpoint, (string line) { stderr.writeln("mcp ", line); },
+		(out Endpoint found) => findEndpoint(path, found));
 }
 
 /// `--mcp --headless`, debug builds (docs/mcp-debug.md): one MCP session over stdin and

@@ -220,6 +220,13 @@ private final class SocketReply : HttpReply
         sendAll(eventText(data));
     }
 
+    bool clientGone()
+    {
+        import utils.socket_io : peerClosed;
+
+        return peerClosed(_connection);
+    }
+
     // Sends all of `text`; throws if the client is gone
     void sendAll(const(char)[] text)
     {
@@ -333,6 +340,37 @@ unittest
     assertThrown!SocketException(new TcpSocket(new InternetAddress("127.0.0.1", port)));
     auto again = new HttpServer(port, (ref const HttpRequest request, HttpReply reply) {});
     again.stop();
+}
+
+@("HttpServer: a handler sees that its client closed the connection, not before")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import std.socket : InternetAddress, TcpSocket;
+
+    shared bool goneAtFirst = true, goneLater, served;
+    auto server = new HttpServer(0, (ref const HttpRequest request, HttpReply reply) {
+        atomicStore(goneAtFirst, reply.clientGone());
+        const deadline = MonoTime.currTime + 3.seconds;
+        while (!reply.clientGone() && MonoTime.currTime < deadline)
+            Thread.sleep(1.msecs);
+        atomicStore(goneLater, reply.clientGone());
+        atomicStore(served, true);
+    });
+    server.start();
+    scope (exit)
+        server.stop();
+    auto client = new TcpSocket(new InternetAddress("127.0.0.1", server.port));
+    client.send("POST /mcp HTTP/1.1\r\nContent-Length: 2\r\n\r\nhi");
+    Thread.sleep(50.msecs); // the handler looks while the client waits
+    client.close();
+    const deadline = MonoTime.currTime + 5.seconds;
+    while (!atomicLoad(served) && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    assert(!atomicLoad(goneAtFirst), "the client waits for its answer");
+    assert(atomicLoad(goneLater), "the client went away");
 }
 
 @("HttpServer: connections taken one right after another are each served on their own")
