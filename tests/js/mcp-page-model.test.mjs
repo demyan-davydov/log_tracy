@@ -142,11 +142,11 @@ test("whose a finding is, among all of them: its investigation, the client that 
     assert.equal(findingOwner({ investigation: "", addedBy: "", added: at(9, 5) }), "no investigation · unnamed client · 09:05");
 });
 
-test("a finding copied: its records left, each range whole, the path of its log, its comment", () => {
-    const f = { path: "/logs/ecu.dlt", records: [[1200, 1210], [1300, 1300]], firstRecord: 0, comment: "watchdog\nreset" };
-    assert.equal(findingCopy(f), "Records 1200–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset");
-    assert.equal(findingCopy({ ...f, records: [[4, 4]], firstRecord: 0 }), "Record 4 · /logs/ecu.dlt\nwatchdog\nreset");
-    assert.equal(findingCopy({ ...f, firstRecord: 1205 }), "Records 1205–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset",
+test("a finding copied: its number, its records left, each range whole, the path of its log, its comment", () => {
+    const f = { id: 5, path: "/logs/ecu.dlt", records: [[1200, 1210], [1300, 1300]], firstRecord: 0, comment: "watchdog\nreset" };
+    assert.equal(findingCopy(f), "Finding 5 · Records 1200–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset");
+    assert.equal(findingCopy({ ...f, records: [[4, 4]], firstRecord: 0 }), "Finding 5 · Record 4 · /logs/ecu.dlt\nwatchdog\nreset");
+    assert.equal(findingCopy({ ...f, firstRecord: 1205 }), "Finding 5 · Records 1205–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset",
         "of a stream whose head went: those left");
 });
 

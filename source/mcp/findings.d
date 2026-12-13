@@ -6,7 +6,8 @@
 //! an investigation or of a tab of the user, and
 //! takes none (InvestigationLogs.look). It outlives the log it names: closed or read anew, the list says so
 //! (InvestigationLogs.numbering); it keeps what finds that reading again (FindingLog) for the user to go to it after the log
-//! is let go.
+//! is let go. Its id is the number the user sees in the app and names to the model ("Finding 5"); kept in memory only,
+//! the ids start again with Log Tracy.
 module mcp.findings;
 
 import mcp.investigations : Investigations, investigationNameSchema, quoted;
@@ -120,9 +121,7 @@ final class Findings
     //! @throws ToolError if there is none, naming those there are
     void remove(uint id)
     {
-        import std.algorithm.iteration : map;
         import std.algorithm.mutation : remove;
-        import std.format : format;
 
         const(Finding)[] now;
         bool removed;
@@ -139,10 +138,38 @@ final class Findings
                     break;
                 }
             if (!removed)
-                throw new ToolError(_findings.length ? format!"no finding %s; the findings: %-(%s, %)"(id,
-                    _findings.map!(f => f.id)) : format!"no finding %s; there are no findings"(id));
+                throw new ToolError(missingText(id, _findings));
         }
         tell(now);
+    }
+
+    //! @returns the finding `id`
+    //! @throws ToolError if there is none, naming those there are
+    Finding get(uint id)
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        foreach (ref f; _findings)
+            if (f.id == id)
+                return f;
+        throw new ToolError(missingText(id, _findings));
+    }
+
+    // Why there is no finding `id` among `findings`, and those there are (past `listed`, their count and the first and
+    // last id): the numbers start again with Log Tracy, the user may name one of an earlier run
+    private static string missingText(uint id, const(Finding)[] findings)
+    {
+        import std.algorithm.iteration : map;
+        import std.format : format;
+
+        enum listed = 10;
+        const why = format!"no finding %s: removed, or Log Tracy was restarted since (the numbers start again)"(id);
+        if (findings.length == 0)
+            return why ~ "; there are no findings";
+        if (findings.length <= listed)
+            return format!"%s; the findings: %-(%s, %)"(why, findings.map!(f => f.id));
+        return format!"%s; there are %s findings, %s to %s"(why, findings.length, findings[0].id, findings[$ - 1].id);
     }
 }
 
@@ -157,7 +184,9 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
         name: "add_finding", title: "Note records of a log",
         description: "Note what you found: records of a log with a comment. The user sees the findings in the app "
             ~ "and goes to the records with a click; list_findings lists them again later, when the conversation has "
-            ~ "lost the details. The findings are shared by every client of the server. Returns the id of the finding.",
+            ~ "lost the details. The findings are shared by every client of the server. Returns the id of the finding: "
+            ~ "the user sees it in the app as the number of the finding and may name it to you; list_findings with id "
+            ~ "gives that one.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "investigation": ` ~ investigationNameSchema("Name of the investigation the finding is of, if any")
             ~ `,
@@ -181,8 +210,10 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
         name: "list_findings", title: "List the findings",
         description: "List the findings (add_finding) of every client of the server, all of them or those of one "
             ~ "log, in the order they were added: their ids, records, comments, investigations, and the client that "
-            ~ "added each and when.",
+            ~ "added each and when. The user names a finding by its id, the number the app shows: id gives that "
+            ~ "one. The ids start again when Log Tracy is restarted.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
+            "id": {"type": "integer", "minimum": 1, "description": "Only this finding: its id, as the user names it"},
             "logId": {"type": "integer", "description": "Only the findings of this log"},
             "after": {"type": "integer", "minimum": 0, "description": "Only the findings after this id: to go on"}}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"findings": {"type": "array", "items": {
@@ -289,13 +320,20 @@ private ToolResult listFindings(InvestigationLogs logs, Findings findings, const
     import mcp.session : answerBudget;
     import std.format : format;
 
-    auto args = Arguments(arguments, ["logId", "after"]);
+    auto args = Arguments(arguments, ["id", "logId", "after"]);
     const ofLog = args.has("logId") ? cast(uint) args.integer("logId", 1, uint.max) : 0;
     const after = cast(uint) args.integer("after", 0, 0, uint.max);
     Finding[] chosen;
-    foreach (ref f; findings.list)
-        if (f.id > after && (ofLog == 0 || f.log.id == ofLog))
-            chosen ~= f;
+    if (args.has("id"))
+    {
+        if (args.has("logId") || after)
+            throw new ToolError(`argument "id" names one finding: give it without "logId" and "after"`);
+        chosen = [findings.get(cast(uint) args.integer("id", 1, uint.max))];
+    }
+    else
+        foreach (ref f; findings.list)
+            if (f.id > after && (ofLog == 0 || f.log.id == ofLog))
+                chosen ~= f;
     uint[] ids;
     foreach (ref f; chosen)
         ids ~= f.log.id;
@@ -440,10 +478,12 @@ unittest
     assert(c.id == 3, "an id is never reused");
     const list = findings.list;
     assert(list.length == 2 && list[0].id == 2 && list[1].id == 3 && list[1].log.generation == 2);
-    assert(errorOf({ findings.remove(1); }) == "no finding 1; the findings: 2, 3");
+    assert(errorOf({ findings.remove(1); }) == "no finding 1: removed, or Log Tracy was restarted since (the numbers "
+        ~ "start again); the findings: 2, 3");
     findings.remove(2);
     findings.remove(3);
-    assert(errorOf({ findings.remove(3); }) == "no finding 3; there are no findings");
+    assert(errorOf({ findings.remove(3); }) == "no finding 3: removed, or Log Tracy was restarted since (the numbers "
+        ~ "start again); there are no findings");
     assert(new Findings().add(FindingLog(3, 1), [Interval(5, 7), Interval(9, 9)], "four", null, ClientInfo.init,
         SysTime.init).count == 4, "counted from the records");
 
@@ -655,7 +695,44 @@ unittest
     x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "b"}`);
     assert(x.call("remove_finding", `{"id": 1}`).text == "Finding 1 removed");
     assert(x.findings.list.length == 1 && x.findings.list[0].id == 2);
-    assert(errorOf({ x.call("remove_finding", `{"id": 1}`); }) == "no finding 1; the findings: 2");
+    assert(errorOf({ x.call("remove_finding", `{"id": 1}`); }).canFind("no finding 1: removed, or Log Tracy was restarted"));
+}
+
+@("list_findings: one finding by its id, the number the user names; one there isn't is said")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("list_finding_id");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(5);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "1", "comment": "a"}`);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "b"}`);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "3", "comment": "c"}`);
+    x.call("remove_finding", `{"id": 1}`);
+    const one = x.call("list_findings", `{"id": 2}`);
+    assert(withoutTimes(one.text) == "1 finding\nFinding 2: log " ~ log ~ ", record 2: b", one.text);
+    assert(one.structured["findings"].array.length == 1 && one.structured["findings"][0]["id"].integer == 2);
+    const gone = errorOf({ x.call("list_findings", `{"id": 1}`); });
+    assert(gone == "no finding 1: removed, or Log Tracy was restarted since (the numbers start again); the findings: 2, 3",
+        gone);
+    assert(errorOf({ x.call("list_findings", `{"id": 2, "logId": ` ~ log ~ `}`); }).canFind(`without "logId" and "after"`));
+    assert(x.call("list_findings", `{"id": 2, "after": 0}`).structured["findings"].array.length == 1,
+        "after 0 is no after: a client may send it as a default");
+    assert(errorOf({ x.call("list_findings", `{"id": 2, "after": 1}`); }).canFind(`without "logId" and "after"`));
+}
+
+@("Findings: one missing names a few there are, of many their count and range")
+unittest
+{
+    auto findings = new Findings;
+    immutable(Interval)[] one = [Interval(5, 5)];
+    foreach (i; 0 .. 30)
+        findings.add(FindingLog(3, 1), one, "x", null, ClientInfo.init, SysTime.init);
+    findings.remove(7);
+    assert(errorOf({ findings.get(7); }) == "no finding 7: removed, or Log Tracy was restarted since (the numbers "
+        ~ "start again); there are 29 findings, 1 to 30");
 }
 
 version (unittest) private string repeat(char c, size_t n)

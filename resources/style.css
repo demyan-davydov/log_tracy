@@ -937,6 +937,12 @@ frameset > splitter:active {
     text-decoration: underline;
 }
 
+/* The number of a finding, for the user to name it to the AI (findingNumber) */
+.mcp-finding-number {
+    white-space: nowrap;
+    color: var(--text-label);
+}
+
 .mcp-finding-file {
     max-width: 50%;
     white-space: nowrap;

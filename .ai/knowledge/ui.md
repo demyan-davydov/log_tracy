@@ -74,9 +74,10 @@ behaviour: `.ai/knowledge/sciter.md`.
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
   selected: of an investigation its goal, times, "Close Investigation" while it is open (`canClose`;
   `backend.closeMcpInvestigation`: its programs stop and the model is told so), its logs, findings and calls; all the findings, each with whose it is
-  (`findingOwner`); the calls outside. Of the item selected the calls are `selectable` (`.mcp-calls`, across calls),
+  (`findingOwner`); the calls outside. A finding shows its number first (`findingNumber`, "Finding 5": the id of the
+  server, which the user names to the AI). Of the item selected the calls are `selectable` (`.mcp-calls`, across calls),
   not the whole item: a selectable element keeps the clicks of the findings in it; a finding is copied by its button
-  or Cmd+C (Ctrl+C) on it in focus (`findingCopy`), a check mark for a moment kept in the state of the page
+  or Cmd+C (Ctrl+C) on it in focus (`findingCopy`, its number first), a check mark for a moment kept in the state of the page
   (`copiedId`: a patch would take a class off). The arrows move the selection of the list, scrolled to it. The line
   under an investigation (`itemLine`) says till when a result of its task waits (`waitingTasks`, one pass of the
   journal for the whole list). The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
