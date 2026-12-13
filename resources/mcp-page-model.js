@@ -157,7 +157,7 @@ export function logsOf(logs, item) {
 
 // ── Findings and the journal (docs/stories/mcp.md, «Этап 10») ──────────────
 
-// Why a finding leads nowhere now ("jump" of backend.mcpSession), null if it
+// Why a finding leads nowhere now ("jump" of backend.mcpFindings), null if it
 // leads to its records
 export function findingReason(jump) {
     switch (jump) {

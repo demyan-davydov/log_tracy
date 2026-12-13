@@ -2,9 +2,8 @@
 //! documents it doesn't own (the window's, or one of a loop without a window: mcp/headless).
 //! It makes a session for each client (mcp/log_session over mcp/http_transport), serves them
 //! on utils/http_server and ends those idle too long on a thread of its own, closing there the investigations idle too
-//! long as well (Investigations.closeIdle, a limit of their own). It keeps the
-//! summary of each session (mcp/session_status), ended ones too until forgotten, for the
-//! user to see, and ends one when the user asks. Its sessions share the work its owner made (mcp/shared_work); the
+//! long as well (Investigations.closeIdle, a limit of their own). The user sees the work of its sessions in its journal
+//! (mcp/work_journal), not the sessions; an investigation the user closes is closed here. Its sessions share the work its owner made (mcp/shared_work); the
 //! owner keeps the order of docs/stories/mcp.md («Потоки: правила»): it ends the work around stop()
 //! (SharedWork.end(&stop): the calls waiting for the store's thread refused before the idle look is waited for, the
 //! logs let go after), then finishes the agent scans, stops the store's thread and closes the documents.
@@ -13,7 +12,7 @@ module mcp.server;
 import core.time : Duration, hours, minutes;
 import mcp.log_session : LogServer;
 import mcp.shared_work : SharedWork;
-import mcp.session_status : SessionEnd, SessionStatus, SessionSummary;
+import mcp.session_status : SessionEnd;
 
 //! How the server is reached and how long a session and an investigation may stay idle
 struct McpServerSettings
@@ -23,7 +22,6 @@ struct McpServerSettings
     /// a session without requests this long ends, once no call of it runs and no result of a task is kept
     Duration idleLimit = 1.hours;
     Duration idleCheck = 1.minutes; /// how often the idle sessions and investigations are looked for
-    uint firstSession = 1; /// the number of its first session: those of a server before keep theirs
     /// an investigation without a call this long is closed, once no program of it runs (a trial value)
     Duration investigationIdle = 1.hours;
 }
@@ -35,7 +33,6 @@ final class McpServer
     import core.sync.mutex : Mutex;
     import core.thread : Thread;
     import mcp.http_transport : StreamableHttp;
-    import mcp.log_session : LogSession;
     import utils.http_server : HttpServer;
 
     private StreamableHttp _http;
@@ -47,11 +44,6 @@ final class McpServer
     private Mutex _lock; // over _stopping
     private Condition _stopped; // wakes the idle look at once
     private bool _stopping;
-    private Mutex _registry; // over the sessions below: a leaf, nothing is called under it
-    private SessionStatus[] _statuses; // in the order they started, ended ones too until forgotten
-    private string[uint] _ids; // of the transport, of the sessions that go on, by number
-    private LogSession[uint] _live; // the sessions that go on, by number
-    private uint _next; // the number of the next session
     private Thread[] _ending; // what the user asked done apart (apart): joined by stop()
 
     //! @brief Listens on the port of `settings` of 127.0.0.1
@@ -59,11 +51,8 @@ final class McpServer
     //! @param work - shared by its sessions; ended by the owner around stop()
     //! @param log - takes a line on each message in and out (not its text), from any thread;
     //!   null: none
-    //! @param changed - told that the summaries changed, from any thread: it only marks so
-    //!   (the summaries are read later, never under its call); null: none
     //! @throws McpPortUnavailable if the port can't be listened on (taken by another program)
-    this(LogServer server, SharedWork work, McpServerSettings settings, void delegate(string line) nothrow log = null,
-        void delegate() nothrow changed = null)
+    this(LogServer server, SharedWork work, McpServerSettings settings, void delegate(string line) nothrow log = null)
     {
         import mcp.http_session : Served;
         import mcp.log_session : LogSession;
@@ -76,35 +65,9 @@ final class McpServer
         _log = log;
         _lock = new Mutex;
         _stopped = new Condition(_lock);
-        _registry = new Mutex;
-        _next = settings.firstSession;
         auto http = new StreamableHttp((MessageSink sink, string id) {
-            import std.datetime.systime : Clock;
-
-            SessionStatus status;
-            synchronized (_registry)
-            {
-                status = new SessionStatus(_next++, Clock.currTime, changed);
-                _statuses ~= status;
-                _ids[status.summary.number] = id;
-            }
-            if (changed !is null)
-                changed();
-            auto session = new LogSession(server, work, sink, null, status);
-            synchronized (_registry)
-                _live[status.summary.number] = session;
-            return Served(&session.receive, (SessionEnd why) {
-                session.end();
-                const number = status.summary.number;
-                synchronized (_registry)
-                {
-                    _ids.remove(number);
-                    _live.remove(number);
-                }
-                status.ended(why);
-                if (why == SessionEnd.refused && forget(number) && changed !is null)
-                    changed();
-            }, &session.keepsWork);
+            auto session = new LogSession(server, work, sink);
+            return Served(&session.receive, (SessionEnd why) { session.end(); }, &session.keepsWork);
         }, settings.token, null, log);
         _http = http;
         try
@@ -125,35 +88,6 @@ final class McpServer
     size_t sessions()
     {
         return _http.sessions;
-    }
-
-    //! @returns the summaries of its sessions, in the order they started; ended ones too
-    SessionSummary[] summaries()
-    {
-        SessionStatus[] statuses;
-        synchronized (_registry)
-            statuses = _statuses.dup;
-        SessionSummary[] all;
-        foreach (status; statuses)
-            all ~= status.summary;
-        return all;
-    }
-
-    //! @brief Ends the session `number` as the user asks, on a thread of its own (its calls
-    //! are waited for): returns at once; its summary says once it ended
-    //! @returns false if no such session goes on
-    bool end(uint number)
-    {
-        string id;
-        synchronized (_registry)
-        {
-            auto found = number in _ids;
-            if (found is null)
-                return false;
-            id = *found;
-        }
-        auto http = _http;
-        return apart({ http.end(id); });
     }
 
     //! @brief Closes the investigation `name` as the user asks (ClosedBy.user: its programs stop), on a thread of its
@@ -184,24 +118,6 @@ final class McpServer
         }
         thread.start();
         return true;
-    }
-
-    //! @brief Forgets the session `number` that ended: its summary goes
-    //! @returns false if there is no such session, or it goes on
-    bool forget(uint number)
-    {
-        import std.algorithm.mutation : remove;
-
-        synchronized (_registry)
-            foreach (i, s; _statuses)
-                if (s.summary.number == number)
-                {
-                    if (s.summary.end == SessionEnd.none)
-                        return false;
-                    _statuses = _statuses.remove(i);
-                    return true;
-                }
-        return false;
     }
 
     //! @brief Starts serving: the clients' connections, the look for idle sessions; once
@@ -295,7 +211,7 @@ version (unittest)
         AgentScans scans;
         enum token = "0123456789abcdef0123456789abcdef";
 
-        static TestServer make(McpServerSettings settings, void delegate() nothrow changed = null)
+        static TestServer make(McpServerSettings settings)
         {
             import domain.document : Document;
             import domain.document_store : DocumentStore;
@@ -309,7 +225,7 @@ version (unittest)
                 (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, t.scans, "9.9.9");
             settings.token = token;
             t.work = new SharedWork(logServer);
-            t.server = new McpServer(logServer, t.work, settings, null, changed);
+            t.server = new McpServer(logServer, t.work, settings);
             return t;
         }
 
@@ -461,44 +377,7 @@ unittest
     assert(!t.server.closeInvestigation("net") && t.work.investigations.names == ["net"], "stopped: none");
 }
 
-@("McpServer: the summaries of its sessions, from the number it starts at; the user ends one, an ended one is forgotten")
-unittest
-{
-    import core.atomic : atomicLoad, atomicOp;
-    import core.thread : Thread;
-    import core.time : MonoTime;
-    import mcp.session_status : SessionEnd;
-    import std.algorithm.searching : startsWith;
-
-    auto settings = McpServerSettings(0);
-    settings.firstSession = 5;
-    shared int told;
-    auto t = TestServer.make(settings, () nothrow { atomicOp!"+="(told, 1); });
-    scope (exit)
-        t.finish();
-    t.server.start();
-    const id = sessionOf(post(t.server.port, `{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params":`
-        ~ ` {"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-code", "version": "2.1"}}}`));
-    auto summaries = t.server.summaries;
-    assert(summaries.length == 1 && summaries[0].number == 5 && summaries[0].client == "claude-code", "numbered, named");
-    assert(summaries[0].end == SessionEnd.none && atomicLoad(told) > 0, "told");
-
-    assert(!t.server.end(4) && t.server.end(5), "the user ends it");
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (t.server.summaries[0].end == SessionEnd.none && MonoTime.currTime < deadline)
-        Thread.sleep(2.msecs);
-    assert(t.server.summaries[0].end == SessionEnd.user && t.server.sessions == 0, "ended, kept to be seen");
-    assert(post(t.server.port, ping, id).startsWith("HTTP/1.1 404"), "its client starts anew");
-    assert(!t.server.end(5), "ended already");
-    assert(t.server.forget(5) && t.server.summaries.length == 0, "forgotten");
-
-    sessionOf(post(t.server.port, initialize));
-    assert(!t.server.forget(6), "one that goes on isn't forgotten");
-    t.server.stop();
-    assert(t.server.summaries[0].end == SessionEnd.server, "the server stopped: ended so");
-}
-
-@("McpServer: a session whose initialize was refused isn't kept to be seen")
+@("McpServer: a session whose initialize was refused doesn't stay")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -509,5 +388,5 @@ unittest
     t.server.start();
     const refused = post(t.server.port, `{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [1]}`);
     assert(refused.canFind(`"error"`), refused);
-    assert(t.server.summaries.length == 0 && t.server.sessions == 0);
+    assert(t.server.sessions == 0);
 }

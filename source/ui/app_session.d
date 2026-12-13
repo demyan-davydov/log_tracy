@@ -1701,7 +1701,7 @@ final class AppSession
         return j.toString;
     }
 
-    /// The MCP page: {"state" (McpControl.stateJson), "sessions" (McpControl.sessionsJson),
+    /// The MCP page: {"state" (McpControl.stateJson),
     /// "settings" (as mcpSettingsJson, without the token: its summary), "logs" (McpControl.heldLogsJson),
     /// "investigations" (McpControl.investigationsJson)}
     string mcpStateJson()
@@ -1710,7 +1710,7 @@ final class AppSession
 
         auto settings = parseJSON(mcpSettingsJson());
         settings.object.remove("token");
-        JSONValue j = ["state": settings["state"], "sessions": parseJSON(_mcp !is null ? _mcp.sessionsJson() : "[]")];
+        JSONValue j = ["state": settings["state"]];
         settings.object.remove("state");
         j.object["settings"] = settings;
         j.object["logs"] = parseJSON(_mcp !is null ? _mcp.heldLogsJson() : "[]");
@@ -1732,17 +1732,6 @@ final class AppSession
     bool closeMcpInvestigation(string name)
     {
         return _mcp !is null && _mcp.closeInvestigation(name);
-    }
-
-    /// The journal of the calls of the MCP server, of every client, for the page of the session `number` till the
-    /// page shows it whole (docs/stories/mcp-stateless.md, 5d-2): {"journal" (McpControl.journalJson)}
-    string mcpSessionJson(int number)
-    {
-        if (_mcp is null || number <= 0)
-            return `{"journal": []}`;
-        // The journal as McpControl writes it, not parsed and written again: with the code of its calls it is the
-        // most of the answer (hundreds of KB), asked on each change of the session
-        return `{"journal": ` ~ _mcp.journalJson() ~ `}`;
     }
 
     /// The findings of the MCP server, of every session, for its page: [{"id", "path", "name" (of its tab), "records":
@@ -1843,18 +1832,6 @@ final class AppSession
         const tab = _documents.findBySourcePath(f.path, (DocumentId id) => _tabs.has(id));
         const choice = tab.isValid ? _documents.doc(tab).formatChoice : FormatChoice.init;
         return findingJump(f.stamp, now, f.choice, tab.isValid ? &choice : null);
-    }
-
-    /// Ends the MCP session `number`, as the user asks; false if none such goes on
-    bool endMcpSession(int number)
-    {
-        return _mcp !is null && number > 0 && _mcp.endSession(number);
-    }
-
-    /// Forgets the MCP session `number` that ended (its × on the page)
-    bool forgetMcpSession(int number)
-    {
-        return _mcp !is null && number > 0 && _mcp.forgetSession(number);
     }
 
     /// The commands that connect a client to the server on `port` with `token`, saved or not
@@ -4948,12 +4925,6 @@ version (unittest)
         }
 
         bool changed; // marked as the server marks it
-        uint[] ended, forgotten;
-
-        string sessionsJson()
-        {
-            return `[{"number": 1, "client": "claude-code", "end": "none"}]`;
-        }
 
         McpFinding[] findingsOf; // of the server
 
@@ -4982,18 +4953,6 @@ version (unittest)
         bool closeInvestigation(string name)
         {
             closed ~= name;
-            return true;
-        }
-
-        bool endSession(uint number)
-        {
-            ended ~= number;
-            return true;
-        }
-
-        bool forgetSession(uint number)
-        {
-            forgotten ~= number;
             return true;
         }
 
@@ -5076,14 +5035,14 @@ unittest
     assert(f.session.newMcpToken().length == 32 && f.session.newMcpToken() != f.session.newMcpToken());
 }
 
-@("AppSession: the MCP page gets the state, the sessions, the logs and the findings of the server; a change of the server is told the script once, from the idle loop")
+@("AppSession: the MCP page gets the state, the logs, the investigations, the findings and the journal of the server; a change of the server is told the script once, from the idle loop")
 unittest
 {
     auto f = Fixture.make();
     auto mcp = new FakeMcp;
     f.session.setMcpControl(mcp, true);
     const j = parseJSON(f.session.mcpStateJson());
-    assert(j["state"]["sessions"].integer == 2 && j["sessions"].array[0]["client"].str == "claude-code", j.toString);
+    assert(j["state"]["sessions"].integer == 2 && "sessions" !in j, j.toString);
     assert(j["settings"]["port"].integer == 47_231, "the summary of the settings too");
     assert(j["logs"].array[0]["path"].str == "/logs/a.log", "the logs of the server, of no session");
     assert(j["investigations"]["investigations"].array[0]["name"].str == "boot", "its investigations");
@@ -5095,9 +5054,6 @@ unittest
     mcp.changed = true;
     assert(namesOf(f.session.takeScriptCalls()) == ["onMcpChanged"]);
     assert(f.session.takeScriptCalls().length == 0, "once");
-
-    assert(f.session.endMcpSession(3) && f.session.forgetMcpSession(4));
-    assert(mcp.ended == [3] && mcp.forgotten == [4]);
 }
 
 @("AppSession: the findings of an MCP session say where each leads; a jump opens the file in the finding's format or shows its tab, else says why not")
@@ -5141,7 +5097,6 @@ unittest
         return all;
     }
 
-    assert(parseJSON(f.session.mcpSessionJson(1))["journal"].array[0]["tool"].str == "search", "the journal of the server");
     const first_ = parseJSON(f.session.mcpFindingsJson()).array[0];
     assert(first_["investigation"].str == "boot" && first_["addedBy"].str == "codex 0.9"
         && first_["added"].integer == 1_797_158_460_000, first_.toString);
@@ -5150,7 +5105,6 @@ unittest
     assert(second["id"].integer == 2 && second["path"].str == b && second["comment"].str == "there"
         && second["count"].integer == 5 && second["records"].array[1].array[0].integer == 7, second.toString);
     assert(jumps() == ["open", "open", "fileMissing", "fileChanged"], jumps().to!string);
-    assert(parseJSON(f.session.mcpSessionJson(0))["journal"].array.length == 0, "no session");
 
     f.session.takeScriptCalls();
     const opened = parseJSON(f.session.goToMcpFinding(2));

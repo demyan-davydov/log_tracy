@@ -238,20 +238,11 @@ class MainWindow : SciterWindow
         case "getMcpState":
             answer(_session.mcpStateJson());
             return true;
-        case "endMcpSession":
-            resultView = _session.endMcpSession(param!int(0));
-            return true;
-        case "forgetMcpSession":
-            resultView = _session.forgetMcpSession(param!int(0));
-            return true;
         case "setMcpSharing":
             _session.setMcpSharing(param!bool(0));
             return true;
         case "getMcpFindings":
             answer(_session.mcpFindingsJson());
-            return true;
-        case "getMcpSession":
-            answer(_session.mcpSessionJson(param!int(0)));
             return true;
         case "getMcpJournal":
             answer(_session.mcpJournalJson());

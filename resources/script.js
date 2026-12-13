@@ -908,7 +908,7 @@ globalThis.onDocumentReopened = function (docId, json) {
     panes.get(docId)?.reopened(json === "true");
 };
 
-// Native: the MCP server, or its sessions, changed: the page asks again, the
+// Native: the MCP server, its investigations or its journal changed: the page asks again, the
 // tabs of the page say whether it runs
 globalThis.onMcpChanged = function () {
     mcpPage.update();

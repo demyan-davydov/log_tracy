@@ -68,13 +68,6 @@ final class StatelessRequests
             return _session !is null && _session.idle(limit, now) ? letGo() : null;
     }
 
-    //! @returns the session if it is named `id`, let go for the caller to end; null if not
-    HttpSession ending(string id)
-    {
-        synchronized (_lock)
-            return _session !is null && _session.id == id ? letGo() : null;
-    }
-
     //! @returns the session, let go for the caller to end; null if there is none. No request is admitted after it
     HttpSession endingAll()
     {
@@ -180,12 +173,14 @@ unittest
 @("StatelessRequests: a session let go is made anew for the next request; after endingAll none is")
 unittest
 {
+    import core.time : seconds;
+
     size_t made;
     auto stateless = requests(&made);
     auto first = stateless.admit();
-    assert(stateless.ending("another") is null);
-    assert(stateless.ending(first.session.id) is first.session && stateless.sessions == 0);
-    first.session.finish(SessionEnd.user);
+    first.session.close(first.key);
+    assert(stateless.endingIdle(Duration.zero, MonoTime.currTime + 10.seconds) is first.session && stateless.sessions == 0);
+    first.session.finish(SessionEnd.idle);
     const second = stateless.admit();
     assert(second.session !is first.session && made == 2, "a session let go never admits a request");
     assert(stateless.endingAll() is second.session);

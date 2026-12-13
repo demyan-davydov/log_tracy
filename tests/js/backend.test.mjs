@@ -86,17 +86,12 @@ test("the MCP section of Settings: its settings, the commands, a port checked, a
     assert.equal(callOf(() => backend.mcpSettings(), "").value, null);
 });
 
-test("the MCP Server page: its state and sessions, a session ended or forgotten", () => {
-    assert.deepEqual(callOf(() => backend.mcpState(), `{"sessions": []}`), { call: ["getMcpState"], value: { sessions: [] } });
+test("the MCP Server page: its state", () => {
+    assert.deepEqual(callOf(() => backend.mcpState(), `{"logs": []}`), { call: ["getMcpState"], value: { logs: [] } });
     assert.equal(callOf(() => backend.mcpState(), "").value, null);
-    assert.deepEqual(callOf(() => backend.endMcpSession(3), true), { call: ["endMcpSession", 3], value: true });
-    assert.deepEqual(callOf(() => backend.forgetMcpSession(3), false), { call: ["forgetMcpSession", 3], value: false });
 });
 
-test("the journal of an MCP session; a jump to a finding of the server", () => {
-    assert.deepEqual(callOf(() => backend.mcpSession(2), `{"journal": []}`),
-        { call: ["getMcpSession", 2], value: { journal: [] } });
-    assert.deepEqual(callOf(() => backend.mcpSession(2), "").value, { journal: [] });
+test("the findings and the journal of the MCP server; an investigation closed; a jump to a finding", () => {
     assert.deepEqual(callOf(() => backend.mcpFindings(), `[{"id": 1}]`), { call: ["getMcpFindings"], value: [{ id: 1 }] });
     assert.deepEqual(callOf(() => backend.mcpFindings(), "").value, []);
     assert.deepEqual(callOf(() => backend.mcpJournal(), `[{"id": 1}]`), { call: ["getMcpJournal"], value: [{ id: 1 }] });

@@ -71,20 +71,15 @@ export const newMcpToken = () => message(xcall("newMcpToken"));
 // The MCP section the Settings dialog closed with, as mcpSettings() gives it
 // (without state): the server restarts only if needed
 export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify(settings));
-// The MCP Server page: { state: { enabled, running, port, sessions, error },
-// settings (as mcpSettings(), without the token and state), sessions: [{
-// number, client, clientVersion, started (ms since 1970), calls, end ("none",
-// "client", "idle", "user", "server") }], logs: [{ id, path, investigations
+// The MCP Server page: { state: { enabled, running, port, sessions (going
+// on), error }, settings (as mcpSettings(), without the token and state),
+// logs: [{ id, path, investigations
 // (the names of those that hold it) }] (those the investigations of the server
 // hold), investigations: { investigations: [{ name, goal, created, lastCallBy,
 // lastCallAt, running, closing }], closed: [{ name, goal, by ("model", "idle",
 // "sessionEnded", "user"), when }], clients: [{ client, lastCall }] } (times in
 // ms since 1970) }, null if none. onMcpChanged() tells when it changed
 export const mcpState = () => parsed(xcall("getMcpState"), null);
-// Ends the MCP session `number`; onMcpChanged() tells once it ended
-export const endMcpSession = number => !!xcall("endMcpSession", number);
-// Forgets the MCP session `number` that ended
-export const forgetMcpSession = number => !!xcall("forgetMcpSession", number);
 // The findings of the MCP server, of every session: [{ id, path, name (as its
 // tab's), records: [[first, last]], count, comment, jump ("tab", "open",
 // "formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed":
@@ -102,10 +97,6 @@ export const mcpJournal = () => parsed(xcall("getMcpJournal"), []);
 // Closes the MCP investigation `name` as the user asks: its programs stop;
 // onMcpChanged() tells once it is closed. false while no server runs
 export const closeMcpInvestigation = name => !!xcall("closeMcpInvestigation", name);
-// The journal of the MCP session `number`: { journal: [{ id, tool, arguments,
-// started (ms since 1970), took (ms), state ("running", "done", "failed",
-// "cancelled"), error }] (the oldest first) }
-export const mcpSession = number => parsed(xcall("getMcpSession", number), { journal: [] });
 // The user shares the state of the app (the tabs, their filters, search and
 // rows selected) with the AI clients while `on`: off at the start, never saved;
 // onMcpChanged() tells the state ("sharing") once changed

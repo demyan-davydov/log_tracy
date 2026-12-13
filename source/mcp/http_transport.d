@@ -101,28 +101,6 @@ final class StreamableHttp
         return idle.length;
     }
 
-    //! @brief Ends the session `id` as the user asks: as a DELETE of its client does (its
-    //! requests waiting are answered 404, a later one is told to start anew). From any thread
-    //! the session may be ended on
-    //! @returns false if there is no such session
-    bool end(string id)
-    {
-        HttpSession session;
-        synchronized (_lock)
-            if (auto found = id in _sessions)
-            {
-                session = *found;
-                _sessions.remove(id);
-            }
-        if (session is null)
-            session = _stateless.ending(id);
-        if (session is null)
-            return false;
-        say("the end of session " ~ session.shortId ~ ": by the user");
-        session.finish(SessionEnd.user);
-        return true;
-    }
-
     //! @brief Ends every session (their requests waiting are answered 404); a request after
     //! it finds none. Any thread a session may be ended on
     void endAll()
@@ -1108,7 +1086,7 @@ unittest
         "no session starts any more");
 }
 
-@("StreamableHttp: end(id) ends a session as the user asks, as a DELETE would; each end says why")
+@("StreamableHttp: each end of a session says why: its client, the server")
 unittest
 {
     import std.conv : to;
@@ -1116,20 +1094,13 @@ unittest
     auto f = Fixture.make();
     synchronized
         endsSeen = null;
-    const first = f.start(), second = f.start(), third = f.start();
-    Reply slow;
-    auto waiting = f.callWaitApart(first, &slow);
-    assert(f.http.end(first), "ended");
-    waiting.join();
-    assert(slow.status == 404 && f.http.sessions == 2, "its request waiting is told");
-    assert(f.post(`{"jsonrpc": "2.0", "id": 1, "method": "ping"}`, first).status == 404, "its client starts anew");
-    assert(!f.http.end(first) && !f.http.end("none"), "no such session any more");
-    assert(f.send("DELETE", null, second).status == 200);
+    const first = f.start(), second = f.start();
+    assert(f.send("DELETE", null, first).status == 200);
     f.http.endAll();
     string[] seen;
     synchronized
         seen = cast(string[]) endsSeen.dup;
-    assert(seen == [first ~ " user", second ~ " client", third ~ " server"], seen.to!string);
+    assert(seen == [first ~ " client", second ~ " server"], seen.to!string);
 }
 
 @("StreamableHttp: an initialize refused leaves no session")

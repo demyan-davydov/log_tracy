@@ -1,7 +1,7 @@
 //! LogSession: one MCP session over the logs: its protocol (McpSession), the tools over the work of its server
 //! (mcp/shared_work: the investigations, their logs and fields, shared by every session of the server) and over the
-//! findings of the server (LogServer.findings), what the user sees of it (SessionStatus: kept up to date here, from the
-//! threads of its calls). Whoever owns a connection (the window, an adapter of a transport) makes one per connection
+//! findings of the server (LogServer.findings); its calls go to the journal of the server (mcp/work_journal), which is
+//! what the user sees of them. Whoever owns a connection (the window, an adapter of a transport) makes one per connection
 //! and ends it; over HTTP one serves the stateless requests of every client (mcp/http_stateless). A legacy session that
 //! ends closes the investigations it called last (docs/stories/mcp-stateless.md, stage 5); the work itself ends with
 //! the server (SharedWork.end).
@@ -19,7 +19,6 @@ import mcp.shared_work : SharedWork;
 import mcp.store_thread : StoreThread;
 import mcp.running_calls : CallObserver, StartCall;
 import mcp.session : McpSession, MessageSink, ServerInfo;
-import mcp.session_status : SessionStatus;
 import mcp.work_journal : WorkJournal;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
@@ -95,13 +94,10 @@ final class LogSession
     private McpSession _session;
     private SharedWork _work;
     private uint _key; // of the session among those of the process: its calls carry it (Caller.session)
-    private SessionStatus _status; // null: none kept
-    private shared bool _clientTold; // to _status; the calls answer on threads of their own
 
     //! @param work - of its server, shared by its sessions
     //! @param startCall - how a call of a tool runs apart; null: a thread of its own
-    //! @param status - kept up to date with the session; null: none
-    this(LogServer server, SharedWork work, MessageSink sink, StartCall startCall = null, SessionStatus status = null)
+    this(LogServer server, SharedWork work, MessageSink sink, StartCall startCall = null)
     {
         import core.atomic : atomicOp;
         import mcp.findings : findingTools;
@@ -114,9 +110,6 @@ final class LogSession
         assert(server.findings !is null, "the findings of the server");
         _work = work;
         _key = atomicOp!"+="(sessionsMade, 1);
-        _status = status;
-        if (status !is null)
-            sink = new StatusSink(sink, this);
         auto logs = work.logs, investigations = work.investigations;
         auto tools = tabTools(logs)
             ~ findingTools(logs, server.findings, investigations)
@@ -124,7 +117,7 @@ final class LogSession
             ~ investigationTools(logs, investigations);
         // The tasks of MCP the calls become are the session's: a session ends them with it
         _session = new McpSession(server.info, tools, sink, new RunningCalls(new McpTasks(server.tasks), startCall,
-            new JournalCalls(work.journal, status, tools)), _key);
+            new JournalCalls(work.journal, tools)), _key);
     }
 
     //! @brief Handles one message received; on one thread, in order
@@ -139,8 +132,7 @@ final class LogSession
         return _session.keepsWork(now);
     }
 
-    // The calls of the session to the journal of the server and to its status, if kept: the text of the arguments is
-    // made on the thread of the call
+    // The calls of the session to the journal of the server: the text of the arguments is made on the thread of the call
     private static final class JournalCalls : CallObserver
     {
         import mcp.call_journal : CallState, InvestigationStep;
@@ -154,14 +146,12 @@ final class LogSession
         }
 
         private WorkJournal _journal;
-        private SessionStatus _status; // null: none
         private InvestigationOfCalls[string] _investigations; // by the name of the tool: those of an investigation only
         private string[string] _codeArguments; // Tool.codeArgument by the name of the tool: those that run code only
 
-        this(WorkJournal journal, SessionStatus status, const Tool[] tools)
+        this(WorkJournal journal, const Tool[] tools)
         {
             _journal = journal;
-            _status = status;
             foreach (ref tool; tools)
             {
                 if (tool.investigationArgument.length)
@@ -180,15 +170,11 @@ final class LogSession
             _journal.started(key, tool, client, callArguments(arguments, investigation !is null
                     ? investigation.argument : null, codeArgument !is null ? *codeArgument : null),
                 investigation !is null ? investigation.step : InvestigationStep.none);
-            if (_status !is null)
-                _status.callStarted(key);
         }
 
         void callEnded(string key, CallState state, string error)
         {
             _journal.ended(key, state, error);
-            if (_status !is null)
-                _status.callEnded(key);
         }
 
         void callBecameTask(string key)
@@ -199,35 +185,6 @@ final class LogSession
         void taskFetched(string key)
         {
             _journal.taskFetched(key);
-        }
-    }
-
-    // The sink of the session with its status kept: the client is told once it is known (`initialize` answered, or
-    // a request of the new era read)
-    private static final class StatusSink : MessageSink
-    {
-        private MessageSink _sink;
-        private LogSession _owner;
-
-        this(MessageSink sink, LogSession owner)
-        {
-            _sink = sink;
-            _owner = owner;
-        }
-
-        void send(string message, const JSONValue request, bool answers)
-        {
-            _sink.send(message, request, answers);
-            if (!answers)
-                return;
-            import core.atomic : atomicLoad, cas;
-
-            if (!atomicLoad(_owner._clientTold) && _owner._session !is null && _owner._session.clientKnown
-                && cas(&_owner._clientTold, false, true))
-            {
-                const client = _owner._session.client;
-                _owner._status.client(client.name, client.version_);
-            }
         }
     }
 
@@ -447,14 +404,12 @@ unittest
         "list_investigations", "list_tabs", "remove_finding", "run_script"], names.to!string);
 }
 
-@("LogSession: its status names the client of a request of the new era, without initialize")
+@("LogSession: the journal names the client of a call of the new era, without initialize")
 unittest
 {
     import domain.document : Document;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
-    import mcp.session_status : SessionStatus;
     import mcp.store_thread : DirectStoreThread;
-    import std.datetime.systime : Clock;
     import std.datetime.timezone : UTC;
 
     static final class Sink : MessageSink
@@ -472,27 +427,27 @@ unittest
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "/home/u", UTC());
     server.findings = new Findings;
     auto work = new SharedWork(server);
-    auto status = new SessionStatus(1, Clock.currTime, () nothrow {});
-    auto session = new LogSession(server, work, new Sink, (void delegate() call) { call(); }, status);
+    auto session = new LogSession(server, work, new Sink, (void delegate() call) { call(); });
     scope (exit)
         work.end(&session.end);
-    session.receive(`{"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": {"_meta": {`
-        ~ `"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {},`
+    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_investigations",`
+        ~ ` "arguments": {}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",`
+        ~ ` "io.modelcontextprotocol/clientCapabilities": {},`
         ~ ` "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.345"}}}}`);
-    assert(status.summary.client == "claude-code" && status.summary.clientVersion == "2.1.345", status.summary.client);
+    const journal = work.journal.entries;
+    assert(journal.length == 1 && journal[0].client == "claude-code 2.1.345", journal.length ? journal[0].client : "none");
 }
 
-@("LogSession: its status follows its client and calls; the logs held and the findings are of the server")
+@("LogSession: its calls go to the journal of the server with its client; the logs held and the findings are of the server")
 unittest
 {
     import mcp.tool_testing : scriptStringInJson;
     import domain.document : Document;
     import domain.log_document : LogDocument;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
-    import mcp.session_status : SessionLog, SessionStatus;
+    import mcp.session_status : SessionLog;
     import mcp.store_thread : DirectStoreThread;
     import std.conv : to;
-    import std.datetime.systime : Clock;
     import std.datetime.timezone : UTC;
     import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
     import std.algorithm.searching : canFind;
@@ -511,7 +466,7 @@ unittest
         }
     }
 
-    const folder = buildPath(tempDir, "mcp_log_session_status_" ~ thisProcessID.to!string);
+    const folder = buildPath(tempDir, "mcp_log_session_work_" ~ thisProcessID.to!string);
     mkdirRecurse(folder);
     scope (exit)
         rmdirRecurse(folder);
@@ -529,15 +484,13 @@ unittest
         (string p, FormatChoice c, ChoiceOrigin o) { opened = new LogDocument(p, c, o); return cast(Document) opened; }, scans,
         "/home/u", UTC());
     server.findings = new Findings;
-    int told, heldChanged;
+    int heldChanged;
     auto work = new SharedWork(server, () nothrow { ++heldChanged; });
-    auto status = new SessionStatus(1, Clock.currTime, () nothrow { ++told; });
     auto sink = new Sink;
-    // Calls on this thread: the status sees each start and its answer
-    auto session = new LogSession(server, work, sink, (void delegate() call) { call(); }, status);
+    // Calls on this thread: each answered once receive returns
+    auto session = new LogSession(server, work, sink, (void delegate() call) { call(); });
     session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18",`
         ~ ` "clientInfo": {"name": "claude-code", "version": "2.1"}}}`);
-    assert(status.summary.client == "claude-code" && status.summary.clientVersion == "2.1");
 
     session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",`
         ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
@@ -546,7 +499,6 @@ unittest
     const log = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["logId"].integer;
     assert(work.heldLogs == [SessionLog(cast(uint) log, path, [work.investigations.idOf("q")])] && heldChanged > 0,
         "the log held by its investigation, told");
-    assert(status.summary.calls == 0, "answered: no call runs");
 
     // A finding is of records loaded: under load the three lines may not be yet
     {
@@ -582,7 +534,6 @@ unittest
         && journal[3].investigationStep == InvestigationStep.closes, "what each did to its investigation");
 
     assert(journal[3].state == CallState.done);
-    assert(told > 0);
     work.end(&session.end);
 }
 

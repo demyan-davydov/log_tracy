@@ -17,7 +17,7 @@ import mcp.store_thread : StoreThread;
 import mcp.agent_scans : AgentPool, AgentThreads;
 import ui.app_settings : McpAgents, McpAgentThreads, McpEnabled, McpSettings;
 import mcp.findings : Finding, Findings;
-import mcp.session_status : SessionLog, SessionSummary;
+import mcp.session_status : SessionLog;
 import std.datetime.date : DateTime;
 import std.datetime.systime : SysTime;
 import std.datetime.timezone : UTC;
@@ -135,11 +135,9 @@ final class WindowMcpHost : McpControl
     private bool _on; // as applied last
     private UiText _failure; // why it doesn't serve though on; "": it does
     private bool _stopped;
-    private SessionSummary[] _past; // of the servers before a restart: ended
     private Findings _findings; // of every server it starts: they outlive a restart
     private WindowAppState _state; // shared with the AI clients as the user allows
-    private uint _nextSession = 1; // the number of the first session of the next server
-    private shared bool _changed; // the state or the sessions, since takeChanged
+    private shared bool _changed; // the state, the investigations, the journal, the logs held, since takeChanged
 
     //! @param post - posts a task to the window's event loop
     //! @param endpointPath - of the endpoint file for `--mcp`
@@ -183,27 +181,10 @@ final class WindowMcpHost : McpControl
         _failure = UiText.init;
         if (on)
             _server = WindowMcp.start(_store, _post, _open, _version, settings, _endpointPath, _log, _failure,
-                _nextSession, &markChanged, _state, _findings);
+                &markChanged, _state, _findings);
         else
             writeTurnedOff();
         markChanged();
-    }
-
-    string sessionsJson()
-    {
-        import std.conv : to;
-        import std.json : JSONValue;
-
-        JSONValue[] all;
-        foreach (s; _server !is null ? _past ~ _server.summaries : _past)
-        {
-            JSONValue j = ["number": JSONValue(s.number), "client": JSONValue(s.client),
-                "clientVersion": JSONValue(s.clientVersion), "end": JSONValue(s.end.to!string)];
-            j.object["started"] = msecsOf(s.started);
-            j.object["calls"] = JSONValue(s.calls);
-            all ~= j;
-        }
-        return JSONValue(all).toString;
     }
 
     string heldLogsJson()
@@ -309,37 +290,6 @@ final class WindowMcpHost : McpControl
         return JSONValue(calls).toString;
     }
 
-    // The summary of the session `number`, ended ones too; empty if none
-    private SessionSummary summaryOf(uint number)
-    {
-        foreach (s; _server !is null ? _past ~ _server.summaries : _past)
-            if (s.number == number)
-                return s;
-        return SessionSummary.init;
-    }
-
-    bool endSession(uint number)
-    {
-        return _server !is null && _server.end(number);
-    }
-
-    bool forgetSession(uint number)
-    {
-        import std.algorithm.mutation : remove;
-
-        foreach (i, s; _past)
-            if (s.number == number)
-            {
-                _past = _past.remove(i);
-                markChanged();
-                return true;
-            }
-        if (_server is null || !_server.forget(number))
-            return false;
-        markChanged();
-        return true;
-    }
-
     bool takeChanged()
     {
         import core.atomic : atomicExchange;
@@ -354,18 +304,12 @@ final class WindowMcpHost : McpControl
         atomicStore(_changed, true);
     }
 
-    // Stops the server serving, its sessions kept to be seen (ended)
+    // Stops the server serving: its sessions end, its journal goes with it
     private void stopServer()
     {
         if (_server is null)
             return;
         _server.stop();
-        foreach (s; _server.summaries)
-        {
-            _past ~= s;
-            if (s.number >= _nextSession)
-                _nextSession = s.number + 1;
-        }
         _server = null;
     }
 
@@ -485,12 +429,11 @@ final class WindowMcp
     }
 
     //! @brief As above; `failure` says why if it can't be started
-    //! @param firstSession - the number of its first session
-    //! @param changed - told that the summaries of the sessions or the logs held changed, from any thread
+    //! @param changed - told that the logs held or the journal changed, from any thread
     //! @param findings - of its sessions, kept by the caller over a restart; null: of its own
     static WindowMcp start(DocumentStore store, Poster post, OpenDocument open, string version_,
         McpSettings settings, string endpointPath, void delegate(string line) nothrow log, ref UiText failure,
-        uint firstSession = 1, void delegate() nothrow changed = null, AppState state = null, Findings findings = null)
+        void delegate() nothrow changed = null, AppState state = null, Findings findings = null)
     {
         import core.time : seconds;
         import mcp.endpoint_file : Endpoint, writeEndpoint;
@@ -505,13 +448,12 @@ final class WindowMcp
         try
         {
             auto serverSettings = McpServerSettings(settings.port, settings.token);
-            serverSettings.firstSession = firstSession;
             auto logServer = newLogServer(store, storeThread, open, scans, version_);
             logServer.appState = state;
             if (findings !is null)
                 logServer.findings = findings;
             work = new SharedWork(logServer, changed);
-            server = new McpServer(logServer, work, serverSettings, log, changed);
+            server = new McpServer(logServer, work, serverSettings, log);
         }
         catch (McpPortUnavailable e)
         {
@@ -546,12 +488,6 @@ final class WindowMcp
         return _server.sessions;
     }
 
-    //! @returns the summaries of its sessions (mcp/server)
-    SessionSummary[] summaries()
-    {
-        return _server.summaries;
-    }
-
     //! @returns the investigations of its sessions (SharedWork.investigations): the window may read them, their lock
     //!   is never held while a call waits for the window's thread
     auto investigations()
@@ -576,18 +512,6 @@ final class WindowMcp
     const(SessionLog)[] heldLogs()
     {
         return _work.heldLogs;
-    }
-
-    //! @brief Ends the session `number`, as the user asks
-    bool end(uint number)
-    {
-        return _server.end(number);
-    }
-
-    //! @brief Forgets the session `number` that ended
-    bool forget(uint number)
-    {
-        return _server.forget(number);
     }
 
     //! @brief The next agent scans run as `agents` say: the sessions go on
@@ -1200,13 +1124,8 @@ version (unittest)
 {
     import std.conv : to;
 
-    // initialize of a client named "claude-code" on `port` with `token` ("token"): the session id
-    private string startSession(ushort port)
-    {
-        return startSession2(port, "token");
-    }
-
-    private string startSession2(ushort port, string token)
+    // initialize of a client named "claude-code" on `port` with the token "token": the session id
+    private string startSession(ushort port, string token = "token")
     {
         import std.algorithm.searching : countUntil, find;
         import std.format : format;
@@ -1260,29 +1179,18 @@ version (unittest)
     }
 }
 
-@("WindowMcpHost: the sessions as JSON, a change marked once; the user ends one, an ended one goes on the user's ×")
+@("WindowMcpHost: started, a change marked once; the sessions going on counted in its state")
 unittest
 {
-    import std.json : parseJSON;
-
     auto t = HostFixture.make("sessions");
     scope (exit)
         t.end();
     t.host.apply(serving());
     assert(t.host.takeChanged() && !t.host.takeChanged(), "started: marked, once");
     const port = cast(ushort) t.state()["port"].integer;
+    assert(t.state()["sessions"].integer == 0);
     startSession(port);
-    assert(t.host.takeChanged(), "a session started");
-    auto sessions = parseJSON(t.host.sessionsJson()).array;
-    assert(sessions.length == 1 && sessions[0]["number"].integer == 1 && sessions[0]["client"].str == "claude-code"
-        && sessions[0]["end"].str == "none" && sessions[0]["calls"].integer == 0, sessions.to!string);
     assert(t.state()["sessions"].integer == 1);
-
-    assert(t.host.endSession(1));
-    waitFor(() => parseJSON(t.host.sessionsJson()).array[0]["end"].str == "user");
-    assert(parseJSON(t.host.sessionsJson()).array[0]["end"].str == "user", "kept, ended by the user");
-    assert(t.state()["sessions"].integer == 0, "none goes on");
-    assert(t.host.forgetSession(1) && parseJSON(t.host.sessionsJson()).array.length == 0);
 }
 
 @("WindowMcpHost: the findings, the logs held and the journal of the server; the findings over a restart")
@@ -1399,26 +1307,6 @@ unittest
     t.host.apply(McpSettings(McpEnabled.no, 0, "token")); // off
     assert(!t.host.closeInvestigation("q"), "no server");
     assert(parseJSON(t.host.investigationsJson())["closed"].array.length == 0, "of the server running only");
-}
-
-@("WindowMcpHost: the sessions of a server restarted stay, ended so; the new ones are numbered on")
-unittest
-{
-    import std.json : parseJSON;
-
-    auto t = HostFixture.make("kept");
-    scope (exit)
-        t.end();
-    t.host.apply(serving());
-    startSession(cast(ushort) t.state()["port"].integer);
-    t.host.apply(serving("another")); // a new token: restarted
-    startSession2(cast(ushort) t.state()["port"].integer, "another");
-    auto sessions = parseJSON(t.host.sessionsJson()).array;
-    assert(sessions.length == 2, sessions.to!string);
-    assert(sessions[0]["number"].integer == 1 && sessions[0]["end"].str == "server", "of the server before");
-    assert(sessions[1]["number"].integer == 2 && sessions[1]["end"].str == "none", "numbered on");
-    assert(t.host.forgetSession(1) && parseJSON(t.host.sessionsJson()).array.length == 1, "forgotten too");
-    assert(!t.host.forgetSession(2), "it goes on");
 }
 
 @("WindowMcpHost: the user shares the tabs: list_tabs shows them, a program takes one by its id; turned off, the tabs aren't told, a log taken stays")

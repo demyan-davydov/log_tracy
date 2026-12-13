@@ -1,6 +1,6 @@
 //! McpControl: what the session of the window (ui/app_session) asks of the MCP server of the
-//! window, without knowing the MCP core: apply the settings saved, tell its state and its
-//! sessions, its investigations, findings and journal, close an investigation, end or forget a session, check a port,
+//! window, without knowing the MCP core: apply the settings saved, tell its state, its investigations, findings and
+//! journal, close an investigation, check a port,
 //! give the commands that connect a client, share the state of the app with the AI clients as
 //! the user allows (docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
 //! (ui/mcp_window) does it; app.d gives it to the session.
@@ -90,11 +90,6 @@ interface McpControl
     //!   `port` and `token` (as the Settings dialog shows them, saved or not)
     string connectJson(ushort port, string token);
 
-    //! @returns the sessions, in the order they started, ended ones too until forgotten (of
-    //!   servers before a restart too): [{"number", "client", "clientVersion", "started" (ms
-    //!   since 1970), "calls", "end" ("none", "client", "idle", "user", "server")}]
-    string sessionsJson();
-
     //! @returns the logs the investigations of the server hold, of every session: [{"id", "path", "investigations"
     //!   (the names of those that hold it)}]; none while it doesn't serve
     string heldLogsJson();
@@ -126,15 +121,7 @@ interface McpControl
     //!   (ms since 1970), "fetched"; else "none")}]; "[]" while no server runs
     string journalJson();
 
-    //! @brief Ends the session `number` (it says so once it ended)
-    //! @returns false if no such session goes on
-    bool endSession(uint number);
-
-    //! @brief Forgets the session `number` that ended
-    //! @returns false if there is no such session, or it goes on
-    bool forgetSession(uint number);
-
-    //! @returns true if the state or the sessions changed since the last call: from any
+    //! @returns true if the state, the investigations, the journal or the logs held changed since the last call: from any
     //!   thread it is only marked, the window asks on its own
     bool takeChanged();
 

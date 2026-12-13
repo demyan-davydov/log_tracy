@@ -628,11 +628,10 @@ ptable  ←  ptable_text  ←  ui
   (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
   once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
   window's `DocumentStore` (a log an agent holds without a tab gets the tab when the user opens it:
-  `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. What the user sees of a
-  session is its `mcp/session_status.SessionStatus` (client, calls running, why it ended; the journal of the calls,
-  the logs held and the findings are of the server: `SharedWork.journal`, `SharedWork.heldLogs` with the
-  investigations that hold each, `LogServer.findings`, one subscriber each, `WindowMcpHost`), kept up to date by
-  `LogSession` from the threads of its calls under a leaf lock: `RunningCalls` tells a `CallObserver` of each call, by
+  `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. The user sees no session, only the
+  work of the server: the journal of the calls, the logs held and the findings (`SharedWork.journal`,
+  `SharedWork.heldLogs` with the investigations that hold each, `LogServer.findings`, one subscriber each,
+  `WindowMcpHost`), the journal kept up to date by `LogSession` from the threads of its calls: `RunningCalls` tells a `CallObserver` of each call, by
   the call's own number, on the call's thread (started before the tool runs, with its client, `clientText`; became a
   task of MCP, maybe twice, always before it ended; ended done, failed or cancelled; its task's result fetched, once,
   told by `McpTasks.get` out of its lock). The journal is `mcp/work_journal.WorkJournal` of the server (its leaf lock,
@@ -643,10 +642,9 @@ ptable  ←  ptable_text  ←  ui
   `argumentsText`; the investigation of run_script a call is of apart, `callArguments`, by the argument its
   `Tool.investigationArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
   shown under its row), and what a call answered without an error did to it, `Tool.investigationStep`:
-  `LogSession`'s observer reads them from its tools, `McpSession` only keeps them); `McpServer` keeps them (ended ones too, until `forget`) and ends one as the user asks
-  through the transport (`StreamableHttp.end`, as a DELETE: the client gets 404), on a thread
-  of its own. The window reads only the summaries, never the session: its locks may be held
-  while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
+  `LogSession`'s observer reads them from its tools, `McpSession` only keeps them). An investigation the user closes is
+  closed by `McpServer.closeInvestigation` on a thread of its own. The window reads only the work of the server, never
+  a session: its locks may be held while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
   session's idle round turns it into `onMcpChanged` of the script. `WindowMcpHost` owns it for
   the window's life: made once by `app.d`, given to the session as `ui/mcp_control.McpControl`
   (the session doesn't know the core), it starts, restarts or stops it as the settings saved

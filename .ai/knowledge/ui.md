@@ -64,7 +64,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   decided by `mcp-page-model.js`) is one for the window, and `script.js` puts its element into
   the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown
   and before a panel is destroyed; the item selected stays. `onMcpChanged` (the backend: the
-  server, its investigations or its sessions changed) makes it ask `backend.mcpState()` again (with the logs held,
+  server, its investigations or its journal changed) makes it ask `backend.mcpState()` again (with the logs held,
   each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
   programs running, the names closed, the clients of the last hour) and marks the tab of every panel (`markMcpTab`:
   the mark while the server runs). The page is built around the investigations (docs/stories/mcp-stateless.md, 5d):
