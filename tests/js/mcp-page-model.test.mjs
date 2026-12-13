@@ -2,7 +2,8 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { summaryOf, sessionTitle, sessionStatus, selectedAfter, pageKind, findingReason, recordLinks, recordsLeft, callText, journalGroups,
+import { summaryOf, pageKind, listItems, dismissKey, itemLine, selectedAfter, clientsLine, clockText, callsOf,
+    findingsOf, logsOf, investigationLine, findingOwner, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups,
     findingJumpStep, jumpNotice, focusSelector, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
 
 const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
@@ -24,36 +25,113 @@ test("the summary: the server running and the agent pool (no port: clients find 
         "sharing isn't in the summary: its switch is right under it");
 });
 
-test("what the page shows: the summary alone while off or failed, a calm empty view without sessions, else the sessions", () => {
-    assert.equal(pageKind({ enabled: false }, []), "summary");
-    assert.equal(pageKind({ enabled: true, running: false }, []), "summary");
-    assert.equal(pageKind({ enabled: true, running: true }, []), "empty");
-    assert.equal(pageKind({ enabled: true, running: true }, [{ number: 1 }]), "sessions");
-    assert.equal(pageKind({ enabled: false }, [{ number: 1, end: "server" }]), "sessions", "ended ones stay to be seen");
+// Times of a test day, in ms since 1970, local
+const at = (hours, minutes) => new Date(2026, 11, 13, hours, minutes).getTime();
+
+const boot = { name: "boot", goal: "why the ECU restarts", created: at(10, 2), lastCallBy: "claude-code 2.1",
+    lastCallAt: at(10, 41), running: 0, closing: false };
+const net = { ...boot, name: "net", goal: "what drops the link", created: at(9, 50), lastCallBy: "codex 0.9", lastCallAt: at(9, 58) };
+const can = { name: "can", goal: "the timeouts", by: "idle", when: at(9, 30) };
+const call = (id, investigation = "", more = {}) => ({ id, tool: "run_script", client: "codex 0.9", investigation,
+    investigationStep: "none", arguments: "", code: "", started: at(10, id), took: 5, state: "done", error: "", task: "none",
+    ...more });
+
+test("what the page shows: the summary alone while off with nothing kept, a calm empty view while it runs with no work, else the work", () => {
+    const none = { investigations: [], closed: [], findings: [], journal: [] };
+    assert.equal(pageKind({ enabled: false }, none), "summary");
+    assert.equal(pageKind({ enabled: true, running: false }, none), "summary");
+    assert.equal(pageKind({ enabled: true, running: true }, none), "empty");
+    assert.equal(pageKind({ enabled: true, running: true }, { ...none, investigations: [boot] }), "work");
+    assert.equal(pageKind({ enabled: true, running: true }, { ...none, closed: [can] }), "work");
+    assert.equal(pageKind({ enabled: true, running: true }, { ...none, journal: [call(1)] }), "work");
+    assert.equal(pageKind({ enabled: false }, { ...none, findings: [{ id: 1 }] }), "work", "the findings outlive the server");
 });
 
-test("a session is named by its client, else by its number", () => {
-    assert.equal(sessionTitle({ number: 2, client: "claude-code", clientVersion: "2.1" }), "claude-code 2.1");
-    assert.equal(sessionTitle({ number: 2, client: "cursor", clientVersion: "" }), "cursor");
-    assert.equal(sessionTitle({ number: 2, client: "" }), "Session 2");
+test("the list: the findings, the investigations open and closing as created, the closed ones latest first, the calls outside if any", () => {
+    const closing = { ...boot, name: "disk", created: at(10, 30), running: 1, closing: true };
+    const items = listItems({ investigations: [boot, net, closing], closed: [can, { ...can, name: "disk", by: "user", when: at(10, 50) },
+        { ...can, name: "old", by: "model", when: at(9, 40) }] }, [call(1), call(2, "boot")], new Set());
+    assert.deepEqual(items.map(i => i.key), ["findings", "inv:net", "inv:boot", "inv:disk", "inv:old", "inv:can", "outside"]);
+    assert.equal(items[3].info.closing, true);
+    assert.equal(items[3].closed.by, "user", "closing: open still, closed already");
+    assert.equal(items[4].info, null);
+    assert.deepEqual(listItems({ investigations: [], closed: [] }, [call(1, "boot")], new Set()).map(i => i.key), ["findings"],
+        "no calls outside: no item");
+    const dismissed = new Set([dismissKey(can)]);
+    assert.deepEqual(listItems({ investigations: [], closed: [can] }, [], dismissed).map(i => i.key), ["findings"],
+        "a closed one removed from the page");
+    assert.deepEqual(listItems({ investigations: [], closed: [{ ...can, when: at(11, 0) }] }, [], dismissed).map(i => i.key),
+        ["findings", "inv:can"], "closed again later: shown again");
 });
 
-test("a session says whether it works, waits, or why it ended", () => {
-    assert.deepEqual(sessionStatus({ end: "none", calls: 2 }), { ended: false, text: "2 calls running" });
-    assert.deepEqual(sessionStatus({ end: "none", calls: 0 }), { ended: false, text: "Waiting for the client" });
-    assert.deepEqual(sessionStatus({ end: "client" }), { ended: true, text: "The client disconnected" });
-    assert.equal(sessionStatus({ end: "idle" }).text, "Ended: no requests for an hour");
-    assert.equal(sessionStatus({ end: "user" }).text, "Ended by you");
-    assert.equal(sessionStatus({ end: "server" }).text, "Ended: the server stopped");
+test("the line under an investigation: its program, a result waiting, else who called last and when; why it was closed", () => {
+    const item = info => ({ key: "inv:" + info.name, kind: "investigation", name: info.name, info, closed: null });
+    const now = at(10, 45);
+    assert.equal(itemLine(item(boot), [], now), "claude-code 2.1 · 10:41");
+    assert.equal(itemLine(item({ ...boot, lastCallBy: "" }), [], now), "unnamed client · 10:41");
+    assert.equal(itemLine(item({ ...boot, running: 1 }), [], now), "a program runs");
+    const waiting = call(44, "boot", { task: "waiting", keptUntil: at(10, 54) });
+    assert.equal(itemLine(item(boot), [waiting], now), "a result waits for the client");
+    assert.equal(itemLine(item(boot), [waiting], at(10, 55)), "claude-code 2.1 · 10:41", "expired: none waits");
+    assert.equal(itemLine({ ...item(boot), info: { ...boot, closing: true, running: 1 }, closed: { ...can, by: "user" } }, [], now),
+        "closing: a program runs");
+    const closed = by => itemLine({ key: "inv:can", kind: "investigation", name: "can", info: null, closed: { ...can, by } }, [], now);
+    assert.equal(closed("model"), "closed by the model");
+    assert.equal(closed("idle"), "closed: no calls for long");
+    assert.equal(closed("sessionEnded"), "closed: its session ended");
+    assert.equal(closed("user"), "closed by you");
+    assert.equal(itemLine({ key: "findings", kind: "findings" }, [], now), "");
 });
 
-test("the session selected: kept while there; when it goes, the next one, or the one before the last; the first at the start", () => {
-    const list = numbers => numbers.map(number => ({ number }));
-    assert.equal(selectedAfter(list([]), list([1, 2]), null), 1, "the first");
-    assert.equal(selectedAfter(list([1, 2]), list([1, 2, 3]), 2), 2, "kept");
-    assert.equal(selectedAfter(list([1, 2, 3, 4]), list([1, 3, 4]), 2), 3, "the next, not the last");
-    assert.equal(selectedAfter(list([1, 2, 3]), list([1, 2]), 3), 2, "the last went: the one before");
-    assert.equal(selectedAfter(list([1]), list([]), 1), null, "none");
+test("the item selected: kept while there, by its key (an investigation closed stays selected); when it goes, the next; at the start the first open investigation, else the findings", () => {
+    const items = keys => keys.map(key => ({ key, kind: key.startsWith("inv:") ? "investigation" : key,
+        info: key.startsWith("inv:") && key !== "inv:can" ? {} : null }));
+    assert.equal(selectedAfter([], items(["findings", "inv:can", "inv:boot"]), null), "inv:boot", "the first open one");
+    assert.equal(selectedAfter([], items(["findings", "inv:can"]), null), "findings", "none open: the findings");
+    assert.equal(selectedAfter(items(["findings", "inv:boot"]), items(["findings", "inv:boot", "inv:net"]), "inv:boot"), "inv:boot");
+    assert.equal(selectedAfter(items(["findings", "inv:a", "inv:b", "outside"]), items(["findings", "inv:b", "outside"]), "inv:a"),
+        "inv:b", "the next");
+    assert.equal(selectedAfter(items(["findings", "inv:a"]), items(["findings"]), "inv:a"), "findings", "the last went: the one before");
+});
+
+test("the clients: each with the time of its last call, the latest first; none, no line", () => {
+    assert.equal(clientsLine([{ client: "claude-code 2.1", lastCall: at(10, 41) }, { client: "", lastCall: at(9, 58) }]),
+        "Clients: claude-code 2.1 (10:41) · unnamed client (09:58)");
+    assert.equal(clientsLine([]), "");
+    assert.equal(clockText(at(9, 5)), "09:05");
+});
+
+test("what an item shows: the calls, findings and logs of its investigation; all the findings; the calls outside", () => {
+    const journal = [call(1), call(2, "boot"), call(3, "net"), call(4, "boot")];
+    const item = { key: "inv:boot", kind: "investigation", name: "boot", info: boot, closed: null };
+    assert.deepEqual(callsOf(journal, item).map(c => c.id), [2, 4]);
+    assert.deepEqual(callsOf(journal, { key: "outside", kind: "outside" }).map(c => c.id), [1]);
+    assert.deepEqual(callsOf(journal, { key: "findings", kind: "findings" }), []);
+    const findings = [{ id: 1, investigation: "boot" }, { id: 2, investigation: "" }];
+    assert.deepEqual(findingsOf(findings, item).map(f => f.id), [1]);
+    assert.deepEqual(findingsOf(findings, { key: "findings", kind: "findings" }).map(f => f.id), [1, 2]);
+    const logs = [{ id: 1, path: "/a", investigations: ["boot", "net"] }, { id: 2, path: "/b", investigations: ["net"] }];
+    assert.deepEqual(logsOf(logs, item).map(l => l.id), [1]);
+});
+
+test("whose a finding is, among all of them: its investigation, the client that added it, when", () => {
+    assert.equal(findingOwner({ investigation: "boot", addedBy: "codex 0.9", added: at(10, 41) }), "boot · codex 0.9 · 10:41");
+    assert.equal(findingOwner({ investigation: "", addedBy: "", added: at(9, 5) }), "no investigation · unnamed client · 09:05");
+});
+
+test("a finding copied: its records left, each range whole, the path of its log, its comment", () => {
+    const f = { path: "/logs/ecu.dlt", records: [[1200, 1210], [1300, 1300]], firstRecord: 0, comment: "watchdog\nreset" };
+    assert.equal(findingCopy(f), "Records 1200–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset");
+    assert.equal(findingCopy({ ...f, records: [[4, 4]], firstRecord: 0 }), "Record 4 · /logs/ecu.dlt\nwatchdog\nreset");
+    assert.equal(findingCopy({ ...f, firstRecord: 1205 }), "Records 1205–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset",
+        "of a stream whose head went: those left");
+});
+
+test("the line of an investigation selected: when made and the last call; of one closed, why and when", () => {
+    assert.equal(investigationLine({ info: boot, closed: null }), "Created 10:02 · last call by claude-code 2.1 at 10:41");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "user" } }), "closed by you at 09:30");
+    assert.equal(investigationLine({ info: { ...boot, closing: true }, closed: { ...can, by: "user" } }),
+        "Created 10:02 · last call by claude-code 2.1 at 10:41 · closed by you at 09:30");
 });
 
 test("a finding leads to its records, or says why not", () => {
@@ -83,12 +161,22 @@ test("the records of a finding left of a stream whose head went: from the first 
 
 test("a call of the journal: when it started, how it ended", () => {
     const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
-    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", failed: false });
+    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", failed: false, task: "" });
     assert.equal(callText({ started, took: 2500, state: "done" }).state, "2.5 s");
     assert.equal(callText({ started, took: 0, state: "running" }).state, "running…");
     assert.equal(callText({ started, took: 3, state: "cancelled" }).state, "cancelled");
     assert.deepEqual(callText({ started, took: 3, state: "failed", error: "no log with id 7" }),
-        { time: "09:05:07", state: "no log with id 7", failed: true });
+        { time: "09:05:07", state: "no log with id 7", failed: true, task: "" });
+});
+
+test("a call that became a task of MCP: running as one, its result waiting for the client till a time, fetched, or let go unfetched", () => {
+    const started = at(10, 41), now = at(10, 45);
+    assert.equal(callText({ started, took: 0, state: "running", task: "running" }, now).task, "task");
+    const waiting = { started, took: 2500, state: "done", task: "waiting", keptUntil: at(10, 54) };
+    assert.equal(callText(waiting, now).task, "waits for the client till 10:54");
+    assert.equal(callText(waiting, at(10, 54)).task, "not fetched, deleted");
+    assert.equal(callText({ ...waiting, task: "fetched" }, now).task, "fetched");
+    assert.equal(callText({ ...waiting, task: "none" }, now).task, "");
 });
 
 test("the journal grouped by investigation: a block where its first call was, calls of no investigation apart, an investigation made again after its close a new block", () => {
@@ -157,12 +245,12 @@ test("the notice of a jump that didn't land on its record", () => {
     assert.equal(jumpNotice("fileMissing", 1), "File not found");
 });
 
-test("the focus goes back to what had it: by its class, a finding and a session's × by their number too", () => {
-    assert.equal(focusSelector(["mcp-sessions"], {}), ".mcp-sessions");
+test("the focus goes back to what had it: by its class, a finding by its number, the × of an item by its key", () => {
+    assert.equal(focusSelector(["mcp-items"], {}), ".mcp-items");
     assert.equal(focusSelector(["mcp-share-switch"], {}), ".mcp-share-switch");
-    assert.equal(focusSelector(["mcp-end"], {}), ".mcp-end");
+    assert.equal(focusSelector(["mcp-close-investigation"], {}), ".mcp-close-investigation");
     assert.equal(focusSelector(["mcp-finding", "unavailable"], { finding: "3" }), '.mcp-finding[finding="3"]');
-    assert.equal(focusSelector(["mcp-forget"], { number: "2" }), '.mcp-session-row[number="2"] .mcp-forget');
+    assert.equal(focusSelector(["mcp-dismiss"], { item: "inv:can" }), '.mcp-item[item="inv:can"] .mcp-dismiss');
     assert.equal(focusSelector(["mcp-content"], {}), null, "nothing of the page that is made anew");
 });
 

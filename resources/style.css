@@ -737,7 +737,17 @@ frameset > splitter:active {
     color: var(--log-error);
 }
 
-/* No session yet: calm, centered (rule 22) */
+/* The clients that called within the hour, under the summary */
+.mcp-clients {
+    padding: 0 10dip 4dip;
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-label);
+    font-size: 0.9em;
+}
+
+/* No investigation, finding or call yet: calm, centered (rule 22) */
 .mcp-empty {
     size: *;
     flow: vertical;
@@ -760,25 +770,15 @@ frameset > splitter:active {
     margin: 0 * *;
 }
 
-/* The logs and the findings of the server, of every session: a block of their own, its height bounded, till the
-   page shows the investigations (docs/stories/mcp-stateless.md, stage 5d) */
-.mcp-shared {
-    flow: vertical;
-    border-spacing: 4dip;
-    max-height: 40%;
-    overflow-y: auto;
-    padding: 4dip 10dip 6dip;
-    border-top: 1dip solid var(--border-color);
-}
-
-/* The sessions: a narrow list on the left, the one selected on the right */
+/* The work: a narrow list on the left (the findings, the investigations, the calls outside them), the item selected
+   on the right */
 .mcp-body {
     size: *;
     flow: horizontal;
     border-top: 1dip solid var(--border-color);
 }
 
-.mcp-sessions {
+.mcp-items {
     width: 220dip;
     height: *;
     overflow-y: auto;
@@ -786,52 +786,52 @@ frameset > splitter:active {
     outline: none;
 }
 
-.mcp-session-row {
+.mcp-item {
     flow: horizontal;
     vertical-align: middle;
     padding: 4dip 8dip;
     cursor: default;
 }
 
-.mcp-session-row:hover {
+.mcp-item:hover {
     background: var(--bg-tab-hover);
 }
 
-.mcp-session-row.selected {
+.mcp-item.selected {
     background: var(--btn-primary-bg);
     color: var(--btn-primary-text);
 }
 
-.mcp-session-texts {
+.mcp-item-texts {
     width: *;
     flow: vertical;
     white-space: nowrap;
 }
 
-.mcp-session-title,
-.mcp-session-status {
+.mcp-item-title,
+.mcp-item-line {
     overflow-x: hidden;
     text-overflow: ellipsis;
 }
 
-.mcp-session-status {
+.mcp-item-line {
     font-size: 0.85em;
     opacity: 0.75;
 }
 
-/* An ended session: faded, its × to remove it from the list */
-.mcp-session-row.ended .mcp-session-texts {
+/* A closed investigation: faded, its × to remove it from the page */
+.mcp-item.closed .mcp-item-texts {
     opacity: 0.55;
 }
 
-.mcp-forget {
+.mcp-dismiss {
     padding: 0 5dip;
     border: none;
     background: transparent;
     color: inherit;
 }
 
-.mcp-session {
+.mcp-detail {
     size: *;
     flow: vertical;
     overflow-x: hidden;
@@ -840,18 +840,31 @@ frameset > splitter:active {
     overflow-y: auto;
 }
 
-.mcp-session-head {
+/* The calls are selected and copied, several at once; a finding by its copy button (.mcp-copy-finding). Not the
+   whole item: a selectable element keeps the clicks of the findings in it */
+.mcp-calls {
+    flow: vertical;
+    border-spacing: 4dip;
+    behavior: selectable;
+    cursor: text;
+}
+
+.mcp-detail-head {
     flow: horizontal;
     vertical-align: middle;
     border-spacing: 8dip;
 }
 
-.mcp-session-name {
+.mcp-detail-name {
     width: *;
     font-weight: 600;
 }
 
-.mcp-session-line,
+.mcp-detail-goal {
+    white-space: pre-wrap;
+}
+
+.mcp-detail-line,
 .mcp-label,
 .mcp-none {
     color: var(--text-label);
@@ -934,6 +947,39 @@ frameset > splitter:active {
     white-space: pre-wrap;
 }
 
+/* Copies the finding (findingCopy): an icon button at the end of its head, as the attachments' (.btn-copy-attachment),
+   shown under the mouse and with the focus of the finding, hidden, not removed, else: the head keeps its width */
+.mcp-copy-finding {
+    height: *; /* the height of the line, which the text sets: the button has none of its own */
+    width: 18dip;
+    min-width: 18dip;
+    border-radius: 4dip;
+    foreground-image: url(icons/copy.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: auto 80%;
+    stroke: var(--text-label);
+    visibility: hidden;
+}
+
+.mcp-finding:hover .mcp-copy-finding,
+.mcp-finding:focus .mcp-copy-finding {
+    visibility: visible;
+}
+
+.mcp-copy-finding:hover {
+    background: var(--tab-close-hover);
+}
+
+/* Just copied: a check mark for a moment, seen though the mouse left the finding */
+.mcp-copy-finding.copied {
+    foreground-image: url(icons/check.svg);
+    foreground-size: auto 60%;
+    fill: var(--file-complete);
+    stroke: none;
+    visibility: visible;
+}
+
 .mcp-finding.unavailable {
     cursor: not-allowed;
 }
@@ -948,52 +994,21 @@ frameset > splitter:active {
     text-decoration: none;
 }
 
+/* Whose a finding is, among all of them: its investigation, the client, when */
+.mcp-finding-owner,
 .mcp-finding-reason {
     color: var(--text-label);
     font-size: 0.9em;
 }
 
-/* The calls of an investigation of run_script: its name (a check mark once closed), its calls under it,
-   set off by a line on the left; the rows as far apart as the single ones (.mcp-session) */
-.mcp-investigation {
-    flow: vertical;
-    border-spacing: 3pt;
+/* Between the calls of each time an investigation of the same name was made */
+.mcp-calls-break {
+    height: 0;
+    margin: 2dip 5dip;
+    border-top: 1dip solid var(--border-color);
 }
 
-.mcp-investigation-head {
-    flow: horizontal;
-    vertical-align: middle;
-    border-spacing: 3.75pt;
-    padding: 0 3.75pt;
-}
-
-/* The name wraps, whole: as wide as its text, the check mark right after it */
-.mcp-investigation-name {
-    width: *;
-    max-width: max-content;
-    overflow-x: hidden;
-    overflow-wrap: break-word;
-    font-weight: 600;
-}
-
-.mcp-investigation-closed {
-    size: 7.5pt;
-    min-width: 7.5pt; /* not squeezed by a long name beside it */
-    foreground-image: url(icons/check.svg);
-    foreground-repeat: no-repeat;
-    foreground-position: 50% 50%;
-    foreground-size: 7.5pt 7.5pt;
-    fill: var(--file-complete);
-    stroke: none;
-}
-
-.mcp-investigation > .mcp-call,
-.mcp-investigation > .mcp-call-code {
-    margin-left: 3.75pt;
-    border-left: 1dip solid var(--border-color);
-}
-
-/* The call that closed its investigation: its tool in the color of the check mark */
+/* The call that closed its investigation: its tool in the color of a thing done */
 .mcp-call.closing .mcp-call-tool {
     color: var(--file-complete);
 }
@@ -1023,8 +1038,14 @@ frameset > splitter:active {
 }
 
 .mcp-call-time,
-.mcp-call-state {
+.mcp-call-state,
+.mcp-call-task {
     color: var(--text-label);
+}
+
+/* What became of the task of MCP the call became, after how it ended */
+.mcp-call-task {
+    white-space: nowrap;
 }
 
 .mcp-call-tool {

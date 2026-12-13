@@ -263,6 +263,9 @@ was removed with the move to 6.0.5.7.
   `mouseup` bubbles to its parent, and `addEventListener(..., {capture: true})` doesn't help. A
   class handler in the sinking phase works: `["on ^mousedown"]` / `["on ^mouseup"]`
   (`^` = sinking); not consuming it leaves the element its text selection.
+  So a click on a child of a selectable element doesn't reach a delegated `click` handler either (6.0.5.8,
+  2026-12-13: the findings of the MCP page in a selectable `.mcp-detail`): keep what is clicked out of it, make
+  the text around selectable by parts.
 - **Don't move the focus inside a mousedown handler, and don't let a press drop it to nothing.**
   A press on a non-focusable element (a tab) drops the focus to nothing before any handler
   runs (sinking phase included) and drops again a focus the handler set. A focus set to the
@@ -334,7 +337,9 @@ was removed with the move to 6.0.5.7.
     `scrollTop` unchanged. For the run it takes `:hover` off the element under the mouse (`mouseleave`, then
     `mouseenter` after the end): a wheel turning on at the limit makes it blink. A `scrollTo` by script, smooth
     or not, and a WheelEvent dispatched by script don't do it. The `wheel` eaten at the limit (handler returns
-    true) starts no animation (`wheelAtLimit` of `resources/attachment-list.js`).
+    true) starts no animation (`wheelAtLimit` of `resources/geometry.js`), by a handler on the scrolled element
+    itself: one delegated from a parent (`root.on("wheel", ".list", ...)`) comes too late, the row still blinks
+    (6.0.5.8, the MCP page, 2026-12-13).
   - `SciterRequestAnimationFrameEvent(he, code, 0)` (6.0.5.5, macOS, 2026-11-18): the element gets the
     behavior event `code` at the next animation frame, and again every frame for as long as its handler
     returns true. Never ask again from that handler: each ask adds a chain of frames, they come back to back

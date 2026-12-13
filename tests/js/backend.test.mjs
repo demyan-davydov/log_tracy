@@ -99,6 +99,10 @@ test("the journal of an MCP session; a jump to a finding of the server", () => {
     assert.deepEqual(callOf(() => backend.mcpSession(2), "").value, { journal: [] });
     assert.deepEqual(callOf(() => backend.mcpFindings(), `[{"id": 1}]`), { call: ["getMcpFindings"], value: [{ id: 1 }] });
     assert.deepEqual(callOf(() => backend.mcpFindings(), "").value, []);
+    assert.deepEqual(callOf(() => backend.mcpJournal(), `[{"id": 1}]`), { call: ["getMcpJournal"], value: [{ id: 1 }] });
+    assert.deepEqual(callOf(() => backend.mcpJournal(), "").value, []);
+    assert.deepEqual(callOf(() => backend.closeMcpInvestigation("boot"), true),
+        { call: ["closeMcpInvestigation", "boot"], value: true });
     assert.deepEqual(callOf(() => backend.goToMcpFinding(5), `{"docId": 7}`),
         { call: ["goToMcpFinding", 5], value: { docId: 7 } });
     assert.deepEqual(callOf(() => backend.goToMcpFinding(5), "").value, { refused: "gone" });

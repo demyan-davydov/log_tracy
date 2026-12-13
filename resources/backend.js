@@ -74,9 +74,12 @@ export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify
 // The MCP Server page: { state: { enabled, running, port, sessions, error },
 // settings (as mcpSettings(), without the token and state), sessions: [{
 // number, client, clientVersion, started (ms since 1970), calls, end ("none",
-// "client", "idle", "user", "server") }], logs: [{ id, path }] (those the
-// investigations of the server hold) }, null if none. onMcpChanged() tells when
-// it changed
+// "client", "idle", "user", "server") }], logs: [{ id, path, investigations
+// (the names of those that hold it) }] (those the investigations of the server
+// hold), investigations: { investigations: [{ name, goal, created, lastCallBy,
+// lastCallAt, running, closing }], closed: [{ name, goal, by ("model", "idle",
+// "sessionEnded", "user"), when }], clients: [{ client, lastCall }] } (times in
+// ms since 1970) }, null if none. onMcpChanged() tells when it changed
 export const mcpState = () => parsed(xcall("getMcpState"), null);
 // Ends the MCP session `number`; onMcpChanged() tells once it ended
 export const endMcpSession = number => !!xcall("endMcpSession", number);
@@ -86,8 +89,19 @@ export const forgetMcpSession = number => !!xcall("forgetMcpSession", number);
 // tab's), records: [[first, last]], count, comment, jump ("tab", "open",
 // "formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed":
 // where it leads now), firstRecord (the first left of the stream it leads to,
-// else 0) }]. The file of each is looked at: asked while the page is shown only
+// else 0), investigation ("" if none given), addedBy ("" if unnamed), added
+// (ms since 1970) }]. The file of each is looked at: asked while the page is
+// shown only
 export const mcpFindings = () => parsed(xcall("getMcpFindings"), []);
+// The journal of the calls of the MCP server, of every client: [{ id, tool,
+// client, investigation, investigationStep, arguments, code, started (ms since
+// 1970), took (ms), state ("running", "done", "failed", "cancelled"), error,
+// task ("none", "running", "waiting", "fetched"), keptUntil (ms, of "waiting") }]
+// (the oldest first). Hundreds of KB: asked while the page is shown only
+export const mcpJournal = () => parsed(xcall("getMcpJournal"), []);
+// Closes the MCP investigation `name` as the user asks: its programs stop;
+// onMcpChanged() tells once it is closed. false while no server runs
+export const closeMcpInvestigation = name => !!xcall("closeMcpInvestigation", name);
 // The journal of the MCP session `number`: { journal: [{ id, tool, arguments,
 // started (ms since 1970), took (ms), state ("running", "done", "failed",
 // "cancelled"), error }] (the oldest first) }

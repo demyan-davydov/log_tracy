@@ -277,10 +277,12 @@ final class WindowMcpHost : McpControl
 
     McpFinding[] findings()
     {
+        import mcp.session : clientText;
+
         McpFinding[] found;
         foreach (f; _findings.list)
             found ~= McpFinding(f.id, f.log.path, f.log.choice, f.log.stamp, f.records, f.count, f.comment,
-                f.log.id, f.log.generation);
+                f.log.id, f.log.generation, f.investigation, clientText(f.client), f.added);
         return found;
     }
 

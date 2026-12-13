@@ -1,29 +1,32 @@
 // The content of the MCP Server page of the bottom panel (docs/stories/mcp.md,
-// «Этап 9»): one for the whole window, put into the panel of the document on
-// screen (placeIn), so the session selected and the scroll stay whichever tab
-// is shown. A summary line of the server with "Configure…", the logs and the
-// findings of the server (each record a link to it, «Этап 10»), of every
-// session: a block of their own till the page shows the investigations
-// (docs/stories/mcp-stateless.md, stage 5d); then the sessions: a list on the
-// left, the one selected on the right with the journal of its calls, those of
-// an investigation of run_script in a block under its name. What it
-// shows is decided by mcp-page-model.js; it renders and binds its own element.
-// Under a call of run_script the code it ran (up to 16 KB, cut by the backend),
-// colored as it comes into view only (markShownCode). Rendered by Element.patch
-// with keys, not made anew: what didn't change keeps its layout and colors.
-// The state and the logs come from backend.mcpState() on each change
+// «Этап 9»; docs/stories/mcp-stateless.md, 5d): one for the whole window, put
+// into the panel of the document on screen (placeIn), so the item selected and
+// the scroll stay whichever tab is shown. A summary line of the server with
+// "Configure…", the switch of sharing, the clients that called within the hour;
+// then a list on the left (the findings of the server, its investigations open
+// and closed, the calls outside them) and the item selected on the right: of
+// an investigation its goal, times, "Close Investigation", its logs, findings
+// (each record a link to it, «Этап 10») and calls, those of each time it was
+// made in a block under its name. What it shows is decided by
+// mcp-page-model.js; it renders and binds its own element. Under a call of
+// run_script the code it ran (up to 16 KB, cut by the backend), colored as it
+// comes into view only (markShownCode). Rendered by Element.patch with keys,
+// not made anew: what didn't change keeps its layout and colors. The state, the
+// logs and the investigations come from backend.mcpState() on each change
 // (update()); the findings from backend.mcpFindings() and the journal from
-// backend.mcpSession() of the session selected, asked only while the page is
-// shown, once more when it is shown again.
+// backend.mcpJournal(), asked only while the page is shown, once more when it
+// is shown again.
 import * as backend from "backend.js";
 import { tokenMark } from "code-marks.js";
 import { tr, trn } from "i18n/i18n.js";
-import { markTokens } from "platform.js";
+import { copyText, markTokens } from "platform.js";
 import { showNotice } from "notice.js";
-import { lastUsedText } from "recent-time.js";
-import { summaryOf, pageKind, sessionTitle, sessionStatus, selectedAfter, findingReason, recordLinks, recordsLeft,
-    callText, journalGroups, focusSelector, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor }
-    from "mcp-page-model.js";
+import { wheelAtLimit } from "geometry.js";
+import { summaryOf, pageKind, listItems, dismissKey, itemLine, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
+    investigationLine, findingOwner, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
+    PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
+
+const noInvestigations = { investigations: [], closed: [], clients: [] };
 
 export class McpPage {
     // @param host - what the page asks of the window:
@@ -32,34 +35,45 @@ export class McpPage {
     //     `id` (null: to the first one left)
     constructor(host) {
         this.host = host;
-        this.data = { state: null, settings: null, sessions: [], logs: [] };
-        this.selected = null; // the number of the session selected
-        this.detail = { findings: [], journal: [] }; // of the server; the journal of the session selected
+        this.data = { state: null, settings: null, logs: [], investigations: noInvestigations };
+        this.detail = { findings: [], journal: [] }; // of the server, asked while the page is shown
+        this.items = []; // of the list on the left (listItems), as rendered last
+        this.selected = null; // the key of the item selected
+        this.dismissed = new Set(); // the closed investigations removed from the page (dismissKey)
         this.listTop = 0; // the scroll of the list, kept over a move to another panel
-        this.detailTop = 0; // and of the session selected
+        this.detailTop = 0; // and of the item selected
         this.renders = new PageRenders();
         this.updates = new HiddenUpdates();
         // The blocks of code colored (markShownCode), colored once: a patch keeps a block by its key, and the code
         // under a key never changes (a call's, given as it starts)
         this.colored = new WeakSet();
-        this.watched = new WeakSet(); // the elements of a session selected listened to for scroll and size
+        this.watched = new WeakSet(); // the elements of the item selected listened to for scroll and size
+        this.wheeled = new WeakSet(); // the list and the item selected listened to for the wheel (eatWheelAtLimit)
         this.root = Element.create(<div class="mcp-content" />);
         this.bind();
     }
 
-    // Asks the backend again for its state; while the page is shown, for the session selected too, and renders
-    // what they say if it is anything new. Hidden, the rest waits till it is shown (HiddenUpdates)
+    // Asks the backend again for its state; while the page is shown, for the findings and the journal too, and
+    // renders what they say if it is anything new. Hidden, the rest waits till it is shown (HiddenUpdates)
     update() {
-        const next = backend.mcpState() ?? { state: null, settings: null, sessions: [], logs: [] };
-        this.selected = selectedAfter(this.data.sessions, next.sessions, this.selected);
-        this.data = next;
+        const next = backend.mcpState();
+        this.data = { state: next?.state ?? null, settings: next?.settings ?? null, logs: next?.logs ?? [],
+            investigations: next?.investigations ?? noInvestigations };
         if (this.updates.changed(this.shown())) this.refresh();
     }
 
-    // The session selected asked again, rendered if anything is new
+    // The findings and the journal asked again, the item selected kept, rendered if anything is new
     refresh() {
-        this.detail = this.askDetail();
+        this.detail = { findings: backend.mcpFindings(), journal: backend.mcpJournal() };
+        this.reselect();
         this.renderNew();
+    }
+
+    // The items of the list as the data says now, the one selected kept (selectedAfter)
+    reselect() {
+        const after = listItems(this.data.investigations, this.detail.journal, this.dismissed);
+        this.selected = selectedAfter(this.items, after, this.selected);
+        this.items = after;
     }
 
     // True while the page is on screen: in a panel shown, not collapsed, its page selected. By `state.visible`, not
@@ -78,13 +92,7 @@ export class McpPage {
     }
 
     renderNew() {
-        if (this.renders.needed(JSON.stringify([this.data, this.detail, this.selected]))) this.render();
-    }
-
-    // What is asked only while the page is shown: the findings and the journal of the session selected
-    askDetail() {
-        const { journal } = this.selected !== null ? backend.mcpSession(this.selected) : { journal: [] };
-        return { findings: backend.mcpFindings(), journal };
+        if (this.renders.needed(JSON.stringify([this.data, this.detail, this.selected, [...this.dismissed]]))) this.render();
     }
 
     // The element of the finding `id` shown, null if none: what a notice of it is by
@@ -112,19 +120,20 @@ export class McpPage {
         if (this.updates.changed(this.shown())) this.refresh();
     }
 
-    // Renders it, the session selected scrolled to the call read (journalAnchor): the oldest calls may go above it
+    // Renders it, the item selected scrolled to the call read (journalAnchor): the oldest calls may go above it
     render() {
         this.keepScroll();
         this.renderKept(this.journalAnchor());
     }
 
-    // Renders it, the scroll as kept (keepScroll), or that of the session at the call of `anchor` (scrollAnchor).
-    // Patched, not made anew: what didn't change stays as it is (the calls of the journal by their keys, so a new
-    // call doesn't lay out and color the code of the others again)
+    // Renders it, the scroll as kept (keepScroll), or that of the item selected at the call of `anchor`
+    // (scrollAnchor). Patched, not made anew: what didn't change stays as it is (the calls of the journal by their
+    // keys, so a new call doesn't lay out and color the code of the others again)
     renderKept(anchor = null) {
-        const { state, settings, sessions, logs } = this.data;
+        const { state, settings, investigations } = this.data;
         const summary = summaryOf(state, settings);
-        const kind = pageKind(state, sessions);
+        const kind = pageKind(state, { ...investigations, ...this.detail });
+        const clients = clientsLine(investigations.clients);
         const focused = this.focusedPart(); // kept: a part may be made anew
         this.root.patch(<div class="mcp-content">
             <div class="mcp-summary">
@@ -136,24 +145,38 @@ export class McpPage {
                 <span class="mcp-share-label">{tr("Share the app state with AI clients")}</span>
                 <span class="mcp-share-hint">{tr("tabs, their filters and search, the records selected")}</span>
             </div> : []}
-            {this.renderShared(logs ?? [], this.detail.findings)}
+            {clients ? <div class="mcp-clients">{clients}</div> : []}
             {kind === "empty" ? <div class="mcp-empty">
-                <div class="mcp-empty-title">{tr("No AI sessions")}</div>
-                <div class="mcp-empty-hint">{tr("An AI client connected to the server shows up here.")}</div>
+                <div class="mcp-empty-title">{tr("No investigations")}</div>
+                <div class="mcp-empty-hint">{tr("An AI client connected to the server creates them itself.")}</div>
                 <button class="inline-button mcp-connect">{tr("Connect a client…")}</button>
             </div> : []}
-            {kind === "sessions" ? this.renderSessions(sessions) : []}
+            {kind === "work" ? this.renderWork() : []}
         </div>);
         const input = this.root.$(".mcp-share-switch");
         if (input) input.value = !!state.sharing; // the markup can't set it
-        const again = focused && (this.root.$(focused) ?? this.root.$(".mcp-sessions"));
+        const again = focused && (this.root.$(focused) ?? this.root.$(".mcp-items"));
         if (again && !again.state.focus) again.state.focus = true;
         this.restoreScroll(anchor); // after the focus: it may scroll to what has it
-        const detail = this.root.$(".mcp-session");
+        const detail = this.root.$(".mcp-detail");
         if (detail) this.watchCode(detail);
+        for (const scrolled of this.root.$$(".mcp-items, .mcp-detail")) this.eatWheelAtLimit(scrolled);
     }
 
-    // Colors the code in view of `detail` (the session selected), and again on each scroll and size of it
+    // The wheel past the limit of `scrolled` (the list or the item selected) is eaten: Sciter would run an empty
+    // scroll animation of each step, taking the highlight off the row under the mouse for its run (wheelAtLimit).
+    // On the element itself: by the time the wheel bubbles to the page it has started the animation
+    eatWheelAtLimit(scrolled) {
+        if (this.wheeled.has(scrolled)) return; // once an element: a patch keeps it with its handlers
+        this.wheeled.add(scrolled);
+        scrolled.on("wheel", evt => {
+            if (!wheelAtLimit(scrolled.scrollTop, scrolled.scrollHeight - scrolled.clientHeight, evt.deltaY)) return false;
+            evt.preventDefault();
+            return true;
+        });
+    }
+
+    // Colors the code in view of `detail` (the item selected), and again on each scroll and size of it
     watchCode(detail) {
         if (!this.watched.has(detail)) { // once an element: a patch keeps it with its handlers
             this.watched.add(detail);
@@ -175,8 +198,8 @@ export class McpPage {
         }
     }
 
-    // The rows of the journal of `detail` (the session selected), each { key, top, bottom } in the coordinates of
-    // its content scrolled (scrollAnchor)
+    // The rows of the journal of `detail` (the item selected), each { key, top, bottom } in the coordinates of its
+    // content scrolled (scrollAnchor)
     journalRows(detail) {
         const origin = detail.getBoundingClientRect().top - detail.scrollTop;
         return detail.$$("[anchor]").map(row => {
@@ -185,9 +208,9 @@ export class McpPage {
         });
     }
 
-    // Where the session selected is read now, if in its journal (scrollAnchor); null if not
+    // Where the item selected is read now, if in its journal (scrollAnchor); null if not
     journalAnchor() {
-        const detail = this.root.$(".mcp-session");
+        const detail = this.root.$(".mcp-detail");
         return detail ? scrollAnchor(this.journalRows(detail), detail.scrollTop) : null;
     }
 
@@ -196,60 +219,63 @@ export class McpPage {
         const element = this.root.$(":focus");
         return element && focusSelector((element.getAttribute("class") ?? "").split(" "), {
             finding: element.getAttribute("finding"),
-            number: element.closest(".mcp-session-row")?.getAttribute("number"),
+            item: element.closest(".mcp-item")?.getAttribute("item"),
         });
     }
 
-    renderSessions(sessions) {
-        const rows = sessions.map(s => {
-            const status = sessionStatus(s);
-            const classes = ["mcp-session-row", status.ended ? "ended" : "", s.number === this.selected ? "selected" : ""];
-            return <div key={String(s.number)} class={classes.join(" ")} number={String(s.number)}>
-                <div class="mcp-session-texts">
-                    <div class="mcp-session-title">{sessionTitle(s)}</div>
-                    <div class="mcp-session-status">{status.text}</div>
+    // The list on the left and the item selected on the right
+    renderWork() {
+        const now = Date.now();
+        const rows = this.items.map(item => {
+            const gone = item.kind === "investigation" && !item.info; // closed: greyed, × removes it from the page
+            const classes = ["mcp-item", gone ? "closed" : "", item.key === this.selected ? "selected" : ""];
+            const line = itemLine(item, this.detail.journal, now);
+            return <div key={item.key} class={classes.join(" ")} item={item.key}>
+                <div class="mcp-item-texts">
+                    <div class="mcp-item-title">{itemTitle(item)}</div>
+                    {line ? <div class="mcp-item-line">{line}</div> : []}
                 </div>
-                {status.ended ? <button class="mcp-forget" title={tr("Remove from the list")}>×</button> : []}
+                {gone ? <button class="mcp-dismiss" title={tr("Remove from the list")}>×</button> : []}
             </div>;
         });
-        const chosen = sessions.find(s => s.number === this.selected);
+        const chosen = this.items.find(item => item.key === this.selected);
         return <div class="mcp-body">
-            <div class="mcp-sessions" tabindex="0">{rows}</div>
-            {chosen ? this.renderSession(chosen) : <div class="mcp-session" />}
+            <div class="mcp-items" tabindex="0">{rows}</div>
+            <div class="mcp-detail">{chosen ? this.renderItem(chosen, now) : []}</div>
         </div>;
     }
 
-    // The logs the investigations hold and the findings, of every session of the server: none, no block
-    renderShared(logs, findings) {
-        if (!logs.length && !findings.length) return [];
-        return <div class="mcp-shared">
-            <div class="mcp-label">{tr("Logs of all clients")}</div>
-            {logs.length
-                // The title, not the overflow tooltip: path-ellipsis cuts only a path with "/" (not one of Windows,
-                // nor "attachment 4 of log 3"), and the tooltip of a text not cut so isn't sure
-                ? logs.map(log => <div class="mcp-log" title={log.path}>{log.path}</div>)
-                : [<div class="mcp-none">{tr("No logs open")}</div>]}
-            <div class="mcp-label">{tr("Findings of all clients")}</div>
-            {this.renderFindings(findings)}
-        </div>;
+    // What the item `item` shows at `now`. Of its text the calls are selected and copied (.mcp-calls, selectable:
+    // several calls at once), a finding by its copy button: a selectable element keeps the press and the release
+    // from its children, so the findings and the button are not in one
+    renderItem(item, now) {
+        const { findings, journal } = this.detail;
+        if (item.kind === "findings") return this.renderFindings(findingsOf(findings, item), true);
+        const calls = [<div class="mcp-label">{tr("Calls")}</div>,
+            <div class="mcp-calls">{this.renderJournal(callsOf(journal, item), now)}</div>];
+        if (item.kind === "outside") return calls;
+        const open = item.info && !item.info.closing;
+        const logs = logsOf(this.data.logs, item);
+        // A log's path in its title, not the overflow tooltip: path-ellipsis cuts only a path with "/" (not one of
+        // Windows, nor "attachment 4 of log 3"), and the tooltip of a text not cut so isn't sure
+        return [
+            <div class="mcp-detail-head">
+                <div class="mcp-detail-name">{item.name}</div>
+                {open ? <button class="mcp-close-investigation">{tr("Close Investigation")}</button> : []}
+            </div>,
+            <div class="mcp-detail-goal">{(item.info ?? item.closed).goal}</div>,
+            <div class="mcp-detail-line">{investigationLine(item)}</div>,
+            <div class="mcp-label">{tr("Logs")}</div>,
+            ...(logs.length ? logs.map(log => <div class="mcp-log" title={log.path}>{log.path}</div>)
+                : [<div class="mcp-none">{tr("No logs open")}</div>]),
+            <div class="mcp-label">{tr("Findings")}</div>,
+            ...this.renderFindings(findingsOf(findings, item), false),
+            ...calls,
+        ];
     }
 
-    renderSession(s) {
-        const status = sessionStatus(s);
-        return <div class="mcp-session">
-            <div class="mcp-session-head">
-                <div class="mcp-session-name">{sessionTitle(s)}</div>
-                {status.ended ? [] : <button class="mcp-end">{tr("End Session")}</button>}
-            </div>
-            <div class="mcp-session-line">
-                {status.text + " · " + tr("Started: {when}", { when: lastUsedText(s.started, Date.now()) })}
-            </div>
-            <div class="mcp-label">{tr("Calls")}</div>
-            {this.renderJournal(s.number, this.detail.journal)}
-        </div>;
-    }
-
-    renderFindings(findings) {
+    // @param owners - each finding says whose it is (findingOwner): all of them are shown
+    renderFindings(findings, owners) {
         if (!findings.length) return [<div class="mcp-none">{tr("No findings yet")}</div>];
         return findings.map(f => {
             const reason = findingReason(f.jump);
@@ -269,44 +295,40 @@ export class McpPage {
                 <div class="mcp-finding-head">
                     <span class="mcp-records">{trn("Record", "Records", left.count)}{" "}{links}</span>
                     <span class="mcp-finding-file" title={f.path}>{f.name}</span>
+                    <span class="mcp-copy-finding" title={tr("Copy")} />
                 </div>
                 <div class="mcp-finding-comment">{f.comment}</div>
+                {owners ? <div class="mcp-finding-owner">{findingOwner(f)}</div> : []}
                 {reason ? <div class="mcp-finding-reason">{reason}</div> : []}
             </div>;
         });
     }
 
-    // @param number - of the session (in the keys: calls of two sessions have the same ids)
-    renderJournal(number, journal) {
+    // The calls `journal` at `now`, of one investigation or of none: under the name in the head of the item, so no
+    // name of their own; the one that closed it marked, those after it (refused) greyed; the calls of each time it
+    // was made apart, a line between them (journalGroups). Keyed by the calls: a patch keeps each while the journal
+    // grows, or loses its oldest calls once full
+    renderJournal(journal, now) {
         if (!journal.length) return [<div class="mcp-none">{tr("No calls yet")}</div>];
-        // A block of an investigation: its name, a check mark once closed (.mcp-investigation-closed draws it), its
-        // calls: the one that closed it marked, those after it (refused) greyed
-        // Keyed by the session and the first call: a patch keeps each block and call while the journal grows, or
-        // loses its oldest calls once full
-        return journalGroups(journal).flatMap(group => group.kind === "call" ? this.renderCall(number, group.call)
-            : [<div key={`investigation ${number} ${group.calls[0].id}`} class="mcp-investigation">
-                <div class="mcp-investigation-head">
-                    <span class="mcp-investigation-name">{group.name}</span>
-                    {group.closed ? <span class="mcp-investigation-closed" /> : []}
-                </div>
-                {group.calls.flatMap((call, i) => this.renderCall(number, call, group.marks[i]))}
-            </div>]);
+        return journalGroups(journal).flatMap((group, i) => group.kind === "call" ? this.renderCall(group.call, now)
+            : [...(i ? [<div key={"break " + callKey(group.calls[0])} class="mcp-calls-break" />] : []),
+                ...group.calls.flatMap((call, n) => this.renderCall(call, now, group.marks[n]))]);
     }
 
-    // @param number - of the session; mark - of a call of an investigation (journalGroups): "closing", "afterClose", ""
-    //   or none
+    // @param mark - of a call of an investigation (journalGroups): "closing", "afterClose", "" or none
     // @returns the row of the call, and under it the code it ran if any (as the model wrote it, up to maxCode of
     //   call_journal.d, 16 KB: past that cut with "…"). Each with its key as `anchor` too (journalRows)
-    renderCall(number, call, mark = "") {
-        const text = callText(call);
+    renderCall(call, now, mark = "") {
+        const text = callText(call, now);
         const classes = { closing: "mcp-call closing", afterClose: "mcp-call after-close" };
         const row = (classes[mark] ?? "mcp-call") + (text.failed ? " failed" : "");
-        const key = `${number} ${call.id}`;
+        const key = callKey(call);
         const line = <div key={"call " + key} anchor={"call " + key} class={row}>
             <span class="mcp-call-time">{text.time}</span>
             <span class="mcp-call-tool">{call.tool}</span>
             <span class="mcp-call-args">{call.arguments}</span>
             <span class={text.failed ? "mcp-call-state failed" : "mcp-call-state"}>{text.state}</span>
+            {text.task ? <span class="mcp-call-task">{text.task}</span> : []}
         </div>;
         if (!call.code) return [line];
         const code = mark === "afterClose" ? "mcp-call-code after-close" : "mcp-call-code";
@@ -326,10 +348,12 @@ export class McpPage {
     bind() {
         const on = (event, selector, handler) => this.root.on(event, selector, handler);
         this.root.on("sizechange", () => this.shownChanged()); // laid out once put into a panel
-        this.root.on("mousedown", () => this.renders.press());
+        // Sinking: parts of the item selected are selectable, and a selectable element keeps the press and the release
+        // from its parents (.ai/knowledge/sciter.md); a render in the middle of a drag would lose the text it selects
+        this.root.on("^mousedown", () => this.renders.press());
         // Anywhere: the press may end off the page. After the click, which comes after it
         const released = () => { if (this.renders.release()) this.renderNew(); };
-        document.on("mouseup", () => { if (this.renders.pressing) setTimeout(released, 0); });
+        document.on("^mouseup", () => { if (this.renders.pressing) setTimeout(released, 0); });
         // Released outside the window: no mouseup came here
         this.root.on("mousemove", evt => { if (this.renders.pressing && !evt.buttons) released(); });
         on("click", ".mcp-configure", () => this.host.openSettings());
@@ -340,18 +364,38 @@ export class McpPage {
             input.state.focus = true;
         });
         on("click", ".mcp-connect", () => this.host.openSettings());
-        on("click", ".mcp-session-row", (evt, row) => {
-            if (evt.target.closest(".mcp-forget")) return;
-            this.select(parseInt(row.getAttribute("number")));
+        on("click", ".mcp-item", (evt, row) => {
+            if (evt.target.closest(".mcp-dismiss")) return;
+            this.select(row.getAttribute("item"));
         });
-        on("click", ".mcp-forget", (evt, button) => {
-            backend.forgetMcpSession(parseInt(button.closest(".mcp-session-row").getAttribute("number")));
-            this.update();
+        on("click", ".mcp-dismiss", (evt, button) => {
+            const item = this.items.find(i => i.key === button.closest(".mcp-item").getAttribute("item"));
+            if (!item?.closed) return;
+            this.dismissed.add(dismissKey(item.closed));
+            this.reselect();
+            this.renderNew();
         });
-        on("click", ".mcp-end", () => {
-            if (this.selected !== null) backend.endMcpSession(this.selected); // onMcpChanged tells when it ended
+        on("click", ".mcp-close-investigation", () => {
+            const item = this.items.find(i => i.key === this.selected);
+            if (item?.kind === "investigation") backend.closeMcpInvestigation(item.name); // onMcpChanged tells once closed
+        });
+        // Copied: a check mark in place of the icon for a moment, no notice; a failure is said. The press focused
+        // the finding (its frame): the focus goes back to the list
+        on("click", ".mcp-copy-finding", (evt, button) => {
+            const id = parseInt(button.closest(".mcp-finding").getAttribute("finding"));
+            const finding = this.detail.findings.find(f => f.id === id);
+            if (!finding) return true;
+            if (!copyText(findingCopy(finding))) showNotice(button, tr("Can't copy to the clipboard"));
+            else {
+                button.classList.add("copied");
+                setTimeout(() => button.classList.remove("copied"), 1500);
+            }
+            const list = this.root.$(".mcp-items");
+            if (list) list.state.focus = true;
+            return true; // not a jump to its records
         });
         on("click", ".mcp-finding", (evt, finding) => {
+            if (evt.target.closest(".mcp-copy-finding")) return;
             const link = evt.target.closest(".mcp-record");
             this.goTo(finding, link ? parseInt(link.getAttribute("record")) : null);
         });
@@ -360,41 +404,50 @@ export class McpPage {
             this.goTo(finding, null);
             return true;
         });
-        on("keydown", ".mcp-sessions", evt => {
+        on("keydown", ".mcp-items", evt => {
             const step = evt.code === "ArrowDown" ? 1 : evt.code === "ArrowUp" ? -1 : 0;
             if (!step) return;
-            const sessions = this.data.sessions;
-            const index = sessions.findIndex(s => s.number === this.selected);
-            const next = sessions[Math.min(sessions.length - 1, Math.max(0, index + step))];
-            if (next) this.select(next.number);
+            const index = this.items.findIndex(i => i.key === this.selected);
+            const next = this.items[Math.min(this.items.length - 1, Math.max(0, index + step))];
+            if (next) this.select(next.key);
             return true;
         });
     }
 
-    select(number) {
-        if (number === this.selected) return;
+    select(key) {
+        if (key === this.selected) return;
         this.keepScroll();
-        this.selected = number;
-        this.detail = this.askDetail();
-        this.detailTop = 0; // another session: from its start
+        this.selected = key;
+        this.detailTop = 0; // another item: from its start
         this.renderKept();
-        const list = this.root.$(".mcp-sessions");
+        const list = this.root.$(".mcp-items");
         if (list) list.state.focus = true; // the arrows go on from it
     }
 
     keepScroll() {
-        const list = this.root.$(".mcp-sessions"), detail = this.root.$(".mcp-session");
+        const list = this.root.$(".mcp-items"), detail = this.root.$(".mcp-detail");
         if (list) this.listTop = list.scrollTop;
         if (detail) this.detailTop = detail.scrollTop;
     }
 
-    // The scroll kept (keepScroll); of the session selected, at the call of `anchor` if it is given (scrollAnchor)
+    // The scroll kept (keepScroll); of the item selected, at the call of `anchor` if it is given (scrollAnchor)
     restoreScroll(anchor = null) {
-        const list = this.root.$(".mcp-sessions"), detail = this.root.$(".mcp-session");
+        const list = this.root.$(".mcp-items"), detail = this.root.$(".mcp-detail");
         if (list && this.listTop) list.scrollTo(0, this.listTop);
         if (!detail) return;
-        // To 0 too: a patch keeps the element of another session selected (select), scrolled as it was
+        // To 0 too: a patch keeps the element of another item selected (select), scrolled as it was
         const top = anchoredTop(anchor, this.journalRows(detail)) ?? this.detailTop;
         if (detail.scrollTop !== top) detail.scrollTo(0, this.detailTop = top);
     }
+}
+
+// The name of an item of the list
+function itemTitle(item) {
+    if (item.kind === "findings") return tr("Findings");
+    return item.kind === "outside" ? tr("Outside investigations") : item.name;
+}
+
+// What a call is kept by in a patch: its id with its start, since the ids begin anew with a server restarted
+function callKey(call) {
+    return `${call.id} ${call.started}`;
 }

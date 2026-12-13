@@ -1,6 +1,6 @@
 //! McpControl: what the session of the window (ui/app_session) asks of the MCP server of the
 //! window, without knowing the MCP core: apply the settings saved, tell its state and its
-//! sessions, the findings and the journal of a session, end or forget a session, check a port,
+//! sessions, its investigations, findings and journal, close an investigation, end or forget a session, check a port,
 //! give the commands that connect a client, share the state of the app with the AI clients as
 //! the user allows (docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
 //! (ui/mcp_window) does it; app.d gives it to the session.
@@ -12,6 +12,7 @@ import log_core.search_filter : SearchChip;
 import ui.app_settings : McpSettings;
 import utils.file_stamp : FileStamp;
 import utils.interval_set : Interval;
+import std.datetime.systime : SysTime;
 import utils.ui_text : UiText;
 
 //! A finding of an AI session: records of one reading of a file (or of a stream), with the model's comment
@@ -26,6 +27,9 @@ struct McpFinding
     string comment;
     uint log; /// the id of its document when it was added
     uint generation; /// of the document then (DocumentStore.generation)
+    string investigation; /// the name of the investigation it is of; empty: none given
+    string addedBy; /// the client that added it (session.clientText); empty: unnamed
+    SysTime added;
 }
 
 //! The records selected in the tables of a tab, a part of them: the first so many intervals

@@ -63,22 +63,33 @@ behaviour: `.ai/knowledge/sciter.md`.
   The MCP Server page has no content of its own: `McpPage` (`mcp-page.js`, what it shows
   decided by `mcp-page-model.js`) is one for the window, and `script.js` puts its element into
   the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown
-  and before a panel is destroyed; the selected session stays. `onMcpChanged` (the backend: the
-  server or its sessions changed) makes it ask `backend.mcpState()` again and marks the tab of
-  every panel (`markMcpTab`: the mark while the server runs). The logs the investigations hold and the findings are
-  of the server, of every session: a block of their own above the sessions till the page shows the investigations
-  (docs/stories/mcp-stateless.md, stage 5d); the logs come with `mcpState`, the findings from `backend.mcpFindings`
-  (the file of each is looked at). The session selected shows the journal of the calls of the server, of every client
-  (`backend.mcpSession`, till the page of 5d-2 shows it whole). Both
-  are asked again on a change only while the page is shown,
+  and before a panel is destroyed; the item selected stays. `onMcpChanged` (the backend: the
+  server, its investigations or its sessions changed) makes it ask `backend.mcpState()` again (with the logs held,
+  each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
+  programs running, the names closed, the clients of the last hour) and marks the tab of every panel (`markMcpTab`:
+  the mark while the server runs). The page is built around the investigations (docs/stories/mcp-stateless.md, 5d):
+  the line of the clients under the summary; a list on the left (`listItems`: the findings, the investigations
+  open and closing as created, the closed ones of this start of the server greyed, the latest first, × removing one
+  from the page only, `dismissKey`; the calls outside investigations if any), keyed by the name, so an investigation
+  closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
+  selected: of an investigation its goal, times, "Close Investigation" (`backend.closeMcpInvestigation`: its programs
+  stop and the model is told so), its logs, findings and calls; all the findings, each with whose it is
+  (`findingOwner`); the calls outside. Of the item selected the calls are `selectable` (`.mcp-calls`, across calls),
+  not the whole item: a selectable element keeps the clicks of the findings in it; a finding is copied by its button
+  (`findingCopy`). The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
+  limit of either part is eaten by a handler on the element itself (`geometry.wheelAtLimit`). The findings (`backend.mcpFindings`, the file of each is looked at) and the
+  journal of the server (`backend.mcpJournal`, of every client; a call that became a task of MCP says so, till when
+  its result waits for the client, or that it was fetched: `callText`) are asked again on a change only while the
+  page is shown,
   its size not 0: hidden, in `#mcp-park`, a page not selected or a collapsed panel, only `mcpState` is asked, and what
   it missed is asked and rendered once, by `sizechange` of its element: `HiddenUpdates`); the page is patched
-  (`Element.patch`, the calls keyed by the session and their ids), not made anew, and keeps the scroll on the call read
+  (`Element.patch`, the calls keyed by their ids and starts: the ids begin anew with a server restarted), not made
+  anew, and keeps the scroll on the call read
   while the oldest go above it (`scrollAnchor`, `anchoredTop`). Under a call of run_script the code it ran, up to
   16 KB, colored by `code-marks.js` (`tokenMark` over Sciter's `Tokenizer`, `platform.js markTokens`) only within a
-  screen of the view (`codeToColor`), each block once. The calls of an investigation of run_script are a block under its name,
-  a check mark once closed, the call that closed it in the check mark's color, those after it
-  (refused) grey (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
+  screen of the view (`codeToColor`), each block once. The calls of an investigation have no name of their own (it is in the head
+  of the item); the call that closed it in the color of a thing done, those after it
+  (refused) grey, the calls of each time it was made apart, a line between them (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
   call did to its investigation: `investigationStep`). A finding leads where `ui/finding_jump.findingJump` says
   (`AppSession.mcpFindingsJson`, `goToMcpFinding`): the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or

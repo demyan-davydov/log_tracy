@@ -1702,7 +1702,8 @@ final class AppSession
     }
 
     /// The MCP page: {"state" (McpControl.stateJson), "sessions" (McpControl.sessionsJson),
-    /// "settings" (as mcpSettingsJson, without the token: its summary), "logs" (McpControl.heldLogsJson)}
+    /// "settings" (as mcpSettingsJson, without the token: its summary), "logs" (McpControl.heldLogsJson),
+    /// "investigations" (McpControl.investigationsJson)}
     string mcpStateJson()
     {
         import std.json : parseJSON;
@@ -1713,7 +1714,24 @@ final class AppSession
         settings.object.remove("state");
         j.object["settings"] = settings;
         j.object["logs"] = parseJSON(_mcp !is null ? _mcp.heldLogsJson() : "[]");
+        j.object["investigations"] = parseJSON(_mcp !is null ? _mcp.investigationsJson()
+            : `{"investigations": [], "closed": [], "clients": []}`);
         return j.toString;
+    }
+
+    /// The journal of the calls of the MCP server, of every client (McpControl.journalJson), for its page. Apart from
+    /// mcpStateJson, asked on each change of the server: with the code of its calls it is hundreds of KB, so the page
+    /// asks only while it is shown. As McpControl writes it, not parsed and written again
+    string mcpJournalJson()
+    {
+        return _mcp !is null ? _mcp.journalJson() : "[]";
+    }
+
+    /// Closes the MCP investigation `name` as the user asks (McpControl.closeInvestigation): onMcpChanged tells once
+    /// it is. Returns: false while no server runs
+    bool closeMcpInvestigation(string name)
+    {
+        return _mcp !is null && _mcp.closeInvestigation(name);
     }
 
     /// The journal of the calls of the MCP server, of every client, for the page of the session `number` till the
@@ -1729,11 +1747,15 @@ final class AppSession
 
     /// The findings of the MCP server, of every session, for its page: [{"id", "path", "name" (of its tab), "records":
     /// [[first, last]], "count", "comment", "jump" (where it leads: FindingJump), "firstRecord" (the first left of a
-    /// stream it leads to, else 0)}]. Apart from mcpStateJson, asked on each change of the server: the file of each
+    /// stream it leads to, else 0), "investigation" (its name, "" if none given), "addedBy" (the client, "" if
+    /// unnamed), "added" (ms since 1970)}]. Apart from mcpStateJson, asked on each change of the server: the file of each
     /// finding is looked at, so the page asks only while it is shown
     string mcpFindingsJson()
     {
         import std.conv : to;
+        import std.datetime.date : DateTime;
+        import std.datetime.systime : SysTime;
+        import std.datetime.timezone : UTC;
         import utils.file_stamp : FileStamp;
 
         JSONValue[] findings;
@@ -1757,6 +1779,9 @@ final class AppSession
             j.object["firstRecord"] = JSONValue(firstRecordOf(f, jump));
             j.object["records"] = JSONValue(records);
             j.object["count"] = JSONValue(f.count);
+            j.object["investigation"] = JSONValue(f.investigation);
+            j.object["addedBy"] = JSONValue(f.addedBy);
+            j.object["added"] = JSONValue((f.added - SysTime(DateTime(1970, 1, 1), UTC())).total!"msecs");
             findings ~= j;
         }
         return JSONValue(findings).toString;
@@ -4949,12 +4974,15 @@ version (unittest)
 
         string investigationsJson()
         {
-            return `{"investigations": [], "closed": [], "clients": []}`;
+            return `{"investigations": [{"name": "boot"}], "closed": [], "clients": []}`;
         }
+
+        string[] closed; // the investigations the user closed
 
         bool closeInvestigation(string name)
         {
-            return false;
+            closed ~= name;
+            return true;
         }
 
         bool endSession(uint number)
@@ -5058,7 +5086,10 @@ unittest
     assert(j["state"]["sessions"].integer == 2 && j["sessions"].array[0]["client"].str == "claude-code", j.toString);
     assert(j["settings"]["port"].integer == 47_231, "the summary of the settings too");
     assert(j["logs"].array[0]["path"].str == "/logs/a.log", "the logs of the server, of no session");
+    assert(j["investigations"]["investigations"].array[0]["name"].str == "boot", "its investigations");
     assert(parseJSON(f.session.mcpFindingsJson()).array.length == 0, "its findings, apart");
+    assert(parseJSON(f.session.mcpJournalJson()).array[0]["tool"].str == "search", "its journal, apart");
+    assert(f.session.closeMcpInvestigation("boot") && mcp.closed == ["boot"]);
 
     f.session.takeScriptCalls();
     mcp.changed = true;
@@ -5076,6 +5107,9 @@ unittest
     import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
     import std.path : buildPath;
     import std.process : thisProcessID;
+    import std.datetime.date : DateTime;
+    import std.datetime.systime : SysTime;
+    import std.datetime.timezone : UTC;
     import utils.file_stamp : fileStamp;
     import utils.interval_set : Interval;
 
@@ -5093,7 +5127,8 @@ unittest
     auto mcp = new FakeMcp;
     f.session.setMcpControl(mcp, true);
     const text = FormatChoice("plain-text", 0), dlt = FormatChoice("dlt", 0); // the fake documents read plain text
-    mcp.findingsOf = [McpFinding(1, a, text, fileStamp(a), [Interval(1, 1)], 1, "here"),
+    mcp.findingsOf = [McpFinding(1, a, text, fileStamp(a), [Interval(1, 1)], 1, "here", 0, 0, "boot", "codex 0.9",
+            SysTime(DateTime(2026, 12, 13, 10, 41), UTC())),
         McpFinding(2, b, dlt, fileStamp(b), [Interval(0, 3), Interval(7, 7)], 5, "there"),
         McpFinding(3, buildPath(folder, "gone.log"), text, fileStamp(a), [Interval(0, 0)], 1, "gone"),
         McpFinding(4, a, text, changed, [Interval(0, 0)], 1, "older")];
@@ -5107,7 +5142,11 @@ unittest
     }
 
     assert(parseJSON(f.session.mcpSessionJson(1))["journal"].array[0]["tool"].str == "search", "the journal of the server");
+    const first_ = parseJSON(f.session.mcpFindingsJson()).array[0];
+    assert(first_["investigation"].str == "boot" && first_["addedBy"].str == "codex 0.9"
+        && first_["added"].integer == 1_797_158_460_000, first_.toString);
     const second = parseJSON(f.session.mcpFindingsJson()).array[1];
+    assert(second["investigation"].str == "" && second["addedBy"].str == "", "none given");
     assert(second["id"].integer == 2 && second["path"].str == b && second["comment"].str == "there"
         && second["count"].integer == 5 && second["records"].array[1].array[0].integer == 7, second.toString);
     assert(jumps() == ["open", "open", "fileMissing", "fileChanged"], jumps().to!string);

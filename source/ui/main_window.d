@@ -253,6 +253,12 @@ class MainWindow : SciterWindow
         case "getMcpSession":
             answer(_session.mcpSessionJson(param!int(0)));
             return true;
+        case "getMcpJournal":
+            answer(_session.mcpJournalJson());
+            return true;
+        case "closeMcpInvestigation":
+            resultView = _session.closeMcpInvestigation(param!string(0));
+            return true;
         case "goToMcpFinding":
             answer(_session.goToMcpFinding(param!int(0)));
             return true;
