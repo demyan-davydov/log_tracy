@@ -82,7 +82,10 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
     ~ "answer; give them to the user as they are. Note what you find with add_finding: the user sees the findings in "
     ~ "the app, and list_findings recalls them later. A program lists the files sent inside a DLT log with "
     ~ "log.attachments() and opens one that is a log with log.openAttachment(id). Once the user shares the state of the app, list_tabs shows the user's tabs: their logs, "
-    ~ "filters, search, the records selected and anchored; a program takes one by its id (openLogById, tab).";
+    ~ "filters, search, the records selected and anchored; a program takes one by its id (openLogById, tab). The "
+    ~ "investigations and the findings are shared by every client of the server (list_investigations and "
+    ~ "list_findings say which client called last and when): keep the name of your investigation and run your "
+    ~ "programs in it.";
 
 //! @brief One session over the logs: give it the messages received (receive), end it once
 //! the connection ends (end)
@@ -363,6 +366,7 @@ unittest
     assert(server.info.instructions.canFind("openLog") && server.info.instructions.canFind("add_finding")
         && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
         && server.info.instructions.canFind("create_investigation"));
+    assert(server.info.instructions.canFind("shared by every client of the server"), "said once for all the tools");
     foreach (tool; ["list_investigations", "close_investigation", "close_log", "list_tabs", "list_findings", "log.attachments()",
             "log.openAttachment"])
         assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);

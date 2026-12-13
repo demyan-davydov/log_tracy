@@ -43,6 +43,19 @@ struct ClientInfo
     string version_;
 }
 
+//! @returns `client` as the answers name it: `codex 0.9`; null for a client without a name
+string clientText(const ClientInfo client) pure @safe
+{
+    return client.name.length == 0 ? null : client.version_.length ? client.name ~ " " ~ client.version_ : client.name;
+}
+
+@("clientText: the name and the version; none without a name")
+unittest
+{
+    assert(clientText(ClientInfo("codex", "0.9")) == "codex 0.9" && clientText(ClientInfo("codex")) == "codex");
+    assert(clientText(ClientInfo(null, "1")) is null);
+}
+
 //! Who a call of a tool comes from, as the tools record it (the investigation it names, the finding it adds)
 struct Caller
 {
@@ -126,6 +139,14 @@ struct CallContext
     Caller caller() const pure nothrow @nogc
     {
         return _caller;
+    }
+
+    //! @returns the context of a call from `caller` that nobody is told of or cancels: a tool called by a test
+    static CallContext from(Caller caller) pure nothrow @nogc
+    {
+        CallContext context;
+        context._caller = caller;
+        return context;
     }
 
     //! @returns true once the call was cancelled (`notifications/cancelled`, tasks/cancel of the task it became, the

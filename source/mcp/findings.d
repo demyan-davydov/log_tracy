@@ -12,7 +12,9 @@ module mcp.findings;
 import mcp.investigations : Investigations, investigationNameSchema, quoted;
 import mcp.logs : InvestigationLogs;
 import mcp.record_range : rangesData, recordsText;
-import mcp.session : notedResult, Tool, ToolError, ToolResult;
+import mcp.session : ClientInfo, clientText, notedResult, Tool, ToolError, ToolResult;
+import mcp.time_text : wallTimeText;
+import std.datetime.systime : SysTime;
 import log_core.log_format : FormatChoice;
 import std.json : JSONValue;
 import utils.file_stamp : FileStamp;
@@ -37,6 +39,8 @@ struct Finding
     size_t count; // of the records
     string comment;
     string investigation; // the name of the investigation it is of, as the model gave it; empty: none given
+    ClientInfo client; // of the call that added it
+    SysTime added;
 }
 
 //! The findings of a server, in the order they were added. Thread-safe
@@ -60,10 +64,11 @@ final class Findings
     }
 
     //! @brief Adds a finding of the records `records` (ascending, disjoint), of the investigation `investigation` (its
-    //!   name; null: none)
+    //!   name; null: none), by `client` at `when`
     //! @returns it, with its id
     //! @throws ToolError past the most findings or with a comment too long or empty
-    Finding add(in FindingLog log, immutable(Interval)[] records, string comment, string investigation = null)
+    Finding add(in FindingLog log, immutable(Interval)[] records, string comment, string investigation = null,
+        ClientInfo client = ClientInfo.init, SysTime when = SysTime.init)
     {
         import std.algorithm.iteration : map, sum;
 
@@ -87,7 +92,8 @@ final class Findings
             if (_findings.length >= maxFindings)
                 throw new ToolError(format!"there are %s findings, the most kept: remove some with remove_finding"(
                     maxFindings));
-            _findings ~= Finding(++_lastId, log, records, records.map!(i => i.length).sum, comment, investigation);
+            _findings ~= Finding(++_lastId, log, records, records.map!(i => i.length).sum, comment, investigation,
+                client, when);
             added = _findings[$ - 1];
             now = _findings.dup;
         }
@@ -169,12 +175,13 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
             "required": ["id", "logId", "records", "count"]}`),
         annotations: ToolAnnotations(false, false, false),
         run: (const JSONValue arguments, CallContext context) => addFinding(logs, findings, investigations,
-            arguments),
+            arguments, context.caller.client),
     };
     Tool list = {
         name: "list_findings", title: "List the findings",
         description: "List the findings (add_finding) of every client of the server, all of them or those of one "
-            ~ "log, in the order they were added: their ids, records, comments and investigations.",
+            ~ "log, in the order they were added: their ids, records, comments, investigations, and the client that "
+            ~ "added each and when.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "logId": {"type": "integer", "description": "Only the findings of this log"},
             "after": {"type": "integer", "minimum": 0, "description": "Only the findings after this id: to go on"}}}`),
@@ -182,6 +189,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
             "type": "object", "properties": {"id": {"type": "integer"}, "logId": {"type": "integer"},
                 "records": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
                 "count": {"type": "integer"}, "comment": {"type": "string"}, "investigation": {"type": "string"},
+                "addedBy": {"type": "string"}, "added": {"type": "string"},
                 "logClosed": {"type": "boolean"},
                 "goneBefore": {"type": "integer"},
                 "renumbered": {"type": "boolean"}}, "required": ["id", "logId", "records", "count", "comment"]}},
@@ -212,8 +220,10 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
 // The answer of add_finding. The log is read before the finding is added, never under the
 // lock of the findings (docs/stories/mcp.md, «Потоки: правила»)
 private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investigations investigations,
-    const JSONValue arguments)
+    const JSONValue arguments, ClientInfo client)
 {
+    import std.datetime.systime : Clock;
+
     import mcp.arguments : Arguments;
     import mcp.log_texts : goneText, loadStatus, markGone;
     import std.format : format;
@@ -260,7 +270,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
     }
     const intervals = cast(immutable(Interval)[]) records.intervals;
     const finding = findings.add(FindingLog(log, info.generation, info.path, info.choice, info.stamp), intervals,
-        comment, investigation);
+        comment, investigation, client, Clock.currTime);
     auto text = format!"Finding %s: log %s, %s"(finding.id, log, findingRecordsText(finding));
     if (investigation.length)
         text ~= format!" (investigation %s)"(quoted(investigation));
@@ -317,6 +327,8 @@ private ToolResult listFindings(InvestigationLogs logs, Findings findings, const
                 : format!" (those before #%s are gone)"(left);
         if (f.investigation.length)
             line ~= format!" (investigation %s)"(quoted(f.investigation));
+        const by = clientText(f.client);
+        line ~= ", added " ~ (by.length ? "by " ~ by ~ " " : "") ~ "at " ~ wallTimeText(f.added);
         line ~= ": " ~ f.comment;
         if (items.length && used + line.length > answerBudget)
         {
@@ -329,6 +341,9 @@ private ToolResult listFindings(InvestigationLogs logs, Findings findings, const
             "records": rangesData(f.records), "count": JSONValue(cast(long) f.count), "comment": JSONValue(f.comment)];
         if (f.investigation.length)
             item["investigation"] = f.investigation;
+        item["added"] = wallTimeText(f.added);
+        if (by.length)
+            item["addedBy"] = by;
         if (closed)
             item["logClosed"] = true;
         if (renumbered)
@@ -364,7 +379,7 @@ private string findingRecordsText(in Finding f)
 
 version (unittest)
 {
-    import mcp.session : CallContext;
+    import mcp.session : CallContext, Caller;
     import mcp.tool_testing : ToolFixture, errorOf;
     import std.json : parseJSON;
 
@@ -389,11 +404,24 @@ version (unittest)
 
         ToolResult call(string name, string arguments)
         {
+            return callAs(Caller.init, name, arguments);
+        }
+
+        ToolResult callAs(Caller caller, string name, string arguments)
+        {
             foreach (tool; tools)
                 if (tool.name == name)
-                    return tool.run(parseJSON(arguments), CallContext.init);
+                    return tool.run(parseJSON(arguments), CallContext.from(caller));
             assert(false, name);
         }
+    }
+
+    // `text` of list_findings without the times the findings were added, by no client named: ", added at <time>"
+    private string withoutTimes(string text)
+    {
+        import std.regex : regex, replaceAll;
+
+        return text.replaceAll(regex(`, added at \d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)`), "");
     }
 }
 
@@ -512,7 +540,7 @@ unittest
     x.call("add_finding", `{"logId": ` ~ first ~ `, "records": "[1, 3)", "comment": "one\ntwo"}`);
     x.call("add_finding", `{"logId": ` ~ second ~ `, "records": "0", "comment": "other"}`);
     const all = x.call("list_findings", `{}`);
-    assert(all.text == "2 findings\nFinding 1: log " ~ first ~ ", records [1, 3) (2 records): one\ntwo\n"
+    assert(withoutTimes(all.text) == "2 findings\nFinding 1: log " ~ first ~ ", records [1, 3) (2 records): one\ntwo\n"
         ~ "Finding 2: log " ~ second ~ ", record 0: other", all.text);
     assert(all.structured["findings"].array.length == 2);
     assert(all.structured["findings"][0]["records"].array[0].array[1].integer == 3, "[from, to): to excluded");
@@ -521,7 +549,7 @@ unittest
 
     x.f.logs.letGoForTest(second.to!uint);
     const closed = x.call("list_findings", `{}`);
-    assert(closed.text.canFind("record 0 (log " ~ second ~ " is closed): other"), closed.text);
+    assert(withoutTimes(closed.text).canFind("record 0 (log " ~ second ~ " is closed): other"), closed.text);
     assert(closed.structured["findings"][1]["logClosed"].boolean);
 
     foreach (i; 0 .. 50) // 50,000 characters: past the budget
@@ -531,6 +559,26 @@ unittest
     const after = cut.structured["next"].integer;
     const rest = x.call("list_findings", `{"after": ` ~ after.to!string ~ `}`);
     assert(rest.structured["findings"][0]["id"].integer == after + 1);
+}
+
+@("list_findings: the client that added each finding and when")
+unittest
+{
+    import mcp.session : Caller, ClientInfo;
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("findings_client");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(5);
+    x.callAs(Caller(ClientInfo("codex", "0.9"), 1), "add_finding", `{"logId": ` ~ log ~ `, "records": "1", "comment": "c"}`);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "of none named"}`);
+    const listed = x.call("list_findings", `{}`);
+    const items = listed.structured["findings"].array;
+    assert(listed.text.canFind("added by codex 0.9 at ") && items[0]["addedBy"].str == "codex 0.9"
+        && items[0]["added"].str.length, listed.text);
+    assert("addedBy" !in items[1].object && items[1]["added"].str.length);
+    assert(x.findings.list[0].client == ClientInfo("codex", "0.9"));
 }
 
 @("add_finding: of an investigation named, one there is; list_findings says it")
@@ -588,8 +636,8 @@ unittest
     const added = x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "after"}`);
     assert(added.text.canFind("read anew") && added.structured["renumbered"].boolean, added.text);
     const listed = x.call("list_findings", `{}`);
-    assert(listed.text.canFind("record 1 (numbered before log " ~ log ~ " was read anew): before"), listed.text);
-    assert(listed.text.canFind("record 2: after"), "added after the reading");
+    assert(withoutTimes(listed.text).canFind("record 1 (numbered before log " ~ log ~ " was read anew): before"), listed.text);
+    assert(withoutTimes(listed.text).canFind("record 2: after"), "added after the reading");
     assert(listed.structured["findings"][0]["renumbered"].boolean);
 }
 

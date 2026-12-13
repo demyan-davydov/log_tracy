@@ -41,6 +41,7 @@ struct InvestigationInfo
     SysTime created;
     SysTime lastCalled; //!< SysTime.init: no program ran in it yet
     Caller lastCaller; //!< of the last call that named it: create_investigation, run_script, close_log
+    SysTime lastCallAt; //!< when that call came
     //! when it was last made, named by a call (create, check, close_log) or a program of it ended: idle since
     //! (closeIdle), unless a program of it runs. Not lastCalled, the start of its last program the model is told
     MonoTime lastActivity;
@@ -251,6 +252,7 @@ final class Investigations
             if (found is null)
                 return LogClosing.investigationNotOpen;
             found.info.lastCaller = caller;
+            found.info.lastCallAt = now;
             found.info.lastActivity = MonoTime.currTime;
             if (found.running > 0)
             {
@@ -319,6 +321,7 @@ final class Investigations
         auto investigation = new Investigation;
         investigation.info = InvestigationInfo(InvestigationId(++_last), name, goal, now);
         investigation.info.lastCaller = caller;
+        investigation.info.lastCallAt = investigation.info.created;
         investigation.info.lastActivity = MonoTime.currTime;
         forgetClosed(name);
         investigation.zones = new LogZones;
@@ -338,6 +341,7 @@ final class Investigations
         if (investigation is null)
             throw missing(name);
         investigation.info.lastCaller = caller;
+        investigation.info.lastCallAt = now;
         investigation.info.lastActivity = MonoTime.currTime;
     }
 

@@ -14,7 +14,7 @@ import mcp.script_answer : cutText;
 import mcp.time_text : wallTimeText;
 import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
     investigationNameSchema;
-import mcp.session : CallContext, Caller, Tool, ToolResult;
+import mcp.session : CallContext, Caller, clientText, Tool, ToolResult;
 import mcp.investigation_id : InvestigationId;
 import mcp.investigation_fields : Released, InvestigationField, InvestigationFields;
 import std.datetime.systime : SysTime;
@@ -57,7 +57,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
     Tool list = {
         name: "list_investigations", title: "List the investigations",
         description: "List the investigations of every client of the server: the name, the goal, when it was created and last run, its logs "
-            ~ "(those its programs opened or took, with their ids: openLogById(id) reads one), and its "
+            ~ "(those its programs opened or took, with their ids: openLogById(id) reads one), the client of its last call and when, and its "
             ~ "fields: the name, what it is (a record set or a record of a log, spans of a log, a number, a time, a "
             ~ "table, windows of time, a string, an array or an object of such values), its size, whether a set "
             ~ "goes on with its log (it was written as found, not by snapshot(): reading it gives the records "
@@ -69,7 +69,8 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"investigations": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "goal": {"type": "string"},
-                "created": {"type": "string"}, "lastCalled": {"type": "string"}, "bytes": {"type": "integer"},
+                "created": {"type": "string"}, "lastCalled": {"type": "string"}, "lastCallBy": {"type": "string"},
+                "lastCallAt": {"type": "string"}, "bytes": {"type": "integer"},
                 "logs": {"type": "array", "items": {"type": "object", "properties": {"logId": {"type": "integer"},
                     "path": {"type": "string"}, "format": {"type": "string"}, "records": {"type": "integer"}, "loading": {"type": "boolean"}}}},
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
@@ -175,6 +176,12 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
             item["lastCalled"] = wallTimeText(investigation.lastCalled);
             rows ~= ", last run " ~ wallTimeText(investigation.lastCalled);
         }
+        // Who called it last: a hint for a client to tell its own among those of others
+        const by = clientText(investigation.lastCaller.client);
+        item["lastCallAt"] = wallTimeText(investigation.lastCallAt);
+        rows ~= "; last call " ~ (by.length ? "by " ~ by ~ " " : "") ~ "at " ~ wallTimeText(investigation.lastCallAt);
+        if (by.length)
+            item["lastCallBy"] = by;
         rows ~= ")";
         JSONValue[] held;
         foreach (ref info; open)
@@ -653,6 +660,23 @@ unittest
         && listed.structured["limit"].integer == x.fields.maxBytes);
     x.investigations.end(x.investigations.begin("net"));
     assert("lastCalled" in x.call("list_investigations", `{}`).structured["investigations"][1].object, "once a program ran in it");
+}
+
+@("list_investigations: the client of the last call of each and when, for a client to tell its own; none unknown")
+unittest
+{
+    import mcp.session : ClientInfo;
+
+    auto x = Fixture.make("list_investigations_callers");
+    scope (exit)
+        x.f.close();
+    x.investigations.create("boot", "a goal", Caller(ClientInfo("codex", "0.9"), 1));
+    x.investigations.create("net", "a goal");
+    const listed = x.call("list_investigations", `{}`);
+    const items = listed.structured["investigations"].array;
+    assert(listed.text.canFind("last call by codex 0.9 at ") && items[0]["lastCallBy"].str == "codex 0.9"
+        && items[0]["lastCallAt"].str.length, listed.text);
+    assert("lastCallBy" !in items[1].object && items[1]["lastCallAt"].str.length, "a client without a name: when alone");
 }
 
 @("list_investigations: a set written with its query is said to go on with its log; a list is not")
