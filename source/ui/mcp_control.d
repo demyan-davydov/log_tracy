@@ -91,21 +91,36 @@ interface McpControl
     //!   since 1970), "calls", "end" ("none", "client", "idle", "user", "server")}]
     string sessionsJson();
 
-    //! @returns the logs the investigations of the server hold, of every session: [{"id", "path"}]; none while it
-    //!   doesn't serve
+    //! @returns the logs the investigations of the server hold, of every session: [{"id", "path", "investigations"
+    //!   (the names of those that hold it)}]; none while it doesn't serve
     string heldLogsJson();
+
+    //! @returns the investigations of the server running: {"investigations": [{"name", "goal", "created", "lastCallBy"
+    //!   (session.clientText of the client that called it last, "" if unnamed), "lastCallAt", "running" (its
+    //!   programs running now), "closing" (closed, a program of it runs still)}], "closed": [{"name", "goal", "by"
+    //!   ("model", "idle", "sessionEnded", "user"), "when"}] (the names closed in this start of the server, the oldest
+    //!   first), "clients": [{"client", "lastCall"}] (those that called within the last hour, the latest first)}; the
+    //!   times in ms since 1970; all empty while it doesn't serve
+    string investigationsJson();
+
+    //! @brief Closes the investigation `name` as the user asks: its programs stop, the model is told so when it calls
+    //!   (docs/stories/mcp-stateless.md, 5d, А). Apart: it says so once closed
+    //! @returns false while it doesn't serve
+    bool closeInvestigation(string name);
 
     //! @returns the findings of the server, of every session, in the order they were added; those of the servers
     //!   before a restart too
     McpFinding[] findings();
 
-    //! @returns the last calls of the session `number`, the oldest first: [{"id", "tool", "investigation" (the name of
-    //!   the investigation of run_script it is of, "" if none), "investigationStep" (what it did to its investigation
-    //!   once its tool ran without an error, answered or cancelled: "opens", "closes", else "none"), "arguments"
-    //!   (short, without the investigation and the code), "code" (what it ran: Tool.codeArgument, up to maxCode of
-    //!   mcp.call_journal, 16 KB, cut past it with "…"; "" if none), "started" (ms since 1970), "took" (ms), "state"
-    //!   ("running", "done", "failed", "cancelled"), "error"}]; "[]" if there is no such session
-    string journalJson(uint number);
+    //! @returns the last calls of every client of the server since it started, the oldest first: [{"id", "tool", "client"
+    //!   (who called: session.clientText, "" if unnamed), "investigation" (the name of the investigation it is of, ""
+    //!   if none), "investigationStep" (what it did to its investigation once its tool ran without an error, answered
+    //!   or cancelled: "opens", "closes", else "none"), "arguments" (short, without the investigation and the code),
+    //!   "code" (what it ran: Tool.codeArgument, up to maxCode of mcp.call_journal, 16 KB, cut past it with "…"; ""
+    //!   if none), "started" (ms since 1970), "took" (ms), "state" ("running", "done", "failed", "cancelled"),
+    //!   "error", "task" (of a call that became a task of MCP: "running", "waiting" for the client till "keptUntil"
+    //!   (ms since 1970), "fetched"; else "none")}]; "[]" while no server runs
+    string journalJson();
 
     //! @brief Ends the session `number` (it says so once it ended)
     //! @returns false if no such session goes on

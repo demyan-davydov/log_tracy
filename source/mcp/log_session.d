@@ -20,6 +20,7 @@ import mcp.store_thread : StoreThread;
 import mcp.running_calls : CallObserver, StartCall;
 import mcp.session : McpSession, MessageSink, ServerInfo;
 import mcp.session_status : SessionStatus;
+import mcp.work_journal : WorkJournal;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 
@@ -123,7 +124,7 @@ final class LogSession
             ~ investigationTools(logs, investigations);
         // The tasks of MCP the calls become are the session's: a session ends them with it
         _session = new McpSession(server.info, tools, sink, new RunningCalls(new McpTasks(server.tasks), startCall,
-            status !is null ? new StatusCalls(status, tools) : null), _key);
+            new JournalCalls(work.journal, status, tools)), _key);
     }
 
     //! @brief Handles one message received; on one thread, in order
@@ -138,9 +139,9 @@ final class LogSession
         return _session.keepsWork(now);
     }
 
-    // The calls of the session to its status: the text of the arguments is made on the
-    // thread of the call
-    private static final class StatusCalls : CallObserver
+    // The calls of the session to the journal of the server and to its status, if kept: the text of the arguments is
+    // made on the thread of the call
+    private static final class JournalCalls : CallObserver
     {
         import mcp.call_journal : CallState, InvestigationStep;
         import mcp.session : Tool;
@@ -152,12 +153,14 @@ final class LogSession
             InvestigationStep step; // Tool.investigationStep
         }
 
-        private SessionStatus _status;
+        private WorkJournal _journal;
+        private SessionStatus _status; // null: none
         private InvestigationOfCalls[string] _investigations; // by the name of the tool: those of an investigation only
         private string[string] _codeArguments; // Tool.codeArgument by the name of the tool: those that run code only
 
-        this(SessionStatus status, const Tool[] tools)
+        this(WorkJournal journal, SessionStatus status, const Tool[] tools)
         {
+            _journal = journal;
             _status = status;
             foreach (ref tool; tools)
             {
@@ -168,20 +171,34 @@ final class LogSession
             }
         }
 
-        void callStarted(string key, string tool, const JSONValue arguments)
+        void callStarted(string key, string tool, string client, const JSONValue arguments)
         {
             import mcp.call_journal : callArguments;
 
             const investigation = tool in _investigations; // what the tool says of its investigation (Tool.investigationArgument, investigationStep)
             const codeArgument = tool in _codeArguments;
-            _status.callStarted(key, tool, callArguments(arguments, investigation !is null ? investigation.argument : null,
-                    codeArgument !is null ? *codeArgument : null),
+            _journal.started(key, tool, client, callArguments(arguments, investigation !is null
+                    ? investigation.argument : null, codeArgument !is null ? *codeArgument : null),
                 investigation !is null ? investigation.step : InvestigationStep.none);
+            if (_status !is null)
+                _status.callStarted(key);
         }
 
         void callEnded(string key, CallState state, string error)
         {
-            _status.callEnded(key, state, error);
+            _journal.ended(key, state, error);
+            if (_status !is null)
+                _status.callEnded(key);
+        }
+
+        void callBecameTask(string key)
+        {
+            _journal.becameTask(key);
+        }
+
+        void taskFetched(string key)
+        {
+            _journal.taskFetched(key);
         }
     }
 
@@ -527,7 +544,8 @@ unittest
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
         ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}}}`);
     const log = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["logId"].integer;
-    assert(work.heldLogs == [SessionLog(cast(uint) log, path)] && heldChanged > 0, "the log held, told");
+    assert(work.heldLogs == [SessionLog(cast(uint) log, path, [work.investigations.idOf("q")])] && heldChanged > 0,
+        "the log held by its investigation, told");
     assert(status.summary.calls == 0, "answered: no call runs");
 
     // A finding is of records loaded: under load the three lines may not be yet
@@ -551,8 +569,8 @@ unittest
         ~ ` "arguments": {"name": "q"}}}`);
     assert(work.heldLogs.length == 0, "let go with its investigation");
     assert(server.findings.list.length == 1, "a finding outlives its log");
-    const journal = status.summary.journal;
-    assert(journal.length == 4 && journal[1].tool == "run_script" && journal[1].code.canFind(`openLog`)
+    const journal = work.journal.entries;
+    assert(journal.length == 4 && journal[0].client == "claude-code 2.1" && journal[1].tool == "run_script" && journal[1].code.canFind(`openLog`)
         && !journal[1].arguments.canFind("script=")
         && journal[2].tool == "add_finding" && journal[3].tool == "close_investigation", "the journal of the calls");
     assert(journal[0].investigation == "q" && journal[1].investigation == "q" && journal[2].investigation.length == 0 && journal[3].investigation == "q"

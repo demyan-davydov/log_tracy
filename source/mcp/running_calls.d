@@ -25,10 +25,17 @@ interface CallObserver
 
     //! @param key - the call's own number, as text: one call each in the process (not the id of its request: a
     //!   request may take the id of one that became a task)
-    void callStarted(string key, string tool, const JSONValue arguments);
+    //! @param client - who called, as session.clientText names it; empty: a client without a name
+    void callStarted(string key, string tool, string client, const JSONValue arguments);
     //! @param error - what the answer of a failed call says; of a cancelled one too, if its tool failed (the tool
     //!   runs to its end, its answer is not sent)
     void callEnded(string key, CallState state, string error);
+    //! @brief The call `key` became a task of MCP: told before it ended, from the thread of the call or of the
+    //! alarms, maybe twice
+    void callBecameTask(string key);
+    //! @brief The client fetched the result of the task of the call `key` (tasks/get), once; from the thread of the
+    //! request
+    void taskFetched(string key);
 }
 
 //! What became of a call: where its answer goes, whether it was cancelled. A call starts `running`; each change is
@@ -197,12 +204,13 @@ final class RunningCalls
         return call;
     }
 
-    //! @brief Runs `call` (begin) apart: tells the observer of it (`tool`, `arguments` are for the observer alone),
+    //! @brief Runs `call` (begin) apart: tells the observer of it (`tool`, `client`, `arguments` are for the observer
+    //! alone),
     //! gets what it answers from `answer` and sends that where the fate of the call says; one that may become a task
     //! gets its time first. A call that couldn't start is counted out, cancelled
     //! @param answer - runs the tool and makes the answer of the call; an exception it throws is a bug: the call
     //!   ends with an internal error all the same (its task fails), and it goes on
-    void run(Call call, string tool, JSONValue arguments, CallOutcome delegate() answer)
+    void run(Call call, string tool, string client, JSONValue arguments, CallOutcome delegate() answer)
     {
         import core.atomic : cas;
 
@@ -219,7 +227,7 @@ final class RunningCalls
             scope (exit)
                 countOut(call); // whatever happens, an Error too: end() waits for it
             if (_observer !is null)
-                _observer.callStarted(call._number, tool, arguments);
+                _observer.callStarted(call._number, tool, client, arguments);
             CallOutcome outcome;
             Throwable broken;
             try
@@ -230,7 +238,10 @@ final class RunningCalls
                 outcome.error = CallError(ErrorCode.internalError, "Internal error of the server: " ~ e.msg);
                 outcome.failure = outcome.error.get.message;
             }
-            const cancelled = deliver(call, outcome);
+            bool toTask;
+            const cancelled = deliver(call, outcome, toTask);
+            if (_observer !is null && toTask)
+                _observer.callBecameTask(call._number); // before its end, whenever the alarm told it
             if (_observer !is null)
                 _observer.callEnded(call._number, cancelled ? CallState.cancelled : outcome.failure.length
                     ? CallState.failed : CallState.done, outcome.failure);
@@ -280,8 +291,9 @@ final class RunningCalls
         return _tasks.counts(now).kept != 0;
     }
 
-    // Sends what `call` answered where its fate says: @returns true if it was cancelled (nothing sent)
-    private bool deliver(Call call, ref const CallOutcome outcome)
+    // Sends what `call` answered where its fate says; `toTask`: it was a task then. @returns true if it was cancelled
+    // (nothing sent)
+    private bool deliver(Call call, ref const CallOutcome outcome, out bool toTask)
     {
         import core.atomic : atomicLoad, cas;
         import mcp.mcp_tasks : TaskEnd;
@@ -298,6 +310,7 @@ final class RunningCalls
             case CallFate.task:
                 if (!cas(&call._fate, CallFate.task, CallFate.answered))
                     continue; // its task was cancelled meanwhile
+                toTask = true;
                 if (outcome.error.isNull)
                     _tasks.end(call._taskId, TaskEnd.completed, outcome.result, MonoTime.currTime, Clock.currTime);
                 else
@@ -310,6 +323,7 @@ final class RunningCalls
             case CallFate.cancelled:
                 return true;
             case CallFate.taskCancelled:
+                toTask = true;
                 _tasks.end(call._taskId, TaskEnd.cancelled, JSONValue(null), MonoTime.currTime, Clock.currTime);
                 return true;
             case CallFate.answered:
@@ -333,7 +347,7 @@ final class RunningCalls
             const now = MonoTime.currTime;
             const id = _tasks.create(call._started, call._taskLimit, () nothrow {
                 cas(&call._fate, CallFate.task, CallFate.taskCancelled);
-            }, now, Clock.currTime);
+            }, now, Clock.currTime, () nothrow { tellFetched(call); });
             auto created = _tasks.get(id, now);
             call._taskId = id;
             bool became;
@@ -343,11 +357,26 @@ final class RunningCalls
                 return _tasks.drop(id); // it answered, or was cancelled, meanwhile
             synchronized (_lock)
                 call._key = null; // before the answer: the client may use the id again at once
+            if (_observer !is null)
+                _observer.callBecameTask(call._number); // the call may have ended meanwhile: run tells it too
             call._responder.becameTask(created);
         }
         catch (Exception)
         {
             // the answer of the task couldn't be sent: the transport is gone, the session ends with it
+        }
+    }
+
+    // The client fetched the result of the task of `call`: to the observer
+    private void tellFetched(Call call) nothrow
+    {
+        if (_observer is null)
+            return;
+        try
+            _observer.taskFetched(call._number);
+        catch (Exception)
+        {
+            // what the user sees of a task, not its answer: the client has its result all the same
         }
     }
 
@@ -410,7 +439,7 @@ unittest
     auto calls = new RunningCalls(new McpTasks, toDelegate(&inline), null, alarms);
     auto answers = new Answers;
     auto call = calls.begin("1", 1.minutes, answers.responder);
-    calls.run(call, "t", JSONValue(null), () => said("done"));
+    calls.run(call, "t", null, JSONValue(null), () => said("done"));
     assert(answers.results.length == 1 && answers.results[0]["content"][0]["text"].str == "done");
     assert(alarms.fire() == 1 && answers.results.length == 1 && answers.tasks.length == 0, "answered once");
     assert(calls.tasks.counts(MonoTime.currTime).running == 0, "no task made");
@@ -425,7 +454,7 @@ unittest
     auto calls = new RunningCalls(new McpTasks, toDelegate(&inline), null, alarms);
     auto answers = new Answers;
     auto call = calls.begin("1", 1.minutes, answers.responder);
-    calls.run(call, "t", JSONValue(null), () {
+    calls.run(call, "t", null, JSONValue(null), () {
         // the call runs long: its time passes while it runs, and another call takes the id of its request
         assert(call.whileAnswering({}), "it answers its request");
         assert(alarms.fire() == 1 && answers.tasks.length == 1, "answered by the task while it runs");
@@ -435,7 +464,7 @@ unittest
         assert(again !is null, "the id of its request is free");
         calls.cancel("1"); // of the new call: not of the task
         assert(!call.cancelled && again.cancelled);
-        calls.run(again, "t", JSONValue(null), () => said("again"));
+        calls.run(again, "t", null, JSONValue(null), () => said("again"));
         return said("long");
     });
     const task = answers.tasks[0];
@@ -453,10 +482,10 @@ unittest
     auto alarms = new ManualAlarms;
     auto calls = new RunningCalls(new McpTasks, toDelegate(&inline), null, alarms);
     auto answers = new Answers;
-    calls.run(calls.begin("1", Duration.zero, answers.responder), "t", JSONValue(null), () => said("short"));
+    calls.run(calls.begin("1", Duration.zero, answers.responder), "t", null, JSONValue(null), () => said("short"));
     assert(alarms.fire() == 0);
     auto call = calls.begin("2", 1.minutes, answers.responder);
-    calls.run(call, "t", JSONValue(null), () {
+    calls.run(call, "t", null, JSONValue(null), () {
         alarms.fire();
         CallOutcome outcome;
         outcome.error = CallError(ErrorCode.internalError, "broken");
@@ -480,16 +509,16 @@ unittest
         alarms);
     auto answers = new Answers;
     auto call = calls.begin("1", 1.minutes, answers.responder);
-    assertThrown(calls.run(call, "t", JSONValue(null), () => said("never")));
+    assertThrown(calls.run(call, "t", null, JSONValue(null), () => said("never")));
     assert(call.cancelled && !calls.keepsWork(MonoTime.currTime), "counted out: end() doesn't wait for it");
     assert(alarms.fire() == 1 && answers.tasks.length == 0 && answers.results.length == 0);
     auto again = calls.begin("1", Duration.zero, answers.responder);
     assert(again !is null, "the id of its request is free");
-    assertThrown(calls.run(again, "t", JSONValue(null), () => said("never"))); // run, as every call begun
+    assertThrown(calls.run(again, "t", null, JSONValue(null), () => said("never"))); // run, as every call begun
 
     alarms.failing = true; // no thread for the alarms either
     auto timeless = calls.begin("2", 1.minutes, answers.responder);
-    assertThrown(calls.run(timeless, "t", JSONValue(null), () => said("never")));
+    assertThrown(calls.run(timeless, "t", null, JSONValue(null), () => said("never")));
     assert(timeless.cancelled);
     calls.end(); // returns: nothing is waited for
 }
@@ -504,7 +533,7 @@ unittest
     auto alarms = new ManualAlarms;
     auto calls = new RunningCalls(new McpTasks, toDelegate(&inline), null, alarms);
     auto answers = new Answers;
-    assertThrown!Error(calls.run(calls.begin("1", 1.minutes, answers.responder), "t", JSONValue(null), () {
+    assertThrown!Error(calls.run(calls.begin("1", 1.minutes, answers.responder), "t", null, JSONValue(null), () {
         alarms.fire(); // it became a task
         throw new Error("a bug");
         return said("never"); // @suppress(dscanner.suspicious.unreachable)
@@ -512,7 +541,7 @@ unittest
     const task = calls.tasks.get(answers.tasks[0]["taskId"].str, MonoTime.currTime);
     assert(task["status"].str == "failed" && task["error"]["code"].integer == ErrorCode.internalError, task.toString);
 
-    assertThrown!Error(calls.run(calls.begin("2", 1.minutes, answers.responder), "t", JSONValue(null), () {
+    assertThrown!Error(calls.run(calls.begin("2", 1.minutes, answers.responder), "t", null, JSONValue(null), () {
         throw new Error("a bug");
         return said("never"); // @suppress(dscanner.suspicious.unreachable)
     }));
@@ -531,7 +560,7 @@ unittest
     {
         string[] started, ended;
 
-        void callStarted(string key, string tool, const JSONValue arguments)
+        void callStarted(string key, string tool, string client, const JSONValue arguments)
         {
             started ~= key;
         }
@@ -540,19 +569,76 @@ unittest
         {
             ended ~= key;
         }
+
+        void callBecameTask(string key)
+        {
+        }
+
+        void taskFetched(string key)
+        {
+        }
     }
 
     auto seen = new Seen;
     auto alarms = new ManualAlarms;
     auto calls = new RunningCalls(new McpTasks, toDelegate(&inline), seen, alarms);
     auto answers = new Answers;
-    calls.run(calls.begin("1", 1.minutes, answers.responder), "t", JSONValue(null), () {
+    calls.run(calls.begin("1", 1.minutes, answers.responder), "t", null, JSONValue(null), () {
         alarms.fire();
-        calls.run(calls.begin("1", Duration.zero, answers.responder), "t", JSONValue(null), () => said("again"));
+        calls.run(calls.begin("1", Duration.zero, answers.responder), "t", null, JSONValue(null), () => said("again"));
         return said("long");
     });
     assert(seen.started.length == 2 && seen.started[0] != seen.started[1], "two calls of request 1, two keys");
     assert(seen.ended == [seen.started[1], seen.started[0]]);
+}
+
+@("RunningCalls: the observer is told that a call became a task before it ended, and once its result was fetched")
+unittest
+{
+    import core.time : minutes;
+    import mcp.call_journal : CallState;
+    import std.conv : to;
+
+    static final class Seen : CallObserver
+    {
+        string[] told;
+
+        void callStarted(string key, string tool, string client, const JSONValue arguments)
+        {
+            told ~= "start " ~ client;
+        }
+
+        void callEnded(string key, CallState state, string error)
+        {
+            told ~= "end";
+        }
+
+        void callBecameTask(string key)
+        {
+            told ~= "task";
+        }
+
+        void taskFetched(string key)
+        {
+            told ~= "fetched";
+        }
+    }
+
+    auto seen = new Seen;
+    auto alarms = new ManualAlarms;
+    auto calls = new RunningCalls(new McpTasks, toDelegate(&inline), seen, alarms);
+    auto answers = new Answers;
+    calls.run(calls.begin("1", 1.minutes, answers.responder), "t", "codex 0.9", JSONValue(null), () {
+        alarms.fire();
+        return said("long");
+    });
+    calls.run(calls.begin("2", 1.minutes, answers.responder), "t", "codex 0.9", JSONValue(null), () => said("short"));
+    assert(seen.told == ["start codex 0.9", "task", "task", "end", "start codex 0.9", "end"], seen.told.to!string);
+    const taskId = answers.tasks[0]["taskId"].str;
+    calls.tasks.get(taskId, MonoTime.currTime);
+    calls.tasks.get(taskId, MonoTime.currTime);
+    assert(seen.told[$ - 1] == "fetched" && seen.told[$ - 2] == "end", "fetched once: " ~ seen.told.to!string);
+    calls.end();
 }
 
 @("RunningCalls: tasks/cancel reaches a task's call, notifications/cancelled doesn't; keepsWork till its end expires")
@@ -565,7 +651,7 @@ unittest
     auto calls = new RunningCalls(new McpTasks, toDelegate(&inline), null, alarms);
     auto answers = new Answers;
     auto call = calls.begin("1", 1.minutes, answers.responder);
-    calls.run(call, "t", JSONValue(null), () {
+    calls.run(call, "t", null, JSONValue(null), () {
         alarms.fire();
         assert(calls.keepsWork(MonoTime.currTime), "a call runs");
         calls.cancel("1");

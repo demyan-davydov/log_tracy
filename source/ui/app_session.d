@@ -1716,14 +1716,15 @@ final class AppSession
         return j.toString;
     }
 
-    /// The journal of the MCP session `number`, for its page: {"journal" (McpControl.journalJson)}
+    /// The journal of the calls of the MCP server, of every client, for the page of the session `number` till the
+    /// page shows it whole (docs/stories/mcp-stateless.md, 5d-2): {"journal" (McpControl.journalJson)}
     string mcpSessionJson(int number)
     {
         if (_mcp is null || number <= 0)
             return `{"journal": []}`;
         // The journal as McpControl writes it, not parsed and written again: with the code of its calls it is the
         // most of the answer (hundreds of KB), asked on each change of the session
-        return `{"journal": ` ~ _mcp.journalJson(number) ~ `}`;
+        return `{"journal": ` ~ _mcp.journalJson() ~ `}`;
     }
 
     /// The findings of the MCP server, of every session, for its page: [{"id", "path", "name" (of its tab), "records":
@@ -4941,9 +4942,19 @@ version (unittest)
             return `[{"id": 4, "path": "/logs/a.log"}]`;
         }
 
-        string journalJson(uint number)
+        string journalJson()
         {
-            return number == 1 ? `[{"id": 1, "tool": "search", "state": "done"}]` : "[]";
+            return `[{"id": 1, "tool": "search", "state": "done"}]`;
+        }
+
+        string investigationsJson()
+        {
+            return `{"investigations": [], "closed": [], "clients": []}`;
+        }
+
+        bool closeInvestigation(string name)
+        {
+            return false;
         }
 
         bool endSession(uint number)
@@ -5095,12 +5106,12 @@ unittest
         return all;
     }
 
-    assert(parseJSON(f.session.mcpSessionJson(1))["journal"].array[0]["tool"].str == "search", "the journal of the session");
+    assert(parseJSON(f.session.mcpSessionJson(1))["journal"].array[0]["tool"].str == "search", "the journal of the server");
     const second = parseJSON(f.session.mcpFindingsJson()).array[1];
     assert(second["id"].integer == 2 && second["path"].str == b && second["comment"].str == "there"
         && second["count"].integer == 5 && second["records"].array[1].array[0].integer == 7, second.toString);
     assert(jumps() == ["open", "open", "fileMissing", "fileChanged"], jumps().to!string);
-    assert(parseJSON(f.session.mcpSessionJson(2))["journal"].array.length == 0, "no such session");
+    assert(parseJSON(f.session.mcpSessionJson(0))["journal"].array.length == 0, "no session");
 
     f.session.takeScriptCalls();
     const opened = parseJSON(f.session.goToMcpFinding(2));

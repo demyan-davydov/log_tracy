@@ -1,9 +1,10 @@
-//! The journal of the calls of a session (docs/stories/mcp.md, «Этап 10»): the last calls of
-//! tools, each with a short text of its arguments, the investigation of run_script it is of (apart from
-//! the text: the window groups the calls of an investigation, docs/stories/scripts.md), when it started, how
-//! long it took and how it ended, and the code it ran (of run_script: up to maxCode, cut past it); the oldest go a
-//! batch at a time once it is full (CallJournal.capacity). What the user reads to see how the model came to what it
-//! found. Plain data, not thread-safe: SessionStatus keeps it under its leaf lock.
+//! The journal of the calls of a server (docs/stories/mcp.md, «Этап 10»; docs/stories/mcp-stateless.md, 5d): the last
+//! calls of tools, each with the client that called, a short text of its arguments, the investigation it is of (apart
+//! from the text: the window shows the calls of an investigation, docs/stories/scripts.md), when it started, how
+//! long it took and how it ended, the code it ran (of run_script: up to maxCode, cut past it), and of a call that
+//! became a task of MCP whether its result waits for the client, till when, or was fetched; the oldest go a batch at
+//! a time once it is full (CallJournal.capacity). What the user reads to see how the model came to what it found.
+//! Plain data, not thread-safe: WorkJournal keeps it under its leaf lock.
 module mcp.call_journal;
 
 import core.time : Duration;
@@ -28,11 +29,21 @@ enum InvestigationStep : ubyte
     closes, /// it closed the investigation (close_investigation)
 }
 
+//! What became of the task of MCP a call became (CallEntry.task)
+enum CallTask : ubyte
+{
+    none, /// it never became one, or its task ended cancelled: no result is kept
+    running, /// a task, its call runs
+    waiting, /// its call ended, the result is kept for the client till CallEntry.keptUntil
+    fetched, /// the client fetched the result (tasks/get)
+}
+
 //! A call of a tool
 struct CallEntry
 {
     uint id; /// from 1, in the order the calls started
     string tool;
+    string client; /// the client that called, as clientText names it; empty: one without a name
     string investigation; /// the name of the investigation of run_script it is of (Tool.investigationArgument); empty: of none
     string arguments; /// short: argumentsText, without the investigation and the code
     SysTime started;
@@ -43,28 +54,39 @@ struct CallEntry
                        /// (cancelled, no error); none before and otherwise
     string code; /// the code it ran (Tool.codeArgument), its lines kept: up to maxCode (16 KB), cut past it with
                  /// "…" on a line of its own; empty: none
+    CallTask task;
+    SysTime keptUntil; /// for CallTask.waiting: when the result of its task expires
 }
 
-//! The last calls of a session, the oldest first
+//! The last calls of a server, the oldest first
 struct CallJournal
 {
     //! The most calls kept: a call past them takes the oldest off at once, down to `kept` with it. A batch, not one a
-    //! call: the window lays out the code under a call taken off the top anew (a tenth of a second for a full
-    //! journal), while one added at the end costs little
-    enum size_t capacity = 250;
-    enum size_t kept = 200; /// ditto
+    //! call: the window lays out the code under a call taken off the top anew, while one added at the end costs
+    //! little. Of every client of the server, so more than a session needed (trial values)
+    enum size_t capacity = 1000;
+    enum size_t kept = 800; /// ditto
 
     private CallEntry[] _entries; // the oldest first
     private uint _lastId;
-    private uint[string] _running; // ids by the key of their request
+    private uint[string] _running; // ids by the key of their call
     private InvestigationStep[uint] _steps; // of the calls running, by their ids: what each does to its investigation once done
+    private uint[string] _tasks; // ids of the calls that became tasks, by their keys, till their results are fetched
+    private Duration _taskKeep; // how long the result of a task is kept once its call ended (TaskSettings.keep)
 
-    //! @brief A call of `tool` with `arguments` (its investigation apart: callArguments) of the request `key` started
-    //!   at
-    //! `time`; `step`, what it does to its investigation if answered without an error (Tool.investigationStep)
-    void started(string key, string tool, in CallArguments arguments, InvestigationStep step, SysTime time)
+    //! @param taskKeep - how long the result of a task is kept once its call ended (TaskSettings.keep)
+    this(Duration taskKeep) pure nothrow @nogc @safe
     {
-        auto entry = CallEntry(++_lastId, tool, arguments.investigation, arguments.text, time);
+        _taskKeep = taskKeep;
+    }
+
+    //! @brief A call of `tool` by `client` (clientText; empty: none named) with `arguments` (its investigation apart:
+    //!   callArguments) started at `time`, `key` its own (RunningCalls: one call each in the process); `step`, what it
+    //!   does to its investigation if answered without an error (Tool.investigationStep)
+    void started(string key, string tool, in CallArguments arguments, InvestigationStep step, SysTime time,
+        string client = null)
+    {
+        auto entry = CallEntry(++_lastId, tool, client, arguments.investigation, arguments.text, time);
         entry.code = arguments.code;
         if (_entries.length == capacity)
             dropOldest(capacity + 1 - kept);
@@ -74,42 +96,70 @@ struct CallJournal
             _steps[entry.id] = step;
     }
 
-    //! @brief The call of the request `key` ended at `time` as `state` (`error`: why its tool
-    //! failed, also of one cancelled: McpSession tells it); nothing if no such call runs
+    //! @brief The call `key` ended at `time` as `state` (`error`: why its tool failed, also of one cancelled:
+    //! McpSession tells it); nothing if no such call runs. The result of its task, if it became one and was not
+    //! cancelled, waits for the client from then
     void ended(string key, CallState state, string error, SysTime time)
-    {
-        endedAs(key, state, error, time, true);
-    }
-
-    //! @brief Every call still running ends cancelled at `time`: the session ended. Whether their tools ran is not
-    //! known: none did its step
-    void endAll(SysTime time)
-    {
-        foreach (key; _running.keys)
-            endedAs(key, CallState.cancelled, null, time, false);
-    }
-
-    // ended; `toldByTool`: its tool ended (else the session did), so a cancelled one without an error ran
-    private void endedAs(string key, CallState state, string error, SysTime time, bool toldByTool)
     {
         const id = key in _running;
         if (id is null)
             return;
-        foreach (ref e; _entries)
-            if (e.id == *id)
+        if (auto e = entry(*id))
+        {
+            e.state = state;
+            e.took = time - e.started;
+            e.error = state == CallState.failed ? shortLine(error, 200) : null;
+            // A cancelled call was not answered, but its tool ran (McpSession runs it to its end)
+            const ran = state == CallState.done || (state == CallState.cancelled && !error.length);
+            if (ran)
+                if (const step = *id in _steps)
+                    e.investigationStep = *step;
+            if (e.task == CallTask.running)
             {
-                e.state = state;
-                e.took = time - e.started;
-                e.error = state == CallState.failed ? shortLine(error, 200) : null;
-                // A cancelled call was not answered, but its tool ran (McpSession runs it to its end)
-                const ran = state == CallState.done || (toldByTool && state == CallState.cancelled && !error.length);
-                if (ran)
-                    if (const step = *id in _steps)
-                        e.investigationStep = *step;
-                break;
+                e.task = state == CallState.cancelled ? CallTask.none : CallTask.waiting;
+                e.keptUntil = time + _taskKeep;
+                if (e.task == CallTask.none)
+                    _tasks.remove(key);
             }
+        }
         _steps.remove(*id);
         _running.remove(key);
+    }
+
+    //! @brief The call `key`, running, became a task of MCP; nothing if no such call runs
+    void becameTask(string key)
+    {
+        const id = key in _running;
+        if (id is null)
+            return;
+        if (auto e = entry(*id))
+        {
+            e.task = CallTask.running;
+            _tasks[key] = *id;
+        }
+    }
+
+    //! @brief The client fetched the result of the task of the call `key`; nothing if no such task waits
+    void taskFetched(string key)
+    {
+        const id = key in _tasks;
+        if (id is null)
+            return;
+        if (auto e = entry(*id))
+            if (e.task == CallTask.waiting)
+            {
+                e.task = CallTask.fetched;
+                _tasks.remove(key);
+            }
+    }
+
+    // The entry of the call `id`, null if gone
+    private CallEntry* entry(uint id) return
+    {
+        foreach (ref e; _entries)
+            if (e.id == id)
+                return &e;
+        return null;
     }
 
     //! @returns the calls kept, the oldest first
@@ -127,6 +177,9 @@ struct CallJournal
         foreach (key; _running.keys)
             if (_running[key] <= last)
                 _running.remove(key);
+        foreach (key; _tasks.keys)
+            if (_tasks[key] <= last)
+                _tasks.remove(key);
         _entries = _entries[count .. $].dup; // a copy: the slice would keep the calls gone in its memory
     }
 }
@@ -281,10 +334,35 @@ unittest
     assert(e[0].took == 30.msecs && e[0].error.length == 0);
     assert(e[1].state == CallState.failed && e[1].error == "no log with id 1 …");
     assert(e[2].state == CallState.running);
-    journal.endAll(t + 1.msecs);
-    assert(journal.entries[2].state == CallState.cancelled);
+    journal.ended("3", CallState.cancelled, null, t + 1.msecs);
     journal.ended("3", CallState.done, null, t); // ended already
     assert(journal.entries[2].state == CallState.cancelled);
+}
+
+@("CallJournal: the client of each call; a call that became a task waits for its client till the keep ends, then is fetched")
+unittest
+{
+    import core.time : minutes, msecs;
+    import std.datetime.systime : Clock;
+
+    auto journal = CallJournal(10.minutes);
+    const t = Clock.currTime;
+    journal.started("1", "run_script", CallArguments("a"), InvestigationStep.none, t, "claude-code 2.1");
+    journal.started("2", "run_script", CallArguments("a"), InvestigationStep.none, t);
+    journal.started("3", "run_script", CallArguments("a"), InvestigationStep.none, t);
+    journal.becameTask("1");
+    journal.becameTask("3");
+    assert(journal.entries[0].client == "claude-code 2.1" && journal.entries[1].client == "");
+    assert(journal.entries[0].task == CallTask.running && journal.entries[1].task == CallTask.none);
+    journal.taskFetched("1"); // running: nothing to fetch yet
+    journal.ended("1", CallState.done, null, t + 5.msecs);
+    journal.ended("3", CallState.cancelled, null, t + 5.msecs);
+    auto e = journal.entries;
+    assert(e[0].task == CallTask.waiting && e[0].keptUntil == t + 5.msecs + 10.minutes, "kept from its end");
+    assert(e[2].task == CallTask.none, "a task cancelled keeps no result");
+    journal.taskFetched("1");
+    journal.taskFetched("1");
+    assert(journal.entries[0].task == CallTask.fetched && journal._tasks.length == 0);
 }
 
 @("CallJournal: what a call does to its investigation is told once it ended done, not while it runs nor if it failed")
@@ -305,7 +383,7 @@ unittest
     assert(e[0].investigationStep == InvestigationStep.opens && e[1].investigationStep == InvestigationStep.none && e[2].investigationStep == InvestigationStep.closes);
 }
 
-@("CallJournal: a call cancelled whose tool ran without an error did its step; one ended by endAll did none")
+@("CallJournal: a call cancelled whose tool ran without an error did its step; one whose tool failed did none")
 unittest
 {
     import std.datetime.systime : Clock;
@@ -314,12 +392,10 @@ unittest
     const t = Clock.currTime;
     journal.started("1", "create_investigation", CallArguments("a"), InvestigationStep.opens, t);
     journal.started("2", "create_investigation", CallArguments("b"), InvestigationStep.opens, t);
-    journal.started("3", "close_investigation", CallArguments("a"), InvestigationStep.closes, t);
     journal.ended("1", CallState.cancelled, null, t); // the answer not sent: the investigation was made
     journal.ended("2", CallState.cancelled, "the name is taken", t);
-    journal.endAll(t); // the session ended: whether its tool ran is not known
     const e = journal.entries;
-    assert(e[0].investigationStep == InvestigationStep.opens && e[1].investigationStep == InvestigationStep.none && e[2].investigationStep == InvestigationStep.none,
+    assert(e[0].investigationStep == InvestigationStep.opens && e[1].investigationStep == InvestigationStep.none,
         "the step of a tool that ran without an error, answered or not");
 }
 

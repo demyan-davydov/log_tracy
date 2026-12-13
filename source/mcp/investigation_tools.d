@@ -136,13 +136,17 @@ private ToolResult createInvestigation(Investigations investigations, const JSON
     import std.format : format;
 
     auto args = Arguments(arguments, ["name", "goal"]);
+    // Asked before: the creation forgets the name closed. A creation between the two by another client is told as
+    // this one
+    const userClosed = investigations.closedByUser(args.text("name"));
     const made = investigations.create(args.text("name"), args.text("goal"), caller);
     const name = quoted(made.name);
     JSONValue data = ["name": JSONValue(made.name), "goal": JSONValue(made.goal),
         "created": JSONValue(wallTimeText(made.created))];
+    const note = userClosed ? format!"\nThe user closed investigation %s in Log Tracy before: check that the user wants it again"(name) : "";
     return notedResult(format!"Investigation %s created: %s"(name, made.goal), "",
         format!"\nRun programs in it: run_script with investigation %s; what a program keeps for the next is a field of it, investigation.<name>"(
-            name), data);
+            name) ~ note, data);
 }
 
 // The answer of list_investigations
@@ -629,6 +633,24 @@ unittest
     assert(x.investigations.names == ["boot"]);
     assert(errorOf({ x.call("create_investigation", `{"name": "boot", "goal": "another"}`); }).canFind("taken"));
     assert(errorOf({ x.call("create_investigation", `{"name": "net"}`); }).canFind("goal"));
+}
+
+@("create_investigation: of a name the user closed, the answer asks to check that the user wants it again")
+unittest
+{
+    import mcp.investigations : ClosedBy;
+
+    auto x = Fixture.make("create_user_closed");
+    scope (exit)
+        x.f.close();
+    x.call("create_investigation", `{"name": "boot", "goal": "why the ECU restarts"}`);
+    x.investigations.close("boot", ClosedBy.user);
+    const again = x.call("create_investigation", `{"name": "boot", "goal": "why the ECU restarts"}`);
+    assert(!again.isError && again.text.canFind("The user closed investigation \"boot\" in Log Tracy before")
+        && again.text.canFind("check that the user wants it"), again.text);
+    x.investigations.close("boot");
+    assert(!x.call("create_investigation", `{"name": "boot", "goal": "g"}`).text.canFind("The user closed"),
+        "closed by the model: no note");
 }
 
 @("list_investigations: none says how to create one; each investigation with its goal, times and fields, the weight of all")

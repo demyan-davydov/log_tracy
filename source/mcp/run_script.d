@@ -449,9 +449,10 @@ package final class ScriptRunner
         // Its time from now: it is admitted, the waits for the turns of its scans count
         // The limits of the passes are the stop's: null as `grown` below lifts them (the engine keeps none)
         // Each asks the other: the stop whether the logs need their room, the logs whether to stop a wait
+        // It stops as its call is cancelled, the server stops, or the user closes its investigation
         ScriptLogs scriptLogs;
-        auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing, null, _settings.limits,
-            () => scriptLogs !is null && scriptLogs.yields);
+        auto stop = new ScriptStop(_settings.time, () => cancelled() || _scans.finishing || investigation.stopped,
+            null, _settings.limits, () => scriptLogs !is null && scriptLogs.yields);
         scriptLogs = new ScriptLogs(_logs, investigation.id, investigation.zones, () => stop.requested, _home, _scans);
         scope (exit)
             scriptLogs.close();
@@ -478,6 +479,12 @@ package final class ScriptRunner
         const outcome = runScript(script, host, _settings.limits);
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
             throw new ToolError("the server is stopping: the program was cancelled");
+        if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && investigation.stopped)
+        {
+            import mcp.investigations : userClosedText;
+
+            throw new ToolError(userClosedText(investigation.name));
+        }
         const shape = AnswerShape(rows, maxChars, _settings.budget, _zone);
         if (outcome.ok)
             scriptLogs.leaseAgain(); // those a wait let go, for their records to be printed
@@ -1156,6 +1163,27 @@ unittest
     assert(result.text.canFind("more than 10 groups in one pass"), result.text);
     f.settings.limits.passGroups = 100;
     assert(!f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`)).isError);
+}
+
+@("run_script: a program of an investigation the user closed stops, its call told the user's words")
+unittest
+{
+    import mcp.investigations : ClosedBy;
+    import mcp.tool_testing : errorOf;
+
+    auto f = Fixture.make("user_closed");
+    scope (exit)
+        f.close();
+    bool closed;
+    const error = errorOf({
+        f.call(Fixture.program("for (;;);"), () {
+            if (!closed) // asked as the program runs: the user closes its investigation then
+                closed = f.investigations.close("t", ClosedBy.user).found;
+            return false;
+        });
+    });
+    assert(closed && error == `The user closed investigation "t" in Log Tracy and stopped its program. Do not create it`
+        ~ ` again or go on with its question unless the user asks you to`, error);
 }
 
 @("run_script: a program cancelled with its call stops")

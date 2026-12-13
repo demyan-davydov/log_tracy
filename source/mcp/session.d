@@ -496,7 +496,7 @@ final class McpSession
         context._request = id;
         context._caller = meta.stateless ? Caller(ClientInfo(meta.clientName, meta.clientVersion)) : Caller(client, _key);
         const stateless = meta.stateless;
-        _calls.run(call, tool.name, arguments, () {
+        _calls.run(call, tool.name, clientText(context._caller.client), arguments, () {
             import mcp.request_meta : markComplete;
 
             CallOutcome outcome;
@@ -1188,7 +1188,7 @@ unittest
         string[] keys;
         Collector sink;
 
-        void callStarted(string key, string tool, const JSONValue arguments)
+        void callStarted(string key, string tool, string client, const JSONValue arguments)
         {
             synchronized (this)
                 told ~= "start " ~ name(key) ~ " " ~ tool ~ " " ~ arguments.toString ~ " answers "
@@ -1199,6 +1199,14 @@ unittest
         {
             synchronized (this)
                 told ~= "end " ~ name(key) ~ " " ~ state.to!string ~ (error.length ? " " ~ error : "");
+        }
+
+        void callBecameTask(string key)
+        {
+        }
+
+        void taskFetched(string key)
+        {
         }
 
         private string name(string key)

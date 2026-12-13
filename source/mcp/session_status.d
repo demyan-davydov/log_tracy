@@ -1,12 +1,13 @@
 //! SessionStatus: what the user sees of one MCP session (docs/stories/mcp.md, «MCP в окне:
-//! план»): its client, when it started, how many calls run and the journal of its calls, whether and why it ended.
-//! The logs and the findings are of the server, not of a session (mcp/shared_work, LogServer.findings). The session updates it as it goes, from the
+//! план»): its client, when it started, how many calls run, whether and why it ended. The journal of the calls, the
+//! logs and the findings are of the server, not of a session (mcp/work_journal, mcp/shared_work, LogServer.findings).
+//! The session updates it as it goes, from the
 //! threads of its calls; the window reads only it (SessionSummary), never the session: its own
 //! locks may be held while it waits for the window's thread. Its lock is a leaf: nothing is
 //! called under it but `changed`, which only marks that something changed.
 module mcp.session_status;
 
-import mcp.call_journal : CallArguments, CallEntry, CallJournal, CallState, InvestigationStep;
+import mcp.investigation_id : InvestigationId;
 import std.datetime.systime : SysTime;
 
 //! Why a session ended
@@ -25,6 +26,7 @@ struct SessionLog
 {
     uint id;
     string path; // shown: of a file sent in a log, "attachment 4 of log 3" (its file is a copy in the temp folder)
+    const(InvestigationId)[] owners; // the investigations that hold it
 }
 
 //! What is seen of a session at one moment
@@ -35,7 +37,6 @@ struct SessionSummary
     string clientVersion;
     SysTime started;
     size_t calls; /// of tools, running now
-    const(CallEntry)[] journal; /// the last calls, the oldest first
     SessionEnd end;
 }
 
@@ -46,8 +47,7 @@ final class SessionStatus
 
     private Mutex _lock;
     private SessionSummary _summary;
-    private bool[string] _calls; // running, by the text of the id of their request
-    private CallJournal _journal;
+    private bool[string] _calls; // running, by their keys (CallObserver)
     private void delegate() nothrow _changed;
 
     //! @param changed - told after each change, from the thread that made it; null: none
@@ -66,7 +66,6 @@ final class SessionStatus
         {
             auto copy = _summary;
             copy.calls = _calls.length;
-            copy.journal = _journal.entries;
             return copy;
         }
     }
@@ -77,45 +76,30 @@ final class SessionStatus
         update({ _summary.client = name; _summary.clientVersion = version_; });
     }
 
-    //! @brief A call of `tool`, of the request `key`, started with `arguments` (call_journal.callArguments: its
-    //!   investigation
-    //! apart); `step`, what it does to its investigation once answered without an error
-    void callStarted(string key, string tool, in CallArguments arguments, InvestigationStep step = InvestigationStep.none)
+    //! @brief The call `key` (CallObserver) started
+    void callStarted(string key)
     {
-        import std.datetime.systime : Clock;
-
-        const now = Clock.currTime;
-        update({ _calls[key] = true; _journal.started(key, tool, arguments, step, now); });
+        update({ _calls[key] = true; });
     }
 
-    //! @brief The call of the request `key` ended as `state` (`error`: why it failed)
-    void callEnded(string key, CallState state, string error)
+    //! @brief The call `key` ended
+    void callEnded(string key)
     {
-        import std.datetime.systime : Clock;
-
-        const now = Clock.currTime;
         synchronized (_lock)
-        {
             if (_calls.remove(key) is false)
                 return;
-            _journal.ended(key, state, error, now);
-        }
         tell();
     }
 
     //! @brief It ended for `why`: the first reason told stays; no call runs any more
     void ended(SessionEnd why)
     {
-        import std.datetime.systime : Clock;
-
-        const now = Clock.currTime;
         synchronized (_lock)
         {
             if (_summary.end != SessionEnd.none)
                 return;
             _summary.end = why;
             _calls = null;
-            _journal.endAll(now);
         }
         tell();
     }
@@ -134,7 +118,7 @@ final class SessionStatus
     }
 }
 
-@("SessionStatus: the client, the calls running until answered; each change told")
+@("SessionStatus: the client, the calls running until they end; each change told")
 unittest
 {
     import std.datetime.systime : Clock;
@@ -142,30 +126,25 @@ unittest
     int told;
     auto status = new SessionStatus(3, Clock.currTime, () nothrow { ++told; });
     status.client("claude-code", "2.1");
-    status.callStarted("1", "run_script", CallArguments("a", "limit=5", "return 1;"));
-    status.callStarted("2", "run_script", CallArguments("b"));
-    status.callEnded("7", CallState.done, null); // no such call
-    status.callEnded("1", CallState.failed, "no file /logs/a.dlt");
+    status.callStarted("1");
+    status.callStarted("2");
+    status.callEnded("7"); // no such call
+    status.callEnded("1");
     const s = status.summary();
     assert(s.number == 3 && s.client == "claude-code" && s.clientVersion == "2.1");
     assert(s.calls == 1, "one still runs");
     assert(s.end == SessionEnd.none);
-    assert(s.journal.length == 2 && s.journal[0].tool == "run_script" && s.journal[0].state == CallState.failed
-        && s.journal[0].error == "no file /logs/a.dlt" && s.journal[0].investigation == "a" && s.journal[1].investigation == "b"
-        && s.journal[0].arguments == "limit=5" && s.journal[0].code == "return 1;"
-        && s.journal[1].state == CallState.running, "the journal");
     assert(told == 4, "every change, not the end of no call");
 }
 
-@("SessionStatus: the first reason of its end stays; its calls end with it")
+@("SessionStatus: the first reason of its end stays; no call runs after")
 unittest
 {
     import std.datetime.systime : Clock;
 
     auto status = new SessionStatus(1, Clock.currTime);
-    status.callStarted("1", "list_tabs", CallArguments.init);
+    status.callStarted("1");
     status.ended(SessionEnd.user);
     status.ended(SessionEnd.server); // the server stopped after
     assert(status.summary.end == SessionEnd.user && status.summary.calls == 0);
-    assert(status.summary.journal[0].state == CallState.cancelled, "its calls ended with it");
 }

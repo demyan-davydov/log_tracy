@@ -59,6 +59,7 @@ final class McpTasks
         JSONValue answer; // of an ended one: the result (completed) or the error (failed)
         MonoTime endedAt;
         bool fetched; // tasks/get gave its end
+        void delegate() nothrow onFetched; // told once it is; null: none
 
         bool ended() const pure nothrow @nogc
         {
@@ -82,8 +83,10 @@ final class McpTasks
     //! @param started - when the call started; `limit` - the longest it runs from then (Tool.taskLimit)
     //! @param cancel - cancels the call (tasks/cancel)
     //! @param now, wall - the time it becomes a task, on the clock of the process and the wall clock
+    //! @param fetched - told once tasks/get gave its end, out of the lock; null: none
     //! @returns its taskId, a secret nobody can guess: tasks/get answers it at once
-    string create(MonoTime started, Duration limit, void delegate() nothrow cancel, MonoTime now, SysTime wall)
+    string create(MonoTime started, Duration limit, void delegate() nothrow cancel, MonoTime now, SysTime wall,
+        void delegate() nothrow fetched = null)
     {
         import utils.secure_random : secureRandomId;
 
@@ -93,6 +96,7 @@ final class McpTasks
         task.created = now;
         task.createdAt = task.updatedAt = wall;
         task.cancel = cancel;
+        task.onFetched = fetched;
         const id = secureRandomId();
         synchronized (_lock)
             _tasks[id] = task;
@@ -100,17 +104,25 @@ final class McpTasks
     }
 
     //! @returns the task `id` at `now` as a result of MCP (its fields; with its result, its error once ended), without
-    //!   resultType; marks an ended one fetched
+    //!   resultType; marks an ended one fetched (told to its `fetched` the first time)
     //! @throws RequestError (invalidParams) for a task it doesn't know: never made, or expired, or of a session ended
     JSONValue get(string id, MonoTime now)
     {
+        void delegate() nothrow tell;
+        JSONValue fields;
         synchronized (_lock)
         {
             auto task = found(id, now);
-            if (task.ended)
+            if (task.ended && !task.fetched)
+            {
                 task.fetched = true;
-            return fieldsOf(id, *task, now);
+                tell = task.onFetched;
+            }
+            fields = fieldsOf(id, *task, now);
         }
+        if (tell !is null)
+            tell();
+        return fields;
     }
 
     //! @brief Cancels the call of the task `id` (tasks/cancel): it ends as it can, most often cancelled; an ended

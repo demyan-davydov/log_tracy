@@ -815,7 +815,7 @@ final class InvestigationLogs
                 catch (Exception)
                 {
                 }
-            logs ~= SessionLog(entry.hold.docId.toInt, name);
+            logs ~= SessionLog(entry.hold.docId.toInt, name, entry.owners.dup);
         }
         onChanged(logs);
     }
@@ -1706,7 +1706,7 @@ unittest
     logs.release(investigationA, "a");
     assert(store.holders(tab.docId) == 1 && told.length == 0);
     logs.take(id, investigationB); // taken again
-    assert(store.holders(tab.docId) == 2 && told.length == 1);
+    assert(store.holders(tab.docId) == 2 && told.length == 1 && told[0].owners == [investigationB], "with its owner");
     logs.closeAll();
 }
 

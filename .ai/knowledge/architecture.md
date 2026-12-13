@@ -629,13 +629,17 @@ ptable  ←  ptable_text  ←  ui
   once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
   window's `DocumentStore` (a log an agent holds without a tab gets the tab when the user opens it:
   `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. What the user sees of a
-  session is its `mcp/session_status.SessionStatus` (client, calls running, the journal
-  of its calls, why it ended; the logs held and the findings are of the server: `SharedWork.heldLogs`,
-  `LogServer.findings`, one subscriber each, `WindowMcpHost`), kept up to date by `LogSession` from the threads
-  of its calls under a leaf lock: `RunningCalls` tells a `CallObserver` of each call, by the call's own number, on the
-  call's thread (started before the tool runs, ended done, failed or cancelled), the journal
-  is `mcp/call_journal.CallJournal` (the last 200 to 250 calls: past 250 the oldest go at once, down to 200, so the window lays out its top anew once
-  in 50 calls; the arguments as a short line by
+  session is its `mcp/session_status.SessionStatus` (client, calls running, why it ended; the journal of the calls,
+  the logs held and the findings are of the server: `SharedWork.journal`, `SharedWork.heldLogs` with the
+  investigations that hold each, `LogServer.findings`, one subscriber each, `WindowMcpHost`), kept up to date by
+  `LogSession` from the threads of its calls under a leaf lock: `RunningCalls` tells a `CallObserver` of each call, by
+  the call's own number, on the call's thread (started before the tool runs, with its client, `clientText`; became a
+  task of MCP, maybe twice, always before it ended; ended done, failed or cancelled; its task's result fetched, once,
+  told by `McpTasks.get` out of its lock). The journal is `mcp/work_journal.WorkJournal` of the server (its leaf lock,
+  the clients with the time of their last call for the page) over `mcp/call_journal.CallJournal` (a new one each start
+  of a server; the last 800 to 1000 calls of every client: past 1000 the oldest go at once, down to 800, so the window
+  lays out its top anew once in 200 calls; a call that became a task waits for its client till `keptUntil`, then
+  is fetched; the arguments as a short line by
   `argumentsText`; the investigation of run_script a call is of apart, `callArguments`, by the argument its
   `Tool.investigationArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
   shown under its row), and what a call answered without an error did to it, `Tool.investigationStep`:
@@ -677,7 +681,13 @@ ptable  ←  ptable_text  ←  ui
   thread, since it takes the lock of the logs. The idle look of `McpServer` closes the investigations idle past
   `McpServerSettings.investigationIdle` too (`Investigations.closeIdle`, by `lastActivity`; one whose program runs is
   never idle); a name closed is remembered with why and when (`closedNames`, the last `maxClosedNames`) for the
-  answer to a call that names it. Locks: `add_finding` reads `InvestigationLogs`, then
+  answer to a call that names it. The user closes an investigation from the window (`McpServer.closeInvestigation`,
+  on a thread of its own: its logs let go wait for the store's thread; `ClosedBy.user`): its programs stop
+  (`InvestigationRun.stopped`, asked by the stop of run_script) and their calls answer `userClosedText`, a later call
+  naming it is told the same words, `create_investigation` of the name makes it with a note to check the user wants
+  it (`closedByUser`); there is no channel from the server into the model's conversation, so the server stops and
+  tells. The window reads `Investigations` (`list` and `closing` with the programs running, `closedNames`): its lock is
+  never held while a call waits for the window. Locks: `add_finding` reads `InvestigationLogs`, then
   adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
   `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne` outside its own
   lock.

@@ -52,7 +52,7 @@ final class McpServer
     private string[uint] _ids; // of the transport, of the sessions that go on, by number
     private LogSession[uint] _live; // the sessions that go on, by number
     private uint _next; // the number of the next session
-    private Thread[] _ending; // ending sessions the user ended: joined by stop()
+    private Thread[] _ending; // what the user asked done apart (apart): joined by stop()
 
     //! @brief Listens on the port of `settings` of 127.0.0.1
     //! @param server - the store, its thread, the documents, the agent scans of the sessions
@@ -153,14 +153,36 @@ final class McpServer
             id = *found;
         }
         auto http = _http;
-        auto ending = new Thread({ http.end(id); });
+        return apart({ http.end(id); });
+    }
+
+    //! @brief Closes the investigation `name` as the user asks (ClosedBy.user: its programs stop), on a thread of its
+    //! own (its logs let go wait for the store's thread, maybe the caller's): returns at once
+    //! @returns false once the server stops
+    bool closeInvestigation(string name)
+    {
+        import mcp.investigations : ClosedBy;
+
+        auto investigations = _work.investigations;
+        return apart({
+            try
+                investigations.close(name, ClosedBy.user);
+            catch (Exception e)
+                say("investigation " ~ name ~ " can't be closed: " ~ e.msg);
+        });
+    }
+
+    // Runs `work` the user asked for on a thread of its own, joined by stop(): @returns false once stopping (none run)
+    private bool apart(void delegate() work)
+    {
+        auto thread = new Thread(work);
         synchronized (_lock)
         {
             if (_stopping)
-                return false; // stop() ends it
-            _ending ~= ending;
+                return false; // stop() ends what it would
+            _ending ~= thread;
         }
-        ending.start();
+        thread.start();
         return true;
     }
 
@@ -415,6 +437,28 @@ unittest
     while (t.work.investigations.names.length && MonoTime.currTime < deadline)
         Thread.sleep(5.msecs);
     assert(t.work.investigations.names.length == 0 && t.work.investigations.closedNames[0].by == ClosedBy.idle);
+}
+
+@("McpServer: the user closes an investigation on a thread of its own, closed by the user; none after it stopped")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : MonoTime;
+    import mcp.investigations : ClosedBy;
+
+    auto t = TestServer.make(McpServerSettings(0));
+    scope (exit)
+        t.finish();
+    t.work.investigations.create("boot", "a goal");
+    t.server.start();
+    assert(t.server.closeInvestigation("boot"));
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (t.work.investigations.names.length && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    assert(t.work.investigations.closedNames[0].by == ClosedBy.user);
+    t.work.investigations.create("net", "a goal");
+    t.server.stop();
+    assert(!t.server.closeInvestigation("net") && t.work.investigations.names == ["net"], "stopped: none");
 }
 
 @("McpServer: the summaries of its sessions, from the number it starts at; the user ends one, an ended one is forgotten")

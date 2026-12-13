@@ -30,7 +30,29 @@ struct InvestigationRun
     InvestigationId id;
     string name;
     LogZones zones; //!< of the investigation, shared by its runs: a run reads them as they are now, and gives them as it saves
+    private shared(bool)* _stopped; // of the investigation: the user closed it (ClosedBy.user)
+
+    //! @returns true once the user closed its investigation: its program is to stop (userClosedText says why). Any
+    //!   thread
+    bool stopped() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return _stopped !is null && atomicLoad(*_stopped);
+    }
 }
+
+//! @returns what a call of the investigation `name` is answered once the user closed it and stopped its program
+string userClosedText(string name)
+{
+    import std.format : format;
+
+    return format!"The user closed investigation %s in Log Tracy and stopped its program. %s"(quoted(name),
+        userClosedAdvice);
+}
+
+// What the model is asked of an investigation the user closed
+private enum userClosedAdvice = "Do not create it again or go on with its question unless the user asks you to";
 
 //! An investigation as it is listed
 struct InvestigationInfo
@@ -45,6 +67,7 @@ struct InvestigationInfo
     //! when it was last made, named by a call (create, check, close_log) or a program of it ended: idle since
     //! (closeIdle), unless a program of it runs. Not lastCalled, the start of its last program the model is told
     MonoTime lastActivity;
+    size_t running; //!< its programs running now, as list and closing tell
 }
 
 //! Why an investigation was closed
@@ -53,6 +76,7 @@ enum ClosedBy
     model, //!< close_investigation
     idle, //!< no call for the limit (closeIdle)
     sessionEnded, //!< the legacy session that called it last ended (closeLastCalledBy)
+    user, //!< the user, in the window: its programs stopped (InvestigationRun.stopped)
 }
 
 //! A name of an investigation closed, remembered till one is made under it again (Investigations.closedNames)
@@ -188,6 +212,7 @@ final class Investigations
         LogZones zones;
         size_t running; // runs begun and not ended
         bool closed;
+        shared bool stopped; // the user closed it: its runs stop (InvestigationRun.stopped)
         uint[] closing; // its logs close_log let go while a run went on: let go as the last one ends
     }
 
@@ -357,7 +382,7 @@ final class Investigations
             throw missing(name);
         ++investigation.running;
         investigation.info.lastCalled = now;
-        return InvestigationRun(investigation.info.id, name, investigation.zones);
+        return InvestigationRun(investigation.info.id, name, investigation.zones, &investigation.stopped);
     }
 
     //! @brief Ends the run of `run` (begun by begin): the last run of an investigation closed meanwhile lets its name
@@ -438,6 +463,18 @@ final class Investigations
         return closed;
     }
 
+    //! @returns true if the name `name` is remembered closed by the user (ClosedBy.user): one made under it again is
+    //!   told so
+    bool closedByUser(string name)
+    {
+        import std.algorithm.searching : canFind;
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return _closedNames.canFind!(c => c.name == name && c.by == ClosedBy.user);
+    }
+
     //! @returns the names closed remembered, the oldest first (at most maxClosedNames): forgotten as one is made
     //!   under it again
     ClosedName[] closedNames()
@@ -466,6 +503,12 @@ final class Investigations
             record.when = now;
             remember(record);
             investigation.closed = true;
+            if (record.by == ClosedBy.user)
+            {
+                import core.atomic : atomicStore;
+
+                atomicStore(investigation.stopped, true);
+            }
             closed.found = true;
             closed.id = investigation.info.id;
             closed.logsAfterRun = investigation.running > 0;
@@ -518,7 +561,7 @@ final class Investigations
         InvestigationInfo[] found;
         foreach (investigation; _investigations)
             if (!investigation.closed)
-                found ~= investigation.info;
+                found ~= infoOf(investigation);
         return found;
     }
 
@@ -532,7 +575,7 @@ final class Investigations
         InvestigationInfo[] found;
         foreach (investigation; _investigations)
             if (investigation.closed) // one closed stays only while a run of it goes on (close, end)
-                found ~= investigation.info;
+                found ~= infoOf(investigation);
         return found;
     }
 
@@ -543,6 +586,14 @@ final class Investigations
         scope (exit)
             _lock.unlock();
         return openNames;
+    }
+
+    // The info of `investigation` as listed, with its runs now. Under the lock
+    private static InvestigationInfo infoOf(Investigation investigation)
+    {
+        auto info = investigation.info;
+        info.running = investigation.running;
+        return info;
     }
 
     // The investigation `name` not closed; null if none. Under the lock
@@ -574,7 +625,10 @@ final class Investigations
         const names = openNames;
         const others = names.length ? format!"the investigations: %s"(quotedNames(names)) : "no investigation now";
         foreach_reverse (ref c; _closedNames)
-            if (c.name == name)
+            if (c.name == name && c.by == ClosedBy.user)
+                return new ToolError(format!"The user closed investigation %s in Log Tracy at %s. %s; %s"(quoted(name),
+                    wallTimeText(c.when), userClosedAdvice, others));
+            else if (c.name == name)
             {
                 const why = c.by == ClosedBy.model ? "by close_investigation"
                     : c.by == ClosedBy.idle ? "after " ~ minutesText(c.idle) ~ " without a call"
@@ -776,6 +830,28 @@ unittest
     }
     assert(f.investigations.closedNames.length == maxClosedNames && f.investigations.closedNames[0].name == "n5",
         "the oldest forgotten first");
+}
+
+@("Investigations: closed by the user, its runs are stopped; a later call is told the user's words, a creation that the user closed it")
+unittest
+{
+    auto f = Fixture.make();
+    f.investigations.create("boot", "a goal");
+    f.investigations.create("net", "a goal");
+    auto run = f.investigations.begin("boot");
+    auto other = f.investigations.begin("net");
+    assert(!run.stopped && f.investigations.list[0].running == 1, "a program of it runs");
+    const closed = f.investigations.close("boot", ClosedBy.user);
+    assert(closed.found && closed.logsAfterRun && run.stopped && !other.stopped, "its runs only");
+    assert(f.investigations.closing[0].name == "boot" && f.investigations.closing[0].running == 1);
+    const said = errorOf({ f.investigations.check("boot"); });
+    assert(said.canFind(`The user closed investigation "boot" in Log Tracy at 2026-12-11T10:00:00`)
+        && said.canFind("Do not create it again or go on with its question unless the user asks you to"), said);
+    assert(f.investigations.closedByUser("boot") && !f.investigations.closedByUser("net"));
+    f.investigations.end(run);
+    f.investigations.end(other);
+    f.investigations.create("boot", "made again");
+    assert(!f.investigations.closedByUser("boot"), "made again: forgotten");
 }
 
 @("Investigations.create: a name not allowed or taken, a goal empty or too long, are refused")

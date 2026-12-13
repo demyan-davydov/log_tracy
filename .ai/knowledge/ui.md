@@ -68,7 +68,8 @@ behaviour: `.ai/knowledge/sciter.md`.
   every panel (`markMcpTab`: the mark while the server runs). The logs the investigations hold and the findings are
   of the server, of every session: a block of their own above the sessions till the page shows the investigations
   (docs/stories/mcp-stateless.md, stage 5d); the logs come with `mcpState`, the findings from `backend.mcpFindings`
-  (the file of each is looked at). The session selected shows the journal of its calls (`backend.mcpSession`). Both
+  (the file of each is looked at). The session selected shows the journal of the calls of the server, of every client
+  (`backend.mcpSession`, till the page of 5d-2 shows it whole). Both
   are asked again on a change only while the page is shown,
   its size not 0: hidden, in `#mcp-park`, a page not selected or a collapsed panel, only `mcpState` is asked, and what
   it missed is asked and rendered once, by `sizechange` of its element: `HiddenUpdates`); the page is patched

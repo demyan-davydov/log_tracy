@@ -1,6 +1,6 @@
 //! SharedWork: what the sessions of one start of an MCP server share (docs/stories/mcp-stateless.md, stage 5): the
 //! investigations with their fields, the logs they hold (with the tabs of the user and the history of the ids of logs),
-//! the files sent in logs opened as logs. Made once by whoever starts the server (ui/mcp_window's WindowMcp,
+//! the files sent in logs opened as logs, the journal of the calls of every client (mcp/work_journal). Made once by whoever starts the server (ui/mcp_window's WindowMcp,
 //! mcp/headless) beside LogServer and given to each session (mcp/log_session); it ends with the server, once, in the
 //! order of docs/stories/mcp.md («Потоки: правила»): end. What the user sees of the logs held is kept here under a leaf
 //! lock (heldLogs), for the window to read: the locks of the logs may be held while a call waits for the window's
@@ -12,6 +12,7 @@ import mcp.investigations : Investigations;
 import mcp.log_session : LogServer;
 import mcp.logs : InvestigationLogs;
 import mcp.session_status : SessionLog;
+import mcp.work_journal : WorkJournal;
 
 //! @brief The work of the sessions of a server: made with it, ended with it (end)
 final class SharedWork
@@ -20,12 +21,13 @@ final class SharedWork
 
     private InvestigationLogs _logs;
     private Investigations _investigations;
+    private WorkJournal _journal;
     private Mutex _seen; // over _held: a leaf
     private const(SessionLog)[] _held;
     private void delegate() nothrow _changed;
 
-    //! @param changed - told that the logs held changed, from the thread that changed them: it only marks so (they
-    //!   are read later, heldLogs); null: none
+    //! @param changed - told that the logs held or the journal changed, from the thread that changed them: it only
+    //!   marks so (they are read later, heldLogs, journal); null: none
     this(LogServer server, void delegate() nothrow changed = null)
     {
         import core.atomic : atomicFetchAdd;
@@ -38,6 +40,7 @@ final class SharedWork
 
         _seen = new Mutex;
         _changed = changed;
+        _journal = new WorkJournal(server.tasks.keep, changed); // a server restarted starts another
         auto files = server.attachmentsRoot.length ? new AttachmentFiles(server.attachmentsRoot, thisProcessID,
             atomicFetchAdd(worksMade, 1)) : null;
         // Each part made here and given to those that use it: the store's thread and the history of the ids to the tabs
@@ -63,6 +66,12 @@ final class SharedWork
     Investigations investigations() pure nothrow @nogc
     {
         return _investigations;
+    }
+
+    //! @returns the journal of the calls of every session
+    WorkJournal journal() pure nothrow @nogc
+    {
+        return _journal;
     }
 
     //! @returns the logs held now, as the user sees them. Any thread, the window's too

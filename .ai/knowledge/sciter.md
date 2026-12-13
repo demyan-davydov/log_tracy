@@ -296,7 +296,7 @@ was removed with the move to 6.0.5.7.
 - `element.patch(JSX)` with `key` on the items of a list keeps what didn't change, its marks and handlers too
   (`McpPage.renderKept`); patching the same tree of 200 blocks of 3 KB takes ~4 ms. The layout after it is what
   costs: an item added at the end ~13 ms, one taken off the top ~130 ms (everything under it is laid out anew; the
-  backend's `CallJournal` drops its oldest calls a batch at a time, 50 of them).
+  backend's `CallJournal` drops its oldest calls a batch at a time, 200 of them).
 - A moved frameset splitter fires `statechange`. `sizechange` on a `th` fires when the column
   is widened by the rows (`th.on("sizechange", ...)`, non-bubbling).
 - `sizechange` reaches an element subscribed with `on("sizechange", ...)`; an
