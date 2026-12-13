@@ -14,7 +14,7 @@ import core.time : Duration, minutes, seconds;
 import log_script.script_result : ScriptResult;
 import log_script.script_limits : ScriptLimits;
 import mcp.agent_scans : AgentScans;
-import mcp.logs : SessionLogs;
+import mcp.logs : InvestigationLogs;
 import mcp.session : answerBudget;
 import log_script.script_run : ScriptOutcome;
 import mcp.script_answer : AnswerShape, Saving;
@@ -52,7 +52,7 @@ enum size_t maxValueChars = 20_000;
 //!   what its programs keep between calls in `investigations`: the investigations of the session, their fields and zones of files; `home`, the
 //!   folder ~/ of a path stands for (openLog, mcp/arguments.resolvePath). A call may become a task of MCP, for the
 //!   time of its turn and its program (Tool.taskLimit); its description tells how, by `tasks`: those of the session
-Tool runScriptTool(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
+Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
     Investigations investigations, string home, TaskSettings tasks)
 {
     import mcp.session : CallContext, ToolAnnotations;
@@ -370,7 +370,7 @@ package final class ScriptRunner
 {
     import utils.parallel_scan : ScanTurns;
 
-    private SessionLogs _logs;
+    private InvestigationLogs _logs;
     private AgentScans _scans;
     private immutable TimeZone _zone;
     private ScriptSettings _settings;
@@ -378,7 +378,7 @@ package final class ScriptRunner
 
     private string _home;
 
-    this(SessionLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, Investigations investigations,
+    this(InvestigationLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings, Investigations investigations,
         string home = null)
     {
         _home = home;

@@ -1,5 +1,5 @@
 //! ScriptLogs: the logs of one run of a program (mcp/run_script), opened for the engine as it
-//! asks for them (open: a log_algebra/evaluation.LogOpener over SessionLogs.lease), those the program opens
+//! asks for them (open: a log_algebra/evaluation.LogOpener over InvestigationLogs.lease), those the program opens
 //! (openPath, openById, and the files sent in a log opened as logs: openAttachment) held for the investigation of the
 //! run, the files sent in a log as the program lists them (AttachmentHost: their kinds by their first bytes, read a few
 //! at a time) and the tabs of the user as the program reads them (TabHost), each
@@ -11,7 +11,7 @@
 //! gave it (giveZone), noted for the investigation until run_script saves it (givenZones); whether the ring of a stream
 //! read needs its room back
 //! (yields, asked by the stop of the run from any thread). Its errors are of the engine (CoreException), told from the types of
-//! SessionLogs, never from their text. Used by the thread of the script while it runs, by the
+//! InvestigationLogs, never from their text. Used by the thread of the script while it runs, by the
 //! thread of the call after it; closed on every path (docs/stories/scripts.md, the plan of scripts, stage 2).
 module mcp.script_logs;
 
@@ -26,9 +26,9 @@ import mcp.log_zones : GivenZone, GivenZones, LogZones, utcText;
 import log_core.rule_filter : FilterSet;
 import log_script.script_attachments : AttachedFile, AttachmentHost;
 import log_script.script_tabs : TabHost, TabPart;
-import mcp.session_tabs : SessionTabs;
+import mcp.user_tabs : UserTabs;
 import mcp.log_texts : attachedData, attachedText;
-import mcp.logs : LogInfo, SessionLogs;
+import mcp.logs : LogInfo, InvestigationLogs;
 import mcp.investigation_id : InvestigationId;
 import utils.interval_set : Interval;
 import mcp.session : ToolResult;
@@ -89,7 +89,7 @@ final class ScriptLogs : TabHost, AttachmentHost
         const(Records)[] records;
     }
 
-    private SessionLogs _logs;
+    private InvestigationLogs _logs;
     private InvestigationId _investigation; // of the run: what it opens is held for it
     private LogZones _zones;
     private GivenZones _given; // the zones the program gave the files
@@ -111,7 +111,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! @param cancelled - of the call: stops a wait for the store's thread; null: never
     //! @param home - of the user, for a path starting with ~
     //! @param scans - bounds the runs waiting at once (AgentScans.waiting); null: no bound
-    this(SessionLogs logs, InvestigationId investigation, LogZones zones, bool delegate() cancelled = null, string home = null,
+    this(InvestigationLogs logs, InvestigationId investigation, LogZones zones, bool delegate() cancelled = null, string home = null,
         AgentScans scans = null)
     {
         _logs = logs;
@@ -138,7 +138,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     {
         import log_algebra.core_error : internalFault, logClosed;
         import mcp.logs : NoSuchLog;
-        import mcp.session_store : StoreRefused;
+        import mcp.store_access : StoreRefused;
 
         enum where = "logs"; // the evaluation names the operation that asked
         try
@@ -152,10 +152,10 @@ final class ScriptLogs : TabHost, AttachmentHost
     }
 
     // A store that didn't serve `where`, as the engine says it: cancelled, to run again if it was busy
-    private static Exception unserved(string where, imported!"mcp.session_store".StoreRefused e)
+    private static Exception unserved(string where, imported!"mcp.store_access".StoreRefused e)
     {
         import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
-        import mcp.session_store : StoreRefusal;
+        import mcp.store_access : StoreRefusal;
 
         return new CoreException(CoreError(CoreErrorKind.cancelled, where, e.msg,
             e.why == StoreRefusal.busy ? "run the program again in a moment" : null));
@@ -205,7 +205,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     }
 
     //! @brief Opens the log at `path` for a program (openLog), its format detected, or the format of the id `format`
-    //! (null: detected), held for the investigation of the run (SessionLogs.open)
+    //! (null: detected), held for the investigation of the run (InvestigationLogs.open)
     //! @throws CoreException: badArgument for a path that can't be opened, a format there is none of or past
     //!   maxOpenedByProgram logs; cancelled
     DocumentId openPath(string path, string format)
@@ -230,7 +230,7 @@ final class ScriptLogs : TabHost, AttachmentHost
         return info.id;
     }
 
-    //! @brief Takes the log `id` for a program (openLogById), held for the investigation of the run (SessionLogs.take);
+    //! @brief Takes the log `id` for a program (openLogById), held for the investigation of the run (InvestigationLogs.take);
     //!   the
     //! answer doesn't name it as opened: the model gave its id
     //! @throws CoreException: badArgument for an id it may not take, saying why; cancelled
@@ -246,25 +246,25 @@ final class ScriptLogs : TabHost, AttachmentHost
         return asked("filter", tabUsage, () => _logs.userTabs.rules(tab, _cancelled));
     }
 
-    //! The records selected in a tab, SessionTabs.intervalsLimit intervals at most (TabHost.selection)
+    //! The records selected in a tab, UserTabs.intervalsLimit intervals at most (TabHost.selection)
     TabPart selection(DocumentId tab)
     {
-        const part = asked("selectedIndexes", tabUsage, () => _logs.userTabs.selection(tab, SessionTabs.intervalsLimit,
+        const part = asked("selectedIndexes", tabUsage, () => _logs.userTabs.selection(tab, UserTabs.intervalsLimit,
             _cancelled));
         return TabPart(part.intervals, part.hasMore, part.count);
     }
 
-    //! The records anchored in a tab, SessionTabs.intervalsLimit intervals at most (TabHost.anchors)
+    //! The records anchored in a tab, UserTabs.intervalsLimit intervals at most (TabHost.anchors)
     TabPart anchors(DocumentId tab)
     {
         return intervalsOf(asked("anchorIndexes", tabUsage, () => _logs.userTabs.anchors(tab, _cancelled)),
-            SessionTabs.intervalsLimit);
+            UserTabs.intervalsLimit);
     }
 
     //! The record of the current row of a tab (TabHost.current)
     bool current(DocumentId tab, out size_t record)
     {
-        const part = asked("activeIndex", tabUsage, () => _logs.userTabs.selection(tab, SessionTabs.currentOnly, _cancelled));
+        const part = asked("activeIndex", tabUsage, () => _logs.userTabs.selection(tab, UserTabs.currentOnly, _cancelled));
         record = part.current;
         return part.hasCurrent;
     }
@@ -339,7 +339,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     }
 
     //! The file `file` sent in the log `log` opened as a log for the investigation of the run
-    //! (AttachmentHost.openAttachment, SessionLogs.openAttachedLog): named in the answer as a log the program opened,
+    //! (AttachmentHost.openAttachment, InvestigationLogs.openAttachedLog): named in the answer as a log the program opened,
     //! counted in maxOpenedByProgram
     DocumentId openAttachment(DocumentId log, size_t file, string format, scope bool delegate() stopped)
     {
@@ -372,7 +372,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     private T asked(T)(string where, string usage, scope T delegate() ask)
     {
         import log_algebra.core_error : badArgument;
-        import mcp.session_store : StoreRefused;
+        import mcp.store_access : StoreRefused;
         import mcp.session : ToolError;
 
         try
@@ -608,7 +608,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! was read (and that it was read again once loaded). Timed out: as failed, and a file still loading as the answer
     //! is written is told to run again once it is loaded; none whose file is lost or whose load failed. Every way,
     //! the logs read while loading are listed (whileLoading);
-    //! that a stream goes on, and that a log was read anew (SessionLogs.markSaid), of an answer only
+    //! that a stream goes on, and that a log was read anew (InvestigationLogs.markSaid), of an answer only
     void mark(ref ToolResult result, RunEnd ended)
     {
         import mcp.log_texts : goesOn, loadStatus;
@@ -780,7 +780,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     }
 }
 
-//! @returns the records `records` (ascending, as SessionTabs.anchors gives them) as intervals, adjacent ones joined,
+//! @returns the records `records` (ascending, as UserTabs.anchors gives them) as intervals, adjacent ones joined,
 //!   `max` intervals at most: past them, hasMore; count, all of them
 package TabPart intervalsOf(const(size_t)[] records, size_t max)
 {
@@ -954,7 +954,7 @@ unittest
     // nothing and gives up after `budget`; the session refusing all if `refusing`
     CoreException refusedBy(Duration budget, bool delegate() cancelled, bool refusing = false)
     {
-        auto session = new SessionLogs(store, new QueueStoreThread(budget),
+        auto session = new InvestigationLogs(store, new QueueStoreThread(budget),
             (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
         const id = session.open(path, null, InvestigationId(1)).id.toInt;
         scope (exit)
@@ -1208,7 +1208,7 @@ unittest
     auto store = new DocumentStore;
     scope (exit)
         store.closeAll();
-    auto session = new SessionLogs(store, new QueueStoreThread(30.seconds),
+    auto session = new InvestigationLogs(store, new QueueStoreThread(30.seconds),
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
     const id = session.open(path, null, InvestigationId(1)).id;
     scope (exit)

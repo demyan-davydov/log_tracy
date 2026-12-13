@@ -3,7 +3,7 @@
 //! fields are kept in InvestigationFields by its id, its zones of logs in a LogZones of its own. A run holds its
 //! investigation from begin to end; an investigation closed while a run of it goes on keeps its name taken until the
 //! last one ends, and its fields are let go at once (the commit of that run is refused by InvestigationFields). It
-//! alone closes an investigation: its logs are let go by it too (the delegate releaseLogs: SessionLogs.release in a
+//! alone closes an investigation: its logs are let go by it too (the delegate releaseLogs: InvestigationLogs.release in a
 //! session), once no run of it goes on, so that the answer of a run still going reads them: by close if none goes on,
 //! else by the end of the last one. So does one log an investigation lets go apart from the others (closeLog,
 //! close_log: the delegate releaseLog). Letting logs go may wait for the store's thread (a busy window): Investigations
@@ -125,12 +125,12 @@ struct Closed
     bool logsAfterRun; //!< a run of it goes on: its logs are let go as the last one ends
 }
 
-//! Lets the logs of the investigation `investigation` go (SessionLogs.release): called once per investigation, when it
+//! Lets the logs of the investigation `investigation` go (InvestigationLogs.release): called once per investigation, when it
 //! is closed and no run of it goes on, outside the lock of Investigations; `name` for the texts of what happened to
 //! them later. It may wait for the store's thread. @returns the logs let go
 alias ReleaseLogs = LogInfo[] delegate(InvestigationId investigation, string name);
 
-//! Lets the log `log` of the investigation `investigation` go (SessionLogs.releaseOne, close_log), the investigation open: called when no run of it
+//! Lets the log `log` of the investigation `investigation` go (InvestigationLogs.releaseOne, close_log), the investigation open: called when no run of it
 //! goes on, outside the lock of Investigations; `investigationName` for the texts of what happened to it later. It may
 //! wait for the store's thread. A log no longer there is left alone, not an error: end lets several go in a row.
 //! @returns true if no investigation holds the log any more
@@ -230,7 +230,7 @@ final class Investigations
         return _releaseLog(investigation, log, name) ? LogClosing.letGo : LogClosing.released;
     }
 
-    //! @brief The investigation `investigation` took the log `log` (SessionLogs.onTaken): a close_log of it waiting for
+    //! @brief The investigation `investigation` took the log `log` (InvestigationLogs.onTaken): a close_log of it waiting for
     //!   a run of the investigation
     //! is dropped, the later take wins. Nothing for an investigation not there or a log not waiting
     void taken(InvestigationId investigation, uint log) nothrow

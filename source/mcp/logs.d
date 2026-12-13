@@ -1,4 +1,4 @@
-//! SessionLogs: the logs the investigations of an MCP session hold (docs/stories/scripts.md, the plan of
+//! InvestigationLogs: the logs the investigations of an MCP session hold (docs/stories/scripts.md, the plan of
 //! investigations, stage 3), held in the document store while an investigation holds them, known to the model by the
 //! ids of their documents. The store lives on one thread (the window's, or the core's own without a window): every call
 //! to it goes through a StoreThread (mcp/store_thread), and only holding and short reads run there; the files are
@@ -10,12 +10,12 @@
 //! both called by mcp/investigations alone, once no run of the investigation goes on: none opens or takes a log after,
 //! which nothing here checks; sharing tells the model what the user has open, not which documents an investigation may
 //! keep, so sharing off lets nothing go; the file of an attachment goes with its log. The tabs are read by
-//! mcp/session_tabs (userTabs), on the same store's thread; a log is looked at here without holding it (look, for
+//! mcp/user_tabs (userTabs), on the same store's thread; a log is looked at here without holding it (look, for
 //! findings). The files sent in a log are read of a log of the session only (attachments, openAttachments). Why an id
 //! the model gives is no log of the session is what happened to it last (mcp/id_history, one object with the tabs: the
 //! logs let go written here, the tabs shown there), said in the words of mcp/log_texts (pastText). The store's thread
-//! is the session's (mcp/session_store), shared with the tabs too; the session makes all three and gives them here, and
-//! the tabs know nothing of SessionLogs.
+//! is the session's (mcp/store_access), shared with the tabs too; the session makes all three and gives them here, and
+//! the tabs know nothing of InvestigationLogs.
 //! That a log was read anew is said once (markSaid, in the words of mcp/log_texts).
 module mcp.logs;
 
@@ -29,14 +29,14 @@ import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo;
 import mcp.app_state : AppState, SharedTab;
 import domain.attachment_kind : AttachmentKind;
 import mcp.attachment_files : AttachmentFiles;
-public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of SessionLogs get of it
+public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of InvestigationLogs get of it
 import mcp.attachment_files : attachedName;
 import mcp.log_texts : attachedText, goesOn, noAttachmentText, pastText, renumberedNote, sendingText;
 import mcp.id_history : IdHistory;
-import mcp.session_tabs : SessionTabs;
+import mcp.user_tabs : UserTabs;
 import mcp.session : ToolError, ToolResult;
 import mcp.session_status : SessionLog;
-import mcp.session_store : SessionStore, StoreRefusal, StoreRefused;
+import mcp.store_access : StoreAccess, StoreRefusal, StoreRefused;
 import mcp.store_thread : StoreThread;
 import mcp.investigation_id : InvestigationId;
 import log_core.stream_address : isStreamAddress, sourceStamp;
@@ -47,7 +47,7 @@ import utils.file_stamp : FileStamp, fileStamp;
 //! none as (unset, given): detected
 alias OpenDocument = Document delegate(string path, FormatChoice choice, ChoiceOrigin origin);
 
-//! Of a document the store has (SessionLogs.numbering): what tells the numbers of a finding of it
+//! Of a document the store has (InvestigationLogs.numbering): what tells the numbers of a finding of it
 struct Numbering
 {
     uint generation;
@@ -58,7 +58,7 @@ struct Numbering
 //! their own. The store only through the StoreThread, its own lock held meanwhile: the
 //! store's thread calls nothing of it but closeAll() after refuse(), or it would wait for a
 //! call waiting for it (docs/stories/mcp.md, «Потоки: правила»).
-final class SessionLogs
+final class InvestigationLogs
 {
     import core.sync.mutex : Mutex;
     import log_core.rule_filter : FilterSet;
@@ -66,12 +66,12 @@ final class SessionLogs
 
     private Mutex _lock; // over the logs of the session: every public call
     private DocumentStore _store;
-    private SessionStore _served; // the store's thread for the calls of the session, shared with the tabs
+    private StoreAccess _served; // the store's thread for the calls of the session, shared with the tabs
     private OpenDocument _open;
     private AttachmentFiles _files; // where openAttachedLog writes the files; null: it opens none
     private MonoTime delegate() _now;
     private Entry[] _logs; // in the order they were opened
-    private SessionTabs _tabs; // of the user: read there, taken here (take)
+    private UserTabs _tabs; // of the user: read there, taken here (take)
     // What happened last to an id the model may give that is no log of the session (noSuchLog): written here (let
     // go) and by the tabs (shown)
     private IdHistory _history;
@@ -100,7 +100,7 @@ final class SessionLogs
     //! @param tabs - of the user, read here and taken (take)
     //! @param history - of the ids of the session, shared with `tabs`: the logs let go are written there
     //! @param files - where the files sent in logs opened as logs are written (openAttachedLog); null: none are
-    this(DocumentStore store, SessionStore served, OpenDocument open, SessionTabs tabs, IdHistory history,
+    this(DocumentStore store, StoreAccess served, OpenDocument open, UserTabs tabs, IdHistory history,
         MonoTime delegate() now = null, AttachmentFiles files = null)
     {
         _store = store;
@@ -118,13 +118,13 @@ final class SessionLogs
     this(DocumentStore store, StoreThread thread, OpenDocument open, MonoTime delegate() now = null,
         AppState state = null, AttachmentFiles files = null)
     {
-        auto served = new SessionStore(thread);
+        auto served = new StoreAccess(thread);
         auto history = new IdHistory;
-        this(store, served, open, new SessionTabs(state, store, served, history), history, now, files);
+        this(store, served, open, new UserTabs(state, store, served, history), history, now, files);
     }
 
     //! @brief The session ends: every call waiting for the store's thread, and every later one, is refused with a tool
-    //! error at once (SessionStore.refuse); closeAll still runs
+    //! error at once (StoreAccess.refuse); closeAll still runs
     void refuse() nothrow @nogc
     {
         _served.refuse();
@@ -626,7 +626,7 @@ final class SessionLogs
     }
 
     //! @returns the tabs of the user, as the session reads them
-    SessionTabs userTabs()
+    UserTabs userTabs()
     {
         return _tabs;
     }
@@ -899,15 +899,15 @@ version (unittest)
         return path;
     }
 
-    private SessionLogs testLogs(DocumentStore store, MonoTime delegate() now = null)
+    private InvestigationLogs testLogs(DocumentStore store, MonoTime delegate() now = null)
     {
-        return new SessionLogs(store, new DirectStoreThread,
+        return new InvestigationLogs(store, new DirectStoreThread,
             (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin),
             now);
     }
 
     // Pumps the events of the store until the log `id` is loaded
-    private LogInfo loaded(DocumentStore store, SessionLogs logs, uint id)
+    private LogInfo loaded(DocumentStore store, InvestigationLogs logs, uint id)
     {
         import core.thread : Thread;
         import core.time : msecs;
@@ -945,14 +945,14 @@ version (unittest)
         return store.add(new LogDocument(path, choice, choice.isSet ? ChoiceOrigin.picked : ChoiceOrigin.given), path);
     }
 
-    private SessionLogs sharedLogs(DocumentStore store, AppState state)
+    private InvestigationLogs sharedLogs(DocumentStore store, AppState state)
     {
-        return new SessionLogs(store, new DirectStoreThread, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o),
+        return new InvestigationLogs(store, new DirectStoreThread, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o),
             null, state);
     }
 }
 
-@("SessionLogs: a log opened is held for its investigation and listed, with its format, columns, state and owners")
+@("InvestigationLogs: a log opened is held for its investigation and listed, with its format, columns, state and owners")
 unittest
 {
     import std.file : rmdirRecurse;
@@ -988,7 +988,7 @@ unittest
     assert(logs.list.length == 1 && logs.list[0].id == opened.id);
 }
 
-@("SessionLogs: one document of a file for every investigation that opens it; let go when the last investigation is released")
+@("InvestigationLogs: one document of a file for every investigation that opens it; let go when the last investigation is released")
 unittest
 {
     import std.file : rmdirRecurse;
@@ -1016,7 +1016,7 @@ unittest
     assert(third.id != first.id, "read anew");
 }
 
-@("SessionLogs.releaseOne: an investigation lets one log go, its others kept; another investigation's hold keeps it; one not held or gone is left")
+@("InvestigationLogs.releaseOne: an investigation lets one log go, its others kept; another investigation's hold keeps it; one not held or gone is left")
 unittest
 {
     import mcp.tool_testing : errorOf;
@@ -1050,7 +1050,7 @@ unittest
     assert(!logs.releaseOne(investigationA, one.id.toInt, "boot"), "one gone already: nothing done, nothing thrown");
 }
 
-@("SessionLogs.onTaken: told each time an investigation takes a log, by its path or its id, one it holds already too")
+@("InvestigationLogs.onTaken: told each time an investigation takes a log, by its path or its id, one it holds already too")
 unittest
 {
     import std.conv : to;
@@ -1080,7 +1080,7 @@ unittest
         told.to!string);
 }
 
-@("SessionLogs.releaseOne: a log let go keeps its tab's own hold")
+@("InvestigationLogs.releaseOne: a log let go keeps its tab's own hold")
 unittest
 {
     import std.file : rmdirRecurse;
@@ -1101,7 +1101,7 @@ unittest
     store.release(tab);
 }
 
-@("SessionLogs: a log let go keeps its tab's own hold")
+@("InvestigationLogs: a log let go keeps its tab's own hold")
 unittest
 {
     import std.file : rmdirRecurse;
@@ -1123,7 +1123,7 @@ unittest
     assert(!store.isOpen(opened.id));
 }
 
-@("SessionLogs: unknown and let go ids, missing files, folders and streams are refused with a reason")
+@("InvestigationLogs: unknown and let go ids, missing files, folders and streams are refused with a reason")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -1152,7 +1152,7 @@ unittest
         "a stream is no file to open");
 }
 
-@("SessionLogs: a log in an archive is opened by its path in it, stamped by the archive; the archive itself is refused, a file not in it fails to load")
+@("InvestigationLogs: a log in an archive is opened by its path in it, stamped by the archive; the archive itself is refused, a file not in it fails to load")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -1193,7 +1193,7 @@ unittest
     assert(ofArchive.canFind("is an archive") && ofArchive.canFind(archiveMemberPath(zip, "dir/trace.dlt")), ofArchive);
 }
 
-@("SessionLogs: closeAll lets every log go; elapsed counts from the opening")
+@("InvestigationLogs: closeAll lets every log go; elapsed counts from the opening")
 unittest
 {
     import core.time : seconds;
@@ -1220,7 +1220,7 @@ unittest
     assert(errorOf(() { logs.info(first.id.toInt); }).canFind("the session ended"));
 }
 
-@("SessionLogs: a file the format can't open is refused with why")
+@("InvestigationLogs: a file the format can't open is refused with why")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -1230,7 +1230,7 @@ unittest
     auto store = new DocumentStore;
     scope (exit)
         store.closeAll();
-    auto logs = new SessionLogs(store, new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
+    auto logs = new InvestigationLogs(store, new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
         throw new Exception("not a log");
         return Document.init;
     });
@@ -1242,7 +1242,7 @@ unittest
     assert(logs.list.length == 0);
 }
 
-@("SessionLogs.open: a format picked opens the file in it, by its id: the variant and the encoding are the file's; one there is none of is refused")
+@("InvestigationLogs.open: a format picked opens the file in it, by its id: the variant and the encoding are the file's; one there is none of is refused")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -1264,7 +1264,7 @@ unittest
     assert(errorOf(() { logs.open(path, "nope", investigationA); }).canFind("can't open " ~ path));
 }
 
-@("SessionLogs: a log read anew is said until an answer says it, with the generation of its document")
+@("InvestigationLogs: a log read anew is said until an answer says it, with the generation of its document")
 unittest
 {
     import std.json : JSONValue;
@@ -1338,7 +1338,7 @@ version (unittest)
     }
 }
 
-@("SessionLogs: a store that refuses is a tool error, and the session stays as it was")
+@("InvestigationLogs: a store that refuses is a tool error, and the session stays as it was")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -1349,7 +1349,7 @@ unittest
     scope (exit)
         store.closeAll();
     auto thread = new RefusingStoreThread;
-    auto logs = new SessionLogs(store, thread,
+    auto logs = new InvestigationLogs(store, thread,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
     const path = writeTextLog("refused.log", 3);
     scope (exit)
@@ -1366,7 +1366,7 @@ unittest
     assert(logs.list.length == 1 && store.holders(id) == 1, "still held");
 }
 
-@("SessionLogs.refuse: a call waiting for the store thread is refused at once, closeAll still runs")
+@("InvestigationLogs.refuse: a call waiting for the store thread is refused at once, closeAll still runs")
 unittest
 {
     import core.atomic : atomicLoad, atomicStore;
@@ -1380,7 +1380,7 @@ unittest
     scope (exit)
         store.closeAll();
     auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
-    auto logs = new SessionLogs(store, queue,
+    auto logs = new InvestigationLogs(store, queue,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
     const first = writeTextLog("first.log", 3);
     const second = writeTextLog("second.log", 3);
@@ -1408,7 +1408,7 @@ unittest
     assert(logs.list.length == 0 && store.length == 0);
 }
 
-@("SessionLogs: a log it hasn't is NoSuchLog; a store that didn't serve is StoreRefused, saying why")
+@("InvestigationLogs: a log it hasn't is NoSuchLog; a store that didn't serve is StoreRefused, saying why")
 unittest
 {
     import std.conv : to;
@@ -1420,7 +1420,7 @@ unittest
     scope (exit)
         store.closeAll();
     auto thread = new RefusingStoreThread;
-    auto logs = new SessionLogs(store, thread,
+    auto logs = new InvestigationLogs(store, thread,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
     const path = writeTextLog("typed.log", 3);
     scope (exit)
@@ -1445,7 +1445,7 @@ unittest
     logs.closeAll();
 }
 
-@("SessionLogs.lease: a call cancelled while it waits for the store's thread is refused at once")
+@("InvestigationLogs.lease: a call cancelled while it waits for the store's thread is refused at once")
 unittest
 {
     import core.atomic : atomicLoad, atomicStore;
@@ -1458,7 +1458,7 @@ unittest
     scope (exit)
         store.closeAll();
     auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
-    auto logs = new SessionLogs(store, queue,
+    auto logs = new InvestigationLogs(store, queue,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
     const path = writeTextLog("cancelled.log", 3);
     scope (exit)
@@ -1491,7 +1491,7 @@ unittest
     logs.closeAll();
 }
 
-@("SessionLogs: closeAll and release with a busy store, a stopping one too, let the logs go once it has the time")
+@("InvestigationLogs: closeAll and release with a busy store, a stopping one too, let the logs go once it has the time")
 unittest
 {
     import std.file : rmdirRecurse;
@@ -1501,7 +1501,7 @@ unittest
     scope (exit)
         store.closeAll();
     auto thread = new RefusingStoreThread;
-    auto logs = new SessionLogs(store, thread,
+    auto logs = new InvestigationLogs(store, thread,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
     const path = writeTextLog("busy.log", 3);
     scope (exit)
@@ -1527,7 +1527,7 @@ unittest
     assert(!store.isOpen(third), "release: let go once the store took it too");
 }
 
-@("SessionLogs: a tab of the user is no log of the session until an investigation takes it, which it may while shared: the same document")
+@("InvestigationLogs: a tab of the user is no log of the session until an investigation takes it, which it may while shared: the same document")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1550,7 +1550,7 @@ unittest
 
     assert(errorOf({ logs.take(id, investigationA); }).canFind("not shared with you now: to take one by its id, ask them"),
         "not shared: no such log, and how to get one");
-    imported!"mcp.session_tabs".TabInfo[] listed;
+    imported!"mcp.user_tabs".TabInfo[] listed;
     assert(!logs.userTabs.list(listed, 20));
     assert(store.holders(tab.docId) == 1);
 
@@ -1569,7 +1569,7 @@ unittest
         ~ "not shared")(id)), "not shared: the logs the investigations hold still named");
 }
 
-@("SessionLogs.open: a file open in a tab read so is read once, shared or not; read otherwise, it is read anew")
+@("InvestigationLogs.open: a file open in a tab read so is read once, shared or not; read otherwise, it is read anew")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1609,7 +1609,7 @@ unittest
     assert(store.isOpen(detected.docId) && store.holders(detected.docId) == 1, "the tab keeps its own hold");
 }
 
-@("SessionLogs.open: a document done for is not taken: the file is read anew; a stream is no file")
+@("InvestigationLogs.open: a document done for is not taken: the file is read anew; a stream is no file")
 unittest
 {
     import domain.document : DocumentState;
@@ -1651,7 +1651,7 @@ unittest
     assert(store.holders(stream.docId) == 1);
 }
 
-@("SessionLogs: a tab of a file in an archive is stamped by the archive")
+@("InvestigationLogs: a tab of a file in an archive is stamped by the archive")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1680,7 +1680,7 @@ unittest
     assert(info.stamp == fileStamp(zip) && info.stamp.exists);
 }
 
-@("SessionLogs: a tab let go by its investigation is taken again while shared")
+@("InvestigationLogs: a tab let go by its investigation is taken again while shared")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1710,7 +1710,7 @@ unittest
     logs.closeAll();
 }
 
-@("SessionLogs.lease: a lease holds the ring of a stream from its first record, let go it cuts on")
+@("InvestigationLogs.lease: a lease holds the ring of a stream from its first record, let go it cuts on")
 unittest
 {
     import mcp.tool_testing : ToolFixture;
@@ -1734,7 +1734,7 @@ unittest
     assert(later.records.first == 3 && f.logs.info(id.to!uint).state.firstRecord == 3, "from its own first record");
 }
 
-@("SessionLogs: a tab taken that moved to another format is the investigation's log still, numbered as before")
+@("InvestigationLogs: a tab taken that moved to another format is the investigation's log still, numbered as before")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1762,13 +1762,13 @@ unittest
 
     const info = logs.info(id);
     assert(info.generation == generation && !info.renumbered, "its own log still, numbered as before");
-    imported!"mcp.session_tabs".TabInfo[] listed;
+    imported!"mcp.user_tabs".TabInfo[] listed;
     assert(logs.userTabs.list(listed, 20) && listed.length == 1 && listed[0].info.id == moved.docId, "the tab by its new id");
     assert(store.isOpen(tab.docId) && logs.list.length == 1 && logs.info(id).id == tab.docId, "held on");
     logs.closeAll();
 }
 
-@("SessionLogs: a tab listed that is a tab no more (reopened in another format, closed) is no log to take: the answer says so")
+@("InvestigationLogs: a tab listed that is a tab no more (reopened in another format, closed) is no log to take: the answer says so")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1788,7 +1788,7 @@ unittest
     state.all = [SharedTab(tab.docId.toInt, path, true)];
     state.share(true);
     auto logs = sharedLogs(store, state);
-    imported!"mcp.session_tabs".TabInfo[] listed;
+    imported!"mcp.user_tabs".TabInfo[] listed;
     assert(logs.userTabs.list(listed, 20) && listed[0].info.id == tab.docId);
     const id = tab.docId.toInt;
 
@@ -1806,7 +1806,7 @@ unittest
         ~ "tabs are not shared with you now: to take it, ask them"), "not shared: the tab the model saw, and how to get it");
 }
 
-@("SessionLogs: a listed tab an investigation took and let go is answered as let go, not as a tab no more; listed again, as a tab no more once it goes")
+@("InvestigationLogs: a listed tab an investigation took and let go is answered as let go, not as a tab no more; listed again, as a tab no more once it goes")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1826,7 +1826,7 @@ unittest
     state.all = [SharedTab(tab.docId.toInt, path, true)];
     state.share(true);
     auto logs = sharedLogs(store, state);
-    imported!"mcp.session_tabs".TabInfo[] listed;
+    imported!"mcp.user_tabs".TabInfo[] listed;
     assert(logs.userTabs.list(listed, 20));
     const id = tab.docId.toInt;
     logs.take(id, investigationA);
@@ -1840,7 +1840,7 @@ unittest
         id, path), "what happened last is told");
 }
 
-@("SessionLogs: a tab taken while shared is the investigation's log once sharing stops: the same document, not let go")
+@("InvestigationLogs: a tab taken while shared is the investigation's log once sharing stops: the same document, not let go")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1874,7 +1874,7 @@ unittest
     logs.closeAll();
 }
 
-@("SessionLogs.look: a log of an investigation, or a tab while shared, without holding it; seen: whoever holds the document")
+@("InvestigationLogs.look: a log of an investigation, or a tab while shared, without holding it; seen: whoever holds the document")
 unittest
 {
     import mcp.app_state : TestAppState;
@@ -1910,11 +1910,11 @@ unittest
     assert(seen.length == 2 && seen[id].generation == store.generation(tab.docId), "the tab's too, not shared");
 }
 
-@("SessionLogs: the rules, the records selected and the anchors of a tab while shared; refused otherwise")
+@("InvestigationLogs: the rules, the records selected and the anchors of a tab while shared; refused otherwise")
 unittest
 {
     import mcp.app_state : SharedSelection, TestAppState;
-    import mcp.session_tabs : SessionTabs;
+    import mcp.user_tabs : UserTabs;
     import log_core.rule_filter : Condition, FilterRule, FilterSet, RuleKind, Check;
     import std.algorithm.searching : canFind;
     import std.conv : to;
@@ -1942,7 +1942,7 @@ unittest
     assert(collectException!NotShared(tabs.rules(tab.docId)).msg.canFind("not shared"));
     state.share(true);
     assert(tabs.rules(tab.docId) == sets);
-    assert(tabs.selection(tab.docId).intervals == [Interval(3, 5)] && state.parts == [SessionTabs.intervalsLimit],
+    assert(tabs.selection(tab.docId).intervals == [Interval(3, 5)] && state.parts == [UserTabs.intervalsLimit],
         "the selection of that tab read");
     assert(tabs.selection(tab.docId, 9).intervals == [Interval(3, 5)] && state.parts[$ - 1] == 9, "so many at most");
     assert(state.asked.canFind!(n => n != 0) == false, "no other tab's selection read");
@@ -1952,7 +1952,7 @@ unittest
     assert(logs.list.length == 0 && store.holders(tab.docId) == 1, "nothing held");
 }
 
-@("SessionLogs.openAttachedLog: a file that is a log opened for an investigation, once for every investigation; its file goes with it")
+@("InvestigationLogs.openAttachedLog: a file that is a log opened for an investigation, once for every investigation; its file goes with it")
 unittest
 {
     import formats.dlt.testing_utils : buildDltMessage;
@@ -1981,7 +1981,7 @@ unittest
     assert(!exists(opened.path), "let go: its file removed");
 }
 
-@("SessionLogs.openAttachedLog: refused for a file not in the log, without its start, an archive, no log; a log of no investigation")
+@("InvestigationLogs.openAttachedLog: refused for a file not in the log, without its start, an archive, no log; a log of no investigation")
 unittest
 {
     import mcp.tool_testing : attachmentsLog, ToolFixture;
@@ -2006,7 +2006,7 @@ unittest
     assert(f.logs.list.length == 1);
 }
 
-@("SessionLogs.openAttachedLog: a writing cancelled leaves no file and opens no log")
+@("InvestigationLogs.openAttachedLog: a writing cancelled leaves no file and opens no log")
 unittest
 {
     import formats.dlt.testing_utils : buildDltMessage;
@@ -2027,7 +2027,7 @@ unittest
     assert(f.logs.list.length == 1, "no log opened");
 }
 
-@("SessionLogs.openAttachedLog: an archive longer than a head is refused by its first bytes, not written whole")
+@("InvestigationLogs.openAttachedLog: an archive longer than a head is refused by its first bytes, not written whole")
 unittest
 {
     import mcp.tool_testing : nestedLog, ToolFixture;
@@ -2045,7 +2045,7 @@ unittest
     assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
 }
 
-@("SessionLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the files of the session")
+@("InvestigationLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the files of the session")
 unittest
 {
     import core.thread : Thread;
@@ -2076,7 +2076,7 @@ unittest
     assert(!exists(f.attachments), "the folder of the session goes with it");
 }
 
-@("SessionLogs.openAttachedLog: another format of the file is another log, as openLog opens a file in another format")
+@("InvestigationLogs.openAttachedLog: another format of the file is another log, as openLog opens a file in another format")
 unittest
 {
     import formats.dlt.testing_utils : buildDltMessage;
@@ -2093,7 +2093,7 @@ unittest
     assert(f.logs.openAttachedLog(parent, 0, null, investigationA).id == detected.id);
 }
 
-@("SessionLogs.openAttachedLog: the logs told to the app and a log let go are named as files of a log, not by path")
+@("InvestigationLogs.openAttachedLog: the logs told to the app and a log let go are named as files of a log, not by path")
 unittest
 {
     import formats.dlt.testing_utils : buildDltMessage;

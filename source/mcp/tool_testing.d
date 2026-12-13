@@ -9,7 +9,7 @@ version (unittest)
     import core.time : Duration, msecs, seconds;
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
-    import mcp.logs : SessionLogs;
+    import mcp.logs : InvestigationLogs;
     import mcp.session : ToolResult;
     import domain.document : DocumentState;
     import domain.index.test_store : RingMemory;
@@ -82,7 +82,7 @@ version (unittest)
     struct ToolFixture
     {
         DocumentStore store;
-        SessionLogs logs;
+        InvestigationLogs logs;
         AgentScans scans;
         string folder;
         string attachments; // where the files sent in logs opened as logs are written: in `folder`
@@ -115,7 +115,7 @@ version (unittest)
             f.store = new DocumentStore;
             auto growing = new GrowingSources;
             f.growing = growing;
-            f.logs = new SessionLogs(f.store, thread !is null ? thread : new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
+            f.logs = new InvestigationLogs(f.store, thread !is null ? thread : new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
                 import formats.plain_text : PlainTextFormat;
 
                 if (auto source = path in growing.byPath)

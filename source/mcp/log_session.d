@@ -1,5 +1,5 @@
 //! LogSession: one MCP session over the logs, made whole: its protocol (McpSession), its
-//! logs (SessionLogs), its findings (Findings), the investigations of its programs and the tools
+//! logs (InvestigationLogs), its findings (Findings), the investigations of its programs and the tools
 //! over them, what the user sees of it (SessionStatus: kept up to date here, from the threads
 //! of its calls), and the one place that ends them in order (docs/stories/mcp.md, «Потоки:
 //! правила»). Whoever owns a connection (the window, an adapter of a transport) makes one
@@ -13,7 +13,7 @@ import domain.document_store : DocumentStore;
 import mcp.agent_scans : AgentScans;
 import mcp.app_state : AppState;
 import mcp.findings : Finding, Findings;
-import mcp.logs : OpenDocument, SessionLogs;
+import mcp.logs : OpenDocument, InvestigationLogs;
 import mcp.mcp_tasks : TaskSettings;
 import mcp.run_script : ScriptSettings;
 import mcp.investigations : Investigations;
@@ -35,7 +35,7 @@ struct LogServer
     AgentScans scans;
     string home; // the home folder of the user, for paths starting with ~
     immutable(TimeZone) zone; // of the times of the answers
-    AppState state; // of the app, with the tabs of the window, while the user shares it; null: none
+    AppState appState; // of the app, with the tabs of the window, while the user shares it; null: none
     ScriptSettings script; // what the programs of run_script run under
     TaskSettings tasks; // how a call that runs long answers a client that takes tasks of MCP
     // The folder of the folders of the processes where the files sent in logs opened as logs are written
@@ -89,7 +89,7 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
 final class LogSession
 {
     private McpSession _session;
-    private SessionLogs _logs;
+    private InvestigationLogs _logs;
     private Findings _findings;
     private Investigations _investigations;
     private SessionStatus _status; // null: none kept
@@ -106,8 +106,8 @@ final class LogSession
         import mcp.tab_tools : tabTools;
         import mcp.investigation_tools : investigationTools;
         import mcp.id_history : IdHistory;
-        import mcp.session_store : SessionStore;
-        import mcp.session_tabs : SessionTabs;
+        import mcp.store_access : StoreAccess;
+        import mcp.user_tabs : UserTabs;
 
         import std.process : thisProcessID;
 
@@ -116,13 +116,13 @@ final class LogSession
         // The parts of the session, each made here and given to those that use it: the store's thread and the history
         // of the ids to the tabs and the logs, the tabs to the logs (read and taken there), the logs to the
         // investigations
-        auto served = new SessionStore(server.storeThread);
+        auto served = new StoreAccess(server.storeThread);
         auto history = new IdHistory;
-        auto tabs = new SessionTabs(server.state, server.store, served, history);
-        _logs = new SessionLogs(server.store, served, server.open, tabs, history, null, files);
+        auto tabs = new UserTabs(server.appState, server.store, served, history);
+        _logs = new InvestigationLogs(server.store, served, server.open, tabs, history, null, files);
         _findings = new Findings;
-        // Investigations closes the investigations of run_script and lets their logs go by SessionLogs.release, one of
-        // them (close_log) by SessionLogs.releaseOne
+        // Investigations closes the investigations of run_script and lets their logs go by InvestigationLogs.release, one of
+        // them (close_log) by InvestigationLogs.releaseOne
         _investigations = new Investigations(new InvestigationFields, &_logs.release, &_logs.releaseOne);
         _logs.onTaken = &_investigations.taken; // a log taken again cancels a close_log waiting for a run
         _status = status;

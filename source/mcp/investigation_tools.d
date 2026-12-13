@@ -3,13 +3,13 @@
 //! with their goals, logs and fields (what each field is, its weight, whether it is stale: its log let go or read
 //! anew), close_investigation lets an investigation, its fields and its logs go (Investigations.close; those of a run
 //! still going once it ends), close_log one log of an investigation (Investigations.closeLog), naming its fields of the
-//! log. The investigations are Investigations', their fields InvestigationFields', their logs SessionLogs'.
+//! log. The investigations are Investigations', their fields InvestigationFields', their logs InvestigationLogs'.
 module mcp.investigation_tools;
 
 import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
 import mcp.log_info : LogInfo;
-import mcp.logs : SessionLogs;
+import mcp.logs : InvestigationLogs;
 import mcp.script_answer : cutText;
 import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
     investigationNameSchema;
@@ -25,7 +25,7 @@ private enum size_t fieldsListed = 10, fieldChars = 40;
 //! @returns the tools create_investigation, list_investigations, close_investigation and close_log over
 //!   `investigations` and their fields (Investigations.fields), the logs of the session `logs` telling which fields are
 //!   no longer of a log there
-Tool[] investigationTools(SessionLogs logs, Investigations investigations)
+Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
 {
     import mcp.call_journal : InvestigationStep;
     import mcp.session : ToolAnnotations;
@@ -141,7 +141,7 @@ private ToolResult createInvestigation(Investigations investigations, const JSON
 }
 
 // The answer of list_investigations
-private ToolResult listInvestigations(SessionLogs logs, Investigations investigations)
+private ToolResult listInvestigations(InvestigationLogs logs, Investigations investigations)
 {
     import mcp.log_texts : bytesText, logLine, logLineData;
     import mcp.session : notedResult;
@@ -329,7 +329,7 @@ private ToolResult closeLogAnswer(const InvestigationInfo investigation, uint lo
 }
 
 // The answer of close_log: the investigation lets one log go, now or once its running program ends
-private ToolResult closeLog(SessionLogs logs, Investigations investigations, const JSONValue arguments)
+private ToolResult closeLog(InvestigationLogs logs, Investigations investigations, const JSONValue arguments)
 {
     import mcp.arguments : Arguments;
     import mcp.session : ToolError;

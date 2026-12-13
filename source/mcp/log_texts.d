@@ -2,12 +2,12 @@
 //! logSchema): what it is, its format, how far it loaded, its columns; one line of it for a log inside a structure
 //! (logLine); a file sent in another log named as such (attachedText), with where it came from as data
 //! (attachedData). And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that
-//! it was read anew (renumberedNote: SessionLogs.markSaid says it once), that records asked for are gone (markGone);
+//! it was read anew (renumberedNote: InvestigationLogs.markSaid says it once), that records asked for are gone (markGone);
 //! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
 //! opens one), and why a log has no file asked for, none so far while it loads (noAttachmentText); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
-//! texts of NoSuchLog that SessionLogs and SessionTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
+//! texts of NoSuchLog that InvestigationLogs and UserTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
 //! (mcp/script_answer), list_tabs (mcp/tab_tools), list_investigations (mcp/investigation_tools), the findings and
-//! SessionLogs (mcp/logs) say them; it knows none of them.
+//! InvestigationLogs (mcp/logs) say them; it knows none of them.
 module mcp.log_texts;
 
 import domain.attachments : Attachment;

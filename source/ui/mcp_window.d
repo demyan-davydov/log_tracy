@@ -432,7 +432,7 @@ final class WindowMcp
             auto serverSettings = McpServerSettings(settings.port, settings.token);
             serverSettings.firstSession = firstSession;
             auto logServer = newLogServer(store, storeThread, open, scans, version_);
-            logServer.state = state;
+            logServer.appState = state;
             server = new McpServer(logServer, serverSettings, log, changed);
         }
         catch (McpPortUnavailable e)

@@ -6,8 +6,8 @@
 module mcp.tab_tools;
 
 import mcp.log_texts : grouped, logData, logSchema, summaryText;
-import mcp.logs : SessionLogs;
-import mcp.session_tabs : SessionTabs, TabInfo;
+import mcp.logs : InvestigationLogs;
+import mcp.user_tabs : UserTabs, TabInfo;
 import mcp.session : Tool, ToolResult;
 import std.json : JSONValue;
 import utils.interval_set : Interval;
@@ -17,7 +17,7 @@ private enum size_t anchorsListed = 20;
 private enum size_t intervalsListed = 20; // of the records selected in a tab
 
 //! @returns the tool list_tabs over the tabs `logs` reads
-Tool[] tabTools(SessionLogs logs)
+Tool[] tabTools(InvestigationLogs logs)
 {
     import mcp.arguments : Arguments;
     import mcp.session : CallContext, ToolAnnotations;
@@ -103,7 +103,7 @@ private string tabText(const ref TabInfo tab)
     if (selection.hasMore)
         text ~= format!("\nSelected: %s records; the first intervals: %s and more: tab(id).selectedIndexes() gives "
             ~ "up to %s intervals (hasMore if there are more)")(grouped(selection.count),
-            intervalsText(selection.intervals), SessionTabs.intervalsLimit);
+            intervalsText(selection.intervals), UserTabs.intervalsLimit);
     else if (selection.intervals.length)
         text ~= format!"\nSelected: %s (%s records)"(intervalsText(selection.intervals), grouped(selection.count));
     if (selection.hasCurrent)
@@ -114,7 +114,7 @@ private string tabText(const ref TabInfo tab)
         text ~= format!"\nAnchors: %(#%s, %)"(anchors.length > anchorsListed ? anchors[0 .. anchorsListed] : anchors);
         if (anchors.length > anchorsListed)
             text ~= format!" and %s more (tab(id).anchorIndexes() gives up to %s intervals, hasMore if there are more)"(
-                anchors.length - anchorsListed, SessionTabs.intervalsLimit);
+                anchors.length - anchorsListed, UserTabs.intervalsLimit);
     }
     return text;
 }
@@ -196,7 +196,7 @@ version (unittest)
         import mcp.app_state : AppState;
 
         DocumentStore store;
-        SessionLogs logs;
+        InvestigationLogs logs;
         Tool[] tools;
 
         static Fixture make(AppState state = null)
@@ -208,7 +208,7 @@ version (unittest)
 
             Fixture f;
             f.store = new DocumentStore;
-            f.logs = new SessionLogs(f.store, new DirectStoreThread, (string path, FormatChoice choice,
+            f.logs = new InvestigationLogs(f.store, new DirectStoreThread, (string path, FormatChoice choice,
                 ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin), null, state);
             f.tools = tabTools(f.logs);
             return f;

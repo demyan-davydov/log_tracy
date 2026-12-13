@@ -417,7 +417,7 @@ ptable  ←  ptable_text  ←  ui
   of the user through `TabHost` (`ScriptHost.tabs`): `filter()` the predicate of its rules
   (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selectedIndexes()` and
   `anchorIndexes()` the intervals of the records selected and anchored (`TabHost.selection`, `anchors`:
-  `SessionTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
+  `UserTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
   `tabAnchors`: a snapshot), and `activeIndex()` the record of the current row (`TabHost.current`); numbers
   only, the log not taken. `log.recordsAt(intervals)` (`script_logs`) makes any intervals a set of the log, a
   balanced union of ranges (a selection cut is told by `hasMore` of the array alone, no caveat follows the set).
@@ -486,17 +486,17 @@ ptable  ←  ptable_text  ←  ui
   capabilities in `_meta`, read and checked by `mcp/request_meta`, which also names the headers of HTTP such a request
   carries, writes the answer to server/discover and marks the results; `docs/stories/mcp-stateless.md`), and its tools
   (the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
-  (`SessionLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
-  `SessionLogs.release`, or one log of an open investigation by `close_log`, `SessionLogs.releaseOne`; both called by
-  `Investigations` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `SessionLogs` and
-  `SessionTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
+  (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
+  `InvestigationLogs.release`, or one log of an open investigation by `close_log`, `InvestigationLogs.releaseOne`; both called by
+  `Investigations` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `InvestigationLogs` and
+  `UserTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
-  first bytes read through `Document.openAttachment` (`SessionLogs.openAttachments`: a hold of the log from the start
+  first bytes read through `Document.openAttachment` (`InvestigationLogs.openAttachments`: a hold of the log from the start
   of each file, closed once read) for their kind (`domain/attachment_kind`: `utils/file_kind`, an archive by
   `utils/file_type`, one file compressed by gzip none: `utils/archive` reads it, a log by
   `formats/registry.detectStructuredFormat`); one opened as a log
-  (`SessionLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
+  (`InvestigationLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
   `mcp/attachment_files` (a folder of the process and the session under a root of the user's alone in the temp
   folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
@@ -509,10 +509,10 @@ ptable  ←  ptable_text  ←  ui
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its
   scans taking turns by portions, its time counted from its admission; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
-  the `LogOpener` and `LogDescriber` of its evaluation over `SessionLogs.lease` /
+  the `LogOpener` and `LogDescriber` of its evaluation over `InvestigationLogs.lease` /
   `describe`; what a program opens (`openPath`, `maxOpenedByProgram`, the logs named in every
   answer by `noteOpened`) and waits for (`wait`: lets its leases go, so the run holds nothing of a
-  stream meanwhile, then `mcp/log_waits.LogWaits` polls `SessionLogs.info`, one wait of a log a poll at most; up to
+  stream meanwhile, then `mcp/log_waits.LogWaits` polls `InvestigationLogs.info`, one wait of a log a poll at most; up to
   `AgentScans.maxWaiting` waiting runs leave their places among the admitted to others and go on at once after, so
   for a while that many more run, `AgentScans.waiting`); the errors of the session told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
@@ -535,7 +535,7 @@ ptable  ←  ptable_text  ←  ui
   a run holds it from `begin`, after its admission, to `end`, out of the queue of the scans; closed, its name is free
   and its logs let go (the delegate `ReleaseLogs`, outside its lock: it may wait for the store's thread) once its last
   run ends; it alone closes an investigation; one log of an investigation (`closeLog`, the delegate `ReleaseLog`) is let go the same way:
-  now, or as the last run ends, unless the investigation takes it again meanwhile: `SessionLogs.onTaken` → `taken`), and
+  now, or as the last run ends, unless the investigation takes it again meanwhile: `InvestigationLogs.onTaken` → `taken`), and
   their fields (`Investigations.fields`), `mcp/investigation_fields` (`InvestigationFields`: the fields of all investigations of the session by `InvestigationId` and name, each
   with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
   packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept
@@ -556,18 +556,18 @@ ptable  ←  ptable_text  ←  ui
   told in words by `mcp/tab_words`: `rulesText`, `markersText`, `chipsText`, a program filtering as the tab does
   with its own `where`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
-  records selected, given by the window, read on the store's thread only while shared, by `mcp/session_tabs`
-  (`SessionTabs`, `SessionLogs.userTabs`: the list, rules, selection and anchors of a tab, the ids shown as tabs written to the history of the ids;
+  records selected, given by the window, read on the store's thread only while shared, by `mcp/user_tabs`
+  (`UserTabs`, `InvestigationLogs.userTabs`: the list, rules, selection and anchors of a tab, the ids shown as tabs written to the history of the ids;
   what both tell of a log, `LogInfo`, `NoSuchLog`, `NotShared`, in `mcp/log_info`; the selection of the table the user
   chose a row in last, `LogTables.chosen`):
-  a tab's id is a log of `SessionLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
+  a tab's id is a log of `InvestigationLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
   investigation's till the investigation is closed; findings look at a tab without taking it
-  (`SessionLogs.look`); the files sent in a log are read of a log of the session only. Sharing tells the model what the user has open, not which documents an investigation may keep:
+  (`InvestigationLogs.look`); the files sent in a log are read of a log of the session only. Sharing tells the model what the user has open, not which documents an investigation may keep:
   sharing off, a tab closed or moved to another format lets no log of an investigation go. Why an id is no log (let go
   with its investigation, or a tab `list_tabs` showed that is a tab no more) is what happened to it last
-  (`mcp/id_history.IdHistory`: one object of `SessionLogs` and `SessionTabs`, both write it, the last thing written
-  wins; `SessionLogs` reads the tabs, never the other way), and `NoSuchLog` says so; the store's thread of the session,
-  `mcp/session_store.SessionStore`, is shared by both too: a work run there for a call, a refusal `StoreRefused`); what their tests
+  (`mcp/id_history.IdHistory`: one object of `InvestigationLogs` and `UserTabs`, both write it, the last thing written
+  wins; `InvestigationLogs` reads the tabs, never the other way), and `NoSuchLog` says so; the store's thread of the session,
+  `mcp/store_access.StoreAccess`, is shared by both too: a work run there for a call, a refusal `StoreRefused`); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
@@ -614,7 +614,7 @@ ptable  ←  ptable_text  ←  ui
   the first; a test runs the alarms itself). A task has no progress: its `statusMessage` tells how long it runs.
   The tasks are those of the session: ending it (the user, idle, the server) ends them; an HTTP session is not idle
   while its MCP session keeps work (`Served.keepsWork`: a call running, a result kept). The logs of a session
-  (`mcp/logs.SessionLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
+  (`mcp/logs.InvestigationLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
   stream going on (`goesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
   are held in the `DocumentStore` through a `StoreThread`: only holding and short reads of a
   document run on the store's thread; `run` (`mcp/store_thread`) either runs the work or
@@ -653,7 +653,7 @@ ptable  ←  ptable_text  ←  ui
   server turned off (`Endpoint.off`: `--mcp` says so). Its `stop` is the session's exit hook
   (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
   endpoint file, then the tabs and the store close.
-  The store's thread calls nothing of `SessionLogs` but `closeAll` after `refuse`: a call holds
+  The store's thread calls nothing of `InvestigationLogs` but `closeAll` after `refuse`: a call holds
   its lock while it waits for the store. A program waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
   the settings: half the cores, the lowest priority, full speed by default), the scans of every
@@ -663,11 +663,11 @@ ptable  ←  ptable_text  ←  ui
   long scan. A call goes on past its request only as a task of MCP, for a client that takes them (above); for any
   other, what does not end in the call's time answers an error.
 
-  `mcp/log_session.LogSession` makes the parts of one session (`SessionStore`, `IdHistory`, `SessionTabs`, then
-  `SessionLogs` given them, then `Investigations` given `SessionLogs.release` and `releaseOne`) and ends them in order (refuse
-  the calls waiting for the store, end the calls, let the logs go). Locks: `add_finding` reads `SessionLogs`, then
-  adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`SessionLogs` writes it under its own,
-  `SessionTabs` under none); `Investigations` calls `InvestigationFields`, `SessionLogs.release` and `releaseOne` outside its own
+  `mcp/log_session.LogSession` makes the parts of one session (`StoreAccess`, `IdHistory`, `UserTabs`, then
+  `InvestigationLogs` given them, then `Investigations` given `InvestigationLogs.release` and `releaseOne`) and ends them in order (refuse
+  the calls waiting for the store, end the calls, let the logs go). Locks: `add_finding` reads `InvestigationLogs`, then
+  adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
+  `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne` outside its own
   lock.
   `newLogServer` makes the server of this machine (home folder, zone, the instructions for the
   model). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
@@ -808,7 +808,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (on macOS Quit the loop never returns: `AppSession.terminate` closes the store then).
 - A document lives while someone holds it (`DocumentStore.hold`/`release`; `add` holds it for
   the caller): a tab of the window (`AppSession`: a tab is a holder, `ui/document_tabs` the
-  order and the active one), an AI session (`mcp/logs.SessionLogs`). A hold is a token (`DocumentHold`), released
+  order and the active one), an AI session (`mcp/logs.InvestigationLogs`). A hold is a token (`DocumentHold`), released
   once: a holder releasing its own twice doesn't take another's. The last `release` closes it;
   closing a tab doesn't close a document another still holds. Ids are the store's, the tabs
   know only theirs, and a tab's may change: a document is a file and the format of its records
@@ -833,7 +833,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   again), by its path otherwise; the agent's stays as it is. A document opened anew as it asked
   (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `openLog(path[, format])` takes the
   document the store has of that file read as asked (a tab's too, shared or not: a file is no state of the
-  app; `SessionLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
+  app; `InvestigationLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
   format was detected, a format picked one of that id), never one done for (`DocumentState.doneFor`): an
   optimization, the program sees the log it asked for. Its investigation holds it until it is closed, as a tab taken by
   its id while the user shares the tabs.
@@ -1278,7 +1278,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     block of the summary folded from the times of its records, `Records.timeOf`, in parallel,
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
-    the MCP tool run_script asks it with its lease, `SessionLogs.lease`), and only in a
+    the MCP tool run_script asks it with its lease, `InvestigationLogs.lease`), and only in a
     pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
     `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
     document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the
@@ -1356,7 +1356,7 @@ the one place. The tests make their archives with `utils/archive/samples`.
   would be unpacked up to it on the window's thread): nothing is marked then.
 
 - MCP: `openLog` takes a file of an archive by its path in it, checks it is there by its archive
-  (`SessionLogs.open`), and refuses an archive that holds files with the way to write a path in it;
+  (`InvestigationLogs.open`), and refuses an archive that holds files with the way to write a path in it;
   a file not in the archive opens and fails to load, as in the window. A finding is stamped by the
   archive (`log_core/stream_address.sourceStamp`, the window's jump too): a change of any file of
   the archive counts as a change of each.
@@ -1459,7 +1459,7 @@ the one place. The tests make their archives with `utils/archive/samples`.
   `ptable_text/safetext`); in the script
   `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info). For a program of MCP:
   `log_script/script_attachments` (`AttachmentHost`), `mcp/script_logs` (`ScriptLogs` the host),
-  `domain/attachment_kind` (the kind and the format of a file by its first bytes), `SessionLogs.openAttachedLog`
+  `domain/attachment_kind` (the kind and the format of a file by its first bytes), `InvestigationLogs.openAttachedLog`
   and `mcp/attachment_files` (a file opened as a log, written to the temp folder)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)
 - Looking inside the running app (builds with `--debug-channel`): `ui/debug_channel`, `ui/debug_protocol`,

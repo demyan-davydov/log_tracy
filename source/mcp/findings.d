@@ -2,12 +2,12 @@
 //! notes with a comment, for the user to go to. Findings keeps them while the session goes
 //! on, thread-safe (its lock a leaf: nothing is called under it); the tools add_finding,
 //! list_findings and remove_finding over it. A finding is of a log of an investigation or of a tab of the user, and
-//! takes none (SessionLogs.look). It outlives the log it names: closed or read anew, the list says so
-//! (SessionLogs.numbering); it keeps what finds that reading again (FindingLog) for the user to go to it after the log
+//! takes none (InvestigationLogs.look). It outlives the log it names: closed or read anew, the list says so
+//! (InvestigationLogs.numbering); it keeps what finds that reading again (FindingLog) for the user to go to it after the log
 //! is let go.
 module mcp.findings;
 
-import mcp.logs : SessionLogs;
+import mcp.logs : InvestigationLogs;
 import mcp.record_range : rangesData, recordsText;
 import mcp.session : notedResult, Tool, ToolError, ToolResult;
 import log_core.log_format : FormatChoice;
@@ -136,7 +136,7 @@ final class Findings
 }
 
 //! @returns the tools over the findings `findings` of the session whose logs are `logs`
-Tool[] findingTools(SessionLogs logs, Findings findings)
+Tool[] findingTools(InvestigationLogs logs, Findings findings)
 {
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
@@ -201,7 +201,7 @@ Tool[] findingTools(SessionLogs logs, Findings findings)
 
 // The answer of add_finding. The log is read before the finding is added, never under the
 // lock of the findings (docs/stories/mcp.md, «Потоки: правила»)
-private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONValue arguments)
+private ToolResult addFinding(InvestigationLogs logs, Findings findings, const JSONValue arguments)
 {
     import mcp.arguments : Arguments;
     import mcp.log_texts : goneText, loadStatus, markGone;
@@ -257,7 +257,7 @@ private ToolResult addFinding(SessionLogs logs, Findings findings, const JSONVal
 }
 
 // The answer of list_findings; it stops before the finding that would pass the budget
-private ToolResult listFindings(SessionLogs logs, Findings findings, const JSONValue arguments)
+private ToolResult listFindings(InvestigationLogs logs, Findings findings, const JSONValue arguments)
 {
     import mcp.arguments : Arguments;
     import mcp.session : answerBudget;

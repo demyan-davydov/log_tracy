@@ -1,5 +1,5 @@
 //! IdHistory: what happened last to each id of a document an MCP session showed or let go, so that an id the model
-//! gives that is no log of the session (SessionLogs.noSuchLog) or no tab (SessionTabs.noSuchTab) is told why: shown
+//! gives that is no log of the session (InvestigationLogs.noSuchLog) or no tab (UserTabs.noSuchTab) is told why: shown
 //! as a tab by list_tabs (shown), let go as its last investigation was closed (released), let go by close_log of its
 //! last investigation (closed), let go as the session ended (ended).
 //! One object of both, written by both: the last thing written of an id wins. Not bounded: ids are never used again

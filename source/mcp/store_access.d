@@ -1,10 +1,10 @@
-//! SessionStore: the store's thread (mcp/store_thread) as the calls of one MCP session use it: a work run there for a
+//! StoreAccess: the store's thread (mcp/store_thread) as the calls of one MCP session use it: a work run there for a
 //! call (run) or, as a hold is let go for good, later if the thread can't now (runOrLater); a call it didn't serve is
 //! a tool error that says why (StoreRefused: the app busy past the budget, the call cancelled, the session ending).
 //! The session ends by refuse: every call waiting for the thread, and every later one, is refused at once (the thread
 //! that ends the session may be the store's: it couldn't run them while it waits for them). One object of the logs
-//! (mcp/logs) and the tabs (mcp/session_tabs) of a session, made apart from both. Thread-safe.
-module mcp.session_store;
+//! (mcp/logs) and the tabs (mcp/user_tabs) of a session, made apart from both. Thread-safe.
+module mcp.store_access;
 
 import mcp.session : ToolError;
 import mcp.store_thread : StoreThread, StoreUnavailable;
@@ -30,7 +30,7 @@ final class StoreRefused : ToolError
 }
 
 //! @brief The store's thread for the calls of one session. Thread-safe
-final class SessionStore
+final class StoreAccess
 {
     private StoreThread _thread;
     private shared bool _refused; // the session ends: calls waiting for the store's thread are refused
@@ -81,7 +81,7 @@ final class SessionStore
     }
 }
 
-@("SessionStore: a work runs on the thread; one not run is refused as the session stopping, cancelled or busy")
+@("StoreAccess: a work runs on the thread; one not run is refused as the session stopping, cancelled or busy")
 unittest
 {
     import std.exception : collectException;
@@ -104,7 +104,7 @@ unittest
     }
 
     auto thread = new Thread;
-    auto served = new SessionStore(thread);
+    auto served = new StoreAccess(thread);
     bool ran;
     served.run({ ran = true; });
     assert(ran);
