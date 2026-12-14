@@ -58,11 +58,26 @@ struct FilterRule
     string name;
     RuleKind kind;
     bool enabled = true;
-    string color; // "#rrggbb" or empty
+    string color; // "#rrggbb" or empty; the rows take rowColor, as it may be switched off
     Condition[] conditions;
     //! Who the rule is in its document while it is open (see RuleId); not
     //! saved, not written to the files
     RuleId id;
+    bool colorEnabled = true; // false: the color is kept, the rows don't take it
+
+    //! The color the rows take: `color` if it is switched on and is "#rrggbb", else empty
+    string rowColor() const pure nothrow @nogc @safe
+    {
+        return colorEnabled && isRuleColor(color) ? color : "";
+    }
+
+    //! A copy that shares nothing that changes: every field, the conditions of its own
+    FilterRule dup() const pure nothrow
+    {
+        auto copy = cast(FilterRule) this;
+        copy.conditions = conditions.dup;
+        return copy;
+    }
 }
 
 //! A group of rules switched on and off together: what one filter file holds
@@ -481,7 +496,7 @@ final class RuleFilter : LogFilter!wchar
 }
 
 //! @returns true if `color` is "#rrggbb"
-bool isRuleColor(string color) pure nothrow @nogc
+bool isRuleColor(string color) pure nothrow @nogc @safe
 {
     import std.ascii : isHexDigit;
 
@@ -543,7 +558,7 @@ final class RuleMatcher
     //! @returns null if there is no rule with a color
     static RuleMatcher compile(const(ColumnInfo)[] columns, const(FilterSet)[] sets)
     {
-        auto rules = compileApplicable!(r => isRuleColor(r.color))(columns, sets);
+        auto rules = compileApplicable!(r => r.rowColor.length > 0)(columns, sets);
         return rules.length ? new RuleMatcher(rules) : null;
     }
 
@@ -903,6 +918,31 @@ unittest
         assert(other._includes.ptr is filter._includes.ptr && other._excludes.ptr is filter._excludes.ptr);
 }
 
+@("FilterRule.rowColor: a #rrggbb switched on, else none")
+unittest
+{
+    FilterRule rule;
+    rule.color = "#ff0000";
+    assert(rule.rowColor == "#ff0000");
+    rule.colorEnabled = false;
+    assert(rule.rowColor == "");
+    rule.colorEnabled = true;
+    rule.color = "red";
+    assert(rule.rowColor == "");
+}
+
+@("FilterRule.dup: every field, the conditions apart")
+unittest
+{
+    auto rule = FilterRule("r", RuleKind.Marker, false, "#ff0000", [Condition("tag", Check.Equals, "A")]);
+    rule.id = RuleId(3);
+    rule.colorEnabled = false;
+    auto copy = (cast(const) rule).dup;
+    assert(copy == rule);
+    copy.conditions[0].text = "B";
+    assert(rule.conditions[0].text == "A");
+}
+
 @("isRuleColor: only #rrggbb")
 unittest
 {
@@ -1057,6 +1097,10 @@ unittest
     assert(matcher.firstMatch(a) == RuleId(2), "the rules without a color are passed by");
     assert(matcher.firstMatch(b) == RuleId(3), "an exclude rule, across the sets");
     assert(matcher.firstMatch(c) == RuleId(4), "a rule without conditions matches every record");
+
+    markA.colorEnabled = false;
+    first.rules = [markA];
+    assert(RuleMatcher.compile(testColumns, [first]) is null, "its color switched off");
 
     second.rules = [pid7];
     matcher = RuleMatcher.compile(testColumns, [first, second]);

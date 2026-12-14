@@ -190,14 +190,14 @@ private Node compileNode(const Predicate p, const(ColumnInfo)[] columns, string 
 // A copy of `sets` that shares nothing with them
 private immutable(FilterSet)[] frozen(const(FilterSet)[] sets) pure
 {
-    import log_core.rule_filter : Condition, FilterRule;
+    import log_core.rule_filter : FilterRule;
 
     FilterSet[] copy;
     foreach (ref set; sets)
     {
         FilterRule[] rules;
         foreach (ref rule; set.rules)
-            rules ~= FilterRule(rule.name, rule.kind, rule.enabled, rule.color, rule.conditions.dup, rule.id);
+            rules ~= rule.dup;
         copy ~= FilterSet(set.name, set.source, set.enabled, rules);
     }
     return cast(immutable) copy;

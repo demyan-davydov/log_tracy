@@ -324,6 +324,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     knob is written above the track, of the right one under it, so they never cover each other.
     Rows edited alike are together: the payload first, then the other texts (ECU, App, Ctx),
     the numbers (Cnt, sId, Msg), and last the type and the level (user, 2026-12-14).
+    Switching the color of a rule off keeps the color (user, 2026-12-14).
 
 ## Recent Files
 

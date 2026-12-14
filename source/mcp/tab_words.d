@@ -44,7 +44,7 @@ MarkerText[] markersText(const(ColumnInfo)[] columns, const(FilterSet)[] sets)
     MarkerText[] markers;
     foreach (ref rule; workingRules(columns, sets))
         if (rule.kind == RuleKind.Marker)
-            markers ~= MarkerText(rule.name, rule.color, groupsText(columns, [rule.conditions]));
+            markers ~= MarkerText(rule.name, rule.rowColor, groupsText(columns, [rule.conditions]));
     return markers;
 }
 
@@ -177,7 +177,7 @@ unittest
 
 version (unittest)
 {
-    import log_core.rule_filter : Check, RuleKind;
+    import log_core.rule_filter : Check, RuleId, RuleKind;
 
     private Condition play() => Condition("app", Check.Equals, "PLAY", 0, 0, false);
     private Condition crash() => Condition("payload", Check.Contains, "crash", 0, 0, true);
@@ -211,11 +211,12 @@ unittest
     const sets = [
         FilterSet("a", "", true, [FilterRule("mark", RuleKind.Marker, true, "#ff0000", [crash, play]),
             FilterRule("off", RuleKind.Marker, false, "#00ff00", [crash]),
-            FilterRule("plays", RuleKind.Include, true, "", [play])]),
+            FilterRule("plays", RuleKind.Include, true, "", [play]),
+            FilterRule("dim", RuleKind.Marker, true, "#00ff00", [play], RuleId.init, false)]),
         FilterSet("b", "", false, [FilterRule("set off", RuleKind.Marker, true, "#0000ff", [crash])]),
     ];
     assert(markersText(columns, sets) == [MarkerText("mark", "#ff0000",
-        `payload contains "crash" (any case) and app is "PLAY"`)]);
+        `payload contains "crash" (any case) and app is "PLAY"`), MarkerText("dim", "", `app is "PLAY"`)]);
     assert(markersText(columns, null).length == 0);
 }
 

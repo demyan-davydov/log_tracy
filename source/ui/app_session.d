@@ -177,7 +177,7 @@ private FilterSet[] copyOf(const(FilterSet)[] sets)
     {
         FilterRule[] rules;
         foreach (ref r; set.rules)
-            rules ~= FilterRule(r.name, r.kind, r.enabled, r.color, r.conditions.dup, r.id);
+            rules ~= r.dup;
         copies ~= FilterSet(set.name, set.source, set.enabled, rules);
     }
     return copies;

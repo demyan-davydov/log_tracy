@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { editableColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, levelRange, levelsOfRange, levelAt } from "../../resources/rule-form.js";
+import { editableColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, levelRange, levelsOfRange, levelAt, colorFields, colorControls } from "../../resources/rule-form.js";
 
 const columns = [
     { id: "time", title: "Time", kind: "Time" },
@@ -170,4 +170,16 @@ test("the names of the places of the slider: verbose at the left, fatal at the r
     assert.equal(levelAt(0), "verbose");
     assert.equal(levelAt(3), "warn");
     assert.equal(levelAt(5), "fatal");
+});
+
+test("the color of a rule: switched off it is kept, unless it was never chosen", () => {
+    assert.deepEqual(colorFields(true, "#000000", false), { color: "#000000", colorEnabled: true });
+    assert.deepEqual(colorFields(false, "#ff0000", true), { color: "#ff0000", colorEnabled: false });
+    assert.deepEqual(colorFields(false, "#000000", false), { color: "", colorEnabled: false });
+});
+
+test("the Color box and field of a rule: a color switched off is in the field, the box unchecked", () => {
+    assert.deepEqual(colorControls({}), { on: false, picked: "#000000", chosen: false });
+    assert.deepEqual(colorControls({ color: "#ff0000" }), { on: true, picked: "#ff0000", chosen: true });
+    assert.deepEqual(colorControls({ color: "#ff0000", colorEnabled: false }), { on: false, picked: "#ff0000", chosen: true });
 });

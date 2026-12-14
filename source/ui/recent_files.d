@@ -75,12 +75,7 @@ FilterRule[] copyOf(const(FilterRule)[] rules)
 {
     FilterRule[] copy;
     foreach (ref rule; rules)
-    {
-        // All its fields, then a copy of the conditions: a field added later is copied too
-        auto c = cast(FilterRule) rule;
-        c.conditions = rule.conditions.dup;
-        copy ~= c;
-    }
+        copy ~= rule.dup;
     return copy;
 }
 

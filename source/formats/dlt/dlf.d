@@ -3,7 +3,8 @@
 //! DltFormat and back (fromDlf, toDlf). A filter becomes a rule with the same
 //! meaning it has in a .dlf:
 //!   type 0/1/2         -> include / exclude / marker
-//!   filterColour       -> the color of the rows, if a marker or enableMarker
+//!   filterColour       -> the color of the rows, if a marker or enableMarker; else kept
+//!                         switched off, unless it is the default black
 //!   ecuid              -> ecu equals
 //!   applicationid      -> app equals, or regex
 //!   contextid          -> ctx contains, or regex
@@ -15,7 +16,8 @@
 //!                         yet, so such a rule is kept but not applied
 //! The regex search/replace changes how the payload is shown, not what is
 //! shown: it isn't kept (fromDlf says so). toDlf writes rules back, dropping
-//! and naming the conditions a .dlf can't hold.
+//! and naming what a .dlf can't hold: some conditions, the switched off color of
+//! a marker.
 module formats.dlt.dlf;
 
 import log_core.log_format : LogFormat;
@@ -261,8 +263,8 @@ FilterRule[] fromDlf(const(DlfFilter)[] filters, ref UiText[] warnings)
 
 
 //! @brief The filters of the rules, for a .dlf
-//! @param warnings - gets the conditions a .dlf can't hold (they are dropped),
-//! by rule
+//! @param warnings - gets what a .dlf can't hold (it is dropped), by rule:
+//! conditions, the switched off color of a marker
 DlfFilter[] toDlf(const(FilterRule)[] rules, ref UiText[] warnings)
 {
     import std.algorithm.searching : canFind;
@@ -275,11 +277,17 @@ DlfFilter[] toDlf(const(FilterRule)[] rules, ref UiText[] warnings)
         f.name = rule.name;
         f.enabled = rule.enabled;
         f.type = rule.kind == RuleKind.Exclude ? 1 : rule.kind == RuleKind.Marker ? 2 : 0;
-        if (rule.color.length)
+        // A color switched off is kept too, but a .dlf colors by a marker's color anyway
+        if (rule.color.length && (rule.colorEnabled || rule.kind != RuleKind.Marker))
         {
             f.color = rule.color;
-            f.enableMarker = true; // the rows are colored with it, see toRule
+            f.enableMarker = rule.colorEnabled; // the rows are colored with it, see toRule
         }
+        else if (rule.color.length)
+            warnings ~= rule.name.length
+                ? uiText("\"{rule}\": the switched off color of a marker can't be written to a .dlf",
+                    "rule", rule.name)
+                : uiText("a rule without a name: the switched off color of a marker can't be written to a .dlf");
 
         string[] taken; // a .dlf holds one condition per column
         foreach (ref c; rule.conditions)
@@ -416,9 +424,13 @@ FilterRule toRule(ref const(DlfFilter) f)
     rule.enabled = f.enabled;
     rule.kind = f.type == 1 ? RuleKind.Exclude : f.type == 2 ? RuleKind.Marker : RuleKind.Include;
     // Every filter has a color: it colors the rows only for a marker or when
-    // asked
-    if (rule.kind == RuleKind.Marker || f.enableMarker)
+    // asked. The default black is no choice of the user's
+    const colors = rule.kind == RuleKind.Marker || f.enableMarker;
+    if (colors || f.color != DlfFilter.init.color)
+    {
         rule.color = f.color;
+        rule.colorEnabled = colors;
+    }
 
     void add(string columnId, Check check, string value, long min = 0, long max = 0,
         bool ignoreCase = false)
@@ -519,7 +531,8 @@ unittest
             "<type>0</type><name>Plain</name><filterColour>#ff0000</filterColour>",
             "<type>1</type><name>Marked</name><enableMarker>1</enableMarker><filterColour>#00ff00</filterColour>",
             "<type>2</type><name>Marker</name><filterColour>#0000ff</filterColour>"));
-    assert(rules[0].color == "", "every filter has a color, used only if asked");
+    assert(rules[0].color == "#ff0000" && !rules[0].colorEnabled, "every filter has a color, used only if asked");
+    assert(rules[1].colorEnabled && rules[2].colorEnabled);
     assert(rules[1].color == "#00ff00");
     assert(rules[2].color == "#0000ff", "a marker always colors");
 }
@@ -533,6 +546,26 @@ unittest
     auto filters = toDlf([colored, plain], warnings);
     assert(filters[0].enableMarker && filters[0].color == "#00ff00");
     assert(!filters[1].enableMarker);
+}
+
+@("toRule: the black of every filter of a .dlf isn't a color chosen")
+unittest
+{
+    assert(onlyRule("<filterColour>#000000</filterColour>").color == "");
+}
+
+@("toDlf: a color switched off is written without enableMarker, but not for a marker")
+unittest
+{
+    FilterRule include, marker;
+    include.color = marker.color = "#00ff00";
+    include.colorEnabled = marker.colorEnabled = false;
+    marker.kind = RuleKind.Marker;
+    UiText[] warnings;
+    auto filters = toDlf([include, marker], warnings);
+    assert(!filters[0].enableMarker && filters[0].color == "#00ff00");
+    assert(filters[1].color == DlfFilter.init.color, "a .dlf colors by a marker's color whatever the flag");
+    assert(warnings.length == 1, "the marker's color is lost, and said so");
 }
 
 @("parseDlfFilters: only the enabled fields become conditions")

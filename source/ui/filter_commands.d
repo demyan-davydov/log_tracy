@@ -71,7 +71,7 @@ final class DocumentFilters
         foreach (ref s; _sets)
             foreach (ref rule; s.rules)
                 if (rule.id == id)
-                    return isRuleColor(rule.color) ? rule.color : "";
+                    return rule.rowColor;
         return "";
     }
 
@@ -408,8 +408,7 @@ final class DocumentFilters
                     "name": JSONValue(rule.name),
                     "kind": JSONValue(kindWords[rule.kind]), // as in a filter file
                     "enabled": JSONValue(rule.enabled),
-                    // Only a color the rows take (see RuleMatcher): the script uses it as it is
-                    "color": JSONValue(isRuleColor(rule.color) ? rule.color : ""),
+                    "color": JSONValue(rule.rowColor), // the script uses it as it is
                     "error": JSONValue(say(text, problemOf(rule))), // see identify()
                     "id": JSONValue(cast(long) rule.id.toInt()), // a row refers to the rule it matches by it
                 ]);
@@ -527,7 +526,7 @@ final class DocumentFilters
     private bool works(ref const(FilterRule) rule) const
     {
         return filters(rule) || (rule.enabled && rule.kind == RuleKind.Marker
-            && isRuleColor(rule.color) && problemOf(rule).empty);
+            && rule.rowColor.length && problemOf(rule).empty);
     }
 
     //! @returns true if any rule of a set switched on works on the log
@@ -891,6 +890,21 @@ unittest
     const rules = fx.filters.toJson()["sets"][0]["rules"];
     assert(rules[0]["color"].str == "#00ff00");
     assert(rules[1]["color"].str == "", "a color the rows can't take: none");
+    assert(fx.filters.updateRule(0, 0,
+        appRule("Green", "APP1")[0 .. $ - 1] ~ `, "color": "#00ff00", "colorEnabled": false}`).empty);
+    assert(fx.filters.toJson()["sets"][0]["rules"][0]["color"].str == "", "switched off");
+    assert(fx.filters.ruleJson(0, 0)["color"].str == "#00ff00", "kept for the editor");
+}
+
+@("DocumentFilters: a marker with its color switched off doesn't work on the log")
+unittest
+{
+    auto fx = new Fixture();
+    assert(fx.filters.newSet().empty);
+    const marker = `{"name": "m", "kind": "marker", "color": "#00ff00", "colorEnabled": false,
+        "conditions": [{"column": "app", "check": "equals", "value": "APP1"}]}`;
+    assert(fx.filters.addRule(0, marker).empty);
+    assert(!fx.filters.toJson()["active"].boolean);
 }
 
 @("DocumentFilters: a record refers to the first rule with a color it matches, after every change of the rules")

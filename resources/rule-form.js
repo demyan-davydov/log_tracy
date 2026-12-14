@@ -1,4 +1,4 @@
-//! The conditions of a filter rule as the rows of the rule editor
+//! The conditions and the color of a filter rule as the controls of the rule editor
 // (rule-editor.htm), apart from Sciter so they can be tested:
 // tests/js/rule-form.test.mjs.
 //
@@ -47,6 +47,18 @@ const rowGroups = { Payload: 0, Text: 1, Integer: 2, Hex: 2, Enum: 3, Level: 4 }
 
 export function rowColumns(columns) {
     return editableColumns(columns).sort((a, b) => rowGroups[a.kind] - rowGroups[b.kind]);
+}
+
+// The Color box and field of the editor for a rule: `on` the box, `picked` the color of the
+// field, `chosen` whether the rule has a color, switched on or off
+export function colorControls(rule) {
+    const chosen = !!rule.color;
+    return { on: chosen && rule.colorEnabled !== false, picked: rule.color || "#000000", chosen };
+}
+
+// The fields of the rule by those controls: a color switched off is kept, one never chosen isn't
+export function colorFields(on, picked, chosen) {
+    return { color: on || chosen ? picked : "", colorEnabled: on };
 }
 
 function emptyRow(column) {

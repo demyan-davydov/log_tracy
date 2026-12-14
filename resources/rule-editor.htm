@@ -91,7 +91,7 @@
     </style>
     <script type="module">
         import { $, $$ } from "@sciter";
-        import { rowColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, levelNames, levelRange, levelsOfRange, levelAt } from "rule-form.js";
+        import { rowColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, colorControls, colorFields, levelNames, levelRange, levelsOfRange, levelAt } from "rule-form.js";
         import { RangeSlider } from "slider.js";
         import * as platform from "platform.js";
         import { applyTheme } from "theme.js";
@@ -112,6 +112,8 @@
         setCatalog(params.catalog || null);
         const rule = params.rule || { name: tr("New Rule"), kind: "include", enabled: true, conditions: [] };
         let kept = [];
+        const color = colorControls(rule);
+        let colorChosen = color.chosen;
 
         const checkTitles = { equals: trc("check", "is"), contains: trc("check", "contains"), regex: trc("check", "regex") };
 
@@ -273,12 +275,11 @@
 
         function read() {
             const type = [...$$("input[name=kind]")].find(radio => radio.state.checked);
-            const color = $("#has-color").value ? $("#color").value : null; // none: no color
             return {
                 name: $("#name").value || "",
                 kind: type ? type.getAttribute("value") : "include",
                 enabled: rule.enabled !== false, // switched on and off in the list of rules
-                color: color ? color.toString("RGB") : "",
+                ...colorFields(!!$("#has-color").value, $("#color").value.toString("RGB"), colorChosen),
                 conditions: conditionsFromRows(readRows(), columns, kept)
             };
         }
@@ -295,8 +296,8 @@
             $("#name").value = rule.name || "";
             const radio = $(`input[name=kind][value="${rule.kind || "include"}"]`);
             if (radio) radio.state.checked = true;
-            $("#has-color").value = !!rule.color;
-            $("#color").value = rule.color || "#000000";
+            $("#has-color").value = color.on;
+            $("#color").value = color.picked;
             const shown = rowsFromRule(rule, columns);
             kept = shown.kept;
             writeRows(shown.rows);
@@ -334,8 +335,12 @@
         document.on("click", ".palette .swatch[color]", (evt, swatch) => {
             $("#color").value = swatch.getAttribute("color");
             $("#has-color").value = true;
+            colorChosen = true;
         });
-        document.on("change", "#color", () => { $("#has-color").value = true; });
+        document.on("change", "#color", () => {
+            $("#has-color").value = true;
+            colorChosen = true;
+        });
 
         function accept() {
             if (!$("#btn-ok").state.disabled) platform.closeDialog(read());

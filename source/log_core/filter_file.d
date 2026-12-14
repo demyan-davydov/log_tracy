@@ -9,6 +9,7 @@
 //!     "rules": [{
 //!       "name": "...", "kind": "include" | "exclude" | "marker",
 //!       "enabled": true, "color": "#ff0000",
+//!       "colorEnabled": false,          // only when the color is switched off: it is kept
 //!       "conditions": [
 //!         {"column": "tag", "check": "equals" | "contains" | "regex", "value": "...", "ignoreCase": true},
 //!         {"column": "pid", "check": "equals", "value": "12"},
@@ -91,7 +92,11 @@ JSONValue rulesToJson(const(FilterRule)[] rules)
             "conditions": JSONValue(conditions),
         ];
         if (rule.color.length)
+        {
             json["color"] = JSONValue(rule.color);
+            if (!rule.colorEnabled)
+                json["colorEnabled"] = JSONValue(false);
+        }
         result ~= json;
     }
     return JSONValue(result);
@@ -165,6 +170,8 @@ FilterRule ruleFromJson(const(JSONValue) item)
         if (auto enabled = "enabled" in item.object)
             rule.enabled = enabled.boolean;
         rule.color = text(item, "color");
+        if (auto colorEnabled = "colorEnabled" in item.object)
+            rule.colorEnabled = colorEnabled.boolean;
         if (auto conditions = "conditions" in item.object)
             foreach (ref c; conditions.array)
             {
@@ -272,6 +279,8 @@ version (unittest)
         noise.name = "Noise";
         noise.kind = RuleKind.Exclude;
         noise.enabled = false;
+        noise.color = "#123456";
+        noise.colorEnabled = false;
         noise.conditions = [cond("payload", Check.Regex, "^heartbeat")];
         FilterRule marker;
         marker.kind = RuleKind.Marker;
@@ -309,6 +318,17 @@ unittest
     assert(json.canFind(`"type": "log-tracy-filter"`) || json.canFind(`"type":"log-tracy-filter"`));
     assert(json.canFind(`"min": "fatal"`) || json.canFind(`"min":"fatal"`));
     assert(json.canFind(`"exclude"`) && json.canFind(`"contains"`) && json.canFind(`"range"`));
+}
+
+@("rulesToJson: a color switched off is written with colorEnabled false, one switched on alone")
+unittest
+{
+    FilterRule off, on;
+    off.color = on.color = "#00ff00";
+    off.colorEnabled = false;
+    const json = rulesToJson([off, on]);
+    assert(json[0]["color"].str == "#00ff00" && !json[0]["colorEnabled"].boolean);
+    assert(json[1]["color"].str == "#00ff00" && "colorEnabled" !in json[1].object);
 }
 
 @("rulesToJson: an equals value is always text, an empty one too")
