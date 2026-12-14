@@ -171,6 +171,16 @@ private final class Listing
         import utils.archive.archive_path : archiveMemberPath;
 
         auto end = ListingEnd(archive);
+        // Whatever ends it, an Error too (a range, the memory): it ends failed, and the listings after it go on
+        auto internal = new UiTextException(uiText("an internal error")); // made before: the memory may be what fails
+        bool told; // its end is set: listed, cancelled or failed
+        scope (exit)
+        {
+            if (!told)
+                end.failure = internal;
+            _end = end;
+            atomicStore(_ended, true);
+        }
         try
         {
             bool stopped;
@@ -184,8 +194,7 @@ private final class Listing
         }
         catch (Exception e)
             end.failure = e;
-        _end = end;
-        atomicStore(_ended, true);
+        told = true;
     }
 }
 

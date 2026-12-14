@@ -212,8 +212,9 @@ final class RunningCalls
     //! alone),
     //! gets what it answers from `answer` and sends that where the fate of the call says; one that may become a task
     //! gets its time first. A call that couldn't start is counted out, cancelled
-    //! @param answer - runs the tool and makes the answer of the call; an exception it throws is a bug: the call
-    //!   ends with an internal error all the same (its task fails), and it goes on
+    //! @param answer - runs the tool and makes the answer of the call; an Error it throws (every Exception it
+    //!   catches) is a bug: the call ends with an internal error all the same (its task fails), then the Error ends
+    //!   the program (utils/fatal: it may leave a lock of a document held, a RecordHold's)
     void run(Call call, string tool, string client, JSONValue arguments, CallOutcome delegate() answer)
     {
         import core.atomic : cas;
@@ -236,7 +237,7 @@ final class RunningCalls
             Throwable broken;
             try
                 outcome = answer();
-            catch (Throwable e) // an Error (answer catches every Exception): the call still ends, the Error goes on
+            catch (Throwable e) // an Error (answer catches every Exception): the call still ends, then the program
             {
                 broken = e;
                 outcome.error = CallError(ErrorCode.internalError, "Internal error of the server: " ~ e.msg);
@@ -250,7 +251,12 @@ final class RunningCalls
                 _observer.callEnded(call._number, cancelled ? CallState.cancelled : outcome.failure.length
                     ? CallState.failed : CallState.done, outcome.failure);
             if (broken !is null)
+            {
+                import utils.fatal : dieOn;
+
+                dieOn("an MCP call", broken);
                 throw broken;
+            }
         });
     }
 
@@ -541,8 +547,16 @@ unittest
     calls.end(); // returns: nothing is waited for
 }
 
-@("RunningCalls: a call whose tool throws an Error still ends: its task fails, its request is answered an error")
+@("RunningCalls: a call whose tool throws an Error still ends: its task fails, its request is answered an error, then it is fatal")
 unittest
+{
+    import utils.fatal : fatalsOf;
+
+    const fatals = fatalsOf({ testCallWithError(); });
+    assert(fatals.length == 2 && fatals[0].where == "an MCP call" && fatals[1].error.msg == "a bug");
+}
+
+version (unittest) private void testCallWithError()
 {
     import core.time : minutes;
     import mcp.mcp_tasks : TaskSettings;

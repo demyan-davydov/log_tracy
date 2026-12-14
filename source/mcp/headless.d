@@ -78,6 +78,13 @@ private void runStore(OpenDocument open, string version_, void delegate(string) 
             store.dispatchEvents();
         catch (Exception e)
             say("an event of a document failed: " ~ e.msg);
+        catch (Throwable e) // an Error may leave a lock of a document held: closeAll on the way out would hang on it
+        {
+            import utils.fatal : dieOn;
+
+            dieOn("the events of the documents", e);
+            throw e;
+        }
     }
 }
 

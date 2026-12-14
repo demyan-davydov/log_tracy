@@ -3,14 +3,17 @@
 //!
 //! Every `extern (C)` function such code calls is `nothrow` and runs its body through
 //! `guardCallback`: an `Exception` is logged and the callback answers its fallback, an `Error`
-//! (a bug) is logged and the process aborts. The log is `appLog`'s: stdout, or the debug output of
-//! the system where stdout can't be written (a Windows program without a console).
+//! (a bug) is fatal (utils/fatal: logged, the process aborts). The log of an `Exception` is
+//! `appLog`'s: stdout, or the null device where the program was started without one (a Windows
+//! program without a console); that of an `Error` is `utils/fatal`'s, to the same stdout without
+//! the GC.
 module utils.foreign_callback;
 
 import utils.app_log : appLog;
+import utils.fatal : dieOn;
 
 /// Runs `run` and gives its result; an `Exception` it throws is logged as of `where` and
-/// gives `fallback` instead, an `Error` is logged and aborts the process.
+/// gives `fallback` instead, an `Error` ends the program (utils/fatal: dieOn).
 T guardCallback(T)(string where, T fallback, scope T delegate() run) nothrow
 {
     try
@@ -21,7 +24,10 @@ T guardCallback(T)(string where, T fallback, scope T delegate() run) nothrow
         return fallback;
     }
     catch (Throwable e)
-        abortOn(where, e);
+    {
+        dieOn(where, e);
+        return fallback;
+    }
 }
 
 /// `guardCallback` of a callback that answers nothing.
@@ -32,7 +38,7 @@ void guardCallback(string where, scope void delegate() run) nothrow
     catch (Exception e)
         logFailure(where, e);
     catch (Throwable e)
-        abortOn(where, e);
+        dieOn(where, e);
 }
 
 /// Where the lines of the log go: `appLog`; the tests catch them
@@ -43,23 +49,11 @@ private void logFailure(string where, Exception e) nothrow
     toLog(where ~ ": " ~ e.msg);
 }
 
-// An Error is a bug: the program can't go on, and unwinding into foreign code is no way out
-private noreturn abortOn(string where, Throwable e) nothrow
-{
-    import core.stdc.stdlib : abort;
-
-    try
-        toLog(where ~ ": " ~ e.toString());
-    catch (Throwable) // toString of a broken Throwable
-    {
-    }
-    abort();
-}
-
 version (unittest)
 {
     private int answer() => 42;
     private int failing() => throw new Exception("the file is gone");
+    private int broken() => throw new Error("a bug");
 
     private __gshared string[] loggedLines;
 
@@ -94,6 +88,18 @@ unittest
     const lines = logOf({ result = guardCallback("elementProc", -1, () => failing()); });
     assert(result == -1);
     assert(lines == ["elementProc: the file is gone"], "the log names the callback and the error");
+}
+
+@("guardCallback: an Error is fatal (utils/fatal), named by the callback; caught, the fallback")
+unittest
+{
+    import utils.fatal : fatalsOf;
+
+    int result;
+    const fatals = fatalsOf({ result = guardCallback("elementProc", -1, () => broken()); });
+    assert(fatals.length == 1 && fatals[0].where == "elementProc" && fatals[0].error.msg == "a bug");
+    assert(result == -1);
+    assert(fatalsOf({ guardCallback("output", () { broken(); }); }).length == 1);
 }
 
 @("guardCallback: a callback of no result")

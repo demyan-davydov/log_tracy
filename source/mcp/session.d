@@ -1292,6 +1292,14 @@ unittest
 @("McpSession: a call whose tool throws an Error still ends: end doesn't wait forever")
 unittest
 {
+    import utils.fatal : fatalsOf;
+
+    // The Error ends the program once the call ended (mcp/running_calls): caught here
+    assert(fatalsOf({ endsAfterAnError(); }).length == 1);
+}
+
+version (unittest) private void endsAfterAnError()
+{
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
     import core.time : MonoTime, msecs, seconds;

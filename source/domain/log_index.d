@@ -24,6 +24,7 @@ import domain.anchors;
 import domain.attachments : Attachment, AttachmentBytes, attachmentOf, HeldAttachment;
 import domain.index.transfers : Transfer, Transfers;
 import utils.background_slot;
+import utils.fatal : dieOn;
 import domain.document_item;
 import domain.document : AnchorRows, AttachmentsChanged, Document, DocumentState, OperationFinished, ViewCounts;
 
@@ -409,7 +410,8 @@ struct LogIndex
     //! of its bytes or the filter covers the records after it), IndexGrown when it added
     //! rows its positions don't tell of (a source that was loaded got more, anchors
     //! listed with no search), then PassFinished, after the slot is idle.
-    //! A pass that was cancelled leaves what it did: the next one goes on.
+    //! A pass that was cancelled leaves what it did: the next one goes on. An Error in
+    //! the pass or its end is fatal (utils/fatal): it may leave the mutex of the index held.
     //! @return false if a pass is running
     bool runPass()
     {
@@ -421,8 +423,7 @@ struct LogIndex
         // up to date doesn't build the summary (the next one does, told as such)
         _timesOnlyPass = onlyTimesBehind;
 
-        // Stays Failed unless the pass returns normally: a worker killed by an
-        // Error must not report success.
+        // Stays Failed unless the pass returns normally: an Error a test caught (utils/fatal) is a failure
         auto finished = PassFinished(OperationFinished.Result.Failed,
             uiText("the operation was terminated unexpectedly"));
         auto events = _events;
@@ -443,7 +444,17 @@ struct LogIndex
                 // A lost source fails whatever stage reads it
                 finished.failed = _store.lost ? Operation.None : stage;
             }
-        }, () { events.publish(finished); });
+            // A bug (an assert, a range, the memory): the pass may have left the lock of the index held, and
+            // the UI thread would hang on its next take without a word
+            catch (Throwable e)
+                dieOn("a pass of the index", e);
+        }, () {
+            // Not told, the end of the pass would be waited for for good
+            try
+                events.publish(finished);
+            catch (Throwable e)
+                dieOn("the end of a pass of the index", e);
+        });
 
         if (!started) // slot is shutting down
         {
@@ -2375,4 +2386,94 @@ unittest
     assert(endingOf(events).result == OperationFinished.Result.Completed);
     assert(!index.behind, "of no use: nothing more to build");
     assert(!index.leaseRecords.records.timeBlocks.exists);
+}
+
+@("LogIndex: an Error in a pass is fatal (utils/fatal): caught in a test, the pass ends failed")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+    import std.file : remove;
+    import std.format : format;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import utils.fatal : fatalsOf;
+
+    // A filter with a bug. Its Error comes outside the lock of the index (parallel_scan gives it back
+    // to the pass before the block is delivered): this tests the catch, not a lock left held
+    static final class Broken : Filter
+    {
+        override bool matches(scope ref const(Message) item) const
+        {
+            throw new Error("a bug");
+        }
+
+        override Nullable!uint matchIndex(scope ref const(Message) item) const
+        {
+            return Nullable!uint.init;
+        }
+
+        override immutable(Filter) idup() const pure
+        {
+            assert(false);
+        }
+
+        override Filter dup() const pure
+        {
+            assert(false);
+        }
+    }
+
+    const path = writeLines("log_index_error", 100, (size_t i) => format("line %s", i));
+    scope (exit)
+        remove(path);
+    auto events = new EventBusAsync();
+    auto index = LogIndex(new FileSource(path), new PlainTextFormat(), events);
+    endingOf(events); // of the load the constructor started
+
+    Ending ending;
+    const fatals = fatalsOf({
+        assert(index.runBuildFilterIndex(new Broken, Anchors.init));
+        ending = endingOf(events);
+    });
+    assert(fatals.length == 1 && fatals[0].where == "a pass of the index" && fatals[0].error.msg == "a bug");
+    assert(ending.result == OperationFinished.Result.Failed);
+}
+
+@("LogIndex: an Error telling the end of a pass is fatal (utils/fatal): not told, it would be waited for for good")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import formats.plain_text : PlainTextFormat;
+    import std.file : remove;
+    import std.format : format;
+    import utils.event_bus.event_bus_interface : EventOps;
+    import utils.fatal : fatalsOf;
+
+    // Fails to tell the end of a pass once armed; tells the rest as it is
+    static final class Breaking : SignalProducer
+    {
+        shared bool armed;
+
+        protected override void publishRaw(EventOps ops, scope const(void)* data)
+        {
+            if (ops.ti is typeid(PassFinished) && atomicLoad(armed))
+                throw new Error("a bug");
+        }
+    }
+
+    const path = writeLines("log_index_error_end", 100, (size_t i) => format("line %s", i));
+    scope (exit)
+        remove(path);
+    auto events = new Breaking;
+    auto index = LogIndex(new FileSource(path), new PlainTextFormat(), events);
+    const fatals = fatalsOf({
+        const deadline = MonoTime.currTime + 5.seconds;
+        while (index.busy && MonoTime.currTime < deadline) // the load the constructor started
+            Thread.sleep(1.msecs);
+        atomicStore(events.armed, true);
+        waitForOperation(index, () => index.runPass());
+        index._backgroundSlot.shutdown(); // the end is told after the slot is idle: its thread joined
+    });
+    assert(fatals.length == 1 && fatals[0].where == "the end of a pass of the index" && fatals[0].error.msg == "a bug");
 }
