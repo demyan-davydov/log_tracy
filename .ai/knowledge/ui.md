@@ -336,12 +336,17 @@ behaviour: `.ai/knowledge/sciter.md`.
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
 - Recent files: `recent-time.js`, `recent-file-menu.js`
-- File Info page: `file-info.js` (`fileInfoHeader`, its head of two lines: the path; the size,
+- File Info page: a list on the left and what is selected on the right, for every log (`attachment-panel.js`
+  `AttachmentPanel`, one per pane): the Summary pinned at the top of the list, the caption of the files
+  (`filesCaption`, none at 0) and the files, which alone scroll; the selection is `summary` (`attachment-list.js`)
+  or the id of a file, never none (`selectionAfter` goes back to the Summary, `selectionByKey` goes through the
+  Summary then the files). The panel shows the Summary or the file by `style.display` and moves the keys from a
+  part that hides to the list. The Summary: `file-info.js` (`fileSummary`, two lines: the path; the size,
   the format and, of a DLT log or a packet capture (`takesDescriptions`), the FIBEX: what decodes it, a read going on or why one failed;
   the format and the FIBEX are `<button type="menu">`s with a list each: "Reopen as" the formats,
   Load file... / Load folder... / Unload, kept in place by `renderFormat` / `renderDescriptions` and
-  their lists made anew only when they change), rendered in place by `DocumentPane.updateFileInfo`, refreshed
-  by `onFileInfoChanged`. Under its head, the files
+  their lists made anew only when they change), rendered in place by `DocumentPane.updateFileInfo` while the page
+  is shown, also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. The files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
   kept by id; the state of a file by a mark, `mark` and `stateTip` of its row; its type on a plate
   of the class `formatClass`, a look of a type of its own in `file-formats.css`): read on show, on a language change, on reopen, and by `onAttachmentsChanged`

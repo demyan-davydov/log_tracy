@@ -16,7 +16,7 @@ import { anchorRefusalText } from "pane-commands.js";
 import { SelectionFollower } from "row-selection.js";
 import { tr } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
-import { fileInfoHeader } from "file-info.js";
+import { fileSummary } from "file-info.js";
 import { mainNote, searchNote } from "view-counts.js";
 import { menuButtonText, openAsListItems } from "open-as-menu.js";
 import { jumpRemembered, rememberJump } from "go-to-message.js";
@@ -118,24 +118,29 @@ function renderPane(splitters) {
                 <div class="filter-message" style="display:none;"></div>
             </div>
             <div class="bottom-page file-info-page" data-page="file-info" style="display:none;">
-                {/* The head (file-info.js fileInfoHeader), two lines with no labels: the path (cut in its
-                    middle, whole in the tooltip); the size, the format (a button with the list of the formats)
-                    and the FIBEX (a button with its list, then what decodes the log), the pieces wrapped
-                    whole on a narrow page; a note of the FIBEX under them. The "·" of a piece has the same margin on both
-                    sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece.
-                    The pieces stand on one line of the markup with no gap between them: a line break between inline
-                    elements is a space on the line of facts, and it made the gaps at the "·" unequal */}
-                <div class="file-info">
-                    <div class="file-path" />
-                    <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span></div>
-                    <div class="fibex-note" />
-                </div>
-                {/* The files sent in the log (attachment-panel.js), while there are some: the class has-files of the page */}
+                {/* The list on the left (attachment-panel.js): the Summary pinned at its top, then the caption of the
+                    files sent in the log (none while there are none) and the files, which alone scroll; on the right
+                    what is selected: the Summary or a file */}
                 <frameset class="attachments" cols="200dip,*">
-                    <ul class="attachment-list" tabindex="0" />
+                    <div class="attachment-list" tabindex="0">
+                        <div class="attachment-summary" data-tr="Summary" />
+                        <div class="attachment-caption" />
+                        <ul class="attachment-files" />
+                    </div>
                     <splitter />
                     <div class="attachment-view">
-                        <div class="attachment-none" data-tr="Select a file" />
+                        {/* The Summary (file-info.js fileSummary), shown while it is selected in the list, two lines
+                            with no labels: the path (cut in its middle, whole in the tooltip); the size, the format (a button with the list of the formats)
+                            and the FIBEX (a button with its list, then what decodes the log), the pieces wrapped
+                            whole on a narrow page; a note of the FIBEX under them. The "·" of a piece has the same margin on both
+                            sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece.
+                            The pieces stand on one line of the markup with no gap between them: a line break between inline
+                            elements is a space on the line of facts, and it made the gaps at the "·" unequal */}
+                        <div class="file-info">
+                            <div class="file-path" />
+                            <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span></div>
+                            <div class="fibex-note" />
+                        </div>
                         <div class="attachment-head">
                             {/* One line, its pieces wrapped whole on a narrow page: what the file is and its
                                 date, where its messages are (Save... is in its row of the list); the rest of the
@@ -560,35 +565,36 @@ export class DocumentPane {
         return true;
     }
 
-    // Fills the head of the File Info page with what the backend knows of the document now,
-    // if it is shown. Only the texts that changed are set: nothing is rebuilt by the progress
-    // of a load, a value being selected stays selected.
+    // Fills the Summary of the File Info page with what the backend knows of the document now,
+    // if the page is shown: also while a file is selected in its list and hides the Summary, so it is
+    // up to date when selected again (AttachmentPanel shows it). Only the texts that changed are set:
+    // nothing is rebuilt by the progress of a load, a value being selected stays selected.
     updateFileInfo() {
         if (!this.visible || this.bottomPage !== "file-info") return;
-        const head = fileInfoHeader(backend.documentInfo(this.docId), this.main.view?.status);
+        const facts = fileSummary(backend.documentInfo(this.docId), this.main.view?.status);
         const box = this.root.$(".file-info");
         const path = box.$(".file-path");
-        if (path.innerText !== (head?.path ?? "")) path.innerText = head?.path ?? "";
-        this.renderSize(box.$(".size-part"), head);
-        toggleEmpty(box.$(".format-part"), !head?.format);
-        if (head?.format) this.renderFormat(box.$(".format-cell"), head.format);
-        toggleEmpty(box.$(".fibex-part"), !head?.fibex);
-        if (head?.fibex) this.renderDescriptions(box.$(".fibex-cell"), box.$(".fibex-note"), head.fibex);
+        if (path.innerText !== (facts?.path ?? "")) path.innerText = facts?.path ?? "";
+        this.renderSize(box.$(".size-part"), facts);
+        toggleEmpty(box.$(".format-part"), !facts?.format);
+        if (facts?.format) this.renderFormat(box.$(".format-cell"), facts.format);
+        toggleEmpty(box.$(".fibex-part"), !facts?.fibex);
+        if (facts?.fibex) this.renderDescriptions(box.$(".fibex-cell"), box.$(".fibex-note"), facts.fibex);
         else this.renderDescriptions(null, box.$(".fibex-note"), null);
     }
 
-    // The size and the records kept (fileInfoHeader), then what the ring of a stream let go,
+    // The size and the records kept (fileSummary), then what the ring of a stream let go,
     // an element of its own (hidden while nothing went, with the space before it). Each set only when it
     // changed: the text of the whole part would wipe the other and the selection at every round of a stream.
     // The space is text, not a margin: a copy keeps it, and a part with nothing gone copies none
-    renderSize(part, head) {
+    renderSize(part, facts) {
         const value = part.$(".size-value"), droppedPart = part.$(".dropped-part"), dropped = part.$(".dropped");
-        if (value.innerText !== (head?.size ?? "")) value.innerText = head?.size ?? "";
-        if (dropped.innerText !== (head?.dropped ?? "")) dropped.innerText = head?.dropped ?? "";
-        toggleEmpty(droppedPart, !head?.dropped);
+        if (value.innerText !== (facts?.size ?? "")) value.innerText = facts?.size ?? "";
+        if (dropped.innerText !== (facts?.dropped ?? "")) dropped.innerText = facts?.dropped ?? "";
+        toggleEmpty(droppedPart, !facts?.dropped);
     }
 
-    // The format the log is open in (fileInfoHeader `format`) as a button with the list of the formats to
+    // The format the log is open in (fileSummary `format`) as a button with the list of the formats to
     // open it anew in (the one it is open in current), under a title "Reopen as" that says what a pick
     // does. A `<button type="menu">` (`popup-menu`), as the "⋮" of a recent file: Sciter opens its list on
     // a press and shuts it on the next one. Changed only when it changed, and in place: the button that
@@ -623,7 +629,7 @@ export class DocumentPane {
         this.reopened();
     }
 
-    // The FIBEX of the head (fileInfoHeader `fibex`, null for a log that takes none) in `cell`, on the line
+    // The FIBEX of the Summary (fileSummary `fibex`, null for a log that takes none) in `cell`, on the line
     // of the size: the button "FIBEX" with its list (Load file..., Load folder..., Unload), then what
     // decodes the log (or "None", in italics) and whether it is a file or a folder; a note (a read going
     // on, why one failed) in `noteBox`, under that line. Rendered anew only when it changed: not by the

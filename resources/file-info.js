@@ -1,4 +1,4 @@
-// What the head of the File Info page of a document shows: its file, its size and how many
+// What the Summary of the File Info page of a document shows: its file, its size and how many
 // records it has, the format it was opened with, the FIBEX it is decoded by, and
 // what of a stream's log its ring let go (droppedText, for any place). Sciter-free; tests: tests/js/file-info.test.mjs.
 import { tr, trn } from "./i18n/i18n.js";
@@ -43,7 +43,7 @@ export function droppedText(info) {
         { count: groupDigits(info.firstRecord) });
 }
 
-// The head of the page for `info` of backend.documentInfo ({name, path, stream,
+// The Summary of the page for `info` of backend.documentInfo ({name, path, stream,
 // format, bytes, records, firstRecord, openedTrimmed, descriptions}, null if the document isn't open),
 // two lines with no labels, the values tell what they are: the path (a stream's address) on the first;
 // on the second `size` (and the records kept), `dropped` (droppedText, its own element), `format`
@@ -52,7 +52,7 @@ export function droppedText(info) {
 // document isn't open. The name is not repeated: the tab of the document shows it, the path ends with
 // it. `status`: of the main view (source/ui/main_view_fsm.d); while the file loads the records are
 // those found so far, after a failed load those of the part loaded
-export function fileInfoHeader(info, status) {
+export function fileSummary(info, status) {
     if (!info) return null;
     const count = groupDigits(info.records);
     const all = trn("{count} record", "{count} records", info.records, { count });

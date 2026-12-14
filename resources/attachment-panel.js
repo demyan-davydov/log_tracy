@@ -1,7 +1,8 @@
-// The files sent in the log of a document, at the bottom of its File Info page: their list on the
-// left, the one selected on the right (its facts, the links to its first and last messages, Save...;
-// its viewer later), and under them the line of the save of the application. The rows, what stays
-// selected and what the save line says are attachment-list.js; this module renders them.
+// The body of the File Info page of a document: on the left a list, the Summary of the log pinned at its top,
+// then the files sent in the log under their caption; on the right what is selected: the Summary (filled by
+// DocumentPane.updateFileInfo, shown here) or the file (its facts, the links to its first and last messages,
+// what it holds); under them the line of the save of the application. The rows, what stays selected and what
+// the save line says are attachment-list.js; this module renders them.
 // The list is read anew when the page is shown and, while it is, at most every refreshPeriod as the
 // backend tells it changed (onAttachmentsChanged): a stream's packets tell it almost every round.
 // One save at a time in the application, of whatever document (the backend runs it in the
@@ -13,7 +14,7 @@ import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
-import { attachmentRows, copyKind, fittedSize, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadDelay, textReadEnded,
+import { attachmentRows, copyKind, filesCaption, summary, fittedSize, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadDelay, textReadEnded,
     textReadSlow, textReadStarted, viewerOf } from "attachment-list.js";
 import { wheelAtLimit } from "geometry.js";
 import { Throttle } from "throttle.js";
@@ -52,8 +53,8 @@ export function attachmentListWidth() {
 const refreshPeriod = 250;
 
 export class AttachmentPanel {
-    // @param page - the File Info page: the block is its `.attachments`, `has-files` its class while there are
-    //   files; the line of the save is its `.save-status`
+    // @param page - the File Info page: the block is its `.attachments`, the Summary its `.file-info`; the line of
+    //   the save is its `.save-status`
     // @param docId - the id of the document in the backend
     // @param host - shown() -> the page is seen now; goToMessage(index) - the main table goes to the message;
     //   keysBack() - the keys go back to the panel (what had them is hidden)
@@ -63,29 +64,33 @@ export class AttachmentPanel {
         this.docId = docId;
         this.host = host;
         this.rows = []; // shown, attachmentRow of each file
-        this.selected = null; // the id of the file selected
+        this.selected = summary; // the Summary or the id of the file selected: never none, the Summary at first
         this.text = noText; // the text of a file the page asked, waits for and holds (attachment-list.js)
         this.readingTimer = null; // till the read waited for is slow (sayReadingLater)
         this.imageFailed = null; // the address of a picture Sciter couldn't show
-        this.viewShown = null; // the id of the file the right part shows: scrolled to its start when another
+        this.viewShown = null; // what the right part shows (as `selected`): scrolled to its start when another
         this.throttle = new Throttle(() => this.update(), refreshPeriod);
-        // A click selects a file and gives the list the keys: the arrows go through the files (selectionByKey)
+        // A click selects the Summary or a file and gives the list the keys: the arrows go through them
+        // (selectionByKey); the caption takes no click
         const list = this.root.$(".attachment-list");
-        this.root.on("click", ".attachment", (evt, item) => {
+        const files = list.$(".attachment-files");
+        const clicked = selection => {
             if (!list.state.focus) list.state.focus = true;
-            this.select(Number(item.getAttribute("data-id")));
-        });
+            this.select(selection);
+        };
+        this.root.on("click", ".attachment-summary", () => clicked(summary));
+        this.root.on("click", ".attachment", (evt, element) => clicked(Number(element.getAttribute("data-id"))));
         list.on("keydown", evt => {
-            const id = selectionByKey(this.selected, this.rows.map(r => r.id), evt.code);
-            if (id === null) return false;
-            this.select(id);
-            list.$(`.attachment[data-id="${id}"]`)?.scrollIntoView();
+            const next = selectionByKey(this.selected, this.rows.map(r => r.id), evt.code);
+            if (next === null) return false;
+            this.select(next);
+            if (next !== summary) files.$(`.attachment[data-id="${next}"]`)?.scrollIntoView(); // the Summary is pinned
             return true;
         });
-        // The wheel past the end of the list is eaten: Sciter would run an empty scroll animation of each step,
+        // The wheel past the end of the files is eaten: Sciter would run an empty scroll animation of each step,
         // taking the highlight off the file under the mouse for its run (wheelAtLimit)
-        list.on("wheel", evt => {
-            if (!wheelAtLimit(list.scrollTop, list.scrollHeight - list.clientHeight, evt.deltaY)) return false;
+        files.on("wheel", evt => {
+            if (!wheelAtLimit(files.scrollTop, files.scrollHeight - files.clientHeight, evt.deltaY)) return false;
             evt.preventDefault();
             return true;
         });
@@ -97,7 +102,7 @@ export class AttachmentPanel {
         // A picture Sciter couldn't read or decode (the backend gave nothing, its bytes are no picture): said so
         this.root.on("error", ".preview-image", (evt, image) => {
             this.imageFailed = image.getAttribute("src");
-            this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
+            this.renderSelected(this.selectedRow());
         });
         // The picture fitted anew when its part changes size (the window, the panel, its splitter) and when the
         // picture came (its own box changes then); its own size set by fitImage changes no size of the part
@@ -122,7 +127,7 @@ export class AttachmentPanel {
     // Puts the file selected on the clipboard: its whole text as the page read it (while it is read, the click
     // says so), or its picture; a file of no such kind has the button grey (copyKind), a click does nothing there
     copy(button) {
-        const row = this.rows.find(r => r.id === this.selected);
+        const row = this.selectedRow();
         const kind = row ? copyKind(row, this.imageFailed) : null;
         if (kind === "text") {
             // The text is in its element (put at the render that took it): the script keeps no copy of it
@@ -140,7 +145,7 @@ export class AttachmentPanel {
 
     // Asks where the file selected goes and starts its save; one that can't be saved now says why
     save(button) {
-        const row = this.rows.find(r => r.id === this.selected);
+        const row = this.selectedRow();
         if (!row) return;
         const refusal = saveRefusal(row, save);
         if (refusal) {
@@ -162,7 +167,7 @@ export class AttachmentPanel {
     saveChanged() {
         if (!this.host.shown()) return;
         this.renderSave();
-        this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
+        this.renderSelected(this.selectedRow());
     }
 
     // The backend told the files changed: read again now or at the end of the period, if seen
@@ -185,7 +190,7 @@ export class AttachmentPanel {
         const text = textReadEnded(this.text, told);
         if (text === this.text) return;
         this.text = text;
-        if (this.host.shown()) this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
+        if (this.host.shown()) this.renderSelected(this.selectedRow());
     }
 
     // Once the read waited for now runs textReadDelay, the page says it reads (if it has no text of the file yet)
@@ -199,7 +204,7 @@ export class AttachmentPanel {
             const text = textReadSlow(this.text, read);
             if (text === this.text) return;
             this.text = text;
-            if (this.host.shown()) this.renderSelected(this.rows.find(r => r.id === this.selected) ?? null);
+            if (this.host.shown()) this.renderSelected(this.selectedRow());
         }, textReadDelay);
     }
 
@@ -216,7 +221,7 @@ export class AttachmentPanel {
     // The log was opened anew in the tab: a catalog of its own, numbered from 0 again
     reopened() {
         this.throttle.cancel();
-        this.selected = null;
+        this.selected = summary;
         this.viewShown = null;
         // The backend gave its read up (AppSession.reopen): this log's files are others. The element is cleared
         this.text = { ...noText, text: "" };
@@ -228,15 +233,21 @@ export class AttachmentPanel {
         if (this.readingTimer !== null) clearTimeout(this.readingTimer);
     }
 
-    select(id) {
-        if (id === this.selected) return;
-        this.selected = id;
+    // Selects `selection`: the Summary or the id of a file
+    select(selection) {
+        if (selection === this.selected) return;
+        this.selected = selection;
         this.render(this.rows);
+    }
+
+    // The row of the file selected, null while the Summary is (`selected` is then no id of a file)
+    selectedRow() {
+        return this.rows.find(r => r.id === this.selected) ?? null;
     }
 
     // The main table goes to the message `at(row)` of the file selected
     goTo(at) {
-        const row = this.rows.find(r => r.id === this.selected);
+        const row = this.selectedRow();
         if (row) this.host.goToMessage(at(row));
     }
 
@@ -244,17 +255,21 @@ export class AttachmentPanel {
         const had = this.rows;
         this.rows = rows;
         const list = this.root.$(".attachment-list");
-        // No files: the list hides, the keys leave it (the ring let them go, the log was opened anew)
-        if (rows.length === 0 && list.state.focus) this.host.keysBack();
-        setClass(this.page, "has-files", rows.length > 0);
+        setClass(list.$(".attachment-summary"), "selected", this.selected === summary);
+        // The caption of the files: their number, none while there are none
+        const caption = list.$(".attachment-caption");
+        const captionText = filesCaption(rows.length);
+        setShown(caption, captionText !== null);
+        if (captionText !== null) setText(caption, captionText);
+        const files = list.$(".attachment-files");
         // The items are made again only when the files are others: the progress of a file sets texts
         const same = had.length === rows.length && had.every((r, i) => r.id === rows[i].id);
         if (!same) {
-            list.innerHTML = "";
+            files.innerHTML = "";
             for (const row of rows)
                 // Its name; under it its state by a mark (the state and how much came in its tooltip),
                 // its size and type, and Save... while it is selected
-                list.append(<li class="attachment" data-id={String(row.id)}>
+                files.append(<li class="attachment" data-id={String(row.id)}>
                     <div class="attachment-name" />
                     <div class="attachment-line2 details">
                         <span class="attachment-mark" />
@@ -265,7 +280,7 @@ export class AttachmentPanel {
                 </li>);
         }
         rows.forEach((row, i) => {
-            const item = list.children[i];
+            const item = files.children[i];
             setText(item.$(".attachment-name"), row.unnamed ? row.name : row.path); // the full name, cut in its middle (the CSS)
             renderSizeAndType(item.$(".attachment-detail"), row);
             const mark = item.$(".attachment-mark");
@@ -279,7 +294,7 @@ export class AttachmentPanel {
             setClass(item, "unnamed", row.unnamed);
             setClass(item, "selected", row.id === this.selected);
         });
-        this.renderSelected(rows.find(r => r.id === this.selected) ?? null);
+        this.renderSelected(this.selectedRow());
         this.renderSave();
     }
 
@@ -297,16 +312,21 @@ export class AttachmentPanel {
         setClass(line, "error", status.error);
     }
 
-    // The right part: the file selected, else what to do
+    // The right part: the file of `row` when one is selected, else the Summary (filled by DocumentPane). Both are
+    // shown and hidden by their own style (setShown); the keys leave the part that hides for the list
     renderSelected(row) {
         const view = this.root.$(".attachment-view");
+        const hiding = row ? view.$(".file-info") : view.$(".attachment-head");
+        // The keys leave a part that hides (a file the ring let go): to the list, which stays
+        const focus = document.$(":focus");
+        if (focus && hiding.contains(focus)) this.root.$(".attachment-list").state.focus = true;
         setShown(view.$(".attachment-head"), !!row);
-        setShown(view.$(".attachment-none"), !row);
-        // Another file is shown from its start: the part kept the scroll of the one before, past the end of
-        // a shorter one (the part looked empty); the same file updated keeps it
-        const id = row?.id ?? null;
-        if (id !== this.viewShown) {
-            this.viewShown = id;
+        setShown(view.$(".file-info"), !row);
+        // Another item is shown from its start: the part kept the scroll of the one before, past the end of
+        // a shorter one (the part looked empty); the same item updated keeps it
+        const shown = row?.id ?? summary;
+        if (shown !== this.viewShown) {
+            this.viewShown = shown;
             view.scrollTo(0, 0);
         }
         if (!row) return;
