@@ -228,7 +228,7 @@ export function recordsLeft(records, firstRecord) {
 }
 
 // The records of a finding as links: the intervals shown, each { first, last }
-// (each end a link of its own), and how many intervals more are not shown
+// (one link for the whole interval: its records selected), and how many intervals more are not shown
 export function recordLinks(records, max = 8) {
     const parts = records.slice(0, max).map(([first, last]) => ({ first, last }));
     return { parts, more: records.length - parts.length };
@@ -293,19 +293,21 @@ export function journalGroups(journal) {
     return groups;
 }
 
-// What a jump to the record `record` does with the main view of its log now:
-// "go" (its row), "hidden" (filtered out: the row Go to Message lands on),
-// "wait" (not loaded, or not filtered yet), "missing" (the log has no such
+// What a jump to the records `record`..`last` (one record unless `last` is after it) does with the main view of its log now:
+// "go" (the row of `record`), "hidden" (filtered out: the row Go to Message lands on),
+// "wait" (not loaded, or not filtered yet; of a range: its last record has no row yet while the view is not ready, so the
+// range selected would be cut where the load or the filter is), "missing" (the log has no such
 // record), "trimmed" (it was removed with the head of the stream), "drop" (the view shows no rows: failed, cancelled, lost). A record
 // not in the view is told hidden or missing only once the view is ready.
-// status - of the main view; tableShown - its table shows rows; exact - the
-// row of the record, null if none; records - loaded so far and not removed,
+// status - of the main view; tableShown - its table shows rows; exact, exactLast - the
+// rows of `record` and of `last`, null if none; records - loaded so far and not removed,
 // from firstRecord on (not 0 for a stream whose head went)
-export function findingJumpStep({ status, tableShown, exact, records, firstRecord = 0 }, record) {
+export function findingJumpStep({ status, tableShown, exact, exactLast = null, records, firstRecord = 0 }, record, last = record) {
     if (!["ready", "loadingFile", "filtering"].includes(status)) return "drop";
     if (!tableShown) return "wait";
     if (record < firstRecord) return "trimmed";
-    if (exact !== null && exact !== undefined) return "go";
+    const has = row => row !== null && row !== undefined;
+    if (has(exact)) return last <= record || has(exactLast) || status === "ready" ? "go" : "wait";
     if (status !== "ready") return "wait";
     return record < firstRecord + records ? "hidden" : "missing";
 }

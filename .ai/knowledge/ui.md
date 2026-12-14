@@ -105,11 +105,15 @@ behaviour: `.ai/knowledge/sciter.md`.
   the file opened in that format, else nowhere and why (another format, the file changed or
   gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document
   in the same generation (`streamJump`), never to a new connection; grey too once the ring cut
-  all its records; with some left only those are shown (`recordsLeft`), and a click goes to the first
-  (`firstLeft`). A jump waits in `script.js` (`pendingJump`) until its
-  record is in the main view (`findingJumpStep` of `mcp-page-model.js`), dropped when another
-  panel is shown; then `DocumentPane.goToMessage` (the keys to the table), a notice if the
-  record is filtered out (the nearest row) or not in the log. The state of the app is shared with the AI clients from the start: the page has no switch
+  all its records; with some left only those are shown (`recordsLeft`). Each range is one link (`recordLinks`, rule 71) whose
+  jump selects the range: `record`..`last`; a click on the card goes to the first range left (`rangeLeft`, the answer of
+  `goToMcpFinding`). A jump waits in `script.js` (`pendingJump`) until its
+  first record is in the main view and, of a range, its last too or the view is ready (`findingJumpStep` of `mcp-page-model.js`:
+  else the range would be cut where the load or the filter is), dropped when another
+  panel is shown; then `DocumentPane.goToMessage(record, last)` (the keys to the table; the jump remembered by its first), a notice if the
+  first record is filtered out (the nearest row) or not in the log. `MainViewTable.goToMessage` selects up to the last row shown not
+  after `last` (`LogTableView.lastRowUpTo`: `rowOf` with `RowOf.lastUpTo`, `DocumentRows.lastRowUpTo`), quietly by `pickRows`
+  (`Table.pickRows`, `RowPicks.range`: the first current, the anchor the last). The state of the app is shared with the AI clients from the start: the page has no switch
   (`backend.setMcpSharing` is left, unused; never saved; docs/backlog.md); the records selected are asked of the
   log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs: intervals of records, a row's record
   found without reading it (`DocumentView.recordAt`), the end of a run of rows by steps 1, 2, 4… then halves

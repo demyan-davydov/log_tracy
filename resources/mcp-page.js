@@ -6,7 +6,7 @@
 // then a list on the left (the findings of the server, its investigations open
 // and closed, the calls outside them) and the item selected on the right: of
 // an investigation its goal, times, its logs, findings
-// (each record a link to it, «Этап 10») and calls, those of each time it was
+// (each range of records a link selecting it, «Этап 10») and calls, those of each time it was
 // made parted from the others by a line, with no head of their own. What it
 // shows is decided by
 // mcp-page-model.js; it renders and binds its own element. Under a call of
@@ -35,8 +35,8 @@ const noInvestigations = { investigations: [], closed: [], clients: [] };
 export class McpPage {
     // @param host - what the page asks of the window:
     //   openSettings() - the Settings dialog on its MCP section
-    //   goToFinding(id, record) - goes to the record `record` of the finding
-    //     `id` (null: to the first one left)
+    //   goToFinding(id, record, last) - goes to the records `record`..`last` of the finding `id`, selected (both null: its
+    //     first range left)
     constructor(host) {
         this.host = host;
         this.data = { state: null, settings: null, logs: [], investigations: noInvestigations, journal: 0 };
@@ -329,10 +329,8 @@ export class McpPage {
             const links = [];
             parts.forEach((part, i) => {
                 if (i) links.push(<span>{", "}</span>);
-                links.push(<span class="mcp-record" record={String(part.first)}>{String(part.first)}</span>);
-                if (part.last === part.first) return;
-                links.push(<span>{"–"}</span>);
-                links.push(<span class="mcp-record" record={String(part.last)}>{String(part.last)}</span>);
+                const text = part.last === part.first ? String(part.first) : `${part.first}–${part.last}`;
+                links.push(<span class="mcp-record" record={String(part.first)} last={String(part.last)}>{text}</span>);
             });
             if (more) links.push(<span>{" " + trn("and {n} more range", "and {n} more ranges", more)}</span>);
             return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"}
@@ -383,14 +381,14 @@ export class McpPage {
         </div>];
     }
 
-    // Goes to the record `record` of the finding of `element` (null: the first
-    // one left), or says why it can't
-    goTo(element, record) {
+    // Goes to the records `record`..`last` of the finding of `element`, selected (both null: its first range left), or
+    // says why it can't
+    goTo(element, record, last) {
         const id = parseInt(element.getAttribute("finding"));
         const finding = this.detail.findings.find(f => f.id === id);
         const reason = finding ? findingReason(finding.jump) : null;
         if (reason) return showNotice(element, reason);
-        this.host.goToFinding(id, record);
+        this.host.goToFinding(id, record, last);
     }
 
     bind() {
@@ -429,7 +427,8 @@ export class McpPage {
         on("click", ".mcp-finding", (evt, finding) => {
             if (evt.target.closest(".mcp-copy-finding")) return;
             const link = evt.target.closest(".mcp-record");
-            this.goTo(finding, link ? parseInt(link.getAttribute("record")) : null);
+            if (link) this.goTo(finding, parseInt(link.getAttribute("record")), parseInt(link.getAttribute("last")));
+            else this.goTo(finding, null, null);
         });
         on("keydown", ".mcp-finding", (evt, finding) => {
             const command = isMac() ? evt.metaKey : evt.ctrlKey;
@@ -438,7 +437,7 @@ export class McpPage {
                 return true;
             }
             if (evt.code !== "Enter" && evt.code !== "NumpadEnter") return;
-            this.goTo(finding, null);
+            this.goTo(finding, null, null);
             return true;
         });
         on("keydown", ".mcp-items", evt => {

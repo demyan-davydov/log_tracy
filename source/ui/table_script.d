@@ -226,6 +226,15 @@ unittest
     assert(asked < 4000, "a short run costs a few asks, not the halves of the rest of the range");
 }
 
+/// Which row `TableControl.rowOf` answers for a message the table doesn't show (logTableCall("rowOf", message, how)); the script
+/// names the same values (`RowOf` of resources/log-table-view.js)
+enum RowOf : ubyte
+{
+    exact, /// none
+    nearest, /// of the first message after it the table shows, else its last row (Go to Message)
+    lastUpTo, /// of the last message before it the table shows (the end of a range of records)
+}
+
 /// What the script can ask of the table drawn by D
 interface TableControl
 {
@@ -245,6 +254,9 @@ interface TableControl
     /// The row `row` is picked alone, quietly: nobody is told and nothing scrolls (the script scrolls by itself)
     void pickRow(size_t row);
 
+    /// The rows `first`..`last` are picked alone, quietly as `pickRow`; `first` is the current one, `last` the anchor (`Table.pickRows`)
+    void pickRows(size_t first, size_t last);
+
     /// The current row, the one the other table follows, as JSON `{"row": item, "id": message}`; `null` if no row is picked
     wstring currentRow();
 
@@ -253,10 +265,9 @@ interface TableControl
     /// log goes, the records don't
     PickedRecords pickedRecords(size_t max);
 
-    /// The row of the message `message`, -1 if the table shows none; `nearest`: else of the first message after it the table shows,
-    /// else its last row (Go to Message), -1 for no rows. The rows are the table's: the head of a stream's log gone, they are the
-    /// positions of its view less its first (ui/log_table/document_model `DocumentRows`)
-    long rowOf(size_t message, bool nearest);
+    /// The row of the message `message`, else as `how` says (RowOf); -1 if there is none. The rows are the table's: the head of a
+    /// stream's log gone, they are the positions of its view less its first (ui/log_table/document_model `DocumentRows`)
+    long rowOf(size_t message, RowOf how);
 
     /// The top of the row `row` stands `dy` and the left of the column `column` `dx` from the corner of the room of the rows (`CellPosition`); `smooth`:
     /// the rows glide to it on the frames, else they are moved at once
@@ -330,14 +341,22 @@ bool dispatch(TableControl control, const(char)[] method, ScriptArgs args, out S
     case "pickRow":
         control.pickRow(cast(size_t) args.number(0));
         return true;
+    case "pickRows":
+        // logTableCall("pickRows", first, last): both ends, or nothing
+        const first = args.number(0, -1), last = args.number(1, -1);
+        if (first >= 0 && last >= 0)
+            control.pickRows(cast(size_t) first, last >= size_t.max ? size_t.max : cast(size_t) last);
+        return true;
     case "currentRow":
         result = ScriptResult.ofText(control.currentRow());
         return true;
     case "rowOf":
-        // logTableCall("rowOf", message, nearest): the row of the message in the table, -1 if none
+        // logTableCall("rowOf", message, how): the row of the message in the table (RowOf), -1 if none
         const message = args.number(0, -1); // a double: past size_t, past every message
-        result = ScriptResult.ofNumber(message >= 0
-            ? control.rowOf(message >= size_t.max ? size_t.max : cast(size_t) message, args.number(1) != 0) : -1);
+        const how = args.number(1);
+        const known = how == RowOf.exact || how == RowOf.nearest || how == RowOf.lastUpTo;
+        result = ScriptResult.ofNumber(message >= 0 && known
+            ? control.rowOf(message >= size_t.max ? size_t.max : cast(size_t) message, cast(RowOf) how) : -1);
         return true;
     case "pan":
         control.pan(args.number(0), args.number(1, 0));
@@ -500,10 +519,11 @@ version (unittest)
         wstring view() { calls ~= "view"; return `{"first":{}}`w; }
         wstring rowHeight(size_t index) { calls ~= "rowHeight " ~ index.to!string; return "16"w; }
         void pickRow(size_t row) { calls ~= "pickRow " ~ row.to!string; }
+        void pickRows(size_t first, size_t last) { calls ~= "pickRows " ~ first.to!string ~ " " ~ last.to!string; }
         void reveal(size_t row, bool smooth) { calls ~= "reveal " ~ row.to!string ~ " " ~ smooth.to!string; }
         PickedRecords pickedRecords(size_t max) { return PickedRecords.init; }
         wstring currentRow() { calls ~= "currentRow"; return `{"row":3,"id":30}`w; }
-        long rowOf(size_t message, bool nearest) { calls ~= "rowOf " ~ message.to!string ~ " " ~ nearest.to!string; return 7; }
+        long rowOf(size_t message, RowOf how) { calls ~= "rowOf " ~ message.to!string ~ " " ~ how.to!string; return 7; }
         void scrollTo(size_t row, size_t column, double dy, double dx, bool smooth)
         {
             calls ~= "scrollTo " ~ row.to!string ~ " " ~ column.to!string ~ " " ~ dy.to!string ~ " " ~ dx.to!string ~ " " ~ smooth.to!string;
@@ -563,17 +583,31 @@ unittest
         "copy rows 0 0"]);
 }
 
-@("dispatch: rowOf answers the row of a message, exact or nearest; no message is no row")
+@("dispatch: rowOf answers the row of a message, exact, nearest or the last up to it; no message is no row")
 unittest
 {
     auto control = new Noting;
     ScriptResult result;
     assert(dispatch(control, "rowOf", ScriptArgs([42]), result) && result == ScriptResult.ofNumber(7));
     assert(dispatch(control, "rowOf", ScriptArgs([42, 1]), result) && result == ScriptResult.ofNumber(7));
+    assert(dispatch(control, "rowOf", ScriptArgs([42, 2]), result) && result == ScriptResult.ofNumber(7));
+    assert(dispatch(control, "rowOf", ScriptArgs([42, 9]), result) && result == ScriptResult.ofNumber(-1), "a mode it doesn't know: none");
     assert(dispatch(control, "rowOf", ScriptArgs(), result) && result == ScriptResult.ofNumber(-1), "none asked: none, the table not asked");
     assert(dispatch(control, "rowOf", ScriptArgs([-3]), result) && result == ScriptResult.ofNumber(-1), "no message");
     assert(dispatch(control, "rowOf", ScriptArgs([1e30, 1]), result), "past every message: the last row");
-    assert(control.calls == ["rowOf 42 false", "rowOf 42 true", "rowOf " ~ size_t.max.to!string ~ " true"]);
+    assert(control.calls == ["rowOf 42 exact", "rowOf 42 nearest", "rowOf 42 lastUpTo", "rowOf " ~ size_t.max.to!string ~ " nearest"]);
+}
+
+@("dispatch: pickRows picks the rows from the first to the last; without both ends, nothing")
+unittest
+{
+    auto control = new Noting;
+    ScriptResult result;
+    assert(dispatch(control, "pickRows", ScriptArgs([4, 9]), result) && result.kind == ScriptResult.Kind.nothing);
+    assert(dispatch(control, "pickRows", ScriptArgs([4]), result), "no last: nothing (one row is pickRow)");
+    assert(dispatch(control, "pickRows", ScriptArgs([-1, 3]), result) && dispatch(control, "pickRows", ScriptArgs([5, -1]), result),
+        "no row: nothing");
+    assert(control.calls == ["pickRows 4 9"]);
 }
 
 @("dispatch: detach and attach take the table out of its column host and back, in every build")

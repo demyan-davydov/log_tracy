@@ -1023,6 +1023,7 @@ frameset > splitter:active {
 
 .mcp-record {
     color: var(--btn-primary-bg);
+    white-space: nowrap; /* a range "100–119" is one link: not broken after its dash */
 }
 
 .mcp-record:hover {

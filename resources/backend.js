@@ -102,9 +102,9 @@ export const closeMcpInvestigation = name => !!xcall("closeMcpInvestigation", na
 // switch on the page (docs/backlog.md); onMcpChanged() tells the state
 // ("sharing") once changed
 export const setMcpSharing = on => xcall("setMcpSharing", !!on);
-// Goes to the finding `id` of the MCP server: { docId, record }:
+// Goes to the finding `id` of the MCP server: { docId, record, last }:
 // the document whose tab now shows its log (opened in the finding's format if no
-// tab had it) and the first of its records left, { refused } (a jump of mcpFindings, or "gone") or { failure:
+// tab had it) and the first range of its records left (record..last), { refused } (a jump of mcpFindings, or "gone") or { failure:
 // { path, error } } as openFile()
 export const goToMcpFinding = id => parsed(xcall("goToMcpFinding", id), { refused: "gone" });
 

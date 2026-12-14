@@ -257,6 +257,16 @@ test("a jump to a record: goes to its row, waits for the load and the filter, th
         assert.equal(findingJumpStep(view(status, { records: 100 }), 7), "drop", status);
 });
 
+test("a jump to a range: goes once its last record has a row too, or once the view is ready (the last one hidden)", () => {
+    const view = (status, more) => ({ status, tableShown: true, exact: 7, exactLast: null, records: 8, ...more });
+    assert.equal(findingJumpStep(view("loadingFile"), 7, 500), "wait", "the end not loaded yet: the range would be cut");
+    assert.equal(findingJumpStep(view("filtering"), 7, 500), "wait", "the end not filtered yet");
+    assert.equal(findingJumpStep(view("loadingFile", { exactLast: 300 }), 7, 500), "go", "its end is there");
+    assert.equal(findingJumpStep(view("ready", { records: 1000 }), 7, 500), "go", "ready: its end is hidden");
+    assert.equal(findingJumpStep(view("loadingFile"), 7, 7), "go", "one record: as before");
+    assert.equal(findingJumpStep(view("loadingFile"), 7), "go", "no end: one record");
+});
+
 test("a jump to a record of a stream: the records counted are those left, one removed is told so", () => {
     const stream = { status: "ready", tableShown: true, exact: null, records: 100, firstRecord: 1000 };
     assert.equal(findingJumpStep(stream, 1050), "hidden", "past the count of those left, not past the last one");

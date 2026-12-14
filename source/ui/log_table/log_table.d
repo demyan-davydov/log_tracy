@@ -157,6 +157,12 @@ final class LogTable
         return nearest ? _rows.nearestRowOf(message, row) : _rows.rowOf(message, row);
     }
 
+    /// The row of the last message the table shows that is not after `message` (the end of a range of records); false if none
+    bool lastRowUpTo(size_t message, out size_t row)
+    {
+        return _rows.lastRowUpTo(message, row);
+    }
+
     /// The message of the row `row`; false if there is none
     bool messageOf(size_t row, out size_t message)
     {
@@ -379,6 +385,7 @@ unittest
     size_t row;
     assert(log.rowOf(3, false, row) && row == 3);
     assert(!log.rowOf(9, false, row) && log.rowOf(9, true, row) && row == 4, "past the end: none, the nearest is the last row");
+    assert(log.lastRowUpTo(2, row) && row == 2 && log.lastRowUpTo(9, row) && row == 4, "the last up to it: its own, else the last row");
     enum index = 1; // the Index column: the number of the message
     log.table.paint(new RecordingCanvas); // the columns are read
     assert(log.table.columnId(index) == "index" && log.copyOf(CopyTarget.cell, 2, index) == "2"w);

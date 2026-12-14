@@ -707,10 +707,11 @@ export class DocumentPane {
         return this.main.followedMessage();
     }
 
-    // Go to Message, see MainViewTable.goToMessage(). A message that went with the head of a stream's log while its window was open is
+    // Go to Message, see MainViewTable.goToMessage(); `last`: the rows of the messages up to it selected too (a range of a finding),
+    // the jump remembered by its first. A message that went with the head of a stream's log while its window was open is
     // gone to as the first one left, and remembered so
-    goToMessage(index) {
-        if (!this.main.goToMessage(index)) return;
+    goToMessage(index, last = index) {
+        if (!this.main.goToMessage(index, last)) return;
         const first = backend.documentInfo(this.docId)?.firstRecord ?? 0;
         this.jumps = rememberJump(this.jumps, jumpRemembered(index, this.main.followedMessage(), first));
         this.follower.changed(this.main, false); // the search table follows it as a click

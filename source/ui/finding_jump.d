@@ -48,22 +48,22 @@ FindingJump streamJump(uint then, uint now, size_t last, size_t firstLeft) pure 
     return last < firstLeft ? FindingJump.trimmed : FindingJump.tab;
 }
 
-//! @returns the first of `records` (ascending) not before `firstLeft`: what is left of a finding
-//!   that leads to the tab of its stream
-size_t firstLeft(in Interval[] records, size_t firstLeft) pure nothrow @nogc @safe
+//! @returns the first range of `records` (ascending) that has records not before `firstLeft`, from the first of them:
+//!   where a jump to a finding goes (a file has each: `firstLeft` 0), the records it selects
+Interval rangeLeft(in Interval[] records, size_t firstLeft) pure nothrow @nogc @safe
 {
     foreach (r; records)
         if (r.last >= firstLeft)
-            return r.first < firstLeft ? firstLeft : r.first;
+            return Interval(r.first < firstLeft ? firstLeft : r.first, r.last);
     assert(false, "none of its records is left: it leads nowhere");
 }
 
-@("firstLeft: the first record of a finding not before the first left of its stream")
+@("rangeLeft: the first range of a finding left of its stream, from the first record left")
 unittest
 {
     static immutable records = [Interval(2, 3), Interval(6, 8)];
-    assert(firstLeft(records, 0) == 2 && firstLeft(records, 3) == 3);
-    assert(firstLeft(records, 4) == 6 && firstLeft(records, 8) == 8);
+    assert(rangeLeft(records, 0) == Interval(2, 3) && rangeLeft(records, 3) == Interval(3, 3));
+    assert(rangeLeft(records, 4) == Interval(6, 8) && rangeLeft(records, 7) == Interval(7, 8));
 }
 
 @("streamJump: the tab of the same document, not once it was closed or opened anew, nor once its records went")

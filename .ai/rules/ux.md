@@ -79,6 +79,14 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the list" (user, 2026-12-14: a cross closes, a bin removes). The summary of the server is short ("Server running · half of the cores ·
     low priority"), a grey bar between it and "Configure...".
 
+71. **A range of a finding is one link that selects it.** On the MCP Server page each range of
+    records of a finding is one link ("100–119"); a click selects the whole range in the main
+    table, its first row current and brought into view; the anchor is its last row, so Shift+Down
+    lets only the first row go (user, 2026-12-14). A click on the finding itself does the
+    same with its first range left. Rows of the range hidden by the filters are not selected;
+    the first one hidden: the selection begins at the first one shown, with the notice that it
+    is hidden; a range hidden whole: the nearest row, as Go to Message (user, 2026-12-14).
+
 ## Shapes and Drawing
 
 10. **No overflow scrollbars.** Elements shrink to fit their container instead of causing a

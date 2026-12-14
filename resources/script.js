@@ -600,19 +600,19 @@ const panes = new Map();
 // The content of the MCP Server page: one for the window, in the panel shown
 const mcpPage = new McpPage({
     openSettings: () => openSettingsAction("mcp"),
-    goToFinding: (id, record) => goToFinding(id, record),
+    goToFinding: (id, record, last) => goToFinding(id, record, last),
 });
 
-// A jump to a record of a finding of an AI session not done yet: { docId,
-// record, finding (its id: its notices are by it) }. It waits for its panel to
+// A jump to records of a finding of an AI session not done yet: { docId,
+// record, last (the records record..last selected), finding (its id: its notices are by it) }. It waits for its panel to
 // be shown and for the record to be loaded (and filtered); another tab shown
 // drops it (docs/stories/mcp.md, «Этап 10»)
 let pendingJump = null;
 
-// Goes to the record `record` (null: the first one left) of the finding `id` of the MCP server:
-// the tab of its log is shown (its file opened in the finding's format if no
+// Goes to the records `record`..`last` of the finding `id` of the MCP server, selected (both null: its first range left,
+// as backend.goToMcpFinding answers): the tab of its log is shown (its file opened in the finding's format if no
 // tab has it), the bottom panel stays on the MCP Server page
-function goToFinding(id, record) {
+function goToFinding(id, record, last) {
     const result = backend.goToMcpFinding(id);
     const owner = () => mcpPage.findingElement(id) ?? mcpPage.root;
     if (result.refused) {
@@ -620,7 +620,9 @@ function goToFinding(id, record) {
         return showNotice(owner(), jumpNotice(result.refused, record));
     }
     if (result.failure) return showNotice(owner(), result.failure.error);
-    pendingJump = { docId: result.docId, record: record ?? result.record, finding: id };
+    // A link names its range; the finding itself goes to its first range left, as the backend has it
+    pendingJump = record === null ? { docId: result.docId, record: result.record, last: result.last, finding: id }
+        : { docId: result.docId, record, last, finding: id };
     tryPendingJump(); // its tab shown already; else when onDocumentOpened shows it
 }
 
@@ -628,18 +630,18 @@ function goToFinding(id, record) {
 // never can
 function tryPendingJump() {
     if (!pendingJump) return;
-    const { docId, record, finding } = pendingJump;
+    const { docId, record, last, finding } = pendingJump;
     const pane = panes.get(docId);
     if (!pane || pane !== shownPane) return; // its panel comes with onDocumentOpened
     const info = backend.documentInfo(docId);
     const step = findingJumpStep({
         status: pane.main.view?.status, tableShown: pane.main.shown.loaded,
-        exact: pane.main.positionOf(record),
+        exact: pane.main.positionOf(record), exactLast: last > record ? pane.main.positionOf(last) : null,
         records: info?.records ?? 0, firstRecord: info?.firstRecord ?? 0,
-    }, record);
+    }, record, last);
     if (step === "wait") return;
     pendingJump = null;
-    if (step === "go" || step === "hidden") pane.goToMessage(record); // the keys go to its table
+    if (step === "go" || step === "hidden") pane.goToMessage(record, last); // the keys go to its table
     if (step === "trimmed") mcpPage.update(); // its links to the records removed go
     if (step === "hidden" || step === "missing" || step === "trimmed")
         showNotice(mcpPage.findingElement(finding) ?? mcpPage.root, jumpNotice(step, record));

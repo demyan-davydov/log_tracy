@@ -1777,15 +1777,15 @@ final class AppSession
     }
 
     /// Goes to the finding `id` of the MCP server: shows the tab of its log, or opens
-    /// its file in the finding's format (a stream is never opened by it). Returns: {"docId", "record"}, the document that has it
-    /// and the first of its records left,
+    /// its file in the finding's format (a stream is never opened by it). Returns: {"docId", "record", "last"}, the document that
+    /// has it and the first range of its records left (`rangeLeft`: a jump selects it),
     /// {"refused": FindingJump, or "gone": no such finding} if it leads nowhere, {"failure":
     /// {"path", "error"}} if its file can't be opened
     string goToMcpFinding(int id)
     {
         import std.conv : to;
         import std.json : parseJSON;
-        import ui.finding_jump : firstLeft;
+        import ui.finding_jump : rangeLeft;
 
         if (_mcp is null)
             return `{"refused": "gone"}`;
@@ -1796,17 +1796,22 @@ final class AppSession
             const jump = findingJumpOf(f, sourceStamp(f.path));
             if (jump != FindingJump.tab && jump != FindingJump.open)
                 return JSONValue(["refused": jump.to!string]).toString;
+            const range = rangeLeft(f.records, firstRecordOf(f, jump));
+            DocumentId docId;
             if (isStreamAddress(f.path)) // the tab of its document, never another connection
             {
-                const shown = DocumentId(f.log);
-                showTab(shown);
-                return JSONValue(["docId": JSONValue(idOf(shown)), "record": JSONValue(firstLeft(f.records,
-                    firstRecordOf(f, jump)))]).toString;
+                docId = DocumentId(f.log);
+                showTab(docId);
             }
-            const opened = openFile(f.path, f.choice); // the tab of the same reading, if there is one
-            if (!opened.docId.isValid)
-                return JSONValue(["failure": parseJSON(opened.failureJson)]).toString;
-            return JSONValue(["docId": JSONValue(idOf(opened.docId)), "record": JSONValue(f.records[0].first)]).toString;
+            else
+            {
+                const opened = openFile(f.path, f.choice); // the tab of the same reading, if there is one
+                if (!opened.docId.isValid)
+                    return JSONValue(["failure": parseJSON(opened.failureJson)]).toString;
+                docId = opened.docId;
+            }
+            return JSONValue(["docId": JSONValue(idOf(docId)), "record": JSONValue(range.first),
+                "last": JSONValue(range.last)]).toString;
         }
         return `{"refused": "gone"}`;
     }
@@ -2225,27 +2230,29 @@ version (unittest)
         assert(false, call ~ ": " ~ shown);
     }
 
-    // A view whose positions are the numbers of the messages from `first` to `end` (none unless a test sets them)
+    // A view whose positions from `first` to `end` show the messages `position * stride` (none unless a test sets them; a
+    // stride over 1: the messages between are hidden, as by a filter)
     private final class FakeView : DocumentView
     {
-        size_t first, end;
+        size_t first, end, stride = 1;
         size_t itemsCount() nothrow @nogc { return end; }
         bool fetchItem(size_t index, scope ref DocumentItem item) { return false; }
         bool recordAt(size_t index, out size_t record) nothrow
         {
-            record = index;
+            record = index * stride;
             return index >= first && index < end;
         }
         bool positionOf(size_t realIndex, out size_t position)
         {
-            position = realIndex;
-            return realIndex >= first && realIndex < end;
+            position = realIndex / stride;
+            return realIndex % stride == 0 && position >= first && position < end;
         }
         bool nearestPositionOf(size_t realIndex, out size_t position)
         {
             import std.algorithm.comparison : clamp;
 
-            position = end > first ? clamp(realIndex, first, end - 1) : 0;
+            const after = realIndex / stride + (realIndex % stride != 0); // the first shown from it on
+            position = end > first ? clamp(after, first, end - 1) : 0;
             return end > first;
         }
         size_t firstPosition() nothrow @nogc { return first; }
@@ -4154,6 +4161,32 @@ unittest
     assert(heard[0] == "trimmed" && calls.canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())), "the live numbers changed");
 }
 
+@("DocumentRows: lastRowUpTo is the row of the last message shown not after a message: its own, one before it hidden, none before the first")
+unittest
+{
+    import ptable.model : ModelChange;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
+    auto doc = f.docOf(testPath("/logs/a.log"));
+    doc.view.end = 10;
+    doc.view.stride = 10; // the messages 0, 10, ... 90 shown
+    f.session.dispatchEvents();
+    auto rows = new DocumentRows(f.session, id, false);
+    rows.subscribe((const ModelChange c) {});
+    size_t row;
+    assert(rows.lastRowUpTo(30, row) && row == 3, "shown: its own row");
+    assert(rows.lastRowUpTo(37, row) && row == 3, "hidden: the last one shown before it");
+    assert(rows.lastRowUpTo(1_000, row) && row == 9, "past the end: the last row");
+    assert(rows.lastRowUpTo(size_t.max, row) && row == 9, "past every message");
+    doc.view.first = 2;
+    doc.bus.publish(HeadTrimmed());
+    f.session.dispatchEvents();
+    assert(rows.lastRowUpTo(37, row) && row == 1, "the rows are those left");
+    assert(!rows.lastRowUpTo(15, row) && !rows.lastRowUpTo(5, row), "before the first left: none");
+}
+
 @("DocumentRows: the head of a log gone is rows gone from the top of the table; its rows are the positions from the first left, a table made later too")
 unittest
 {
@@ -5114,6 +5147,7 @@ unittest
 
     f.session.takeScriptCalls();
     const opened = parseJSON(f.session.goToMcpFinding(2));
+    assert(opened["record"].integer == 0 && opened["last"].integer == 3, "its first range");
     assert(f.lastChoice == dlt, "opened in the finding's format, not detected nor the recent one");
     assert(opened["docId"].integer == f.session.findDocument(cast(int) opened["docId"].integer).toInt);
     assert(namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"), "the script shows it");
@@ -5188,10 +5222,12 @@ unittest
     JSONValue found() => parseJSON(f.session.mcpFindingsJson()).array[0];
     assert(found["name"].str == "TCP 127.0.0.1:3490" && found["firstRecord"].integer == 0, "named as its tab");
     assert(parseJSON(f.session.goToMcpFinding(1))["record"].integer == 2);
+    assert(parseJSON(f.session.goToMcpFinding(1))["last"].integer == 4, "to the end of its range");
 
     f.docOf(address).shownState.firstRecord = 3;
     assert(jumpOf(0) == "tab" && found["firstRecord"].integer == 3);
     assert(parseJSON(f.session.goToMcpFinding(1))["record"].integer == 3, "the first record of it left");
+    assert(parseJSON(f.session.goToMcpFinding(1))["last"].integer == 4);
     f.docOf(address).shownState.firstRecord = 5;
     assert(jumpOf(0) == "trimmed" && parseJSON(f.session.goToMcpFinding(1))["refused"].str == "trimmed");
     f.session.closeTab(id.toInt);
