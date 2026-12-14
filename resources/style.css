@@ -794,8 +794,10 @@ frameset > splitter:active {
     font-size: var(--font-small);
 }
 
+/* The top margin evens the gaps by eye: the button's border shows where its box begins, the hint's letters begin
+   below the top of theirs. It collapses with the border-spacing: only what is above that moves the button */
 .mcp-empty > .mcp-connect {
-    margin: 0 * *;
+    margin: 8dip * *;
 }
 
 /* The work: a narrow list on the left (the findings, the investigations, the calls outside them), the item selected
