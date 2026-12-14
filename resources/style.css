@@ -924,8 +924,10 @@ frameset > splitter:active {
     border-spacing: 8dip;
 }
 
+/* The records come first: they take their own width (wrapped only past the whole line), the name of the file the rest */
 .mcp-records {
-    width: *;
+    width: 100*;
+    max-width: max-content;
     white-space: pre-wrap; /* the spaces after the commas between the links: its markup is one line */
 }
 
@@ -958,8 +960,10 @@ frameset > splitter:active {
     stroke: var(--text-label);
 }
 
+/* What the records leave, pressed to the right; cut by an ellipsis when short of room, to nothing at last */
 .mcp-finding-file {
-    max-width: 50%;
+    width: 1*;
+    text-align: right;
     white-space: nowrap;
     overflow-x: hidden;
     text-overflow: ellipsis;
