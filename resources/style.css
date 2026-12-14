@@ -361,6 +361,22 @@ body > header {
     text-overflow: path-ellipsis;
 }
 
+/* The dashed line between the selected tab of a document and its table's header: one dip above the tab's
+   bottom edge. A real element, as .tab-sep */
+.tab > .tab-seam {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 1dip;
+    height: 0;
+    border-bottom: 1dip dashed var(--tab-separator);
+}
+
+.tab.active > .tab-seam {
+    display: block;
+}
+
 /* The mark of a stream's tab (tabs.js setStatus, resources/stream-status.js): its state by a shape
    and a color. A tab of a file has none. The icons have no fill of their own: it is set here */
 .tab .tab-stream {

@@ -135,6 +135,7 @@ export class TabStrip {
             for (const doc of docs) {
                 container.append(<div class="tab" id={doc.id}>
                     <span class="tab-sep"></span>
+                    <span class="tab-seam"></span>
                     <span class="tab-stream"></span>
                     <span class="tab-name"></span>
                     <span class="tab-close icon-close"></span>
