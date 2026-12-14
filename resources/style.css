@@ -870,11 +870,20 @@ frameset > splitter:active {
 .mcp-label,
 .mcp-none {
     color: var(--text-label);
+}
+
+.mcp-none {
     font-size: var(--font-small);
 }
 
+/* A subheading of the detail (Logs, Findings, Calls): the size of the text, not the small one, set apart from what
+   comes before it; no space at the top */
 .mcp-label {
-    margin-top: 4dip;
+    margin-top: 12dip;
+}
+
+.mcp-label:first-child {
+    margin-top: 0;
 }
 
 /* A path cut in the middle, whole on hover */
