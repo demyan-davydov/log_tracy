@@ -44,7 +44,7 @@ final class AnchorColumn : TextColumn
 
     // The color of the filter rule the record matches fills the cell; an anchor is in a grey circle (the colors of the theme) in the middle of
     // it; the mouse over a row with none shows a faint one with no circle; when none can be set, the row shows nothing and the mouse over the
-    // cell itself the sign of a refusal, a big one while the button is down on it
+    // cell itself a big sign of a refusal, a bigger one while the button is down on it
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
         fillBack(canvas, state);
@@ -60,8 +60,7 @@ final class AnchorColumn : TextColumn
         const anchored = marks.anchored;
         const full = !anchored && (state.row.hover || state.pressed) && _anchorsFull !is null && _anchorsFull();
         double widthOf(FontId font, const(wchar)[] text) { return measurer !is null ? measurer.width(font, text) : 0; }
-        const big = full && state.pressed; // the sign of a refusal pressed on
-        if (!anchored && !(full ? state.hover || big : state.row.hover))
+        if (!anchored && !(full ? state.hover || state.pressed : state.row.hover))
             return;
         // The width of the glyph is read off a run of it: the host rounds the width of a text up to a whole pixel (Sciter), which put the
         // glyph up to a pixel left of the middle. The mark stands with its middle in the middle of the cell (of its circle), moved as the mark
@@ -71,12 +70,13 @@ final class AnchorColumn : TextColumn
         const moved = alignedAcross(markWidth, area, state.clip) - alignedX(style.halign, area.x, area.w, markWidth, style.left(sidePad),
             style.right(sidePad));
         const middle = area.x + area.w / 2 + moved;
-        if (big)
+        if (full)
         {
-            // the small sign grown about its center: the same glyph of the same family, so the middles of the two lines are one
-            const body = measurer !is null ? measurer.metrics(LogFont.mark) : cellMetrics, sign = measurer !is null ? measurer.metrics(LogFont.sign) : body;
+            // the glyph of the cell grown about its center, more while pressed on: the same family, so the middles of the lines are one
+            const font = state.pressed ? LogFont.sign : LogFont.signHover;
+            const body = measurer !is null ? measurer.metrics(LogFont.mark) : cellMetrics, sign = measurer !is null ? measurer.metrics(font) : body;
             const line = spot.baseline + (body.descent - body.ascent) / 2; // the middle of the line of the cell
-            canvas.drawText(LogFont.sign, mark, middle - widthOf(LogFont.sign, refusedRun) / markRun / 2,
+            canvas.drawText(font, mark, middle - widthOf(font, refusedRun) / markRun / 2,
                 line + (sign.ascent - sign.descent) / 2, palette.anchorRefused);
             return;
         }
@@ -85,10 +85,8 @@ final class AnchorColumn : TextColumn
             const metrics = cellMetrics;
             canvas.fillCircle(middle, spot.baseline + (metrics.descent - metrics.ascent) / 2, 7.5 * unit, palette.anchorFill, palette.anchorLine);
         }
-        // the anchor of DejaVu stands lower on its baseline than the sign of a refusal: raised to the middle of its circle
-        const baseline = full ? spot.baseline : spot.baseline - unit;
-        canvas.drawText(LogFont.mark, mark, middle - markWidth / 2, baseline, anchored ? inkOf(false) : full ? palette.anchorRefused
-            : palette.anchorFaint);
+        // the anchor of DejaVu stands low on its baseline: raised to the middle of its circle
+        canvas.drawText(LogFont.mark, mark, middle - markWidth / 2, spot.baseline - unit, anchored ? inkOf(false) : palette.anchorFaint);
     }
 }
 
@@ -243,7 +241,7 @@ unittest
     state.pressed = true;
     auto big = new Drawn;
     column.draw(big, cell, state);
-    assert(small.font == LogFont.mark && big.font == LogFont.sign);
+    assert(small.font == LogFont.signHover && big.font == LogFont.sign);
 
     double smallX, smallY, bigX, bigY;
     centerOf(small, ruler, smallX, smallY);

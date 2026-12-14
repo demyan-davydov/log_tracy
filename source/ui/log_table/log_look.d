@@ -21,6 +21,7 @@ enum LogFont : FontId
     headerNote, /// the note at the right of the header (`LogTable.headerNote`): 8pt `monospaceFamily`
     mark, /// the anchor and the sign of a refusal in a cell: 8pt `symbolFamily`
     markHeader, /// the anchor in the header: 10pt `symbolFamily`
+    signHover, /// the sign of a refusal under the mouse: 14pt `symbolFamily`
 }
 
 /// The families of the fonts: the system's (the Payload), the thin monospace one of the other columns, of the sign and of the
@@ -48,6 +49,7 @@ immutable(FontSpec)[] logFonts = [
     FontSpec(monospaceFamily, 8, false, true),
     FontSpec(symbolFamily, 8, false, true),
     FontSpec(symbolFamily, 10, false, true),
+    FontSpec(symbolFamily, 14, false, true),
 ];
 
 /// The font of the Payload when the settings ask for a monospace one: the family of the other columns at the size of the Payload
