@@ -1,8 +1,8 @@
 //! McpControl: what the session of the window (ui/app_session) asks of the MCP server of the
 //! window, without knowing the MCP core: apply the settings saved, tell its state, its investigations, findings and
 //! journal, close an investigation, check a port,
-//! give the commands that connect a client, share the state of the app with the AI clients as
-//! the user allows (docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
+//! give the commands that connect a client, share the state of the app with the AI clients (on from the start:
+//! docs/backlog.md, «MCP: шеринг состояния программы»; docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
 //! (ui/mcp_window) does it; app.d gives it to the session.
 module ui.mcp_control;
 
@@ -131,7 +131,8 @@ interface McpControl
     bool takeChanged();
 
     //! @brief The AI clients see the state of the app (the tabs of `tabs`) while `on`; turned
-    //! off, their sessions let the logs of the tabs go. Off at the start: never saved
+    //! off, the investigations let the logs of the tabs go. On from the start, never saved; nothing in the window
+    //! turns it off any more (docs/backlog.md, «MCP: шеринг состояния программы»)
     void share(bool on);
 
     //! @brief Where the tabs shared come from

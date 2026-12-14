@@ -51,7 +51,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 46. **A control that opens a dialog ends in three dots.** A button or a menu item that opens a
     window of its own (a modal dialog, a system file dialog) is written with `...` at the end,
-    three dots as in the menu (`Open File...`, `Go to Message...`), not the `…` character: New
+    three dots as in the menu (`Open File...`, `Go to Message...`), or the `…` character, which
+    is as good (user, 2026-12-14): New
     Filter..., Load Filter.... A control that acts at once has none (Remove, Close). If the
     same words mean something else elsewhere (a new set is named "New Filter"), the button
     gets a key of its own for the translation. Exceptions: a button that is a part of a
@@ -66,7 +67,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 69. **One monospace font.** Every monospace text of the app is in the font of the log tables
     (`monospaceFamily`, the built-in JetBrains Mono): the code and arguments of MCP calls,
     regex chips and the search history, the text preview of an attachment. No generic
-    `monospace` or other list of its own. The levels of the table keep their thicker Medium.
+    `monospace` or other list of its own (user, 2026-12-14). The levels of the table keep their thicker Medium.
 
 70. **The MCP list sets its own items apart.** In the list of the MCP Server page the findings
     are pinned at the top and the calls outside investigations at the bottom, each parted from

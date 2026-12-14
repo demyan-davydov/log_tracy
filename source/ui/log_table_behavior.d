@@ -399,8 +399,7 @@ final class LogTableBehavior : SciterEventHandler
         long rowOf(size_t message, RowOf how)
         {
             size_t row;
-            const found = how == RowOf.lastUpTo ? _log.lastRowUpTo(message, row) : _log.rowOf(message, how == RowOf.nearest, row);
-            return found ? cast(long) row : -1;
+            return _log.rowOf(message, how, row) ? cast(long) row : -1;
         }
 
         wstring rowHeight(size_t index) { import std.conv : to; return _log.table.rowHeight(index).to!wstring; }

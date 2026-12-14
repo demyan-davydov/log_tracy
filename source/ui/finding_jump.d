@@ -49,7 +49,7 @@ FindingJump streamJump(uint then, uint now, size_t last, size_t firstLeft) pure 
 }
 
 //! @returns the first range of `records` (ascending) that has records not before `firstLeft`, from the first of them:
-//!   where a jump to a finding goes (a file has each: `firstLeft` 0), the records it selects
+//!   where a jump to a finding goes (a file keeps all its records: `firstLeft` is 0), the records it selects
 Interval rangeLeft(in Interval[] records, size_t firstLeft) pure nothrow @nogc @safe
 {
     foreach (r; records)

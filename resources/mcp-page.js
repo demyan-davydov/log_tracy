@@ -26,7 +26,7 @@ import { tr, trn } from "i18n/i18n.js";
 import { copyText, isMac, markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
-import { summaryOf, pageKind, listItems, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
+import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
     investigationLine, findingOwner, findingNumber, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
     PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
 
@@ -35,7 +35,7 @@ const noInvestigations = { investigations: [], closed: [], clients: [] };
 export class McpPage {
     // @param host - what the page asks of the window:
     //   openSettings() - the Settings dialog on its MCP section
-    //   goToFinding(id, record, last) - goes to the records `record`..`last` of the finding `id`, selected (both null: its
+    //   goToFinding(id, range) - goes to the records `range` ({ first, last }) of the finding `id`, selected (null: its
     //     first range left)
     constructor(host) {
         this.host = host;
@@ -44,7 +44,7 @@ export class McpPage {
         this.journalRevision = 0; // of detail.journal: asked again only for another (data.journal)
         this.copiedId = null; // the finding copied a moment ago: a check mark on its button (copyFinding)
         this.copiedTimer = 0;
-        this.items = []; // of the list on the left (listItems), as rendered last
+        this.items = []; // of the list on the left (listItems) in the order of its areas (listAreas), as rendered last
         this.selected = null; // the key of the item selected
         this.dismissed = new Set(); // the closed investigations removed from the page (dismissKey)
         this.listTop = 0; // the scroll of the list, kept over a move to another panel
@@ -114,7 +114,7 @@ export class McpPage {
 
     // The items of the list as the data says now, the one selected kept (selectedAfter)
     reselect() {
-        const after = listItems(this.data.investigations, this.detail.journal, this.dismissed);
+        const after = listAreas(listItems(this.data.investigations, this.detail.journal, this.dismissed)).order;
         this.selected = selectedAfter(this.items, after, this.selected);
         this.items = after;
     }
@@ -284,13 +284,13 @@ export class McpPage {
                 {canClose(item) ? <button class="mcp-close-investigation" title={tr("Close Investigation")} /> : []}
             </div>;
         };
-        const pinned = kind => this.items.filter(item => item.kind === kind).map(row);
+        const areas = listAreas(this.items);
         const chosen = this.items.find(item => item.key === this.selected);
         return <div class="mcp-body">
             <div class="mcp-items" tabindex="0">
-                {pinned("findings")}
-                <div class="mcp-items-scroll">{this.items.filter(item => item.kind === "investigation").map(row)}</div>
-                {pinned("outside")}
+                {areas.top.map(row)}
+                <div class="mcp-items-scroll">{areas.scrolled.map(row)}</div>
+                {areas.bottom.map(row)}
             </div>
             <div class="mcp-detail">{chosen ? this.renderItem(chosen, now) : []}</div>
         </div>;
@@ -366,14 +366,15 @@ export class McpPage {
     renderCall(call, now, mark = "") {
         const text = callText(call, now);
         const classes = { closing: "mcp-call closing", afterClose: "mcp-call after-close" };
-        const row = (classes[mark] ?? "mcp-call") + (text.failed ? " failed" : "");
+        const failed = text.stateMark === "failed";
+        const row = (classes[mark] ?? "mcp-call") + (failed ? " failed" : "");
         const key = callKey(call);
         const line = <div key={"call " + key} anchor={"call " + key} class={row}>
             <span class="mcp-call-time">{text.time}</span>
             <span class="mcp-call-tool">{call.tool}</span>
             <span class="mcp-call-mark" mark={text.stateMark} />
             <span class="mcp-call-args">{call.arguments}</span>
-            <span class={text.failed ? "mcp-call-state failed" : "mcp-call-state"}>{text.state}</span>
+            <span class={failed ? "mcp-call-state failed" : "mcp-call-state"}>{text.state}</span>
             {text.task ? <span class="mcp-call-task">{text.task}</span> : []}
         </div>;
         const code = mark === "afterClose" ? "mcp-call-code after-close" : "mcp-call-code";
@@ -383,14 +384,14 @@ export class McpPage {
         </div>];
     }
 
-    // Goes to the records `record`..`last` of the finding of `element`, selected (both null: its first range left), or
+    // Goes to the records `range` ({ first, last }) of the finding of `element`, selected (null: its first range left), or
     // says why it can't
-    goTo(element, record, last) {
+    goTo(element, range) {
         const id = parseInt(element.getAttribute("finding"));
         const finding = this.detail.findings.find(f => f.id === id);
         const reason = finding ? findingReason(finding.jump) : null;
         if (reason) return showNotice(element, reason);
-        this.host.goToFinding(id, record, last);
+        this.host.goToFinding(id, range);
     }
 
     bind() {
@@ -429,8 +430,7 @@ export class McpPage {
         on("click", ".mcp-finding", (evt, finding) => {
             if (evt.target.closest(".mcp-copy-finding")) return;
             const link = evt.target.closest(".mcp-record");
-            if (link) this.goTo(finding, parseInt(link.getAttribute("record")), parseInt(link.getAttribute("last")));
-            else this.goTo(finding, null, null);
+            this.goTo(finding, link ? { first: parseInt(link.getAttribute("record")), last: parseInt(link.getAttribute("last")) } : null);
         });
         on("keydown", ".mcp-finding", (evt, finding) => {
             const command = isMac() ? evt.metaKey : evt.ctrlKey;
@@ -439,7 +439,7 @@ export class McpPage {
                 return true;
             }
             if (evt.code !== "Enter" && evt.code !== "NumpadEnter") return;
-            this.goTo(finding, null, null);
+            this.goTo(finding, null);
             return true;
         });
         on("keydown", ".mcp-items", evt => {

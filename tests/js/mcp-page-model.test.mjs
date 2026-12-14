@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { summaryOf, pageKind, listItems, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
+import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
     findingsOf, logsOf, investigationLine, findingOwner, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups,
     findingJumpStep, jumpNotice, focusSelector, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
 
@@ -64,6 +64,18 @@ test("the list: the findings, the investigations open and closing as created, th
         "a closed one removed from the page");
     assert.deepEqual(listItems({ investigations: [], closed: [{ ...can, when: at(11, 0) }] }, [], dismissed).map(i => i.key),
         ["findings", "inv:can"], "closed again later: shown again");
+});
+
+test("the areas of the list: the findings pinned at the top, the calls outside at the bottom, the investigations between, whatever the order given", () => {
+    const item = (key, kind) => ({ key, kind });
+    const areas = listAreas([item("outside", "outside"), item("inv:a", "investigation"), item("findings", "findings"),
+        item("inv:b", "investigation")]);
+    assert.deepEqual(areas.top.map(i => i.key), ["findings"]);
+    assert.deepEqual(areas.scrolled.map(i => i.key), ["inv:a", "inv:b"]);
+    assert.deepEqual(areas.bottom.map(i => i.key), ["outside"]);
+    assert.deepEqual(areas.order.map(i => i.key), ["findings", "inv:a", "inv:b", "outside"], "the arrows go as the screen shows");
+    const none = listAreas([item("findings", "findings")]);
+    assert.deepEqual([none.scrolled.length, none.bottom.length, none.order.length], [0, 0, 1]);
 });
 
 test("the line under an investigation: its program, a result waiting till when, else who called last and when; why it was closed", () => {
@@ -190,12 +202,12 @@ test("the records of a finding left of a stream whose head went: from the first 
 
 test("a call of the journal: when it started, how it ended", () => {
     const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
-    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", failed: false, task: "", stateMark: "done" });
+    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", task: "", stateMark: "done" });
     assert.equal(callText({ started, took: 2500, state: "done" }).state, "2.5 s");
     assert.equal(callText({ started, took: 0, state: "running" }).state, "running…");
     assert.equal(callText({ started, took: 3, state: "cancelled" }).state, "cancelled");
     assert.deepEqual(callText({ started, took: 3, state: "failed", error: "no log with id 7" }),
-        { time: "09:05:07", state: "no log with id 7", failed: true, task: "", stateMark: "failed" });
+        { time: "09:05:07", state: "no log with id 7", task: "", stateMark: "failed" });
 });
 
 test("the mark of a call after its tool: running, done, failed or cancelled", () => {

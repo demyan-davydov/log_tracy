@@ -722,7 +722,7 @@ frameset > splitter:active {
 .mcp-summary {
     flow: horizontal;
     vertical-align: baseline;
-    border-spacing: 10dip;
+    border-spacing: 7.5pt;
     padding: 4dip 8dip;
     white-space: nowrap;
 }
@@ -813,12 +813,12 @@ frameset > splitter:active {
 /* The icon of an item that is no investigation, at the right of its title: a gem of the findings (an outline), a
    bolt of the calls outside (filled); in the color of the text selected on the item selected */
 .mcp-item-icon {
-    width: 18dip; /* as the buttons of an investigation's row: the icons of the list on one vertical line */
-    min-width: 18dip;
-    height: *; /* the height of the title's line, the image centred in it (a box of 12dip sat below the middle) */
+    width: 13.5pt; /* as the buttons of an investigation's row: the icons of the list on one vertical line */
+    min-width: 13.5pt;
+    height: *; /* the height of the title's line, the image centred in it (a box of 9pt sat below the middle) */
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
-    foreground-size: 12dip;
+    foreground-size: 9pt;
 }
 
 .mcp-item-icon[kind=findings] {
@@ -873,7 +873,7 @@ frameset > splitter:active {
 .mcp-item-title {
     flow: horizontal;
     vertical-align: middle;
-    border-spacing: 6dip;
+    border-spacing: 4.5pt;
 }
 
 .mcp-item-name {
@@ -881,7 +881,7 @@ frameset > splitter:active {
 }
 
 .mcp-item-line {
-    font-size: 0.85em;
+    font-size: var(--font-small);
     opacity: 0.75;
 }
 
@@ -894,17 +894,17 @@ frameset > splitter:active {
    under the mouse and on the item selected (hidden, not removed, else); "Remove from the list" of a closed one, a bin */
 .mcp-dismiss,
 .mcp-close-investigation {
-    width: 18dip;
-    min-width: 18dip;
-    height: 18dip;
+    width: 13.5pt;
+    min-width: 13.5pt;
+    height: 13.5pt;
     margin: * 0; /* centred on the row */
     padding: 0;
     border: none;
-    border-radius: 4dip;
+    border-radius: 3pt;
     background: transparent;
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
-    foreground-size: 12dip;
+    foreground-size: 9pt;
     fill: none;
     stroke: var(--text-label);
 }
@@ -946,7 +946,7 @@ frameset > splitter:active {
    whole item: a selectable element keeps the clicks of the findings in it */
 .mcp-calls {
     flow: vertical;
-    border-spacing: 4dip;
+    border-spacing: 3pt;
     behavior: selectable;
     cursor: text;
 }
@@ -954,7 +954,7 @@ frameset > splitter:active {
 /* The goal of an investigation, the first thing of its detail: its name is in the list. The size of the subheadings
    (.mcp-label), the color of the text */
 .mcp-detail-goal {
-    font-size: 1.15em;
+    font-size: 11.5pt;
     white-space: pre-wrap;
     overflow-wrap: break-word;
 }
@@ -972,8 +972,8 @@ frameset > splitter:active {
 /* A subheading of the detail (Logs, Findings, Calls): a little larger than the text, set apart from what comes
    before it; no space at the top */
 .mcp-label {
-    margin-top: 12dip;
-    font-size: 1.15em;
+    margin-top: 9pt;
+    font-size: 11.5pt; /* 1.15em of the body's 10pt: between the text and the titles (12pt) */
 }
 
 .mcp-label:first-child {
@@ -1018,7 +1018,7 @@ frameset > splitter:active {
 }
 
 .mcp-record {
-    color: var(--btn-primary-bg);
+    color: var(--text-link); /* a link (rule 61 of .ai/rules/ux.md) */
     white-space: nowrap; /* a range "100–119" is one link: not broken after its dash */
 }
 
@@ -1039,7 +1039,7 @@ frameset > splitter:active {
     width: 1em;
     height: 1em;
     vertical-align: middle;
-    margin-right: 3dip;
+    margin-right: 2.25pt;
     foreground-image: url(icons/records.svg);
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
@@ -1065,9 +1065,9 @@ frameset > splitter:active {
    shown under the mouse and with the focus of the finding, hidden, not removed, else: the head keeps its width */
 .mcp-copy-finding {
     height: *; /* the height of the line, which the text sets: the button has none of its own */
-    width: 18dip;
-    min-width: 18dip;
-    border-radius: 4dip;
+    width: 13.5pt;
+    min-width: 13.5pt;
+    border-radius: 3pt;
     foreground-image: url(icons/copy.svg);
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
@@ -1119,7 +1119,7 @@ frameset > splitter:active {
 /* Between the calls of each time an investigation of the same name was made */
 .mcp-calls-break {
     height: 0;
-    margin: 2dip 5dip;
+    margin: 1.5pt 3.75pt;
     border-top: 1dip solid var(--border-color);
 }
 
@@ -1142,9 +1142,9 @@ frameset > splitter:active {
    editor, in both themes) */
 .mcp-call-plate {
     flow: vertical;
-    border-spacing: 4dip;
-    padding: 4dip 0;
-    border-radius: 4dip;
+    border-spacing: 3pt;
+    padding: 3pt 0;
+    border-radius: 3pt;
     background: var(--bg-details);
 }
 
@@ -1185,7 +1185,7 @@ frameset > splitter:active {
     width: 1em;
     min-width: 1em;
     height: 1.3em;
-    margin-left: -4dip; /* 4dip from its tool, not the row's 8dip: it goes with the tool, not the arguments */
+    margin-left: -3pt; /* 3pt from its tool, not the row's 8dip (6pt): it goes with the tool, not the arguments */
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
     foreground-size: auto 70%;
@@ -1226,7 +1226,7 @@ frameset > splitter:active {
 /* The code a call ran (the script of run_script) under its row, on its plate: up to 16 KB (cut by the backend), the
    lines and indents of the model kept, a line longer than the row wrapped. It begins where the text of its row does */
 .mcp-call-code {
-    padding: 0 5dip; /* as .mcp-call */
+    padding: 0 3.75pt; /* as .mcp-call */
     white-space: pre-wrap;
     overflow-x: hidden;
     overflow-wrap: break-word;

@@ -331,7 +331,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   of the tokens of the code under a call)
 - Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`
   (the indexes from the first message left, `documentInfo.firstRecord`); the row it lands on (the
-  nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `nearest`),
+  nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `RowOf.nearest`),
   `MainViewTable.goToMessage`
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)

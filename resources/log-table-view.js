@@ -45,7 +45,7 @@ globalThis.logTableLookChanged = logTableLookChanged;
 
 // Which row LogTableView.rowOf answers for a message the table doesn't show: the values of `RowOf` of ui/table_script.d
 export const RowOf = Object.freeze({
-    exact: 0, // none
+    exact: 0, // no row: the message is not shown, rowOf answers null
     nearest: 1, // of the first message after it the table shows, else its last row (Go to Message)
     lastUpTo: 2, // of the last message before it the table shows (the end of a range of records)
 });

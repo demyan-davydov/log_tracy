@@ -600,29 +600,28 @@ const panes = new Map();
 // The content of the MCP Server page: one for the window, in the panel shown
 const mcpPage = new McpPage({
     openSettings: () => openSettingsAction("mcp"),
-    goToFinding: (id, record, last) => goToFinding(id, record, last),
+    goToFinding: (id, range) => goToFinding(id, range),
 });
 
-// A jump to records of a finding of an AI session not done yet: { docId,
+// A jump to records of a finding of the MCP server not done yet: { docId,
 // record, last (the records record..last selected), finding (its id: its notices are by it) }. It waits for its panel to
 // be shown and for the record to be loaded (and filtered); another tab shown
 // drops it (docs/stories/mcp.md, «Этап 10»)
 let pendingJump = null;
 
-// Goes to the records `record`..`last` of the finding `id` of the MCP server, selected (both null: its first range left,
-// as backend.goToMcpFinding answers): the tab of its log is shown (its file opened in the finding's format if no
+// Goes to the records `range` ({ first, last }) of the finding `id` of the MCP server, selected (null: its first range
+// left, as backend.goToMcpFinding answers): the tab of its log is shown (its file opened in the finding's format if no
 // tab has it), the bottom panel stays on the MCP Server page
-function goToFinding(id, record, last) {
+function goToFinding(id, range) {
     const result = backend.goToMcpFinding(id);
     const owner = () => mcpPage.findingElement(id) ?? mcpPage.root;
     if (result.refused) {
         mcpPage.update(); // the finding greyed, why said under it
-        return showNotice(owner(), jumpNotice(result.refused, record));
+        return showNotice(owner(), jumpNotice(result.refused, range?.first ?? null));
     }
     if (result.failure) return showNotice(owner(), result.failure.error);
     // A link names its range; the finding itself goes to its first range left, as the backend has it
-    pendingJump = record === null ? { docId: result.docId, record: result.record, last: result.last, finding: id }
-        : { docId: result.docId, record, last, finding: id };
+    pendingJump = { docId: result.docId, record: range?.first ?? result.record, last: range?.last ?? result.last, finding: id };
     tryPendingJump(); // its tab shown already; else when onDocumentOpened shows it
 }
 

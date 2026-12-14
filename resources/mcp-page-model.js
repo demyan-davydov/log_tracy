@@ -11,7 +11,7 @@ import { tr, trn } from "./i18n/i18n.js";
 
 // The summary line: { text, failed (said in the error color) }. Whole texts
 // joined by "·", each translated as it is. Not whether the app state is shared:
-// its switch is right under the line
+// it is from the start (docs/backlog.md)
 export function summaryOf(state, settings) {
     if (!state?.enabled) return { failed: false, text: tr("Server off: AI clients can't connect") };
     if (!state.running) return { failed: true, text: tr("Server not running: {error}", { error: state.error ?? "" }) };
@@ -75,6 +75,15 @@ export function listItems({ investigations, closed }, journal, dismissed) {
         items.push({ key: "inv:" + c.name, kind: "investigation", name: c.name, info: null, closed: c });
     if (journal.some(call => !call.investigation)) items.push({ key: "outside", kind: "outside" });
     return items;
+}
+
+// The areas of the list of `items` (listItems): { top (the findings, pinned), scrolled (the investigations), bottom (the
+// calls outside, pinned), order (the three one after another: as the screen shows them, the order of the arrows) }
+export function listAreas(items) {
+    const top = items.filter(item => item.kind === "findings");
+    const bottom = items.filter(item => item.kind === "outside");
+    const scrolled = items.filter(item => !top.includes(item) && !bottom.includes(item));
+    return { top, scrolled, bottom, order: [...top, ...scrolled, ...bottom] };
 }
 
 // Why an investigation was closed: its by of the backend ("model", "idle", "sessionEnded", "user"); a reason not known
@@ -234,22 +243,23 @@ export function recordLinks(records, max = 8) {
     return { parts, more: records.length - parts.length };
 }
 
-// A call of the journal at `now`: { time (HH:MM:SS of its start), state (how it ended, or that it runs), failed,
-// task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
+// A call of the journal at `now`: { time (HH:MM:SS of its start), state (how it ended, or that it runs: the error of a
+// failed one), task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
 // fetched or let go unfetched, by its time or before it; "" else), stateMark (the state of the call itself for the icon after
-// its tool: call.state "running", "failed" or "cancelled" as it is, anything else "done") }. `took` in ms. The time a result waits is told once: no timer
+// its tool, and "failed": said in the error color; call.state "running", "failed" or "cancelled" as it is, anything
+// else "done") }. `took` in ms. The time a result waits is told once: no timer
 export function callText(call, now = Date.now()) {
     const at = new Date(call.started);
     const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(n => String(n).padStart(2, "0")).join(":");
     const task = taskText(call, now);
     switch (call.state) {
-        case "running": return { time, state: tr("running…"), failed: false, task, stateMark: "running" };
-        case "cancelled": return { time, state: tr("cancelled"), failed: false, task, stateMark: "cancelled" };
-        case "failed": return { time, state: call.error ?? "", failed: true, task, stateMark: "failed" };
+        case "running": return { time, state: tr("running…"), task, stateMark: "running" };
+        case "cancelled": return { time, state: tr("cancelled"), task, stateMark: "cancelled" };
+        case "failed": return { time, state: call.error ?? "", task, stateMark: "failed" };
     }
     const state = call.took < 1000 ? tr("{ms} ms", { ms: call.took })
         : tr("{seconds} s", { seconds: (call.took / 1000).toFixed(1) });
-    return { time, state, failed: false, task, stateMark: "done" };
+    return { time, state, task, stateMark: "done" };
 }
 
 // What became of the task of MCP a call became, at `now`; "" if none

@@ -230,7 +230,7 @@ unittest
 /// names the same values (`RowOf` of resources/log-table-view.js)
 enum RowOf : ubyte
 {
-    exact, /// none
+    exact, /// no row: the message is not shown, the answer is -1
     nearest, /// of the first message after it the table shows, else its last row (Go to Message)
     lastUpTo, /// of the last message before it the table shows (the end of a range of records)
 }
@@ -354,7 +354,7 @@ bool dispatch(TableControl control, const(char)[] method, ScriptArgs args, out S
         // logTableCall("rowOf", message, how): the row of the message in the table (RowOf), -1 if none
         const message = args.number(0, -1); // a double: past size_t, past every message
         const how = args.number(1);
-        const known = how == RowOf.exact || how == RowOf.nearest || how == RowOf.lastUpTo;
+        const known = how >= RowOf.min && how <= RowOf.max && how == cast(RowOf) how; // a whole value of RowOf
         result = ScriptResult.ofNumber(message >= 0 && known
             ? control.rowOf(message >= size_t.max ? size_t.max : cast(size_t) message, cast(RowOf) how) : -1);
         return true;
@@ -592,6 +592,8 @@ unittest
     assert(dispatch(control, "rowOf", ScriptArgs([42, 1]), result) && result == ScriptResult.ofNumber(7));
     assert(dispatch(control, "rowOf", ScriptArgs([42, 2]), result) && result == ScriptResult.ofNumber(7));
     assert(dispatch(control, "rowOf", ScriptArgs([42, 9]), result) && result == ScriptResult.ofNumber(-1), "a mode it doesn't know: none");
+    assert(dispatch(control, "rowOf", ScriptArgs([42, 1.5]), result) && result == ScriptResult.ofNumber(-1), "not a mode: none");
+    assert(dispatch(control, "rowOf", ScriptArgs([42, -1]), result) && result == ScriptResult.ofNumber(-1), "below every mode: none");
     assert(dispatch(control, "rowOf", ScriptArgs(), result) && result == ScriptResult.ofNumber(-1), "none asked: none, the table not asked");
     assert(dispatch(control, "rowOf", ScriptArgs([-3]), result) && result == ScriptResult.ofNumber(-1), "no message");
     assert(dispatch(control, "rowOf", ScriptArgs([1e30, 1]), result), "past every message: the last row");
