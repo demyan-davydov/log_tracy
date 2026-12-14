@@ -94,6 +94,8 @@ struct ColumnStyle
     /// The text breaks into lines in the width of the column. Only the flex column wraps (the other cells are one line):
     /// for another column it is ignored
     bool wrap = true;
+    /// A line a painter draws along the bottom of a row runs under this column too; off: the column draws its own end of it
+    bool rowLine = true;
 }
 
 /// Where the text of the width `textWidth` starts in a cell of `width` from `x` (whole pixels), by `halign` and the paddings

@@ -1,6 +1,7 @@
 //! How the log table looks when the log table (ptable) draws it: the fonts, the colors (`LogPalette`) and the
 //! spacing (`LogSpacing`) the script reads from the CSS of the themes and of the table (resources/log-table-look.js), the
-//! cells of the Index, the levels, the anchor marks, the Payload and the groups of rows (a day), written as a `Painter`. Free of Sciter. See docs/stories/painted-table.md.
+//! cells of the Index, the levels, the anchor marks, the Payload, the groups of rows (a day) and the line of a filter rule under a row,
+//! written as a `Painter`. Free of Sciter. See docs/stories/painted-table.md.
 module ui.log_table.painter;
 
 import ptable_text.measurer : TextMeasurer;
@@ -11,6 +12,7 @@ import ptable.layout : ColumnDef;
 import ui.log_table.marks;
 import ui.log_table.log_look;
 import log_core.log_level : LogLevel;
+import log_core.rule_filter : RuleId;
 import ptable.model : RowData;
 import ptable.painter;
 import ptable.ports;
@@ -128,11 +130,15 @@ class LogPainter : Painter
 {
     private LogLook _look;
     private TextMeasurer _measurer; // for the note of the header; null: no note
+    private bool delegate(RuleId, out Color) _ruleColor;
+    private double _lineFrom = -double.infinity; // where the line of a rule starts: right of the columns of the frame it does not run under
 
-    this(LogLook look, TextMeasurer measurer = null)
+    /// `ruleColor` gives the color of a filter rule a record matches, for the line under its row; null: none is drawn
+    this(LogLook look, TextMeasurer measurer = null, bool delegate(RuleId, out Color) ruleColor = null)
     {
         _look = look;
         _measurer = measurer;
+        _ruleColor = ruleColor;
     }
 
     this()
@@ -157,6 +163,19 @@ class LogPainter : Painter
         g.marginTop = _look.spacing.rowsMarginTop; // room above the first row and under the last one: the background of the table fills it
         g.marginBottom = _look.spacing.rowsMarginBottom;
         return g;
+    }
+
+    override void beginFrame(Canvas canvas, size_t firstRow, size_t rowCount)
+    {
+        _lineFrom = -double.infinity;
+    }
+
+    // A column whose style keeps the line from under it stands first, pinned: the line starts right of its cells
+    override void paintCell(Canvas canvas, ref CellContext cell, bool tableHasFocus)
+    {
+        auto column = cast(TextCell) cell.column;
+        if (!cell.isHeader && column !is null && !column.style.rowLine)
+            _lineFrom = max(_lineFrom, cell.area.right);
     }
 
     // The margin of a group is empty, as a row
@@ -242,10 +261,19 @@ class LogPainter : Painter
         return row.state.selected ? _palette.selected : found ? _palette.found : _palette.row;
     }
 
-    // The row the keys move from has a frame over its cells, so the borders of the columns do not cross it; a paler one while the
-    // table has not the focus (the keys go to the other table)
+    // A row of a filter rule with a color has a line of that color near its bottom, across the columns whose style lets it. The row the
+    // keys move from has a frame over its cells (and over that line), so the borders of the columns do not cross it; a paler one while
+    // the table has not the focus (the keys go to the other table)
     override void paintRowOver(Canvas canvas, ref const RowContext row, bool tableHasFocus)
     {
+        const rule = row.data !is null ? marksOf(row.data.extra).rule : RuleId.init;
+        Color ruled;
+        if (rule.isValid() && _ruleColor !is null && _ruleColor(rule, ruled))
+        {
+            const line = ruleLineOf(row.area);
+            const from = max(line.x, _lineFrom);
+            canvas.fillRect(Rect(from, line.y, line.right - from, line.h), ruled);
+        }
         if (!row.state.focused)
             return;
         const a = row.area;
@@ -270,7 +298,7 @@ class LogPainter : Painter
 
 version (unittest)
 {
-    import ui.log_table.log_columns : AnchorColumn, IndexColumn, LevelColumn, LevelInkColumn;
+    import ui.log_table.log_columns : AnchorColumn, LevelColumn, LevelInkColumn;
     import ui.log_table.text_column : TextColumn;
 
     // What the frame painter does with a cell the context `ctx` says of: its column draws it, the painter adds its border
@@ -352,7 +380,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { calls ~= "text"; colors ~= color; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { calls ~= "round"; colors ~= color; }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -395,7 +423,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { texts ~= color; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -415,53 +443,6 @@ unittest
     cell.data = &none;
     column.draw(canvas, cell, state);
     assert(canvas.texts == [look.palette.error, look.palette.ink], "an Error in red, a record of no level in the ink");
-}
-
-@("LogPainter: the color of a filter rule is a gradient in the Index cell, a text column shows none (the anchor cell fills with it: AnchorColumn)")
-unittest
-{
-    import log_core.rule_filter : RuleId;
-    import ptable.model : CellData, Extra, RowData;
-
-    auto painter = new LogPainter;
-    RowData data;
-    RowContext row;
-    row.data = &data;
-    CellContext ctx;
-    ctx.row = &row;
-    ctx.area = Rect(0, 0, 60, 16);
-    auto canvas = new RecordingCanvas;
-    auto index = ColumnDef("index", "Index", 24, false, true);
-    bool red(RuleId rule, out Color color)
-    {
-        color = Color(255, 0, 0);
-        return rule == RuleId(5);
-    }
-
-    auto indexColumn = new IndexColumn(index, null, &red);
-    LogMarks marks;
-    marks.rule = RuleId(5);
-    const colored = CellData("5"w, packMarks(marks));
-    ctx.column = indexColumn;
-    ctx.data = &colored;
-    paintAll(canvas, painter, ctx);
-    size_t gradients;
-    foreach (c; canvas.calls)
-        if (c == "gradient")
-            gradients++;
-    assert(gradients == 1, "one gradient of the rule's color");
-    auto plain = new RecordingCanvas;
-    const none = CellData("5"w);
-    ctx.data = &none;
-    paintAll(plain, painter, ctx);
-    assert(plain.calls == ["text:5"], "no color: the text");
-    auto aux = ColumnDef("count", "Count", 24, false, true);
-    auto auxColumn = new TextColumn(aux);
-    ctx.column = auxColumn;
-    ctx.data = &colored;
-    auto other = new RecordingCanvas;
-    paintAll(other, painter, ctx);
-    assert(other.calls == ["text:5"], "a text column does not show the color");
 }
 
 @("LogPainter: a group's margin has room above its plate and lines at its top and bottom that take no room; the plate, as high as the header, reaches the bottom")
@@ -487,7 +468,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -514,7 +495,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -543,7 +524,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -593,7 +574,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -629,7 +610,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { colors ~= color; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -692,7 +673,7 @@ unittest
         }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -733,7 +714,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -824,24 +805,25 @@ unittest
     assert(anchoredFull.calls == ["circle", "text:⚓"], "an anchor that is there is shown as before");
 }
 
-@("AnchorColumn: the cell of a record that matches a filter rule with a color is filled with it whole, under the anchor, on a selected row too")
+@("AnchorColumn: a record that matches a filter rule with a color has a circle of it, a dip wider than the anchor's, under the anchor, on a selected row too")
 unittest
 {
     import log_core.rule_filter : RuleId;
     import ptable.column : CellInput, DrawState;
     import ptable.model : CellData;
+    import std.algorithm : equal, filter;
 
     static final class Areas : Canvas
     {
         string[] calls;
-        Rect[] areas;
-        Color[] colors;
-        void fillRect(Rect area, Color color) { calls ~= "fill"; areas ~= area; colors ~= color; }
+        double[] radii;
+        Color[] colors; // of the circles
+        void fillRect(Rect area, Color color) { calls ~= "fill"; }
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { calls ~= "text"; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
-        void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= "circle"; }
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= "circle"; radii ~= radius; colors ~= fill; }
         void pushClip(Rect area) {}
         void popClip() {}
         void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
@@ -863,14 +845,14 @@ unittest
     auto canvas = new Areas;
     const state = DrawState(area, area);
     column.draw(canvas, cell, state);
-    assert(canvas.calls == ["fill", "circle", "text"] && canvas.areas[0] == area && canvas.colors[0] == Color(0, 200, 0),
-        "the color of the rule over the whole cell, the anchor over it");
+    assert(canvas.calls.filter!(c => c != "fill").equal(["circle", "circle", "text"]) && canvas.colors[0] == Color(0, 200, 0) && canvas.radii[0] == canvas.radii[1] + 1,
+        "the circle of the rule, the anchor's over it");
     RowState selected;
     selected.selected = true;
     canvas = new Areas;
     const onSelected = DrawState(area, area, selected);
     column.draw(canvas, cell, onSelected);
-    assert(canvas.colors.length && canvas.colors[$ - 1] == Color(0, 200, 0) && canvas.areas[$ - 1] == area, "a selected row keeps the color of its rule");
+    assert(canvas.colors.length == 2 && canvas.colors[0] == Color(0, 200, 0), "a selected row keeps the color of its rule");
     marks.rule = RuleId.init;
     const plain = CellData(""w, packMarks(marks));
     const none = CellInput(0, 0, &plain);
@@ -895,7 +877,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { textX = x; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { circleX = cx; }
         void pushClip(Rect area) {}
         void popClip() {}
@@ -945,7 +927,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { textX = x; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { circleX = cx; }
         void pushClip(Rect area) {}
         void popClip() {}

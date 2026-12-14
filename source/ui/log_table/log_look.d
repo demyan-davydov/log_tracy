@@ -5,8 +5,19 @@ module ui.log_table.log_look;
 
 import log_core.log_level : LogLevel;
 import ptable_text.columnstyle : ColorId, noColor;
-import ptable.ports : Color, FontId;
+import ptable.ports : Color, FontId, Rect;
 import ui.look : FontSpec, Look, TextLook;
+
+/// The height of the line of the color of a filter rule under a row, in dips (a trial): the line and the anchor column joining it
+enum double ruleLineHeight = 2;
+/// The room between that line and the bottom of its row, in dips (a trial)
+enum double ruleLineGap = 1;
+
+/// Where that line runs in `band`: a row, or a cell of it as high as the row
+Rect ruleLineOf(Rect band) pure nothrow @nogc @safe
+{
+    return Rect(band.x, band.y + band.h - ruleLineGap - ruleLineHeight, band.w, ruleLineHeight);
+}
 
 /// The fonts of the table (`FontId`s): the family and the size by role; a host turns them into its fonts
 enum LogFont : FontId

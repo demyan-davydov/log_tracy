@@ -343,16 +343,16 @@ final class SciterCanvas : Canvas
             rgba(line.r, line.g, line.b, line.a));
     }
 
+    void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color)
+    {
+        _gfx.strokeEllipse(_ox + cast(float) cx, _oy + cast(float) cy, cast(float) rx, cast(float) ry, cast(float) width,
+            rgba(color.r, color.g, color.b, color.a));
+    }
+
     void fillRoundRect(Rect area, double radius, Color color)
     {
         _gfx.fillRoundRect(_ox + cast(float) area.x, _oy + cast(float) area.y, cast(float) area.w, cast(float) area.h, cast(float) radius,
             rgba(color.r, color.g, color.b, color.a));
-    }
-
-    void fillGradientH(Rect area, Color from, Color to)
-    {
-        _gfx.fillGradientH(_ox + cast(float) area.x, _oy + cast(float) area.y, cast(float) area.w, cast(float) area.h,
-            rgba(from.r, from.g, from.b, from.a), rgba(to.r, to.g, to.b, to.a));
     }
 
     void pushClip(Rect area)

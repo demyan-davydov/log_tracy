@@ -211,9 +211,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     text are at the left. The value of every cell stands in the middle of its row's height (a row
     scrolled half out of sight: rule 45).
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
-    painted whole: its anchor cell is filled with the color, solid, on a selected row too, and its
-    Index cell shows it as a gradient from the left edge fading out at about a third of the cell;
-    the rest of the row keeps its own background (the row's, the selection).
+    painted whole, and no cell of it is filled. Its anchor cell has a circle of the color, a little
+    wider than the anchor's own, under it. From the middle of the circle a tail, a quarter of an
+    ellipse, goes down to the right bottom corner of the cell and turns into a line of the color
+    under the row, right of the anchor cell and not quite at the row's bottom. A selected row has
+    them too; the row keeps its own background (the row's, the selection).
     The rows are not striped: every row has one background, the found ones theirs. With the colors
     of the rules and of the search the stripes only made the table motley; the rows stand apart
     only by the room above and under the text of every cell (`--row-pad-top`, `--row-pad-bottom`:

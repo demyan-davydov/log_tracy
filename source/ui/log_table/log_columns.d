@@ -1,7 +1,7 @@
-//! The columns of the log table that draw more than text: the anchors (the color of the filter rule filling the cell, a circle with the
-//! anchor, the faint one over a cell with none, the sign of a refusal), the Index (the color of the filter rule behind the number) and the level (bold by the row's level, a rounded badge for
-//! a Fatal one, the color of the level, a selected row too) and a column of the format colored by the level of its record (`ColumnInfo.byLevel`).
-//! The log table makes them with the look; the table asks them (docs/stories/painted-table.md).
+//! The columns of the log table that draw more than text: the anchors (a circle of the color of the filter rule with a tail into the line
+//! under the row, a circle with the anchor over it, the faint one over a cell with none, the sign of a refusal), the level (bold by the
+//! row's level, a rounded badge for a Fatal one, the color of the level, a selected row too) and a column of the format colored by the level
+//! of its record (`ColumnInfo.byLevel`). The log table makes them with the look; the table asks them (docs/stories/painted-table.md).
 module ui.log_table.log_columns;
 
 import ptable.column : CellInput, DrawState, TableColumn;
@@ -12,7 +12,7 @@ import ptable_text.measurer : TextMeasurer;
 import log_core.log_level : LogLevel;
 import log_core.rule_filter : RuleId;
 import ui.log_table.marks : marksOf;
-import ui.log_table.log_look : LogFont, LogLook, levelFontOf, levelInkOf;
+import ui.log_table.log_look : LogFont, LogLook, levelFontOf, levelInkOf, ruleLineOf;
 import ui.log_table.text_column : TextColumn;
 
 import std.algorithm.comparison : max;
@@ -42,8 +42,8 @@ final class AnchorColumn : TextColumn
     private enum wstring anchorRun = "⚓⚓⚓⚓⚓⚓⚓⚓"w, refusedRun = "⊘⊘⊘⊘⊘⊘⊘⊘"w;
     static assert(anchorRun.length == markRun && refusedRun.length == markRun);
 
-    // The color of the filter rule the record matches fills the cell; an anchor is in a grey circle (the colors of the theme) in the middle of
-    // it; the mouse over a row with none shows a faint one with no circle; when none can be set, the row shows nothing and the mouse over the
+    // A circle of the color of the filter rule the record matches is in the middle of the cell; an anchor is in a grey circle (the colors of the
+    // theme) over it; the mouse over a row with none shows a faint one with no circle; when none can be set, the row shows nothing and the mouse over the
     // cell itself a big sign of a refusal, a bigger one while the button is down on it
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
@@ -54,12 +54,27 @@ final class AnchorColumn : TextColumn
         const spot = spotOf(cell, area, state.clip);
         auto measurer = this.measurer;
         const marks = marksOf(cell);
-        Color rule;
-        if (marks.rule.isValid() && _ruleColor !is null && _ruleColor(marks.rule, rule))
-            canvas.fillRect(area, rule); // the color of the filter rule the record matches fills the cell, on a selected row too (ux.md 27)
         const anchored = marks.anchored;
         const full = !anchored && (state.row.hover || state.pressed) && _anchorsFull !is null && _anchorsFull();
         double widthOf(FontId font, const(wchar)[] text) { return measurer !is null ? measurer.width(font, text) : 0; }
+        // the circle of an anchor, and the one of the color of the filter rule the record matches, a dip wider, under it (on a selected row too)
+        const radius = 7.5 * unit;
+        const metrics = cellMetrics;
+        const centerY = spot.baseline + (metrics.descent - metrics.ascent) / 2;
+        double middleOf(double width) // where the middle of a mark `width` wide stands
+        {
+            return area.x + area.w / 2 + alignedAcross(width, area, state.clip)
+                - alignedX(style.halign, area.x, area.w, width, style.left(sidePad), style.right(sidePad));
+        }
+        // both circles stand about it; asked only when one is drawn: most cells of the column draw nothing
+        double anchorMiddle() { return middleOf(widthOf(LogFont.mark, anchorRun) / markRun); }
+        Color rule;
+        if (marks.rule.isValid() && _ruleColor !is null && _ruleColor(marks.rule, rule))
+        {
+            const cx = anchorMiddle();
+            drawTail(canvas, cx, centerY, area, rule);
+            canvas.fillCircle(cx, centerY, radius + 1, rule, rule);
+        }
         if (!anchored && !(full ? state.hover || state.pressed : state.row.hover))
             return;
         // The width of the glyph is read off a run of it: the host rounds the width of a text up to a whole pixel (Sciter), which put the
@@ -67,9 +82,7 @@ final class AnchorColumn : TextColumn
         // is when it is kept in view, not where the rounded alignment would start it
         const mark = full ? "⊘"w : "⚓"w;
         const markWidth = widthOf(LogFont.mark, full ? refusedRun : anchorRun) / markRun;
-        const moved = alignedAcross(markWidth, area, state.clip) - alignedX(style.halign, area.x, area.w, markWidth, style.left(sidePad),
-            style.right(sidePad));
-        const middle = area.x + area.w / 2 + moved;
+        const middle = full ? middleOf(markWidth) : anchorMiddle();
         if (full)
         {
             // the glyph of the cell grown about its center, more while pressed on: the same family, so the middles of the lines are one
@@ -81,40 +94,24 @@ final class AnchorColumn : TextColumn
             return;
         }
         if (anchored)
-        {
-            const metrics = cellMetrics;
-            canvas.fillCircle(middle, spot.baseline + (metrics.descent - metrics.ascent) / 2, 7.5 * unit, palette.anchorFill, palette.anchorLine);
-        }
+            canvas.fillCircle(middle, centerY, radius, palette.anchorFill, palette.anchorLine);
         // the anchor of DejaVu stands low on its baseline: raised to the middle of its circle
         canvas.drawText(LogFont.mark, mark, middle - markWidth / 2, spot.baseline - unit, anchored ? inkOf(false) : palette.anchorFaint);
     }
-}
 
-/// The Index column: the number of the message, with the color of the filter rule it matches behind it, fading out from the left edge
-final class IndexColumn : TextColumn
-{
-    private bool delegate(RuleId, out Color) _ruleColor;
-
-    /// `ruleColor` gives the color of a filter rule a record matches; null: none is shown
-    this(ColumnDef def, LogLook look = null, bool delegate(RuleId, out Color) ruleColor = null, TextMeasurer measurer = null)
+    // The tail of the circle of the rule: a quarter of an ellipse from the middle of the circle down to the right edge of the cell, into the
+    // line under the row, which goes on from there (LogPainter: the column's style keeps the line from under it). As wide as the line; its
+    // ends are cut flat by a clip
+    private static void drawTail(Canvas canvas, double cx, double cy, Rect area, Color color)
     {
-        super(def, look, measurer);
-        _ruleColor = ruleColor;
-    }
-
-    // A gradient from the left edge fading out at about a third of the cell, the background of the row stays (ux.md 27)
-    override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
-    {
-        fillBack(canvas, state);
-        const rule = marksOf(cell).rule;
-        Color color;
-        if (rule.isValid() && _ruleColor !is null && _ruleColor(rule, color))
-        {
-            const area = state.area;
-            canvas.fillGradientH(Rect(area.x, area.y, area.w / 3, area.h), Color(color.r, color.g, color.b, 220),
-                Color(color.r, color.g, color.b, 0));
-        }
-        drawText(canvas, cell, state, inkOf(state.row.selected));
+        const line = ruleLineOf(area);
+        const right = line.x + line.w, bottom = line.y + line.h, half = line.h / 2;
+        const rx = right - cx, ry = line.y + half - cy;
+        if (rx <= 0 || ry <= 0)
+            return;
+        canvas.pushClip(Rect(cx - half, cy, rx + half, bottom - cy));
+        canvas.strokeEllipse(right, cy, rx, ry, line.h, color);
+        canvas.popClip();
     }
 }
 
@@ -210,7 +207,7 @@ unittest
         void fillLine(Rect area, Color color, LineStyle style) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}

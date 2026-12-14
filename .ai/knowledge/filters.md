@@ -128,9 +128,9 @@
   columns (`editableColumns`).
 - A rule keeps its color when switched off (`FilterRule.colorEnabled`): whoever colors reads
   `FilterRule.rowColor`, not `color`. A rule is copied by `FilterRule.dup`.
-- A row carries the id of the first colored rule it matches; the script looks its color up in
-  the rules of the panel (`resources/rule-colors.js`) and `table.css` shows it on the Index
-  cell only, as a fade from the left edge.
+- A row carries the id of the first colored rule it matches (`LogMarks.rule`); the log table
+  asks the document for its color (`AppSession.ruleColor`) and shows it as rule 27 of
+  `.ai/rules/ux.md` says (`ui/log_table/log_columns`, `ui/log_table/painter`).
 
 ## Search
 

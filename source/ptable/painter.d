@@ -222,7 +222,7 @@ version (unittest)
 
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
 
-        void fillGradientH(Rect area, Color from, Color to) { calls ~= "gradient"; }
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= "circle"; }
         void pushClip(Rect area) { calls ~= "clip"; }
         void popClip() { calls ~= "unclip"; }

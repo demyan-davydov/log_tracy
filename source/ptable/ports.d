@@ -94,12 +94,11 @@ interface Canvas
     /// A circle of the center (`cx`, `cy`) and `radius`, filled and outlined by a line 1 dip wide
     void fillCircle(double cx, double cy, double radius, Color fill, Color line);
 
+    /// The outline of an ellipse of the center (`cx`, `cy`) and the radii `rx`, `ry`, `width` wide (half of it inside), not filled
+    void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color);
+
     /// A filled rectangle with its corners rounded by `radius`, with no outline
     void fillRoundRect(Rect area, double radius, Color color);
-
-    /// `area` filled with a gradient from `from` at its left edge to `to` at its right one, no outline. Colors are not premultiplied:
-    /// fade out into the same color with the alpha 0 (`to` of another color tints the middle)
-    void fillGradientH(Rect area, Color from, Color to);
 
     /// Draws only inside `area` until `popClip`
     void pushClip(Rect area);

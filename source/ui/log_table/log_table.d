@@ -5,7 +5,9 @@ module ui.log_table.log_table;
 
 import utils.date_order : DateOrder;
 import domain.document_id : DocumentId;
+import log_core.rule_filter : RuleId;
 import ptable.columnar : ColumnarModel;
+import ptable.ports : Color;
 import ptable.columnhost : ColumnHost;
 import ptable.regions : SideMargins;
 import ptable.lookchange : LookChange;
@@ -19,7 +21,7 @@ import ptable_text.measurer : TextMeasurer;
 import ui.table_script : RowOf;
 import std.meta : AliasSeq;
 import ui.app_session : AppSession;
-import ui.log_table.document_model : DocumentRows, LogColumnLook, LogRow, documentTableModel;
+import ui.log_table.document_model : DocumentRows, LogColumnLook, LogRow, documentRuleColor, documentTableModel;
 import ui.log_table.log_look : LogLook;
 import ui.log_table.painter : LogPainter, LogScrollBarPainter;
 
@@ -79,7 +81,8 @@ final class LogTable
         _columnLook.dateOrder = source.dateOrder;
         readSpacing(_columnLook, look);
         AliasSeq!(_model, _rows) = documentTableModel(source.session, source.docId, source.search, () => _columnLook)[];
-        auto ports = TablePorts(new LogPainter(look, measurer));
+        auto ports = TablePorts(new LogPainter(look, measurer,
+            (RuleId rule, out Color color) => documentRuleColor(source.session, source.docId, rule, color)));
         ports.copyFormat = logCopyFormat;
         host.setMargins(sidesOf(look)); // the same for the tables of a document: each gives the look's, the host keeps one
         _table = new Table(_model, host, ports);
@@ -494,7 +497,7 @@ unittest
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
-        void fillGradientH(Rect area, Color from, Color to) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}

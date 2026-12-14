@@ -27,7 +27,7 @@ import ptable_text.columnstyle : Halign, Valign;
 import ui.app_session : AppSession;
 import ui.log_table.text_column : TextColumn;
 import ui.log_table.marks;
-import ui.log_table.log_columns : anchorColumnId, AnchorColumn, indexColumnId, IndexColumn, LevelColumn, LevelInkColumn;
+import ui.log_table.log_columns : anchorColumnId, AnchorColumn, indexColumnId, LevelColumn, LevelInkColumn;
 import ui.log_table.column_widths : anchorMinWidth, columnMinWidth, columnMinWidthKey, indexMinWidth, minWidthOf, payloadMinWidth;
 import ui.log_table.log_look : LogFont, LogLook, defaultLogLook;
 import ui.log_table.view_events : ViewChangeTracker;
@@ -55,7 +55,7 @@ struct LogColumnLook
     TextMeasurer measurer; /// what the columns measure their texts and fonts by; null: nothing (a test)
     string formatId; /// the format of the document: its columns have the least widths the CSS names by it (`dlt-time`)
     double[string] minWidths; /// the least widths of the columns in dips by their keys (`ui.log_table.column_widths`); none: those of the code
-    bool delegate(RuleId rule, out Color color) ruleColor; /// the color of a filter rule the anchor and the Index show; null: none
+    bool delegate(RuleId rule, out Color color) ruleColor; /// the color of a filter rule the anchor shows; null: none
     double rowPadTop = -1, rowPadBottom = -1; /// the room above and under the text of every cell; less than 0: the geometry's
 }
 
@@ -84,8 +84,8 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
     anchorDef.clickable = true; // a click sets or clears the anchor
     auto anchor = new AnchorColumn(anchorDef, palette, look.anchorsFull, look.ruleColor, look.measurer);
     anchor.style.cell.halign = Halign.center; // the mark stands in the middle of its cell
-    auto index = new IndexColumn(ColumnDef(indexColumnId, "Index", minWidthOf(look.minWidths, indexColumnId, indexMinWidth)), palette, look.ruleColor,
-        look.measurer);
+    anchor.style.rowLine = false; // the line of a rule under a row starts right of it: the tail of its circle goes there
+    auto index = new TextColumn(ColumnDef(indexColumnId, "Index", minWidthOf(look.minWidths, indexColumnId, indexMinWidth)), palette, look.measurer);
     index.style.cell.halign = Halign.right;
     anchor.style.header.halign = index.style.header.halign = Halign.center;
     anchor.style.cell.font = index.style.cell.font = LogFont.aux;
@@ -396,11 +396,16 @@ final class DocumentColumns
             into.put(Fragment(match.start, match.end, Extra(match.chip < colors.length ? colors[match.chip] : match.chip)));
     }
 
-    // The color of the filter rule `rule` of the document
     private bool ruleColor(RuleId rule, out Color color)
     {
-        return ruleColorOf(_session.ruleColor(_docId, rule), color);
+        return documentRuleColor(_session, _docId, rule, color);
     }
+}
+
+/// The color of the filter rule `rule` of the document `docId`, for the columns and the painter of its tables; false: none
+bool documentRuleColor(AppSession session, DocumentId docId, RuleId rule, out Color color)
+{
+    return ruleColorOf(session.ruleColor(docId, rule), color);
 }
 
 /// The model of a view of a document (the main one, or the search results) for a log table, and the rows of the view: they are told
@@ -432,7 +437,7 @@ unittest
         ColumnInfo("payload", "Payload", ColumnKind.Payload),
     ];
     auto defs = logColumns(infos);
-    assert(cast(AnchorColumn) defs[0] && cast(IndexColumn) defs[1] && cast(LevelColumn) defs[3]);
+    assert(cast(AnchorColumn) defs[0] && cast(TextColumn) defs[1] && cast(LevelColumn) defs[3]);
     assert(cast(TextColumn) defs[2] && cast(TextColumn) defs[4]);
 }
 

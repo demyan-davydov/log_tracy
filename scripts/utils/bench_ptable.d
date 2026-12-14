@@ -8,7 +8,7 @@ version (unittest)
 {
     import ptable;
     import ui.log_table.log_look : LogFont, defaultLogLook;
-    import ui.log_table.log_columns : AnchorColumn, IndexColumn, LevelColumn;
+    import ui.log_table.log_columns : AnchorColumn, LevelColumn;
     import ui.log_table.text_column : TextColumn;
     import ui.log_table.painter : LogPainter;
     import ptable_text.columnstyle : Halign;
@@ -36,6 +36,8 @@ version (unittest)
         void fillRect(Rect area, Color color) { ++calls; }
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { ++calls; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) { ++calls; }
+        void fillLine(Rect area, Color color, LineStyle style) { ++calls; }
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) { ++calls; }
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { ++calls; }
         void fillRoundRect(Rect area, double radius, Color color) { ++calls; }
         void pushClip(Rect area) {}
@@ -52,7 +54,7 @@ version (unittest)
             auto look = defaultLogLook();
             auto anchor = ColumnDef("anchor", "A", 24), index = ColumnDef("index", "Index"), time = ColumnDef("time", "Time");
             auto level = ColumnDef("level", "Level"), ctx = ColumnDef("ctx", "Context"), payload = ColumnDef("payload", "Payload", 200, true);
-            TextColumn[] columns = [new AnchorColumn(anchor, look, null, null, measurer), new IndexColumn(index, look, null, measurer),
+            TextColumn[] columns = [new AnchorColumn(anchor, look, null, null, measurer), new TextColumn(index, look, measurer),
                 new TextColumn(time, look, measurer), new LevelColumn(level, look, measurer), new TextColumn(ctx, look, measurer),
                 new TextColumn(payload, look, measurer)];
             foreach (k; [0, 1, 2, 4]) // the anchor, the Index, the time and the context: small and at the right, as in the log
