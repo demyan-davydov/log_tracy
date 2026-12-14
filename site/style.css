@@ -110,6 +110,9 @@ h3 { font-size: 1.05rem; margin: 0 0 0.4rem; }
 .feature-band .grid { margin: 1.25rem 0; }
 .feature-band .grid article { background: var(--bg); }
 .feature-band .note { margin: 0; font-size: 0.95rem; }
+.feature-band figure { margin: 1.5rem 0 0; }
+.feature-band figure img { display: block; width: 100%; height: auto; }
+.feature-band figcaption { color: var(--muted); font-size: 0.95rem; text-align: center; }
 
 .steps, .list { padding-left: 1.4rem; }
 .steps li, .list li { margin-bottom: 0.6rem; }
