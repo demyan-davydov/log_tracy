@@ -7,7 +7,7 @@ import { mainNote, searchNote } from "../../resources/view-counts.js";
 const counts = { total: 100000, filtered: false, shown: 100000, searched: true, found: 300 };
 
 test("the main table: the total, or what the filter shows / it", () => {
-    assert.equal(mainNote(counts), "Total 100 000");
+    assert.equal(mainNote(counts), "Total: 100 000");
     assert.equal(mainNote({ ...counts, filtered: true, shown: 2500 }), "2 500 / 100 000, 2%");
     assert.equal(mainNote({ ...counts, filtered: true, shown: 300 }), "300 / 100 000, < 1%");
     assert.equal(mainNote(null), "");

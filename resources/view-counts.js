@@ -19,7 +19,7 @@ function share(part, whole) {
 // The main table: every message, or how many of them the filter shows
 export function mainNote(counts) {
     if (!counts) return "";
-    return counts.filtered ? share(counts.shown, counts.total) : tr("Total {count}", { count: digits(counts.total) });
+    return counts.filtered ? share(counts.shown, counts.total) : tr("Total: {count}", { count: digits(counts.total) });
 }
 
 // The search table: how many of the rows of the main table are listed in it; "" without a search and anchored messages (listed
