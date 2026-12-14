@@ -718,7 +718,7 @@ frameset > splitter:active {
 }
 
 /* The summary of the server on one line, kept in a low panel (rule 20) */
-/* The summary of the server, the link "Configure..." right after its text (rule 53 of ux.md): the text cut first */
+/* The summary of the server, the link "Configure..." right after its text (rule 53 of ux.md), then the clients: the texts cut */
 .mcp-summary {
     flow: horizontal;
     vertical-align: baseline;
@@ -735,7 +735,7 @@ frameset > splitter:active {
     color: var(--text-label);
 }
 
-/* A short grey bar between the summary and "Configure...", in the middle of the gap */
+/* A short grey bar between the parts of the summary's line (the summary, "Configure...", the clients), in the middle of the gap */
 .mcp-summary-bar {
     width: 1dip;
     height: 1em;
@@ -747,14 +747,13 @@ frameset > splitter:active {
     color: var(--log-error);
 }
 
-/* The clients that called within the hour, under the summary */
+/* The clients that called within the hour, at the end of the summary's line after a bar, in its font */
 .mcp-clients {
-    padding: 0 10dip 4dip;
-    white-space: nowrap;
+    width: *;
+    max-width: max-content;
     overflow-x: hidden;
     text-overflow: ellipsis;
     color: var(--text-label);
-    font-size: var(--font-small);
 }
 
 /* No investigation, finding or call yet: calm, centered (rule 22) */

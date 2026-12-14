@@ -77,7 +77,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     is a cross at the right of an open investigation's row in the list (under the mouse and on
     the item selected), not a button of the detail; a closed one has a bin there, "Remove from
     the list" (user, 2026-12-14: a cross closes, a bin removes). The summary of the server is short ("Server running · half of the cores ·
-    low priority"), a grey bar between it and "Configure...".
+    low priority"), a grey bar between it and "Configure...", and after another such bar the
+    clients of the last hour as before ("Clients: name (time) · ..."), in the same font (user,
+    2026-12-14: not a line of their own, which grows with many clients).
 
 71. **A range of a finding is one link that selects it.** On the MCP Server page each range of
     records of a finding is one link ("100–119"); a click selects the whole range in the main

@@ -70,7 +70,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
   programs running, the names closed, the clients of the last hour, and `journal`, the revision of the journal) and marks the tab of every panel (`markMcpTab`:
   the mark while the server runs). The page is built around the investigations (docs/stories/mcp-stateless.md, 5d):
-  the line of the clients under the summary; a list on the left (`listItems`: the findings, the investigations
+  the clients at the end of the summary's line, after a bar; a list on the left (`listItems`: the findings, the investigations
   open and closing as created, the closed ones of this start of the server greyed, the latest first, a bin removing one
   from the page only, `dismissKey`; the calls outside investigations if any; the findings pinned at its top and the
   calls outside at its bottom, each with an icon at the right of its title (`icons/gem.svg`, `icons/bolt.svg`) and

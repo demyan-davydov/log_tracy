@@ -185,8 +185,9 @@ export class McpPage {
                 <span class={summary.failed ? "mcp-summary-text failed" : "mcp-summary-text"}>{summary.text}</span>
                 <span class="mcp-summary-bar" />
                 <span class="text-link mcp-configure">{tr("Configure...")}</span>
+                {clients ? <span class="mcp-summary-bar" /> : []}
+                {clients ? <span class="mcp-clients">{clients}</span> : []}
             </div>
-            {clients ? <div class="mcp-clients">{clients}</div> : []}
             {kind === "empty" ? <div class="mcp-empty">
                 <div class="mcp-empty-title">{tr("No investigations")}</div>
                 <div class="mcp-empty-hint">{tr("An AI client connected to the server creates them itself.")}</div>
