@@ -50,14 +50,17 @@ final class McpTasks
     // One task: while its call runs, and once it ended, till its result expires
     private static final class Task
     {
+        // Its moments on two clocks: *Mono on the clock of the process (what it is timed by), *Wall on the clock of the
+        // wall (what the client is told)
         MonoTime started; // of its call
         Duration limit; // the longest its call runs, from `started`
-        MonoTime created;
-        SysTime createdAt, updatedAt;
+        MonoTime createdMono;
+        SysTime createdWall; // the moment of createdMono
         void delegate() nothrow cancel; // cancels its call; null once it ended
         TaskStatus status;
         JSONValue answer; // of an ended one: the result (completed) or the error (failed)
-        MonoTime endedAt;
+        MonoTime endedMono; // of an ended one
+        SysTime endedWall; // the moment of endedMono; a working one is last updated the moment asked (lastUpdatedAt)
         bool fetched; // tasks/get gave its end
         void delegate() nothrow onFetched; // told once it is; null: none
         void delegate() nothrow onDropped; // told if its result goes before it is fetched (not expired); null: none
@@ -96,8 +99,8 @@ final class McpTasks
         auto task = new Task;
         task.started = started;
         task.limit = limit;
-        task.created = now;
-        task.createdAt = task.updatedAt = wall;
+        task.createdMono = now;
+        task.createdWall = wall;
         task.cancel = cancel;
         task.onFetched = fetched;
         task.onDropped = dropped;
@@ -155,8 +158,8 @@ final class McpTasks
             auto ending = *task;
             ending.status = statusAfter(how);
             ending.answer = how == TaskEnd.cancelled ? JSONValue(null) : answer;
-            ending.endedAt = now;
-            ending.updatedAt = wall;
+            ending.endedMono = now;
+            ending.endedWall = wall;
             ending.cancel = null;
             dropped = evictPastLimit();
         }
@@ -230,7 +233,7 @@ final class McpTasks
     {
         string[] expired;
         foreach (id, task; _tasks)
-            if (task.ended && now - task.endedAt >= _settings.keep)
+            if (task.ended && now - task.endedMono >= _settings.keep)
                 expired ~= id;
         foreach (id; expired)
             _tasks.remove(id);
@@ -252,7 +255,7 @@ final class McpTasks
                     continue;
                 ++ended;
                 if (!oldestTask || (task.fetched && !oldestTask.fetched)
-                    || (task.fetched == oldestTask.fetched && task.endedAt < oldestTask.endedAt))
+                    || (task.fetched == oldestTask.fetched && task.endedMono < oldestTask.endedMono))
                 {
                     oldest = id;
                     oldestTask = &task;
@@ -271,13 +274,13 @@ final class McpTasks
     {
         JSONValue fields = ["taskId": id];
         fields["status"] = statusText(task.status);
-        fields["createdAt"] = wallTimeText(task.createdAt);
+        fields["createdAt"] = wallTimeText(task.createdWall);
         // while it works, its statusMessage is of `now` ("12 s so far"), and so is its update; once ended, its end
-        fields["lastUpdatedAt"] = wallTimeText(task.ended ? task.updatedAt : task.createdAt + (now - task.created));
+        fields["lastUpdatedAt"] = wallTimeText(task.ended ? task.endedWall : task.createdWall + (now - task.createdMono));
         // counted from its creation: while the call runs up to the end of its limit (or now, past it), then the
         // time it is kept
-        const until = task.ended ? task.endedAt : later(task.started + task.limit, now);
-        fields["ttlMs"] = (until - task.created + _settings.keep).total!"msecs";
+        const until = task.ended ? task.endedMono : later(task.started + task.limit, now);
+        fields["ttlMs"] = (until - task.createdMono + _settings.keep).total!"msecs";
         fields["pollIntervalMs"] = _settings.pollInterval.total!"msecs";
         fields["statusMessage"] = statusMessage(task, now);
         if (task.status == TaskStatus.completed)

@@ -24,17 +24,17 @@ import utils.interval_set : Interval;
 //! The log of a finding: the reading of a file its numbers are of
 struct FindingLog
 {
-    uint id; // of the log in the session
+    uint id; // of the log: the id of its document, as the model knows it (InvestigationLogs)
     uint generation; // of its document when the finding was added
     string path;
     FormatChoice choice; // the format it was read in
-    FileStamp stamp; // of the file when the session opened it
+    FileStamp stamp; // of the file when it was opened
 }
 
-//! A finding of the session
+//! A finding of the server
 struct Finding
 {
-    uint id; // from 1, never reused in a session
+    uint id; // from 1, never reused while Log Tracy runs: the number the user sees and names to the model
     FindingLog log;
     immutable(Interval)[] records; // ascending, disjoint
     size_t count; // of the records
@@ -213,7 +213,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
             ~ "added each and when. The user names a finding by its id, the number the app shows: id gives that "
             ~ "one. The ids start again when Log Tracy is restarted.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "id": {"type": "integer", "minimum": 1, "description": "Only this finding: its id, as the user names it"},
+            "id": {"type": "integer", "minimum": 1, "description": "Only this finding: its id, as the user names it. Alone: not with logId, nor with after (0 aside)"},
             "logId": {"type": "integer", "description": "Only the findings of this log"},
             "after": {"type": "integer", "minimum": 0, "description": "Only the findings after this id: to go on"}}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"findings": {"type": "array", "items": {

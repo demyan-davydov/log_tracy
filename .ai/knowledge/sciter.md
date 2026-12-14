@@ -647,10 +647,12 @@ was removed with the move to 6.0.5.7.
   (`button.mcp-client` of `settings.htm`).
 - An element moved to another parent with `append` (the content of the MCP Server page,
   `mcp-page.js`) is moved, not copied: its children and what they show stay (checked live
-  2026-11-13; the scroll of a list in it is kept by the page itself). But once the element it was in is removed
+  2026-11-13; the scroll of a list in it is kept by the page itself). But once an element it was ever in is removed
   (`remove()` of the panel of a tab closed), it keeps its look and no handler of `on()` set before fires any more,
-  though it was moved out first (6.0.5.8, 2026-12-14, reproduced by the debug channel: moved out and back, or another
-  panel removed, it works). Handlers set after that do fire. `McpPage.renew` makes the page's element anew instead.
+  though it was moved out first, and long before: moved into another panel, then into a hidden place, and only then
+  that first panel removed (6.0.5.8, 2026-12-14, reproduced by the debug channel; moved out and back, or a panel it
+  was never in removed, it works). Handlers set after that do fire. `McpPage.renew` makes the page's element anew
+  before any panel it has been in (`McpPage.wasIn`) is removed.
 - No frozen columns of a `<table>` in CSS (6.0.5.5, 2026-11-13): the attributes `fixedcols` and
   `fixedrows` (their names are in the library) change nothing, and `position: sticky` is
   unknown (`style.position` stays null). A cell with `position: relative` moves twice its

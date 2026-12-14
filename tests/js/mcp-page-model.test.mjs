@@ -321,6 +321,14 @@ test("updates of a hidden page: none rendered while hidden, the missed ones once
     assert.equal(updates.shownChanged(true), false);
 });
 
+test("the page's content lost (made anew): rendered once shown, though nothing of the server changed", () => {
+    const updates = new HiddenUpdates();
+    updates.lost();
+    assert.equal(updates.shownChanged(false), false, "still hidden");
+    assert.equal(updates.shownChanged(true), true, "shown: rendered, once");
+    assert.equal(updates.shownChanged(true), false);
+});
+
 test("the scroll anchor: the first row seen and how far into it; kept by its key, the first row if it went", () => {
     const rows = [{ key: "a", top: 0, bottom: 100 }, { key: "b", top: 100, bottom: 400 }, { key: "c", top: 400, bottom: 420 }];
     assert.deepEqual(scrollAnchor(rows, 150), { key: "b", offset: 50 });

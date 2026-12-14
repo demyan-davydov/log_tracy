@@ -189,8 +189,8 @@ export function findingNumber(f) {
     return `${f.id}.`;
 }
 
-// The text of the finding `f` copied (its copy button): its number, its records left (recordsLeft), each range whole,
-// the path of its log, then its comment, as the card shows them
+// The text of the finding `f` copied (its copy button): "Finding 5" (not the card's findingNumber "5."), its records
+// left (recordsLeft), each range whole, the path of its log, then its comment, as the card shows them
 export function findingCopy(f) {
     const left = recordsLeft(f.records, f.firstRecord);
     const ranges = left.records.map(([first, last]) => first === last ? String(first) : `${first}–${last}`).join(", ");
@@ -357,7 +357,8 @@ export class PageRenders {
         this.pressing = true;
     }
 
-    // What is shown is to be made anew, the same content too: its texts are of another language
+    // What is shown is to be made anew, the same content too: its texts are of another language, or the element is
+    // new and empty (McpPage.renew)
     stale() {
         this.shown = null;
     }
@@ -380,6 +381,11 @@ export class HiddenUpdates {
     changed(shown) {
         this.missed = !shown;
         return shown;
+    }
+
+    // The page lost what it showed (its element made anew, hidden): rendered once shown, as a change missed
+    lost() {
+        this.missed = true;
     }
 
     // The page may have been shown or hidden, `shown` now: true if a change it missed while hidden is to be rendered now

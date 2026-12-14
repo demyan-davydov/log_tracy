@@ -724,8 +724,9 @@ function refreshTabs() {
     const changes = paneChanges([...panes.keys()], docs.map(doc => doc.id));
     for (const docId of changes.remove) {
         const pane = panes.get(docId);
-        // Not destroyed with it: made anew, the old element would keep no handlers once the panel goes (McpPage.renew)
-        if (mcpPage.root.parentElement === pane.mcpSlot()) mcpPage.renew($("#mcp-park"));
+        // Not destroyed with it: made anew, the old element would keep no handlers once a panel it has been in goes,
+        // though it is elsewhere now (McpPage.renew); put back into the panel shown by showDocument()
+        if (mcpPage.wasIn(pane.mcpSlot())) mcpPage.renew($("#mcp-park"));
         if (pane === shownPane) {
             splitters = pane.hide(); // the next panel looks the same
             shownPane = null;
@@ -800,6 +801,7 @@ function showDocument() {
         if (pane) mcpPage.update(); // where the findings lead depends on the tabs
         if (pane) pane.show(splitters.rowsState ? splitters : null);
     } else if (pane) {
+        mcpPage.placeIn(pane.mcpSlot()); // back from the park, if made anew there (refreshTabs); else nothing
         pane.refresh();
     }
     if (pane) {

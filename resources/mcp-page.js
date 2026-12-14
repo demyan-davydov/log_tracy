@@ -12,7 +12,9 @@
 // mcp-page-model.js; it renders and binds its own element. Under a call of
 // run_script the code it ran (up to 16 KB, cut by the backend), colored as it
 // comes into view only (markShownCode). Rendered by Element.patch with keys,
-// not made anew: what didn't change keeps its layout and colors. The state, the
+// not made anew: what didn't change keeps its layout and colors. Its element
+// itself is made anew (renew) before a panel it has been in is removed: Sciter
+// drops the handlers of an element with any element it was in. The state, the
 // logs and the investigations come from backend.mcpState() on each change
 // (update()); the findings from backend.mcpFindings() and the journal from
 // backend.mcpJournal(), asked only while the page is shown, once more when it
@@ -54,6 +56,7 @@ export class McpPage {
         this.colored = new WeakSet();
         this.watched = new WeakSet(); // the elements of the item selected listened to for scroll and size
         this.wheeled = new WeakSet(); // the list and the item selected listened to for the wheel (eatWheelAtLimit)
+        this.slots = new WeakSet(); // the places its element has been in (placeIn): one removed takes its handlers (renew)
         // Anywhere: the press may end off the page. After the click, which comes after it. Once, on the document: not
         // made again with the element (renew)
         document.on("^mouseup", () => { if (this.renders.pressing) setTimeout(() => this.released(), 0); });
@@ -66,18 +69,26 @@ export class McpPage {
         if (this.renders.release()) this.renderNew();
     }
 
-    // Makes the element of the page anew in `slot` (the hidden park): the panel it is in goes. Sciter drops the
-    // handlers of an element once the element it was in is removed, though it was moved out before
-    // (.ai/knowledge/sciter.md): the old one goes with that panel. Rendered once shown, as a change missed while hidden:
-    // laid out, so its scroll kept here is restored (a render in the park would scroll nothing, and placeIn would keep
-    // that)
-    renew(slot) {
+    // True if its element has been in `slot` (placeIn): it is to be made anew (renew) before `slot` is removed
+    wasIn(slot) {
+        return this.slots.has(slot);
+    }
+
+    // Makes the element of the page anew in `park` (the hidden #mcp-park, never a panel shown: it is rendered only
+    // once shown, by placeIn): a panel it has been in goes (wasIn), wherever it is now. Sciter drops the handlers of
+    // an element once an element it was ever in is removed, though it was moved out long before
+    // (.ai/knowledge/sciter.md): the old one goes with that panel. Rendered once shown, as a page that lost its
+    // content: laid out, so its scroll kept here is restored (a render in the park would scroll nothing, and placeIn
+    // would keep that)
+    renew(park) {
         this.keepScroll();
+        this.slots = new WeakSet(); // the new element has been in no panel
+        this.root.remove(); // it may be in the park or another panel, not in the one that goes
         this.root = Element.create(<div class="mcp-content" />);
         this.bind();
         this.renders.stale();
-        this.updates.changed(false);
-        slot.append(this.root);
+        this.updates.lost();
+        park.append(this.root);
     }
 
     // Asks the backend again for its state; while the page is shown, for the findings and the journal too, and
@@ -141,6 +152,7 @@ export class McpPage {
     // Puts the page into `slot` (the MCP Server page of a panel), or a hidden
     // place while no panel is shown; its scroll stays
     placeIn(slot) {
+        this.slots.add(slot);
         if (this.root.parentElement === slot) return;
         this.keepScroll();
         slot.append(this.root);
@@ -326,7 +338,7 @@ export class McpPage {
             return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"}
                 tabindex="0" finding={String(f.id)}>
                 <div class="mcp-finding-head">
-                    <span class="mcp-finding-number" title={tr("Name this number to the AI in your conversation: it finds the finding by it")}>{findingNumber(f)}</span>
+                    <span class="mcp-finding-number" title={tr("Name this number to the AI to point to this finding")}>{findingNumber(f)}</span>
                     <span class="mcp-records">{trn("Record", "Records", left.count)}{" "}{links}</span>
                     <span class="mcp-finding-file" title={f.path}>{f.name}</span>
                     <span class={f.id === this.copiedId ? "mcp-copy-finding copied" : "mcp-copy-finding"} title={tr("Copy")} />

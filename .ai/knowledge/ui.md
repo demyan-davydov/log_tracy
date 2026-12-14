@@ -63,8 +63,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   The MCP Server page has no content of its own: `McpPage` (`mcp-page.js`, what it shows
   decided by `mcp-page-model.js`) is one for the window, and `script.js` puts its element into
   the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown;
-  before the panel it is in is destroyed, made anew there and rendered once shown (`McpPage.renew`: Sciter drops the handlers of an element
-  whose former parent is removed, `.ai/knowledge/sciter.md`); the item selected stays. `onMcpChanged` (the backend: the
+  before a panel it has been in is destroyed (`McpPage.wasIn`), made anew in `#mcp-park` and put back into the panel
+  shown, rendered once shown (`McpPage.renew`: Sciter drops the handlers of an element when any element it was in is
+  removed, `.ai/knowledge/sciter.md`); the item selected stays. `onMcpChanged` (the backend: the
   server, its investigations or its journal changed) makes it ask `backend.mcpState()` again (with the logs held,
   each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
   programs running, the names closed, the clients of the last hour, and `journal`, the revision of the journal) and marks the tab of every panel (`markMcpTab`:
