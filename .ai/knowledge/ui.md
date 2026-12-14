@@ -72,7 +72,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   the mark while the server runs). The page is built around the investigations (docs/stories/mcp-stateless.md, 5d):
   the line of the clients under the summary; a list on the left (`listItems`: the findings, the investigations
   open and closing as created, the closed ones of this start of the server greyed, the latest first, × removing one
-  from the page only, `dismissKey`; the calls outside investigations if any), keyed by the name, so an investigation
+  from the page only, `dismissKey`; the calls outside investigations if any; the findings pinned at its top and the
+  calls outside at its bottom, each with an icon and parted by a line, only the investigations scrolled in
+  `.mcp-items-scroll`, while `.mcp-items` keeps the focus and the arrows), keyed by the name, so an investigation
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
   selected: of an investigation its goal, times, "Close Investigation" while it is open (`canClose`;
   `backend.closeMcpInvestigation`: its programs stop and the model is told so), its logs, findings and calls; all the findings, each with whose it is

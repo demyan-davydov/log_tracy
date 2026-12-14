@@ -780,12 +780,57 @@ frameset > splitter:active {
     border-top: 1dip solid var(--border-color);
 }
 
+/* The list: the findings pinned at the top, the calls outside investigations at the bottom, each parted by a line;
+   only the investigations between them scroll. The list keeps the focus and the arrows */
 .mcp-items {
     width: 220dip;
     height: *;
-    overflow-y: auto;
+    flow: vertical;
     border-right: 1dip solid var(--border-color);
     outline: none;
+}
+
+.mcp-items-scroll {
+    height: *;
+    overflow-y: auto;
+}
+
+.mcp-items > .mcp-item[item=findings] {
+    border-bottom: 1dip solid var(--border-color);
+}
+
+.mcp-items > .mcp-item[item=outside] {
+    border-top: 1dip solid var(--border-color);
+}
+
+/* The icon of an item that is no investigation: a marker of the findings, a list of the calls outside */
+.mcp-item-icon {
+    width: 12dip;
+    height: 12dip;
+    margin-right: 6dip;
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 11dip;
+}
+
+.mcp-item-icon[kind=findings] {
+    foreground-image: url(icons/marker.svg);
+    fill: var(--text-label);
+    stroke: none;
+}
+
+.mcp-item-icon[kind=outside] {
+    foreground-image: url(icons/records.svg);
+    fill: none;
+    stroke: var(--text-label);
+}
+
+.mcp-item.selected .mcp-item-icon[kind=findings] {
+    fill: var(--btn-primary-text);
+}
+
+.mcp-item.selected .mcp-item-icon[kind=outside] {
+    stroke: var(--btn-primary-text);
 }
 
 .mcp-item {

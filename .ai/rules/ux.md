@@ -68,6 +68,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     regex chips and the search history, the text preview of an attachment. No generic
     `monospace` or other list of its own. The levels of the table keep their thicker Medium.
 
+70. **The MCP list sets its own items apart.** In the list of the MCP Server page the findings
+    are pinned at the top and the calls outside investigations at the bottom, each parted from
+    the investigations by a line and marked by an icon (a marker, a list); only the
+    investigations between them scroll (user, 2026-12-14).
+
 ## Shapes and Drawing
 
 10. **No overflow scrollbars.** Elements shrink to fit their container instead of causing a

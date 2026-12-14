@@ -198,7 +198,7 @@ export class McpPage {
         this.restoreScroll(anchor); // after the focus: it may scroll to what has it
         const detail = this.root.$(".mcp-detail");
         if (detail) this.watchCode(detail);
-        for (const scrolled of this.root.$$(".mcp-items, .mcp-detail")) this.eatWheelAtLimit(scrolled);
+        for (const scrolled of this.root.$$(".mcp-items-scroll, .mcp-detail")) this.eatWheelAtLimit(scrolled);
     }
 
     // The wheel past the limit of `scrolled` (the list or the item selected) is eaten: Sciter would run an empty
@@ -261,25 +261,32 @@ export class McpPage {
         });
     }
 
-    // The list on the left and the item selected on the right
+    // The list on the left and the item selected on the right. The findings pinned at the top of the list and the
+    // calls outside investigations at its bottom, each with its icon; only the investigations between them scroll
     renderWork() {
         const now = Date.now();
         const waiting = waitingTasks(this.detail.journal);
-        const rows = this.items.map(item => {
+        const row = item => {
             const gone = item.kind === "investigation" && !item.info; // closed: greyed, × removes it from the page
             const classes = ["mcp-item", gone ? "closed" : "", item.key === this.selected ? "selected" : ""];
             const line = itemLine(item, waiting, now);
             return <div key={item.key} class={classes.join(" ")} item={item.key}>
+                {item.kind === "investigation" ? [] : <span class="mcp-item-icon" kind={item.kind} />}
                 <div class="mcp-item-texts">
                     <div class="mcp-item-title">{itemTitle(item)}</div>
                     {line ? <div class="mcp-item-line">{line}</div> : []}
                 </div>
                 {gone ? <button class="mcp-dismiss" title={tr("Remove from the list")}>×</button> : []}
             </div>;
-        });
+        };
+        const pinned = kind => this.items.filter(item => item.kind === kind).map(row);
         const chosen = this.items.find(item => item.key === this.selected);
         return <div class="mcp-body">
-            <div class="mcp-items" tabindex="0">{rows}</div>
+            <div class="mcp-items" tabindex="0">
+                {pinned("findings")}
+                <div class="mcp-items-scroll">{this.items.filter(item => item.kind === "investigation").map(row)}</div>
+                {pinned("outside")}
+            </div>
             <div class="mcp-detail">{chosen ? this.renderItem(chosen, now) : []}</div>
         </div>;
     }
@@ -473,14 +480,14 @@ export class McpPage {
     }
 
     keepScroll() {
-        const list = this.root.$(".mcp-items"), detail = this.root.$(".mcp-detail");
+        const list = this.root.$(".mcp-items-scroll"), detail = this.root.$(".mcp-detail");
         if (list) this.listTop = list.scrollTop;
         if (detail) this.detailTop = detail.scrollTop;
     }
 
     // The scroll kept (keepScroll); of the item selected, at the call of `anchor` if it is given (scrollAnchor)
     restoreScroll(anchor = null) {
-        const list = this.root.$(".mcp-items"), detail = this.root.$(".mcp-detail");
+        const list = this.root.$(".mcp-items-scroll"), detail = this.root.$(".mcp-detail");
         if (list && this.listTop) list.scrollTo(0, this.listTop);
         if (!detail) return;
         // To 0 too: a patch keeps the element of another item selected (select), scrolled as it was
