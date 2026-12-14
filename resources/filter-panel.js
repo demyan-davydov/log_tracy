@@ -160,7 +160,7 @@ export class FilterPanel {
         panel.clear();
         if (sets.length === 0)
             panel.append(<div class="filters-empty hint">{info.canFilter
-                ? tr("No filters: load a filter file or create a new one")
+                ? tr("No filters. Load a filter file or create a new one")
                 : tr("This log has no columns to filter by")}</div>);
         if (this.renaming !== null && !sets[this.renaming]) this.renaming = null;
         renderSets(panel, sets, this.renaming);
