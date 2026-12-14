@@ -512,18 +512,36 @@ frameset {
     height: *;
 }
 
-/* The splitter between the main table and the bottom panel: taller than the
-   default hairline and darker than the borders around it, so it is seen and
-   easy to catch; it lights up under the mouse and while dragged */
+/* A splitter lights up under the mouse and while dragged */
 frameset > splitter {
-    height: 6dip;
-    background: var(--splitter-bg);
     transition: background-color linear 120ms;
 }
 
 frameset > splitter:hover,
 frameset > splitter:active {
     background: var(--splitter-bg-hover);
+}
+
+/* The splitter between the main table and the bottom panel: a beam of the color of
+   the table headers with an edge on either side and a grip in the middle, so the two
+   parts are seen apart and the border is seen to be draggable */
+.document-pane > splitter {
+    height: 7dip; /* 9dip with the edges */
+    background: var(--splitter-bg);
+    border-top: 1dip solid var(--splitter-edge);
+    border-bottom: 1dip solid var(--splitter-edge);
+    foreground-image: url(icons/splitter-grip.svg);
+    foreground-size: 36dip 3dip;
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    fill: var(--splitter-grip);
+}
+
+.document-pane > splitter:hover,
+.document-pane > splitter:active {
+    background: var(--splitter-bg-hover);
+    border-color: var(--splitter-bg-hover);
+    fill: #fff;
 }
 
 /* The panels of the documents: one shown, the others display: none */
@@ -535,7 +553,6 @@ frameset > splitter:active {
 .bottom-panel {
     flow: vertical;
     min-height: 150dip; /* the splitter doesn't drag it lower */
-    border-top: 1dip solid var(--border-color);
     background: var(--bg-main);
 }
 
@@ -598,10 +615,12 @@ frameset > splitter:active {
    (DocumentPane.renderCollapsed); the splitter neither shows nor drags */
 .document-pane.collapsed > .bottom-panel {
     min-height: 28dip; /* the height of .bottom-tabs: the same number, rounded the same */
+    border-top: 1dip solid var(--border-color); /* expanded, the splitter's edge is the line */
 }
 
 .document-pane.collapsed > splitter {
     height: 0;
+    border: none;
     visibility: hidden;
 }
 

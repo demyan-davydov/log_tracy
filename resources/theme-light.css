@@ -10,7 +10,9 @@
     --bg-header: #f0f0f0;
     --border-color: #ccc;
     /* The splitter between the main table and the bottom panel (style.css) */
-    --splitter-bg: #b8b8bc;
+    --splitter-bg: var(--bg-table-header);
+    --splitter-edge: #c49a6c;
+    --splitter-grip: #73737a;
     --splitter-bg-hover: #3b82d6;
 
     /* Toolbar & Tabs */
