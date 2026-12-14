@@ -1,8 +1,9 @@
 //! Work run on another thread through its queue (a poster: the posted callbacks of a window)
 //! and waited for: a work not started within its budget, or once its caller refuses it, is
 //! given up and never runs; a work started is waited for to its end. Its own thread gets no
-//! say in it: the caller's thread decides, the poster only delivers. What the work throws is
-//! thrown on the caller's thread.
+//! say in it: the caller's thread decides, the poster only delivers. An Exception the work throws
+//! is thrown on the caller's thread; an Error is fatal (utils/fatal): the work may have left a lock
+//! held, which the other thread, going on, would hang on.
 module utils.posted_work;
 
 import core.time : Duration, msecs;
@@ -15,7 +16,7 @@ alias Poster = void delegate(void delegate() nothrow task);
 //! `budget` passes or `refused()` says so while it hasn't started
 //! @param refused - checked about every `poll` while the work waits to start; null: never
 //! @returns true if the work ran, false if it was given up: it never runs then
-//! @throws what the work threw; what `post` throws (the work never runs then)
+//! @throws the Exception the work threw; what `post` throws (the work never runs then)
 bool runPosted(scope Poster post, scope void delegate() work, Duration budget,
     scope bool delegate() refused = null, Duration poll = 10.msecs)
 {
@@ -52,7 +53,7 @@ private final class PostedItem
     private void delegate() _work;
     private shared int _state; // State
     Event finished; /// set once the work ran
-    Throwable failure; /// what the work threw, set before `finished`
+    Throwable failure; /// the Exception the work threw, set before `finished`
 
     private enum State : int
     {
@@ -84,8 +85,15 @@ private final class PostedItem
             return; // given up: nobody waits for it, its frame may be gone
         try
             _work();
-        catch (Throwable e)
+        catch (Exception e)
             failure = e;
+        catch (Throwable e)
+        {
+            import utils.fatal : dieOn;
+
+            dieOn("a work posted to another thread", e);
+            failure = e;
+        }
         finished.setIfInitialized();
     }
 }
@@ -204,4 +212,24 @@ unittest
     const message = collectExceptionMsg(runPosted(&poster.post, { throw new Exception("the work failed"); }, 5.seconds));
     other.join();
     assert(message == "the work failed", message);
+}
+
+@("runPosted: an Error of the work is fatal (utils/fatal) on the thread that ran it; caught, the caller fails")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : seconds;
+    import std.exception : collectException;
+    import utils.fatal : fatalsOf;
+
+    auto poster = new TestPoster;
+    Throwable thrown;
+    const fatals = fatalsOf({
+        auto other = new Thread({ poster.task()(); });
+        other.start();
+        thrown = collectException!Throwable(runPosted(&poster.post, { throw new Error("a bug"); }, 5.seconds));
+        other.join();
+    });
+    assert(fatals.length == 1 && fatals[0].where == "a work posted to another thread" && fatals[0].error.msg == "a bug");
+    assert(thrown !is null && thrown.msg == "a bug");
 }

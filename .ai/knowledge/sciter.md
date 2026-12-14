@@ -39,7 +39,7 @@ was removed with the move to 6.0.5.7.
 - Nothing thrown in D may unwind through the frames of Sciter (or of Cocoa): every `extern (C)`
   function they call is `nothrow` and runs its body through `guardCallback`
   (`utils/foreign_callback`). An `Exception` is logged and the callback answers its fallback, an
-  `Error` aborts the process. A failed xcall is an event left unhandled: the script's `xcall`
+  `Error` is fatal (`utils/fatal`: logged, the process aborts). A failed xcall is an event left unhandled: the script's `xcall`
   throws "TypeError: unknown name '<name>'", as for a name the window doesn't know (6.0.5.5,
   macOS); the cause is in the log. The rule itself is in `.ai/knowledge/architecture.md`
   (Foreign Callbacks). Sciter calls its debug output on the window's thread (6.0.5.5, macOS,

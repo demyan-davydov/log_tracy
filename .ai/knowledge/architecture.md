@@ -94,7 +94,8 @@ ptable  ←  ptable_text  ←  ui
   (`utils/process_alive`), a work posted to another thread's queue and waited for, given up
   for good if not started in time (`utils/posted_work`), keys by name (`utils/keys`,
   whatever the system) and their codes of macOS (`utils/mac_keys`), Objective-C calls
-  (`utils/objc`), the boundary of callbacks of foreign code (`utils/foreign_callback`), the
+  (`utils/objc`), the boundary of callbacks of foreign code (`utils/foreign_callback`), what is
+  done with an `Error` where the program can't go on (`utils/fatal`), the
   program's own log (`utils/app_log`), the path of a `file://` URL of Sciter's dialogs
   (`utils/file_url`), a short text made on the stack with numbers in decimal and hex
   and IPv6 addresses (`utils/short_line`), standard streams a program started without
@@ -790,11 +791,29 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   is undefined after it, and LDC's exceptions on Windows do unwind through C++ frames. Every
   `extern (C)` function such code calls is `nothrow` and runs its body through `guardCallback`
   (`utils/foreign_callback`): an `Exception` is logged by `appLog` and the callback answers
-  its fallback, an `Error` (a bug) is logged and aborts the process. A new callback does the
+  its fallback, an `Error` (a bug) is fatal (`utils/fatal`). A new callback does the
   same, with a unittest that it is `nothrow`. What each callback answers on a failure:
   `.ai/knowledge/sciter.md` (Native Side).
 - The guard keeps Sciter whole whatever throws; the missing stdout of a Windows program is
   handled before, at start (`utils/std_streams`, above).
+
+## Fatal Errors
+
+- An `Error` (an assert, a range, the memory) thrown while a lock is held may leave it held: D
+  doesn't promise the cleanups, and LDC skips them in `nothrow` frames (a `LockGuard`, a
+  `synchronized` there). The thread that threw dies or goes on, and the next take of the lock
+  hangs the window without a word. Where such an `Error` may come, it is fatal: `dieOn`
+  (`utils/fatal`) logs it, the first line without the GC (an `OutOfMemoryError`: then only that
+  line), flushes stdout and aborts. It is so in the callbacks of foreign code (above), in a pass of
+  `LogIndex` and its end (`runPass`: its mutex), in a work posted to the window's thread
+  (`utils/posted_work`: MCP and the debug channel read the documents so), in a work of
+  `QueueStoreThread` and in the events of the documents on its thread (`mcp/headless`), and in an
+  MCP call once it is answered (`RunningCalls.run`: a `RecordHold` let go on its thread). The one
+  way to die on an `Error`: a new place calls `dieOn`, not `abort`. Tests catch it (`fatalsOf`):
+  `dieOn` returns there, and the caller goes on as if its work had failed.
+- The other `BackgroundSlot`s (the works over files sent in a log, the descriptions, the listings
+  of archives) hold no lock of the documents and live through an `Error`: they end failed, told
+  whatever ended them (a `scope (exit)` or `onFinished`).
 
 ## Settings and Lifetime
 
@@ -939,7 +958,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   the text in UTF-16 (`ui/dom_text`, `safeForDomUtf16`); it goes to the script apart from the JSON
   (`ScriptCall.text`, `onAttachmentText(docId, {read}, text)`): the UI thread neither converts nor
   escapes it, the script parses only `{read}` and takes the read it waits for.
-- `LogIndex` runs one pass at a time in a `BackgroundSlot` (`runPass`). A pass brings the
+- `LogIndex` runs one pass at a time in a `BackgroundSlot` (`runPass`; an `Error` in it is fatal,
+  Fatal Errors above). A pass brings the
   indexes up to date, each over the range it doesn't cover yet: the offset index over the new
   bytes of the source, the filter index over the new records, the search index over the new
   rows of the main view; the stages take turns until none has anything left, a part at a time

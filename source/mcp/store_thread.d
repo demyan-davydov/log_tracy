@@ -17,7 +17,9 @@ interface StoreThread
     //! @param refused - checked while the work waits for the store's thread: once true, the
     //!   work is dropped and StoreUnavailable thrown; null: never
     //! @throws StoreUnavailable if the store's thread didn't take the work in time (its
-    //!   budget), was refused, or stops
+    //!   budget), was refused, or stops; the Exception the work threw. An Error of the work
+    //!   ends the program (utils/fatal: it may leave a lock of a document held), but in
+    //!   DirectStoreThread, whose work is the caller's
     void run(scope void delegate() work, scope bool delegate() refused = null);
 
     //! @brief Runs `work` on the store's thread some time, without waiting for it: when it has
@@ -83,7 +85,7 @@ final class QueueStoreThread : StoreThread
     {
         void delegate() work;
         bool taken, done;
-        Throwable failure; // what the work threw, rethrown on its caller's thread
+        Throwable failure; // the Exception the work threw, rethrown on its caller's thread; an Error is fatal
     }
 
     //! @param budget - how long a work of another thread waits for pump() to take it
@@ -185,8 +187,16 @@ final class QueueStoreThread : StoreThread
             }
             try
                 item.work();
-            catch (Throwable e)
+            catch (Exception e)
                 item.failure = e;
+            catch (Throwable e)
+            {
+                import utils.fatal : dieOn;
+
+                // The work may have left a lock of a document held, which this thread would hang on
+                dieOn("a work on the store's thread", e);
+                item.failure = e;
+            }
             synchronized (_lock)
             {
                 item.done = true;
@@ -366,4 +376,42 @@ unittest
     queue.pump(2.seconds);
     waker.join();
     assert(MonoTime.currTime - started < 1.seconds, "a wake from another thread ends the wait");
+}
+
+@("QueueStoreThread: an Exception of a work is thrown on its caller's thread, an Error is fatal (utils/fatal)")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : msecs, seconds;
+    import std.exception : collectException;
+    import utils.fatal : fatalsOf;
+
+    auto queue = new QueueStoreThread(5.seconds);
+    Throwable runOn(void delegate() work)
+    {
+        Throwable thrown;
+        shared bool returned;
+        auto other = new Thread({
+            thrown = collectException!Throwable(queue.run(work));
+            atomicStore(returned, true);
+        });
+        other.start();
+        const deadline = MonoTime.currTime + 3.seconds;
+        while (!atomicLoad(returned) && MonoTime.currTime < deadline)
+        {
+            queue.pump();
+            Thread.sleep(1.msecs);
+        }
+        other.join();
+        return thrown;
+    }
+
+    Throwable failed, broken;
+    const fatals = fatalsOf({
+        failed = runOn({ throw new Exception("the work failed"); });
+        broken = runOn({ throw new Error("a bug"); });
+    });
+    assert(failed !is null && failed.msg == "the work failed");
+    assert(fatals.length == 1 && fatals[0].where == "a work on the store's thread" && fatals[0].error.msg == "a bug");
+    assert(broken !is null, "caught: the caller fails");
 }
