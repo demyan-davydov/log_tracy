@@ -22,7 +22,7 @@ import std.json;
 import std.path;
 
 /// Length of the recent files list
-enum recentFilesMax = 8;
+enum recentFilesMax = 10;
 
 /// The spelling of `path` in the recent list: a file absolute and normalized, a stream by its
 /// address written the one way (log_core.stream_address.sourceKey)

@@ -328,7 +328,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 ## Recent Files
 
-35. **Immediate and forgiving.** A file joins the recent list (newest first, max 8) as soon as
+35. **Immediate and forgiving.** A file joins the recent list (newest first, max 10) as soon as
     it opens, and the list is saved at once. A file that no longer exists stays listed, grayed,
     with a "File not found" note; a file that failed to open goes on top, marked "Failed to
     open" (or by its kind, rule 52) with the reason under it (error color), and the New Tab is brought up if a document
