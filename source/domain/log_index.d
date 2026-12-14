@@ -12,7 +12,7 @@ import log_core.log_filter;
 import log_core.log_format;
 import log_core.byte_source;
 
-import domain.index.match_scan : scanMatches;
+import domain.index.match_scan : RecordsOf, recordsArePositions, scanMatches;
 static import match_scan = domain.index.match_scan;
 import domain.index.match_stage : MatchStage;
 import domain.index.progress : PassProgress, ProgressReporter;
@@ -856,7 +856,7 @@ struct LogIndex
                 const part = partOf(Operation.BuildFilterIndex);
                 const from = _view.scanned;
                 const to = records - from > part ? from + part : records;
-                if (!collectMatches(ctx, false, from, to, (size_t position) => position, _view.filter,
+                if (!collectMatches(ctx, false, from, to, recordsArePositions, _view.filter,
                         (size_t done) { _view.scanned = done; told(); },
                         uiText("the filter index can't grow: too many records or not enough memory")))
                     return false;
@@ -881,7 +881,10 @@ struct LogIndex
                 if (_search.filter is null)
                     // A view shown as ready by now counts them by IndexGrown
                     _grown.anchors |= listAnchors(from, positions, full);
-                else if (!collectMatches(ctx, true, from, positions, (size_t position) => _views.mainRecordAt(position),
+                // The blocks read the filter index off the lock: nothing writes it while they run (the
+                // filter stage of this pass is done, anchors and filters change only with no pass running)
+                else if (!collectMatches(ctx, true, from, positions,
+                        (size_t first, size_t[] into) => _views.mainRecordsAt(first, into),
                         _search.filter, (size_t done) { _search.scanned = done; told(); }, full))
                     return false;
                 worked = true;
@@ -1022,18 +1025,17 @@ struct LogIndex
     //! in order, the messages of the positions [from, to) that are anchored or match
     //! `filter` (domain/index/match_scan): what a block found is appended under the mutex
     //! as soon as it and the blocks before it are scanned.
-    //! @param messageAt - the message index of a position; called concurrently,
-    //!   so it may only read what doesn't change while the stage runs
+    //! @param recordsOf - the message indexes of the positions, a run at a time (block_loop.RecordsOf)
     //! @param covered - told the position the index covers now, after every
     //!   block appended: a pass cancelled goes on from there
     //! @param full - the error for the user when the index can't grow
     //! @return false if the pass was cancelled
     private bool collectMatches(BackgroundSlot.Ctx* ctx, bool search, size_t from, size_t to,
-        scope size_t delegate(size_t position) messageAt, Filter filter,
+        scope RecordsOf recordsOf, Filter filter,
         scope void delegate(size_t done) covered, UiText full)
     {
         // The worker appends the records itself: they are all there for the blocks it starts
-        const completed = scanMatches!uint(_store.records, from, to, messageAt, filter, _anchors,
+        const completed = scanMatches!uint(_store.records, from, to, recordsOf, filter, _anchors,
             () => ctx.cancelled,
             (size_t done, const(uint)[] found) {
                 if (ctx.cancelled)
@@ -1074,6 +1076,13 @@ struct LogIndex
         counts.found = rows(_views.searchLength, _views.searchFirst);
         counts.filtered = _views.mainFiltered;
         return counts;
+    }
+
+    //! Memory the rows of the main and the search view take, in bytes: what scripts/utils/bench_index reports
+    size_t viewRowsBytes() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        return _views.reservedBytes;
     }
 
     size_t mainViewItemsCount() nothrow @nogc
@@ -1542,6 +1551,31 @@ unittest
     const expectedFound = expectedView.filter!(i => i % 5 == 0 || i == 3).array;
     assert(index.searchViewItemsCount == expectedFound.length);
     assert(iota(expectedFound.length).map!(p => index._views.searchRecordAt(p)).array == expectedFound);
+}
+
+@("LogIndex.viewRowsBytes: the rows a filter found take less than 4 bytes each, none once the filter goes")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.file : remove;
+    import std.format : format;
+
+    enum lines = 200_000; // over three buckets of 65 536 rows
+    const path = writeLines("log_index_rows_bytes", lines, (size_t i) => format("line %s", i));
+    scope (exit)
+        remove(path);
+
+    auto index = LogIndex(new FileSource(path), new PlainTextFormat(), new EventBusAsync());
+    assert(index.viewRowsBytes == 0, "no filter, no search: no rows kept");
+    waitForOperation(index, () => index.runBuildFilterIndex(SearchFilter.fromChips([SearchChip("line")]),
+        Anchors.init));
+    assert(index.mainViewItemsCount == lines);
+    const bytes = index.viewRowsBytes;
+    assert(bytes > 0 && bytes < lines / 4, "about a bit a row, not 4 bytes");
+    waitForOperation(index, () => index.runBuildFilterIndex(null, Anchors.init));
+    assert(index.viewRowsBytes == 0, "the filter gone: its rows too");
 }
 
 @("LogIndex: a filter or a search asked for leaves no row of the content before, at once")

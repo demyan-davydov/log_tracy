@@ -360,10 +360,10 @@ unittest
 @("CompactOffsets: takes about half the memory of 8 bytes a record")
 unittest
 {
-    import domain.index.base_index : BaseIndex;
+    import utils.chunked_array : ChunkedArray;
 
     OffsetIndex compact;
-    BaseIndex!OffsetIndexItem wide;
+    ChunkedArray!OffsetIndexItem wide; // 8 bytes a record
     OffsetIndexItem[OffsetIndex.maxAppend] bunch;
     size_t offset = 0;
     foreach (_; 0 .. 3 * 65_536 / bunch.length) // three chunks of records
@@ -377,6 +377,7 @@ unittest
         assert(wide.append(bunch[]));
     }
     assert(compact[compact.length - 1].offset == offset - 180);
-    assert(compact.reservedBytes * 2 < wide.reservedBytes * 105 / 100,
+    const wideBytes = wide.allocatedChunks * wide.chunkLength * OffsetIndexItem.sizeof;
+    assert(compact.reservedBytes * 2 < wideBytes * 105 / 100,
         "4 bytes a record and little more");
 }

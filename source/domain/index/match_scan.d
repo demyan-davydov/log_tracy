@@ -10,7 +10,8 @@ import log_core.log_filter : LogFilter;
 import log_core.log_message : LogMessage;
 import utils.parallel_scan : Portions, ScanTurns;
 
-public import domain.index.block_loop : ScanProgress, scanBlockLength, stopCheckRecords;
+public import domain.index.block_loop : RecordsOf, recordsArePositions, ScanProgress, scanBlockLength,
+    stopCheckRecords;
 
 import std.parallelism : TaskPool;
 
@@ -40,6 +41,18 @@ bool scanMatches(T)(Records records, size_t from, size_t to, scope size_t delega
     scope bool delegate(size_t done, const(T)[] found) deliver, TaskPool pool = null, ScanProgress progress = null,
     ScanTurns turns = null)
 {
+    return scanMatches!T(records, from, to, (size_t first, size_t[] into) {
+        foreach (i, ref record; into)
+            record = messageAt(first + i);
+    }, filter, anchors, cancelled, deliver, pool, progress, turns);
+}
+
+//! scanMatches with the records of the positions told a run at a time (block_loop.RecordsOf): the form above is
+//! wrapped in it
+bool scanMatches(T)(Records records, size_t from, size_t to, scope RecordsOf recordsOf, const(LogFilter!wchar) filter,
+    ref const(Anchors) anchors, scope bool delegate() cancelled, scope bool delegate(size_t done, const(T)[] found) deliver,
+    TaskPool pool = null, ScanProgress progress = null, ScanTurns turns = null)
+{
     import domain.index.block_loop : eachDecoded;
     import utils.parallel_scan : parallelScan, ScanStop;
 
@@ -52,7 +65,7 @@ bool scanMatches(T)(Records records, size_t from, size_t to, scope size_t delega
             eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
                 if (anchors.has(record) || filter.matches(msg))
                     found[n++] = cast(T) record;
-            })(records, from, lo, hi, messageAt, cancelled, stop, progress);
+            })(records, from, lo, hi, recordsOf, cancelled, stop, progress);
             return n;
         },
         (size_t done, const(T)[] found) => !records.givesUp(cancelled) && deliver(from + done, found), pool,
@@ -90,6 +103,32 @@ unittest
         });
     assert(completed && lastDone == to);
     assert(all == iota(from, to).filter!(i => i % 7 == 0 || i == 3).array);
+}
+
+@("scanMatches: the records of the positions told a run at a time, found as told one by one")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.algorithm : filter, map;
+    import std.array : array;
+    import std.range : iota;
+
+    enum lines = 6 * scanBlockLength + 123;
+    auto records = storeOf(lines).records;
+    Anchors anchors;
+    const to = lines / 2 - 5;
+    uint[] all;
+    // The record of a position is twice the position: the even records only
+    const completed = scanMatches!uint(records, 1, to, (size_t first, size_t[] into) {
+            foreach (i, ref record; into)
+                record = 2 * (first + i);
+        }, SearchFilter.fromChips([SearchChip("seven")]), anchors, () => false,
+        (size_t done, const(uint)[] found) {
+            all ~= found;
+            return true;
+        });
+    assert(completed);
+    assert(all == iota(1, to).map!(p => cast(uint)(2 * p)).filter!(r => r % 7 == 0).array);
 }
 
 @("scanMatches: the progress counts the blocks scanned to their end in any order, before the first is delivered")

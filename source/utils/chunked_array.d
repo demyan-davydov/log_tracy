@@ -67,33 +67,6 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
         return true;
     }
 
-    //! Inserts `value` at `pos` (not before first), shifting the tail.
-    //! @return false (unchanged) if pos > length or the array can't grow
-    bool insertAt(size_t pos, T value) nothrow @nogc
-    {
-        assert(pos >= _first, "inserted among the elements let go");
-        if (pos > _length || !reserve(_length + 1))
-            return false;
-        for (size_t i = _length; i > pos; --i)
-            slot(i) = slot(i - 1);
-        slot(pos) = value;
-        ++_length;
-        return true;
-    }
-
-    //! Removes the element at `pos` (not before first), shifting the tail.
-    //! @return false if pos is out of range
-    bool removeAt(size_t pos) nothrow @nogc
-    {
-        assert(pos >= _first, "removed among the elements let go");
-        if (pos >= _length)
-            return false;
-        for (size_t i = pos; i + 1 < _length; ++i)
-            slot(i) = slot(i + 1);
-        --_length;
-        return true;
-    }
-
     T opIndex(size_t i) const pure nothrow @nogc
     {
         assert(i < _length && i >= _first);
@@ -365,31 +338,7 @@ unittest
     assert(a.length == 11);
     assert(a.append(12), "one more fits: 3 chunks of 4");
     assert(!a.append(13));
-    assert(!a.insertAt(0, 0));
     assert(a.length == Small.maxLength && a[11] == 12);
-}
-
-@("ChunkedArray: insertAt and removeAt shift the tail across chunks")
-unittest
-{
-    Small a;
-    int[] model;
-    // Insert at the front, the middle and the end, then remove the same way
-    foreach (i, pos; [0, 0, 1, 3, 2, 5, 0, 7, 4, 9, 1])
-    {
-        assert(a.insertAt(pos, cast(int) i), "insert");
-        model = model[0 .. pos] ~ cast(int) i ~ model[pos .. $];
-        assert(contents(a) == model);
-    }
-    assert(!a.insertAt(a.length + 1, 99), "past the end");
-
-    foreach (pos; [0, 5, 8, 2, 0, 3])
-    {
-        assert(a.removeAt(pos), "remove");
-        model = model[0 .. pos] ~ model[pos + 1 .. $];
-        assert(contents(a) == model);
-    }
-    assert(!a.removeAt(a.length), "out of range");
 }
 
 @("ChunkedArray: clear gives the memory back, the array can be filled again")
@@ -414,8 +363,6 @@ unittest
     assert(a.allocatedChunks == 2, "one chunk of three given back");
     assert(a[5] == 6 && a[9] == 10 && a.addressOf(8) is nine);
 
-    assert(a.insertAt(5, 50) && a[5] == 50 && a[6] == 6, "inserted above the first");
-    assert(a.removeAt(5) && a[5] == 6);
     assert(a.append(11) && a[10] == 11);
 
     a.releaseBefore(5); // where it was: nothing

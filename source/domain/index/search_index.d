@@ -2,8 +2,7 @@
 //! offset index.
 module domain.index.search_index;
 
-import domain.index.base_index;
-import std.stdint : uint32_t;
+import utils.sorted_numbers : SortedNumbers;
 
-//! search index refers to file index
-alias SearchIndex = BaseIndex!uint32_t;
+//! search index refers to file index: a bitmap or a sorted array per 65 536 records
+alias SearchIndex = SortedNumbers;

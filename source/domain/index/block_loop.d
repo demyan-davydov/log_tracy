@@ -61,19 +61,40 @@ bool eachPosition(alias visit)(Records records, size_t from, size_t lo, size_t h
     return true;
 }
 
-//! @brief eachPosition over the records of the positions (`messageAt`), each decoded into the message of the block:
+//! @brief The records of the positions of a scan, told a run at a time: `recordsOf(first, into)` writes the records
+//! of the positions `first .. first + into.length` into `into`, a run of at most `stopCheckRecords` of them, so that
+//! records cheaper read one after another (the rows of a filtered view) are. Called from many threads at once, so it
+//! may only read what doesn't change while the scan runs. A record of each position one by one is wrapped in a loop
+//! over the run; recordsArePositions where the positions are the records
+alias RecordsOf = void delegate(size_t first, size_t[] into);
+
+//! The RecordsOf of a scan whose positions are the records themselves (every record of a log)
+RecordsOf recordsArePositions() pure nothrow @nogc @safe
+{
+    return (size_t first, size_t[] into) {
+        foreach (i, ref record; into)
+            record = first + i;
+    };
+}
+
+//! @brief eachPosition over the records of the positions (`recordsOf`), each decoded into the message of the block:
 //! `visit(position, record, msg)` for each that could be decoded (the position absolute, as eachPosition gives it),
 //! one that couldn't is skipped
-//! @param messageAt - the record of a position; called from many threads at once, so it may only read what doesn't
-//!   change while the scan runs
 //! @return false if the block gave up
-bool eachDecoded(alias visit)(Records records, size_t from, size_t lo, size_t hi,
-    scope size_t delegate(size_t position) messageAt, scope bool delegate() cancelled, ScanStop stop,
-    ScanProgress progress)
+bool eachDecoded(alias visit)(Records records, size_t from, size_t lo, size_t hi, scope RecordsOf recordsOf,
+    scope bool delegate() cancelled, ScanStop stop, ScanProgress progress)
 {
     LogMessage!wchar msg; // a buffer per block: blocks run on several threads
+    size_t[stopCheckRecords] run = void; // the records of the positions from runFrom on
+    size_t runFrom, runLength;
     return eachPosition!((size_t position) {
-        const record = messageAt(position);
+        if (position - runFrom >= runLength)
+        {
+            runFrom = position;
+            runLength = from + hi - position < stopCheckRecords ? from + hi - position : stopCheckRecords;
+            recordsOf(position, run[0 .. runLength]);
+        }
+        const record = run[position - runFrom];
         if (records.decode(record, msg))
             visit(position, record, msg);
     })(records, from, lo, hi, cancelled, stop, progress);
@@ -134,11 +155,34 @@ unittest
     inABlock((ScanStop stop) {
         done = eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
             positions ~= position;
-        })(records, 0, 0, 30, (size_t p) => p, () => false, stop, null);
+        })(records, 0, 0, 30, recordsArePositions, () => false, stop, null);
     });
     assert(done && positions.length == 27);
     foreach (p; positions)
         assert(p % 10 != 3, "the unreadable records 3, 13 and 23 skipped");
+}
+
+@("eachDecoded: the records told a run at a time, at most stopCheckRecords of them, each position once, in order")
+unittest
+{
+    const count = 3 * stopCheckRecords + 7;
+    auto records = storeOf(count + 10).records;
+    size_t[] runs, positions, seen;
+    bool done;
+    inABlock((ScanStop stop) {
+        done = eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+            positions ~= position;
+            seen ~= record;
+        })(records, 5, 1, count, (size_t first, size_t[] into) {
+            runs ~= into.length;
+            foreach (i, ref record; into)
+                record = count + 9 - (first + i); // counted from the end
+        }, () => false, stop, null);
+    });
+    assert(done && positions.length == count - 1 && positions[0] == 6 && positions[$ - 1] == count + 4);
+    foreach (i, p; positions)
+        assert(seen[i] == count + 9 - p, "the record told for the position");
+    assert(runs == [stopCheckRecords, stopCheckRecords, stopCheckRecords, 6], "a run a check of the stop");
 }
 
 @("eachDecoded: the position and the record of each position with its message, in order")
@@ -156,7 +200,10 @@ unittest
             positions ~= position;
             if (msg.payloadText.canFind("seven"w))
                 sevens ~= cast(uint) record;
-        })(records, 2, 1, 28, (size_t p) => 29 - p, () => false, stop, null);
+        })(records, 2, 1, 28, (size_t first, size_t[] into) {
+            foreach (i, ref record; into)
+                record = 29 - (first + i);
+        }, () => false, stop, null);
     });
     assert(done);
     assert(sevens == [21, 14, 7, 0], "the lines with seven are the multiples of 7, found in the order of the positions");

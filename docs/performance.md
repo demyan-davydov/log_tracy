@@ -294,3 +294,30 @@ The rows of the table after the review of the stage (`Records` carries its forma
 `node scripts/build.mjs bench --against master`, the generator's DLT of 256 MB, 3 runs a side.
 Main view, no search: 126.8 ns a row (126–126.9) on master, 127.4 (127.2–129.2) here, +0.5 %;
 the rows of a search, with or without fragments, and the memory: noise (±0.7 %).
+
+## Rows of the views as bitmaps: `view-bitmaps` against master at 8c86b78 (2026-12-14)
+
+The filter and search indexes keep a bucket of 65 536 records as a sorted array of 16-bit numbers
+(up to 4096) or a bitmap of 8 KB (`utils/sorted_numbers`), instead of 4 bytes a record found. The
+details, the commands and the intermediate results: `docs/experiments/2026-12-14-view-bitmaps.md`.
+
+- **Machine:** Apple M1 Pro, 10 cores, macOS; LDC 1.43.0, release build.
+- **Log:** written by the generator, DLT, 256 MB, seed 1 (2 235 643 records); median (spread) of
+  3 runs a side, by turns.
+
+| Step | master | `view-bitmaps` | Difference |
+|---|---|---|---|
+| filter `e` (2 217 522 shown) | 55.6 ms (54.5–56.3) | 56.0 ms (55.9–57.3) | noise |
+| its rows | 8.5 MB | 0.3 MB | -96.7 % |
+| filter `id=1234` (230 shown) | 60.3 ms (59.7–62) | 59.5 ms (58.3–60.6) | noise |
+| its rows | 0.25 MB (a chunk) | 2 KB | -100 % |
+| search `error` over the view filtered by `e` | 60.5 ms (56.4–61.9) | 59.1 ms (56.4–61.3) | noise |
+| main view, no search | 137.2 ns a row | 136.5 ns a row | noise |
+| search `e`, main view, rows only | 195.6 ns a row | 154.5 ns a row | -21 % |
+| search view of `e`, with fragments | 391.1 ns a row | 442.4 ns a row | +13.1 % |
+| footprint after search `e` | 22.2 MB | 14.2 MB | -36 % |
+
+A row of the search view reads the n-th number of its index (a search of the bucket and of the
+bit), about 47 ns more a row with the record decoded between two reads; the found mark of the
+main view is a bit now, not a binary search of the whole index. On a log of 85 M records a filter
+that shows almost every record takes about 11 MB instead of about 340 MB (by the arithmetic).

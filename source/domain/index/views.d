@@ -2,14 +2,16 @@
 //! every record, or those of the filter index when it is filtered; the search view, those
 //! of the search index. Both indexes hold record numbers, ascending.
 //!
-//! Not thread-safe: its holder (LogIndex) synchronizes it. The entries of an index don't
-//! move while it grows (utils/chunked_array); clearing an index and the in-place changes for
-//! an anchor (listMain, unlistMain, listSearch, unlistSearch) move or drop them. The rows of
-//! the records before a cut go from the top (trim), the positions of the others stay.
+//! Not thread-safe: its holder (LogIndex) synchronizes it. A change of an index (appending,
+//! the in-place changes for an anchor: listMain, unlistMain, listSearch, unlistSearch; clearing,
+//! trim) may move what it holds (utils/sorted_numbers), so another thread reads an index only
+//! under the holder's lock or while nothing changes it. The rows of the records before a cut go
+//! from the top (trim), the positions of the others stay.
 module domain.index.views;
 
 import domain.index.filter_index : FilterIndex;
 import domain.index.search_index : SearchIndex;
+import utils.sorted_numbers : SortedNumbers;
 
 struct ViewIndexes
 {
@@ -56,6 +58,19 @@ struct ViewIndexes
     {
         assert(position >= mainFirst, "a row gone");
         return _filtered ? cast(size_t) _filterIndex[position] : position;
+    }
+
+    //! @brief The records the main view shows at the positions `position .. position + into.length`
+    //! (mainFirst <= position, the last < mainLength) into `into`, read one after another: cheaper than as
+    //! many mainRecordAt. Read off the holder's lock by the blocks of a search while nothing changes the view
+    void mainRecordsAt(size_t position, size_t[] into) const pure nothrow @nogc
+    {
+        assert(position >= mainFirst, "a row gone");
+        if (_filtered)
+            _filterIndex.copyTo(position, into);
+        else
+            foreach (i, ref record; into)
+                record = position + i;
     }
 
     //! The record the search view shows at `position` < searchLength
@@ -212,26 +227,29 @@ private bool nearestOf(size_t position, size_t first, size_t count, out size_t n
     return true;
 }
 
-//! Lets the entries of an index of record numbers sorted ascending below `record` go
-private void releaseBelow(Index)(ref Index index, size_t record) nothrow @nogc
+//! Lets the rows of an index below the record `record` go
+private void releaseBelow(ref SortedNumbers index, size_t record) nothrow @nogc
 {
-    index.releaseBefore(record > Index.Type.max ? index.length : index.lowerBound(cast(Index.Type) record));
+    index.releaseBefore(record > uint.max ? index.length : index.lowerBound(cast(uint) record));
 }
 
-//! The nearest position of `record` in an index of record numbers sorted ascending
-private bool sortedNearestOf(Index)(ref const(Index) index, size_t record, out size_t position)
+//! The nearest position of the record `record` in an index
+private bool sortedNearestOf(ref const(SortedNumbers) index, size_t record, out size_t position) pure nothrow @nogc
 {
-    const bound = record > Index.Type.max ? index.length : index.lowerBound(cast(Index.Type) record);
+    const bound = record > uint.max ? index.length : index.lowerBound(cast(uint) record);
     return nearestOf(bound, index.first, index.length, position);
 }
 
-//! The position of `record` in an index of record numbers sorted ascending
-private bool sortedPositionOf(Index)(ref const(Index) index, size_t record, out size_t position)
+//! The position of the record `record` in an index; of one it doesn't hold, the row it would take: where listMain
+//! inserts it, and tells it
+private bool sortedPositionOf(ref const(SortedNumbers) index, size_t record, out size_t position) pure nothrow @nogc
 {
-    if (record > Index.Type.max)
+    if (record > uint.max)
+    {
+        position = index.length;
         return false;
-    position = index.lowerBound(cast(Index.Type) record);
-    return position < index.length && index[position] == record;
+    }
+    return index.positionOf(cast(uint) record, position);
 }
 
 @("nearestOf: none in an index whose rows all went, the last row left past them, the first below them")
@@ -271,6 +289,20 @@ unittest
     assert(views.mainPositionOf(7, 10, position) && position == 2);
     assert(!views.mainPositionOf(5, 10, position), "filtered out");
     assert(views.mainNearestOf(5, 10, position) && position == 2, "the first shown after it");
+}
+
+@("ViewIndexes.mainRecordsAt: the records of a run of positions, filtered or not, as mainRecordAt reads them")
+unittest
+{
+    ViewIndexes views;
+    size_t[3] records;
+    views.mainRecordsAt(4, records[]);
+    assert(records == [4, 5, 6], "every record: the positions");
+
+    views.filterMain(true);
+    assert(views.appendMain([1u, 4, 7, 70_000, 70_002]));
+    views.mainRecordsAt(2, records[]);
+    assert(records == [7, 70_000, 70_002], "the filter index");
 }
 
 @("ViewIndexes: a filter or a reset of the main view empties both views")
