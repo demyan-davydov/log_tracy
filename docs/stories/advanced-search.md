@@ -176,7 +176,8 @@ regex со своим регистром), обведенный рамкой, а
   Одним выражением И не склеить без потери скорости (вдвое медленнее):
   `docs/experiments/2026-12-09-search-and-joined.md`.
   Удаление чипов с сохранением склеек — `removeChips` в `resources/search-editing.js`, то же
-  правило для пустых чипов — в `SearchFilter.fromChips`.
+  правило для пустых чипов — в `chipGroups` (`log_core/search_filter`), по нему строят группы
+  и `SearchFilter.fromChips`, и пересказ поиска вкладки для MCP.
 - История запросов — `RecentFile.searches` и `withSearch`/`savedSearches` в
   `ui/app_settings`; `xcall("getSearchHistory")` отдает историю активного документа.
 - Бэкенд: `SearchFilter.fromChips` строит из чипов группы правил (у каждого свой тип и

@@ -7,6 +7,8 @@ version (OSX):
 extern (C) void* objc_getClass(const char* name);
 extern (C) void* sel_registerName(const char* name);
 extern (C) void* objc_msgSend(void* self, void* op, ...);
+extern (C) void* objc_autoreleasePoolPush() nothrow @nogc;
+extern (C) void objc_autoreleasePoolPop(void* pool) nothrow @nogc;
 
 /// Calls objc_msgSend through an exact prototype derived from the argument types.
 R msg(R = void*, Args...)(void* obj, const(char)* sel, Args args)

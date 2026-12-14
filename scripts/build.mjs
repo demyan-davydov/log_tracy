@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { brotliCompress, brotliDecompressSync, constants as zlibConstants } from "node:zlib";
 
-import { BenchError, benchCompileArgs, benchUsage, compareRuns, defaultBenchArgs, formatComparison,
-    parseBenchArgs, runOrder } from "./utils/bench.mjs";
+import { BenchError, benchCompileArgs, benchFile as benchFileOf, benchStem, benchUsage, compareAnswers, compareRuns,
+    defaultBenchArgs, formatAnswerDifference, formatComparison, parseBenchArgs, runOrder } from "./utils/bench.mjs";
 import { filterBuildOutput } from "./build-output-filter.mjs";
 
 export const commands = ["build", "test", "dist", "gen-log", "bench", "pack-libs"];
@@ -48,8 +48,9 @@ Commands:
                   generate a test log (scripts/utils/gen_log.d, built into build/tools/):
                   everything after gen-log is its own, see gen-log --help
   bench [log] [options]
-                  measure this working tree against master with scripts/utils/bench_rows.d
-                  or bench_index.d (scripts/utils/bench.mjs), see bench --help
+                  measure this working tree against master with scripts/utils/bench_rows.d,
+                  bench_index.d or a benchmark of the record sets (scripts/utils/bench.mjs),
+                  see bench --help
   pack-libs       pack the Sciter libraries of libs/ into the archives kept in Git LFS
                   (<library>.br), after an update of Sciter
 
@@ -203,9 +204,9 @@ export function lipoArgs(programs, output) {
     return ["-create", ...programs, "-output", output];
 }
 
-/// The environment dub runs in, over this one (`env`): on macOS the C library of `pcre2`
-/// (its preGenerateCommands, which take CFLAGS) is built for both architectures, one library
-/// that every build links, either architecture; undefined elsewhere. Every call of dub needs
+/// The environment dub runs in, over this one (`env`): on macOS the C libraries of `pcre2` and
+/// `quickjs_ng` (their preGenerateCommands, which take CFLAGS) are built for both architectures,
+/// one library each that every build links, either architecture; undefined elsewhere. Every call of dub needs
 /// it, `dub describe` too, which runs those commands as well and would build the library anew.
 export function dubEnv(platform, env) {
     if (platform !== "darwin") return undefined;
@@ -485,7 +486,7 @@ function run(program, args, { capture = false, echo = !capture, cwd, env } = {})
     // dub on Windows may be a dub.cmd (a shim of scoop or chocolatey), which only a shell
     // starts; its arguments here are options without spaces, joined by the shell as they are
     const shell = process.platform === "win32" && program === "dub";
-    // every call of dub, describe too, runs the preGenerateCommands of pcre2: all in one environment
+    // every call of dub, describe too, runs the preGenerateCommands of pcre2 and quickjs_ng: all in one environment
     if (program === "dub") env = { ...dubEnv(process.platform, process.env), ...env };
     const options = { encoding: "utf8", shell, cwd, env: env && { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 };
     if (!brief) {
@@ -796,7 +797,7 @@ export function moduleTestArgs(dubFlags, file, platform) {
 /// a build; another tree (the base of bench, its LFS files not fetched) gets an empty file in
 /// its place, which nothing there loads. `configuration`: the one of dub.sdl to describe, the
 /// program's when not given.
-function dubCompilerFlags(cwd, configuration) {
+export function dubCompilerFlags(cwd, configuration) {
     const library = sciterLibrary(process.platform, process.arch);
     if (cwd === undefined || resolve(cwd) === process.cwd()) checkSciterLibrary(process.arch);
     else if (!existsSync(join(cwd, library))) writeFileSync(join(cwd, library), "");
@@ -810,12 +811,12 @@ function dubCompilerFlags(cwd, configuration) {
     return [...describeData("dflags,import-paths"), ...linkerArgs(describeData("lflags,libs"))];
 }
 
-/// The arguments of ldc2 that link what the dependencies of dub.sdl bring (the C library of
-/// `pcre2`), out of what `dub describe --compiler=ldc2 --data=lflags,libs` gives, already in the
+/// The arguments of ldc2 that link what the dependencies of dub.sdl bring (the C libraries of
+/// `pcre2` and `quickjs_ng`), out of what `dub describe --compiler=ldc2 --data=lflags,libs` gives, already in the
 /// form of ldc2 (`-L-L/folder`, `-L-lpcre2d`): the folders of the libraries and the libraries. The rest
 /// of the lflags (the frameworks of macOS, the subsystem of Windows) belongs to the program of the
 /// application, not to a tool of the scripts. The libraries themselves are built by the dub build
-/// (the preGenerateCommands of the package).
+/// (the preGenerateCommands of the packages).
 export function linkerArgs(described) {
     return described.filter((arg) => arg.startsWith("-L-L") || arg.startsWith("-L-l") || arg.startsWith("-L/LIBPATH:")
         || (arg.startsWith("-L") && arg.endsWith(".lib")));
@@ -883,7 +884,7 @@ function benchAgainst(toolArgs, callerDir) {
     if (commit.status !== 0) throw new BuildError(`no commit "${options.against}" in this repository`);
     const ref = commit.stdout.trim();
 
-    const benchFile = `scripts/utils/bench_${options.bench}.d`;
+    const benchFile = benchFileOf(options.bench);
     const sides = [{ name: options.against, tree: mkdtempSync(join(tmpdir(), "dlt-bench-")) },
         { name: "this tree", tree: process.cwd() }];
     const base = sides[0];
@@ -904,7 +905,7 @@ function benchAgainst(toolArgs, callerDir) {
         // the same benchmark on both sides: the working tree's (it builds against older code too)
         copyFileSync(benchFile, join(base.tree, benchFile));
         sides.forEach((side, i) => {
-            const id = `bench_${options.bench}_${i === 0 ? "base" : "change"}`;
+            const id = `${benchStem(options.bench)}_${i === 0 ? "base" : "change"}`;
             side.program = resolve("build/tools", `${id}${process.platform === "win32" ? ".exe" : ""}`);
             const args = benchCompileArgs(dubCompilerFlags(side.tree), options.bench, side.program,
                 resolve("build/tools/obj", id));
@@ -913,7 +914,7 @@ function benchAgainst(toolArgs, callerDir) {
                 throw new BuildError(`Building ${benchFile} of ${side.name} failed.`);
             side.outputs = [];
         });
-        console.log(`Measuring ${log} ${benchArgs.join(" ")}: ${options.runs} runs a side, by turns`);
+        console.log(`Measuring ${[log, ...benchArgs].join(" ")}: ${options.runs} runs a side, by turns`);
         warmPageCache(log);
         for (const [r, order] of runOrder(options.runs).entries()) {
             for (const side of order.map((i) => sides[i])) {
@@ -934,10 +935,16 @@ function benchAgainst(toolArgs, callerDir) {
     console.log(`\n${options.against} (${ref.slice(0, 7)}) against this tree, median (spread) of ${options.runs}; `
         + "less is better:\n");
     process.stdout.write(formatComparison(rows, options.against));
+    // what the sides found: a difference is a failure (exit code 1), the numbers are still told
+    const difference = compareAnswers(base.outputs, sides[1].outputs);
+    if (difference !== null) {
+        process.stdout.write(`\n${formatAnswerDifference(difference, options.against)}`);
+        process.exitCode = 1;
+    }
     if (options.json !== null) {
         const file = resolve(callerDir, options.json);
         writeFileSync(file, JSON.stringify({ against: options.against, commit: ref, bench: options.bench, log,
-            args: benchArgs, runs: options.runs, rows,
+            args: benchArgs, runs: options.runs, rows, answers: difference ?? "same",
             outputs: { base: base.outputs, change: sides[1].outputs } }, null, 2) + "\n");
         console.log(`\nThe numbers: ${file}`);
     }

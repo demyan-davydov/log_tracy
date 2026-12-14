@@ -1,0 +1,307 @@
+//! Stores of records over bytes in memory, for the tests of what reads records: a source that
+//! grows and may be lost, one that keeps only its last bytes (a stream's ring), a store of lines
+//! of any format scanned to its end. Compiled for the unittests only.
+module domain.index.test_store;
+
+version (unittest):
+
+import domain.index.record_store : RecordStore;
+import domain.index.time_summary : TimeSummaryOptions;
+import log_core.byte_source : ByteSource, RingSource;
+import log_core.log_format : LogFormat;
+
+//! @brief Bytes in memory that may grow and may be lost. A slice given stays readable: what
+//! is written later goes to a new array, the old one is kept by the GC
+final class TestSource : ByteSource
+{
+    private const(ubyte)[] _data;
+    private shared bool _complete = true;
+    private shared bool _lost;
+
+    this(string text = null)
+    {
+        _data = cast(const(ubyte)[]) text;
+    }
+
+    //! @brief Adds `text` at the end
+    void write(string text)
+    {
+        _data = _data ~ cast(const(ubyte)[]) text;
+    }
+
+    //! @brief Whether more bytes are waited for: false, a record cut by the end is waited for
+    void complete(bool done) nothrow @nogc
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(_complete, done);
+    }
+
+    //! @brief The bytes can't be read any more, from now on; any thread
+    void lose() nothrow @nogc
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(_lost, true);
+    }
+
+    override const(ubyte)[] data() const pure nothrow @nogc => _data;
+
+    override bool isStream() const pure nothrow @nogc => false;
+
+    override State state() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        // The flow before the bytes (ByteSource.state)
+        const flow = atomicLoad(_complete) ? Flow.ended : Flow.expectsMore;
+        const lost = atomicLoad(_lost);
+        return State(_data.length, flow, lost ? Link.disconnected : Link.online, lost);
+    }
+
+    override void close() nothrow @nogc {}
+}
+
+//! @brief Bytes in memory written in parts, which keep only some of them (RingSource): its limit is
+//! set by the test (0 at first: every one), its head is what it was told to release
+final class RingMemory : ByteSource, RingSource
+{
+    override bool isStream() const pure nothrow @nogc => true;
+
+    private ubyte[] _room;
+    private shared size_t _length;
+    shared size_t head; // released
+    shared size_t ringLimit; // limit()
+    shared bool stopped; // told to take no more
+    shared bool isLost;
+
+    //! @param head - released before: the bytes before it are zeros, a capture whose head went
+    this(size_t room, size_t head = 0)
+    {
+        _room = new ubyte[room];
+        _length = head;
+        this.head = head;
+    }
+
+    void write(const(ubyte)[] bytes)
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        const length = atomicLoad(_length);
+        _room[length .. length + bytes.length] = bytes;
+        atomicStore(_length, length + bytes.length);
+    }
+
+    override const(ubyte)[] data() const pure nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return _room[0 .. atomicLoad(_length)];
+    }
+
+    override State state() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        const lost = atomicLoad(isLost);
+        const ended = atomicLoad(stopped);
+        auto state = State(data.length, ended ? Flow.ended : Flow.expectsMore,
+            lost || ended ? Link.disconnected : Link.online, lost);
+        state.head = atomicLoad(head);
+        return state;
+    }
+
+    override void close() nothrow @nogc
+    {
+    }
+
+    override size_t limit() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return atomicLoad(ringLimit);
+    }
+
+    override void release(size_t head) nothrow @nogc
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        if (head > atomicLoad(this.head))
+            atomicStore(this.head, head);
+    }
+
+    override void stopTaking() nothrow
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(stopped, true);
+    }
+}
+
+//! @brief Finds the records of the bytes `store` has not scanned yet and appends them
+void scanRest(RecordStore store)
+{
+    for (;;)
+    {
+        const bunch = store.findRecords(store.data, true);
+        if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes)
+            break; // no more: a bunch of none may have skipped bytes that are no record
+        assert(store.append(bunch));
+    }
+}
+
+//! @returns a store of the text of `source` read by `format` (plain text if null), scanned to its end
+RecordStore storeOf(ByteSource source, LogFormat format = null, TimeSummaryOptions times = TimeSummaryOptions.init)
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(source, format is null ? new PlainTextFormat() : format, times);
+    scanRest(store);
+    return store;
+}
+
+//! @returns a store of `lines` lines "line <i>", " seven" after those divisible by 7
+RecordStore storeOf(size_t lines)
+{
+    return storeOf(new TestSource(numberedLines(0, lines)));
+}
+
+//! Lines of plain text, but one that starts with "unreadable" is not decoded: a record a format finds and can't read
+final class UnreadableLines : imported!"log_core.text.text_format".TextFormat
+{
+    import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
+    import log_core.log_message : LogMessage, TimeKind;
+
+    private static immutable ColumnInfo[] _columns = [ColumnInfo("payload", "Text", ColumnKind.Payload)];
+
+    this() pure nothrow @nogc @safe
+    {
+        super(false);
+    }
+
+    override FormatInfo info() const pure nothrow @nogc => FormatInfo("unreadable", "Unreadable lines", "TXT");
+
+    override const(ColumnInfo)[] columns() const pure nothrow @nogc => _columns;
+
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+        => false;
+
+    protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
+    {
+        import std.algorithm.searching : startsWith;
+
+        msg.beginRecord();
+        return !text.startsWith("unreadable") && decodeAsPlainText(msg, text);
+    }
+}
+
+//! @returns a store of `lines` lines as storeOf(size_t) writes them, but those of a number ending in 3 unreadable
+//!   (UnreadableLines): "unreadable <i>"
+RecordStore unreadableStoreOf(size_t lines)
+{
+    import std.format : format;
+
+    string text;
+    foreach (i; 0 .. lines)
+        text ~= i % 10 == 3 ? format!"unreadable %s\n"(i) : numberedLines(i, i + 1);
+    return storeOf(new TestSource(text), new UnreadableLines());
+}
+
+//! @returns the lines `from` to `to` (excluded) as storeOf(size_t) writes them
+string numberedLines(size_t from, size_t to)
+{
+    import std.array : appender;
+    import std.format : formattedWrite;
+
+    auto text = appender!string;
+    foreach (i; from .. to)
+        text.formattedWrite("line %s%s\n", i, i % 7 == 0 ? " seven" : "");
+    return text[];
+}
+
+//! @brief Builds the time summary of the full blocks of the records of `store` it doesn't
+//! cover, as the stage of the index does (domain/index/time_scan)
+void summarizeTimes(RecordStore store)
+{
+    import domain.index.time_scan : foldTimeBlocks;
+    import domain.index.time_summary : TimeBlock;
+
+    const range = store.timesToBuild;
+    if (range[0] < range[1])
+        foldTimeBlocks(store.records, range[0], range[1], store.timeBlockLength, () => false,
+            (ref const TimeBlock block) => store.appendTimeBlock(block));
+}
+
+//! A record of no time, in the lists of canLines
+enum long noTime = long.min;
+
+//! @returns lines of candump (formats/can/candump: a Time column of UTC) at the times
+//!   `seconds`, "no time" lines for noTime
+string canLines(const(double)[] seconds)
+{
+    import std.format : format;
+
+    string text;
+    foreach (t; seconds)
+        text ~= t == noTime ? "no time\n" : format!"(%.6f) can0 123#00\n"(t);
+    return text;
+}
+
+//! @returns a store of candump lines at the times `seconds` (canLines) over `source`,
+//!   its time summary built of blocks of `blockLength` records
+RecordStore canStore(TestSource source, size_t blockLength = 2)
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto store = storeOf(source, new CandumpFormat(), TimeSummaryOptions(blockLength));
+    summarizeTimes(store);
+    return store;
+}
+
+//! ditto, over a source of its own
+RecordStore canStore(const(double)[] seconds, size_t blockLength = 2)
+{
+    return canStore(new TestSource(canLines(seconds)), blockLength);
+}
+
+//! @returns a store of `text` read by `format` over the ring of a stream: its head may be cut
+//!   (RecordStore.trim)
+RecordStore ringStore(string text, LogFormat format = null)
+{
+    auto ring = new RingMemory(text.length);
+    ring.write(cast(const(ubyte)[]) text);
+    return storeOf(ring, format);
+}
+
+//! @returns a store of candump lines at the times `seconds` (canLines) over the ring of a stream,
+//!   its head cut (RecordStore.trim): the records before `first` are gone. Of no time summary, as
+//!   any stream. The last record stays: `first` is below seconds.length
+RecordStore trimmedCanStore(const(double)[] seconds, size_t first)
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto store = ringStore(canLines(seconds), new CandumpFormat());
+    store.trim(store.records.offsetOf(first));
+    assert(store.first == first && store.length == seconds.length);
+    return store;
+}
+
+// A flag is no length: canStoreUnsummarized has no summary
+@disable RecordStore canStore(const(double)[] seconds, bool summary);
+
+//! @returns a store of candump lines at the times `seconds` (canLines) over `source`, of no
+//!   time summary (one of no block at all: of no use from the first one)
+RecordStore canStoreUnsummarized(TestSource source)
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto store = storeOf(source, new CandumpFormat(), TimeSummaryOptions(2, 0));
+    summarizeTimes(store);
+    return store;
+}
+
+//! ditto, over a source of its own
+RecordStore canStoreUnsummarized(const(double)[] seconds)
+{
+    return canStoreUnsummarized(new TestSource(canLines(seconds)));
+}

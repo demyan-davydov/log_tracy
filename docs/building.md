@@ -105,10 +105,11 @@ unpacks it again when the archive changes (a checkout, an update of Sciter). A p
 `dub build` doesn't fetch nor unpack it: run a build of the script once first.
 
 The first `dub build` (or a build of the script) also builds the C library of the `pcre2` package
-into `~/.dub/packages/pcre2/<version>/pcre2/build/lib`. On macOS the script builds it for both
+into `~/.dub/packages/pcre2/<version>/pcre2/build/lib`, and the one of the `quickjs_ng` package
+(QuickJS-NG) into `~/.dub/packages/quickjs_ng/<version>/quickjs_ng/build/lib`. On macOS the script builds both for both
 architectures (`CFLAGS="-arch arm64 -arch x86_64"`, on every call of dub: `dub describe` builds
 it too), one library for the builds of either; a plain `dub build` builds it anew for the machine. The commands of the script that compile
-by hand (`test --module`, `gen-log`, `bench`) link that library but don't build it: on a fresh
+by hand (`test --module`, `gen-log`, `bench`) link those libraries but don't build them: on a fresh
 clone run `node scripts/build.mjs` once before them.
 
 ## Commands
@@ -209,7 +210,7 @@ user's folder, created on the first start:
 Every other build (debug, `--release`) keeps them next to itself, as above.
 
 Every distribution carries `THIRD-PARTY-NOTICES.txt`, the licenses of the libraries built into
-the program (PCRE2 and its JIT, the binding `pcre2-d`, dxml), as their binary distributions must:
+the program (PCRE2 and its JIT, the binding `pcre2-d`, QuickJS-NG and its binding `quickjs_ng`, dxml), as their binary distributions must:
 next to the program, in the `Resources` of the macOS bundle. When a dependency of `dub.sdl` is
 added or updated, update the file too.
 
@@ -270,6 +271,14 @@ to start with (theme, language), environment variables for the program (see
   program capture another's window.
 
 Windows and Linux were not tried on those systems yet.
+
+### The MCP server
+
+The window serves the MCP tools itself (the MCP section of Settings). `log_tracy --mcp`, any
+build, relays an AI client's stdio to the window running from the same folder; none running, it
+says so and ends. A debug build also serves them without a window: `--mcp --headless` over
+stdio, `--mcp-http[=port]` over HTTP. `node scripts/utils/mcp-smoke.mjs` checks `--mcp --headless` as
+a client would. How to connect a client: [mcp-debug.md](mcp-debug.md).
 
 ### Driving the app: the debug channel
 
@@ -336,18 +345,23 @@ It is not in the program: its modules are compiled only for the unittests and wi
 ### Measuring
 
 `bench` measures this working tree against `master` (`--against` another ref) with
-`scripts/utils/bench_rows.d` (scrolling, the default) or `--bench index` (`scripts/utils/bench_index.d`,
-building the indexes). It checks the ref out into a temporary worktree, puts this tree's
-benchmark into it, builds both sides alike, reads the log once into the page cache, runs the
-sides by turns, each going first in every other run (`--runs`, 3), and prints the median and
-the spread of every number of both sides and their difference (`~ noise` when the spreads
-overlap);
-`--json <file>` keeps every run. Without a log it takes one the generator writes once
+`scripts/utils/bench_rows.d` (scrolling, the default), `--bench index` (`scripts/utils/bench_index.d`,
+building the indexes) or a benchmark of the record sets: `--bench exact-keys` (group and blocks, one
+case a run, its peak memory its own), `group-extract` (where and group), `time-summary` (the pass of the
+time summary). Both sides build the working tree's benchmark, so the ref must have what it calls: those
+of the record sets build against the branch `record-sets` and later, not against `master`. It checks
+the ref out into a temporary worktree, puts this tree's benchmark into it, builds both sides
+alike, reads the log once into the page cache, runs the sides by turns, each going first in every
+other run (`--runs`, 3), and prints the median and the spread of every number of both sides and
+their difference (`~ noise` when the spreads overlap); `--json <file>` keeps every run. The lines `answer: …` a benchmark prints (what it found: groups,
+records) must be the same in every run of both sides: the first that differs is printed under the
+table and `bench` exits with 1. Without a log it takes one the generator writes once
 (`build/tools/bench-dlt-256M-seed1.dlt`). How to read the numbers: `docs/performance.md`.
 
 ```sh
 node scripts/build.mjs bench big.dlt failed value
 node scripts/build.mjs bench --bench index big.dlt error -- --rounds=5
+node scripts/build.mjs bench --bench exact-keys --against 2d0703f build/bench/1g.dlt groupby-id
 node scripts/build.mjs bench --help
 ```
 

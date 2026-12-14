@@ -3,7 +3,11 @@
 //! loses its head only when told (trim: a stream keeps its last bytes, RingSource, whether
 //! they make records or not). The
 //! numbered parts of a message (PartedFormat) are one record of it (domain/index/message_parts);
-//! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers).
+//! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers); the
+//! times of the records in the first Time column (TimedFormat) are summarized by blocks
+//! (domain/index/time_summary), the blocks given by the holder (a stage of its own, on
+//! request: domain/index/time_scan), read below the length of a Records as its records are.
+//! A stream has no summary: its head goes (trim), and the blocks count from the first record.
 //!
 //! Not thread-safe, but for two promises. The records from first to a length a reader was given
 //! (Records, records()) may be read by any number of threads at once while one writer appends
@@ -29,17 +33,23 @@
 //! records leased): the store is counted, its holder and each hold, and the last of them to let it
 //! go closes it (release(), on any thread: a source that waits for its writer then waits there).
 //! A holder that is done with the store marks it closing first (markClosing()): a reader of a
-//! lease stops at its next check (Records.closing) instead of being waited for.
+//! lease stops at its next check (Records.closing) instead of being waited for. So does the reader
+//! of a lease whose records the ring of a stream needs the room of (askRoom(), Records.yields); a
+//! lease taken meanwhile may begin past the first live record (Records.first). A hold() of another
+//! reader is never asked.
 module domain.index.record_store;
 
 import domain.index.message_parts : JoinsSeen, MessageParts, Placement;
 import domain.index.offset_index : OffsetIndex, OffsetIndexItem;
 import domain.index.record_holds : RecordHolds;
+import domain.index.time_summary : TimeBlock, TimeBlocks, TimeSummary, TimeSummaryOptions;
 import domain.index.transfers : Transfers;
 import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource, RingSource;
 
-import log_core.log_format : LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TransferringFormat;
-import log_core.log_message : LogMessage, maxRecordLength;
+import log_core.column_lookup : firstTimeColumn;
+import log_core.log_format : ColumnInfo, LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TimedFormat,
+    TransferringFormat;
+import log_core.log_message : LogMessage, maxRecordLength, TimeKind;
 import utils.chunked_array : lowerBoundBy;
 
 import std.typecons : Rebindable;
@@ -78,6 +88,7 @@ private struct FormatFacets
     Rebindable!(const PartedFormat) parted; // its records may be parts: null if not
     Rebindable!(const TransferringFormat) transferring; // its records may send files
     Rebindable!(const MarkedFormat) marked; // it is either: what each record may be
+    Rebindable!(const TimedFormat) timed; // it has a Time column: the times of the summary
 
     this(const LogFormat format) nothrow
     {
@@ -85,6 +96,8 @@ private struct FormatFacets
         parted = cast(const PartedFormat) format;
         transferring = cast(const TransferringFormat) format;
         marked = cast(const MarkedFormat) format;
+        if (format !is null && firstTimeColumn(format.columns) >= 0)
+            timed = cast(const TimedFormat) format;
     }
 }
 
@@ -110,20 +123,26 @@ final class RecordStore
     private OffsetIndex _offsets;
     private size_t _scannedBytes; // the bytes of the source split into records
     private size_t _liveFrom; // the bytes before it were let go: the head at first, then by trim()
-    private RecordHolds _holds; // the offsets held (RecordHold), from which the bytes never go
+    // The offsets held (RecordHold), from which the bytes never go: by the leases, asked to give
+    // their room (askRoom), and by the others
+    private RecordHolds _leases, _holds;
+    private shared size_t _roomWanted; // askRoom; 0: none. Goes down only with no lease before it (lease())
     private size_t _lastFound; // the offset of the last record found, a fragment of a message too
     private MessageParts _parts; // the messages cut into parts (PartedFormat)
     private bool _broken; // an append failed half done: the joins may not match the records
     private size_t _maxRecords; // numbered in its life at most
     private bool _full; // see full()
     private Transfers _transfers; // the files sent in the log
+    private TimeSummary _times; // the times of the records in the first Time column, by blocks
 
     private shared size_t _users = 1; // its holder and the leases: the last one closes it
     private shared bool _closing; // its holder is done with it: the readers of leases stop
 
     //! @param source - owned by the store from now on: released when the store is closed (release())
     //! @param maxRecords - the records it numbers in its life at most (maxRecords); less for a test
-    this(ByteSource source, LogFormat format, size_t maxRecords = RecordStore.maxRecords)
+    //! @param times - how the time summary of the records is built
+    this(ByteSource source, LogFormat format, size_t maxRecords = RecordStore.maxRecords,
+        TimeSummaryOptions times = TimeSummaryOptions.init)
     {
         _source = source;
         _ring = cast(RingSource) source;
@@ -132,6 +151,15 @@ final class RecordStore
         _liveFrom = source.state.head; // a capture opened anew over a ring: from its head
         _scannedBytes = _liveFrom;
         _holds = new RecordHolds;
+        _leases = new RecordHolds;
+        if (_format.timed.get !is null && !source.isStream)
+            _times = TimeSummary(firstTimeColumn(format.columns), times);
+    }
+
+    //! ditto
+    this(ByteSource source, LogFormat format, TimeSummaryOptions times)
+    {
+        this(source, format, RecordStore.maxRecords, times);
     }
 
     //! The format the records are split and decoded by
@@ -142,11 +170,18 @@ final class RecordStore
 
     //! @brief Decodes the records by `format` from now on: one that splits the bytes into the
     //! same records (the same format, decoding them another way). Records given before decode
-    //! by the format of before. By the holder, while no record is found nor appended
+    //! by the format of before. By the holder, while no record is found nor appended.
+    //! The records keep their times (and their summary): a format decoding them another way
+    //! (descriptions) doesn't change them, see formatChangeOf
     void replaceFormat(LogFormat format)
     {
         assert(format !is null && format.info.id == _format.format.info.id, "a format of other records");
-        _format = FormatFacets(format);
+        const facets = FormatFacets(format);
+        assert((facets.timed.get is null) == (_format.timed.get is null), "a format of other times");
+        assert(!_times.usable
+            || format.columns[_times.column].timeKind == _format.format.columns[_times.column].timeKind,
+            "a format of times of another kind");
+        _format = facets;
     }
 
     //! The bytes of the source so far (ByteSource.data): they may grow, see ByteSource
@@ -222,11 +257,53 @@ final class RecordStore
     //! message is open (holding()), the offset of the last record that can be read; not past the
     //! lowest offset held (RecordHold, a lease too). 0 when nothing may go (no record before the
     //! open message): by the holder, under its lock
-    size_t trimBound() const nothrow @nogc
+    //! @param pastScanned - as for trim(): only what is held bounds the cut then (size_t.max: nothing)
+    size_t trimBound(bool pastScanned = false) const nothrow @nogc
     {
         import std.algorithm.comparison : min;
 
-        const held = _holds.lowest;
+        const held = min(_holds.lowest, _leases.lowest);
+        return pastScanned ? held : boundBelow(held);
+    }
+
+    //! trimBound() if no lease held the log: ditto
+    size_t trimBoundUnleased(bool pastScanned = false) const nothrow @nogc
+    {
+        return pastScanned ? _holds.lowest : boundBelow(_holds.lowest);
+    }
+
+    //! @brief The leases of records before `offset` are asked to give their room: their readers
+    //! stop at their next check (Records.yields) and let them go. A lease taken later begins
+    //! past it, if the log has a record there. While a lease asked is still held, an offset
+    //! further on changes nothing: the head waits for that one, and a lease taken since would be
+    //! called back for nothing. Nor does a lower one. By the holder, under its lock
+    void askRoom(size_t offset) nothrow @nogc
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        const asked = atomicLoad(_roomWanted); // written by the holder only
+        if (offset > asked && _leases.lowest >= asked)
+            atomicStore(_roomWanted, offset);
+    }
+
+    //! @returns the offset a new lease begins past (askRoom), 0: none. With no lease asked left, room
+    //! that can't go now (another hold keeps it, a message is open) is asked for no more, or its
+    //! records, there for long, would be read by nobody
+    private size_t roomToLeave() nothrow @nogc
+    {
+        import core.atomic : atomicLoad, atomicStore;
+
+        const asked = atomicLoad(_roomWanted);
+        if (asked == 0 || trimBoundUnleased >= asked || _leases.lowest < asked)
+            return asked;
+        atomicStore(_roomWanted, 0); // no lease held is before it: none sees it taken back
+        return 0;
+    }
+
+    private size_t boundBelow(size_t held) const nothrow @nogc
+    {
+        import std.algorithm.comparison : min;
+
         if (!holding)
             return min(_scannedBytes, held);
         const readable = length;
@@ -258,20 +335,25 @@ final class RecordStore
     //! bytes of a log that made no record at all. Not past trimBound(): not past the bytes held
     //! (RecordHold, a lease), whose readers read on meanwhile. By the holder, under its lock, while
     //! no reader of its own (a pass, a scan) runs
+    //! @param pastScanned - of a store that takes no more records, whose source another holder lets
+    //! go (SharedSource.followPoint): the cut may be past the bytes split into records and past an
+    //! open message, every record before it goes, the last one too; only what is held bounds it.
+    //! The bytes up to it count as split then, an open message whose head goes closes
     //! @return what went; nothing (StoreTrim.init) if the live bytes begin where they did
-    StoreTrim trim(size_t upToOffset) nothrow @nogc
+    StoreTrim trim(size_t upToOffset, bool pastScanned = false) nothrow @nogc
     {
-        const bound = trimBound;
+        const bound = trimBound(pastScanned);
         if (bound == 0)
             return StoreTrim.init; // held at the first record left, or no record before the open message
         if (upToOffset > bound)
             upToOffset = bound;
         const from = _offsets.first;
-        const readable = length;
+        // Past what was split, the records that can't be read go too
+        const readable = pastScanned ? _offsets.length : length;
         // The offsets of the records ascend
         size_t record = lowerBoundBy!((OffsetIndexItem item) => item.offset)(_offsets, from, readable, upToOffset);
         // Every record starts before the cut: the last one stays while it may reach the cut
-        if (record == readable && readable > from
+        if (!pastScanned && record == readable && readable > from
             && (holding || upToOffset - _offsets[readable - 1].offset <= lastRecordRoom))
             record = readable - 1;
         // The live bytes begin at the first record left; with none left, or none going and the cut
@@ -290,6 +372,15 @@ final class RecordStore
         trimmed.moved = true;
         trimmed.records = record - from;
         _liveFrom = head;
+        if (pastScanned)
+        {
+            if (_parts.holding && _parts.firstOpenRecord < record)
+                _parts.flush();
+            if (_scannedBytes < head)
+                _scannedBytes = head;
+            if (_lastFound < head)
+                _lastFound = head;
+        }
         _offsets.releaseBefore(record);
         _parts.trim(record, head);
         trimmed.transfers = _transfers.trim(record, head);
@@ -364,10 +455,24 @@ final class RecordStore
     //! holder, not while a record is being appended
     RecordsLease lease() nothrow
     {
-        const given = records;
-        // From its first record on; a lease of no records holds no bytes, only the store
-        auto hold = given.first < given.length ? hold(_offsets[given.first].offset) : RecordHold(this, 0, false);
-        return RecordsLease(hold, given);
+        auto given = records;
+        // On the holder's thread, which polls the source
+        const state = _source.state;
+        given._growing = state.expectsMore || _scannedBytes < state.tail;
+        // A lease of no records holds no bytes, only the store
+        if (given.first >= given.length)
+            return RecordsLease(RecordHold(this, 0, null), given);
+        // From its first record on: not from those whose room is asked for (askRoom), or it would be
+        // asked at once; but for the last one, if none is past them
+        if (const wanted = roomToLeave())
+        {
+            const past = lowerBoundBy!((OffsetIndexItem item) => item.offset)(_offsets, given.first, given.length, wanted);
+            given._first = past < given.length ? past : given.length - 1;
+            given._joins = _parts.seenFrom(given._first);
+        }
+        given._heldFrom = _offsets[given.first].offset;
+        _leases.add(given._heldFrom);
+        return RecordsLease(RecordHold(this, given._heldFrom, _leases), given);
     }
 
     //! @brief A hold of the bytes from `offset` (the start of a record) on (RecordHold): the head
@@ -376,19 +481,10 @@ final class RecordStore
     //! @returns an empty hold if those bytes went already
     RecordHold hold(size_t offset) nothrow
     {
-        if (!keep(offset))
-            return RecordHold.init;
-        return RecordHold(this, offset, true);
-    }
-
-    //! The bytes from `offset` on are held once more: false if they went already. By the holder,
-    //! under its lock
-    private bool keep(size_t offset) nothrow
-    {
         if (offset < _liveFrom)
-            return false;
+            return RecordHold.init;
         _holds.add(offset);
-        return true;
+        return RecordHold(this, offset, _holds);
     }
 
     //! The holder is done with the store: the readers of its leases stop at their next
@@ -494,6 +590,46 @@ final class RecordStore
         return true;
     }
 
+    //! @returns true if the time summary of the records is usable and doesn't cover their
+    //!   full blocks: the holder appends them (appendTimeBlock), when asked for the summary.
+    //!   Not while a record is being appended
+    bool timesBehind() const pure nothrow @nogc
+    {
+        return _times.behind(length);
+    }
+
+    //! @returns the records the time summary covers: the next block it takes starts there
+    size_t timesCovered() const pure nothrow @nogc
+    {
+        return _times.records;
+    }
+
+    //! @brief The records of the full blocks the time summary doesn't cover: the next ones to
+    //! build (by domain/index/time_scan, in blocks of timeBlockLength). Not while a record is
+    //! being appended
+    //! @returns [from, to): empty if none
+    size_t[2] timesToBuild() const pure nothrow @nogc
+    {
+        const from = _times.records;
+        const to = length / _times.blockLength * _times.blockLength;
+        return [from, to > from ? to : from];
+    }
+
+    //! @brief Appends to the time summary the block of the next records it takes (by
+    //! domain/index/time_scan, of the records [timesCovered, + blockLength)). By the holder,
+    //! under the lock its readers take their Records under
+    //! @returns false if the summary can't grow: of no use from then on, no reader sees it
+    bool appendTimeBlock(TimeBlock block) nothrow @nogc
+    {
+        return _times.append(block);
+    }
+
+    //! Records in a block of the time summary
+    size_t timeBlockLength() const pure nothrow @nogc
+    {
+        return _times.blockLength;
+    }
+
     //! Every index it numbers in has room for `count` records more: as records, joins, fragments,
     //! messages of transfers (OffsetIndex keeps its far offsets and blocks within its room). The
     //! catalog of a file that has none keeps none more (Transfers): it doesn't stop the records
@@ -569,6 +705,7 @@ final class RecordStore
         _offsets.clear();
         _parts.clear();
         _transfers.clear();
+        _times.clear();
         _broken = false;
         _scannedBytes = 0;
         _liveFrom = 0;
@@ -583,11 +720,16 @@ struct Records
     private Rebindable!(const RecordStore) _store; // a copy may be assigned another one
     // The format of the store when they were given: the store may decode by another one later
     private FormatFacets _format;
-    private size_t _first; // the records before it are gone (RecordStore.trim)
+    private size_t _first; // the records before it are gone (RecordStore.trim), or going (of a lease: askRoom)
     private size_t _length;
     private JoinsSeen _joins; // of the joined records below _length (MessageParts.seen)
     private size_t _scanned; // the bytes split into records when they were given: the end of the last one
+    private TimeBlocks _timeBlocks; // of the summary, below _length: taken with them
+    private bool _growing; // of a lease: more records could come, when it was taken
+    private size_t _heldFrom = size_t.max; // of a lease: the offset it holds the log from
 
+    //! By the store (records()), under the lock of its holder: the blocks of its time summary
+    //! built so far are read then
     private this(const RecordStore store, FormatFacets format, size_t first, size_t length, JoinsSeen joins,
         size_t scanned) pure nothrow @nogc
     {
@@ -597,6 +739,7 @@ struct Records
         _length = length;
         _joins = joins;
         _scanned = scanned;
+        _timeBlocks = store._times.blocks(length);
     }
 
     //! The records it reads
@@ -605,16 +748,34 @@ struct Records
         return _length;
     }
 
-    //! The first record it reads: those before it are gone (RecordStore.trim)
+    //! The first record it reads: those before it are gone (RecordStore.trim); of a lease, or about
+    //! to go (RecordStore.askRoom): its reader takes them for gone, though the store may have them yet
     size_t first() const pure nothrow @nogc
     {
         return _first;
+    }
+
+    //! The columns of the format it decodes by: the store's when they were given, whatever
+    //! format it has later; none for no records
+    const(ColumnInfo)[] columns() const pure nothrow @nogc
+    {
+        const format = _format.format.get;
+        return format is null ? null : format.columns;
     }
 
     //! The bytes can't be read any more: a record read may be zeros, see decode()
     bool lost() const nothrow @nogc
     {
         return _store !is null && _store.lost;
+    }
+
+    //! @brief Of a lease (RecordStore.lease): whether more records could come after these when
+    //! it was taken, the source having bytes past the ones split into them, or not complete
+    //! (more may be written). The one definition of a growing log, for what judges by it (the
+    //! record sets); false for records not of a lease
+    bool growing() const pure nothrow @nogc
+    {
+        return _growing;
     }
 
     //! The holder of the records is done with them (RecordStore.markClosing): a reader of
@@ -626,13 +787,23 @@ struct Records
         return _store !is null && atomicLoad(_store._closing);
     }
 
+    //! @brief Of a lease: the ring of the stream needs the room of its records
+    //! (RecordStore.askRoom). Its reader stops, gives what it has read (the records stay
+    //! while it holds the lease) and lets the lease go. Once true it stays true
+    bool yields() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return _store !is null && _heldFrom < atomicLoad(_store._roomWanted);
+    }
+
     //! @brief Whether a reader of the records gives up: `cancelled()`, or the records are
-    //! lost or closing. A scan checks it every few records and again before what it read is
+    //! lost, closing or asked for (yields). A scan checks it every few records and again before what it read is
     //! delivered: once true it stays true (`cancelled` too), so nothing read by a block cut
     //! short is delivered, nor a record of a lost file read as zeros
     bool givesUp(scope bool delegate() cancelled) const
     {
-        return cancelled() || lost || closing;
+        return cancelled() || lost || closing || yields;
     }
 
     //! The offset of the record `record` < length in the data of the source
@@ -642,6 +813,28 @@ struct Records
         return _store._offsets[record].offset;
     }
 
+    //! @brief The time summary of the records: its blocks below length. None (exists() false)
+    //! if the format has no Time column, or the summary is of no use (it failed to grow)
+    TimeBlocks timeBlocks() const pure nothrow @nogc
+    {
+        return _timeBlocks;
+    }
+
+    //! @brief The time of the record `record` < length in the column of the time summary
+    //! (the first Time column), by TimedFormat: what decode gives it, if of the column's kind
+    //! @returns false if it has none there, or the format has no Time column
+    bool timeOf(size_t record, out long ns) const nothrow @nogc
+    {
+        assert(record >= _first && record < _length);
+        if (_format.timed is null)
+            return false;
+        const column = firstTimeColumn(_format.format.columns); // a stream has no summary
+        const item = _store._offsets[record];
+        TimeKind kind;
+        return _format.timed.timeOf(dataOf(record, item.joined), item.offset, ns, kind)
+            && kind == _format.format.columns[column].timeKind;
+    }
+
     //! @brief Decodes the record `record` < length into `msg`
     //! @return false if there is no valid record there: e.g. the file was lost and read
     //! as zeros (lost())
@@ -649,20 +842,11 @@ struct Records
     {
         assert(record >= _first && record < _length);
         const format = _format.format.get;
-        const data = _store._source.data;
         const item = _store._offsets[record];
         if (!item.joined)
-        {
-            // Up to where the next record starts: a record a format ends by what follows
-            // it (a line, its continuation lines) doesn't take the bytes written after it
-            // was found, when it was taken whole at the end of a source that grew later
-            const next = record + 1 < _length ? _store._offsets[record + 1].offset : _scanned;
-            const end = next < data.length ? next : data.length; // data is empty once closed
-            return format.decode(msg, format.recordAt(data[0 .. end], item.offset));
-        }
+            return format.decode(msg, format.recordAt(dataOf(record, false), item.offset));
 
-        // Parts end by what follows them too: none past the bytes split when the records were given
-        const split = data[0 .. _scanned < data.length ? _scanned : data.length];
+        const split = dataOf(record, true);
         size_t[MessageParts.maxParts - 1] fragments = void;
         const count = _store._parts.fragmentsOf(_joins, record, fragments[]);
         if (count == 0) // a message whose other parts never came
@@ -672,6 +856,19 @@ struct Records
         foreach (i; 0 .. count)
             parts[1 + i] = format.recordAt(split, fragments[i]);
         return _format.parted.decodeParts(msg, parts[0 .. 1 + count]);
+    }
+
+    //! @returns the data the record `record` < length is read in. Of a record not joined, up
+    //!   to where the next record starts: a record a format ends by what follows it (a line,
+    //!   its continuation lines) doesn't take the bytes written after it was found, when it
+    //!   was taken whole at the end of a source that grew later. Parts end by what follows
+    //!   them too: none past the bytes split when the records were given
+    //! @param joined - of its entry of the offset index, read by the caller already
+    private const(ubyte)[] dataOf(size_t record, bool joined) const pure nothrow @nogc
+    {
+        const data = _store._source.data;
+        const next = !joined && record + 1 < _length ? _store._offsets[record + 1].offset : _scanned;
+        return data[0 .. next < data.length ? next : data.length]; // data is empty once closed
     }
 
     //! @brief The parts the record `record` < length is joined of (PartedFormat): 1 for a
@@ -696,13 +893,13 @@ struct RecordHold
 {
     private RecordStore _store; // null: empty
     private size_t _offset;
-    private bool _keeps; // the bytes from _offset on: else only the store (a lease of no records)
+    private RecordHolds _among; // where _offset is kept; null: it holds only the store (a lease of no records)
 
-    private this(RecordStore store, size_t offset, bool keeps) nothrow @nogc
+    private this(RecordStore store, size_t offset, RecordHolds among) nothrow @nogc
     {
         _store = store;
         _offset = offset;
-        _keeps = keeps;
+        _among = among;
         store.retain();
     }
 
@@ -710,8 +907,8 @@ struct RecordHold
     {
         if (_store is null)
             return;
-        if (_keeps)
-            _store._holds.addAgain(_offset);
+        if (_among !is null)
+            _among.addAgain(_offset);
         _store.retain();
     }
 
@@ -723,8 +920,8 @@ struct RecordHold
         // (their vtables gone): letting go of them would crash
         if (_store is null || GC.inFinalizer)
             return;
-        if (_keeps)
-            _store._holds.remove(_offset);
+        if (_among !is null)
+            _among.remove(_offset);
         _store.release();
     }
 
@@ -751,8 +948,8 @@ struct RecordHold
 //! a copy of it lives, wherever the store's holder is. Read records() on any thread, from
 //! Records.first on (a lease taken after a trim has its head gone: a record below it is freed
 //! memory, and the assert that guards it is not in a release build), and stop once they are
-//! closing() (the holder is done with them). Empty when not given by a store
-//! (RecordsLease.init): no records.
+//! closing() (the holder is done with them) or Records.yields (the ring needs their room). Empty
+//! when not given by a store (RecordsLease.init): no records.
 //! Let it go deterministically (a scope, destroy()): one the GC collects in an object it
 //! finalizes never lets the store go, so the store and its file stay open for good (on
 //! Windows the file can't be deleted or renamed then until the program exits).
@@ -1454,6 +1651,144 @@ unittest
     assert(store.trimBound == 19);
 }
 
+@("RecordStore.trim: a store that scans no more goes past what it split, every record before the cut")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    // one@0, two@4, three@8, 14 split; the bytes after came when it split no more
+    auto source = new RingText("one\ntwo\nthree\n");
+    auto store = new RecordStore(source, new PlainTextFormat());
+    scanAll(store, true);
+    source.add("four\nfive\n");
+
+    assert(store.trim(6, true) == StoreTrim(2, false, true), "among the records: as any cut");
+    assert(store.first == 2 && store.firstOffset == 8 && store.scannedBytes == 14);
+    assert(store.trim(6, true) == StoreTrim.init, "below the head: nothing");
+
+    assert(store.trim(19, true) == StoreTrim(1, false, true), "the last record goes too");
+    assert(store.first == 3 && store.length == 3 && store.records.length == 3 && store.records.first == 3);
+    assert(store.firstOffset == 19 && store.scannedBytes == 19 && source.released == 19);
+    assert(store.trim(19, true) == StoreTrim.init);
+    assert(store.trim(22, true) == StoreTrim(0, false, true) && source.released == 22, "bytes of no record");
+    assert(store.trimBound == 22 && store.trim(22) == StoreTrim.init, "a plain trim goes on as it did");
+    auto lease = store.lease();
+    assert(lease.records.length == lease.records.first);
+}
+
+@("RecordStore.trim: past what was split, the holds and leases still keep their bytes")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new RingText("one\ntwo\nthree\n");
+    auto store = new RecordStore(source, new PlainTextFormat());
+    scanAll(store, true);
+    source.add("four\n");
+    {
+        auto lease = store.lease(); // from the first record
+        assert(store.trim(19, true) == StoreTrim.init && store.first == 0);
+        {
+            auto hold = store.hold(8);
+            assert(payloadOf(lease.records, 0) == "one");
+        }
+    }
+    {
+        auto hold = store.hold(8);
+        assert(store.trim(19, true) == StoreTrim(2, false, true), "up to the bytes held");
+        assert(store.first == 2 && source.released == 8 && payloadOf(store.records, 2) == "three");
+    }
+    assert(store.trim(19, true) == StoreTrim(1, false, true) && source.released == 19);
+}
+
+@("RecordStore.trim: past what was split, an open message before the cut closes and goes, one after stays")
+unittest
+{
+    // x@0, A1@2 open, z@15
+    auto source = new RingText("x\nA1 1/2: he\nz\n");
+    auto store = new RecordStore(source, new PartedText());
+    scanAll(store, false);
+    assert(store.length == 1 && store.holding);
+
+    assert(store.trim(2, true) == StoreTrim(1, false, true));
+    assert(store.holding && store.length == 1, "the cut doesn't reach the message: it waits as before");
+
+    source.add("more\n");
+    assert(store.trim(source.data.length, true) == StoreTrim(2, false, true));
+    assert(!store.holding && store.first == 3 && store.length == 3);
+    assert(source.released == source.data.length && store.scannedBytes == source.data.length);
+    assert(store.records.length == 3 && store.trimBound == source.data.length);
+}
+
+@("RecordStore.askRoom: a lease of records before the offset is asked, a later one begins past it; a file's hold isn't")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    // one@0, two@4, three@8, four@14
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    auto early = store.lease();
+    auto records = early.records;
+    assert(!records.yields && !records.givesUp(() => false));
+    assert(store.trimBound == 0 && store.trimBoundUnleased == 19);
+    store.askRoom(5);
+    assert(records.yields && records.givesUp(() => false) && !records.closing);
+    assert(!store.records.yields, "records of no lease hold nothing");
+    LogMessage!wchar msg;
+    assert(records.decode(0, msg), "still held: what it found can be shown");
+
+    auto late = store.lease();
+    assert(late.records.first == 2 && late.records.length == 4 && !late.records.yields, "from the record at 8");
+    assert(store.trimBound == 0);
+    destroy(early);
+    assert(store.trimBound == 8, "from its own first record");
+    store.askRoom(3);
+    assert(!late.records.yields, "a lower offset changes nothing");
+    store.askRoom(9);
+    assert(late.records.yields);
+    destroy(late);
+
+    store.askRoom(16);
+    auto last = store.lease();
+    assert(last.records.first == 3, "no record past it: the last one");
+}
+
+@("RecordStore.askRoom: while a lease asked is still held, more room asked for calls back no lease taken since")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    auto early = store.lease();
+    store.askRoom(5);
+    auto late = store.lease(); // from 8
+    store.askRoom(9); // the stream grew
+    assert(early.records.yields && !late.records.yields, "only the early one keeps the head");
+    destroy(early);
+    store.askRoom(9);
+    assert(late.records.yields, "now it does");
+}
+
+@("RecordStore.lease: room asked for that a file being saved keeps: from the first record, once no lease asked is left")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\nthree\nfour\n"), new PlainTextFormat());
+    scanAll(store, true);
+    auto early = store.lease();
+    store.askRoom(5);
+    auto file = store.hold(4);
+    assert(store.trimBoundUnleased == 4);
+    assert(store.lease().records.first == 2, "the early one is asked still");
+    assert(early.records.yields);
+    destroy(early);
+    auto late = store.lease();
+    assert(late.records.first == 0 && !late.records.yields, "nothing goes: each record is there");
+}
+
 @("RecordStore.hold: bytes already gone can't be held")
 unittest
 {
@@ -1725,4 +2060,201 @@ unittest
     auto file = new RecordStore(new TextSource("x\n"), new PartedText());
     assert(file.ringLimit == 0);
     file.stopTaking(); // nothing to stop
+}
+
+@("Records.growing: of a lease, more records may come after its records, as when it was taken")
+unittest
+{
+    import domain.index.test_store : scanRest, storeOf, TestSource;
+
+    auto source = new TestSource("one\ntwo\n");
+    auto store = storeOf(source);
+    assert(!store.lease.records.growing, "all the bytes of a complete source");
+    source.write("three\n");
+    const taken = store.lease;
+    assert(taken.records.growing, "bytes past its records");
+    scanRest(store);
+    assert(taken.records.growing, "as when it was taken");
+    assert(!store.lease.records.growing);
+    const loaded = store.lease;
+    source.complete(false);
+    assert(store.lease.records.growing, "a source still written");
+    assert(!loaded.records.growing, "as when it was taken, whatever the source says later");
+    assert(!store.records.growing, "records not of a lease: not known");
+    assert(!Records.init.growing);
+}
+
+@("Records.columns: the columns of the format it decodes by; none for no records")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto store = new RecordStore(new TextSource("one\ntwo\n"), new PlainTextFormat());
+    scanAll(store, true);
+    assert(store.records.columns == store.format.columns && store.records.columns.length > 0);
+    assert(store.lease.records.columns == store.format.columns);
+    assert(Records.init.columns is null);
+}
+
+// ─── The time summary ───────────────────────────────────────────────────────
+
+version (unittest)
+{
+    import domain.index.test_store : scanRest, summarizeTimes, TestSource;
+
+    private enum long second = 1_000_000_000;
+    private enum long noTime = long.min; // a line of no time, in canLines
+
+    //! Lines of candump at the times, in seconds: a Time column
+    private string canLines(const(long)[] seconds)
+    {
+        import std.format : format;
+
+        string text;
+        foreach (t; seconds)
+            text ~= t == noTime ? "no time\n" : format!"(%s.000000) can0 123#00\n"(t);
+        return text;
+    }
+
+    //! A store of candump lines at the times, scanned to its end and summarized, blocks of 2 records
+    private RecordStore canStore(TestSource source, size_t maxBlocks = size_t.max)
+    {
+        import formats.can.candump : CandumpFormat;
+
+        auto store = new RecordStore(source, new CandumpFormat(), TimeSummaryOptions(2, maxBlocks));
+        scanRest(store);
+        summarizeTimes(store);
+        return store;
+    }
+
+    //! PartedText with a Time column: "@<digit>" in a record is its time, in ns
+    private final class TimedParts : PartedText, TimedFormat
+    {
+        import log_core.log_format : ColumnKind;
+        import log_core.log_message : TimeKind;
+
+        private static immutable ColumnInfo[] _columns = [ColumnInfo("time", "Time", ColumnKind.Time, -1,
+                TimeKind.Absolute), ColumnInfo("payload", "Message", ColumnKind.Payload)];
+
+        override const(ColumnInfo)[] columns() const pure nothrow @nogc => _columns;
+
+        override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
+        {
+            const s = cast(const(char)[]) recordAt(data, offset);
+            foreach (i; 1 .. s.length)
+                if (s[i - 1] == '@' && s[i] >= '0' && s[i] <= '9')
+                {
+                    ns = s[i] - '0';
+                    kind = TimeKind.Absolute;
+                    return true;
+                }
+            return false;
+        }
+    }
+}
+
+@("RecordStore: the time summary of the records, its full blocks read through Records")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto unasked = new RecordStore(new TestSource(canLines([5, 3])), new CandumpFormat(), TimeSummaryOptions(2));
+    scanRest(unasked);
+    assert(unasked.records.timeBlocks.exists && unasked.records.timeBlocks.length == 0 && unasked.timesBehind,
+        "the load builds no block: a stage of the holder does, on request");
+
+    auto store = canStore(new TestSource(canLines([5, 3, noTime, 7, 8])));
+    const records = store.records;
+    const blocks = records.timeBlocks;
+    assert(blocks.exists && blocks.length == 2, "the full blocks of 2 records");
+    assert(blocks[0].min == 3 * second && blocks[0].max == 5 * second && blocks[0].timed == 2 && !blocks[0].ordered);
+    assert(blocks[1].timed == 1 && blocks[1].first == 7 * second, "a record of no time is left out");
+    long ns;
+    assert(records.timeOf(0, ns) && ns == 5 * second);
+    assert(records.timeOf(4, ns) && ns == 8 * second, "after the blocks too");
+    assert(!records.timeOf(2, ns), "a line of no time");
+}
+
+@("Records.timeBlocks: none for a format of no Time column, no block yet for a short log")
+unittest
+{
+    import domain.index.test_store : storeOf;
+
+    const plain = storeOf(new TestSource("a\nb\nc\n")).records;
+    assert(!plain.timeBlocks.exists);
+    long ns;
+    assert(!plain.timeOf(0, ns));
+    const short_ = canStore(new TestSource(canLines([1]))).records.timeBlocks;
+    assert(short_.exists && short_.length == 0);
+    assert(!Records.init.timeBlocks.exists);
+}
+
+@("Records.timeBlocks: a reader reads the blocks below its length while the log grows")
+unittest
+{
+    auto source = new TestSource(canLines([1, 2, 3]));
+    auto store = canStore(source);
+    const before = store.records;
+    auto lease = store.lease();
+    source.write(canLines([4, 5]));
+    scanRest(store);
+    assert(store.records.timeBlocks.length == 1 && store.timesBehind, "the records grew, the summary not yet");
+    summarizeTimes(store);
+    assert(before.timeBlocks.length == 1 && lease.records.timeBlocks.length == 1);
+    assert(store.records.timeBlocks.length == 2 && store.records.timeBlocks[1].last == 4 * second);
+}
+
+@("RecordStore: the time summary of joined messages: a head by its own time, a fragment left out")
+unittest
+{
+    auto source = new TestSource("x @1\na1 1/2: @2 first\ny @3\nz @4\n");
+    auto store = new RecordStore(source, new TimedParts(), TimeSummaryOptions(2));
+    for (;;)
+    {
+        const bunch = store.findRecords(store.data, false);
+        if (bunch.found.count == 0)
+            break;
+        assert(store.append(bunch));
+    }
+    assert(store.holding && store.records.length == 1, "the records from the open head wait");
+    assert(!store.timesBehind, "and their blocks");
+
+    source.write("a2 2/2: @9 second\n");
+    scanRest(store);
+    summarizeTimes(store);
+    const records = store.records;
+    assert(records.length == 4);
+    const blocks = records.timeBlocks;
+    assert(blocks.length == 2);
+    assert(blocks[0].first == 1 && blocks[0].last == 2, "the head by its own time");
+    assert(blocks[1].first == 3 && blocks[1].max == 4, "the fragment left out");
+    long ns;
+    assert(records.timeOf(1, ns) && ns == 2);
+}
+
+@("RecordStore: a time summary that can't grow is none, the records go on")
+unittest
+{
+    auto store = canStore(new TestSource(canLines([1, 2, 3, 4, 5])), 1);
+    const records = store.records;
+    assert(records.length == 5, "the records are indexed all the same");
+    assert(!records.timeBlocks.exists);
+    long ns;
+    assert(records.timeOf(3, ns) && ns == 4 * second, "the time of a record is still told");
+}
+
+@("RecordStore: a time of another kind than the column's is none in the summary")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+
+    auto source = new TestSource("11-03 14:22:01.123  1234  1250 I Tag: no year\n"
+            ~ "2026-11-03 14:22:02.000  1234  1250 I Tag: a year\n");
+    auto store = new RecordStore(source, new LogcatFormat(LogcatFormat.Variant.Threadtime), TimeSummaryOptions(2));
+    scanRest(store);
+    summarizeTimes(store);
+    const records = store.records;
+    assert(records.timeBlocks.length == 1 && records.timeBlocks[0].timed == 1, "the column is of no year");
+    long ns;
+    assert(records.timeOf(0, ns) && !records.timeOf(1, ns));
 }

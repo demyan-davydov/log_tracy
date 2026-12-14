@@ -656,14 +656,8 @@ frameset > splitter:active {
 .bottom-page,
 .bottom-tab.active { background: var(--bg-table); }
 
-/* The placeholder of the MCP page, in its centre */
-.mcp-wip {
-    margin: *; /* Sciter: flexible margins center it */
-    color: var(--text-label);
-}
-
 /* The mark of the tabs of Search and Filters (markTab): a query is run, some
-   rule works on the log. A dot under the name, out of the flow so the tab keeps
+   rule works on the log; of MCP Server (markMcpTab): the server runs. A dot under the name, out of the flow so the tab keeps
    its width. Always there: a faint grey of the focus color (so it follows the
    theme) while off, the focus color with a glow while on */
 .bottom-tab-mark {
@@ -715,6 +709,536 @@ frameset > splitter:active {
 .icon-chevron-down { foreground-image: url(icons/chevron-down.svg); }
 .icon-bottom-panel-shown { foreground-image: url(icons/bottom-panel-shown.svg); }
 .icon-bottom-panel-hidden { foreground-image: url(icons/bottom-panel-hidden.svg); }
+
+/* ---- The MCP Server page: McpPage (mcp-page.js) ---- */
+
+.mcp-content {
+    size: *;
+    flow: vertical;
+}
+
+/* The summary of the server on one line, kept in a low panel (rule 20) */
+/* The summary of the server, the link "Configure..." right after its text (rule 53 of ux.md), then the clients: the texts cut */
+.mcp-summary {
+    flow: horizontal;
+    vertical-align: baseline;
+    border-spacing: 7.5pt;
+    padding: 4dip 8dip;
+    white-space: nowrap;
+}
+
+.mcp-summary-text {
+    width: *;
+    max-width: max-content;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-label);
+}
+
+/* A short grey bar between the parts of the summary's line (the summary, "Configure...", the clients), in the middle of the gap */
+.mcp-summary-bar {
+    width: 1dip;
+    height: 1em;
+    margin: * 0;
+    background: var(--border-color);
+}
+
+.mcp-summary-text.failed {
+    color: var(--log-error);
+}
+
+/* The clients that called within the hour, at the end of the summary's line after a bar, in its font */
+.mcp-clients {
+    width: *;
+    max-width: max-content;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-label);
+}
+
+/* No investigation, finding or call yet: calm, centered (rule 22) */
+.mcp-empty {
+    size: *;
+    flow: vertical;
+    border-spacing: 4dip;
+    text-align: center;
+}
+
+.mcp-empty-title {
+    margin-top: *;
+    font-weight: 600;
+    color: var(--btn-primary-bg);
+}
+
+.mcp-empty-hint {
+    color: var(--text-label);
+    font-size: var(--font-small);
+}
+
+.mcp-empty > .mcp-connect {
+    margin: 0 * *;
+}
+
+/* The work: a narrow list on the left (the findings, the investigations, the calls outside them), the item selected
+   on the right */
+.mcp-body {
+    size: *;
+    flow: horizontal;
+    border-top: 1dip solid var(--border-color);
+}
+
+/* The list: the findings pinned at the top, the calls outside investigations at the bottom, each parted by a line;
+   only the investigations between them scroll. The list keeps the focus and the arrows */
+.mcp-items {
+    width: 220dip;
+    height: *;
+    flow: vertical;
+    border-right: 1dip solid var(--border-color);
+    outline: none;
+}
+
+.mcp-items-scroll {
+    height: *;
+    overflow-y: auto;
+}
+
+.mcp-items > .mcp-item[item=findings] {
+    border-bottom: 1dip solid var(--border-color);
+}
+
+.mcp-items > .mcp-item[item=outside] {
+    border-top: 1dip solid var(--border-color);
+}
+
+/* The icon of an item that is no investigation, at the right of its title: a gem of the findings (an outline), a
+   bolt of the calls outside (filled); in the color of the text selected on the item selected */
+.mcp-item-icon {
+    width: 13.5pt; /* as the buttons of an investigation's row: the icons of the list on one vertical line */
+    min-width: 13.5pt;
+    height: *; /* the height of the title's line, the image centred in it (a box of 9pt sat below the middle) */
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 9pt;
+}
+
+.mcp-item-icon[kind=findings] {
+    foreground-image: url(icons/gem.svg);
+    fill: none;
+    stroke: var(--text-label);
+}
+
+.mcp-item-icon[kind=outside] {
+    foreground-image: url(icons/bolt.svg);
+    fill: var(--text-label);
+    stroke: none;
+}
+
+.mcp-item.selected .mcp-item-icon[kind=findings] {
+    stroke: var(--btn-primary-text);
+}
+
+.mcp-item.selected .mcp-item-icon[kind=outside] {
+    fill: var(--btn-primary-text);
+}
+
+.mcp-item {
+    flow: horizontal;
+    vertical-align: middle;
+    padding: 4dip 8dip;
+    cursor: default;
+}
+
+.mcp-item:hover {
+    background: var(--bg-tab-hover);
+}
+
+.mcp-item.selected {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+}
+
+.mcp-item-texts {
+    width: *;
+    flow: vertical;
+    white-space: nowrap;
+}
+
+.mcp-item-name,
+.mcp-item-line {
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The title, and at its right the icon of an item that is no investigation, centred on the title's line */
+.mcp-item-title {
+    flow: horizontal;
+    vertical-align: middle;
+    border-spacing: 4.5pt;
+}
+
+.mcp-item-name {
+    width: *;
+}
+
+.mcp-item-line {
+    font-size: var(--font-small);
+    opacity: 0.75;
+}
+
+/* A closed investigation: faded, its × to remove it from the page */
+.mcp-item.closed .mcp-item-texts {
+    opacity: 0.55;
+}
+
+/* The buttons at the right of an investigation's row, icons: "Close Investigation" of an open one, a cross, shown
+   under the mouse and on the item selected (hidden, not removed, else); "Remove from the list" of a closed one, a bin */
+.mcp-dismiss,
+.mcp-close-investigation {
+    width: 13.5pt;
+    min-width: 13.5pt;
+    height: 13.5pt;
+    margin: * 0; /* centred on the row */
+    padding: 0;
+    border: none;
+    border-radius: 3pt;
+    background: transparent;
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 9pt;
+    fill: none;
+    stroke: var(--text-label);
+}
+
+.mcp-dismiss {
+    foreground-image: url(icons/trash.svg);
+}
+
+.mcp-close-investigation {
+    foreground-image: url(icons/close.svg);
+    visibility: hidden;
+}
+
+.mcp-item:hover .mcp-close-investigation,
+.mcp-item.selected .mcp-close-investigation {
+    visibility: visible;
+}
+
+.mcp-item.selected .mcp-dismiss,
+.mcp-item.selected .mcp-close-investigation {
+    stroke: var(--btn-primary-text);
+}
+
+.mcp-dismiss:hover,
+.mcp-close-investigation:hover {
+    background: var(--tab-close-hover);
+}
+
+.mcp-detail {
+    size: *;
+    flow: vertical;
+    overflow-x: hidden;
+    border-spacing: 4dip;
+    padding: 6dip 10dip;
+    overflow-y: auto;
+}
+
+/* The calls are selected and copied, several at once; a finding by its copy button (.mcp-copy-finding). Not the
+   whole item: a selectable element keeps the clicks of the findings in it */
+.mcp-calls {
+    flow: vertical;
+    border-spacing: 3pt;
+    behavior: selectable;
+    cursor: text;
+}
+
+/* The goal of an investigation, the first thing of its detail: its name is in the list. The size of the subheadings
+   (.mcp-label), the color of the text */
+.mcp-detail-goal {
+    font-size: 11.5pt;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.mcp-detail-line,
+.mcp-label,
+.mcp-none {
+    color: var(--text-label);
+}
+
+.mcp-none {
+    font-size: var(--font-small);
+}
+
+/* A subheading of the detail (Logs, Findings, Calls): a little larger than the text, set apart from what comes
+   before it; no space at the top */
+.mcp-label {
+    margin-top: 9pt;
+    font-size: 11.5pt; /* 1.15em of the body's 10pt: between the text and the titles (12pt) */
+}
+
+.mcp-label:first-child {
+    margin-top: 0;
+}
+
+/* A path cut in the middle, whole on hover */
+.mcp-log {
+    width: *;
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: path-ellipsis;
+}
+
+/* A finding: its records (each number a link), the name of its log, the
+   comment wrapped; one that leads nowhere is grey with why */
+.mcp-finding {
+    flow: vertical;
+    padding: 3dip 5dip;
+    border-radius: 4dip;
+    cursor: pointer;
+}
+
+.mcp-finding:hover {
+    background: var(--bg-tab-hover);
+}
+
+.mcp-finding:focus {
+    box-shadow: inset 0 0 0 1dip var(--border-focus);
+}
+
+.mcp-finding-head {
+    flow: horizontal;
+    border-spacing: 8dip;
+}
+
+/* The records come first: they take their own width (wrapped only past the whole line), the name of the file the rest */
+.mcp-records {
+    width: 100*;
+    max-width: max-content;
+    white-space: pre-wrap; /* the spaces after the commas between the links: its markup is one line */
+}
+
+.mcp-record {
+    color: var(--text-link); /* a link (rule 61 of .ai/rules/ux.md) */
+    white-space: nowrap; /* a range "100–119" is one link: not broken after its dash */
+}
+
+.mcp-record:hover {
+    text-decoration: underline;
+}
+
+/* The number of a finding, for the user to name it to the AI (findingNumber): at the start of its records, a space
+   after it, not the border-spacing of the head */
+.mcp-finding-number {
+    white-space: nowrap;
+    color: var(--text-label);
+}
+
+/* "Records" as an icon before the ranges, the word in its tooltip */
+.mcp-records-icon {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    vertical-align: middle;
+    margin-right: 2.25pt;
+    foreground-image: url(icons/records.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: auto 90%;
+    stroke: var(--text-label);
+}
+
+/* What the records leave, pressed to the right; cut by an ellipsis when short of room, to nothing at last */
+.mcp-finding-file {
+    width: 1*;
+    text-align: right;
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-label);
+}
+
+.mcp-finding-comment {
+    white-space: pre-wrap;
+}
+
+/* Copies the finding (findingCopy): an icon button at the end of its head, as the attachments' (.btn-copy-attachment),
+   shown under the mouse and with the focus of the finding, hidden, not removed, else: the head keeps its width */
+.mcp-copy-finding {
+    height: *; /* the height of the line, which the text sets: the button has none of its own */
+    width: 13.5pt;
+    min-width: 13.5pt;
+    border-radius: 3pt;
+    foreground-image: url(icons/copy.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: auto 80%;
+    stroke: var(--text-label);
+    visibility: hidden;
+    cursor: default; /* copies an unavailable finding too: not its not-allowed */
+}
+
+.mcp-finding:hover .mcp-copy-finding,
+.mcp-finding:focus .mcp-copy-finding {
+    visibility: visible;
+}
+
+.mcp-copy-finding:hover {
+    background: var(--tab-close-hover);
+}
+
+/* Just copied: a check mark for a moment, seen though the mouse left the finding */
+.mcp-copy-finding.copied {
+    foreground-image: url(icons/check.svg);
+    foreground-size: auto 60%;
+    fill: var(--file-complete);
+    stroke: none;
+    visibility: visible;
+}
+
+.mcp-finding.unavailable {
+    cursor: not-allowed;
+}
+
+.mcp-finding.unavailable .mcp-finding-head,
+.mcp-finding.unavailable .mcp-finding-comment {
+    opacity: 0.55;
+}
+
+.mcp-finding.unavailable .mcp-record {
+    color: inherit;
+    text-decoration: none;
+}
+
+/* Whose a finding is, among all of them: its investigation, the client, when */
+.mcp-finding-owner,
+.mcp-finding-reason {
+    color: var(--text-label);
+    font-size: var(--font-small);
+}
+
+/* Between the calls of each time an investigation of the same name was made */
+.mcp-calls-break {
+    height: 0;
+    margin: 1.5pt 3.75pt;
+    border-top: 1dip solid var(--border-color);
+}
+
+/* The call that closed its investigation: its tool in the color of a thing done */
+.mcp-call.closing .mcp-call-tool {
+    color: var(--file-complete);
+}
+
+/* A call of an investigation after it was closed: refused, greyed; its error grey too, still readable */
+.mcp-call.after-close,
+.mcp-call-code.after-close {
+    opacity: 0.55;
+}
+
+.mcp-call.after-close .mcp-call-state.failed {
+    color: var(--text-label);
+}
+
+/* A call and its code on a plate of their own, the calls told apart (a card of --bg-details, as the groups of the rule
+   editor, in both themes) */
+.mcp-call-plate {
+    flow: vertical;
+    border-spacing: 3pt;
+    padding: 3pt 0;
+    border-radius: 3pt;
+    background: var(--bg-details);
+}
+
+/* A call of the journal: time, tool, arguments (wrapped, whole), how it ended. The time, the tool and
+   how it ended stay on the first line */
+.mcp-call {
+    flow: horizontal;
+    border-spacing: 8dip;
+    padding: 0 5dip;
+}
+
+.mcp-call-time,
+.mcp-call-tool,
+.mcp-call-state {
+    white-space: nowrap;
+}
+
+.mcp-call-time,
+.mcp-call-state,
+.mcp-call-task {
+    color: var(--text-label);
+}
+
+/* What became of the task of MCP the call became, after how it ended */
+.mcp-call-task {
+    white-space: nowrap;
+}
+
+.mcp-call-tool {
+    font-weight: 600;
+}
+
+/* How the call stands, as an icon right after its tool (callText's stateMark), centered on the first line; the text of
+   the state stays at its place. In em, not pt: it grows with the font of its row. 1.3em is the height of a line of text
+   of the row (17px at 13px, measured): a box of its own height in a row of wrapped arguments, not the row's. Greyed with
+   its row after a close (.mcp-call.after-close), the cross grey as the error */
+.mcp-call-mark {
+    width: 1em;
+    min-width: 1em;
+    height: 1.3em;
+    margin-left: -3pt; /* 3pt from its tool, not the row's 8dip (6pt): it goes with the tool, not the arguments */
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: auto 70%;
+    stroke: none;
+}
+
+.mcp-call-mark[mark=running] { foreground-image: url(icons/stream-play.svg); fill: var(--stream-online); }
+.mcp-call-mark[mark=done] { foreground-image: url(icons/check.svg); fill: var(--file-complete); }
+.mcp-call-mark[mark=failed] { foreground-image: url(icons/close.svg); fill: none; stroke: var(--log-error); }
+.mcp-call-mark[mark=cancelled] { foreground-image: url(icons/stream-stop.svg); fill: var(--text-label); }
+.mcp-call.after-close .mcp-call-mark[mark=failed] { stroke: var(--text-label); }
+
+/* Wrapped at the row's width; a word longer than it (a path, a script) broken */
+.mcp-call-args {
+    width: *;
+    overflow-x: hidden;
+    overflow-wrap: break-word;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
+}
+
+/* A failed call: its error right after the arguments, not at the edge of the row. Both share the
+   width left: each as wide as its text while it fits, else the arguments wrap in 3/4 of it and the
+   error is cut on one line in the rest (the whole error in the tooltip of the cut) */
+.mcp-call.failed .mcp-call-args {
+    width: 3*;
+    max-width: max-content;
+}
+
+.mcp-call-state.failed {
+    width: *;
+    min-width: 30pt;
+    max-width: max-content;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    color: var(--log-error);
+}
+
+/* The code a call ran (the script of run_script) under its row, on its plate: up to 16 KB (cut by the backend), the
+   lines and indents of the model kept, a line longer than the row wrapped. It begins where the text of its row does */
+.mcp-call-code {
+    padding: 0 3.75pt; /* as .mcp-call */
+    white-space: pre-wrap;
+    overflow-x: hidden;
+    overflow-wrap: break-word;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
+}
+
+/* Its tokens (code-marks.js); names of the program, operators and brackets in the color of the text */
+.mcp-call-code::mark(keyword) { color: var(--code-keyword); }
+.mcp-call-code::mark(literal) { color: var(--code-literal); }
+.mcp-call-code::mark(string) { color: var(--code-string); }
+.mcp-call-code::mark(number) { color: var(--code-number); }
+.mcp-call-code::mark(comment) { color: var(--code-comment); }
 
 /* A link within a line of text (the Filters toolbar): the text around it in the font, the size, the line
    and the baseline, only in the accent color and underlined on hover. A span that acts as a button
@@ -1429,7 +1953,7 @@ input[type=text].filter-name-edit {
     padding: 4dip; /* the frame of the picture's size (.preview-frame) */
     border: 1dip solid var(--border-color);
     border-radius: 4dip;
-    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
     white-space: pre-wrap;
     overflow-wrap: break-word; /* a long line wraps instead of a scrollbar */
     behavior: selectable;
@@ -1744,3 +2268,34 @@ button.primary {
 /* At an end of the track: from its left end, or up to its right one */
 .slider-label.start { margin-left: -10dip; text-align: left; }
 .slider-label.end { margin-left: -70dip; text-align: right; }
+
+/* A switch: a button with behavior check drawn as a track with a knob, left off,
+   right on (Sciter has no switch of its own). Its value is true when on */
+button.toggle-switch {
+    behavior: check;
+    flow: horizontal;
+    box-sizing: border-box;
+    width: 36dip;
+    height: 20dip;
+    padding: 2dip;
+    margin: 0;
+    border: none;
+    border-radius: 10dip;
+    background: var(--border-color);
+    cursor: pointer;
+    transition: background linear 120ms;
+}
+
+button.toggle-switch:checked { background: var(--btn-primary-bg); }
+button.toggle-switch:focus { outline: 2dip solid var(--border-focus) 1dip; }
+
+button.toggle-switch > .knob {
+    width: 16dip;
+    height: 16dip;
+    border-radius: 8dip;
+    background: white;
+    margin-left: 0;
+    transition: margin-left linear 120ms;
+}
+
+button.toggle-switch:checked > .knob { margin-left: 16dip; }

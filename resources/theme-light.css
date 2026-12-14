@@ -124,6 +124,13 @@
     --chip-selected: #cce0ff;
     --chip-selected-inactive: #e4e8ee;
 
+    /* The tokens of code (the journal of MCP calls) */
+    --code-keyword: #0033b3;
+    --code-literal: #871094;
+    --code-string: #067d17;
+    --code-number: #1750eb;
+    --code-comment: #8c8c8c;
+
     /* Log Levels */
     --log-fatal-bg: #c2123a;
     --log-fatal-text: #fff;

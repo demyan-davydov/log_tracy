@@ -164,6 +164,128 @@ string columnSettingsJson(const ColumnLayouts layouts, string currentFormat)
 // The values of `AppSettings.dateOrder`
 private immutable string[] dateOrderNames = ["system", "ymd", "dmy", "mdy"];
 
+//! Whether the window serves MCP, as the settings say
+enum McpEnabled : ubyte
+{
+    byBuild, /// as the build: on in a debug one, off in a release one (nothing written)
+    yes,
+    no,
+}
+
+//! How many threads the scans of AI agents run on (McpAgents)
+enum McpAgentThreads : ubyte
+{
+    half, /// about half the cores
+    max, /// all of them
+    count, /// McpAgents.count
+}
+
+//! The pool of the scans of AI agents as the settings keep it; ui/mcp_window makes it the
+//! pool of the MCP core (AgentPool), the only module of ui that knows the core
+struct McpAgents
+{
+    McpAgentThreads threads;
+    size_t count; /// the threads when `threads` is count: 1 to the cores
+    bool lowPriority = true; /// the lowest priority: the window's scans go first
+    bool fullSpeed = true; /// the system doesn't slow the program down while a scan runs
+}
+
+//! The MCP server of the window: whether it runs, its port, its token (docs/stories/mcp.md,
+//! «Порт, токен, поиск окна»)
+struct McpSettings
+{
+    McpEnabled enabled;
+    ushort port = 47_231;
+    string token; /// what every request carries; "": none yet (ensureMcpToken makes it)
+    McpAgents agents; /// the threads the agents' scans run on
+}
+
+//! @returns true if the window serves MCP: as the settings say, else as the build
+bool mcpEnabled(in McpSettings settings, bool debugBuild) pure nothrow @nogc @safe
+{
+    final switch (settings.enabled)
+    {
+    case McpEnabled.byBuild:
+        return debugBuild;
+    case McpEnabled.yes:
+        return true;
+    case McpEnabled.no:
+        return false;
+    }
+}
+
+//! @brief Gives the settings a token of the MCP server if it is on and has none: kept
+//! from then on, as the clients keep it in their configuration
+//! @param newToken - a secret nobody can guess; null: secureRandomId
+//! @returns true if a token was made: the settings are to be written at once (a crash
+//!   before the exit would lose it)
+bool ensureMcpToken(ref AppSettings settings, bool debugBuild, string delegate() newToken = null)
+{
+    import utils.secure_random : secureRandomId;
+
+    if (!mcpEnabled(settings.mcp, debugBuild) || settings.mcp.token.length)
+        return false;
+    settings.mcp.token = newToken !is null ? newToken() : secureRandomId();
+    return true;
+}
+
+//! @returns the MCP server as JSON (of the settings' file): whether it is on only if the settings say
+JSONValue mcpToJson(in McpSettings settings)
+{
+    JSONValue j = ["port": JSONValue(settings.port), "token": JSONValue(settings.token)];
+    if (settings.enabled != McpEnabled.byBuild)
+        j.object["enabled"] = JSONValue(settings.enabled == McpEnabled.yes);
+    const agents = settings.agents;
+    j.object["agentThreads"] = agents.threads == McpAgentThreads.count ? JSONValue(agents.count)
+        : JSONValue(agents.threads == McpAgentThreads.max ? "max" : "half");
+    j.object["agentPriority"] = JSONValue(agents.lowPriority ? "low" : "normal");
+    j.object["agentFullSpeed"] = JSONValue(agents.fullSpeed);
+    return j;
+}
+
+//! @returns the MCP server of `j` (as mcpToJson writes it): a value missing or bad is its default
+McpSettings mcpFromJson(in JSONValue j)
+{
+    McpSettings settings;
+    if (j.type != JSONType.object)
+        return settings;
+    if (const enabled = "enabled" in j)
+        if (enabled.type == JSONType.true_ || enabled.type == JSONType.false_)
+            settings.enabled = enabled.boolean ? McpEnabled.yes : McpEnabled.no;
+    if (const port = "port" in j)
+        if (port.type == JSONType.integer && port.integer >= 1 && port.integer <= ushort.max)
+            settings.port = cast(ushort) port.integer;
+    if (const token = "token" in j)
+        if (token.type == JSONType.string)
+            settings.token = token.str;
+    settings.agents = agentPoolFromJson(j);
+    return settings;
+}
+
+// The agent pool of the MCP section `j`: a value missing or bad is its default (a number
+// above the cores too, but only once the cores are known: the core counts them)
+private McpAgents agentPoolFromJson(in JSONValue j)
+{
+    McpAgents pool;
+    if (const threads = "agentThreads" in j)
+    {
+        if (threads.type == JSONType.integer && threads.integer >= 1)
+        {
+            pool.threads = McpAgentThreads.count;
+            pool.count = cast(size_t) threads.integer;
+        }
+        else if (threads.type == JSONType.string && threads.str == "max")
+            pool.threads = McpAgentThreads.max;
+    }
+    if (const priority = "agentPriority" in j)
+        if (priority.type == JSONType.string && priority.str == "normal")
+            pool.lowPriority = false;
+    if (const fullSpeed = "agentFullSpeed" in j)
+        if (fullSpeed.type == JSONType.false_)
+            pool.fullSpeed = false;
+    return pool;
+}
+
 struct AppSettings
 {
     WindowRect windowRect;
@@ -181,6 +303,7 @@ struct AppSettings
     /// the bottom panel is collapsed to its tabs; `searchPanelHeight` is then the height it expands to
     bool bottomPanelCollapsed;
     string attachmentListWidth; /// of the list of the files sent in a log (File Info), as on exit ("240dip"); "": the script's own
+    McpSettings mcp; /// the MCP server of the window
 
     this(ref return scope const AppSettings rhs)
     {
@@ -198,6 +321,7 @@ struct AppSettings
         this.searchPanelHeight = rhs.searchPanelHeight;
         this.bottomPanelCollapsed = rhs.bottomPanelCollapsed;
         this.attachmentListWidth = rhs.attachmentListWidth;
+        this.mcp = rhs.mcp;
     }
 
     void opAssign(const AppSettings rhs)
@@ -216,6 +340,7 @@ struct AppSettings
         this.searchPanelHeight = rhs.searchPanelHeight;
         this.bottomPanelCollapsed = rhs.bottomPanelCollapsed;
         this.attachmentListWidth = rhs.attachmentListWidth;
+        this.mcp = rhs.mcp;
     }
 
     bool opEquals(const ref AppSettings rhs) const
@@ -233,7 +358,8 @@ struct AppSettings
             language == rhs.language &&
             searchPanelHeight == rhs.searchPanelHeight &&
             bottomPanelCollapsed == rhs.bottomPanelCollapsed &&
-            attachmentListWidth == rhs.attachmentListWidth;
+            attachmentListWidth == rhs.attachmentListWidth &&
+            mcp == rhs.mcp;
     }
 
     size_t toHash() const @safe nothrow
@@ -251,6 +377,7 @@ struct AppSettings
         hash = hashOf(searchPanelHeight, hash);
         hash = hashOf(bottomPanelCollapsed, hash);
         hash = hashOf(attachmentListWidth, hash);
+        hash = hashOf(mcp, hash);
         foreach (id, layout; columnLayouts) // in no order: summed
             hash += hashOf(layout, hashOf(id));
         return hash;
@@ -393,6 +520,7 @@ static JSONValue toJSON(in AppSettings settings)
     j.object["attachmentListWidth"] = JSONValue(settings.attachmentListWidth);
     if (settings.columnLayouts.length)
         j.object["columnLayouts"] = columnLayoutsToJson(settings.columnLayouts);
+    j.object["mcp"] = mcpToJson(settings.mcp);
 
     return j;
 }
@@ -451,6 +579,8 @@ static AppSettings loadSettings(string path = defaultSettingsPath())
         readPreferences(j, settings);
         if (const layouts = "columnLayouts" in j)
             settings.columnLayouts = columnLayoutsFromJson(*layouts);
+        if (const mcp = "mcp" in j)
+            settings.mcp = mcpFromJson(*mcp);
 
     }
     catch (Exception e)
@@ -517,6 +647,7 @@ private void readPreferences(in JSONValue j, ref AppSettings settings)
 void saveSettings(in AppSettings settings, string path = defaultSettingsPath())
 {
     import std.string : replace;
+    import utils.whole_file : writeWholeOwnerOnly;
 
     const j = toJSON(settings);
 
@@ -525,7 +656,8 @@ void saveSettings(in AppSettings settings, string path = defaultSettingsPath())
         // Remove unnecessary escape slashes from JSON output
         string jsonStr = j.toPrettyString().replace("\\/", "/");
         mkdirRecurse(dirName(path)); // the user's folder of an installed copy, on its first save
-        std.file.write(path, jsonStr);
+        // Its owner's only: it holds the token of the MCP server
+        writeWholeOwnerOnly(path, (scope write) { write(cast(const(ubyte)[]) jsonStr); });
         writeln("Settings saved to ", path);
     }
     catch (Exception e)
@@ -1065,4 +1197,122 @@ unittest
     AppSettings other = base;
     other.language = "";
     assert(other != base, "the language is a setting of its own");
+}
+
+@("McpSettings: on in a debug build, off in a release one, unless the settings say")
+unittest
+{
+    McpSettings settings;
+    assert(settings.enabled == McpEnabled.byBuild && settings.port == 47_231 && settings.token == "");
+    assert(mcpEnabled(settings, true) && !mcpEnabled(settings, false));
+    settings.enabled = McpEnabled.no;
+    assert(!mcpEnabled(settings, true), "off in a debug build too");
+    settings.enabled = McpEnabled.yes;
+    assert(mcpEnabled(settings, false), "on in a release build too");
+}
+
+@("settings: the MCP server survives a save and a load; as the build, nothing is written of it being on")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_mcp_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    AppSettings settings;
+    saveSettings(settings, path);
+    const written = parseJSON(readText(path));
+    assert("mcp" in written && "enabled" !in written["mcp"], written.toString);
+    assert(loadSettings(path).mcp == McpSettings.init);
+
+    settings.mcp = McpSettings(McpEnabled.no, 50_000, "0123456789abcdef0123456789abcdef");
+    saveSettings(settings, path);
+    assert(loadSettings(path).mcp == settings.mcp, "off");
+    settings.mcp.enabled = McpEnabled.yes;
+    saveSettings(settings, path);
+    assert(loadSettings(path).mcp == settings.mcp, "on");
+}
+
+@("settings: a bad value of the MCP server is its default, the rest is read")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_mcp_bad_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    std.file.write(path, `{"mcp": {"enabled": "yes", "port": 70000, "token": 5}, "theme": "dark"}`);
+    auto read = loadSettings(path);
+    assert(read.mcp == McpSettings.init && read.theme == "dark");
+    std.file.write(path, `{"mcp": {"enabled": true, "port": 0, "token": "t"}}`);
+    read = loadSettings(path);
+    assert(read.mcp == McpSettings(McpEnabled.yes, 47_231, "t"), "port 0: none");
+}
+
+@("settings: the agent pool of the MCP server survives a save and a load; a bad value is its default")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_mcp_agents_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    AppSettings settings;
+    saveSettings(settings, path);
+    const written = parseJSON(readText(path))["mcp"];
+    assert(written["agentThreads"].str == "half" && written["agentPriority"].str == "low"
+        && written["agentFullSpeed"].boolean, "written: the user finds them there");
+    assert(loadSettings(path).mcp.agents == McpAgents.init);
+
+    foreach (pool; [McpAgents(McpAgentThreads.max, 0, false, false), McpAgents(McpAgentThreads.count, 3, true, true)])
+    {
+        settings.mcp.agents = pool;
+        saveSettings(settings, path);
+        assert(loadSettings(path).mcp.agents == pool, written.toString);
+    }
+
+    std.file.write(path, `{"mcp": {"agentThreads": "many", "agentPriority": "high", "agentFullSpeed": 1}}`);
+    assert(loadSettings(path).mcp.agents == McpAgents.init);
+    std.file.write(path, `{"mcp": {"agentThreads": -2}}`);
+    assert(loadSettings(path).mcp.agents == McpAgents.init, "a negative number: half");
+    std.file.write(path, `{"mcp": {"agentThreads": 6, "agentPriority": "normal"}}`);
+    assert(loadSettings(path).mcp.agents == McpAgents(McpAgentThreads.count, 6, false, true));
+}
+
+@("ensureMcpToken: made once for a server that is on; the state of the script keeps it")
+unittest
+{
+    AppSettings settings;
+    int made;
+    string newToken()
+    {
+        ++made;
+        return "token" ~ cast(char)('0' + made);
+    }
+
+    assert(!ensureMcpToken(settings, false, &newToken) && settings.mcp.token == "", "off: none");
+    assert(ensureMcpToken(settings, true, &newToken) && settings.mcp.token == "token1", "on in a debug build");
+    assert(!ensureMcpToken(settings, true, &newToken) && settings.mcp.token == "token1" && made == 1, "kept");
+    settings = mergeAppStateFromScript(settings, "{}");
+    assert(settings.mcp.token == "token1", "the script's state doesn't touch it");
+    settings = mergeAppStateFromScript(settings, `{"theme": "dark"}`);
+    assert(settings.mcp.token == "token1" && settings.theme == "dark");
+
+    AppSettings off;
+    off.mcp.enabled = McpEnabled.no;
+    assert(!ensureMcpToken(off, true, &newToken) && off.mcp.token == "");
+    AppSettings onRelease;
+    onRelease.mcp.enabled = McpEnabled.yes;
+    assert(ensureMcpToken(onRelease, false) && onRelease.mcp.token.length == 32, "of the system's random bytes");
+}
+
+@("saveSettings: the file is its owner's only (it holds the token of the MCP server)")
+unittest
+{
+    version (Posix)
+    {
+        import std.conv : octal;
+
+        const path = buildPath(tempDir(), "log_tracy_settings_mode_test.json");
+        scope (exit) if (exists(path)) remove(path);
+
+        std.file.write(path, "{}");
+        setAttributes(path, octal!644);
+        saveSettings(AppSettings.init, path);
+        assert((getAttributes(path) & octal!777) == octal!600);
+    }
 }

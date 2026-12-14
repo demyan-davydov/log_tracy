@@ -5,7 +5,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 const root = new URL("../../", import.meta.url);
 const read = path => readFileSync(new URL(path, root), "utf8");
@@ -37,4 +37,14 @@ test("every call of backend.js has its case in the window, and every case is cal
     assert.ok(script.size > 0 && window.size > 0, "no calls found: the patterns are out of date");
     assert.deepEqual(missing(script, window), [], "called by backend.js, unknown to the window");
     assert.deepEqual(missing(window, script), [], "a case of the window backend.js never calls");
+});
+
+// A call of a function backend.js doesn't export is found only when it runs: in the window
+test("every function of backend.js the script calls is exported by it", () => {
+    const exported = new Set([...read("resources/backend.js").matchAll(/^export (?:const|function) (\w+)/gm)].map(m => m[1]));
+    const called = new Set();
+    for (const file of readdirSync(new URL("resources/", root)).filter(name => /\.(js|htm)$/.test(name)))
+        for (const [, name] of read(`resources/${file}`).matchAll(/\bbackend\.(\w+)/g)) if (name !== "js") called.add(name);
+    assert.ok(called.size > 0 && exported.size > 0, "no calls found: the patterns are out of date");
+    assert.deepEqual(missing(called, exported), []);
 });

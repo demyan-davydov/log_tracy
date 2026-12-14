@@ -34,7 +34,7 @@ import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOur
 import ui.sciter_table.sciter_host : SciterHost;
 import ptable.table : OverKinds, PointerMessage, TargetKind;
 import ui.table_messages : copyCutJson, currentRowJson, hitJson, pointerJson, readsOf, rowChosenJson;
-import ui.table_script : dispatch, ScriptArgs, ScriptResult, TableControl;
+import ui.table_script : dispatch, PickedRecords, pickedRecordsOf, RowOf, ScriptArgs, ScriptResult, TableControl;
 
 import core.time : MonoTime;
 import std.utf : toUTF16;
@@ -54,6 +54,7 @@ struct TableHooks
     void delegate(TableControl) attached;
     void delegate(TableControl) detached;
     void delegate(string name, const(wchar)[] text) tell; /// what the table has to tell the script, queued by the window: never called from inside an event
+    void delegate() chosen; /// the user chose a row in it (not one it followed the other table to); may be null
 }
 
 /// A call of the script to `control`, handed over by the main window: Sciter doesn't deliver `element.xcall` to a
@@ -165,6 +166,8 @@ final class LogTableBehavior : SciterEventHandler
     // A row was selected by the user (the script follows it in the other table): which table, the item, the message, and whether it may move on
     private void rowChosen(size_t item, ulong id, bool delayed)
     {
+        if (_hooks.chosen !is null)
+            _hooks.chosen();
         _hooks.tell("logTableRowChosen", rowChosenJson(_hooks.id, item, id, delayed).toUTF16);
     }
 
@@ -372,6 +375,8 @@ final class LogTableBehavior : SciterEventHandler
 
         void pickRow(size_t row) { _log.table.pickRow(row); }
 
+        void pickRows(size_t first, size_t last) { _log.table.pickRows(first, last); }
+
         void reveal(size_t row, bool smooth) { _log.table.reveal(row, smooth ? nowMs() : double.nan); }
 
         wstring currentRow()
@@ -383,10 +388,18 @@ final class LogTableBehavior : SciterEventHandler
             return currentRowJson(has, row, id).toUTF16;
         }
 
-        long rowOf(size_t message, bool nearest)
+        PickedRecords pickedRecords(size_t max)
+        {
+            auto picked = pickedRecordsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.messageOf);
+            long row;
+            picked.hasCurrent = _log.table.currentRow(row) && _log.messageOf(cast(size_t) row, picked.current);
+            return picked;
+        }
+
+        long rowOf(size_t message, RowOf how)
         {
             size_t row;
-            return _log.rowOf(message, nearest, row) ? cast(long) row : -1;
+            return _log.rowOf(message, how, row) ? cast(long) row : -1;
         }
 
         wstring rowHeight(size_t index) { import std.conv : to; return _log.table.rowHeight(index).to!wstring; }

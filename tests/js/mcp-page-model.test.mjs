@@ -1,0 +1,385 @@
+// What the MCP Server page shows, see resources/mcp-page-model.js.
+// Run: node --test tests/js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
+    findingsOf, logsOf, investigationLine, findingOwner, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups,
+    findingJumpStep, jumpNotice, focusSelector, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
+
+const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
+
+test("the summary: the server running and the agent pool (no port: clients find it themselves); off; not running and why", () => {
+    assert.deepEqual(summaryOf({ enabled: true, running: true, port: 47231 }, settings),
+        { failed: false, text: "Server running · half of the cores · low priority" });
+    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: 3, agentPriority: "normal" }).text,
+        "Server running · 3 threads · normal priority");
+    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: 1 }).text,
+        "Server running · 1 thread · low priority");
+    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: "max" }).text,
+        "Server running · all cores · low priority");
+    assert.deepEqual(summaryOf({ enabled: false, running: false }, settings),
+        { failed: false, text: "Server off: AI clients can't connect" });
+    assert.deepEqual(summaryOf({ enabled: true, running: false, error: "Port 47231 is busy" }, settings),
+        { failed: true, text: "Server not running: Port 47231 is busy" });
+    assert.equal(summaryOf(null, null).text, "Server off: AI clients can't connect", "no server");
+    assert.equal(summaryOf({ enabled: true, running: true, port: 1, sharing: true }, settings).text,
+        "Server running · half of the cores · low priority",
+        "sharing isn't in the summary: it is always on");
+});
+
+// Times of a test day, in ms since 1970, local
+const at = (hours, minutes) => new Date(2026, 11, 13, hours, minutes).getTime();
+
+const boot = { name: "boot", goal: "why the ECU restarts", created: at(10, 2), lastCallBy: "claude-code 2.1",
+    lastCallAt: at(10, 41), running: 0, closing: false };
+const net = { ...boot, name: "net", goal: "what drops the link", created: at(9, 50), lastCallBy: "codex 0.9", lastCallAt: at(9, 58) };
+const can = { name: "can", goal: "the timeouts", by: "idle", when: at(9, 30) };
+const call = (id, investigation = "", more = {}) => ({ id, tool: "run_script", client: "codex 0.9", investigation,
+    investigationStep: "none", arguments: "", code: "", started: at(10, id), took: 5, state: "done", error: "", task: "none",
+    ...more });
+
+test("what the page shows: the summary alone while off with nothing kept, a calm empty view while it runs with no work, else the work", () => {
+    const none = { investigations: [], closed: [], findings: [], journal: [] };
+    assert.equal(pageKind({ enabled: false }, none), "summary");
+    assert.equal(pageKind({ enabled: true, running: false }, none), "summary");
+    assert.equal(pageKind({ enabled: true, running: true }, none), "empty");
+    assert.equal(pageKind({ enabled: true, running: true }, { ...none, investigations: [boot] }), "work");
+    assert.equal(pageKind({ enabled: true, running: true }, { ...none, closed: [can] }), "work");
+    assert.equal(pageKind({ enabled: true, running: true }, { ...none, journal: [call(1)] }), "work");
+    assert.equal(pageKind({ enabled: false }, { ...none, findings: [{ id: 1 }] }), "work", "the findings outlive the server");
+});
+
+test("the list: the findings, the investigations open and closing as created, the closed ones latest first, the calls outside if any", () => {
+    const closing = { ...boot, name: "disk", created: at(10, 30), running: 1, closing: true };
+    const items = listItems({ investigations: [boot, net, closing], closed: [can, { ...can, name: "disk", by: "user", when: at(10, 50) },
+        { ...can, name: "old", by: "model", when: at(9, 40) }] }, [call(1), call(2, "boot")], new Set());
+    assert.deepEqual(items.map(i => i.key), ["findings", "inv:net", "inv:boot", "inv:disk", "inv:old", "inv:can", "outside"]);
+    assert.equal(items[3].info.closing, true);
+    assert.equal(items[3].closed.by, "user", "closing: open still, closed already");
+    assert.equal(items[4].info, null);
+    assert.deepEqual(listItems({ investigations: [], closed: [] }, [call(1, "boot")], new Set()).map(i => i.key), ["findings"],
+        "no calls outside: no item");
+    const dismissed = new Set([dismissKey(can)]);
+    assert.deepEqual(listItems({ investigations: [], closed: [can] }, [], dismissed).map(i => i.key), ["findings"],
+        "a closed one removed from the page");
+    assert.deepEqual(listItems({ investigations: [], closed: [{ ...can, when: at(11, 0) }] }, [], dismissed).map(i => i.key),
+        ["findings", "inv:can"], "closed again later: shown again");
+});
+
+test("the areas of the list: the findings pinned at the top, the calls outside at the bottom, the investigations between, whatever the order given", () => {
+    const item = (key, kind) => ({ key, kind });
+    const areas = listAreas([item("outside", "outside"), item("inv:a", "investigation"), item("findings", "findings"),
+        item("inv:b", "investigation")]);
+    assert.deepEqual(areas.top.map(i => i.key), ["findings"]);
+    assert.deepEqual(areas.scrolled.map(i => i.key), ["inv:a", "inv:b"]);
+    assert.deepEqual(areas.bottom.map(i => i.key), ["outside"]);
+    assert.deepEqual(areas.order.map(i => i.key), ["findings", "inv:a", "inv:b", "outside"], "the arrows go as the screen shows");
+    const none = listAreas([item("findings", "findings")]);
+    assert.deepEqual([none.scrolled.length, none.bottom.length, none.order.length], [0, 0, 1]);
+});
+
+test("the line under an investigation: its program, a result waiting till when, else who called last and when; why it was closed", () => {
+    const item = info => ({ key: "inv:" + info.name, kind: "investigation", name: info.name, info, closed: null });
+    const now = at(10, 45);
+    const none = new Map();
+    assert.equal(itemLine(item(boot), none, now), "claude-code 2.1 · 10:41");
+    assert.equal(itemLine(item({ ...boot, lastCallBy: "" }), none, now), "unnamed client · 10:41");
+    assert.equal(itemLine(item({ ...boot, running: 1 }), none, now), "a program runs");
+    const waiting = waitingTasks([call(44, "boot", { task: "waiting", keptUntil: at(10, 54) })]);
+    assert.equal(itemLine(item(boot), waiting, now), "a result waits for the client till 10:54");
+    assert.equal(itemLine(item(boot), waiting, at(10, 55)), "claude-code 2.1 · 10:41", "expired: none waits");
+    assert.equal(itemLine({ ...item(boot), info: { ...boot, closing: true, running: 1 }, closed: { ...can, by: "user" } }, none, now),
+        "closing: a program runs");
+    const closed = by => itemLine({ key: "inv:can", kind: "investigation", name: "can", info: null, closed: { ...can, by } }, none, now);
+    assert.equal(closed("model"), "closed by the model");
+    assert.equal(closed("idle"), "closed: no calls for long");
+    assert.equal(closed("sessionEnded"), "closed: its session ended");
+    assert.equal(closed("user"), "closed by you");
+    assert.equal(closed("later"), "closed", "a reason not known: not the user's");
+    assert.equal(itemLine({ key: "findings", kind: "findings" }, none, now), "");
+});
+
+test("the results waiting for the client, by investigation, in one pass of the journal: the latest time each waits till", () => {
+    const waiting = waitingTasks([call(1, "boot", { task: "waiting", keptUntil: at(10, 54) }), call(2, "net", { task: "fetched" }),
+        call(3, "boot", { task: "waiting", keptUntil: at(10, 58) }), call(4, "", { task: "waiting", keptUntil: at(11, 0) })]);
+    assert.deepEqual([...waiting], [["boot", at(10, 58)]], "of no investigation: none");
+});
+
+test("an investigation is closed by the user while open, not while closing nor once closed", () => {
+    const item = (info, closed = null) => ({ key: "inv:boot", kind: "investigation", name: "boot", info, closed });
+    assert.equal(canClose(item(boot)), true);
+    assert.equal(canClose(item({ ...boot, closing: true }, can)), false);
+    assert.equal(canClose(item(null, can)), false);
+    assert.equal(canClose({ key: "findings", kind: "findings" }), false);
+});
+
+test("the names of the items; the key of a call: its id with its start (the ids begin anew with the server)", () => {
+    assert.equal(itemTitle({ key: "findings", kind: "findings" }), "Findings");
+    assert.equal(itemTitle({ key: "outside", kind: "outside" }), "Outside investigations");
+    assert.equal(itemTitle({ key: "inv:boot", kind: "investigation", name: "boot" }), "boot");
+    assert.equal(callKey({ id: 3, started: 1000 }), "3 1000");
+});
+
+test("the item selected: kept while there, by its key (an investigation closed stays selected); when it goes, the next; at the start the first open investigation, else the findings", () => {
+    const items = keys => keys.map(key => ({ key, kind: key.startsWith("inv:") ? "investigation" : key,
+        info: key.startsWith("inv:") && key !== "inv:can" ? {} : null }));
+    assert.equal(selectedAfter([], items(["findings", "inv:can", "inv:boot"]), null), "inv:boot", "the first open one");
+    assert.equal(selectedAfter([], items(["findings", "inv:can"]), null), "findings", "none open: the findings");
+    assert.equal(selectedAfter(items(["findings", "inv:boot"]), items(["findings", "inv:boot", "inv:net"]), "inv:boot"), "inv:boot");
+    assert.equal(selectedAfter(items(["findings", "inv:a", "inv:b", "outside"]), items(["findings", "inv:b", "outside"]), "inv:a"),
+        "inv:b", "the next");
+    assert.equal(selectedAfter(items(["findings", "inv:a"]), items(["findings"]), "inv:a"), "findings", "the last went: the one before");
+});
+
+test("the clients: each with the time of its last call, the latest first; none, no line", () => {
+    assert.equal(clientsLine([{ client: "claude-code 2.1", lastCall: at(10, 41) }, { client: "", lastCall: at(9, 58) }]),
+        "Clients: claude-code 2.1 (10:41) · unnamed client (09:58)");
+    assert.equal(clientsLine([]), "");
+    assert.equal(clockText(at(9, 5)), "09:05");
+});
+
+test("what an item shows: the calls, findings and logs of its investigation; all the findings; the calls outside", () => {
+    const journal = [call(1), call(2, "boot"), call(3, "net"), call(4, "boot")];
+    const item = { key: "inv:boot", kind: "investigation", name: "boot", info: boot, closed: null };
+    assert.deepEqual(callsOf(journal, item).map(c => c.id), [2, 4]);
+    assert.deepEqual(callsOf(journal, { key: "outside", kind: "outside" }).map(c => c.id), [1]);
+    assert.deepEqual(callsOf(journal, { key: "findings", kind: "findings" }), []);
+    const findings = [{ id: 1, investigation: "boot" }, { id: 2, investigation: "" }];
+    assert.deepEqual(findingsOf(findings, item).map(f => f.id), [1]);
+    assert.deepEqual(findingsOf(findings, { key: "findings", kind: "findings" }).map(f => f.id), [1, 2]);
+    const logs = [{ id: 1, path: "/a", investigations: ["boot", "net"] }, { id: 2, path: "/b", investigations: ["net"] }];
+    assert.deepEqual(logsOf(logs, item).map(l => l.id), [1]);
+});
+
+test("whose a finding is, among all of them: its investigation, the client that added it, when", () => {
+    assert.equal(findingOwner({ investigation: "boot", addedBy: "codex 0.9", added: at(10, 41) }), "boot · codex 0.9 · 10:41");
+    assert.equal(findingOwner({ investigation: "", addedBy: "", added: at(9, 5) }), "no investigation · unnamed client · 09:05");
+});
+
+test("a finding copied: its number, its records left, each range whole, the path of its log, its comment", () => {
+    const f = { id: 5, path: "/logs/ecu.dlt", records: [[1200, 1210], [1300, 1300]], firstRecord: 0, comment: "watchdog\nreset" };
+    assert.equal(findingCopy(f), "Finding 5 · Records 1200–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset");
+    assert.equal(findingCopy({ ...f, records: [[4, 4]], firstRecord: 0 }), "Finding 5 · Record 4 · /logs/ecu.dlt\nwatchdog\nreset");
+    assert.equal(findingCopy({ ...f, firstRecord: 1205 }), "Finding 5 · Records 1205–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset",
+        "of a stream whose head went: those left");
+});
+
+test("the line of an investigation selected: when made and the last call; of one closed, when, then why", () => {
+    assert.equal(investigationLine({ info: boot, closed: null }), "Created 10:02 · last call by claude-code 2.1 at 10:41");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "user" } }), "closed by you at 09:30");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "model" } }), "closed by the model at 09:30");
+    assert.equal(investigationLine({ info: null, closed: can }), "closed at 09:30: no calls for long");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "sessionEnded" } }), "closed at 09:30: its session ended");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "later" } }), "closed at 09:30");
+    assert.equal(investigationLine({ info: { ...boot, closing: true }, closed: { ...can, by: "user" } }),
+        "Created 10:02 · last call by claude-code 2.1 at 10:41 · closed by you at 09:30");
+});
+
+test("a finding leads to its records, or says why not", () => {
+    assert.equal(findingReason("tab"), null);
+    assert.equal(findingReason("open"), null);
+    assert.equal(findingReason("formatDiffers"), "Its tab reads the file in another format");
+    assert.equal(findingReason("fileChanged"), "The log changed since the AI read it");
+    assert.equal(findingReason("fileMissing"), "File not found");
+    assert.equal(findingReason("streamClosed"), "The stream was closed or reopened");
+    assert.equal(findingReason("trimmed"), "Removed with the earlier records");
+});
+
+test("the records of a finding: each end a link, the intervals past the most counted", () => {
+    assert.deepEqual(recordLinks([[3, 5], [12, 12]]), { parts: [{ first: 3, last: 5 }, { first: 12, last: 12 }], more: 0 });
+    const many = Array.from({ length: 11 }, (_, i) => [i * 2, i * 2]);
+    const cut = recordLinks(many, 8);
+    assert.equal(cut.parts.length, 8);
+    assert.equal(cut.more, 3);
+    assert.deepEqual(recordLinks([]), { parts: [], more: 0 });
+});
+
+test("the records of a finding left of a stream whose head went: from the first one, all of them of a log that has each", () => {
+    assert.deepEqual(recordsLeft([[2, 3], [4, 8], [10, 10]], 5), { records: [[5, 8], [10, 10]], count: 5 });
+    assert.deepEqual(recordsLeft([[4, 8]], 0), { records: [[4, 8]], count: 5 });
+    assert.deepEqual(recordsLeft([[4, 8]], 8), { records: [[8, 8]], count: 1 });
+});
+
+test("a call of the journal: when it started, how it ended", () => {
+    const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
+    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", task: "", stateMark: "done" });
+    assert.equal(callText({ started, took: 2500, state: "done" }).state, "2.5 s");
+    assert.equal(callText({ started, took: 0, state: "running" }).state, "running…");
+    assert.equal(callText({ started, took: 3, state: "cancelled" }).state, "cancelled");
+    assert.deepEqual(callText({ started, took: 3, state: "failed", error: "no log with id 7" }),
+        { time: "09:05:07", state: "no log with id 7", task: "", stateMark: "failed" });
+});
+
+test("the mark of a call after its tool: running, done, failed or cancelled", () => {
+    const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
+    assert.equal(callText({ started, took: 0, state: "running" }).stateMark, "running");
+    assert.equal(callText({ started, took: 12, state: "done" }).stateMark, "done");
+    assert.equal(callText({ started, took: 3, state: "failed", error: "e" }).stateMark, "failed");
+    assert.equal(callText({ started, took: 3, state: "cancelled" }).stateMark, "cancelled");
+});
+
+test("a call that became a task of MCP: running as one, its result waiting for the client till a time, fetched, or let go unfetched", () => {
+    const started = at(10, 41), now = at(10, 45);
+    assert.equal(callText({ started, took: 0, state: "running", task: "running" }, now).task, "task");
+    const waiting = { started, took: 2500, state: "done", task: "waiting", keptUntil: at(10, 54) };
+    assert.equal(callText(waiting, now).task, "waits for the client till 10:54");
+    assert.equal(callText(waiting, at(10, 54)).task, "not fetched, deleted");
+    assert.equal(callText({ ...waiting, task: "dropped" }, at(10, 45)).task, "not fetched, deleted", "let go before its time");
+    assert.equal(callText({ ...waiting, task: "fetched" }, now).task, "fetched");
+    assert.equal(callText({ ...waiting, task: "none" }, now).task, "");
+});
+
+test("the journal grouped by investigation: a block where its first call was, calls of no investigation apart, an investigation made again after its close a new block", () => {
+    // investigationStep: what the backend says the call did to its investigation ("opens", "closes" once answered
+    // without an error)
+    const call = (id, investigation = "", investigationStep = "none") => ({ id, tool: "t", investigation, investigationStep, state: "done", arguments: "",
+        started: 0, took: 1 });
+    const journal = [
+        call(1),
+        call(2, "boot", "opens"),
+        call(3, "boot"),
+        call(4, "net", "opens"),
+        call(5),
+        call(6, "boot"),
+        call(7, "net"),
+        call(8, "net", "closes"),
+        call(9, "net"), // refused (no investigation, or its name still taken): of the investigation closed
+        call(10, "net", "opens"),
+        call(11, "old"), // made before the first call the journal keeps
+    ];
+    const groups = journalGroups(journal);
+    assert.deepEqual(groups.map(g => g.kind === "call" ? g.call.id : `${g.name}:${g.calls.map(c => c.id).join(",")}:${g.closed}`),
+        [1, "boot:2,3,6:false", "net:4,7,8,9:true", 5, "net:10:false", "old:11:false"]);
+    assert.deepEqual(journalGroups([]), []);
+});
+
+test("the calls of an investigation: its close marked, those after it refused (greyed), a run begun before it not", () => {
+    const call = (id, investigationStep = "none") => ({ id, tool: "t", investigation: "boot", investigationStep, state: "done", arguments: "",
+        started: 0, took: 1 });
+    const [block] = journalGroups([call(1, "opens"), call(2), call(3, "closes"), call(4), call(5, "closes")]);
+    assert.deepEqual(block.calls.map(c => c.id), [1, 2, 3, 4, 5]);
+    assert.deepEqual(block.marks, ["", "", "closing", "afterClose", "afterClose"], "a second close closed nothing");
+    const [open] = journalGroups([call(1, "opens"), call(2)]);
+    assert.deepEqual(open.marks, ["", ""], "an open investigation marks nothing");
+});
+
+test("a jump to a record: goes to its row, waits for the load and the filter, then tells it hidden or missing", () => {
+    const view = (status, more) => ({ status, tableShown: true, exact: null, records: 0, ...more });
+    assert.equal(findingJumpStep(view("ready", { exact: 40, records: 100 }), 7), "go");
+    assert.equal(findingJumpStep(view("loadingFile", { exact: 7, records: 8 }), 7), "go", "loaded so far");
+    assert.equal(findingJumpStep(view("loadingFile", { records: 4 }), 7), "wait", "not loaded yet");
+    assert.equal(findingJumpStep(view("filtering", { records: 100 }), 7), "wait", "not filtered yet");
+    assert.equal(findingJumpStep(view("ready", { records: 100 }), 7), "hidden");
+    assert.equal(findingJumpStep(view("ready", { records: 5 }), 7), "missing");
+    assert.equal(findingJumpStep(view("ready", { exact: 1, tableShown: false }), 7), "wait", "its table not shown yet");
+    assert.equal(findingJumpStep(view("filtering", { tableShown: false }), 7), "wait");
+    for (const status of ["loadFailed", "filterCancelled", "filterFailed", "sourceLost"])
+        assert.equal(findingJumpStep(view(status, { records: 100 }), 7), "drop", status);
+});
+
+test("a jump to a range: goes once its last record has a row too, or once the view is ready (the last one hidden)", () => {
+    const view = (status, more) => ({ status, tableShown: true, exact: 7, exactLast: null, records: 8, ...more });
+    assert.equal(findingJumpStep(view("loadingFile"), 7, 500), "wait", "the end not loaded yet: the range would be cut");
+    assert.equal(findingJumpStep(view("filtering"), 7, 500), "wait", "the end not filtered yet");
+    assert.equal(findingJumpStep(view("loadingFile", { exactLast: 300 }), 7, 500), "go", "its end is there");
+    assert.equal(findingJumpStep(view("ready", { records: 1000 }), 7, 500), "go", "ready: its end is hidden");
+    assert.equal(findingJumpStep(view("loadingFile"), 7, 7), "go", "one record: as before");
+    assert.equal(findingJumpStep(view("loadingFile"), 7), "go", "no end: one record");
+});
+
+test("a jump to a record of a stream: the records counted are those left, one removed is told so", () => {
+    const stream = { status: "ready", tableShown: true, exact: null, records: 100, firstRecord: 1000 };
+    assert.equal(findingJumpStep(stream, 1050), "hidden", "past the count of those left, not past the last one");
+    assert.equal(findingJumpStep(stream, 1100), "missing");
+    assert.equal(findingJumpStep(stream, 999), "trimmed");
+    assert.equal(findingJumpStep({ ...stream, status: "filtering" }, 999), "trimmed", "it won't come");
+    assert.equal(findingJumpStep({ ...stream, exact: 0 }, 1000), "go");
+});
+
+test("the notice of a jump that didn't land on its record", () => {
+    assert.equal(jumpNotice("hidden", 1234), "Record 1234 is hidden by the filters");
+    assert.equal(jumpNotice("missing", 1234), "The log has no record 1234");
+    assert.equal(jumpNotice("trimmed", 1234), "Record 1234 was removed with the earlier ones");
+    assert.equal(jumpNotice("trimmed", null), "Removed with the earlier records", "the whole finding");
+    assert.equal(jumpNotice("gone", 1), "The finding is gone");
+    assert.equal(jumpNotice("fileMissing", 1), "File not found");
+});
+
+test("the focus goes back to what had it: by its class, a finding by its number, the × and the stop of an item by its key", () => {
+    assert.equal(focusSelector(["mcp-items"], {}), ".mcp-items");
+    assert.equal(focusSelector(["mcp-configure"], {}), ".mcp-configure");
+    assert.equal(focusSelector(["mcp-close-investigation"], { item: "inv:can" }), '.mcp-item[item="inv:can"] .mcp-close-investigation');
+    assert.equal(focusSelector(["mcp-finding", "unavailable"], { finding: "3" }), '.mcp-finding[finding="3"]');
+    assert.equal(focusSelector(["mcp-dismiss"], { item: "inv:can" }), '.mcp-item[item="inv:can"] .mcp-dismiss');
+    assert.equal(focusSelector(["mcp-content"], {}), null, "nothing of the page that is made anew");
+});
+
+test("the page is made anew only for other content, and not during a press: once it ends", () => {
+    const renders = new PageRenders();
+    assert.equal(renders.needed("a"), true, "the first time");
+    assert.equal(renders.needed("a"), false, "the same content");
+    assert.equal(renders.needed("b"), true);
+    renders.press();
+    assert.equal(renders.needed("c"), false, "a button made anew under the mouse gets no click");
+    assert.equal(renders.release(), true, "put off till now");
+    assert.equal(renders.needed("c"), true);
+    renders.press();
+    assert.equal(renders.release(), false, "nothing came meanwhile");
+    renders.press();
+    renders.needed("d");
+    assert.equal(renders.needed("c"), false, "back to what is shown");
+    assert.equal(renders.release(), false);
+});
+
+test("the renders: content made stale (another language) is made anew though it is the same", () => {
+    const renders = new PageRenders();
+    renders.needed("a");
+    renders.stale();
+    assert.equal(renders.needed("a"), true, "the same content, made anew");
+    assert.equal(renders.needed("a"), false, "then not");
+});
+
+test("updates of a hidden page: none rendered while hidden, the missed ones once shown, once", () => {
+    const updates = new HiddenUpdates();
+    assert.equal(updates.changed(true), true, "shown: rendered now");
+    assert.equal(updates.shownChanged(true), false, "nothing missed");
+    assert.equal(updates.changed(false), false, "hidden: not now");
+    assert.equal(updates.changed(false), false);
+    assert.equal(updates.shownChanged(false), false, "still hidden");
+    assert.equal(updates.shownChanged(true), true, "shown: what was missed, once");
+    assert.equal(updates.shownChanged(true), false, "then nothing");
+    updates.changed(false);
+    assert.equal(updates.changed(true), true, "a change while shown renders the missed ones too");
+    assert.equal(updates.shownChanged(true), false);
+});
+
+test("the page's content lost (made anew): rendered once shown, though nothing of the server changed", () => {
+    const updates = new HiddenUpdates();
+    updates.lost();
+    assert.equal(updates.shownChanged(false), false, "still hidden");
+    assert.equal(updates.shownChanged(true), true, "shown: rendered, once");
+    assert.equal(updates.shownChanged(true), false);
+});
+
+test("the scroll anchor: the first row seen and how far into it; kept by its key, the first row if it went", () => {
+    const rows = [{ key: "a", top: 0, bottom: 100 }, { key: "b", top: 100, bottom: 400 }, { key: "c", top: 400, bottom: 420 }];
+    assert.deepEqual(scrollAnchor(rows, 150), { key: "b", offset: 50 });
+    assert.deepEqual(scrollAnchor(rows, 100), { key: "b", offset: 0 }, "a row ended where the view begins is not seen");
+    assert.deepEqual(scrollAnchor(rows, 0), { key: "a", offset: 0 });
+    assert.equal(scrollAnchor(rows, 500), null, "past them all");
+    assert.equal(scrollAnchor([], 0), null);
+    assert.equal(scrollAnchor([{ key: "a", top: 50, bottom: 100 }], 10), null, "the view begins above the rows: none");
+    const after = [{ key: "b", top: 20, bottom: 320 }, { key: "c", top: 320, bottom: 340 }]; // "a" went
+    assert.equal(anchoredTop({ key: "b", offset: 50 }, after), 70, "the same text at the same place");
+    assert.equal(anchoredTop({ key: "a", offset: 30 }, after), 20, "gone: the first row left, from its top");
+    assert.equal(anchoredTop({ key: "a", offset: 30 }, []), null, "no rows");
+    assert.equal(anchoredTop(null, after), null, "no anchor");
+});
+
+test("the code to color: the blocks within a screen above and below the view; none while the view has no size", () => {
+    const view = { top: 1000, bottom: 1500, height: 500 };
+    const boxes = [{ top: 0, bottom: 400 }, { top: 450, bottom: 600 }, { top: 1200, bottom: 1300 },
+        { top: 1900, bottom: 2100 }, { top: 2001, bottom: 2100 }];
+    assert.deepEqual(codeToColor(view, boxes), [1, 2, 3]);
+    assert.deepEqual(codeToColor({ top: 0, bottom: 0, height: 0 }, boxes), [], "hidden: all would count as seen");
+});

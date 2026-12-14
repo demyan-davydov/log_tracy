@@ -88,9 +88,13 @@ export function showsRowsOf(shown, vm) {
 // @param shown - what that table shows (see tableStep)
 // @param vm - the view of that table
 // @param positionOf - () => the row of the message there, null if none (the table: rowOf)
-export function jumpStep(shown, vm, positionOf) {
+// @param lastOf - of a range of messages: () => the row of the last one there not after its end, null if none
+//   (`LogTableView.lastRowUpTo`); the step then has `last`, the row the rows picked go to, if it is after `position`
+//   (a range hidden whole is the one row)
+export function jumpStep(shown, vm, positionOf, lastOf = null) {
     if (!showsRowsOf(shown, vm)) return null;
     const position = positionOf();
     if (position === null || position === undefined) return null;
-    return { position };
+    const last = lastOf?.();
+    return last !== null && last !== undefined && last > position ? { position, last } : { position };
 }

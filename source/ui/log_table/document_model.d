@@ -228,12 +228,36 @@ final class DocumentRows : RowSource!LogRow
         return view().positionOf(message, position) && _tracker.rowOf(position, row);
     }
 
+    /// The message of the row `row`, not read (DocumentView.recordAt): cheap; false if there is none (gone, or past
+    /// the last)
+    bool messageOf(size_t row, out size_t message)
+    {
+        return view().recordAt(_tracker.positionOf(row), message);
+    }
+
     /// The row nearest to the message `message` (DocumentView.nearestPositionOf: Go to Message): its own, of the first message
     /// after it the view shows, else the last; false for an empty view
     bool nearestRowOf(size_t message, out size_t row)
     {
         size_t position;
         return view().nearestPositionOf(message, position) && _tracker.rowOf(position, row);
+    }
+
+    /// The row of the last message the view shows that is not after `message` (the end of a range of records: its own, else
+    /// the last one shown before it); false if the view shows none of them (an empty view, or every row left is after it)
+    bool lastRowUpTo(size_t message, out size_t row)
+    {
+        auto v = view();
+        size_t position, record;
+        if (!v.nearestPositionOf(message, position) || !v.recordAt(position, record))
+            return false;
+        if (record > message) // the first shown after it: the one before it
+        {
+            if (position == 0)
+                return false;
+            --position;
+        }
+        return _tracker.rowOf(position, row);
     }
 
     // The session is listened to while somebody listens to the rows

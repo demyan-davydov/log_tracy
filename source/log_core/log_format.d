@@ -1,5 +1,6 @@
 //! What a log format is to the rest of the program: LogFormat (records of bytes, their
-//! decoding) with the columns of the table it declares (ColumnInfo), FormatDetector with what
+//! decoding) and what more a format may tell of its records (MarkedFormat, PartedFormat,
+//! TransferringFormat, TimedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
 //! it tells of a format (FormatInfo, Detection), and the format a file was opened with
 //! (FormatChoice).
 module log_core.log_format;
@@ -42,6 +43,21 @@ enum ColumnKind : ubyte
     Enum, // number of a field, shown as labels[number]
 }
 
+//! @returns the name of a kind of column as a tool or a program writes it: lower case ("duration")
+string columnKindName(ColumnKind kind) pure @safe
+{
+    import std.conv : to;
+    import std.uni : toLower;
+
+    return kind.to!string.toLower;
+}
+
+@("columnKindName: the name of a kind of column, lower case")
+unittest
+{
+    assert(columnKindName(ColumnKind.Time) == "time" && columnKindName(ColumnKind.Duration) == "duration");
+}
+
 //! A column of the log table, as declared by a format. How it looks (its
 //! width) is up to the style of the table, by the id of the format and the
 //! column (resources/table.css).
@@ -51,7 +67,7 @@ struct ColumnInfo
     string title;
     ColumnKind kind;
     int field = -1; // LogMessage field for the field kinds
-    TimeKind timeKind; // Time: how the time is shown
+    TimeKind timeKind; // Time: how the time is shown; Duration: None, or SinceBoot for a time since the device started
     long unitsPerSecond; // Duration
     string[] labels; // Enum
     bool byLevel; // the cell is colored by the level of its record (an HTTP status)
@@ -200,9 +216,25 @@ interface PartedFormat : MarkedFormat
     //! @brief Decodes the parts of one message (as recordAt gives them, maxJoinedParts at most,
     //! in the order of the file, the head first) into one record: of numbered parts and pieces
     //! the fields of the first and the texts of all; ranges came in any order, the format lays
-    //! them out by their places
+    //! them out by their places. Its time is the time
+    //! of the first part (TimedFormat.timeOf of it): the time summary of the index takes a
+    //! joined message by its head
     //! @returns false if the first part is not a valid record
     bool decodeParts(ref LogMessage!wchar msg, const(ubyte[])[] parts) const nothrow @nogc;
+}
+
+//! A LogFormat that tells the time of a record without decoding it, for the time summary the
+//! index builds on request (domain/index/time_summary). Every format with a Time column is
+//! one (the contract test of formats/registry); one of none may be (every text format is),
+//! and is asked nothing: the index asks a format with a Time column only. Asked of a format
+//! by a cast; immutable like the LogFormat it is.
+interface TimedFormat
+{
+    //! @returns true and in `ns` and `kind` what decode puts into LogMessage.timeNs and
+    //!   timeKind of the record at `offset` of the data (as scanRecords found it); false if
+    //!   decode gives it no time (TimeKind.None). Asked of every record of a log whose summary
+    //!   is asked for, in parallel: keep it cheap
+    bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc;
 }
 
 //! What a record is to a file its writer sends in the log (TransferringFormat.transferOf)
@@ -278,6 +310,15 @@ struct FormatInfo
     bool readsHead;
 }
 
+//! Where the format choice a log is opened with comes from
+enum ChoiceOrigin : ubyte
+{
+    given, //< remembered, or a finding's: one that can't read the log gives way to detection
+    picked, //< by the user (its id only): the variant and the encoding are the log's, no other stands in
+    detected, //< detected before: the document it is opened anew in place of was (its first bytes
+              //< telling the format, or not), as a choice chosen stays chosen
+}
+
 //! The format a file was opened with, to open it the same way again:
 //! the detector (FormatInfo.id), the variant it created and the encoding of
 //! the text it read
@@ -306,10 +347,11 @@ enum FormatChange : ubyte
 
 //! @brief What changing the format choice of a document `from` to `to` asks of it. The records
 //! a format splits the data into, joins the parts of and catalogs the files of are told by its
-//! id, variant and encoding; its descriptions change the decoding only (a format that takes
-//! them must keep its records so: formats/registry, withDescriptions). The descriptions are
-//! compared by their path: `none` doesn't tell their content is the same (a FIBEX written
-//! again at its path), so loading descriptions again replaces the format all the same
+//! id, variant and encoding; its descriptions change the decoding only, not the records nor
+//! their time (TimedFormat): a format that takes them must keep them so (formats/registry,
+//! withDescriptions). The descriptions are compared by their path: `none` doesn't tell their
+//! content is the same (a FIBEX written again at its path), so loading descriptions again
+//! replaces the format all the same
 FormatChange formatChangeOf(const FormatChoice from, const FormatChoice to) pure nothrow @nogc @safe
 {
     if (!from.isSet || from.id != to.id || from.variant != to.variant || from.encoding != to.encoding)

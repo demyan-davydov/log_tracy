@@ -57,6 +57,9 @@ node scripts/utils/i18n-extract.mjs             # brings the translation catalog
 node scripts/utils/stream-server.mjs [log]      # a TCP server sending a log line by line, to try streams by hand (--help)
 node scripts/utils/screenshot.mjs --open <log>  # the app's window with a log → build/screenshot.png (--help)
 node scripts/utils/app.mjs start --open <log>   # a running copy (debug; --release too) to drive: eval, wait, shot, run, stop (--help)
+node scripts/utils/mcp-smoke.mjs                # the MCP server of a debug build without a window (--mcp --headless) checked over stdio
+node scripts/utils/mcp-recorder.mjs http 18765 build/mcp-rec.log  # a stub MCP server writing down what a client sends (--help)
+build/osx-aarch64-debug/log_tracy --mcp-http=8765     # the same tools over Streamable HTTP (docs/mcp-debug.md)
 node scripts/build.mjs gen-log <file> --format dlt|dlt-v2|text|pcap|pcapng --size 1G  # a test log, same bytes per seed (--help)
 node scripts/build.mjs pack-libs                # the Sciter libraries of libs/ into their archives of LFS, after an update
 node scripts/build.mjs bench [log] [words] --against master  # bench_rows.d (--bench index) of both sides, a table (--help)
@@ -74,8 +77,9 @@ node scripts/utils/backtrace.mjs [pid]          # stacks of every thread of a ru
   every `unittest` block is a test of its own, named by its `@("...")` string, and the ones
   after a failed one still run. `test --module` compiles one module and what it imports with
   the flags of `dub.sdl` and druntime's runner: no filter, a module stops at its first failing
-  `unittest`. It, `gen-log` and `bench` link the C library of the `pcre2` package, which only a
-  dub build makes (its `preGenerateCommands`): on a fresh clone run `node scripts/build.mjs` first.
+  `unittest`. It, `gen-log` and `bench` link the C libraries of the `pcre2` and `quickjs_ng`
+  packages, which only a dub build makes (their `preGenerateCommands`): on a fresh clone run
+  `node scripts/build.mjs` first.
 - Keep the `-preview=in/dip1000/dtorfields` flags of `dub.sdl` when compiling by hand.
 - The files of `resources/` are built into the executable: a JS/CSS/HTML change needs a
   rebuild, a new file is added to `ui/app_resources`.
@@ -90,10 +94,13 @@ node scripts/utils/backtrace.mjs [pid]          # stacks of every thread of a ru
 A package imports only the packages to its left (unittests may import more):
 
 ```
-utils  ←  log_core  ←  formats  ←  domain  ←  ui  ←  app.d
+utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  log_script  ←  mcp  ←  ui  ←  app.d
 utils  ←  sciter  ←  ui
 ptable  ←  ptable_text  ←  ui     (ptable imports only std: a package of its own; ptable_text, the text columns, only ptable and std)
 ```
+
+`log_algebra/utils/` holds the utilities of the engine only (`key_table`): they go with the engine
+and MCP if those become a module of their own; what the window shares with them stays in `utils`.
 
 The script reaches the backend only through `resources/backend.js` (one function per xcall,
 done by `ui/app_session`) and Sciter's services only through `resources/platform.js`. Logic

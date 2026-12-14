@@ -1,0 +1,126 @@
+//! The state of the app the user shares with AI clients (docs/stories/mcp.md, «Состояние
+//! программы — по разрешению пользователя», «Этап 11»): the tabs of the window, the filters
+//! and the search of each, the records selected. The window gives it (ui/mcp_window); the core
+//! reads what the user shares only while the user shares it: without a window there is none.
+//! Sharing decides what a program may take, not what an investigation keeps: a log an investigation took from a tab
+//! stays the investigation's once sharing is off.
+module mcp.app_state;
+
+import log_core.rule_filter : FilterSet;
+import log_core.search_filter : SearchChip;
+import utils.interval_set : Interval;
+
+//! What the model is to ask the user for the state of the app
+enum string askToShare = "ask them to turn on sharing on the MCP Server page of Log Tracy";
+
+//! The records selected in the tables of a tab, a part of them: the first so many intervals
+struct SharedSelection
+{
+    const(Interval)[] intervals; /// ascending
+    bool hasMore; /// records after them are selected too: those intervals were not walked
+    size_t count; /// of the records selected (the rows not walked each counted as one)
+    bool hasCurrent; /// a row of its tables is current: the one the user picked last
+    size_t current; /// its record
+}
+
+//! A tab of the window, as the user shares it
+struct SharedTab
+{
+    uint log; /// the id of its document: the log the tools take
+    string path;
+    bool active; /// the tab shown
+    const(FilterSet)[] filters; /// its filter sets, as the Filters page has them
+    const(SearchChip)[] search; /// the chips of its search; none: no search
+    SharedSelection selection; /// the first part of the records selected in its tables, as tabs() was asked
+}
+
+//! @brief The state of the app, as the window gives it
+interface AppState
+{
+    //! @returns true while the user shares the state of the app. Any thread
+    bool sharing() nothrow;
+
+    //! @returns the tabs of the window, in their order. On the store's thread, short
+    //! @param selected - with the first `selected` intervals of the records selected in each (SharedTab.selection):
+    //!   the window asks its tables for them; 0: none, to find a tab by its log
+    SharedTab[] tabs(size_t selected);
+
+    //! @brief The records selected in the tab of the log `log`, of it alone. On the store's thread; its tables walk
+    //!   the rows of those intervals only
+    //! @param max - intervals at most; 0: none, the current row and the count only
+    //! @returns false if no tab has that log
+    bool selection(uint log, size_t max, out SharedSelection part);
+}
+
+version (unittest)
+{
+    //! The state of the app of a test: tabs it gives, shared or not; the selection of each as `all` has it, cut as
+    //! asked
+    final class TestAppState : AppState
+    {
+        private shared bool _on;
+        SharedTab[] all;
+        size_t[] asked; /// `selected` of each call of tabs()
+        size_t[] parts; /// the most intervals of each call of selection()
+
+        bool sharing() nothrow
+        {
+            import core.atomic : atomicLoad;
+
+            return atomicLoad(_on);
+        }
+
+        SharedTab[] tabs(size_t selected)
+        {
+            asked ~= selected;
+            SharedTab[] cut;
+            foreach (tab; all)
+            {
+                tab.selection = selected ? partOf(tab.selection, selected) : SharedSelection.init;
+                cut ~= tab;
+            }
+            return cut;
+        }
+
+        bool selection(uint log, size_t max, out SharedSelection part)
+        {
+            parts ~= max;
+            foreach (ref tab; all)
+                if (tab.log == log)
+                {
+                    part = partOf(tab.selection, max);
+                    return true;
+                }
+            return false;
+        }
+
+        // Of the selection `whole`, `max` intervals at most, its count as given
+        private static SharedSelection partOf(const SharedSelection whole, size_t max)
+        {
+            SharedSelection part;
+            part.hasCurrent = whole.hasCurrent;
+            part.current = whole.current;
+            Interval[] taken;
+            foreach (interval; whole.intervals)
+            {
+                part.count += interval.length;
+                if (taken.length < max)
+                    taken ~= interval;
+                else
+                    part.hasMore = true;
+            }
+            part.intervals = taken;
+            part.hasMore = part.hasMore || whole.hasMore;
+            if (whole.count > part.count)
+                part.count = whole.count; // records past the intervals told counted too
+            return part;
+        }
+
+        void share(bool on)
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_on, on);
+        }
+    }
+}

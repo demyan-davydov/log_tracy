@@ -60,6 +60,17 @@ struct DocumentTabs
         return true;
     }
 
+    /// The tab of `old` shows the document `fresh` from now on: the same place, active if it was.
+    /// Returns: false if `old` has no tab or `fresh` has one
+    bool replace(DocumentId old, DocumentId fresh)
+    {
+        const idx = indexOf(old);
+        if (idx == -1 || has(fresh))
+            return false;
+        _ids[idx] = fresh; // _active is a position: it stays on it
+        return true;
+    }
+
     /// The document of the active tab, an invalid id if there is no tab
     DocumentId active() const pure nothrow @nogc
     {
@@ -169,4 +180,25 @@ unittest
     tabs.activate(a);
     tabs.remove(a);
     assert(tabs.active == c);
+}
+
+@("DocumentTabs.replace: another document in the place of a tab, active if it was")
+unittest
+{
+    const ids = newIds(4);
+    const a = ids[0], b = ids[1], c = ids[2], fresh = ids[3];
+    DocumentTabs tabs;
+    foreach (id; ids[0 .. 3])
+        tabs.add(id);
+    tabs.activate(b);
+
+    assert(tabs.replace(b, fresh));
+    assert(tabs.ids == [a, fresh, c], "in its place");
+    assert(tabs.active == fresh, "active as it was");
+    assert(!tabs.has(b));
+
+    assert(tabs.replace(c, b) && tabs.ids == [a, fresh, b] && tabs.active == fresh, "another tab: the active one stays");
+    assert(!tabs.replace(c, a), "no tab of c");
+    assert(!tabs.replace(a, fresh), "fresh has a tab already");
+    assert(tabs.ids == [a, fresh, b]);
 }

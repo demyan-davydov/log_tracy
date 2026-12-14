@@ -2,7 +2,7 @@
 module log_core.text.text_format;
 
 import log_core.log_format;
-import log_core.log_message : LogMessage;
+import log_core.log_message : LogMessage, TimeKind;
 static import log_core.log_message;
 import log_core.text_encoding : bomLength, isHighSurrogate, TextEncoding, transcodeUtf16, unitAt;
 
@@ -16,7 +16,7 @@ import core.stdc.string : memchr;
 //! continuation line that doesn't fit starts a record, and a line longer than
 //! that is cut into records of that size, so any data has records of bounded size.
 //! The first line of the data always starts a record.
-abstract class TextFormat : LogFormat
+abstract class TextFormat : LogFormat, TimedFormat
 {
     //! A record longer than this is cut at its next line, a line longer than
     //! this is cut into records of this size (see log_core.log_message)
@@ -41,6 +41,13 @@ abstract class TextFormat : LogFormat
 
     //! @brief Decodes the text of a record: its lines without the last line break
     protected abstract bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc;
+
+    //! @brief The time of a record by the first line of its text (its continuation lines
+    //! hold none): what decodeText puts into LogMessage.timeNs and timeKind, read by the
+    //! same parsing of the line; a format of no time says so
+    //! @param line - the first line of a record, without its line break
+    //! @returns false if decodeText gives the record no time
+    protected abstract bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc;
 
     //! @brief Puts the whole text into the payload of a record begun: how a
     //! format shows a record it can't parse, and plain text all of them
@@ -74,6 +81,11 @@ abstract class TextFormat : LogFormat
         }
         return decodeText(msg, withoutLineBreak(cast(const(char)[]) record));
     }
+
+    final override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        return timeIn!(TextEncoding.utf8)(this, data, offset, ns, kind);
+    }
 }
 
 //! @returns `format` reading its text in `encoding`: itself for UTF-8, else a
@@ -93,7 +105,7 @@ LogFormat inEncoding(TextFormat format, TextEncoding encoding) pure nothrow @saf
 
 //! A text format reading UTF-16: it finds the lines and records in UTF-16 and
 //! gives the format their text in UTF-8
-private final class Utf16TextFormat(TextEncoding encoding) : LogFormat
+private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, TimedFormat
 {
     private const TextFormat _text;
 
@@ -131,6 +143,11 @@ private final class Utf16TextFormat(TextEncoding encoding) : LogFormat
         }
         Utf8Line buffer = void;
         return _text.decodeText(msg, withoutLineBreak(buffer[0 .. transcodeUtf16(record, encoding, buffer[])]));
+    }
+
+    override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        return timeIn!encoding(_text, data, offset, ns, kind);
     }
 }
 
@@ -174,6 +191,32 @@ private const(ubyte)[] recordIn(TextEncoding encoding)(const TextFormat format, 
     if (offset >= data.length)
         return null;
     return data[offset .. recordEnd!encoding(format, data, offset, true)];
+}
+
+//! @returns the time of the record at `offset` by its first line (TextFormat.timeOfText)
+private bool timeIn(TextEncoding encoding)(const TextFormat format, const(ubyte)[] data, size_t offset, out long ns,
+    out TimeKind kind) nothrow @nogc
+{
+    if (offset >= data.length)
+        return false;
+    const line = data[offset .. firstLineEnd!encoding(data, offset)];
+    static if (encoding == TextEncoding.utf8)
+        return format.timeOfText(withoutLineBreak(cast(const(char)[]) line), ns, kind);
+    else
+    {
+        Utf8Line buffer = void;
+        return format.timeOfText(withoutLineBreak(buffer[0 .. transcodeUtf16(line, encoding, buffer[])]), ns, kind);
+    }
+}
+
+//! @returns the end of the first line of the record starting at `start`, as recordEnd
+//! finds it with final_ (a line too long cut, the last one ended by the data)
+private size_t firstLineEnd(TextEncoding encoding)(const(ubyte)[] data, size_t start) nothrow @nogc
+{
+    const end = lineEnd!encoding(data, start);
+    if (end == tooLong)
+        return cutLine!encoding(data, start);
+    return end == incomplete ? data.length : end;
 }
 
 //! @returns the end of the record starting at `start` (after its line
@@ -378,7 +421,26 @@ version (unittest)
             msg.beginRecord();
             return decodeAsPlainText(msg, text);
         }
+
+        //! "#<digits>...": the digits, an absolute time; the line it got in `lastLine`
+        override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+        {
+            lastLine = line;
+            if (line.length < 2 || line[0] != '#' || line[1] < '0' || line[1] > '9')
+                return false;
+            foreach (c; line[1 .. $])
+            {
+                if (c < '0' || c > '9')
+                    break;
+                ns = ns * 10 + (c - '0');
+            }
+            kind = TimeKind.Absolute;
+            return true;
+        }
     }
+
+    // The line HashFormat.timeOfText was given last (one test thread)
+    private static const(char)[] lastLine;
 
     import log_core.text_encoding : utf16Bytes;
 
@@ -415,6 +477,53 @@ unittest
     assert(format.decode(msg, format.recordAt(data, 3)));
     assert(msg.payloadText == "b"w, "the line break is not part of the text");
     assert(format.decode(msg, format.recordAt(data, 7)) && msg.payloadText == "#c"w);
+}
+
+@("TextFormat.timeOf: the time of the first line of a record, without its line break")
+unittest
+{
+    auto format = new HashFormat(true);
+    auto data = bytes("#12 a\r\n#7 b\n  #99 continued\nno time\n#x\n#5");
+    long ns;
+    TimeKind kind;
+    assert(format.timeOf(data, 0, ns, kind) && ns == 12 && kind == TimeKind.Absolute);
+    assert(lastLine == "#12 a", "the line without its line break");
+    assert(format.timeOf(data, 7, ns, kind) && ns == 7);
+    assert(lastLine == "#7 b", "a continuation line is not read");
+    assert(!format.timeOf(data, 36, ns, kind) && kind == TimeKind.None, "#x: no time");
+    assert(format.timeOf(data, 39, ns, kind) && ns == 5, "the last line, with no line break");
+    assert(!format.timeOf(data, data.length, ns, kind), "no record there");
+}
+
+@("TextFormat.timeOf: a line cut at maxRecordLength gives its first record only")
+unittest
+{
+    import std.array : replicate;
+
+    auto format = new HashFormat(false);
+    auto data = bytes("#3" ~ "x".replicate(TextFormat.maxRecordLength) ~ "\n");
+    long ns;
+    TimeKind kind;
+    assert(format.timeOf(data, 0, ns, kind) && ns == 3);
+    assert(lastLine.length == TextFormat.maxRecordLength, "as recordAt cuts it");
+}
+
+@("inEncoding: a UTF-16 format tells the time of the first line in UTF-8")
+unittest
+{
+    import log_core.text_encoding : TextEncoding;
+
+    foreach (encoding; [TextEncoding.utf16le, TextEncoding.utf16be])
+    {
+        auto format = cast(const TimedFormat) inEncoding(new HashFormat(true), encoding);
+        assert(format !is null, "a UTF-16 text format is a TimedFormat");
+        auto data = utf16Bytes("#42 \u0A0Ax\r\n more\n#x\n", encoding);
+        long ns;
+        TimeKind kind;
+        assert(format.timeOf(data, 0, ns, kind) && ns == 42 && kind == TimeKind.Absolute);
+        assert(lastLine == "#42 \u0A0Ax", "the first line in UTF-8, without its line break");
+        assert(!format.timeOf(data, 28, ns, kind), "#x: no time");
+    }
 }
 
 @("TextFormat: multiline records glue the continuation lines")

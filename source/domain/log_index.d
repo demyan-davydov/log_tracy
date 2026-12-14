@@ -17,7 +17,9 @@ static import match_scan = domain.index.match_scan;
 import domain.index.match_stage : MatchStage;
 import domain.index.progress : PassProgress, ProgressReporter;
 import domain.index.record_store : Records, RecordsLease, RecordStore, StoreTrim;
+import domain.index.time_summary : TimeSummaryOptions;
 import domain.index.views : ViewIndexes;
+import domain.ring_trim : RingRoom;
 import domain.anchors;
 import domain.attachments : Attachment, AttachmentBytes, attachmentOf, HeldAttachment;
 import domain.index.transfers : Transfer, Transfers;
@@ -46,14 +48,6 @@ struct IndexGrown
 {
     bool records; // a source loaded to its end once got more records
     bool anchors; // the search view listed anchors, with no search filter
-}
-
-//! What the ring of a stream is decided by (LogIndex.ringRoom)
-struct RingRoom
-{
-    size_t head; // the offset of the first live record
-    size_t bound; // where the head may go now: 0, nowhere
-    size_t tail; // where the bytes counted end
 }
 
 //! A pass of LogIndex ended (see LogIndex.runPass). Published from the worker
@@ -113,6 +107,8 @@ struct LogIndex
     private Anchors _anchors; // as they were when last told: the worker reads them
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
     private size_t _toldAttachments; // attachmentsState() AttachmentsChanged last told: of the worker
+    private bool _timesWanted; // the time summary was asked for (wantTimes): a pass builds it
+    private bool _timesOnlyPass; // the pass running was started with only the summary behind: it builds it
 
     private BackgroundSlot _backgroundSlot;
     private ScopedMutex _mutex; // guards what a pass appends to the parts, against the UI thread
@@ -121,16 +117,24 @@ struct LogIndex
     @disable this(this); // copy constructor is disabled
 
     //! @param maxRecords - the records it numbers in its life at most (RecordStore); less for a test
-    this(ByteSource source, LogFormat format, SignalProducer events, size_t maxRecords = RecordStore.maxRecords)
+    //! @param times - how the time summary of the records is built (wantTimes)
+    this(ByteSource source, LogFormat format, SignalProducer events, size_t maxRecords = RecordStore.maxRecords,
+        TimeSummaryOptions times = TimeSummaryOptions.init)
     {
         _events = events;
-        _store = new RecordStore(source, format, maxRecords);
+        _store = new RecordStore(source, format, maxRecords, times);
 
         _backgroundSlot = BackgroundSlot(null);
 
         _mutex = scoped!Mutex();
 
         runPass();
+    }
+
+    //! ditto
+    this(ByteSource source, LogFormat format, SignalProducer events, TimeSummaryOptions times)
+    {
+        this(source, format, events, RecordStore.maxRecords, times);
     }
 
     ~this()
@@ -210,6 +214,37 @@ struct LogIndex
         _anchors = anchors;
     }
 
+    //! @brief The time summary of the records is asked for (Records.timeBlocks): from now on
+    //! a pass builds it over the records loaded, a pass of its own after the others have
+    //! nothing left (onlyTimesBehind), and it grows with the log. Asked while no pass runs
+    void wantTimes()
+    {
+        assert(!busy, "a pass is running");
+        _timesWanted = true;
+    }
+
+    //! @returns true if the time summary is all a pass has to bring up to date (behind)
+    bool onlyTimesBehind()
+    {
+        assert(!busy, "a pass is running");
+        return !viewsBehind && timesBehind;
+    }
+
+    //! @returns true if the pass running (or the last one) was started to build the time
+    //!   summary only (onlyTimesBehind): no operation of the user. While no pass runs, or
+    //!   right after runPass
+    bool buildsTimesOnly() const pure nothrow @nogc
+    {
+        return _timesOnlyPass;
+    }
+
+    //! The time summary is asked for and doesn't cover the full blocks of the records.
+    //! For the worker, or while no pass runs
+    private bool timesBehind() const pure nothrow @nogc
+    {
+        return _timesWanted && _store.timesBehind;
+    }
+
     //! The search was cancelled or failed: it leaves no partial results, and
     //! nothing is listed until a search is asked for
     void stopSearch()
@@ -264,6 +299,12 @@ struct LogIndex
         return _store.truncated;
     }
 
+    //! No byte will ever come to the log (ByteSource.State.ended)
+    bool sourceEnded() const nothrow @nogc
+    {
+        return _store.state.ended;
+    }
+
     //! Bytes of the source are on their way (ByteSource.State.expectsMore)
     bool sourceExpectsMore() const nothrow @nogc
     {
@@ -291,12 +332,22 @@ struct LogIndex
 
     //! @brief What the policy of the ring decides by (domain/ring_trim), taken at once: where the live
     //! records begin (RecordStore.firstOffset), where trim() could cut now (RecordStore.trimBound:
-    //! 0, nowhere), where the bytes the source counts end (ByteSource.State.tail). Also while a
+    //! 0, nowhere; trimBoundUnleased), where the bytes the source counts end (ByteSource.State.tail). Also while a
     //! pass runs
-    RingRoom ringRoom() nothrow @nogc
+    //! @param pastScanned - the bounds of a cut past what is split (RecordStore.trim)
+    RingRoom ringRoom(bool pastScanned = false) nothrow @nogc
     {
         auto lock = LockGuard(mutex);
-        return RingRoom(_store.firstOffset, _store.trimBound, _store.state.tail);
+        return RingRoom(_store.firstOffset, _store.trimBound(pastScanned), _store.trimBoundUnleased(pastScanned),
+            _store.state.tail);
+    }
+
+    //! The leases of records before `offset` are asked to give their room (RecordStore.askRoom). Also
+    //! while a pass runs
+    void askRoom(size_t offset) nothrow
+    {
+        auto lock = LockGuard(mutex);
+        _store.askRoom(offset);
     }
 
     //! The source takes no more bytes: its holder trims it no more (RingSource.stopTaking)
@@ -307,8 +358,16 @@ struct LogIndex
 
     //! @return true if a pass has something to do: the source has bytes not
     //! split into records, records held for the parts of a message that its
-    //! end lets out, or an index doesn't cover what it is built over
+    //! end lets out, an index doesn't cover what it is built over, or the time
+    //! summary asked for (wantTimes) doesn't cover the full blocks of the records
     bool behind()
+    {
+        assert(!busy, "a pass is running");
+        return viewsBehind || !_store.lost && timesBehind;
+    }
+
+    //! behind() without the time summary: what the views and the load need. Not while a pass runs
+    bool viewsBehind()
     {
         assert(!busy, "a pass is running");
         const state = _store.state;
@@ -342,7 +401,9 @@ struct LogIndex
     //! at a time while another follows it (partOf), so the views grow as the
     //! pass goes: the filter and a search follow the load, a search follows the
     //! filter, and the anchors with no search follow the load but not a filter
-    //! alone, listed at its end; a rebuild is the same pass from zero. Reports
+    //! alone, listed at its end; a rebuild is the same pass from zero. The time
+    //! summary, once asked for (wantTimes), is built only in a pass none of them
+    //! has anything to do in: a pass of its own (onlyTimesBehind), no operation. Reports
     //! its own facts only, which operations they are of is the document's to say:
     //! PassProgress* (how far it got: throttled, and every time the load reaches the end
     //! of its bytes or the filter covers the records after it), IndexGrown when it added
@@ -356,6 +417,9 @@ struct LogIndex
         // between this check and runTask() below.
         if (_backgroundSlot.busy())
             return false;
+        // Decided before it starts: the worker reads it, and a pass that only finds the views
+        // up to date doesn't build the summary (the next one does, told as such)
+        _timesOnlyPass = onlyTimesBehind;
 
         // Stays Failed unless the pass returns normally: a worker killed by an
         // Error must not report success.
@@ -426,12 +490,13 @@ struct LogIndex
     //! rows from the top of the views, the files they opened. Not past the bytes held (a lease, a
     //! file opened): their readers read on. The numbers and the positions of what is left stay; a
     //! pass goes on from them. While no pass runs
-    StoreTrim trim(size_t upToOffset)
+    //! @param pastScanned - as RecordStore.trim takes it
+    StoreTrim trim(size_t upToOffset, bool pastScanned = false)
     {
         assert(!busy, "a pass is running");
         synchronized (mutex)
         {
-            const cut = _store.trim(upToOffset);
+            const cut = _store.trim(upToOffset, pastScanned);
             if (cut.moved)
             {
                 const first = _store.first;
@@ -578,6 +643,8 @@ struct LogIndex
         state.link = source.link;
         state.spoolFailed = source.spoolFailed;
         state.indexed = allRecordsIndexed(source);
+        state.attachments = _store.transferring is null ? 0
+            : _store.transfers.length - _store.transfers.first;
         return state;
     }
 
@@ -821,6 +888,15 @@ struct LogIndex
                 stage = Operation.None;
             }
 
+            // The time summary: only in a pass of its own (buildsTimesOnly), so that a pass of the
+            // views tells their end as soon as they have none
+            if (_timesOnlyPass && timesBehind)
+            {
+                if (!buildTimes(ctx))
+                    return false;
+                worked = true;
+            }
+
             // Rows the positions don't tell of, after every stage has added its own:
             // a view shown as ready counts them on this. Kept for the next
             // pass if this one is stopped before
@@ -898,6 +974,29 @@ struct LogIndex
         if (bytes.tailWaits || _store.full)
             return false;
         return _store.scannedBytes < bytes.data.length || bytes.final_ && _store.holding;
+    }
+
+    //! @brief Appends to the time summary the blocks of the full blocks of records it doesn't
+    //! cover (domain/index/time_scan), a block at a time under the mutex. A summary that can't
+    //! grow is of no use from then on (RecordStore.appendTimeBlock): the stage ends, the pass
+    //! doesn't fail; only a lost file fails it
+    //! @return false if the pass was cancelled
+    private bool buildTimes(BackgroundSlot.Ctx* ctx)
+    {
+        import domain.index.time_scan : foldTimeBlocks;
+        import domain.index.time_summary : TimeBlock;
+
+        const records = _store.records; // the worker: no record is being appended
+        const range = _store.timesToBuild;
+        bool full = false;
+        const done = foldTimeBlocks(records, range[0], range[1], _store.timeBlockLength, () => ctx.cancelled,
+            (ref const TimeBlock block) {
+                synchronized (mutex)
+                    full = !_store.appendTimeBlock(block);
+                return !full;
+            });
+        enforceSourceAvailable(); // its zeros are no time, nor a cancel
+        return done || full;
     }
 
     //! @brief Appends to the search index the anchored messages the main view
@@ -995,6 +1094,28 @@ struct LogIndex
     {
         auto lock = LockGuard(mutex);
         return _views.searchFirst;
+    }
+
+    //! @brief The record the main view shows at `position`, as fetchMainViewItem finds it but not decoded: cheap
+    //! @return false past its rows, or for a row gone with the head of the log
+    bool mainViewRecordAt(size_t position, out size_t record) nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        if (position >= _views.mainLength(_store.length) || position < _views.mainFirst)
+            return false;
+        record = _views.mainRecordAt(position);
+        return true;
+    }
+
+    //! @brief The record the search view shows at `position`, not decoded
+    //! @return false past its rows, or for a row gone with the head of the log
+    bool searchViewRecordAt(size_t position, out size_t record) nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        if (position >= _views.searchLength || position < _views.searchFirst)
+            return false;
+        record = _views.searchRecordAt(position);
+        return true;
     }
 
     //! @brief The position in the main view of the message `realIndex`
@@ -1950,6 +2071,11 @@ unittest
     DocumentItem item;
     assert(!index.fetchMainViewItem(0, item), "a row gone");
     assert(index.fetchMainViewItem(1, item) && item.realIndex == 2);
+    size_t record;
+    assert(!index.mainViewRecordAt(0, record) && index.mainViewRecordAt(1, record) && record == 2,
+        "the record of a row, as fetched, without decoding it");
+    assert(index.mainViewRecordAt(2, record) && record == 3 && !index.mainViewRecordAt(3, record), "past the rows: none");
+    assert(index.searchViewRecordAt(0, record) && record == 2 && !index.searchViewRecordAt(1, record));
     size_t position;
     assert(index.mainViewNearestPositionOf(0, position) && position == 1);
 
@@ -2149,4 +2275,70 @@ unittest
     assert(index.viewCounts == ViewCounts(lines, 101, 1, true), "no search yet: the anchor is listed in the search view");
     waitForOperation(index, () => index.runBuildSearchIndex(SearchFilter.fromChips([SearchChip("00 ten")]), anchors));
     assert(index.viewCounts == ViewCounts(lines, 101, 10, true), "lines 100, 200, ... 900 and the anchor");
+}
+
+// ─── The time summary ───────────────────────────────────────────────────────
+
+version (unittest)
+{
+    //! `count` lines of candump from the second `from` on, one a second: a Time column
+    private string canLines(size_t from, size_t count)
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; from .. from + count)
+            text ~= format!"(%s.000000) can0 123#00\n"(i);
+        return text;
+    }
+
+    //! The blocks of the time summary a lease of the records of `index` reads
+    private size_t timeBlocksOf(ref LogIndex index)
+    {
+        return index.leaseRecords.records.timeBlocks.length;
+    }
+}
+
+@("LogIndex.wantTimes: once asked, a pass of its own builds the summary after the load, and as the log grows")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canLines(1, 5));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync(), TimeSummaryOptions(2));
+    waitForOperation(index, () => true); // the load the constructor started
+    assert(timeBlocksOf(index) == 0 && !index.behind, "not asked: no summary is built");
+
+    index.wantTimes();
+    assert(index.behind && index.onlyTimesBehind);
+    waitForOperation(index, () => index.runPass());
+    assert(timeBlocksOf(index) == 2 && !index.behind, "the full blocks of 5 records");
+
+    source.write(canLines(6, 4));
+    assert(index.behind && !index.onlyTimesBehind, "the new bytes first");
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 9 && timeBlocksOf(index) == 2, "the pass of the load builds no time");
+    assert(index.behind && index.onlyTimesBehind);
+    waitForOperation(index, () => index.runPass());
+    assert(timeBlocksOf(index) == 4 && !index.behind);
+}
+
+@("LogIndex.wantTimes: a summary that can't grow stops being built, the pass doesn't fail")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto events = new EventBusAsync();
+    auto source = new GrowingSource(4096);
+    source.write(canLines(1, 6));
+    auto index = LogIndex(source, new CandumpFormat(), events, TimeSummaryOptions(2, 1));
+    endingOf(events); // of the load the constructor started
+    index.wantTimes();
+    assert(index.runPass());
+    assert(endingOf(events).result == OperationFinished.Result.Completed);
+    assert(!index.behind, "of no use: nothing more to build");
+    assert(!index.leaseRecords.records.timeBlocks.exists);
 }

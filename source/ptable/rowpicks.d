@@ -52,6 +52,17 @@ struct RowPicks
         return changed;
     }
 
+    /// The rows `first`..`last` alone (first <= last), the current row `first` and the anchor `last`: as if `last` was clicked
+    /// and `first` Shift+clicked, Shift with an arrow moves the top end. True if the rows picked or the current row changed
+    bool range(size_t first, size_t last)
+    {
+        bool changed = ranges.setRange(first, last);
+        anchor = last;
+        changed |= current != cast(long) first;
+        current = first;
+        return changed;
+    }
+
     /// A plain click on the row `index`: only it, but a click on a row that is picked lets go of all the rows, it too (`deselect`
     /// false: not that, the click is the second one of a double click). True if something changed
     bool click(size_t index, bool deselect = true)
@@ -158,6 +169,17 @@ struct RowPicks
         anchor = current = -1;
         return had;
     }
+}
+
+@("RowPicks.range: the rows first..last alone, the current row the first, the anchor the last; Shift moves the top end")
+unittest
+{
+    RowPicks p;
+    p.pick(3, Pick.replace);
+    assert(p.range(10, 14) && p.ranges.ranges == [RowRange(10, 14)] && p.current == 10 && p.anchor == 14);
+    assert(!p.range(10, 14), "the same: nothing changed");
+    p.pick(11, Pick.extend);
+    assert(p.ranges.ranges == [RowRange(11, 14)], "Shift+Down lets the first row go, the others stay");
 }
 
 @("RowPicks.dropHead: the rows left stay picked and current where they went; a current row or an anchor gone is none")

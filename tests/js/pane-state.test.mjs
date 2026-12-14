@@ -89,6 +89,12 @@ test("panels are created for new documents and removed for closed ones", () => {
     assert.deepEqual(paneChanges([1, 2], [2, 1]), { create: [], remove: [] }, "a new order changes nothing");
 });
 
+test("a panel moved to the new document of its tab (Reopen as) is kept: nothing to make or remove", () => {
+    // The window moves the panel to the new id before it asks the tabs (DocumentPane.retarget, host.moved)
+    assert.deepEqual(paneChanges([1, 7], [1, 7]), { create: [], remove: [] });
+    assert.deepEqual(paneChanges([1, 2], [1, 7]), { create: [7], remove: [2] }, "not moved: made anew");
+});
+
 test("a tab shows the progress of loading its file, nothing otherwise", async () => {
     const { tabProgress } = await import("../../resources/pane-state.js");
     assert.equal(tabProgress({ status: "loadingFile", progress: 0.25 }), 0.25);
@@ -106,6 +112,15 @@ const at = (position) => () => position;
 test("jumpStep: the row of the message becomes the only one selected", () => {
     assert.deepEqual(jumpStep(table(1), ready(1), at(100)), { position: 100 });
     assert.deepEqual(jumpStep(table(1), ready(1), at(0)), { position: 0 }, "the first row is a position too");
+});
+
+test("jumpStep: a range selects up to its last row shown; one hidden whole, or past nothing, is the one row", () => {
+    assert.deepEqual(jumpStep(table(1), ready(1), at(100), at(119)), { position: 100, last: 119 });
+    assert.deepEqual(jumpStep(table(1), ready(1), at(100), at(100)), { position: 100 }, "one row shown of it");
+    assert.deepEqual(jumpStep(table(1), ready(1), at(100), at(90)), { position: 100 },
+        "hidden whole: the nearest row after it, its last shown before that");
+    assert.deepEqual(jumpStep(table(1), ready(1), at(100), at(null)), { position: 100 }, "no row up to its end");
+    assert.equal(jumpStep(table(1), ready(1), at(null), at(119)), null, "no row of its first: nowhere");
 });
 
 test("jumpStep: nowhere to go when the other table doesn't show the message", () => {

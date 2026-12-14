@@ -28,12 +28,12 @@ static import formats.registry;
 import domain.first_bytes : FirstBytes;
 import domain.held_wait : HeldWait;
 import domain.detected_stream_format : DetectedStreamFormat;
-import domain.ring_trim : RingCut, ringCut;
+import domain.ring_trim : RingCut, ringCut, roomWanted;
 import domain.stream_report : StreamReport;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
 import log_core.source_open : openByteSource;
-import log_core.log_format : ColumnInfo, FormatChoice, LogFormat;
+import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, LogFormat;
 
 import utils.lock_guard;
 
@@ -94,14 +94,25 @@ class LogDocument : Document
 
     private PendingRequest _pendingViewFilter;
     private PendingRequest _pendingSearch;
+    // A cancel or a failure left the main view incomplete (stopViewFilter), the search view
+    // empty (stopSearch): no pass fills them until a filter, or a search, is asked for
+    private bool _viewStopped, _searchStopped;
     // The messages whose anchor was set or cleared while a pass ran: _anchors has them
     // already, the index gets them once the pass stops (applyPending), each once
     private size_t[] _pendingAnchors;
     // When each operation started, for the time OperationFinished tells
     private MonoTime[Operation.max + 1] _started;
-    // A pass of the index runs, as seen from the UI thread: cleared when its
-    // PassFinished is dispatched (the slot is idle by then)
-    private bool _passRunning;
+    //! What pass of the index runs, as seen from the UI thread
+    private enum PassKind : ubyte
+    {
+        none, // cleared when its PassFinished is dispatched (the slot is idle by then)
+        views, // of the load and the views: the operations of the user
+        times, // of the time summary only (LogIndex.buildsTimesOnly): what the source got goes first
+    }
+
+    private PassKind _pass;
+    // The time summary was asked for while a pass ran: the index is told once it ends
+    private bool _timesWanted;
     // The operations started and not finished yet: they overlap, see the
     // events in domain.document
     private bool _loading = true;
@@ -131,6 +142,7 @@ class LogDocument : Document
     private HeldWait _heldWait; // when a message of ranges has held the rows too long
     private string _path; // the "path" the document was opened by
     private bool _guess; // the format was told by no byte (formatTentative)
+    private bool _detected; // the format was detected, not chosen (formatDetected)
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
     private SharedSource _shared; // the source of a stream or of a file unpacked, which a document opened anew may hold too
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
@@ -138,7 +150,7 @@ class LogDocument : Document
     // ── The ring of a stream (RingSource) ──
     //! The bytes over the limit a trim waits for (ringCut). A trial value, not a decision
     enum size_t trimPortion = 64 << 20;
-    private size_t _trimPortion = trimPortion; // tests make it smaller
+    private const size_t _trimPortion; // of this document: tests give a smaller one
     private bool _stoppedTaking; // told the source to take no more: it trims no more
     private bool _givenUp; // its holder follows it no more (giveUp): lost from then on
     private bool _trimCancelAsked; // the running pass was asked to stop for a trim
@@ -148,10 +160,10 @@ class LogDocument : Document
 
     //! @brief Opens the file in the format chosen before, or detects it
     //! @param choice - the format to open with; unset: detect it
-    //! @param byHand - `choice` is a format the user picked (its id only): the variant and the
-    //! encoding are chosen by the file, and a format that can't read it is an error
+    //! @param origin - where `choice` comes from: picked by the user (its id only), the variant and
+    //! the encoding are chosen by the file, and a format that can't read it is an error
     //! @throws Exception if the file can't be opened or its format is unknown
-    this(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
+    this(string path, FormatChoice choice = FormatChoice.init, ChoiceOrigin origin = ChoiceOrigin.given)
     {
         auto source = openByteSource(path);
         // Bytes that are made as they are read, a stream or a file being unpacked from an archive: kept
@@ -159,11 +171,11 @@ class LogDocument : Document
         // or another format picked, which then neither loses them nor unpacks them again
         if (source.isStream || source.state.filling)
             source = new SharedSource(source);
-        this(path, source, choice, byHand);
+        this(path, source, choice, origin);
     }
 
     //! As the public one, over the source of `path` already made, which it owns
-    private this(string path, ByteSource source, FormatChoice choice, bool byHand)
+    private this(string path, ByteSource source, FormatChoice choice, ChoiceOrigin origin)
     {
         scope (failure)
             source.close();
@@ -179,7 +191,7 @@ class LogDocument : Document
         // variant) is detected again instead of locking the file out
         LogFormat format;
         const descriptions = choice.descriptions;
-        if (choice.isSet && byHand)
+        if (choice.isSet && origin == ChoiceOrigin.picked)
         {
             // Picked by the user: the variant and the encoding are the file's for that format, and no
             // other format stands in its place if it can't read the file
@@ -204,6 +216,7 @@ class LogDocument : Document
             choice.descriptions = null;
         this(source, format);
         _path = path;
+        _detected = detected || origin == ChoiceOrigin.detected; // what detected it before: detected
         if (detectLater)
         {
             _firstBytes = FirstBytes(name, detected ? null : choice.id);
@@ -228,6 +241,11 @@ class LogDocument : Document
         return _guess;
     }
 
+    override bool formatDetected() const pure nothrow @nogc
+    {
+        return _detected;
+    }
+
     override string detectedStreamFormat()
     {
         // Asked at every progress of the File Info
@@ -240,9 +258,9 @@ class LogDocument : Document
         stopTakingIfDone();
     }
 
-    override Document reopenedOver(FormatChoice choice, bool byHand)
+    override Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)
     {
-        return _shared is null ? null : new LogDocument(_path, _shared.another(), choice, byHand);
+        return _shared is null ? null : new LogDocument(_path, _shared.another(), choice, origin);
     }
 
     override FormatChoice formatChoice() const pure nothrow @nogc
@@ -402,8 +420,10 @@ class LogDocument : Document
     }
 
     //! @param source - owned by the document from now on
-    this(ByteSource source, LogFormat format)
+    //! @param portion - the bytes over the limit of a stream's ring a trim waits for
+    this(ByteSource source, LogFormat format, size_t portion = trimPortion)
     {
+        _trimPortion = portion;
         _events = new EventBusAsync();
         // Subscribed before anyone else: the document is up to date before
         // external subscribers see the events that follow
@@ -419,7 +439,7 @@ class LogDocument : Document
         _report = StreamReport(source.isStream, source.state.received);
         _openedTrimmed = source.state.head > 0;
         _index = LogIndex(source, format, _events); // starts the pass that loads the file
-        _passRunning = true;
+        _pass = PassKind.views;
         _mainView = new MainDocumentView();
         _searchView = new SearchDocumentView();
     }
@@ -442,6 +462,10 @@ class LogDocument : Document
             dropPendingFormat();
             _events.publish(SourceLost());
             stopTakingIfDone();
+            // A filter or search put off till the first bytes are told has no pass to end it;
+            // one a pass runs ends with it (passFinished)
+            if (!passRunning)
+                endRunning(LogIndex.sourceLostText(_index.isStream));
         }
         _events.dispatch();
         pollSource();
@@ -475,7 +499,7 @@ class LogDocument : Document
     private void tellStreamWait()
     {
         StreamWait wait;
-        if (_report.takeWait(state, _passRunning || (detectPending && !_firstBytes.again), wait))
+        if (_report.takeWait(state, passRunning || (detectPending && !_firstBytes.again), wait))
             _events.publish(StreamWaitChanged(wait));
     }
 
@@ -484,21 +508,34 @@ class LogDocument : Document
     //! HeadTrimmed (and AttachmentsChanged if files sent in it went), before the view events of
     //! the round, delivered in it. A pass that runs is stopped once they outgrew it by much and the trim frees
     //! something: the trim is made when it ends (passFinished). A document that trims no more
-    //! tells its source to take no more
+    //! tells its source to take no more. One that did, while another holder of its source takes on,
+    //! goes after that one's head instead of its own policy, past what it split too
+    //! (SharedSource.followPoint): or it would keep every byte since
     private void trimRing()
     {
-        if (trimsNoMore || _reopenWanted || (_passRunning && _trimCancelAsked))
+        if (_reopenWanted || (passRunning && _trimCancelAsked))
+            return;
+        const follow = _shared is null ? 0 : _shared.followPoint;
+        if (follow == 0 && trimsNoMore)
             return;
         const limit = _index.ringLimit;
         if (limit == 0)
             return;
         // From the first live record, not the head of the source: a source another holds too keeps
         // its bytes, and a cut by its head would stop every pass for nothing
-        const room = _index.ringRoom;
-        const cut = ringCut(limit, room.head, room.bound, room.tail, _trimPortion);
+        const room = _index.ringRoom(follow != 0);
+        // The leases keeping what would go are asked for it: it goes at a later poll, once they let go
+        if (const wanted = roomWanted(limit, room, _trimPortion))
+            _index.askRoom(follow && follow < wanted ? follow : wanted);
+        auto cut = ringCut(limit, room.head, room.bound, room.tail, _trimPortion);
+        if (follow)
+        {
+            const upTo = follow < room.bound ? follow : room.bound;
+            cut.upTo = upTo > room.head ? upTo : 0;
+        }
         if (cut.upTo == 0)
             return;
-        if (_passRunning)
+        if (passRunning)
         {
             if (cut.stopPass)
             {
@@ -507,7 +544,7 @@ class LogDocument : Document
             }
             return;
         }
-        const rows = _index.trim(cut.upTo);
+        const rows = _index.trim(cut.upTo, follow != 0);
         if (!rows.moved)
             return; // leased, or nothing to cut: a view may lose no row while its bytes go
         _anchors.dropBefore(_index.firstMessage);
@@ -517,9 +554,9 @@ class LogDocument : Document
             _events.publish(AttachmentsChanged());
     }
 
-    //! The document trims its log no more: it failed, or its source is lost (given up by its holder
-    //! too, giveUp). One waiting to be opened anew (ReopenWanted) doesn't trim meanwhile, but
-    //! its source goes on: the document opened anew takes it over
+    //! The document trims its log by its own policy no more: it failed, or its source is lost (given
+    //! up by its holder too, giveUp). One waiting to be opened anew (ReopenWanted) doesn't trim
+    //! meanwhile, but its source goes on: the document opened anew takes it over
     private bool trimsNoMore()
     {
         return _failed || sourceLost;
@@ -541,11 +578,19 @@ class LogDocument : Document
     //! tell, is to be opened anew (ReopenWanted)
     private void pollSource()
     {
-        if (_passRunning || _failed || sourceLost || _reopenWanted)
+        if (_failed || sourceLost || _reopenWanted)
             return;
         const now = _clock();
         if (now - _polledAt < pollInterval)
             return;
+        if (passRunning)
+        {
+            // The time summary is no operation of the user: what a source still written got
+            // goes first. A quiet one has nothing new: the pass goes on
+            if (_pass == PassKind.times && !_index.sourceEnded)
+                _index.cancelCurrentOperation();
+            return;
+        }
         _polledAt = now;
         _index.poll();
         if (_index.sourceTruncated)
@@ -591,12 +636,14 @@ class LogDocument : Document
     }
 
     //! The file is to be opened anew by its holder (ReopenWanted): this document builds
-    //! nothing more meanwhile
+    //! nothing more meanwhile, the filter and the search running end as they are (Completed).
+    //! Asked only while no pass runs (pollSource)
     private void wantReopen(ReopenWanted.Why why, FormatChoice told = FormatChoice.init)
     {
         _reopenWanted = true;
         _pendingViewFilter = PendingRequest.init;
         _pendingSearch = PendingRequest.init;
+        endWithNoPass(); // a filter or search put off till the first bytes are told
         _events.publish(ReopenWanted(why, told));
     }
 
@@ -630,6 +677,19 @@ class LogDocument : Document
         return _index.byteSize;
     }
 
+    override void wantTimeSummary()
+    {
+        if (_failed || sourceLost)
+            return;
+        if (passRunning)
+        {
+            _timesWanted = true; // the pass running goes on: the summary comes after it anyway
+            return;
+        }
+        _index.wantTimes();
+        startPassIfBehind();
+    }
+
     override RecordsLease leaseRecords()
     {
         return _index.leaseRecords;
@@ -642,6 +702,8 @@ class LogDocument : Document
         state.sourceLost = sourceLost;
         state.error = _failure;
         state.openedTrimmed = _openedTrimmed;
+        state.streamWait = _report.toldWait;
+        state.streamStatusTold = _report.toldStatus(state.streamStatus);
         return state;
     }
 
@@ -680,6 +742,42 @@ class LogDocument : Document
         applyPending();
     }
 
+    override bool filterAnew(LogFilter!wchar viewFilter, const(size_t)[] anchors)
+    {
+        if (sourceLost || _failed)
+            return false;
+        const had = _anchors.length;
+        _anchors.importAnchors(anchors); // taken by the passes asked below, as many as fit
+        const anchored = _anchors.length > had; // one it hadn't: to be listed
+        // As it will be once what is asked already is applied; a view a cancel or a failure left
+        // stopped is built anew too
+        const filtered = _viewStopped
+            || (_pendingViewFilter.requested ? _pendingViewFilter.filter !is null : _viewFilter !is null);
+        const searched = _searchStopped
+            || (_pendingSearch.requested ? _pendingSearch.filter !is null : _searchFilter !is null);
+        const main = viewFilter !is null || filtered;
+        if (main)
+        {
+            // Its pass lists the anchors, the search view restarts with none: the search of before
+            // is not repeated over it
+            _pendingViewFilter = PendingRequest(viewFilter, true);
+            _pendingSearch = PendingRequest.init;
+            _searchFilter = null;
+        }
+        else if (searched)
+        {
+            // Results of before are replaced: told, so the view is shown anew. A view left empty
+            // only grows by the anchors: quietly
+            const replaced = _pendingSearch.requested ? _pendingSearch.filter !is null : _searchFilter !is null;
+            _pendingSearch = PendingRequest(null, true, !replaced && !_searching);
+        }
+        else if (anchored)
+            rebuildViews(false, true); // the search view lists them, no operation told
+        applyPending();
+        // Failed or lost meanwhile (applyPending ended what it asked): nothing is built
+        return main && !_failed && !sourceLost;
+    }
+
     override const(LogFilter!wchar) searchFilter()
     {
         return _searchFilter;
@@ -693,12 +791,15 @@ class LogDocument : Document
     //! @brief Gives the pending requests to the index and starts a pass: the
     //! view filter first, since the search runs over the (filtered) main view.
     //! While a pass runs it is only asked to stop: its PassFinished comes here.
+    //! With no pass started, the filter and the search asked end Completed (nothing to build,
+    //! or ReopenWanted), wait for the pass put off till the first bytes are told, or fail when
+    //! the source got lost meanwhile (endRunning: the document is not marked failed)
     private void applyPending()
     {
         if (!_pendingViewFilter.requested && !_pendingSearch.requested && _pendingFormat is null
             && _pendingAnchors.length == 0)
             return;
-        if (_passRunning)
+        if (passRunning)
         {
             _index.cancelCurrentOperation();
             return;
@@ -730,6 +831,7 @@ class LogDocument : Document
             finish(Operation.BuildSearchIndex, OperationFinished.Result.Cancelled);
             finish(Operation.BuildFilterIndex, OperationFinished.Result.Cancelled); // replaced before its end
             _index.setViewFilter(filter, Anchors(_anchors)); // a snapshot for the worker
+            _viewStopped = _searchStopped = false; // the search restarts with the view
             _viewFilter = filter;
             _searchFilter = null;
             start(Operation.BuildFilterIndex);
@@ -742,18 +844,36 @@ class LogDocument : Document
             if (!quiet)
                 finish(Operation.BuildSearchIndex, OperationFinished.Result.Cancelled); // replaced before its end
             _index.setSearchFilter(filter, Anchors(_anchors));
+            _searchStopped = false;
             _searchFilter = filter;
             if (!quiet)
                 start(Operation.BuildSearchIndex);
         }
         startPassIfBehind();
-        // Nothing to bring up to date (no record, no row to search): no pass
-        // would tell their end
-        if (!_passRunning)
+        if (passRunning)
+            return;
+        // No pass started: the source was lost after the caller last looked (on another thread;
+        // a pass that ended, or a request past its check), the views given are never built
+        if (sourceLost)
         {
-            finish(Operation.BuildFilterIndex, OperationFinished.Result.Completed);
-            finish(Operation.BuildSearchIndex, OperationFinished.Result.Completed);
+            endRunning(LogIndex.sourceLostText(_index.isStream));
+            return;
         }
+        // Put off while the first bytes are told (detectPending, the only wait with the views
+        // behind): the pass that dispatchEvents starts after builds them and tells their end
+        if (_index.viewsBehind && !_reopenWanted)
+            return;
+        // Nothing to bring up to date (no record, no row to search), or no pass comes
+        endWithNoPass();
+    }
+
+    //! The filter and the search running end as they are (Completed): no pass is to tell their
+    //! end, there is nothing to build or this document builds nothing more (ReopenWanted)
+    private void endWithNoPass()
+    {
+        assert(!passRunning, "a pass tells the end of what it builds");
+        finish(Operation.BuildFilterIndex, OperationFinished.Result.Completed);
+        finish(Operation.BuildSearchIndex, OperationFinished.Result.Completed);
     }
 
     //! @brief Gives the index the anchors set or cleared while a pass ran (no pass runs
@@ -776,16 +896,33 @@ class LogDocument : Document
         }
     }
 
-    //! Starts a pass of the index if it has something to bring up to date
+    //! A pass of the index runs
+    private bool passRunning() const pure nothrow @nogc
+    {
+        return _pass != PassKind.none;
+    }
+
+    //! The source is to be polled (pollSource) once no pass runs
+    private bool pollDue()
+    {
+        return !_failed && !sourceLost && !_reopenWanted && _clock() - _polledAt >= pollInterval;
+    }
+
+    //! Starts a pass of the index if it has something to bring up to date. Puts it off while
+    //! the first bytes are told (detectPending) or a poll goes first; none after a failure, a
+    //! loss or a ReopenWanted
     private void startPassIfBehind()
     {
-        if (_passRunning || _failed || sourceLost || !_index.behind)
+        if (passRunning || _failed || sourceLost || !_index.behind)
             return;
         if (_reopenWanted || detectPending)
             return; // not split by the format its name tells, while its bytes may tell another
-        _passRunning = _index.runPass();
-        if (_passRunning)
-            _progress.reset(); // its first progress is told
+        if (pollDue && _index.onlyTimesBehind)
+            return; // the poll first: dispatchEvents starts it after
+        if (!_index.runPass())
+            return;
+        _pass = _index.buildsTimesOnly ? PassKind.times : PassKind.views;
+        _progress.reset(); // its first progress is told
     }
 
     private ref bool running(Operation operation) return
@@ -827,6 +964,7 @@ class LogDocument : Document
         if (!_searching)
             return;
         _index.stopSearch();
+        _searchStopped = true;
         _searchFilter = null;
         finish(Operation.BuildSearchIndex, result, error);
     }
@@ -855,13 +993,19 @@ class LogDocument : Document
 
     //! @brief A pass of the index ended: tells the end of the operations it
     //! ran, then goes on with what waits. A pass stopped for a request reports
-    //! nothing: its operations go on in the next one.
+    //! nothing: its operations go on in the next one, unless the source is lost (they fail).
     private void passFinished(const PassFinished e)
     {
         alias Result = OperationFinished.Result;
 
-        _passRunning = false;
+        const timesPass = _pass == PassKind.times;
+        _pass = PassKind.none;
         _trimCancelAsked = false;
+        if (_timesWanted)
+        {
+            _timesWanted = false;
+            _index.wantTimes();
+        }
         // First: HeadTrimmed goes before the ends of the operations this pass ends with
         trimRing();
         const bool cancelFilter = _cancelFilter, cancelSearch = _cancelSearch;
@@ -877,16 +1021,21 @@ class LogDocument : Document
                 finish(Operation.BuildOffsetIndex, Result.Completed);
             finish(Operation.BuildFilterIndex, Result.Completed);
             finish(Operation.BuildSearchIndex, Result.Completed);
+            // Lost after its last read, seen by dispatchEvents while this pass still counted as
+            // running: no pass comes, the load of a file being made is over
+            if (sourceLost)
+                endRunning(LogIndex.sourceLostText(_index.isStream));
             break;
         case Result.Cancelled:
             if (cancelFilter && _filtering)
-            {
-                dropSearch(Result.Cancelled);
-                _index.stopViewFilter(); // the view keeps what was found, incomplete
-                finish(Operation.BuildFilterIndex, Result.Cancelled);
-            }
+                endCancelled(true);
             else if (cancelSearch)
-                dropSearch(Result.Cancelled);
+                endCancelled(false);
+            // Any pass stopped with its source lost: no pass runs again (the requests waiting
+            // were dropped with the loss), what this one ran is over. What the user stopped has
+            // ended Cancelled above, before: it stays so
+            if (sourceLost)
+                endRunning(LogIndex.sourceLostText(_index.isStream));
             break;
         case Result.Failed:
             UiText error = e.error;
@@ -902,30 +1051,52 @@ class LogDocument : Document
             {
                 dropSearch(Result.Failed, error);
                 _index.stopViewFilter(); // the view keeps what was found, incomplete
+                _viewStopped = _searchStopped = true;
                 finish(Operation.BuildFilterIndex, Result.Failed, error);
                 break;
             }
-            // The source can't be taken to its end (the load, or what it got
-            // later): the document is done for
-            _failed = true;
-            _failure = error;
-            _pendingViewFilter = PendingRequest.init;
-            _pendingSearch = PendingRequest.init;
-            _pendingAnchors = null;
-            dropPendingFormat();
-            stopTakingIfDone();
-            finish(Operation.BuildOffsetIndex, Result.Failed, error);
-            dropSearch(Result.Failed, error);
-            if (_filtering)
-            {
-                _index.stopViewFilter();
-                finish(Operation.BuildFilterIndex, Result.Failed, error);
-            }
+            // The source can't be taken to its end (the load, or what it got later)
+            failForGood(error);
             break;
         }
 
         applyPending();
-        startPassIfBehind(); // a pass stopped for a request, or to drop the search, goes on
+        // A pass stopped for a request, or to drop the search, goes on. One of the time
+        // summary waits for the source to be polled first (dispatchEvents): a poll due stopped it
+        if (!timesPass)
+            startPassIfBehind();
+    }
+
+    //! @brief Gives the document up: it is marked failed (state.error is `error`, so
+    //! DocumentState.doneFor), no pass runs again, the source is taken no more once nothing
+    //! trims it (stopTakingIfDone); what runs ends as endRunning ends it
+    private void failForGood(UiText error)
+    {
+        _failed = true;
+        _failure = error;
+        stopTakingIfDone();
+        endRunning(error);
+    }
+
+    //! @brief No pass is to come (the document failed, or its source is lost; not marked failed
+    //! by this, so a lost one is retried): the requests waiting are dropped, the operations
+    //! still running fail with `error`; the filter's view keeps what was found
+    private void endRunning(UiText error)
+    {
+        alias Result = OperationFinished.Result;
+
+        _pendingViewFilter = PendingRequest.init;
+        _pendingSearch = PendingRequest.init;
+        _pendingAnchors = null;
+        dropPendingFormat();
+        finish(Operation.BuildOffsetIndex, Result.Failed, error);
+        dropSearch(Result.Failed, error);
+        if (_filtering)
+        {
+            _index.stopViewFilter();
+            _viewStopped = _searchStopped = true;
+            finish(Operation.BuildFilterIndex, Result.Failed, error);
+        }
     }
 
     //! @brief Sets or clears the anchor of a message. An anchored message is
@@ -952,7 +1123,7 @@ class LogDocument : Document
             return AnchorChange(AnchorRefusal.limit);
 
         AnchorChange change;
-        if (!_passRunning)
+        if (!passRunning)
         {
             change.rows = _index.updateAnchor(index, value, Anchors(_anchors));
             return change;
@@ -1038,8 +1209,30 @@ class LogDocument : Document
                 return false;
             _cancelSearch = true;
         }
+        if (!passRunning)
+        {
+            // Put off till the first bytes are told (applyPending): no pass to stop, it ends here
+            _cancelFilter = _cancelSearch = false;
+            endCancelled(filter);
+            return true;
+        }
         _index.cancelCurrentOperation();
         return true;
+    }
+
+    //! @brief A cancel asked for ends (no pass runs now): the filter (running), if `filter`,
+    //! with the search over its view; else the search. The view keeps what was found, incomplete, and a
+    //! filterAnew builds it again
+    private void endCancelled(bool filter)
+    {
+        alias Result = OperationFinished.Result;
+
+        dropSearch(Result.Cancelled);
+        if (!filter)
+            return;
+        _index.stopViewFilter();
+        _viewStopped = _searchStopped = true;
+        finish(Operation.BuildFilterIndex, Result.Cancelled);
     }
 
     //! @brief Whether the search found `item`, a message the search view lists:
@@ -1072,6 +1265,11 @@ class LogDocument : Document
             return true;
         }
 
+        override bool recordAt(size_t index, out size_t record) nothrow
+        {
+            return this.outer._index.mainViewRecordAt(index, record);
+        }
+
         override bool positionOf(size_t realIndex, out size_t position)
         {
             return this.outer._index.mainViewPositionOf(realIndex, position);
@@ -1102,6 +1300,11 @@ class LogDocument : Document
             item.anchored = this.outer._anchors.has(item.realIndex);
             item.found = this.outer.searchFound(item);
             return true;
+        }
+
+        override bool recordAt(size_t index, out size_t record) nothrow
+        {
+            return this.outer._index.searchViewRecordAt(index, record);
         }
 
         override bool positionOf(size_t realIndex, out size_t position)
@@ -1447,18 +1650,41 @@ version (unittest)
     }
 
     /// Pumps document events like MainWindow.onIdle() until `done` or timeout
-    private void dispatchUntil(Document doc, scope bool delegate() done)
+    // `limit`: a test of a long pass gives more, a runner of CI stalls for seconds at times
+    private void dispatchUntil(Document doc, scope bool delegate() done, Duration limit = 3000.msecs)
     {
         import core.thread : Thread;
-        import core.time : msecs, MonoTime;
+        import core.time : MonoTime;
 
-        const deadline = MonoTime.currTime + 3000.msecs;
+        const deadline = MonoTime.currTime + limit;
         while (!done() && MonoTime.currTime < deadline)
         {
             doc.dispatchEvents();
             Thread.sleep(1.msecs);
         }
     }
+}
+
+@("LogDocument.formatDetected: opened with no choice, detected; by a choice, not")
+unittest
+{
+    import std.file : remove;
+
+    auto path = writeTestDlt("dlt_document_detected.dlt", 10);
+    scope (exit)
+        remove(path);
+    auto detected = new LogDocument(path);
+    scope (exit)
+        detected.destroy();
+    assert(detected.formatDetected);
+    auto chosen = new LogDocument(path, detected.formatChoice);
+    scope (exit)
+        chosen.destroy();
+    assert(!chosen.formatDetected);
+    auto told = new LogDocument(path, detected.formatChoice, ChoiceOrigin.detected);
+    scope (exit)
+        told.destroy();
+    assert(told.formatDetected, "detected before (told by its first bytes): detected");
 }
 
 @("LogDocument: a format picked by hand opens the file in it, the variant and the encoding the file has")
@@ -1472,7 +1698,7 @@ unittest
     scope (exit)
         remove(path);
 
-    auto doc = new LogDocument(path, FormatChoice("text"), true);
+    auto doc = new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     assert(doc.formatChoice == FormatChoice("text"), "not logcat, which detection would pick");
@@ -1495,10 +1721,10 @@ unittest
     scope (exit)
         remove(path);
 
-    auto e = collectException!FormatException(new LogDocument(path, FormatChoice("nope"), true));
+    auto e = collectException!FormatException(new LogDocument(path, FormatChoice("nope"), ChoiceOrigin.picked));
     assert(e !is null && e.kind == FormatException.Kind.unreadable);
     // The one saved before that this build can't make is detected again: not locked out
-    auto saved = new LogDocument(path, FormatChoice("nope"), false);
+    auto saved = new LogDocument(path, FormatChoice("nope"), ChoiceOrigin.given);
     scope (exit)
         saved.destroy();
     assert(saved.formatChoice.id == "text");
@@ -1770,9 +1996,39 @@ unittest
     assert(views.search == Views.State.NotReady && doc.searchFilter is null, "the search alone was cancelled");
 }
 
+@("LogDocument.filterAnew: no filter asked while the file loads drops the filter and the search, the load goes on")
+unittest
+{
+    import std.file : remove;
+
+    enum messageCount = 400_000;
+    auto path = writeTestDlt("dlt_document_unfilter_with_load.dlt", messageCount);
+    scope (exit)
+        remove(path);
+
+    auto doc = new LogDocument(path);
+    auto views = new Views(doc);
+    auto started = recordStarted(doc);
+    auto filter = new GateFilter(1000); // held in the first part of the file
+    scope (exit)
+        filter.open();
+    doc.applyViewFilter(filter);
+    doc.applySearchFilter(new ConstFilter(true));
+    dispatchUntil(doc, () => started.operations.length == 3);
+
+    // What a tab that went filtered and searched, while another holder keeps the document
+    assert(doc.filterAnew(null, null), "the main view is built anew");
+    filter.open();
+    dispatchUntil(doc, () => views.mainReady && !doc._loading);
+    waitIdle(doc);
+    assert(doc._viewFilter is null && doc.searchFilter is null, "no filter, no search left");
+    assert(doc.mainView.itemsCount == messageCount, "the load went on");
+}
+
 @("LogDocument: a search cancelled while a filter runs leaves the filter running")
 unittest
 {
+    import core.time : seconds;
     import std.file : remove;
 
     enum messageCount = 200_000;
@@ -1788,10 +2044,12 @@ unittest
         filter.open();
     doc.applyViewFilter(filter);
     doc.applySearchFilter(new ConstFilter(true));
-    dispatchUntil(doc, () => started.operations.length == 2);
+    dispatchUntil(doc, () => started.operations.length == 2, 30.seconds);
 
     assert(doc.requestCancel(Document.Operation.BuildSearchIndex));
     filter.open();
+    // A filter over 200,000 records: a runner of CI stalled once past the 3 s of waitIdle
+    dispatchUntil(doc, () => views.mainReady && doc.mainView.itemsCount == messageCount, 30.seconds);
     waitIdle(doc);
     assert(views.mainReady && doc.mainView.itemsCount == messageCount, "the filter must complete");
     assert(views.search == Views.State.NotReady && doc.searchView.itemsCount == 0);
@@ -1874,7 +2132,7 @@ unittest
     Document.Operation[] started;
     doc.events.subscribe((const OperationStarted e) { started ~= e.operation; });
     source.write("three seven five\nfour five\n");
-    dispatchUntil(doc, () => doc.messageCount == 4 && !doc._passRunning);
+    dispatchUntil(doc, () => doc.messageCount == 4 && !doc.passRunning);
     doc.dispatchEvents();
     assert(realIndexes(doc.mainView) == [0, 2] && realIndexes(doc.searchView) == [2]);
     assert(grown >= 1, "the views are told to count their rows");
@@ -1984,9 +2242,10 @@ version (unittest)
     }
 
     //! Opens the file at `path` with the test clock, set to now: after the file was opened
-    private LogDocument openWithTestClock(string path, FormatChoice choice = FormatChoice.init, bool byHand = false)
+    private LogDocument openWithTestClock(string path, FormatChoice choice = FormatChoice.init,
+        ChoiceOrigin origin = ChoiceOrigin.given)
     {
-        auto doc = new LogDocument(path, choice, byHand);
+        auto doc = new LogDocument(path, choice, origin);
         testNow = MonoTime.currTime;
         doc._clock = &testClock;
         return doc;
@@ -2129,7 +2388,7 @@ unittest
     scope (exit)
         server.close();
     const address = "tcp://127.0.0.1:" ~ server.port.to!string;
-    auto doc = new LogDocument(address, FormatChoice("text"), true);
+    auto doc = new LogDocument(address, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     auto client = server.accept();
@@ -2326,7 +2585,7 @@ unittest
     auto server = new LocalServer;
     const port = server.port;
     server.close(); // nobody listens: refused
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), true);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
@@ -2346,6 +2605,29 @@ unittest
     assert(told[$ - 1] == StreamWait.none && doc.messageCount == 1, told.to!string);
 }
 
+@("LogDocument.state: what was told of the stream last, its status and why it waits")
+unittest
+{
+    import log_core.tcp_transport : LocalServer;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    const port = server.port;
+    server.close(); // nobody listens: refused
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
+    scope (exit)
+        doc.destroy();
+    assert(!doc.state.streamStatusTold, "nothing told before the first dispatch");
+    StreamWait[] waits;
+    StreamStatus[] statuses;
+    doc.events.subscribe((const StreamWaitChanged e) { waits ~= e.wait; });
+    doc.events.subscribe((const StreamStatusChanged e) { statuses ~= e.status; });
+    dispatchUntil(doc, () => waits.length >= 1 && statuses.length >= 1);
+    const state = doc.state;
+    assert(state.streamWait == waits[$ - 1] && state.streamWait == StreamWait.connecting);
+    assert(state.streamStatusTold && state.streamStatus == statuses[$ - 1]);
+}
+
 @("LogDocument: bytes with no whole record leave why a stream waits as it is, told once")
 unittest
 {
@@ -2357,7 +2639,7 @@ unittest
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     StreamWait[] told;
@@ -2389,13 +2671,13 @@ unittest
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     auto client = server.accept();
     send(client, "one\ntwo\n");
     client.close(); // the server sends once and goes: what it sent can't be had again
     dispatchUntil(doc, () => doc.messageCount == 2);
 
-    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), true);
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
     assert(anew !is null);
     doc.destroy(); // the one before lets the capture go, the new one holds it
     scope (exit)
@@ -2411,7 +2693,7 @@ unittest
     auto file = new LogDocument(path);
     scope (exit)
         file.destroy();
-    assert(file.reopenedOver(FormatChoice("text"), true) is null, "a file is opened by its path");
+    assert(file.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked) is null, "a file is opened by its path");
 }
 
 @("LogDocument.reopenedOver: over the bytes of a file of an archive, not unpacked again")
@@ -2429,10 +2711,84 @@ unittest
     const zip = buildPath(folder, "a.zip");
     write(zip, zipOf("a.log", textOf(1000)));
     auto doc = new LogDocument(archiveMemberPath(zip, "a.log"));
-    auto anew = doc.reopenedOver(FormatChoice("text"), true);
+    auto anew = doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
     doc.destroy();
     assert(anew !is null, "the bytes unpacked are kept for it");
     anew.destroy();
+}
+
+@("LogDocument.reopenedOver: a stream read beside the document still held, both take what comes after")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
+    scope (exit)
+        doc.destroy();
+    auto client = server.accept();
+    scope (exit)
+        client.close();
+    send(client, "one\ntwo\n");
+    dispatchUntil(doc, () => doc.messageCount == 2);
+
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
+    assert(anew !is null);
+    scope (exit)
+        anew.destroy();
+    dispatchUntil(anew, () => anew.messageCount == 2);
+    assert(anew.messageCount == 2, "the capture so far: " ~ anew.messageCount.to!string);
+
+    send(client, "three\n");
+    dispatchUntil(doc, () => doc.messageCount == 3);
+    dispatchUntil(anew, () => anew.messageCount == 3);
+    assert(doc.messageCount == 3, "the one before goes on: " ~ doc.messageCount.to!string);
+    assert(anew.messageCount == 3, "the one beside it too: " ~ anew.messageCount.to!string);
+    DocumentItem item;
+    waitIdle(doc);
+    waitIdle(anew);
+    assert(doc.mainView.fetchItem(2, item) && item.message.payloadText.to!string == "three");
+    assert(anew.mainView.fetchItem(2, item) && item.message.payloadText.to!string == "three");
+}
+
+@("LogDocument.reopenedOver: a file of an archive still unpacking, read beside the document still held, both whole")
+unittest
+{
+    import std.conv : to;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : textOf, zipOf;
+
+    const folder = testFolder("log_document_archive_beside");
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    const text = textOf(8 << 20);
+    size_t lines;
+    foreach (b; text)
+        lines += b == '\n';
+    write(zip, zipOf("a.log", text));
+    auto doc = new LogDocument(archiveMemberPath(zip, "a.log"));
+    scope (exit)
+        doc.destroy();
+    assert(doc._shared.state.filling, "still unpacking: a bigger file");
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
+    assert(anew !is null, "the bytes unpacked are kept for it");
+    scope (exit)
+        anew.destroy();
+    const whole = lines + 1; // the last line has no end
+    foreach (_; 0 .. 5)
+    {
+        dispatchUntil(doc, () => doc.messageCount == whole);
+        dispatchUntil(anew, () => anew.messageCount == whole);
+    }
+    assert(doc.messageCount == whole, "the one before: " ~ doc.messageCount.to!string ~ " of " ~ whole.to!string);
+    assert(anew.messageCount == whole, "the one beside it: " ~ anew.messageCount.to!string ~ " of " ~ whole.to!string);
 }
 
 @("LogDocument: a gz is detected by the name of its log")
@@ -2468,7 +2824,7 @@ unittest
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), true);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     assert(doc.detectedStreamFormat == "", "nothing to tell it by");
@@ -2658,6 +3014,137 @@ unittest
     assert(doc.messageCount == 0, "nothing built meanwhile");
 }
 
+@("LogDocument: a filter asked while the first bytes are told waits for the pass that splits them")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_filter_while_detected.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    appendTo(path, "one\ntwo\nthree\n");
+    pollAfter(doc, 300.msecs); // the first bytes: waited for a while, more may come
+    assert(doc.messageCount == 0, "not split yet");
+
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+    assert(!finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex),
+        "nothing built yet: not told over an empty view");
+
+    pollAfter(doc, LogDocument.detectWait); // told, or given up: split by the pass after
+    dispatchUntil(doc, () => finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex));
+    const ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Completed);
+    assert(doc.messageCount == 3 && doc.mainView.itemsCount == 3, "told once the view is built");
+}
+
+@("LogDocument: a filter asked while the first bytes are told ends as it is when they tell another format")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_filter_then_reopened.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+    appendTo(path, cast(string) testDlt(20));
+    pollAfter(doc, 300.msecs);
+
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+    assert(!finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex), "waits for the bytes");
+
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 1);
+    const ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Completed,
+        "no pass comes: ended as it is, not left building");
+}
+
+@("LogDocument: a filter waiting for the first bytes is cancelled at once, the pass after doesn't end it")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_filter_cancelled_while_detected.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    appendTo(path, "one\ntwo\nthree\n");
+    pollAfter(doc, 300.msecs);
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex));
+    doc.dispatchEvents();
+    auto ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Cancelled, "no pass to wait for");
+
+    pollAfter(doc, LogDocument.detectWait); // the bytes are split by the pass after
+    dispatchUntil(doc, () => doc.messageCount == 3 && !doc.passRunning);
+    doc.dispatchEvents();
+    ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1, "told once, as the user asked");
+}
+
+@("LogDocument: a filter waiting for the first bytes fails when the source is lost meanwhile")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_filter_lost_while_detected.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    appendTo(path, "one\ntwo\nthree\n");
+    pollAfter(doc, 300.msecs);
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+
+    doc.giveUp(); // lost from now on, as a file whose disk is gone
+    doc.dispatchEvents();
+    const ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Failed,
+        "no pass comes: not left building");
+    assert(doc.state.sourceLost && doc.state.error.empty, "lost, not failed");
+}
+
 @("LogDocument: a slow stream of DLT without storage header is told by its first message")
 unittest
 {
@@ -2760,7 +3247,7 @@ unittest
     write(path, "");
     scope (exit)
         remove(path);
-    auto doc = openWithTestClock(path, FormatChoice("logcat"), true);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), ChoiceOrigin.picked);
     waitIdle(doc);
 
     size_t wanted;
@@ -2784,7 +3271,7 @@ unittest
     write(path, "");
     scope (exit)
         remove(path);
-    auto doc = openWithTestClock(path, FormatChoice("dlt"), true);
+    auto doc = openWithTestClock(path, FormatChoice("dlt"), ChoiceOrigin.picked);
     waitIdle(doc);
     assert(doc.formatChoice == FormatChoice("dlt", DltDetector.Variant.storageHeader), "no byte tells another yet");
 
@@ -2908,7 +3395,7 @@ unittest
     write(path, "");
     scope (exit)
         remove(path);
-    auto doc = openWithTestClock(path, FormatChoice("logcat"), true);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), ChoiceOrigin.picked);
     waitIdle(doc);
     const picked = doc.formatChoice;
 
@@ -2958,6 +3445,126 @@ unittest
     assert(log.count("BuildSearchIndex started") == 2, "both searches must start");
     assert(log[$ - 1] == "BuildSearchIndex Completed");
     assert(doc.searchView.itemsCount == messageCount, "the result must be the latest search's");
+}
+
+@("LogDocument.filterAnew: the views anew in one request with the anchors, filtered as asked and searched no more; nothing to do, nothing runs")
+unittest
+{
+    import std.algorithm : canFind, count;
+    import std.conv : to;
+    import std.file : remove;
+
+    auto path = writeTestDlt("dlt_document_filter_anew.dlt", 1000);
+    scope (exit)
+        remove(path);
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    string[] log;
+    doc.events.subscribe((const OperationStarted e) { log ~= e.operation.to!string ~ " started"; });
+    doc.events.subscribe((const OperationFinished e) { log ~= e.operation.to!string ~ " " ~ e.result.to!string; });
+    dispatchUntil(doc, () => views.mainReady);
+
+    log = null;
+    assert(!doc.filterAnew(null, null), "the main view is not built anew");
+    doc.dispatchEvents();
+    assert(log.length == 0 && !doc.passRunning, "neither filtered nor searched, no anchor: " ~ log.to!string);
+
+    assert(!doc.filterAnew(null, [5]));
+    dispatchUntil(doc, () => !doc.passRunning && doc.searchView.itemsCount == 1);
+    assert(log.length == 0 && doc.searchView.itemsCount == 1, "a new anchor listed with no operation told: " ~ log.to!string);
+    assert(!doc.filterAnew(null, [5]) && !doc.passRunning, "the anchors it has: nothing runs");
+
+    doc.applySearchFilter(new ConstFilter(true));
+    dispatchUntil(doc, () => log.canFind("BuildSearchIndex Completed"));
+    log = null;
+    assert(!doc.filterAnew(null, [7]));
+    dispatchUntil(doc, () => log.canFind("BuildSearchIndex Completed"));
+    assert(doc.searchFilter is null && !log.canFind("BuildFilterIndex started"), "the search goes alone: " ~ log.to!string);
+    assert(log.count("BuildSearchIndex started") == 1, "the search of before isn't run again first: " ~ log.to!string);
+    assert(doc.searchView.itemsCount == 2, "the anchors listed");
+
+    doc.applyViewFilter(new ConstFilter(false)); // hides every record but the anchored
+    doc.applySearchFilter(new ConstFilter(true));
+    dispatchUntil(doc, () => !doc.passRunning && log.canFind("BuildFilterIndex Completed"));
+    assert(doc.mainView.itemsCount == 2);
+    log = null;
+    assert(doc.filterAnew(null, null), "the filter of before goes");
+    dispatchUntil(doc, () => log.canFind("BuildFilterIndex Completed") && !doc.passRunning);
+    assert(doc.searchFilter is null, "the search is not repeated over the view filtered anew");
+    assert(!log.canFind("BuildSearchIndex started"), "the filter lists the anchors: no search told: " ~ log.to!string);
+    assert(doc.searchView.itemsCount == 2);
+    assert(doc.mainView.itemsCount == 1000);
+}
+
+@("LogDocument.filterAnew: anchors that don't fit list nothing anew")
+unittest
+{
+    import std.file : remove;
+
+    auto path = writeTestDlt("dlt_document_filter_anew_full.dlt", 100);
+    scope (exit)
+        remove(path);
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    size_t[] full;
+    foreach (i; 0 .. Anchors.MaxAnchors)
+        full ~= i;
+    doc.importAnchors(full);
+    dispatchUntil(doc, () => !doc.passRunning);
+    assert(!doc.filterAnew(null, [50, 60]));
+    assert(!doc.passRunning && doc.exportAnchors.length == Anchors.MaxAnchors, "full: none added, nothing runs");
+}
+
+@("LogDocument.filterAnew: a search cancelled, or a filter, left its view stopped: built anew")
+unittest
+{
+    import std.algorithm : canFind;
+    import std.conv : to;
+    import std.file : remove;
+
+    auto path = writeTestDlt("dlt_document_filter_anew_stopped.dlt", 2000);
+    scope (exit)
+        remove(path);
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    auto views = new Views(doc);
+    string[] log;
+    doc.events.subscribe((const OperationStarted e) { log ~= e.operation.to!string ~ " started"; });
+    doc.events.subscribe((const OperationFinished e) { log ~= e.operation.to!string ~ " " ~ e.result.to!string; });
+    dispatchUntil(doc, () => views.mainReady);
+    doc.importAnchors([3]);
+    dispatchUntil(doc, () => !doc.passRunning);
+
+    // Each pass is held at its gate till the cancel is asked: it can't end before
+    auto search = new GateFilter(1000);
+    doc.applySearchFilter(search);
+    dispatchUntil(doc, () => search.reached);
+    assert(doc.requestCancel(Document.Operation.BuildSearchIndex));
+    search.open();
+    dispatchUntil(doc, () => log.canFind("BuildSearchIndex Cancelled") && !doc.passRunning);
+    assert(doc.searchFilter is null && doc.searchView.itemsCount == 0, "cancelled: nothing listed");
+    log = null;
+    assert(!doc.filterAnew(null, null));
+    dispatchUntil(doc, () => !doc.passRunning && doc.searchView.itemsCount == 1);
+    assert(doc.searchView.itemsCount == 1, "listed anew, the anchor");
+    assert(!log.canFind("BuildSearchIndex started"), "it only grows: no search told: " ~ log.to!string);
+
+    auto filter = new GateFilter(1000);
+    doc.applyViewFilter(filter);
+    dispatchUntil(doc, () => filter.reached);
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex));
+    filter.open();
+    dispatchUntil(doc, () => log.canFind("BuildFilterIndex Cancelled") && !doc.passRunning);
+    log = null;
+    assert(doc.filterAnew(null, null), "built anew");
+    dispatchUntil(doc, () => log.canFind("BuildFilterIndex Completed") && !doc.passRunning);
+    assert(doc.mainView.itemsCount == 2000);
 }
 
 @("LogDocument: requestCancel stops a running search")
@@ -3149,11 +3756,11 @@ version (unittest)
     /// Waits until no pass runs and the end of its operations was told
     private void waitIdle(LogDocument doc)
     {
-        dispatchUntil(doc, () => !doc._passRunning);
+        dispatchUntil(doc, () => !doc.passRunning);
         // The end of a pass is told by the document: delivered by the next
         // dispatch, where a pass that goes on may start
         doc.dispatchEvents();
-        dispatchUntil(doc, () => !doc._passRunning);
+        dispatchUntil(doc, () => !doc.passRunning);
         doc.dispatchEvents();
     }
 
@@ -3414,7 +4021,7 @@ version (unittest) private
         gate = new GateFilter(held);
         doc.applySearchFilter(gate);
         dispatchUntil(doc, () => gate.reached);
-        assert(gate.reached && doc._passRunning, "the search runs");
+        assert(gate.reached && doc.passRunning, "the search runs");
         return doc;
     }
 
@@ -3993,6 +4600,7 @@ unittest
 
     const list = doc.attachments();
     assert(list.length == 3);
+    assert(doc.state.attachments == 3, "counted without naming them");
     assert(list[0].id == 0 && list[0].name == "a.bin" && list[0].date == "today" && list[0].size == 7);
     assert(list[0].packets == 3 && list[0].inTurn == 3 && list[0].record == 1);
     assert(list[0].state == AttachmentState.complete);
@@ -4546,10 +5154,97 @@ unittest
     gate.open();
     dispatchUntil(doc, () => views.main == Views.State.Failed);
     doc.dispatchEvents();
+    assert(views.main == Views.State.Failed, "the filter the pass stopped in is over: the file can't be read");
     assert(doc.format is before, "lost: nothing to decode");
     assert(doc.formatChoice.descriptions == "/fibex/ecu.xml", "a Retry opens it with the FIBEX");
     assert(doc.descriptions.taken == "/fibex/ecu.xml", "told as the choice");
     assert(replaced == [FormatReplaced(false)], "told: the choice changed, the records not decoded anew");
+}
+
+@("LogDocument: a file lost while the pass stops for a filter asked fails the filter it stopped")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(testDlt(3));
+    auto doc = new LogDocument(source, new DltFormat());
+    scope (exit)
+        destroy(doc);
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    auto gate = new GateFilter(0);
+    doc.applyViewFilter(gate);
+    dispatchUntil(doc, () => gate.reached);
+
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    doc.applyViewFilter(new ConstFilter(true)); // waits for the pass
+    source.isLost = true;
+    gate.open();
+    dispatchUntil(doc, () => views.main != Views.State.Building);
+
+    assert(views.main == Views.State.Failed, "no pass runs again: the filter is over");
+    assert(finished.length == 1 && finished[0].operation == Document.Operation.BuildFilterIndex
+        && finished[0].error == LogIndex.sourceLostText(), "told why");
+    assert(doc.state.sourceLost && doc.state.error.empty, "lost, not failed: a tab may join it and retry");
+}
+
+@("LogDocument: a filter cancelled and then its file lost stays cancelled")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(testDlt(3));
+    auto doc = new LogDocument(source, new DltFormat());
+    scope (exit)
+        destroy(doc);
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    auto gate = new GateFilter(0);
+    doc.applyViewFilter(gate);
+    dispatchUntil(doc, () => gate.reached);
+
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex));
+    source.isLost = true;
+    gate.open();
+    dispatchUntil(doc, () => finished.length > 0);
+    doc.dispatchEvents();
+
+    assert(finished == [OperationFinished(Document.Operation.BuildFilterIndex,
+        OperationFinished.Result.Cancelled, UiText.init, finished[0].elapsed)], "as the user asked, once");
+    assert(views.main == Views.State.NotReady);
+}
+
+@("LogDocument: a stream lost while the pass stops for a filter asked says the stream")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(1 << 16); // not ended
+    source.write(cast(string) testDlt(3));
+    auto doc = new LogDocument(source, new DltFormat());
+    scope (exit)
+        destroy(doc);
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    auto gate = new GateFilter(0);
+    doc.applyViewFilter(gate);
+    dispatchUntil(doc, () => gate.reached);
+
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    doc.applyViewFilter(new ConstFilter(true)); // waits for the pass
+    source.isLost = true;
+    gate.open();
+    dispatchUntil(doc, () => views.main != Views.State.Building);
+
+    import std.algorithm : canFind;
+
+    assert(views.main == Views.State.Failed);
+    assert(finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex
+        && e.error == LogIndex.sourceLostText(true)), "told as of a stream");
 }
 
 @("LogDocument: descriptions of a choice whose format takes none are dropped")
@@ -4586,81 +5281,7 @@ unittest
 
 version (unittest)
 {
-    //! Bytes in memory written in parts, which keep only some of them (RingSource): its limit is
-    //! set by the test (0 at first: every one), its head is what it was told to release
-    private final class RingMemory : ByteSource, RingSource
-    {
-        override bool isStream() const pure nothrow @nogc => true;
-
-        private ubyte[] _room;
-        private shared size_t _length;
-        shared size_t head; // released
-        shared size_t ringLimit; // limit()
-        shared bool stopped; // told to take no more
-        shared bool isLost;
-
-        //! @param head - released before: the bytes before it are zeros, a capture whose head went
-        this(size_t room, size_t head = 0)
-        {
-            _room = new ubyte[room];
-            _length = head;
-            this.head = head;
-        }
-
-        void write(const(ubyte)[] bytes)
-        {
-            import core.atomic : atomicLoad, atomicStore;
-
-            const length = atomicLoad(_length);
-            _room[length .. length + bytes.length] = bytes;
-            atomicStore(_length, length + bytes.length);
-        }
-
-        override const(ubyte)[] data() const pure nothrow @nogc
-        {
-            import core.atomic : atomicLoad;
-
-            return _room[0 .. atomicLoad(_length)];
-        }
-
-        override State state() const nothrow @nogc
-        {
-            import core.atomic : atomicLoad;
-
-            const lost = atomicLoad(isLost);
-            const ended = atomicLoad(stopped);
-            auto state = State(data.length, ended ? Flow.ended : Flow.expectsMore,
-                lost || ended ? Link.disconnected : Link.online, lost);
-            state.head = atomicLoad(head);
-            return state;
-        }
-
-        override void close() nothrow @nogc
-        {
-        }
-
-        override size_t limit() const nothrow @nogc
-        {
-            import core.atomic : atomicLoad;
-
-            return atomicLoad(ringLimit);
-        }
-
-        override void release(size_t head) nothrow @nogc
-        {
-            import core.atomic : atomicLoad, atomicStore;
-
-            if (head > atomicLoad(this.head))
-                atomicStore(this.head, head);
-        }
-
-        override void stopTaking() nothrow
-        {
-            import core.atomic : atomicStore;
-
-            atomicStore(stopped, true);
-        }
-    }
+    import domain.index.test_store : RingMemory;
 
     //! Lines of 9 bytes, the n-th one at 9 * n: "%08d\n" of `from` on
     private const(ubyte)[] numberedLines(size_t from, size_t count)
@@ -4721,9 +5342,7 @@ version (unittest)
     {
         import formats.plain_text : PlainTextFormat;
 
-        auto doc = new LogDocument(ring, new PlainTextFormat());
-        doc._trimPortion = 1;
-        return doc;
+        return new LogDocument(ring, new PlainTextFormat(), 1);
     }
 }
 
@@ -4761,6 +5380,40 @@ unittest
     doc.dispatchEvents();
     doc.dispatchEvents();
     assert(doc._index.firstMessage == 4 && ring.head == 36, "the lease is gone");
+}
+
+@("LogDocument: a lease keeping the head of a stream that outgrew its limit by much is asked for its room")
+unittest
+{
+    import core.atomic : atomicStore;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12)); // 108 bytes
+    auto doc = ringDocument(ring);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    {
+        auto lease = doc.leaseRecords();
+        atomicStore(ring.ringLimit, 105); // over it by 3 bytes: not by much for a portion of 1
+        doc.dispatchEvents();
+        doc.dispatchEvents();
+        assert(!lease.records.yields && doc._index.firstMessage == 0);
+        atomicStore(ring.ringLimit, 90);
+        doc.dispatchEvents();
+        doc.dispatchEvents();
+        assert(lease.records.yields && doc._index.firstMessage == 0, "asked; nothing goes while it is held");
+        auto later = doc.leaseRecords();
+        assert(later.records.first == 2 && !later.records.yields, "past what is to go");
+        ring.write(numberedLines(12, 2));
+        waitIdle(doc);
+        doc.dispatchEvents();
+        doc.dispatchEvents();
+        assert(!later.records.yields, "the stream grew on: the first lease still keeps the head");
+    }
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc._index.firstMessage == 4, "let go: the head goes");
 }
 
 @("LogDocument: a trim is told in the round it is made: the tables don't draw the rows gone meanwhile")
@@ -4831,7 +5484,7 @@ unittest
     scope (exit)
         held.open(); // a failed test must not leave the worker held
     doc.applyViewFilter(held);
-    assert(doc._passRunning);
+    assert(doc.passRunning);
     atomicStore(ring.ringLimit, 9); // outgrown by far: the pass stops for a trim
     doc.dispatchEvents();
     held.open();
@@ -4853,8 +5506,7 @@ unittest
 
     auto ring = new RingMemory(1024);
     ring.write(numberedLines(0, 30)); // 270 bytes of no storage header
-    auto doc = new LogDocument(ring, new DltFormat());
-    doc._trimPortion = 1;
+    auto doc = new LogDocument(ring, new DltFormat(), 1);
     scope (exit)
         doc.destroy();
     size_t trimmed;
@@ -4909,7 +5561,7 @@ unittest
     auto source = new MemorySource(64);
     source.write("one\ntwo\n");
     source.uncounted = 8; // in the mapping, not counted: a write under way
-    auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, false);
+    auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, ChoiceOrigin.given);
     scope (exit)
         doc.destroy();
     assert(doc.formatTentative, "no byte told the format");
@@ -4933,6 +5585,65 @@ unittest
     doc.events.subscribe((const OperationFinished e) { finished = e; done = true; });
     dispatchUntil(doc, () => done);
     assert(finished.error == LogIndex.sourceLostText(true));
+}
+
+@("LogDocument: a file being made lost while the pass that caught up waits to be told fails its load")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new MemorySource(1024);
+    source.filling = true; // its load goes on after a pass caught up, till it ended
+    source.write("one\ntwo\n");
+    auto doc = new LogDocument(source, new PlainTextFormat());
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc._loading && doc.messageCount == 2, "caught up, still loading");
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+
+    // A pass that caught up ended on its thread, its PassFinished not dispatched yet, and the
+    // stream is lost in between: the loss is seen first, with the pass still counted as running
+    doc._pass = LogDocument.PassKind.views;
+    source.isLost = true;
+    doc.dispatchEvents();
+    doc.passFinished(PassFinished(OperationFinished.Result.Completed));
+    doc.dispatchEvents();
+
+    assert(finished.length == 1 && finished[0].operation == Document.Operation.BuildOffsetIndex
+        && finished[0].result == OperationFinished.Result.Failed
+        && finished[0].error == LogIndex.sourceLostText(doc._index.isStream), "no pass comes: the load is over");
+}
+
+@("LogDocument: a filter waiting for the first bytes of a stream fails when the stream is lost")
+unittest
+{
+    import core.time : msecs;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
+
+    auto source = new MemorySource(1024);
+    auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, ChoiceOrigin.given);
+    scope (exit)
+        doc.destroy();
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    waitIdle(doc);
+    OperationFinished[] finished;
+    doc.events.subscribe((const OperationFinished e) { finished ~= e; });
+    source.write("one\ntwo\nthree\n");
+    pollAfter(doc, LogDocument.pollInterval); // the first bytes: more may tell
+    assert(doc.messageCount == 0, "not split yet");
+    doc.applyViewFilter(new ConstFilter(true));
+    doc.dispatchEvents();
+    assert(!finished.canFind!(e => e.operation == Document.Operation.BuildFilterIndex), "put off");
+
+    source.isLost = true; // seen by the store, as a disk gone
+    doc.dispatchEvents();
+    const ends = finished.filter!(e => e.operation == Document.Operation.BuildFilterIndex).array;
+    assert(ends.length == 1 && ends[0].result == OperationFinished.Result.Failed
+        && ends[0].error == LogIndex.sourceLostText(true), "no pass comes: not left building");
 }
 
 @("LogDocument: a stream whose document trims no more takes no more bytes")
@@ -4980,8 +5691,7 @@ unittest
     data ~= buildDltMessage();
     auto ring = new RingMemory(data.length);
     ring.write(data);
-    auto doc = new LogDocument(ring, detectFormat("x.dlt", data));
-    doc._trimPortion = 1;
+    auto doc = new LogDocument(ring, detectFormat("x.dlt", data), 1);
     scope (exit)
         doc.destroy();
     size_t changed;
@@ -4997,6 +5707,92 @@ unittest
     assert(changed == 1, "the transfer went with its records");
 }
 
+@("LogDocument: two documents read one capture, its head goes as far as both trimmed")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import formats.plain_text : PlainTextFormat;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12));
+    auto first = new SharedSource(ring);
+    auto one = new LogDocument(first, new PlainTextFormat(), 1);
+    scope (exit)
+        one.destroy();
+    auto other = new LogDocument(first.another(), new PlainTextFormat(), 1);
+    scope (exit)
+        other.destroy();
+    waitIdle(one);
+    waitIdle(other);
+
+    atomicStore(ring.ringLimit, 90);
+    one.dispatchEvents();
+    one.dispatchEvents();
+    assert(one._index.firstMessage == 2, "each trims its own log");
+    assert(atomicLoad(ring.head) == 0, "the other reads it from the start still");
+    other.dispatchEvents();
+    other.dispatchEvents();
+    assert(other._index.firstMessage == 2);
+    assert(atomicLoad(ring.head) == one._index.ringRoom.head, "both let it go");
+    assert(atomicLoad(ring.head) > 0);
+}
+
+@("LogDocument: a document that stopped its capture follows the head of the one beside it that takes on")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import formats.plain_text : PlainTextFormat;
+
+    auto ring = new RingMemory(1024);
+    ring.write(numberedLines(0, 12)); // 108 bytes
+    auto first = new SharedSource(ring);
+    auto one = new LogDocument(first, new PlainTextFormat(), 1);
+    scope (exit)
+        one.destroy();
+    auto other = new LogDocument(first.another(), new PlainTextFormat(), 1);
+    scope (exit)
+        other.destroy();
+    size_t trimmed;
+    one.events.subscribe((const HeadTrimmed e) { ++trimmed; });
+    waitIdle(one);
+    waitIdle(other);
+    assert(one.setAnchor(1, true));
+    const error = uiText("the operation was terminated unexpectedly");
+    one.passFinished(PassFinished(OperationFinished.Result.Failed, error));
+    assert(one._failed && !atomicLoad(ring.stopped), "the other takes on");
+
+    void trimBoth()
+    {
+        foreach (i; 0 .. 2)
+        {
+            other.dispatchEvents();
+            one.dispatchEvents();
+        }
+    }
+
+    {
+        auto lease = one.leaseRecords();
+        ring.write(numberedLines(12, 12)); // lines it never split
+        waitIdle(other);
+        atomicStore(ring.ringLimit, 90);
+        trimBoth();
+        assert(other._index.firstMessage > 12, "past what the first one split");
+        assert(one._index.firstMessage == 0 && atomicLoad(ring.head) == 0 && trimmed == 0, "its lease keeps the head");
+        assert(lease.records.yields, "asked for its room: the capture outgrew the limit by much");
+    }
+    trimBoth();
+    assert(one._index.firstMessage == 12 && one.messageCount == 12, "every record it had is gone");
+    assert(trimmed == 1 && one.exportAnchors.length == 0, "told, the anchor went with its record");
+    assert(atomicLoad(ring.head) == other._index.ringRoom.head && one._index.ringRoom.head == atomicLoad(ring.head),
+        "the head goes as far as the one that takes on");
+
+    other.giveUp(); // nobody follows the capture: neither trims
+    const head = atomicLoad(ring.head);
+    atomicStore(ring.ringLimit, 9);
+    trimBoth();
+    assert(atomicLoad(ring.stopped) && atomicLoad(ring.head) == head);
+}
+
 @("LogDocument: the format of a capture whose head went is told by its live bytes, its records numbered from 0")
 unittest
 {
@@ -5005,7 +5801,7 @@ unittest
     // What went with the head reads as zeros: a format told by them would be no text
     auto ring = new RingMemory(1024, 18);
     ring.write(cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n");
-    auto doc = new LogDocument("tcp://h:1", new SharedSource(ring), FormatChoice.init, false);
+    auto doc = new LogDocument("tcp://h:1", new SharedSource(ring), FormatChoice.init, ChoiceOrigin.given);
     scope (exit)
         doc.destroy();
     waitIdle(doc);
@@ -5053,4 +5849,122 @@ unittest
     // What a pass that can't take the source to its end tells (a store that can't append, say)
     doc.passFinished(PassFinished(OperationFinished.Result.Failed, uiText("the operation was terminated unexpectedly")));
     assert(doc._failed && ring.stopped, "nobody trims it any more");
+}
+
+@("LogDocument.wantTimeSummary: the summary is built by a pass of its own after the load, no operation told, and as the log grows")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import std.format : format;
+
+    string canLines(size_t from, size_t count)
+    {
+        string text;
+        foreach (i; from .. from + count)
+            text ~= format!"(%s.000000) can0 123#00\n"(i);
+        return text;
+    }
+
+    size_t timeBlocks(LogDocument doc) => doc.leaseRecords.records.timeBlocks.length;
+
+    auto source = new MemorySource(1 << 20);
+    source.stream = false; // a file being written: a stream has no time summary
+    source.write(canLines(1, 2 * 4096 + 5)); // the blocks of the summary are 4096 records
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc);
+    assert(timeBlocks(doc) == 0, "not asked: none");
+
+    Document.Operation[] started;
+    doc.events.subscribe((const OperationStarted e) { started ~= e.operation; });
+    doc.wantTimeSummary();
+    dispatchUntil(doc, () => timeBlocks(doc) == 2);
+    assert(timeBlocks(doc) == 2);
+    waitIdle(doc);
+    assert(started.length == 0, "no operation of the user");
+    assert(views.mainReady);
+
+    source.write(canLines(10_000, 4096));
+    dispatchUntil(doc, () => timeBlocks(doc) == 3);
+    assert(timeBlocks(doc) == 3 && doc.messageCount == 3 * 4096 + 5);
+}
+
+version (unittest)
+{
+    //! `count` lines of candump from the second `from` on, one a second: a Time column
+    private string canLines(size_t from, size_t count)
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; from .. from + count)
+            text ~= format!"(%s.000000) can0 123#00\n"(i);
+        return text;
+    }
+}
+
+@("LogDocument.wantTimeSummary: asked while a pass runs, the index is told once it ends")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto source = new MemorySource(1 << 20);
+    source.stream = false; // a file being written: a stream has no time summary
+    source.write(canLines(1, 2 * 4096 + 5));
+    auto doc = new LogDocument(source, new CandumpFormat());
+    assert(doc.passRunning, "the load runs: its end is told by a dispatch");
+    doc.wantTimeSummary();
+    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == 2);
+    assert(doc.leaseRecords.records.timeBlocks.length == 2);
+}
+
+@("LogDocument.wantTimeSummary: a pass of the time summary waits for a poll due, which goes first")
+unittest
+{
+    import core.time : seconds;
+    import formats.can.candump : CandumpFormat;
+
+    auto source = new MemorySource(1 << 20);
+    source.stream = false; // a file being written: a stream has no time summary
+    source.write(canLines(1, 2 * 4096 + 5));
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc);
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    testNow += 10.seconds; // a poll is due
+    doc.wantTimeSummary();
+    assert(!doc.passRunning, "the poll first");
+    doc.dispatchEvents(); // polls, then starts the pass of the summary
+    assert(doc._polledAt == testNow);
+    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == 2);
+    assert(doc.leaseRecords.records.timeBlocks.length == 2);
+}
+
+@("LogDocument.wantTimeSummary: a poll due while the pass of the summary runs over a source still written: the new bytes come, the summary is whole after")
+unittest
+{
+    import core.time : seconds;
+    import formats.can.candump : CandumpFormat;
+
+    enum blocks = 40; // a pass long enough to be met running; the end state holds if it isn't
+    auto source = new MemorySource(1 << 24);
+    source.stream = false; // a file being written: a stream has no time summary
+    source.write(canLines(1, blocks * 4096));
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc);
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    doc.wantTimeSummary(); // the pass of the summary starts at once
+    source.write(canLines(1_000_000, 4096));
+    testNow += 10.seconds; // a poll is due: the pass, if it still runs, gives way to the new bytes
+    doc.dispatchEvents();
+    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == blocks + 1);
+    waitIdle(doc);
+    assert(doc.messageCount == (blocks + 1) * 4096);
+    assert(doc.leaseRecords.records.timeBlocks.length == blocks + 1, "the blocks of the old bytes and of the new");
 }

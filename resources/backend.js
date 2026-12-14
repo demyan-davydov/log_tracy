@@ -53,6 +53,61 @@ export const columnSettings = () => parsed(xcall("getColumnSettings"), null);
 // The layouts the Settings dialog closed with: { format id: [{ id, visible }] }
 export const setColumnLayouts = layouts => xcall("setColumnLayouts", JSON.stringify(layouts));
 
+// ── The MCP server ───────────────────────────────────────────────────────────
+
+// The MCP section of Settings: { enabled, port, token, agentThreads ("half",
+// "max" or a number), agentPriority ("low", "normal"), agentFullSpeed, state:
+// { enabled, running, port, sessions, error } }, null if none
+export const mcpSettings = () => parsed(xcall("getMcpSettings"), null);
+// The commands that connect Claude Code with `port` and `token` (saved or
+// not): { stdio, http }; Settings shows only stdio for now
+export const mcpConnect = (port, token) => parsed(xcall("getMcpConnect", port, token), {});
+// Why the server can't listen on `port`, "" if it can. Unused for now: Settings
+// shows no port
+export const checkMcpPort = port => message(xcall("checkMcpPort", port));
+// A new token, kept only once the settings are saved. Unused for now: Settings shows no
+// token (HTTP clients aren't offered)
+export const newMcpToken = () => message(xcall("newMcpToken"));
+// The MCP section the Settings dialog closed with, as mcpSettings() gives it
+// (without state): the server restarts only if needed
+export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify(settings));
+// The MCP Server page: { state: { enabled, running, port, sessions (going
+// on), error }, settings (as mcpSettings(), without the token and state),
+// logs: [{ id, path, investigations
+// (the names of those that hold it) }] (those the investigations of the server
+// hold), investigations: { investigations: [{ name, goal, created, lastCallBy,
+// lastCallAt, running, closing }], closed: [{ name, goal, by ("model", "idle",
+// "sessionEnded", "user"), when }], clients: [{ client, lastCall }] } (times in
+// ms since 1970) }, null if none. onMcpChanged() tells when it changed
+export const mcpState = () => parsed(xcall("getMcpState"), null);
+// The findings of the MCP server, of every session: [{ id, path, name (as its
+// tab's), records: [[first, last]], count, comment, jump ("tab", "open",
+// "formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed":
+// where it leads now), firstRecord (the first left of the stream it leads to,
+// else 0), investigation ("" if none given), addedBy ("" if unnamed), added
+// (ms since 1970) }]. The file of each is looked at: asked while the page is
+// shown only
+export const mcpFindings = () => parsed(xcall("getMcpFindings"), []);
+// The journal of the calls of the MCP server, of every client: [{ id, tool,
+// client, investigation, investigationStep, arguments, code, started (ms since
+// 1970), took (ms), state ("running", "done", "failed", "cancelled"), error,
+// task ("none", "running", "waiting", "fetched"), keptUntil (ms, of "waiting") }]
+// (the oldest first). Hundreds of KB: asked while the page is shown only
+export const mcpJournal = () => parsed(xcall("getMcpJournal"), []);
+// Closes the MCP investigation `name` as the user asks: its programs stop;
+// onMcpChanged() tells once it is closed. false while no server runs
+export const closeMcpInvestigation = name => !!xcall("closeMcpInvestigation", name);
+// The state of the app (the tabs, their filters, search and rows selected) is
+// shared with the AI clients while `on`: on from the start, never saved, no
+// switch on the page (docs/backlog.md); onMcpChanged() tells the state
+// ("sharing") once changed
+export const setMcpSharing = on => xcall("setMcpSharing", !!on);
+// Goes to the finding `id` of the MCP server: { docId, record, last }:
+// the document whose tab now shows its log (opened in the finding's format if no
+// tab had it) and the first range of its records left (record..last), { refused } (a jump of mcpFindings, or "gone") or { failure:
+// { path, error } } as openFile()
+export const goToMcpFinding = id => parsed(xcall("goToMcpFinding", id), { refused: "gone" });
+
 // ── Files and tabs ───────────────────────────────────────────────────────────
 
 // The recent files, the newest first: [{ path, name, dir, stream, fields (of a stream), exists,
@@ -94,8 +149,13 @@ export const cancelArchive = path => { xcall("cancelArchive", path); };
 // Reopens a lost file in the same tab: why it can't be, "" if it was reopened
 export const retryDocument = docId => message(xcall("retryDocument", docId));
 // Opens the file of a document anew in its tab in the format `formatId` (formats()), detected
-// again if "": why it can't be, "" if it was (the tab is then reset: DocumentPane.reopened)
-export const reopenAs = (docId, formatId) => message(xcall("reopenAs", docId, formatId));
+// again if "": { docId } the tab shows then (another one if the records are others: the panel moves
+// to it, DocumentPane.retarget; the tab is reset either way: DocumentPane.reopened), or { error }:
+// why it can't be
+export const reopenAs = (docId, formatId) => {
+    const result = xcall("reopenAs", docId, formatId);
+    return typeof result === "number" ? { docId: result } : { error: message(result) };
+};
 // The formats a log can be opened as by hand: [{ id, name, shortName }]
 export const formats = () => parsed(xcall("getFormats"), []);
 // Takes the documents on while a modal dialog holds the loop of the window (modal-processing.js):

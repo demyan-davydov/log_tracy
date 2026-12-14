@@ -1,0 +1,634 @@
+//! The values of a program that are not record sets nor conditions: a time (Time: UTC as far
+//! as its log can tell it, milliseconds in arithmetic), a record (Record), a table (Table),
+//! windows of time (TimeWindows) and spans (SpanSet: their methods in script_spans), and the
+//! methods of a record set that give some of them (firstTimeUtc, firstBootTimeMs, at,
+//! materialize); and what an argument is read as: a time (momentOf, bootNsOf), a length of time
+//! (durationOf), columns (columnsOf), the key of groupBy, blocks and gapRuns (keyOf, regexKeyOf,
+//! extract's too); how its values are written out by JSON.stringify (toJSON: a time as UTC text, a
+//! record as its log and number, a value of many records refused); and the time since boot by a
+//! column of a log other than its axis (bootColumnOf, bootRange: the timestamp of DLT). Their calls
+//! go through the adapter of script_api (guarded) like the others.
+module log_script.script_kinds;
+
+import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.computed_records : ComputedRecords;
+import log_algebra.core_error : badArgument;
+import log_algebra.key : Key;
+import log_algebra.spans : SpanSet;
+import log_algebra.table : Table;
+import log_algebra.time_windows : TimeWindows;
+import log_algebra.value : Elapsed, milliseconds, Moment, RecordRef;
+import log_algebra.log_ref : LogRef;
+import log_algebra.record_node : RecordNode;
+import log_script.script_api : checkPredicate, force, recordAt, clockNow, guarded, hold, JsRecords, plain, plainNull, position,
+    ScriptRun, textOf;
+import quickjs_ng;
+import std.typecons : Nullable;
+import utils.portable_regex : PortableRegex;
+
+//! A time of a program: UTC, as far as its log can tell it (firstTimeUtc); milliseconds in arithmetic
+package struct JsMoment
+{
+    Caveated!Moment time;
+}
+
+//! A record of a program: set.at(k)
+package struct JsRecord
+{
+    Caveated!RecordRef record;
+}
+
+//! A table of a program: set.materialize(columns)
+package struct JsTable
+{
+    Caveated!Table table;
+}
+
+//! Windows of time of a program: set.around(before, after), timeWindow(from, to)
+package struct JsWindows
+{
+    Caveated!TimeWindows windows;
+}
+
+//! A set of spans of a program (log_algebra/spans)
+package struct JsSpans
+{
+    Caveated!SpanSet spans;
+}
+
+package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return guarded(context, "at", (ref ScriptRun run) {
+        enum usage = "set.at(0): the first record of the set";
+        if (args.length != 1)
+            throw badArgument("at", "it takes a position", usage);
+        return record(context, run, recordAt(run, self.node, position(args[0], "at", "a position", usage), "at"));
+    });
+}
+
+package Value firstTimeUtcMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return utcTime(context, self, args, "firstTimeUtc", true);
+}
+
+package Value lastTimeUtcMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return utcTime(context, self, args, "lastTimeUtc", false);
+}
+
+// The time of the first or the last record of a set with one, UTC as far as its log can tell it:
+// null for a log whose time is since boot alone (bootTime)
+private Value utcTime(ref Context context, ref JsRecords self, scope Value[] args, string op, bool first)
+{
+    return guarded(context, op, (ref ScriptRun run) {
+        noArguments(args, op);
+        const set = force(run, self.node, op);
+        if (clockNow(run, self.node.log).bootTimeOnly)
+            return plainNull(context, run, set.caveats);
+        auto time = edgeTime(run, set, first);
+        if (time.value.isNull)
+            return plainNull(context, run, time.caveats);
+        return run.classes.moment.wrap(context, JsMoment(Caveated!Moment(time.value.get, time.caveats)));
+    });
+}
+
+package Value firstBootTimeMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return bootTime(context, self, args, "firstBootTimeMs", true);
+}
+
+package Value lastBootTimeMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return bootTime(context, self, args, "lastBootTimeMs", false);
+}
+
+// The time since boot of the first or the last record of a set with one, in milliseconds: on the
+// axis of a log whose time is since boot (dmesg), else by its column of a time since boot (the
+// timestamp of DLT, log_core/column_lookup.bootDurationColumn); null for a log of neither
+private Value bootTime(ref Context context, ref JsRecords self, scope Value[] args, string op, bool first)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_core.log_message : TimeKind;
+
+    return guarded(context, op, (ref ScriptRun run) {
+        noArguments(args, op);
+        const clock = clockNow(run, self.node.log);
+        if (clock.reading == TimeKind.SinceBoot)
+        {
+            auto time = edgeTime(run, force(run, self.node, op), first);
+            if (time.value.isNull)
+                return plainNull(context, run, time.caveats);
+            return plain(context, run, milliseconds(clock.ofAxis(time.value.get.ns)), time.caveats);
+        }
+        const column = bootColumnOf(run, self.node.log, op);
+        if (column is null)
+            return plainNull(context, run, force(run, self.node, op).caveats);
+        auto edge = bootEdge(run, self.node, column, first, op);
+        if (edge.value.isNull)
+            return plainNull(context, run, edge.caveats);
+        return plain(context, run, milliseconds(edge.value.get), edge.caveats);
+    });
+}
+
+// The id of the column of the time since boot of the log of `set` other than its axis (the
+// timestamp of DLT: a duration since boot); null if it has none
+package string bootColumnOf(ref ScriptRun run, const LogRef log, string op)
+{
+    import log_core.column_lookup : bootDurationColumn;
+
+    const columns = run.host.logs.outline(log.log, op).columns;
+    const at = bootDurationColumn(columns);
+    return at >= 0 ? columns[at].id : null;
+}
+
+// The records of `set` whose time since boot in the column `column` is in [fromNs, toNs)
+// nanoseconds: those without one left out. Both bounds go up to whole units of the column, so a
+// bound between two units takes in no record outside it
+package RecordNode bootRange(ref ScriptRun run, const RecordNode set, string column, long fromNs, long toNs, string op)
+{
+    import log_algebra.predicate : Predicate;
+    import log_core.condition_values : ModelValue;
+    import std.algorithm : find;
+    import std.format : format;
+
+    const columns = run.host.logs.outline(set.log.log, op).columns;
+    const found = columns.find!(c => c.id == column);
+    const perSecond = found.length && found[0].unitsPerSecond > 0 ? found[0].unitsPerSecond : 1;
+    const unitNs = perSecond >= 1_000_000_000 ? 1 : 1_000_000_000 / perSecond;
+    // A bound of a duration is in seconds: a whole number of units, written exactly
+    static string seconds(long units, long unitNs)
+    {
+        const ns = units * unitNs, size = ns < 0 ? -ns : ns;
+        return format!"%s%d.%09d"(ns < 0 ? "-" : "", size / 1_000_000_000, size % 1_000_000_000);
+    }
+    static long upToUnit(long ns, long unitNs) => ns / unitNs + (ns % unitNs > 0 ? 1 : 0);
+    const fromUnits = upToUnit(fromNs, unitNs), lastUnits = upToUnit(toNs, unitNs) - 1;
+    if (lastUnits < fromUnits) // both within one unit: no record is
+        return RecordNode.slice(set, 0, 0);
+    const p = Predicate.range(column, ModelValue(seconds(fromUnits, unitNs)), ModelValue(seconds(lastUnits, unitNs)));
+    checkPredicate(run, set, p, op);
+    return RecordNode.where(set, p);
+}
+
+// The time since boot in the column `column` of the first or the last record of `set` with one,
+// in nanoseconds: the record found by a scan, its cell read
+private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, const RecordNode set, string column, bool first,
+    string op)
+{
+    import log_algebra.aggregates : materialize;
+    import std.sumtype : match;
+
+    enum long most = long.max / 2; // any time since boot
+    const end = column ~ (first ? "/first" : "/last");
+    auto known = set in run.bootEdges;
+    auto tree = known is null ? null : end in *known;
+    if (tree is null)
+    {
+        const made = RecordNode.slice(bootRange(run, set, column, 0, most, op), 0, 1, !first);
+        run.uses.count(made); // built on `set` as a value of the program would be
+        hold(run, 2 * __traits(classInstanceSize, RecordNode)); // its two nodes live as long as the run
+        run.bootEdges.require(set)[end] = made;
+        tree = end in run.bootEdges[set];
+    }
+    const one = force(run, tree.get, op);
+    if (one.value.numbers.length == 0)
+        return Caveated!(Nullable!long)(Nullable!long.init, one.caveats);
+    const row = materialize(run.host.logs, one, [column], 0, 1);
+    Nullable!long ns;
+    if (row.value.rowCount == 1)
+        row.value.cell(0, 1).match!((long units) { ns = units; }, (_) {});
+    return Caveated!(Nullable!long)(ns, row.caveats);
+}
+
+// The time on the axis of the first or the last record of `set` with one
+private auto edgeTime(ref ScriptRun run, const Caveated!ComputedRecords set, bool first)
+{
+    import log_algebra.aggregates : firstTime, lastTime;
+
+    return first ? firstTime(run.host.logs, set) : lastTime(run.host.logs, set);
+}
+
+// A time UTC of an argument: a time of a set, milliseconds since 1970 UTC or a Date
+package Caveated!Moment momentOf(ref ScriptRun run, ref Value v, string op, string usage)
+{
+    if (v.isNumber)
+        return Caveated!Moment(Moment(nsOf(v.to!double, op, usage)), Caveats.init);
+    if (v.isObject)
+    {
+        auto time = run.classes.moment.tryUnwrap(v);
+        if (!time.isNull)
+            return time.get.time;
+        double ms;
+        if (JS_IsDate(v.raw) && v.tryTo(ms)) // as +date in JS
+            return Caveated!Moment(Moment(nsOf(ms, op, usage)), Caveats.init);
+    }
+    throw badArgument(op, "a time is one of a set (set.firstTimeUtc()), milliseconds since 1970 UTC or a Date", usage);
+}
+
+// A time since boot of an argument, nanoseconds of the log's own time: a number of milliseconds
+package long bootNsOf(ref Value v, string op, string usage)
+{
+    if (v.isNumber)
+        return nsOf(v.to!double, op, usage);
+    throw badArgument(op, "a time since boot is a number of milliseconds (set.firstBootTimeMs())", usage);
+}
+
+// `ms` milliseconds in nanoseconds, the fraction kept. A double holds a time of these years in
+// milliseconds to ~0.24 µs only: the microsecond nearer than half its step is the one it stands
+// for (a time of a log given back as a number: `+w.at(0).to`), a small number stays exact
+package long nsOf(double ms, string op, string usage)
+{
+    import std.math : abs, floor, isFinite, nextUp, round;
+
+    enum limit = double(long.max / 1_000_000 - 1);
+    if (!isFinite(ms) || ms > limit || ms < -limit)
+        throw badArgument(op, "a time is a finite number of milliseconds, within 292 years of its zero", usage);
+    const whole = floor(ms);
+    const ns = cast(long) whole * 1_000_000 + cast(long) round((ms - whole) * 1e6);
+    const stepNs = (nextUp(abs(ms)) - abs(ms)) * 1e6;
+    const micro = ns - ns % 1000 + (abs(ns % 1000) >= 500 ? (ns < 0 ? -1000 : 1000) : 0);
+    return abs(ns - micro) <= stepNs / 2 + 0.5 ? micro : ns; // + the half of the nanosecond rounded
+}
+
+@("nsOf: milliseconds in nanoseconds; a time of these years to the microsecond its double stands for")
+unittest
+{
+    foreach (k; 0 .. 2000)
+    {
+        const us = 1_700_000_000_123_000L + k * 7;
+        assert(nsOf(us / 1000.0, "t", "u") == us * 1000, "a time of microseconds given back as a number");
+    }
+    assert(nsOf(0.000001, "t", "u") == 1, "a small number: to the nanosecond");
+    assert(nsOf(1.5, "t", "u") == 1_500_000 && nsOf(-1.5, "t", "u") == -1_500_000);
+}
+
+// A time written out by JSON.stringify: ISO 8601 UTC, as an answer writes it (utils/iso_time); its
+// caveats kept by the run
+package Value timeToJsonMethod(Context context, ref JsMoment self, scope Value[] args)
+{
+    import utils.iso_time : isoUtcText;
+
+    return guarded(context, "toJSON", (ref ScriptRun run) {
+        run.tally.caveats = run.tally.caveats.join(self.time.caveats);
+        return context.make(isoUtcText(self.time.value.ns));
+    });
+}
+
+// A record written out by JSON.stringify: its log and its number; its caveats kept by the run
+package Value recordToJsonMethod(Context context, ref JsRecord self, scope Value[] args)
+{
+    return guarded(context, "toJSON", (ref ScriptRun run) {
+        run.tally.caveats = run.tally.caveats.join(self.record.caveats);
+        auto written = context.newObject();
+        written["log"] = context.make(cast(double) self.record.value.log.log.toInt);
+        written["record"] = context.make(cast(double) self.record.value.record);
+        return written;
+    });
+}
+
+// What JSON.stringify of a value of many records (a set, windows, spans, a table) refuses: written
+// out it would be its fields, nothing a program can read
+package Value refusedToJsonMethod(T)(Context context, ref T self, scope Value[] args)
+{
+    return guarded(context, "toJSON", (ref ScriptRun run) {
+        throw badArgument("toJSON", "a value of many records is not written out as JSON",
+            "return it from the program, or write out its count() or its items: at(k)");
+        return Value.init;
+    });
+}
+
+// A time in arithmetic: its milliseconds since the epoch, its caveats kept by the run
+package Value valueOfMethod(Context context, ref JsMoment self, scope Value[] args)
+{
+    return guarded(context, "valueOf", (ref ScriptRun run) => plain(context, run, milliseconds(self.time.value.ns),
+        self.time.caveats));
+}
+
+package Value materializeMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.aggregates : materialize;
+
+    return guarded(context, "materialize", (ref ScriptRun run) {
+        enum op = "materialize", usage = `set.materialize(["time", "payload"]); every column: set.materialize()`;
+        if (args.length > 1 || (args.length == 1 && !args[0].isArray))
+            throw badArgument(op, "it takes an array of the ids of columns, or nothing", usage);
+        const columns = args.length == 1 ? columnsOf(run, self, args[0], true, op, usage) : null;
+        const set = force(run, self.node, op);
+        withinTableRows(run, set, op);
+        return table(context, run, materialize(run.host.logs, set, columns, 0, run.limits.tableRows));
+    });
+}
+
+// The ids of columns of the array `v`, no more than the log of `self` has; none only if `canBeNone`
+package immutable(string)[] columnsOf(ref ScriptRun run, ref JsRecords self, ref Value v, bool canBeNone, string op,
+    string usage)
+{
+    import std.format : format;
+
+    if (!v.isArray)
+        throw badArgument(op, "the columns are an array of their ids", usage);
+    // Each column named once at most: no more than the log has, checked before they are copied
+    const n = v.length;
+    const has = run.host.logs.outline(self.node.log.log, op).columns.length;
+    if ((n == 0 && !canBeNone) || n > has)
+        throw badArgument(op, n == 0 ? "no column named" : format!"%s columns named: the log has %s"(n, has), usage);
+    immutable(string)[] ids;
+    foreach (i; 0 .. cast(size_t) n)
+    {
+        auto item = v[i];
+        if (!item.isString)
+            throw badArgument(op, "the id of a column is a string", usage);
+        ids ~= textOf(run, item, op);
+    }
+    return ids;
+}
+
+// The key of `key` (a column, an array of columns, or a regular expression), `group` (of an
+// expression: the number or the name of its group) and `column` (of an expression: the column it
+// is looked for in; undefined: the text of the record): the key of groupBy, blocks and gapRuns.
+// An expression is looked for in the opening and the closing record of a block alike
+package Key keyOf(ref ScriptRun run, ref JsRecords self, Value key, Value group, Value column, string op,
+    string usage)
+{
+    if (key.isString || key.isArray)
+    {
+        if (!group.isUndefined || !column.isUndefined)
+            throw badArgument(op, "a group and a column go with a regular expression, not with columns", usage);
+        if (key.isString)
+            return Key.byColumns([textOf(run, key, op)]);
+        return Key.byColumns(columnsOf(run, self, key, false, op, usage));
+    }
+    auto found = run.classes.regex.tryUnwrap(key);
+    if (found.isNull)
+        throw badArgument(op, "a key is a column, an array of columns, or a regular expression and its group", usage);
+    return regexKeyOf(run, found.get.regex, group, column, op, usage);
+}
+
+// The key of the regular expression `re` of a program: its group `group` (a number or a name) in
+// the column `column` (undefined: the text of the record), looked for in the opening and the
+// closing record alike: of keyOf and extract
+package Key regexKeyOf(ref ScriptRun run, PortableRegex re, Value group, Value column, string op, string usage)
+{
+    if (group.isUndefined)
+        throw badArgument(op, "a regular expression takes the number or the name of its group", usage);
+    string inColumn;
+    if (!column.isUndefined)
+    {
+        if (!column.isString)
+            throw badArgument(op, "the column is the id of a column, a string", usage);
+        inColumn = textOf(run, column, op);
+    }
+    if (group.isString)
+        return Key.byExtract(re, re, textOf(run, group, op), inColumn);
+    return Key.byExtract(re, re, position(group, op, "a group", usage), inColumn);
+}
+
+// Refuses a set of more records than a table of `op` takes, with the hint to take a part of it
+package void withinTableRows(ref ScriptRun run, const Caveated!ComputedRecords set, string op)
+{
+    import std.format : format;
+
+    const count = set.value.numbers.length;
+    if (count > run.limits.tableRows)
+        throw badArgument(op, format!"the set has %s records: a table takes %s at most"(count, run.limits.tableRows),
+            format!"%s a part of it: set.slice(0, %s).%s(...)"(op, run.limits.tableRows, op));
+}
+
+// No arguments for `op`
+private void noArguments(scope Value[] args, string op)
+{
+    if (args.length)
+        throw badArgument(op, "it takes no arguments", "set." ~ op ~ "()");
+}
+
+// A record as a value of the program; null, its caveats kept by the run, if there is none
+package Value record(ref Context context, ref ScriptRun run, const Caveated!(imported!"std.typecons".Nullable!RecordRef) found)
+{
+    if (found.value.isNull)
+        return plainNull(context, run, found.caveats);
+    return run.classes.record.wrap(context, JsRecord(Caveated!RecordRef(found.value.get, found.caveats)));
+}
+
+// The table `t` as a value of the program, its memory counted
+package Value table(ref Context context, ref ScriptRun run, Caveated!Table t)
+{
+    hold(run, t.value.bytes);
+    return run.classes.table.wrap(context, JsTable(t));
+}
+
+// The windows of time `w` as a value of the program, the memory of their times counted
+package Value windows(ref Context context, ref ScriptRun run, Caveated!TimeWindows w)
+{
+    import domain.time_search : TimeInterval;
+
+    hold(run, w.value.intervals.length * TimeInterval.sizeof);
+    return run.classes.windows.wrap(context, JsWindows(w));
+}
+
+// A length of time of an argument: milliseconds, a fraction kept
+package Elapsed durationOf(ref Value v, string op, string usage)
+{
+    if (!v.isNumber)
+        throw badArgument(op, "a length of time is a number of milliseconds", usage);
+    if (v.to!double < 0)
+        throw badArgument(op, "a negative length of time", usage);
+    return Elapsed(nsOf(v.to!double, op, usage));
+}
+
+// The spans `s` as a value of the program: their array counted
+package Value spans(ref Context context, ref ScriptRun run, Caveated!SpanSet s)
+{
+    import log_algebra.spans : Span;
+
+    hold(run, s.value.spans.length * Span.sizeof);
+    return run.classes.spans.wrap(context, JsSpans(s));
+}
+
+// The table `t` of the rows of another table (sorted, sliced) as a value of the program: only its
+// new array of rows counted, its rows and their cells are shared
+package Value tableOfRows(ref Context context, ref ScriptRun run, Caveated!Table t)
+{
+    import log_algebra.table : Cell;
+
+    hold(run, t.value.rowCount * (immutable(Cell)[]).sizeof);
+    return run.classes.table.wrap(context, JsTable(t));
+}
+
+
+version (unittest)
+{
+    import domain.document_id : DocumentId;
+    import log_script.script_api : logcatTime;
+    import std.algorithm.searching : canFind;
+    import log_script.script_run;
+}
+
+@("firstTimeUtc: with lastTimeUtc, the time of the first and the last record of a set, as milliseconds in arithmetic")
+unittest
+{
+    assert(scalarOf!Moment(run(`return openLogById(1).records().firstTimeUtc();`)).ns == logcatTime(120));
+    assert(scalarOf!Moment(run(`return openLogById(1).records().lastTimeUtc();`)).ns == logcatTime(123));
+    assert(scalarOf!Moment(run(`return openLogById(1).records().where(col("tag").eq("Disk")).firstTimeUtc();`)).ns == logcatTime(122));
+    assert(numberOf(run(`return openLogById(1).records().lastTimeUtc() - openLogById(1).records().firstTimeUtc();`)) == 3, "milliseconds");
+    assert(numberOf(run(`return openLogById(1).records().firstTimeUtc() < openLogById(1).records().lastTimeUtc() ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`return +openLogById(1).records().firstTimeUtc();`)) == logcatTime(120) / 1_000_000);
+    assert(errorOf(run(`return openLogById(1).records().firstTimeUtc(1);`)).where == "firstTimeUtc");
+}
+
+@("firstTimeUtc: null for an empty set, or for a log of no time but since boot")
+unittest
+{
+    assert(isNone(run(`return openLogById(1).records().slice(0, 0).firstTimeUtc();`)));
+    assert(isNone(run(`return openLogById(3).records().firstTimeUtc();`)) && isNone(run(`return openLogById(3).records().lastTimeUtc();`)));
+}
+
+@("firstTimeUtc: its caveats go with the time, or with the run when there is no time")
+unittest
+{
+    assert(run(`return openLogById(2).records().firstTimeUtc();`).value.caveats.trimmed == [DocumentId(2)]);
+    const none = run(`const t = openLogById(2).records().slice(9, 1).firstTimeUtc(); return t === null ? 1 : 0;`);
+    assert(numberOf(none) == 1 && none.value.caveats.trimmed == [DocumentId(2)], "null tells no caveat: the run keeps it");
+    const difference = run(`return openLogById(2).records().lastTimeUtc() - openLogById(2).records().firstTimeUtc();`);
+    assert(difference.value.caveats.trimmed == [DocumentId(2)], "a number made of times keeps their caveats");
+}
+
+@("toJSON: a time as ISO 8601 UTC, as an answer writes it; its caveats go with the run")
+unittest
+{
+    import utils.iso_time : isoUtcText;
+
+    const json = errorOf(run(`throw new Error(JSON.stringify({t: openLogById(1).records().firstTimeUtc()}));`));
+    assert(json.message == `Error: {"t":"` ~ isoUtcText(logcatTime(120)) ~ `"}`, json.message);
+    const kept = run(`JSON.stringify(openLogById(2).records().firstTimeUtc()); return 1;`);
+    assert(numberOf(kept) == 1 && kept.value.caveats.trimmed == [DocumentId(2)], "the caveat of a time written out");
+}
+
+@("toJSON: a record as its log and number")
+unittest
+{
+    const record = errorOf(run(`throw new Error(JSON.stringify(openLogById(1).records().at(1)));`));
+    assert(record.message == `Error: {"log":1,"record":1}`, record.message);
+}
+
+@("toJSON: a set, windows, spans or a table is a wrong argument")
+unittest
+{
+    foreach (value; [`openLogById(1).records()`, `openLogById(1).records().around(0, 1)`, `openLogById(1).records().gapRuns(0)`, `openLogById(1).records().groupBy("tag")`])
+    {
+        const error = errorOf(run(`JSON.stringify(` ~ value ~ `); return 1;`));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "toJSON" && error.hint.length > 0,
+            value ~ ": " ~ error.message);
+    }
+}
+
+@("firstBootTimeMs: with lastBootTimeMs, the time since boot as milliseconds; null for a log of another time")
+unittest
+{
+    assert(fractionOf(run(`return openLogById(3).records().firstBootTimeMs();`)) == 1500);
+    assert(fractionOf(run(`return openLogById(3).records().lastBootTimeMs() - openLogById(3).records().firstBootTimeMs();`)) == 750);
+    assert(isNone(run(`return openLogById(1).records().firstBootTimeMs();`)) && isNone(run(`return openLogById(3).records().slice(0, 0).lastBootTimeMs();`)));
+    assert(errorOf(run(`return openLogById(3).records().firstBootTimeMs(1);`)).where == "firstBootTimeMs");
+}
+
+@("firstBootTimeMs: the trees it keeps for the run count in the memory of values")
+unittest
+{
+    import log_algebra.record_node : RecordNode;
+    import std.format : format;
+
+    enum sets = 50, node = __traits(classInstanceSize, RecordNode);
+    ScriptLimits limits;
+    limits.valueBytes = 2 * sets * node; // the sets alone fit; with a tree of two nodes kept for each, they don't
+    enum code = `const all = openLogById(1).records(), sets = [];
+        for (let i = 0; i < %d; ++i) sets.push(all.slice(0, i + 1));
+        %s
+        return 1;`;
+    assert(numberOf(runOnDlt(format!code(sets, ""), true, limits)) == 1);
+    const error = errorOf(runOnDlt(format!code(sets, "for (const s of sets) s.firstBootTimeMs();"), true, limits));
+    assert(error.kind == ScriptErrorKind.memory, error.message);
+}
+
+@("firstBootTimeMs: of DLT, by its timestamp: the first and the last record with one")
+unittest
+{
+    assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootTimeMs();`)) == 1500);
+    assert(fractionOf(runOnDlt(`return openLogById(1).records().lastBootTimeMs();`)) == 2250);
+    assert(isNone(runOnDlt(`return openLogById(1).records().slice(3, 1).firstBootTimeMs();`)), "no record of the set has one");
+    assert(scalarOf!Moment(runOnDlt(`return openLogById(1).records().firstTimeUtc();`)).ns == 1000L * 1_000_000_000,
+        "its time of storage as before");
+    assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootTimeMs();`, false)) == 1500, "no storage header: no time but it");
+}
+
+@("at: the record of a set at a position; null past its end")
+unittest
+{
+    const record = scalarOf!RecordRef(run(`return openLogById(1).records().where(col("tag").eq("Disk")).at(1);`));
+    assert(record.record == 3 && record.log.log == DocumentId(1));
+    assert(isNone(run(`return openLogById(1).records().at(4);`)));
+    foreach (code; [`return openLogById(1).records().at();`, `return openLogById(1).records().at(-1);`, `return openLogById(1).records().at("a");`, `return openLogById(1).records().at(1.5);`])
+    {
+        const error = errorOf(run(code));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "at", code ~ ": " ~ error.message);
+    }
+}
+
+@("materialize: the record and the values of the columns named of each record of a set; all, none named")
+unittest
+{
+    import log_algebra.table : CellType, Field;
+    import std.sumtype : match;
+
+    const table = tableOf(run(`return openLogById(1).records().slice(1, 2).materialize(["tag", "level"]);`));
+    assert(table.fields == [Field("record", CellType.integer), Field("col.tag", CellType.text),
+        Field("col.level", CellType.text)]);
+    assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 1, _ => false)
+        && table.cell(1, 1).match!((string s) => s == "Disk", _ => false));
+    assert(tableOf(run(`return openLogById(1).records().materialize();`)).fields.length > 3, "every column");
+    foreach (code; [`return openLogById(1).records().materialize("tag");`, `return openLogById(1).records().materialize([1]);`,
+            `return openLogById(1).records().materialize(["nope"]);`, `return openLogById(1).records().materialize(["tag"], 1);`])
+    {
+        const error = errorOf(run(code));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "materialize", code ~ ": " ~ error.message);
+    }
+}
+
+@("materialize: a time since boot is a duration in nanoseconds since the boot")
+unittest
+{
+    import log_algebra.table : CellType, Field;
+    import std.sumtype : match;
+
+    const table = tableOf(run(`return openLogById(3).records().materialize(["time"]);`));
+    assert(table.fields == [Field("record", CellType.integer), Field("col.time", CellType.duration)]);
+    assert(table.cell(1, 1).match!((long ns) => ns == 2_250_000_000, _ => false));
+}
+
+@("materialize: more columns named than the log has is a wrong argument, whatever the limit of rows")
+unittest
+{
+    ScriptLimits limits;
+    limits.tableRows = 1;
+    assert(tableOf(run(`return openLogById(1).records().slice(0, 1).materialize(["tag", "level"]);`, limits)).fields.length == 3);
+    const error = errorOf(run(`return openLogById(1).records().materialize(new Array(100).fill("tag"));`));
+    assert(error.kind == ScriptErrorKind.badArgument && error.where == "materialize" && error.message.canFind("columns"),
+        error.message);
+}
+
+@("materialize: a set past the rows of a table is a wrong argument that says to slice it")
+unittest
+{
+    ScriptLimits limits;
+    limits.tableRows = 3;
+    const error = errorOf(run(`return openLogById(1).records().materialize(["tag"]);`, limits));
+    assert(error.kind == ScriptErrorKind.badArgument && error.hint.canFind("slice("), error.message);
+    assert(tableOf(run(`return openLogById(1).records().slice(0, 3).materialize(["tag"]);`, limits)).rowCount == 3);
+}
+
+@("materialize: its tables count in the memory of values")
+unittest
+{
+    ScriptLimits limits;
+    limits.valueBytes = 64 << 10;
+    const error = errorOf(run(`const all = openLogById(1).records(); for (;;) all.materialize();`, limits));
+    assert(error.kind == ScriptErrorKind.memory, error.message);
+}

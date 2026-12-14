@@ -263,6 +263,9 @@ was removed with the move to 6.0.5.7.
   `mouseup` bubbles to its parent, and `addEventListener(..., {capture: true})` doesn't help. A
   class handler in the sinking phase works: `["on ^mousedown"]` / `["on ^mouseup"]`
   (`^` = sinking); not consuming it leaves the element its text selection.
+  So a click on a child of a selectable element doesn't reach a delegated `click` handler either (6.0.5.8,
+  2026-12-13: the findings of the MCP page in a selectable `.mcp-detail`): keep what is clicked out of it, make
+  the text around selectable by parts.
 - **Don't move the focus inside a mousedown handler, and don't let a press drop it to nothing.**
   A press on a non-focusable element (a tab) drops the focus to nothing before any handler
   runs (sinking phase included) and drops again a focus the handler set. A focus set to the
@@ -287,6 +290,16 @@ was removed with the move to 6.0.5.7.
   begun outside it: a container that must see keys/mouse first subscribes with
   `addEventListener(name, h, {capture: true})` and consumes with
   `preventDefault` + `stopPropagation`. `Range.applyMark(name)` + `::mark(name)` tints a range.
+- Code is colored by Sciter's global `Tokenizer` (no behavior for it; the SDK's sample
+  `samples.sciter/colorizer`): `new Tokenizer(element, "text/javascript")`, `nextToken()` gives the type
+  ("name", "string", "number", "comment", "operator", brackets), `tokenValue` its text, `tokenRange`
+  its range to mark (`platform.js markTokens`). Keywords are names: the script tells them. The marks
+  cost, not the tokenizing: 200 blocks of 3 KB, 14 ms to tokenize, 1.4 s with their marks (6.0.5.8,
+  2026-12-12): color only what is shown (`McpPage.markShownCode`).
+- `element.patch(JSX)` with `key` on the items of a list keeps what didn't change, its marks and handlers too
+  (`McpPage.renderKept`); patching the same tree of 200 blocks of 3 KB takes ~4 ms. The layout after it is what
+  costs: an item added at the end ~13 ms, one taken off the top ~130 ms (everything under it is laid out anew; the
+  backend's `CallJournal` drops its oldest calls a batch at a time, 200 of them).
 - A moved frameset splitter fires `statechange`. `sizechange` on a `th` fires when the column
   is widened by the rows (`th.on("sizechange", ...)`, non-bubbling).
 - `sizechange` reaches an element subscribed with `on("sizechange", ...)`; an
@@ -324,7 +337,9 @@ was removed with the move to 6.0.5.7.
     `scrollTop` unchanged. For the run it takes `:hover` off the element under the mouse (`mouseleave`, then
     `mouseenter` after the end): a wheel turning on at the limit makes it blink. A `scrollTo` by script, smooth
     or not, and a WheelEvent dispatched by script don't do it. The `wheel` eaten at the limit (handler returns
-    true) starts no animation (`wheelAtLimit` of `resources/attachment-list.js`).
+    true) starts no animation (`wheelAtLimit` of `resources/geometry.js`), by a handler on the scrolled element
+    itself: one delegated from a parent (`root.on("wheel", ".list", ...)`) comes too late, the row still blinks
+    (6.0.5.8, the MCP page, 2026-12-13).
   - `SciterRequestAnimationFrameEvent(he, code, 0)` (6.0.5.5, macOS, 2026-11-18): the element gets the
     behavior event `code` at the next animation frame, and again every frame for as long as its handler
     returns true. Never ask again from that handler: each ask adds a chain of frames, they come back to back
@@ -494,6 +509,12 @@ was removed with the move to 6.0.5.7.
   the background of the row (it shows through) and under the text.
 - `:empty` is not re-evaluated when a script changes `innerText`: set `style.display` from the
   script instead.
+- Hide and show the panes of a script-switched container (the sections of the Settings dialog) by
+  `style.display` from the script, not by a `:not(.active) { display: none }` rule (6.0.5.5, macOS,
+  2026-11-24): with three sections the dialog hung on a switch (its window waited in
+  `-[CAMetalLayer nextDrawable]`, ~25% of a core); two sections were fine, what was in the sections
+  made no difference. The cause inside Sciter is not known; `#mcp-restart:not(.shown)` of the same
+  dialog is the same kind of rule and has not hung.
 - While any CSS animation runs, Sciter redraws the whole window every frame (~60 a second on a 60 Hz display),
   the painted log tables with it, whatever the animation changes and however rarely: an opacity held by its
   keyframes and switched twice a period, `linear` (6.0.5.5, macOS, 2026-11-21). Sciter knows no `step-end` (the
@@ -620,6 +641,18 @@ was removed with the move to 6.0.5.7.
   room for an absolute child sticking out (the buttons of a filter chip).
 - To diagnose a layout bug, compare `el.state.box("xywh","border","parent")` between a working
   and a broken element instead of guessing.
+- `<button type="radio">` is drawn with the radio circle over its caption, whatever its
+  background. For radio buttons that look like buttons (a toggle group), give a plain
+  `<button name="...">` `behavior: radio` in CSS: one of the group checked, `:checked` set
+  (`button.mcp-client` of `settings.htm`).
+- An element moved to another parent with `append` (the content of the MCP Server page,
+  `mcp-page.js`) is moved, not copied: its children and what they show stay (checked live
+  2026-11-13; the scroll of a list in it is kept by the page itself). But once an element it was ever in is removed
+  (`remove()` of the panel of a tab closed), it keeps its look and no handler of `on()` set before fires any more,
+  though it was moved out first, and long before: moved into another panel, then into a hidden place, and only then
+  that first panel removed (6.0.5.8, 2026-12-14, reproduced by the debug channel; moved out and back, or a panel it
+  was never in removed, it works). Handlers set after that do fire. `McpPage.renew` makes the page's element anew
+  before any panel it has been in (`McpPage.wasIn`) is removed.
 - No frozen columns of a `<table>` in CSS (6.0.5.5, 2026-11-13): the attributes `fixedcols` and
   `fixedrows` (their names are in the library) change nothing, and `position: sticky` is
   unknown (`style.position` stays null). A cell with `position: relative` moves twice its

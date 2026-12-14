@@ -77,7 +77,8 @@ class MainWindow : SciterWindow
         auto source = TableSource(_session, _session.findDocument(shown.doc), shown.search, _tables.hostOf(shown.doc), _tables.wrapPayload,
             _tables.dateOrder);
         return new LogTableBehavior(source, _tables.look,
-            TableHooks(id, (TableControl control) { _tables.attached(id, control, hears); }, &_tables.detached, &_tableCalls.put));
+            TableHooks(id, (TableControl control) { _tables.attached(id, control, hears, shown.doc); }, &_tables.detached, &_tableCalls.put,
+            () { _tables.chosen(id); }));
     }
 
     /// The menu of the window on `platform`, in the language of the interface
@@ -97,6 +98,7 @@ class MainWindow : SciterWindow
         _tables = new LogTables;
         _session.subscribeDocumentClosed((DocumentId docId) { _tables.documentClosed(cast(int) docId.toInt()); });
         _session.useTranslations(builtInCatalogs());
+        _session.setRowsSelected(&_tables.pickedIn);
 
         import sciter.capi.def;
 
@@ -215,6 +217,43 @@ class MainWindow : SciterWindow
             _session.setColumnLayouts(param!string(0));
             return true;
 
+        // ── The MCP server (the MCP section of Settings) ─────────────────────
+        case "getMcpSettings":
+            answer(_session.mcpSettingsJson());
+            return true;
+        case "getMcpConnect":
+            // getMcpConnect(port, token) -> {stdio, http}
+            answer(_session.mcpConnectJson(param!int(0), param!string(1)));
+            return true;
+        case "checkMcpPort":
+            // checkMcpPort(port) -> why the server can't listen on it, "" if it can
+            answer(_session.checkMcpPort(param!int(0)));
+            return true;
+        case "newMcpToken":
+            answer(_session.newMcpToken());
+            return true;
+        case "setMcpSettings":
+            _session.setMcpSettings(param!string(0));
+            return true;
+        case "getMcpState":
+            answer(_session.mcpStateJson());
+            return true;
+        case "setMcpSharing":
+            _session.setMcpSharing(param!bool(0));
+            return true;
+        case "getMcpFindings":
+            answer(_session.mcpFindingsJson());
+            return true;
+        case "getMcpJournal":
+            answer(_session.mcpJournalJson());
+            return true;
+        case "closeMcpInvestigation":
+            resultView = _session.closeMcpInvestigation(param!string(0));
+            return true;
+        case "goToMcpFinding":
+            answer(_session.goToMcpFinding(param!int(0)));
+            return true;
+
         // ── Files and tabs ──────────────────────────────────────────────────
         case "getRecentFiles":
             answer(_session.recentFilesJson());
@@ -265,8 +304,13 @@ class MainWindow : SciterWindow
             _session.cancelArchive(pathOfFileUrl(param!string(0)));
             return true;
         case "reopenAs":
-            // reopenAs(docId, formatId) -> error message, "" if the file was reopened in the format
-            answer(_session.reopenAs(param!int(0), param!string(1)));
+            // reopenAs(docId, formatId) -> the id of the document the tab shows now (another one for
+            // other records), or why it can't be (a string)
+            const reopened = _session.reopenAs(param!int(0), param!string(1));
+            if (reopened.docId.isValid)
+                resultView = cast(int) reopened.docId.toInt();
+            else
+                answer(reopened.error);
             return true;
         case "getFormats":
             answer(_session.formatsJson());

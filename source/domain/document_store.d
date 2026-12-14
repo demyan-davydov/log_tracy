@@ -12,7 +12,7 @@ import domain.index.record_store : RecordsLease;
 import domain.anchors;
 
 import log_core.log_filter : LogFilter;
-import log_core.log_format : FormatChoice, LogFormat;
+import log_core.log_format : ChoiceOrigin, FormatChoice, LogFormat;
 
 import utils.event_bus.event_bus_interface : SignalConsumer, SubscriptionToken;
 import utils.event_bus.event_bus_sync : EventBusSync;
@@ -41,6 +41,11 @@ private class NullDocumentView : DocumentView
     }
 
     override bool fetchItem(size_t index, scope ref DocumentItem item)
+    {
+        return false;
+    }
+
+    override bool recordAt(size_t index, out size_t record) nothrow
     {
         return false;
     }
@@ -87,6 +92,11 @@ private class NullDocument : Document
         return null;
     }
 
+    override bool formatDetected() const
+    {
+        return false;
+    }
+
     override bool formatTentative() const
     {
         return false;
@@ -101,7 +111,7 @@ private class NullDocument : Document
     {
     }
 
-    override Document reopenedOver(FormatChoice choice, bool byHand)
+    override Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)
     {
         return null;
     }
@@ -130,6 +140,10 @@ private class NullDocument : Document
         return 0;
     }
 
+    override void wantTimeSummary()
+    {
+    }
+
     override RecordsLease leaseRecords()
     {
         return RecordsLease.init;
@@ -156,6 +170,11 @@ private class NullDocument : Document
 
     override void applySearchFilter(LogFilter!wchar filter)
     {
+    }
+
+    override bool filterAnew(LogFilter!wchar viewFilter, const(size_t)[] anchors)
+    {
+        return false;
     }
 
     override const(LogFilter!wchar) searchFilter()
@@ -409,11 +428,13 @@ final class DocumentStore
         return _documents.length;
     }
 
-    //! @brief Finds the document opened from the file `path`
+    //! @brief Finds the document opened from the file `path` that `accept` takes (a file may
+    //! be open twice: by a tab and by another holder)
     //! @details Paths are compared absolute and normalized, ignoring case where
     //! the OS does
+    //! @param accept - null: any
     //! @return Its id, or an invalid one if the file isn't open
-    DocumentId findBySourcePath(string path) const
+    DocumentId findBySourcePath(string path, scope bool delegate(DocumentId) accept = null) const
     {
         import log_core.stream_address : sourceKey;
         import std.path : filenameCmp;
@@ -421,7 +442,8 @@ final class DocumentStore
         // A stream by its address written the one way, a file absolute and normalized
         const key = sourceKey(path);
         foreach (record; _documents)
-            if (filenameCmp(sourceKey(record.sourcePath), key) == 0)
+            if (filenameCmp(sourceKey(record.sourcePath), key) == 0
+                    && (accept is null || accept(record.docId)))
                 return record.docId;
         return DocumentId.init;
     }
@@ -655,6 +677,11 @@ unittest
     assert(store.findBySourcePath("/logs/a.dlt") == a);
     assert(store.findBySourcePath("/logs/./x/../a.dlt") == a);
     assert(store.findBySourcePath("b.dlt") == b, "relative to the current directory");
+
+    const holdAgain = store.add(new NullDocument(), "/logs/a.dlt"); // the same file twice
+    const again = holdAgain.docId;
+    assert(store.findBySourcePath("/logs/a.dlt", (DocumentId id) => id != a) == again, "the one accepted");
+    assert(!store.findBySourcePath("/logs/a.dlt", (DocumentId id) => false).isValid, "none accepted");
     assert(!store.findBySourcePath("/logs/c.dlt").isValid);
     version (Windows)
     {
@@ -663,6 +690,7 @@ unittest
     }
 
     store.release(holdA);
+    store.release(holdAgain);
     assert(!store.findBySourcePath("/logs/a.dlt").isValid, "a closed file can be opened again");
 }
 

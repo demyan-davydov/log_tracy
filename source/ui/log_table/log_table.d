@@ -16,6 +16,7 @@ import ptable.selection : CopyFormat;
 import ptable.tablehit : CopyTarget;
 import ptable.tableports : TablePorts;
 import ptable_text.measurer : TextMeasurer;
+import ui.table_script : RowOf;
 import std.meta : AliasSeq;
 import ui.app_session : AppSession;
 import ui.log_table.document_model : DocumentRows, LogColumnLook, LogRow, documentTableModel;
@@ -150,11 +151,28 @@ final class LogTable
         _table.updateHover(); // the sign under the mouse depends on whether there is room: it may have changed with this anchor
     }
 
-    /// The row of the message `message` in the table; false if it shows none. `nearest`: else of the first message after it the
-    /// table shows, else its last row (Go to Message); false for no rows
-    bool rowOf(size_t message, bool nearest, out size_t row)
+    /// The row of the message `message` in the table, else as `how` says for a message it doesn't show (RowOf); false if
+    /// there is none (no rows, or `RowOf.exact`)
+    bool rowOf(size_t message, RowOf how, out size_t row)
     {
-        return nearest ? _rows.nearestRowOf(message, row) : _rows.rowOf(message, row);
+        final switch (how)
+        {
+        case RowOf.exact: return _rows.rowOf(message, row);
+        case RowOf.nearest: return _rows.nearestRowOf(message, row);
+        case RowOf.lastUpTo: return _rows.lastRowUpTo(message, row);
+        }
+    }
+
+    /// The message of the row `row`; false if there is none
+    bool messageOf(size_t row, out size_t message)
+    {
+        return _rows.messageOf(row, message);
+    }
+
+    /// The rows of the table
+    size_t rowCount()
+    {
+        return _rows.count();
     }
 
     /// What a copy from the context menu takes (`CopyTarget`): the text or the rows picked, or the cell of the message `message` in
@@ -228,14 +246,14 @@ version (unittest)
         import domain.document : Document;
         import domain.document_store : DocumentStore;
         import domain.log_document : LogDocument;
-        import log_core.log_format : FormatChoice;
+        import log_core.log_format : ChoiceOrigin, FormatChoice;
         import ui.app_settings : AppSettings;
 
         TestLog log;
         log.path = buildPath(tempDir(), name);
         write(log.path, "a line of the log with some words in it\n".replicate(lines));
         log.session = new AppSession(AppSettings.init, new DocumentStore(),
-            (string path, FormatChoice choice, bool byHand) => cast(Document) new LogDocument(path, choice, byHand), (in AppSettings s) {});
+            (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin), (in AppSettings s) {});
         log.id = log.session.openFile(log.path).docId;
         foreach (attempt; 0 .. 500)
         {
@@ -270,7 +288,8 @@ unittest
 
     // The count grows on the worker's thread, the views are told of at a dispatch: wait for the news itself, not only for the count
     // (the count may reach 50 right after a dispatch, which told nothing yet)
-    foreach (attempt; 0 .. 500)
+    size_t attempts;
+    for (; attempts < 500; ++attempts)
     {
         opened.session.dispatchEvents();
         opened.session.takeScriptCalls();
@@ -280,7 +299,19 @@ unittest
         Thread.sleep(10.msecs);
     }
 
-    assert(heardMain.canFind!(c => c.kind == ModelChange.Kind.looks), "the main rows show what was found");
+    // What the test saw, for a failure on a machine where it can't be watched (a runner of CI)
+    string seen()
+    {
+        import std.algorithm.iteration : map;
+        import std.format : format;
+
+        auto doc = opened.session.doc(opened.id);
+        return format("after %s of 500 attempts: found %s, main rows %s; the main rows heard %s, the search rows %s",
+            attempts, doc.searchView.itemsCount, doc.mainView.itemsCount,
+            heardMain.map!(c => c.kind), heardSearch.map!(c => c.kind));
+    }
+
+    assert(heardMain.canFind!(c => c.kind == ModelChange.Kind.looks), "the main rows show what was found: " ~ seen());
     assert(!heardSearch.canFind!(c => c.kind == ModelChange.Kind.looks), "the search rows are told their own view as rows");
 }
 
@@ -352,8 +383,11 @@ unittest
     scope (exit) log.dispose();
     log.table.resize(400, 300);
     size_t row;
-    assert(log.rowOf(3, false, row) && row == 3);
-    assert(!log.rowOf(9, false, row) && log.rowOf(9, true, row) && row == 4, "past the end: none, the nearest is the last row");
+    assert(log.rowOf(3, RowOf.exact, row) && row == 3);
+    assert(!log.rowOf(9, RowOf.exact, row) && log.rowOf(9, RowOf.nearest, row) && row == 4,
+        "past the end: none, the nearest is the last row");
+    assert(log.rowOf(2, RowOf.lastUpTo, row) && row == 2 && log.rowOf(9, RowOf.lastUpTo, row) && row == 4,
+        "the last up to it: its own, else the last row");
     enum index = 1; // the Index column: the number of the message
     log.table.paint(new RecordingCanvas); // the columns are read
     assert(log.table.columnId(index) == "index" && log.copyOf(CopyTarget.cell, 2, index) == "2"w);

@@ -1,6 +1,8 @@
 //! StreamAddress: the "path" of a log that is a stream (`tcp://host:port`, `serial://<port>?baud=N`, `udp://:port`).
+//! And what is told of the "path" of any source, file or stream: its key, its name, whether it is there, its stamp.
 module log_core.stream_address;
 
+import utils.file_stamp : FileStamp;
 import utils.ui_text : UiText, UiTextException, uiText;
 
 //! @brief Where a stream comes from: a TCP server, a serial port, or a local UDP port it listens on. Written as a string, so that
@@ -255,6 +257,20 @@ bool sourceExists(string path)
     return !isStreamAddress(path) && exists(diskFileOf(path));
 }
 
+//! @returns the stamp of the file on the disk that holds the source at `path` now: of a file of an
+//!   archive the archive's (a change of any file of it then counts as a change of each), of a
+//!   stream none (FileStamp.init); never throws
+FileStamp sourceStamp(string path) nothrow
+{
+    import utils.archive.archive_path : diskFileOf;
+    import utils.file_stamp : fileStamp;
+
+    try
+        return isStreamAddress(path) ? FileStamp.init : fileStamp(diskFileOf(path));
+    catch (Exception)
+        return FileStamp.init;
+}
+
 //! The name of a source for a tab or a list: the file name of a file; of a stream its kind as the
 //! stream dialog names it (not translated), then where it comes from: `TCP host:port`,
 //! `UDP :port` (every address), `UART <port> @ <speed>`
@@ -326,6 +342,30 @@ unittest
     scope (exit)
         remove(path);
     assert(sourceExists(path));
+}
+
+@("sourceStamp: of a file the file's, of a file of an archive the archive's, of a stream none")
+unittest
+{
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : zipOf;
+    import utils.file_stamp : FileStamp, fileStamp;
+
+    const folder = buildPath(tempDir, "stream_address_stamp_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const zip = buildPath(folder, "a.zip");
+    write(zip, zipOf("dir/b.log", cast(const(ubyte)[]) "one\n"));
+    assert(fileStamp(zip).exists);
+    assert(sourceStamp(archiveMemberPath(zip, "dir/b.log")) == fileStamp(zip), "the archive's");
+    assert(sourceStamp(zip) == fileStamp(zip));
+    assert(sourceStamp("tcp://127.0.0.1:3490") == FileStamp.init && sourceStamp("udp://:3490") == FileStamp.init);
+    assert(!sourceStamp(buildPath(folder, "none.log")).exists);
 }
 
 @("sourceExists: a file of an archive is there if the archive is")

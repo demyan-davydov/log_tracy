@@ -11,7 +11,7 @@
 - A format picked by hand (Open as) is made by `formats/registry.choiceFor(id, path, data)`:
   the variant its detector reads in the data (its first variant when it reads none) and the
   UTF-16 encoding when the data is that and the format is a text one. Unlike a saved choice,
-  it is never detected again if it fails (`LogDocument` `byHand`).
+  it is never detected again if it fails (`LogDocument`, `ChoiceOrigin.picked`).
 - What detection would pick for a file is `registry.detectedFormatId(path, head)` (pure, of the
   bytes): the pages that mark it (the lists of "Open as") ask `ui/detected_formats`, which reads
   the head of a regular file once while its size and time of change stay.
@@ -50,6 +50,17 @@
   be (`Document.descriptions`), the choice kept.
 - `formats/registry.formatColumns` gives the columns of all variants of a format (a column
   layout is one per format id).
+- A format with a Time column is a `TimedFormat` (`log_core/log_format`): `timeOf` tells the
+  time of a record found by `scanRecords` without decoding it, exactly what `decode` puts into
+  `timeNs` and `timeKind` (false: none). The index asks it of every record of a log whose time
+  summary is asked for, in parallel, a stage of its own (`.ai/knowledge/architecture.md`,
+  Indexing and Threads): keep it cheap. A joined message (`PartedFormat`) has the time of its
+  first part. A format without a Time column may be one too (every text format is): it is
+  asked nothing. There is no fallback
+  through `decode`: the contract test of `formats/registry` takes a sample of every detector
+  and variant with a Time column (no sample, or no `TimedFormat`, fails it), its text ones in
+  UTF-16 too, and compares `timeOf` with `decode` record by record. A format that takes
+  descriptions keeps the times of its records (`formatChangeOf`, `withDescriptions`).
 
 Adding a format, step by step: `.ai/workflows/add-format.md`.
 
@@ -74,6 +85,15 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 - Parser: `formats/dlt/parser`, headers `formats/dlt/protocol`, `formats/dlt/header_v2`.
 - DLT fields are read through UFCS accessors in `formats/dlt/fields` (`msg.ecuId`,
   `msg.appId`, ...). UFCS accessors don't work through a pointer.
+- The time of a record is decided in one place, `parser.recordTime`: the storage header, but a
+  version 2 message with a UTC time of its own (not since startup, not zero) has that one; no
+  storage header, only that. `parseDltItem` sets it, `dltTimeOf` reads it by the headers alone
+  for `DltFormat.timeOf`, which doesn't call `recordAt`: the scan found the record sound, and
+  `recordAt` would look for the next storage header in all of its payload again.
+- The column `timestamp` (a `Duration` of 1/10 000 s) is the time since its ECU started:
+  `TimeKind.SinceBoot` on a `Duration` column says so (`ColumnInfo.timeKind`: of a `Duration`,
+  `None` or `SinceBoot`; `log_core/column_lookup.bootDurationColumn` finds it). Of each ECU its
+  own, from 0 again after a restart.
 - The length of a record is decided in one place, `DltFormat.layoutOf`, for the scan and for
   `recordAt` alike (the index keeps offsets only): with storage headers a length too long is
   cut at the first storage header inside the record when none follows it (`cutAtNextHeader`,
@@ -216,6 +236,11 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 - `TextFormat` (`log_core/text/text_format`) is the line-based base: multiline records, the
   record length limit.
 - Parsing helpers (numbers, times, dates) live in `log_core/text/text_parsing`.
+- `TextFormat` is a `TimedFormat` once for all: `timeOf` gives the first line of a record (its
+  continuation lines hold no time) to the format's `timeOfText`, abstract, so a format can't
+  forget it. A format reads the time there by the same parsing of the line as `decodeText`
+  (the line parsed whole: a line that doesn't parse has no time, as `decode` gives it); a
+  format of no time says so (`PlainTextFormat`). UTF-16 goes through `inEncoding` likewise.
 - Text formats parse UTF-8 only. UTF-16 is read by `inEncoding` (`log_core/text/text_format`):
   a `LogFormat` over the text format that finds lines and records in UTF-16 (a line ends at
   the code unit U+000A, not at a `0x0A` byte) and gives `isRecordStart`/`decodeText` their

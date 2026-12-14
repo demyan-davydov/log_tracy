@@ -8,7 +8,7 @@
 - Regular expressions go through `utils/text_regex` only (`TextRegex`, `RegexSet`): it is the one
   module that imports the engine (PCRE2 by the `pcre2` package of DUB, the 16-bit library with
   the JIT; what was found about it: `docs/experiments/2026-11-25-pcre2-d.md`), so the engine can be replaced there
-  alone. Its settings are ours: UTF mode, `\d \w \s \b` by the properties of Unicode (UCP: a
+  alone. Its settings, the same for every expression, are ours: UTF mode, `\d \w \s \b` by the properties of Unicode (UCP: a
   Cyrillic letter is of a word; a search led by them costs about twice the ASCII one), `.` any
   but `\n`, `$` only at the very end of a text, `i` by simple case folding of Unicode.
   One `MatchData` serves a whole thread and any expression (`threadScratch`, freed when the thread
@@ -49,15 +49,50 @@
   refused; nothing rewrites them. The regex conditions of the rules are tried by turns, which
   costs no more than a join since one `MatchData` serves any expression. A text with a lone
   surrogate (a text of a log cut, or not the UTF-16 it says) is matched as if each were U+FFFD,
-  the places in it the same (`matchLossy`). An expression that runs out of the stack of the JIT
+  the places in it the same (`matchLossy`); the cells of the record sets write such a text the
+  same way (`log_algebra/cells.utf8Of`), never `to!string`, which throws. An expression that runs out of the stack of the JIT
   (1 MB, a group repeated by the character on a text past some 40 thousand units) is matched again by
   the interpreter (`Compiled.interpreted`); a runaway one ends at the limit of the engine
   (`Limits.match`, some 25 ms a text) as "not found" (`docs/backlog.md`).
+- The portable dialect (`utils/portable_regex`): `PortableRegex.parse` checks a pattern and its
+  flags (`i s m`) and refuses, with its position (`PortableRegexError.refusal`, `position` in
+  code points), what JS, Python, PCRE, Java and .NET read differently. Its meaning is ours,
+  fixed in the tree: `.` any but `\n`, `^ $` the ends of the text (of a line under `m`), `i` by
+  simple case folding of Unicode, `\d \w \s \b` by the properties of Unicode, as in the
+  expressions of the window (`Shorthand`: `\d` Nd; `\w` L, N, Mn, Pc; `\s` Z and the white-space
+  controls). The shorthands are the one place the dialects differ and ours takes a side; ASCII
+  is written out (`[0-9]`). A class keeps its shorthands (`Node.shorthands`) apart from its
+  ranges (`Node.items`). `TextRegex.of` translates the tree into the engine's syntax (named
+  groups become numbered, `PortableRegex.groupNumber` maps a name) and compiles it as any
+  expression: a shorthand alone is written bare (`[^\w]` as `\W`: a class of one runs up to
+  1.5 times slower), `.` under `s` is `\p{Any}`, `^ $` under `m` are `(?:^|(?<=\n))` and
+  `(?:$|(?=\n))` (PCRE2's own `m` gives no `^` after a last line break, the dialect does). A
+  `RegexSet` joins its expressions with those of the window.
+  `TextRegex.capture` gives a group of the first match, or not found if the group took no part.
+  The engine of the record sets (`docs/stories/record-sets.md`) takes only this dialect; the
+  filters of the window still take the engine's own syntax. One exception: `tab(id).filter()` of a program
+  (`Predicate.rules`) is the filter of a tab as the window compiles it (`RuleFilter.compile`), its regular
+  expressions in the window's dialect, so that a program keeps the records the tab shows; a rule switched on
+  that the log can't take refuses it (`ruleError`).
 - The filters of the main view are rules, the same for every format
   (`log_core/rule_filter`):
   - a `FilterRule` (include / exclude / marker) is a set of `Condition`s on **column ids** of
     the format; a condition on a column the log doesn't have makes the rule "not applied"
     (`ruleError`), it is kept, never dropped silently;
+  - the checks a condition on a column of each kind may make are those `compileCondition` accepts;
+    the rule editor of the window has its own list in `resources/rule-form.js`;
+  - one condition compiled alone is a `ColumnCondition` (`compileCondition`, its regular
+    expression in the engine's own syntax; `regexCondition` takes one compiled by the caller,
+    `TextRegex.of` for the portable dialect; `regexSetCondition` any of several on one column
+    in one pass; a condition holds its expressions as a `RegexSet`, of one or several): for whoever builds its own tree of conditions, the record sets
+    (`docs/stories/record-sets.md`, `log_algebra/predicate`); its errors are texts of the
+    window (`UiTextException`). A condition as a model writes it is read apart, in
+    `log_core/condition_values`, with English errors (`ConditionValueError`):
+    `modelCondition` of a `ModelCondition` (a value is a text or a JSON number, read by the kind of the column:
+    seconds of a duration, a decimal number in a hex column, a level by name) over
+    `readBound`, `secondsToUnits`, `hexDigits`; the predicates of the record sets
+    (`log_algebra/predicate`) call it. A column is found by its id by
+    `log_core/column_lookup` (`columnIndex`; `columnIdsText` lists them for an error);
   - a `FilterSet` is what one filter file holds; `RuleFilter.compile` builds the view filter
     from the enabled rules of the enabled sets (shown: an include rule matches, or there is
     none, and no exclude rule does; markers don't filter);
@@ -98,8 +133,10 @@
 - The search is a query of chips (`ui/search_chips`, `log_core/search_filter`; script side
   `resources/search-editor.js`, `search-query.js`, `search-editing.js`, `edit-history.js`).
   A chip joined with the one before it (`SearchChip.withPrevious`, AND) makes a group with it;
-  a record is found when all chips of any group are. Only the chips alone in their group go to
-  the `RegexSet`s above; the groups are tried rule by rule.
+  a record is found when all chips of any group are. `chipGroups` splits a query into its
+  groups, for `SearchFilter.fromChips` and the MCP's words for a tab's search (`chipsText`)
+  alike. Only the chips alone in their group go to the `RegexSet`s above; the groups are tried
+  rule by rule.
   Each group has a match color (`resources/match-colors.*`), a chip alone being one; a chip keeps its color while the query
   is edited, until it is joined with chips at its left or taken apart from them (`assignColors`). It goes to the backend with
   the chip (`"color"` in the JSON of `startChipSearch`, `queryFromJson`), not as the chip's place in the query.

@@ -10,7 +10,7 @@
 // document itself, so what the rows show, reload and grow is not told to it.
 
 import * as backend from "backend.js";
-import { LogTableView } from "log-table-view.js";
+import { LogTableView, RowOf } from "log-table-view.js";
 import { noTable, tableStep, jumpStep, showsRowsOf } from "pane-state.js";
 import { lostTitle, mainViewStatus, searchViewStatus, showProgress, showStatus } from "status-view.js";
 
@@ -48,6 +48,16 @@ export class ViewTable {
     // Cancels what the view is doing (backend)
     cancel() {
         throw new Error("ViewTable.cancel: of a subclass");
+    }
+
+    // The tab shows another document, `docId` (its format changed to one of other records): a log
+    // table of it in the place of the one of the document before, whose element D bound to that
+    // one (its attribute `doc`); reset() follows
+    retarget(docId) {
+        this.docId = docId;
+        const search = this.logTable.search;
+        this.logTable.destroy();
+        this.logTable = new LogTableView(docId, search, this.table);
     }
 
     // A new document under the same id (Retry of a lost file): the table shows
@@ -221,9 +231,12 @@ export class MainViewTable extends ViewTable {
 
     // Go to Message: the row of message `index`, or of the first one after it the table shows (hidden by the filters), else its last row: selected,
     // the keyboard in the table, brought into view when it is not (jumpStep); the search table follows it as a click (the panel's).
+    // `last` (a range of a finding): the rows from it up to the last one shown not after `last` are selected too, the first current; the
+    // messages of the range hidden have no rows, and a range hidden whole is the one row Go to Message lands on.
     // Nothing while the table shows no rows (a status view covers it). @returns true if it went
-    goToMessage(index) {
-        const step = jumpStep(this.shown, this.currentView(), () => this.logTable.rowOf(index, true));
+    goToMessage(index, last = index) {
+        const step = jumpStep(this.shown, this.currentView(), () => this.logTable.rowOf(index, RowOf.nearest),
+            last > index ? () => this.logTable.lastRowUpTo(last) : null);
         if (!step) return false;
         this.logTable.showRow(step);
         this.logTable.element.state.focus = true;

@@ -76,6 +76,34 @@ test("the version of the application comes as it is, an empty one when the backe
     assert.equal(callOf(() => backend.appVersion(), undefined).value, "");
 });
 
+test("the MCP section of Settings: its settings, the commands, a port checked, a new token", () => {
+    assert.deepEqual(callOf(() => backend.mcpSettings(), `{"port": 47231}`),
+        { call: ["getMcpSettings"], value: { port: 47231 } });
+    assert.deepEqual(callOf(() => backend.mcpConnect(47231, "t"), `{"stdio": "s"}`),
+        { call: ["getMcpConnect", 47231, "t"], value: { stdio: "s" } });
+    assert.deepEqual(callOf(() => backend.checkMcpPort(80), undefined), { call: ["checkMcpPort", 80], value: "" });
+    assert.deepEqual(callOf(() => backend.newMcpToken(), "abc"), { call: ["newMcpToken"], value: "abc" });
+    assert.equal(callOf(() => backend.mcpSettings(), "").value, null);
+});
+
+test("the MCP Server page: its state", () => {
+    assert.deepEqual(callOf(() => backend.mcpState(), `{"logs": []}`), { call: ["getMcpState"], value: { logs: [] } });
+    assert.equal(callOf(() => backend.mcpState(), "").value, null);
+});
+
+test("the findings and the journal of the MCP server; an investigation closed; a jump to a finding", () => {
+    assert.deepEqual(callOf(() => backend.mcpFindings(), `[{"id": 1}]`), { call: ["getMcpFindings"], value: [{ id: 1 }] });
+    assert.deepEqual(callOf(() => backend.mcpFindings(), "").value, []);
+    assert.deepEqual(callOf(() => backend.mcpJournal(), `[{"id": 1}]`), { call: ["getMcpJournal"], value: [{ id: 1 }] });
+    assert.deepEqual(callOf(() => backend.mcpJournal(), "").value, []);
+    assert.deepEqual(callOf(() => backend.closeMcpInvestigation("boot"), true),
+        { call: ["closeMcpInvestigation", "boot"], value: true });
+    assert.deepEqual(callOf(() => backend.goToMcpFinding(5), `{"docId": 7}`),
+        { call: ["goToMcpFinding", 5], value: { docId: 7 } });
+    assert.deepEqual(callOf(() => backend.goToMcpFinding(5), "").value, { refused: "gone" });
+    assert.deepEqual(callOf(() => backend.setMcpSharing(1), undefined).call, ["setMcpSharing", true]);
+});
+
 test("no answer gives the value of nothing", () => {
     assert.deepEqual(callOf(() => backend.recentFiles(), "").value, []);
     assert.deepEqual(callOf(() => backend.columns(3), undefined).value, []);
@@ -90,6 +118,7 @@ test("JSON arguments are sent as text", () => {
     assert.deepEqual(callOf(() => backend.startChipSearch(3, [{ text: "x" }]), "").call,
         ["startChipSearch", 3, `[{"text":"x"}]`]);
     assert.deepEqual(callOf(() => backend.setColumnLayouts({ dlt: [] })).call, ["setColumnLayouts", `{"dlt":[]}`]);
+    assert.deepEqual(callOf(() => backend.setMcpSettings({ port: 47231 })).call, ["setMcpSettings", `{"port":47231}`]);
     assert.deepEqual(callOf(() => backend.addFilterRule(3, 1, { name: "r" }), "").call,
         ["addFilterRule", 3, 1, `{"name":"r"}`]);
 });
@@ -105,8 +134,10 @@ test("a message of the backend is \"\" when there is none", () => {
 });
 
 test("reopenAs and openFile with a format: the format is sent, the failure names the one picked", () => {
-    assert.deepEqual(callOf(() => backend.reopenAs(3, "dlt"), "").call, ["reopenAs", 3, "dlt"]);
-    assert.equal(callOf(() => backend.reopenAs(3, ""), "gone").value, "gone", "why it can't be");
+    assert.deepEqual(callOf(() => backend.reopenAs(3, "dlt"), 3).call, ["reopenAs", 3, "dlt"]);
+    assert.deepEqual(callOf(() => backend.reopenAs(3, "dlt"), 3).value, { docId: 3 }, "the same document");
+    assert.deepEqual(callOf(() => backend.reopenAs(3, "dlt"), 8).value, { docId: 8 }, "another one: the panel moves to it");
+    assert.deepEqual(callOf(() => backend.reopenAs(3, ""), "gone").value, { error: "gone" }, "why it can't be");
     assert.deepEqual(callOf(() => backend.openFileAs("/a.log", "dlt"), 4).call, ["openFileAs", "/a.log", "dlt"]);
     assert.deepEqual(callOf(() => backend.openFileAs("/a.log", ""), 4).call, ["openFileAs", "/a.log", ""],
         "detected again is its own call, not 'as it was last time'");

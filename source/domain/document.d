@@ -12,7 +12,7 @@ import core.time : Duration;
 import domain.attachments : Attachment, AttachmentBytes;
 import domain.index.record_store : RecordsLease;
 import domain.document_id;
-import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo, LogFormat;
+import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo, LogFormat;
 import domain.document_item;
 import domain.anchors;
 
@@ -83,6 +83,12 @@ interface DocumentView
 
     bool fetchItem(size_t index, scope ref DocumentItem item);
 
+    //! @brief The record (its realIndex) at the position `index`, as fetchItem finds it but not read: cheap, for
+    //!   many rows (the records of a selection). The records rise with the positions, each once: a run of positions
+    //!   whose records follow one another is found by its ends (ui/table_script, pickedRecordsOf)
+    //! @return false past the rows, or for a row gone with the head of the log
+    bool recordAt(size_t index, out size_t record) nothrow;
+
     //! @brief The position in the view of the message with index `realIndex`
     //! @return false if the view doesn't show that message
     bool positionOf(size_t realIndex, out size_t position);
@@ -145,7 +151,7 @@ struct StreamStatus
 //! DocumentState.error); `receiving` is decided by the document's clock (StreamReport)
 StreamStatus streamStatusOf(in DocumentState state, bool receiving) pure nothrow @nogc @safe
 {
-    const failed = state.spoolFailed || state.sourceLost || state.error.text.length != 0;
+    const failed = state.doneFor || state.sourceLost;
     return StreamStatus(state.link, !state.expectsMore, failed, receiving);
 }
 
@@ -159,7 +165,8 @@ struct ViewCounts
     bool filtered; /// the main view shows what a filter lets through, not every record
 }
 
-//! How far a document has got with its log, at one moment (Document.state)
+//! How far a document has got with its log, at one moment, and what it told of its stream last
+//! (Document.state)
 struct DocumentState
 {
     ulong loadedBytes; /// the bytes split into records so far
@@ -176,6 +183,7 @@ struct DocumentState
     //! went before them is not known
     bool openedTrimmed;
     bool loaded; /// the load reached the end of the log once (a source may grow after)
+    size_t attachments; /// the files sent in the log found so far (Document.attachments lists them)
     bool sourceLost; /// its source is lost to it (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (a stream that is connected)
     ByteSource.Link link = ByteSource.Link.online; /// the connection to the source
@@ -194,6 +202,19 @@ struct DocumentState
     //! Why the document is done for: its load, or a pass over what came later, failed (the
     //! file was lost meanwhile, say); empty if it isn't
     UiText error;
+    //! The document is done for: it failed (error), or the bytes of its stream can't be kept
+    //! (spoolFailed). Nothing brings it back, its tab could only be closed; one whose source is
+    //! lost is not: Retry opens it anew
+    bool doneFor() const scope pure nothrow @nogc @safe
+    {
+        return !error.empty || spoolFailed;
+    }
+    //! What the document told of its stream last (StreamWaitChanged, StreamStatusChanged): a view
+    //! that begins with a document open for long starts from it, the events that told it are gone.
+    //! `streamStatusTold` false: no status told yet (the first one comes)
+    StreamWait streamWait;
+    StreamStatus streamStatus; /// ditto
+    bool streamStatusTold; /// ditto
 }
 
 interface Document
@@ -227,18 +248,22 @@ interface Document
     //! is not the format to remember for the log, its first bytes tell it
     bool formatTentative() const;
 
+    //! Whether the format was detected, not chosen (remembered, picked, a finding's): an open that
+    //! asks to detect it again may take this document
+    bool formatDetected() const;
+
     //! @brief The id of the format detection picks for the bytes taken of a stream, whatever
     //! format it is open in; "" before the first of them, when no format fits, and for a
     //! file (detected by its path: ui/detected_formats)
     string detectedStreamFormat();
 
-    //! @brief The same log opened anew in the format `choice` (`byHand`: picked by the user)
+    //! @brief The same log opened anew in the format `choice` (`origin`: where it comes from)
     //! over the same bytes, when they can't be had again (a stream: a new connection would
-    //! be a new capture); null where the log is opened anew by its path. The caller puts the new
-    //! document in the place of this one and destroys this one before its next dispatchEvents():
-    //! only one of the two may poll the source they share
+    //! be a new capture); null where the log is opened anew by its path. The new document may take
+    //! the place of this one, or be read beside it: both follow the source they share, whose head
+    //! goes as far as both let it go (SharedSource)
     //! @throws Exception if the format can't read it
-    Document reopenedOver(FormatChoice choice, bool byHand);
+    Document reopenedOver(FormatChoice choice, ChoiceOrigin origin);
 
     //! @brief Its holder follows it no more (it asked to be opened anew, ReopenWanted, and that
     //! failed): its source is lost to it from then on (sourceLost, SourceLost with the next
@@ -272,9 +297,18 @@ interface Document
     //! (another holder of the document): they stay readable while the lease is held, the
     //! document closed too; the ring of a stream cuts no further than its first record meanwhile.
     //! Closing the document doesn't wait for the leases: their
-    //! reader stops once they are closing (RecordsLease.closing), as for a cancel. Taken
+    //! reader stops once they are closing (RecordsLease.closing), as for a cancel. It stops too
+    //! once the ring of a stream needs the room of the records (Records.yields): a scan over a lease
+    //! may end halfway, so what must be read to its end holds the log another way (openAttachment).
+    //! The lease may begin past the first live record (Records.first). Taken
     //! on the thread of the document's store; empty for a document without records
     RecordsLease leaseRecords();
+
+    //! @brief The time summary of the records is asked for (Records.timeBlocks): the document
+    //! builds it from now on, after what its views need (a pass of its own), and as the log
+    //! grows. A reader of the records by their time asks it once; the views don't need it. Taken
+    //! on the thread of the document's store
+    void wantTimeSummary();
 
     //! How far the document has got with its log now: what was loaded, whether the load
     //! is over or failed. Cheap: taken on the thread of the document's store
@@ -308,6 +342,17 @@ interface Document
     void applyViewFilter(LogFilter!wchar filter);
 
     void applySearchFilter(LogFilter!wchar filter);
+
+    //! Both views anew, in one request: the main one filtered by `viewFilter` (null: none),
+    //! nothing searched, `anchors` added to those it has. A tab that begins with a document open
+    //! for long takes it so: what a tab before filtered and searched goes, its search not seen run
+    //! again nor cancelled. A tab that lets go of a document another holds asks it for none,
+    //! `(null, null)`: unlike requestCancel, this stops a filter that runs with the load too, and
+    //! the indexes of the filter and the search go. What has no filter nor search already, and no
+    //! view a cancel or a failure left stopped, is not built again (new anchors are listed, no
+    //! operation told). Ignored by a document whose source is lost or whose load failed
+    //! @return whether the main view is built anew (a filter pass is asked for)
+    bool filterAnew(LogFilter!wchar viewFilter, const(size_t)[] anchors);
 
     //! The search the results of the search view were found by (the running
     //! search too, while it finds them); null without one, or after a search
@@ -505,6 +550,19 @@ unittest
     assert(!streamStatusOf(state, false).failed);
     state.error = UiText("the operation was terminated unexpectedly");
     assert(streamStatusOf(state, false).failed, "a pass over what came failed");
+}
+
+@("DocumentState.doneFor: failed, or a stream's bytes can't be kept; a lost source may be retried")
+unittest
+{
+    DocumentState state;
+    state.sourceLost = true;
+    assert(!state.doneFor);
+    state.spoolFailed = true;
+    assert(state.doneFor);
+    state.spoolFailed = false;
+    state.error = UiText("broken");
+    assert(state.doneFor);
 }
 
 @("streamWaitOf: a stream whose bytes can't be kept, with no record, says so; with records it shows them")
