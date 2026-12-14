@@ -955,8 +955,10 @@ frameset > splitter:active {
     cursor: text;
 }
 
-/* The goal of an investigation, the first thing of its detail: its name is in the list */
+/* The goal of an investigation, the first thing of its detail: its name is in the list. The size of the subheadings
+   (.mcp-label), the color of the text */
 .mcp-detail-goal {
+    font-size: 1.15em;
     white-space: pre-wrap;
     overflow-wrap: break-word;
 }
