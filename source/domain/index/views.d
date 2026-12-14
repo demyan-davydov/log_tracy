@@ -5,7 +5,9 @@
 //! Not thread-safe: its holder (LogIndex) synchronizes it. A change of an index (appending,
 //! the in-place changes for an anchor: listMain, unlistMain, listSearch, unlistSearch; clearing,
 //! trim) may move what it holds (utils/sorted_numbers), so another thread reads an index only
-//! under the holder's lock or while nothing changes it. The rows of the records before a cut go
+//! under the holder's lock or while nothing changes it. A row read by its position (mainRecordAt,
+//! searchRecordAt) moves the cursor of its view, a write: only under the holder's lock, even with
+//! no writer; mainRecordsAt doesn't. The rows of the records before a cut go
 //! from the top (trim), the positions of the others stay.
 module domain.index.views;
 
@@ -19,6 +21,9 @@ struct ViewIndexes
     private SearchIndex _searchIndex; // the records the search view shows
     private bool _filtered; // the main view shows the filter index, not every record
     private size_t _firstRecord; // the records before it are gone (trim): the main view without a filter starts at it
+    // Where each view's rows were read last (SortedNumbers.Cursor), shared by every reader of the view: the
+    // table reads them one after another
+    private SortedNumbers.Cursor _mainCursor, _searchCursor;
 
     //! The main view shows the filter index from now on, every record if not `filtered`;
     //! both indexes are empty: what they showed goes
@@ -53,11 +58,11 @@ struct ViewIndexes
         return _searchIndex.length;
     }
 
-    //! The record the main view shows at `position` < mainLength
-    size_t mainRecordAt(size_t position) const pure nothrow @nogc
+    //! The record the main view shows at `position` < mainLength: the row after the one read last costs a step
+    size_t mainRecordAt(size_t position) pure nothrow @nogc
     {
         assert(position >= mainFirst, "a row gone");
-        return _filtered ? cast(size_t) _filterIndex[position] : position;
+        return _filtered ? cast(size_t) _filterIndex.at(position, _mainCursor) : position;
     }
 
     //! @brief The records the main view shows at the positions `position .. position + into.length`
@@ -73,10 +78,10 @@ struct ViewIndexes
                 record = position + i;
     }
 
-    //! The record the search view shows at `position` < searchLength
-    size_t searchRecordAt(size_t position) const pure nothrow @nogc
+    //! The record the search view shows at `position` < searchLength: the row after the one read last costs a step
+    size_t searchRecordAt(size_t position) pure nothrow @nogc
     {
-        return cast(size_t) _searchIndex[position];
+        return cast(size_t) _searchIndex.at(position, _searchCursor);
     }
 
     //! Appends records the filter found to the main view, in order

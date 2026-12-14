@@ -5,7 +5,8 @@ module utils.sorted_numbers;
 import utils.chunked_array : lowerBoundBy;
 
 //! @brief Distinct uint numbers in ascending order, the n-th read by its position, in about a bit
-//! each when they are dense and 2 bytes each when they are sparse. The numbers that share their upper
+//! each when they are dense and 2 bytes each when they are sparse, and a directory of 24 bytes per
+//! 65 536 of the range up to the highest number (most of what far-apart numbers take). The numbers that share their upper
 //! 16 bits are a bucket, and a bucket keeps its lower 16 bits in the lighter of two forms: a
 //! sorted array of ushort while it has at most `arrayLimit` of them (2 bytes a number), a bitmap
 //! of 65 536 bits past that (8 KB whatever it holds). A bucket never goes back to an array.
@@ -14,7 +15,8 @@ import utils.chunked_array : lowerBoundBy;
 //!
 //! Not thread-safe: a writer (append, insertSorted, removeSorted, releaseBefore, clear) may
 //! move what a bucket holds, so readers on other threads run only while nobody writes (the
-//! holder's lock, or a phase with no writer). Readers alone may run at the same time.
+//! holder's lock, or a phase with no writer). Readers alone may run at the same time, each with
+//! a Cursor of its own (at moves the one it is given).
 struct SortedNumbers
 {
     alias Type = uint;
@@ -31,6 +33,7 @@ struct SortedNumbers
     private size_t _first; // the numbers before it are gone (releaseBefore)
     private size_t _firstBucket; // the buckets before it are let go, its own is the bucket of _first
     private size_t _bytes; // what the buckets hold takes
+    private size_t _changes; // the changes that moved positions (Cursor): inserted, removed, let go, cleared
 
     @disable this(this); // owns its memory
 
@@ -94,6 +97,41 @@ struct SortedNumbers
         return cast(Type)(key << 16 | bucket.at(position - bucket.before));
     }
 
+    //! @brief Where a reader read last (at): a position read right after it (the next row of a table) costs a step,
+    //! not a search. Its reader keeps it, for one SortedNumbers only: given to another, it may be taken for
+    //! that one's. Any change that moves the positions makes it stale, and it is read anew
+    struct Cursor
+    {
+        private size_t position = size_t.max; // read last; max: none
+        private size_t bucket; // of it
+        private ushort low; // its lower 16 bits
+        private size_t changes; // the SortedNumbers' changes when it was read
+    }
+
+    //! @brief The number at `position` (first <= position < length), read from where `cursor` read last when it
+    //! can (a step to the next position). @param cursor - of this SortedNumbers; moves to `position`
+    Type at(size_t position, ref Cursor cursor) const pure nothrow @nogc
+    {
+        assert(position >= _first && position < _length, "a number gone, or past the end");
+        if (cursor.changes == _changes && cursor.position != size_t.max && cursor.bucket >= _firstBucket)
+        {
+            if (position == cursor.position)
+                return cast(Type)(cursor.bucket << 16 | cursor.low);
+            const bucket = &_buckets[cursor.bucket];
+            if (position == cursor.position + 1 && position < bucket.before + bucket.count)
+            {
+                // The next one of the same bucket: appended numbers come after it, so they don't move it
+                cursor.low = bucket.isBitmap ? bucket.bitmap.nextAfter(cursor.low) : bucket.values[position - bucket.before];
+                cursor.position = position;
+                return cast(Type)(cursor.bucket << 16 | cursor.low);
+            }
+        }
+        const key = bucketOf(position);
+        const bucket = &_buckets[key];
+        cursor = Cursor(position, key, bucket.at(position - bucket.before), _changes);
+        return cast(Type)(key << 16 | cursor.low);
+    }
+
     //! @brief The numbers at the positions `position .. position + into.length` into `into`, read one after
     //! another: cheaper than as many opIndex. @param position - first <= position, the last < length
     void copyTo(size_t position, size_t[] into) const pure nothrow @nogc
@@ -148,10 +186,10 @@ struct SortedNumbers
             return false;
         }
         const bucket = &_buckets[key];
-        const low = cast(ushort) value;
-        const rank = bucket.before + bucket.rank(low);
+        bool held;
+        const rank = bucket.before + bucket.rankHolding(cast(ushort) value, held);
         position = rank < _first ? _first : rank;
-        return rank >= _first && bucket.holds(low);
+        return rank >= _first && held;
     }
 
     //! @brief Inserts `value` in its place; nothing if held already. Not among those let go
@@ -168,6 +206,7 @@ struct SortedNumbers
         assert(bucket.before + bucket.rank(low) >= _first, "inserted among the numbers let go");
         if (!bucket.insert(low, _bytes))
             return false;
+        ++_changes;
         countAfter(key, 1);
         ++_length;
         return true;
@@ -186,6 +225,7 @@ struct SortedNumbers
             return false;
         assert(bucket.before + bucket.rank(low) >= _first, "removed among the numbers let go");
         bucket.remove(low);
+        ++_changes;
         countAfter(key, -1);
         --_length;
         return true;
@@ -195,7 +235,7 @@ struct SortedNumbers
     //! `position` give their memory back and are empty from now on (a number above those gone may
     //! come into one again), the bucket of `position` stays (the last one if `position` is length),
     //! its numbers before `position` unread. Nobody reads a number before `position` from now on.
-    //! The directory keeps its entries: 24 bytes per 65 536 numbers ever held.
+    //! The directory keeps its entries: 24 bytes per 65 536 of the range up to the highest number held.
     //! @param position - first <= position <= length
     void releaseBefore(size_t position) nothrow @nogc
     {
@@ -205,6 +245,7 @@ struct SortedNumbers
             bucket.free(_bytes);
         _firstBucket = kept;
         _first = position;
+        ++_changes;
     }
 
     //! Removes every number and gives the memory back
@@ -215,6 +256,7 @@ struct SortedNumbers
         _length = 0;
         _first = 0;
         _firstBucket = 0;
+        ++_changes;
     }
 
     //! How many of `values`, from the first, share its bucket
@@ -354,10 +396,22 @@ private struct Bucket
 
     bool holds(ushort low) const pure nothrow @nogc
     {
+        bool held;
+        rankHolding(low, held);
+        return held;
+    }
+
+    //! rank(low), and whether it holds `low` (`held`): one search of an array, not two
+    size_t rankHolding(ushort low, out bool held) const pure nothrow @nogc
+    {
         if (isBitmap)
-            return bitmap.holds(low);
+        {
+            held = bitmap.holds(low);
+            return rank(low);
+        }
         const n = rank(low);
-        return n < count && values[n] == low;
+        held = n < count && values[n] == low;
+        return n;
     }
 
     //! @brief Adds `low`, above every number it holds. @param bytes - counts what it takes
@@ -508,12 +562,27 @@ private struct Bitmap
     {
         import core.bitop : popcnt;
 
-        // The last block with no more than n before it: guessed as if the bits were spread evenly, then stepped to
+        // The last block with no more than n before it: guessed as if the bits were spread evenly, then searched
+        // for from there by halves (the bits of a bucket may crowd in a few of its blocks)
         size_t block = n * filled / count;
-        while (before[block] > n)
-            --block;
-        while (block + 1 < filled && before[block + 1] <= n)
-            ++block;
+        size_t lo = 0, hi = filled; // before[lo] <= n, the block is below hi
+        if (before[block] > n)
+            hi = block;
+        else
+        {
+            lo = block;
+            if (block + 1 < filled && before[block + 1] > n)
+                hi = block + 1; // the guess was right
+        }
+        while (hi - lo > 1)
+        {
+            const middle = (lo + hi) / 2;
+            if (before[middle] <= n)
+                lo = middle;
+            else
+                hi = middle;
+        }
+        block = lo;
         size_t left = n - before[block];
         foreach (i; block * blockWords .. (block + 1) * blockWords)
         {
@@ -523,6 +592,18 @@ private struct Bitmap
             left -= set;
         }
         assert(0, "fewer bits set than counted");
+    }
+
+    //! The first bit set after `low`; there is one
+    ushort nextAfter(ushort low) const pure nothrow @nogc
+    {
+        import core.bitop : bsf;
+
+        size_t word = low >> 6;
+        ulong bits = (low & 63) == 63 ? 0 : words[word] & ~((2UL << (low & 63)) - 1);
+        while (bits == 0)
+            bits = words[++word];
+        return cast(ushort)(word << 6 | bsf(bits));
     }
 
     //! @brief The places of the bits set from `low` on, each OR-ed with `upper`, into `into`
@@ -822,6 +903,74 @@ unittest
         }
         numbers.copyTo(numbers.length, into[0 .. 0]); // none past the end
     }
+}
+
+@("SortedNumbers: a bitmap whose numbers crowd in a few blocks, at either end or apart, reads each by position")
+unittest
+{
+    foreach (const(uint)[] ranges; [[60_000u, 65_536], [0u, 5_000], [0u, 3_000, 62_000, 65_536], [30_000u, 35_000]])
+    {
+        SortedNumbers numbers;
+        uint[] expected;
+        for (size_t r = 0; r < ranges.length; r += 2)
+            foreach (uint v; ranges[r] .. ranges[r + 1])
+                expected ~= 65_536 + v;
+        assert(numbers.append(expected) && expected.length > SortedNumbers.arrayLimit, "a bitmap");
+        check(numbers, expected, "crowded");
+    }
+}
+
+@("SortedNumbers.Cursor: positions read in a row, back, by jumps and after a change, as opIndex reads them")
+unittest
+{
+    import std.random : Random, uniform, uniform01;
+
+    auto rnd = Random(3);
+    foreach (density; [0.001, 0.05, 0.9])
+    {
+        SortedNumbers numbers;
+        uint[] all;
+        foreach (uint v; 0 .. 4 * 65_536)
+            if (uniform01(rnd) < density)
+                all ~= v;
+        assert(numbers.append(all));
+        SortedNumbers.Cursor cursor;
+        foreach (position; 0 .. numbers.length) // every one in a row, over the buckets
+            assert(numbers.at(position, cursor) == all[position], "in a row");
+        foreach (step; 0 .. 2_000)
+        {
+            const position = uniform(numbers.first, numbers.length, rnd);
+            foreach (p; position .. position + 3 < numbers.length ? position + 3 : numbers.length)
+                assert(numbers.at(p, cursor) == numbers[p], "a jump, then in a row");
+            if (step % 100 == 0) // a change moves the positions after it
+            {
+                // Above those let go
+                const v = uniform(numbers.first < numbers.length ? numbers[numbers.first] + 1 : 0, 4u * 65_536, rnd);
+                size_t at;
+                if (numbers.positionOf(v, at) ? numbers.removeSorted(v) : numbers.insertSorted(v))
+                    if (at < numbers.length)
+                        assert(numbers.at(at, cursor) == numbers[at], "after a change");
+            }
+            if (step == 1_000)
+            {
+                numbers.releaseBefore((numbers.first + numbers.length) / 2);
+                assert(numbers.at(numbers.first, cursor) == numbers[numbers.first], "after a release");
+            }
+        }
+    }
+}
+
+@("SortedNumbers.Cursor: the next position of a bitmap after one inserted before the cursor reads anew")
+unittest
+{
+    SortedNumbers numbers;
+    foreach (uint v; 0 .. 5_000)
+        assert(numbers.append(v * 2));
+    SortedNumbers.Cursor cursor;
+    assert(numbers.at(10, cursor) == 20);
+    assert(numbers.insertSorted(3)); // [0, 2, 3, 4, ...]: position 11 is 20 now
+    assert(numbers.at(11, cursor) == 20, "moved by the insert");
+    assert(numbers.removeSorted(3) && numbers.at(11, cursor) == 22, "moved back");
 }
 
 @("SortedNumbers: random sets of every density hold what a plain array holds, through inserts and removes")

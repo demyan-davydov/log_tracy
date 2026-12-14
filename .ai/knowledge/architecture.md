@@ -1334,7 +1334,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     it, never back. A change may move what a bucket holds: another thread reads them only under
     the mutex of `LogIndex`, or while nothing writes them (the blocks of the search stage read the
     filter index, which only the filter stage, done before it, and anchors with no pass running
-    write). The n-th number is a search (`opIndex`): a scan over the rows of a view reads them a
+    write). The n-th number is a search (`opIndex`), a step from where a `SortedNumbers.Cursor` read last (each view keeps
+    one in `ViewIndexes`, so the table's rows read one after another are cheap; reading a row moves it,
+    a write: `mainRecordAt` / `searchRecordAt` only under the mutex, even with no writer): a scan over the rows of a view reads them a
     run at a time (`ViewIndexes.mainRecordsAt`, `copyTo`; the `recordsOf` form of `scanMatches`
     and `eachDecoded`), and whether a record is found is a bit (`positionOf`). Their head is let
     go by whole buckets, the positions staying;

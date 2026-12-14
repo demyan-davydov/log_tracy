@@ -312,12 +312,17 @@ details, the commands and the intermediate results: `docs/experiments/2026-12-14
 | filter `id=1234` (230 shown) | 60.3 ms (59.7–62) | 59.5 ms (58.3–60.6) | noise |
 | its rows | 0.25 MB (a chunk) | 2 KB | -100 % |
 | search `error` over the view filtered by `e` | 60.5 ms (56.4–61.9) | 59.1 ms (56.4–61.3) | noise |
-| main view, no search | 137.2 ns a row | 136.5 ns a row | noise |
-| search `e`, main view, rows only | 195.6 ns a row | 154.5 ns a row | -21 % |
-| search view of `e`, with fragments | 391.1 ns a row | 442.4 ns a row | +13.1 % |
-| footprint after search `e` | 22.2 MB | 14.2 MB | -36 % |
+| rows, with a cursor of the view (after `/code-review`, its own runs): | | | |
+| main view, no search | 134.3 ns a row | 133.0 ns a row | noise |
+| main view filtered by `e` (`bench_rows --view-filter=e`) | 133.9 ns a row | 135.0 ns a row | +0.8 % |
+| search `e`, main view, rows only | 191.1 ns a row | 151.2 ns a row | -20.9 % |
+| search view of `e`, with fragments | 380.2 ns a row | 381.8 ns a row | noise |
+| search `id=1234`, main view, rows only | 150.9 ns a row | 147.9 ns a row | -2.0 % |
+| footprint after search `e` | 22.1 MB | 13.9 MB | -37 % |
 
-A row of the search view reads the n-th number of its index (a search of the bucket and of the
-bit), about 47 ns more a row with the record decoded between two reads; the found mark of the
-main view is a bit now, not a binary search of the whole index. On a log of 85 M records a filter
+A row read by its position alone costs a search of the bucket and of the bit (about 46 ns more a
+row in the table: 180.5 against 134.2 for the view filtered by `e`, 442.4 against 391.1 for the
+search view of `e`); each view keeps where its rows were read last (`SortedNumbers.Cursor`), so
+the next row is a step and the rows cost as on master. The found mark of the main view is a bit
+now, not a binary search of the whole index. On a log of 85 M records a filter
 that shows almost every record takes about 11 MB instead of about 340 MB (by the arithmetic).
