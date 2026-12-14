@@ -11,6 +11,20 @@ text logs of many gigabytes on macOS, Linux and Windows.
 
 ![Log Tracy: a DLT log searched for three words, an anchored message among the results](docs/images/screenshot.png)
 
+## Ask an AI About Your Logs (MCP)
+
+Log Tracy has an MCP server: Claude Code, Codex, Gemini CLI, VS Code and other AI clients
+investigate your logs through the window you have open. They see your tabs with their filters,
+search and anchors, and pin what they find as findings you open with a click.
+
+**Built to save tokens.** The log never enters the conversation. Instead of reading lines, the
+model writes a short program; Log Tracy runs it over the whole log, gigabytes and all, and returns
+only the answer: a few numbers, a small table, the records that matter. Intermediate results stay
+in the app for the next question, and long scans run as background tasks.
+
+Turn it on in Settings, MCP Server, and copy the command for your client from there. More:
+[docs/mcp.md](docs/mcp.md).
+
 ## Why Log Tracy
 
 - **Start investigating immediately.** Open a log and read it while it is still being
@@ -128,6 +142,10 @@ commands: [docs/building.md](docs/building.md).
 
 ## Documentation
 
+- [docs/mcp.md](docs/mcp.md): the MCP server: connecting an AI client, how it saves tokens,
+  its tools.
+- [docs/mcp-debug.md](docs/mcp-debug.md): the MCP server for developers: debug modes, HTTP, the
+  protocol revisions.
 - [docs/building.md](docs/building.md): building, testing, distributions.
 - [docs/formats.md](docs/formats.md): the formats supported and planned.
 - [docs/fibex.md](docs/fibex.md): what FIBEX is, how non-verbose DLT is decoded, the options

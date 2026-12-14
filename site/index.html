@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log Tracy: DLT Viewer alternative, SOME/IP and log viewer for huge logs</title>
-<meta name="description" content="Log Tracy is a modern DLT log viewer, a DLT Viewer alternative for Diagnostic Log and Trace (AUTOSAR DLT) files, SOME/IP in DLT and pcap captures, logcat and other logs of many gigabytes. Free, for macOS, Linux and Windows.">
+<meta name="description" content="Log Tracy is a modern DLT log viewer, a DLT Viewer alternative for Diagnostic Log and Trace (AUTOSAR DLT) files, SOME/IP in DLT and pcap captures, logcat and other logs of many gigabytes, with an MCP server for AI clients that saves tokens. Free, for macOS, Linux and Windows.">
 <link rel="stylesheet" href="style.css">
 <script type="application/ld+json">
 {
@@ -13,7 +13,7 @@
   "name": "Log Tracy",
   "alternateName": ["LogTracy", "log-tracy", "log_tracy"],
   "description": "A DLT Viewer and Log Viewer, an investigation tool for DLT and other logs of many gigabytes.",
-  "keywords": "DLT viewer, DLT log viewer, DLT Viewer alternative, Diagnostic Log and Trace, AUTOSAR DLT, .dlt file viewer, SOME/IP viewer, SOME/IP decoder, pcap viewer, pcapng, logcat viewer, large log file viewer, automotive log analysis",
+  "keywords": "DLT viewer, DLT log viewer, DLT Viewer alternative, Diagnostic Log and Trace, AUTOSAR DLT, .dlt file viewer, SOME/IP viewer, SOME/IP decoder, pcap viewer, pcapng, logcat viewer, large log file viewer, automotive log analysis, MCP server for logs, AI log analysis, Claude Code",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
   "url": "https://demyan-davydov.github.io/log_tracy/",
@@ -27,6 +27,7 @@
   <div class="wrap bar">
     <a class="brand" href="#">Log Tracy</a>
     <nav>
+      <a href="#mcp">AI and MCP</a>
       <a href="#features">Features</a>
       <a href="#dlt">DLT</a>
       <a href="#someip">SOME/IP</a>
@@ -47,6 +48,39 @@
        <a class="button ghost" href="https://github.com/demyan-davydov/log_tracy">Source on GitHub</a></p>
     <img class="shot" src="screenshot.png" width="1600"
          alt="Log Tracy: a DLT log searched for three words, an anchored message among the results">
+  </section>
+
+  <section id="mcp" class="wrap">
+    <div class="feature-band">
+      <p class="tag">New: MCP server</p>
+      <h2>Ask an AI about your logs, without spending tokens on them</h2>
+      <p>Claude Code, Codex, Gemini CLI, VS Code and other AI clients investigate your logs through
+        the window you have open. They see your tabs with their filters, search and anchors, and pin
+        what they find as findings you open with a click.</p>
+      <div class="grid">
+        <article>
+          <h3>The log never enters the chat</h3>
+          <p>Instead of reading lines, the model writes a short program. Log Tracy runs it over the
+            whole log, gigabytes and all, and returns only the answer: a few numbers, a small table,
+            the records that matter.</p>
+        </article>
+        <article>
+          <h3>One call per question</h3>
+          <p>Search, filter, count, group and relate records by time, across several logs, in one
+            program instead of a dozen round trips. Intermediate results stay in the app for the
+            next question.</p>
+        </article>
+        <article>
+          <h3>Your window, your machine</h3>
+          <p>The server runs inside Log Tracy, on this machine only, with a token. Long scans run as
+            background tasks at low priority, and the window stays responsive.</p>
+        </article>
+      </div>
+      <p class="note">Turn it on in Settings, MCP Server, and copy the command for your client from
+        there, for example
+        <code>claude mcp add --scope user log-tracy -- &lt;path to log_tracy&gt; --mcp</code>.
+        <a href="https://github.com/demyan-davydov/log_tracy/blob/master/docs/mcp.md">How it works</a></p>
+    </div>
   </section>
 
   <section id="features" class="wrap">

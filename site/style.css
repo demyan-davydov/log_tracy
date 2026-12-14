@@ -9,6 +9,7 @@
   --accent: #2f6fed;
   --accent-fg: #ffffff;
   --code: #eceff5;
+  --band: #eef3fe;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -21,6 +22,7 @@
     --accent: #5b92ff;
     --accent-fg: #0d1117;
     --code: #262c37;
+    --band: #182033;
   }
 }
 
@@ -46,9 +48,9 @@ a { color: var(--accent); }
   background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
-.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; height: 3.25rem; }
-.brand { font-weight: 700; font-size: 1.1rem; color: var(--fg); text-decoration: none; }
-nav { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.25rem; padding-top: 0.4rem; padding-bottom: 0.4rem; }
+.brand { font-weight: 700; font-size: 1.1rem; color: var(--fg); text-decoration: none; white-space: nowrap; }
+nav { display: flex; gap: 0.3rem 1.25rem; flex-wrap: wrap; justify-content: flex-end; }
 nav a { color: var(--muted); text-decoration: none; font-size: 0.95rem; }
 nav a:hover { color: var(--fg); }
 
@@ -85,6 +87,29 @@ h3 { font-size: 1.05rem; margin: 0 0 0.4rem; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
 .grid article { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1.1rem 1.2rem; }
 .grid p { margin: 0; color: var(--muted); font-size: 0.97rem; }
+
+.feature-band {
+  background: var(--band);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 1.75rem 1.75rem 1.5rem;
+}
+.feature-band > p { color: var(--muted); max-width: 46rem; }
+.feature-band .tag {
+  display: inline-block;
+  margin: 0 0 0.6rem;
+  padding: 0.15rem 0.65rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.feature-band h2 { margin-bottom: 0.75rem; }
+.feature-band .grid { margin: 1.25rem 0; }
+.feature-band .grid article { background: var(--bg); }
+.feature-band .note { margin: 0; font-size: 0.95rem; }
 
 .steps, .list { padding-left: 1.4rem; }
 .steps li, .list li { margin-bottom: 0.6rem; }
