@@ -96,7 +96,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     horizontal scrollbar; long text is cut in the middle, the full text available on hover
     (only the overflow tooltip, no `title` tooltip on tabs). Exceptions: the log table (rule 26),
     the mark of a stream's tab (rule 56), whose `title` says its state, the calls of the MCP
-    journal (rule 68).
+    journal (rule 68), the columns of the Filters page (rule 44), which scroll sideways.
 11. **Content decides the size, no artificial caps.** A tab is as wide as its full name, with
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
@@ -423,19 +423,29 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     A click on a file gives the list the keys (no frame of the focus: it overlapped the scroll bar and the frames of the neighbours): Down and Up select
     the next file and the one before at once (no rest, unlike the log table), the file kept in view;
     at an end nothing moves; with none selected Down takes the first, Up the last. Only the arrows.
-44. **Filters as chips.** The Filters page shows a block per filter set: its head (switch,
-    name, buttons) on its own line, as wide as its content, its buttons shown right of the
-    name only while the mouse is on the head (no animation); a double-click on the name edits
-    it in place (Enter or a click elsewhere applies, Escape cancels; an empty name or one of
-    spaces is not applied, without a message), and a new set opens its name so, selected,
-    once its first rule is added; its rules as chips wrapping under it, indented (switch,
-    color with the kind in it (+, −, ◆), name). Remove and edit of a rule (× leftmost, then ✎)
-    are in a tab that slides out of the left of its chip on hover (200 ms), its continuation:
-    its height, its hover color and border, no right border, the chip's left border wiped out
-    once it is out; out of the chip's width, the chips indented enough for it. A rule not applied has a red border,
-    and a red line under its set's chips says why (rule name: error). New Filter and Load Filter
-    are in the page's toolbar. In a narrow window the chips shrink to the row, a long name
-    cut; a switch toggled keeps the focus.
+44. **Filters in columns** (user, 2026-12-14). The Filters page is a row of columns. The
+    leftmost holds New Filter and Load Filter, plain buttons one under the other; it stays in
+    place. Then the filter sets in columns: a set's head (switch, name, buttons) starts a
+    column and its rules follow under it, one in a row (switch, a circle of the rule's color with its kind in it (+, −, ◆),
+    name). The circle is outlined whatever its color (a white one is seen on the light theme);
+    a rule without a color has a checkerboard in it. A rule row is not filled with the color
+    and has no border. The buttons of a set and of a rule (edit, then remove)
+    are right of the name, shown only while the mouse is on that row, at their place (no
+    animation, nothing slides out); a row under the mouse is in the tabs' hover grey. No
+    scrolling down: rules that don't fit the height go on in the next column to the right,
+    and the columns follow the height of the panel both ways; the row of them scrolls
+    sideways, its scroll bar over the rows. The head of a set stands over its columns, on a
+    grey plate (the grey of the tab strip) that tells it from the rules: the
+    rules start on one line in every column, the columns that go on with a set too (they
+    have no head of their own). The rows of a column are as wide as its widest one, a name
+    whole, never cut (rule 11); a line from the heads to the bottom between two sets. A double-click on a set's name edits it in place (Enter
+    or a click elsewhere applies, Escape cancels; an empty name or one of spaces is not
+    applied, without a message), and a new set opens its name so, selected, once its first
+    rule is added. A rule not applied has its name in red, and a red line under it
+    says why ("Not applied: error", no name: it is in the row above; user, 2026-12-15), on one
+    line as wide as the row, cut, whole in its tooltip. The message of a command is a line under the
+    columns. A set switched off fades. Only the switch toggles a set or a rule, not a click on the name:
+    the double-click there edits (user, 2026-12-15). A switch toggled keeps the focus and the scroll.
 45. **Cells of a tall row stay in view.** When the Payload makes a row taller than the text of
     the other cells, the text of every other column (the anchor, the Index, the columns of the
     format; their marks with it) stays aligned in the part of its cell on the screen while the
@@ -476,7 +486,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     helps (rule 51). The kind is kept with the note (until the file opens or "+"), never in the
     settings, and a failed try never replaces the format a file was last opened with.
 53. **A link in a line of text is the text.** A "button" that reads as a link (File Info: Reopen
-    as, file..., folder..., Unload; the Filters toolbar) takes the font, the size, the line and
+    as, file..., folder..., Unload) takes the font, the size, the line and
     the baseline of what is around it, and adds only its color and the underline on hover (no
     outline of the focus). It is
     a `<span class="text-link">` (`behavior: button`: the click, the focus, Enter and Space), not

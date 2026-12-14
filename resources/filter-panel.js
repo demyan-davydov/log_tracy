@@ -1,5 +1,5 @@
 // The filters of a document, the Filters page of its bottom panel: its filter
-// sets (a row per set, a chip per rule), the commands on them and the editor
+// sets (in columns, a row per rule), the commands on them and the editor
 // of a rule. The sets live in the backend (DocumentFilters), per document:
 // every command is done there and the panel is rendered again from what the
 // backend has then, with the message of the command. The main view reloads
@@ -13,7 +13,7 @@ import { contrastText } from "rule-colors.js";
 import { currentCatalog, tr } from "i18n/i18n.js";
 import { fileFilter } from "file-types.js";
 
-// What a rule does: the tooltip of its chip, its mark drawn by the class of
+// What a rule does: the tooltip of its row, its mark drawn by the class of
 // .filter-kind (style.css)
 const ruleKindTitles = {
     include: () => tr("Shows the records it matches"),
@@ -23,11 +23,15 @@ const ruleKindTitles = {
 
 const noFilters = { canFilter: false, canDlf: false, active: false, sets: [] };
 
+// The classes of an item of the list of the sets: its own, then off for an
+// item of a set switched off (style.css fades them)
+const itemClass = (name, set) => set.enabled ? name : name + " off";
+
 // The head of a set: its switch, name and buttons. Its set-index is read by the
 // handlers of its switch and buttons (their parent). A set being renamed has
 // a text field in place of its name (its value set by the caller).
 function setHead(set, s, renaming) {
-    return <div class="filter-set-head" set-index={s}>
+    return <div class={itemClass("filter-set-head", set)} set-index={s}>
         <input type="checkbox" class="filter-set-switch" />
         {renaming
             ? <input type="text" class="filter-name-edit" />
@@ -38,65 +42,66 @@ function setHead(set, s, renaming) {
     </div>;
 }
 
-// The chip of a rule: its switch, the mark of its kind and its name, filled
-// with the color of the rule and its text in the contrasting one; its buttons
-// (remove, then edit) in a tab sliding out of its left on hover, out of
-// its width, in its color. Its set-index and rule-index are read by the handlers. Its
-// tooltip (and its mark's: a cut name has a tooltip of its own) says what the
-// rule does; a rule not applied is marked, its error in its tooltip.
-// The colors of a rule are set on each element that shows them, not as custom
-// properties of the chip: Sciter hangs on SVG icons in 9+ elements with their own
-// custom properties (.ai/knowledge/sciter.md).
-function ruleChip(rule, s, r) {
-    const classes = ["filter-chip"];
-    if (rule.color) classes.push("colored");
-    if (rule.error) classes.push("error");
+// The row of a rule: its switch, the circle of its color with the mark of its
+// kind in it (a checkerboard for a rule without a color), its name and its
+// buttons (edit, remove), shown on hover. Its set-index and rule-index are read
+// by the handlers. Its tooltip (and its mark's: a cut name has a tooltip of its
+// own) says what the rule does; a rule not applied is marked, its error in its
+// tooltip. `set` is the rule's set (its row fades while the set is off); a rule
+// not applied is wrapped with why (failedRule), the wrapper fading instead.
+// The color is set on the circle itself, not as a custom property of the row:
+// Sciter hangs on SVG icons in 9+ elements with their own custom properties
+// (.ai/knowledge/sciter.md).
+function ruleRow(rule, s, r, set) {
     const kind = ruleKindTitles[rule.kind]?.() ?? "";
     const title = rule.error ? tr("Not applied: {error}", { error: rule.error }) : kind;
-    const text = rule.color ? contrastText(rule.color) : null;
-    const look = rule.color ? `background-color: ${rule.color}; color: ${text}` : "";
-    const icon = rule.color ? `fill: ${text}` : "";
-    const tab = rule.color ? `background-color: ${rule.color}` : "";
-    const button = rule.color ? `stroke: ${text}` : "";
-    return <div class={classes.join(" ")} set-index={s} rule-index={r} title={title} style={look}>
+    const mark = ["filter-kind", rule.kind];
+    if (!rule.color) mark.push("no-color");
+    const look = rule.color ? `background-color: ${rule.color}; fill: ${contrastText(rule.color)}` : "";
+    const row = rule.error ? "filter-rule error" : itemClass("filter-rule", set);
+    return <div class={row} set-index={s} rule-index={r} title={title}>
         <input type="checkbox" class="filter-rule-switch" />
-        <span class={"filter-kind " + rule.kind} title={kind} style={icon} />
+        <span class={mark.join(" ")} title={kind} style={look} />
         <span class="filter-name">{rule.name || tr("(no name)")}</span>
-        <span class="filter-chip-actions">
-            <span class="filter-chip-tab" style={tab}>
-                <span class="filter-button filter-rule-remove icon-close" title={tr("Remove this rule")} style={button}></span>
-                <span class="filter-button filter-rule-edit icon-edit" title={tr("Edit this rule (or double-click it)")} style={button}></span>
-            </span>
-        </span>
+        <span class="filter-button filter-rule-edit icon-edit" title={tr("Edit this rule (or double-click it)")}></span>
+        <span class="filter-button filter-rule-remove icon-close" title={tr("Remove this rule")}></span>
     </div>;
 }
 
-// A block per set: its head, then its rules as chips wrapping under it; after
-// it a line per rule not applied saying why. The chips shrink with the page
-// (no overflow in a narrow window).
+// The sets one after another in the one list of the panel, which wraps it into
+// columns by its height (.filter-sets): a set's head starts a column, its rules
+// follow it down and on in the next columns. Not a block per set: Sciter doesn't
+// measure again the width of a wrapped block when its height changes
+// (.ai/knowledge/sciter.md). A line between two sets is an item of its own,
+// a column of its own in the list (.filter-sep). The items of a set switched off
+// have the class off (itemClass). A rule not applied has a line under it saying
+// why, the two kept together by .filter-failed.
 // The switches and the name being edited (set `renaming`, null if none) get
 // their state here: the markup can't set it.
 function renderSets(panel, sets, renaming) {
     sets.forEach((set, s) => {
-        panel.append(<div class={set.enabled ? "filter-set" : "filter-set off"} />);
-        const row = panel.lastElementChild;
-        row.append(setHead(set, s, s === renaming));
-        row.$(".filter-set-switch").value = set.enabled;
-        const edit = row.$(".filter-name-edit");
+        if (s > 0) panel.append(<div class="filter-sep" />);
+        panel.append(setHead(set, s, s === renaming));
+        const head = panel.lastElementChild;
+        head.$(".filter-set-switch").value = set.enabled;
+        const edit = head.$(".filter-name-edit");
         if (edit) edit.value = set.name;
-        row.append(<div class="filter-chips" />);
-        const chips = row.lastElementChild;
-        if (set.rules.length === 0) chips.append(<span class="hint">{tr("No rules")}</span>);
+        if (set.rules.length === 0)
+            panel.append(<div class={itemClass("filter-note hint", set)}>{tr("No rules")}</div>);
         set.rules.forEach((rule, r) => {
-            chips.append(ruleChip(rule, s, r));
-            const chip = chips.lastElementChild;
-            chip.$(".filter-rule-switch").value = rule.enabled;
+            panel.append(rule.error ? failedRule(rule, s, r, set) : ruleRow(rule, s, r, set));
+            panel.lastElementChild.$(".filter-rule-switch").value = rule.enabled;
         });
-        for (const rule of set.rules)
-            if (rule.error)
-                panel.append(<div class="filter-note error-note">{tr("{rule}: not applied: {error}",
-                    { rule: rule.name || tr("(no name)"), error: rule.error })}</div>);
     });
+}
+
+// A rule not applied: its row and why, under it (the name is in the row), on
+// one line cut to the row (style.css), whole in its tooltip
+function failedRule(rule, s, r, set) {
+    return <div class={itemClass("filter-failed", set)}>
+        {ruleRow(rule, s, r, set)}
+        <div class="filter-note error-note">{tr("Not applied: {error}", { error: rule.error })}</div>
+    </div>;
 }
 
 export class FilterPanel {
@@ -141,14 +146,19 @@ export class FilterPanel {
         this.render();
     }
 
-    // Shows the sets after a command of the backend, with its message
-    showResult(error) {
+    // Shows the sets after a command of the backend, with its message. `before`:
+    // the number of sets before a command that may put a new one on top (New
+    // Filter, Load Filter), see render
+    showResult(error, before = Infinity) {
         this.message = error || "";
-        this.render(); // the rows of the tables follow a change of the rules by themselves: the backend tells them
+        this.render(before); // the rows of the tables follow a change of the rules by themselves: the backend tells them
     }
 
-    // Shows the filter sets
-    render() {
+    // Shows the filter sets. The row of the columns stays scrolled where it was
+    // through the rebuild, or goes to its start to show a set added on top: when
+    // there are more sets than `before` (a load that failed adds none, a load
+    // with a note does)
+    render(before = Infinity) {
         const info = backend.filters(this.docId) ?? noFilters;
         this.filters = info;
         this.rendered = true;
@@ -156,25 +166,26 @@ export class FilterPanel {
         this.host.setActive(Boolean(info.active));
         const panel = this.root.$(".filter-sets");
         const focused = this.focusedSwitch();
+        const left = sets.length > before ? 0 : panel.scrollLeft;
         // Built from scratch, as the quick filter was: reused inputs keep their state
         panel.clear();
+        panel.classList.toggle("empty", sets.length === 0);
         if (sets.length === 0)
             panel.append(<div class="filters-empty hint">{info.canFilter
                 ? tr("No filters. Load a filter file or create a new one")
                 : tr("This log has no columns to filter by")}</div>);
         if (this.renaming !== null && !sets[this.renaming]) this.renaming = null;
         renderSets(panel, sets, this.renaming);
+        panel.scrollTo(left, 0);
         const edit = panel.$(".filter-name-edit");
         const again = edit ?? (focused && panel.$(focused));
         if (again) again.state.focus = true;
-        this.root.$(".btn-dlf").style.display = info.canFilter ? "" : "none";
-        this.root.$(".btn-new-dlf").style.display = info.canFilter ? "" : "none";
+        // Nothing to do on a log without columns to filter by: no buttons
+        this.root.$(".filter-commands").style.display = info.canFilter ? "" : "none";
         const message = this.root.$(".filter-message");
         message.innerText = this.message;
         // Not by :empty, which Sciter doesn't re-evaluate when the text changes
         message.style.display = this.message ? "" : "none";
-        // Nothing to do on a log without columns to filter by: no empty strip
-        this.root.$(".filter-toolbar").style.display = info.canFilter || this.message ? "" : "none";
     }
 
     // The switch of a set or a rule that has the focus (the user toggled it),
@@ -189,7 +200,7 @@ export class FilterPanel {
             return `.filter-set-head[set-index="${set}"] > .filter-set-switch`;
         if (!input.classList.contains("filter-rule-switch")) return null;
         const rule = owner.getAttribute("rule-index");
-        return `.filter-chip[set-index="${set}"][rule-index="${rule}"] > .filter-rule-switch`;
+        return `.filter-rule[set-index="${set}"][rule-index="${rule}"] > .filter-rule-switch`;
     }
 
     // Edits the name of a set in place, its text selected: Enter or a click
@@ -255,18 +266,23 @@ export class FilterPanel {
         // file of Log Tracy for any log, a .dlf for a DLT one.
         on("click", ".btn-dlf", () => {
             const fn = platform.chooseFileToOpen(fileFilter(filterFilesToLoad(this.filters.canDlf)));
-            if (fn) this.showResult(backend.loadFilterFile(this.docId, fn));
+            if (fn) this.showResult(backend.loadFilterFile(this.docId, fn), this.filters.sets.length);
         });
 
         // An empty set, kept with the log like a loaded one; its first rule is
         // asked for right away, then its name
         on("click", ".btn-new-dlf", () => {
-            this.showResult(backend.newFilterSet(this.docId));
+            const sets = this.root.$(".filter-sets");
+            const left = sets.scrollLeft;
+            this.showResult(backend.newFilterSet(this.docId), this.filters.sets.length);
             if (this.message) return;
             const set = 0; // the new set is on top
-            // No first rule: no set either, so cancelled tries don't pile up
-            if (!this.editRule(set, -1)) this.showResult(backend.removeFilterSet(this.docId, set));
-            else this.startRename(set);
+            // No first rule: no set either, so cancelled tries don't pile up,
+            // and the columns are scrolled back where they were
+            if (!this.editRule(set, -1)) {
+                this.showResult(backend.removeFilterSet(this.docId, set));
+                sets.scrollTo(left, 0);
+            } else this.startRename(set);
         });
 
         on("dblclick", ".filter-set-head .filter-name", (evt, name) => {
@@ -300,19 +316,19 @@ export class FilterPanel {
         });
 
         on("click", ".filter-rule-edit", (evt, button) => {
-            const row = button.closest(".filter-chip");
+            const row = button.closest(".filter-rule");
             this.editRule(setOf(row), ruleOf(row));
             return true;
         });
 
-        on("dblclick", ".filter-chip", (evt, row) => {
-            if (evt.target.tag === "input" || evt.target.closest(".filter-chip-actions")) return; // the switch, a button
+        on("dblclick", ".filter-rule", (evt, row) => {
+            if (evt.target.tag === "input" || evt.target.closest(".filter-button")) return; // the switch, a button
             this.editRule(setOf(row), ruleOf(row));
             return true;
         });
 
         on("click", ".filter-rule-remove", (evt, button) => {
-            const row = button.closest(".filter-chip");
+            const row = button.closest(".filter-rule");
             this.showResult(backend.removeFilterRule(this.docId, setOf(row), ruleOf(row)));
             return true;
         });

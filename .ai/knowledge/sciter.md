@@ -536,7 +536,7 @@ was removed with the move to 6.0.5.7.
   `SearchEditor.removeHistory`; checked by the user, 2026-11-21).
 - A transition doesn't delay `visibility` (`transition-delay` or a duration: it switches at
   once); keep an element shown for a while by an `animation` of `@keyframes` with `visibility:
-  visible` in both, set on the hidden state (`.filter-chip-actions`). In `transform`,
+  visible` in both, set on the hidden state (the sliding tab of a filter chip, till 2026-12-14). In `transform`,
   `translate(100%, 0)` is wrong: a zero needs a unit (`0dip`); a percentage of the element's
   own width works, on a block (a `span` needs `display: block`).
 - `position: absolute` offsets are relative to the padding box (inside the border); calibrate
@@ -569,6 +569,27 @@ was removed with the move to 6.0.5.7.
   A `th` with a padding of 9 px came out 14 px wider than its `min-width` (6.0.5.5), whether
   from the box's inner width or with `border-box`: learn the excess from what a `min-width`
   gave, don't derive it.
+- `flow: vertical-wrap` (columns by the height; 6.0.5.8, the Filters page, 2026-12-14):
+  - without `overflow-x` its max-content width is one column: the columns it wraps into run
+    out of its box over the next element. With `overflow-x` (`auto`, `scroll-indicator`) its
+    width is all the columns, the columns added to the right;
+  - that width, nested in a `width: max-content` parent, is measured when a style or the DOM
+    changes, not when the height changes: the columns follow the height, the width stays
+    (`width: auto`, `min-content`, `max-content` on either change nothing). One wrapped list
+    sized by its parent (`size: *`) follows the height both ways; `clear: before` on an
+    item starts a column;
+  - `border-spacing: a b`: `a` between the items of a column, `b` between the columns (the
+    other way round from a table's); a `margin-bottom` of an item takes the place of the `a`
+    under it, not added to it (6dip under a head with 2dip of spacing: 6);
+  - a child whose text must not widen its item (cut at the item's width): `width: 0;
+    min-width: 100%; box-sizing: border-box`; `width: *` or `100%` alone count its whole text;
+  - items of one width in a column (the widest): `width: *; min-width: max-content`. `width: *`
+    alone squeezes them below their content, `100%` is the width of the whole list;
+  - an item with `clear: before; height: *` is a column of its own as high as the list (a line
+    between groups); a negative `margin-top` lifts an item into the list's top padding, the
+    column under it starting at the padding (a head over its columns, `.filter-set-head`);
+  - `overflow: hidden` with `min-height: 0` on every box from the page down to a nested
+    wrapped list hung the window when the page was shown.
 - Sizing a chip by its text and cutting it at the room left (the Filters page, 6.0.5.5):
   - a `width: max-content` element counts a child with a `max-width` as that max-width, not
     its text: a cap on the name made every chip as wide as the cap. `max-width: max-content`
@@ -616,7 +637,7 @@ was removed with the move to 6.0.5.7.
   have their own values of a custom property (`style="--a: ..."`, even unread). Eight are fine;
   one value for all, no `flow: horizontal`, or no SVG are fine. Per-element colors go straight
   onto the elements (`background-color`, `fill`, `stroke` inline), never as custom properties
-  (the chips of `filter-panel.js`).
+  (the rule rows of `filter-panel.js`).
 - The native `imageLoad` (sciter-x-graphics.h) reads PNG but not SVG (`GRAPHIN_PANIC`, with or
   without a size or an XML declaration); the image of the script made of the same bytes reads SVG. A
   native behavior (the log table) can't draw an SVG file as an image: it draws glyphs, or a path
@@ -629,7 +650,7 @@ was removed with the move to 6.0.5.7.
   (`darken`, `lighten`, `sepia`, `mix`...; Sciter's name for the old `tint()`). It takes a
   `var()` as its base, in a variable too. A
   text on a color set by the script takes its color from the script too (`contrastText`
-  of `resources/rule-colors.js`, the chips of the Filters page).
+  of `resources/rule-colors.js`, the marks of the rules on the Filters page).
 - A grey of a theme color is `morph(var(--x), saturation:0%)` (the mark of the Filters tab):
   `filter: saturate(0)` on the element did nothing (the samples of the SDK write a filter's
   argument in percent, `saturate(50%)`).

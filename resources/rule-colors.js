@@ -1,9 +1,9 @@
-// The color of a text on a rule's color (its chip in the Filters page); the
+// The color of a mark on a rule's color (its circle in the Filters page); the
 // rows of the log table take the colors of the rules from the backend. Pure,
 // so it can be tested with node.
 // Tests: tests/js/rule-colors.test.mjs.
 
-// The text color that reads best on `color` (#rrggbb): black or white, the one
+// The color of a text or a mark that reads best on `color` (#rrggbb): black or white, the one
 // of the higher contrast ratio by WCAG 2 (Sciter has no contrast-color())
 export function contrastText(color) {
     const linear = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
