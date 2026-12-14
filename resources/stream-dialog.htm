@@ -123,7 +123,8 @@
             if (address !== null) platform.closeDialog(address);
         }
 
-        document.on("ready", () => {
+        // At once, not on "ready": Sciter paints a dialog before "ready" (.ai/knowledge/sciter.md)
+        {
             if (params.theme === "dark") applyTheme("dark");
             translateTree(document);
             platform.setDialogTitle(tr("Open Stream"));
@@ -151,7 +152,7 @@
                 $("#baud").value = String(last.baud);
             }
             choose(last?.kind in firstOf ? last.kind : "tcp");
-        });
+        }
 
         document.on("click", "#kinds > button", (evt, button) => choose(button.getAttribute("data-kind")));
         document.on("input", "input, #device", () => { typed(); });

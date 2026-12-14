@@ -74,7 +74,8 @@
             $("#btn-ok").state.disabled = chosen().length === 0;
         }
 
-        document.on("ready", () => {
+        // At once, not on "ready": Sciter paints a dialog before "ready" (.ai/knowledge/sciter.md)
+        {
             if (params.theme === "dark") applyTheme("dark");
             translateTree(document);
             platform.setDialogTitle(tr("Open from Archive"));
@@ -90,7 +91,7 @@
             updateOk();
             // The keyboard starts at the first file: Space checks it
             $("#files input[type=checkbox]")?.focus();
-        });
+        }
 
         document.on("change", "#files input[type=checkbox]", () => updateOk());
         $("#btn-ok").on("click", () => {

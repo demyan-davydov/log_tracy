@@ -43,11 +43,17 @@
             $("progress").value = Math.round((state.done || 0) * 100);
         }
 
-        document.on("ready", () => {
+        // At once, not on "ready": Sciter paints a dialog before "ready" (.ai/knowledge/sciter.md)
+        {
             if (params.theme === "dark") applyTheme("dark");
             translateTree(document);
             platform.setDialogTitle(tr("Reading the Archive"));
             $("#name").innerText = params.archive || "";
+            $("progress").value = Math.round((poll()?.done || 0) * 100); // how far it got, in the first frame
+        }
+
+        // Polled once the dialog is shown: a listing already ended closes it
+        document.on("ready", () => {
             update();
             setInterval(update, 100);
         });

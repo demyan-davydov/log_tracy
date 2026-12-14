@@ -62,13 +62,14 @@
         const params = platform.dialogParameters() || {};
         setCatalog(params.catalog || null);
 
-        document.on("ready", () => {
+        // At once, not on "ready": Sciter paints a dialog before "ready" (.ai/knowledge/sciter.md)
+        {
             if (params.theme === "dark") applyTheme("dark");
             translateTree(document);
             platform.setDialogTitle(tr("About"));
             $("#version").innerText = tr("Version {version}", { version: params.version || "" });
             $("#btn-close").focus(); // Enter closes; Escape does by the role
-        });
+        }
 
         const checkButton = $("#btn-check-updates");
         let closed = false; // the document is gone: an answer that comes later is dropped

@@ -284,7 +284,8 @@
             };
         }
 
-        document.on("ready", () => {
+        // At once, not on "ready": Sciter paints a dialog before "ready" (.ai/knowledge/sciter.md)
+        {
             if (params.theme === "dark") applyTheme("dark");
             translateTree(document);
             platform.setDialogTitle(params.title || tr("Filter Rule"));
@@ -304,7 +305,7 @@
             showMessage($("#rule-error"), params.error || "");
             $("#name").focus();
             $("#name").edit.selectRange(0, $("#name").value.length); // typing replaces the name
-        });
+        }
 
         // Typed into, or chosen: its condition is switched on
         function switchOn(evt, c) {

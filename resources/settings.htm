@@ -491,7 +491,10 @@
             return themeSetting([...$$("button.theme-option")].find(option => option.state.checked)?.getAttribute("value"));
         }
 
-        document.on("ready", () => {
+        // At once, not on "ready": Sciter paints the dialog before "ready", and a
+        // first frame without its texts and values looked like another section
+        // shown for a moment. The markup is parsed by now (a module runs after it)
+        {
             translateTree(document);
             renderThemeSamples();
             platform.setDialogTitle(tr("Settings"));
@@ -514,7 +517,7 @@
             }
             const sections = [...$$(".section-tab")].map(tab => tab.getAttribute("section"));
             showSection(initialSection(platform.dialogParameters(), sections));
-        });
+        }
 
         $("#btn-save").on("click", () => {
             platform.closeDialog({

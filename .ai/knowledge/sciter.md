@@ -360,6 +360,13 @@ was removed with the move to 6.0.5.7.
 - `Window.this.modal({url, alignment})`: `alignment` is a number of the numpad, 1..9 on the
   screen, -1..-9 on the parent window (-5: its centre, `platform.showModal`). A string such
   as `"center"` is ignored: the dialog lands at the top left of the screen.
+- A dialog of `Window.this.modal` is painted before its `ready` (6.0.5.8, macOS, 2026-12-14,
+  measured on Settings: the first frame ~25 ms after the script ran, `ready` ~70 ms): what
+  `ready` fills in (texts of `translateTree`, values, the section shown) appears a frame late and
+  the dialog flickers. A module script runs after the markup is parsed: the dialogs of
+  `resources/` fill themselves in its body. `focus()` and a selection made there hold (measured
+  on Go to Message: in the first frame). Only the poll of `archive-progress.htm`, which may
+  close the dialog, waits for `ready`.
 - A dialog's buttons take Enter and Escape by role, no `keydown` handler: `role="default-button"`
   is clicked on Enter (a focused button takes Enter itself; its handler checks it is enabled),
   `role="cancel-button"` on Escape (an open list of a select takes the first Escape). Their

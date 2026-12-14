@@ -90,7 +90,8 @@
                 history.append(<button index={index}>{groupDigits(index)}</button>);
         }
 
-        document.on("ready", () => {
+        // At once, not on "ready": Sciter paints a dialog before "ready" (.ai/knowledge/sciter.md)
+        {
             if (params.theme === "dark") applyTheme("dark");
             translateTree(document);
             platform.setDialogTitle(tr("Go to Message"));
@@ -101,7 +102,7 @@
             typed();
             field.focus();
             field.edit?.selectAll?.(); // typing replaces the current index
-        });
+        }
 
         document.on("input", "#index", () => typed());
         // Enter while OK is off (the default button does nothing then): said why, by the red of the range
