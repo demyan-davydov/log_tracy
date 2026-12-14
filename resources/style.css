@@ -1094,7 +1094,7 @@ frameset > splitter:active {
     width: *;
     overflow-x: hidden;
     overflow-wrap: break-word;
-    font-family: monospace;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
 }
 
 /* A failed call: its error right after the arguments, not at the edge of the row. Both share the
@@ -1122,7 +1122,7 @@ frameset > splitter:active {
     white-space: pre-wrap;
     overflow-x: hidden;
     overflow-wrap: break-word;
-    font-family: monospace;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
 }
 
 /* Its tokens (code-marks.js); names of the program, operators and brackets in the color of the text */
@@ -1845,7 +1845,7 @@ input[type=text].filter-name-edit {
     padding: 4dip; /* the frame of the picture's size (.preview-frame) */
     border: 1dip solid var(--border-color);
     border-radius: 4dip;
-    font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
     white-space: pre-wrap;
     overflow-wrap: break-word; /* a long line wraps instead of a scrollbar */
     behavior: selectable;

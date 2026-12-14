@@ -63,6 +63,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the next ⌘Q quits. Quit stays enabled. The system's file dialog is the system's: Quit
     quits with it open.
 
+69. **One monospace font.** Every monospace text of the app is in the font of the log tables
+    (`monospaceFamily`, the built-in JetBrains Mono): the code and arguments of MCP calls,
+    regex chips and the search history, the text preview of an attachment. No generic
+    `monospace` or other list of its own. The levels of the table keep their thicker Medium.
+
 ## Shapes and Drawing
 
 10. **No overflow scrollbars.** Elements shrink to fit their container instead of causing a
