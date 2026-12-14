@@ -815,10 +815,7 @@ frameset > splitter:active {
 .mcp-item-icon {
     width: 18dip; /* as the buttons of an investigation's row: the icons of the list on one vertical line */
     min-width: 18dip;
-    height: 12dip;
-    margin: * 0; /* centred on the title's line: the vertical-align of the row places it at the top */
-    position: relative;
-    top: 1dip; /* on the middle of the letters, which sit below the middle of their line */
+    height: *; /* the height of the title's line, the image centred in it (a box of 12dip sat below the middle) */
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
     foreground-size: 12dip;
