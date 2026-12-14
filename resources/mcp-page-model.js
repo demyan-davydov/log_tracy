@@ -183,10 +183,10 @@ export function findingOwner(f) {
     return [f.investigation || tr("no investigation"), clientName(f.addedBy), clockText(f.added)].join(" · ");
 }
 
-// The number of the finding `f` as the card shows it, the user's to name it to the AI ("Finding 5"): the id of the
-// server, the one its tools answer with
+// The number of the finding `f` as the card shows it, the user's to name it to the AI ("5."): the id of the server,
+// the one its tools answer with
 export function findingNumber(f) {
-    return tr("Finding {id}", { id: f.id });
+    return `${f.id}.`;
 }
 
 // The text of the finding `f` copied (its copy button): its number, its records left (recordsLeft), each range whole,
@@ -194,7 +194,9 @@ export function findingNumber(f) {
 export function findingCopy(f) {
     const left = recordsLeft(f.records, f.firstRecord);
     const ranges = left.records.map(([first, last]) => first === last ? String(first) : `${first}–${last}`).join(", ");
-    return `${findingNumber(f)} · ${trn("Record", "Records", left.count)} ${ranges} · ${f.path}\n${f.comment}`;
+    // "Finding 5", not the "5." of the card: the AI is to know the number for a finding's, and a chat of Markdown would
+    // number lines "5.", "7." anew as a list
+    return `${tr("Finding {id}", { id: f.id })} · ${trn("Record", "Records", left.count)} ${ranges} · ${f.path}\n${f.comment}`;
 }
 
 // The logs its investigation holds (backend logs: { investigations })

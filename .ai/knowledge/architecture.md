@@ -511,7 +511,7 @@ ptable  ←  ptable_text  ←  ui
   `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
   server opened it, so it leads to that reading after the log is let go, and the name of the investigation the model
-  gave, checked as it is added; its id is the number the user sees, "Finding 5", and names to the model:
+  gave, checked as it is added; its id is the number the user sees, "5.", and names to the model:
   `list_findings` with `id` gives that one, `Findings.get`; in memory only, the ids start again with Log Tracy),
   `mcp/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of

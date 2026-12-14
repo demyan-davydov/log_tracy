@@ -54,8 +54,30 @@ export class McpPage {
         this.colored = new WeakSet();
         this.watched = new WeakSet(); // the elements of the item selected listened to for scroll and size
         this.wheeled = new WeakSet(); // the list and the item selected listened to for the wheel (eatWheelAtLimit)
+        // Anywhere: the press may end off the page. After the click, which comes after it. Once, on the document: not
+        // made again with the element (renew)
+        document.on("^mouseup", () => { if (this.renders.pressing) setTimeout(() => this.released(), 0); });
         this.root = Element.create(<div class="mcp-content" />);
         this.bind();
+    }
+
+    // The press on the page ended: what came during it is rendered
+    released() {
+        if (this.renders.release()) this.renderNew();
+    }
+
+    // Makes the element of the page anew in `slot` (the hidden park): the panel it is in goes. Sciter drops the
+    // handlers of an element once the element it was in is removed, though it was moved out before
+    // (.ai/knowledge/sciter.md): the old one goes with that panel. Rendered once shown, as a change missed while hidden:
+    // laid out, so its scroll kept here is restored (a render in the park would scroll nothing, and placeIn would keep
+    // that)
+    renew(slot) {
+        this.keepScroll();
+        this.root = Element.create(<div class="mcp-content" />);
+        this.bind();
+        this.renders.stale();
+        this.updates.changed(false);
+        slot.append(this.root);
     }
 
     // Asks the backend again for its state; while the page is shown, for the findings and the journal too, and
@@ -363,11 +385,8 @@ export class McpPage {
         // Sinking: parts of the item selected are selectable, and a selectable element keeps the press and the release
         // from its parents (.ai/knowledge/sciter.md); a render in the middle of a drag would lose the text it selects
         this.root.on("^mousedown", () => this.renders.press());
-        // Anywhere: the press may end off the page. After the click, which comes after it
-        const released = () => { if (this.renders.release()) this.renderNew(); };
-        document.on("^mouseup", () => { if (this.renders.pressing) setTimeout(released, 0); });
         // Released outside the window: no mouseup came here
-        this.root.on("mousemove", evt => { if (this.renders.pressing && !evt.buttons) released(); });
+        this.root.on("mousemove", evt => { if (this.renders.pressing && !evt.buttons) this.released(); });
         on("click", ".mcp-configure", () => this.host.openSettings());
         on("change", ".mcp-share-switch", (evt, input) => backend.setMcpSharing(input.value)); // onMcpChanged renders it
         on("click", ".mcp-share-label", () => {

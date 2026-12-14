@@ -724,7 +724,8 @@ function refreshTabs() {
     const changes = paneChanges([...panes.keys()], docs.map(doc => doc.id));
     for (const docId of changes.remove) {
         const pane = panes.get(docId);
-        if (mcpPage.root.parentElement === pane.mcpSlot()) mcpPage.placeIn($("#mcp-park")); // not destroyed with it
+        // Not destroyed with it: made anew, the old element would keep no handlers once the panel goes (McpPage.renew)
+        if (mcpPage.root.parentElement === pane.mcpSlot()) mcpPage.renew($("#mcp-park"));
         if (pane === shownPane) {
             splitters = pane.hide(); // the next panel looks the same
             shownPane = null;

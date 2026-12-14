@@ -6,7 +6,7 @@
 //! an investigation or of a tab of the user, and
 //! takes none (InvestigationLogs.look). It outlives the log it names: closed or read anew, the list says so
 //! (InvestigationLogs.numbering); it keeps what finds that reading again (FindingLog) for the user to go to it after the log
-//! is let go. Its id is the number the user sees in the app and names to the model ("Finding 5"); kept in memory only,
+//! is let go. Its id is the number the user sees in the app and names to the model ("5."); kept in memory only,
 //! the ids start again with Log Tracy.
 module mcp.findings;
 

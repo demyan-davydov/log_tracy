@@ -62,8 +62,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   the lost file (Retry reopens the whole document, Close its tab).
   The MCP Server page has no content of its own: `McpPage` (`mcp-page.js`, what it shows
   decided by `mcp-page-model.js`) is one for the window, and `script.js` puts its element into
-  the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown
-  and before a panel is destroyed; the item selected stays. `onMcpChanged` (the backend: the
+  the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown;
+  before the panel it is in is destroyed, made anew there and rendered once shown (`McpPage.renew`: Sciter drops the handlers of an element
+  whose former parent is removed, `.ai/knowledge/sciter.md`); the item selected stays. `onMcpChanged` (the backend: the
   server, its investigations or its journal changed) makes it ask `backend.mcpState()` again (with the logs held,
   each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
   programs running, the names closed, the clients of the last hour, and `journal`, the revision of the journal) and marks the tab of every panel (`markMcpTab`:
@@ -74,7 +75,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
   selected: of an investigation its goal, times, "Close Investigation" while it is open (`canClose`;
   `backend.closeMcpInvestigation`: its programs stop and the model is told so), its logs, findings and calls; all the findings, each with whose it is
-  (`findingOwner`); the calls outside. A finding shows its number first (`findingNumber`, "Finding 5": the id of the
+  (`findingOwner`); the calls outside. A finding shows its number first (`findingNumber`, "5.": the id of the
   server, which the user names to the AI). Of the item selected the calls are `selectable` (`.mcp-calls`, across calls),
   not the whole item: a selectable element keeps the clicks of the findings in it; a finding is copied by its button
   or Cmd+C (Ctrl+C) on it in focus (`findingCopy`, its number first), a check mark for a moment kept in the state of the page
