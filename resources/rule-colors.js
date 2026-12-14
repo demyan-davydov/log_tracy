@@ -4,11 +4,16 @@
 // Tests: tests/js/rule-colors.test.mjs.
 
 // The color of a text or a mark that reads best on `color` (#rrggbb): black or white, the one
-// of the higher contrast ratio by WCAG 2 (Sciter has no contrast-color())
+// of the higher perceived contrast by APCA 0.1.9, the draft of WCAG 3 (Sciter has no
+// contrast-color()). Not the ratio of WCAG 2: it gives black on a red, a green or a blue of
+// middle lightness, where white reads better
 export function contrastText(color) {
-    const linear = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    const channel = i => linear(parseInt(color.substr(1 + 2 * i, 2), 16) / 255);
-    const luminance = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
-    // (L + 0.05) / 0.05 against black, 1.05 / (L + 0.05) against white
-    return (luminance + 0.05) ** 2 >= 1.05 * 0.05 ? "#000000" : "#ffffff";
+    const channel = i => (parseInt(color.substr(1 + 2 * i, 2), 16) / 255) ** 2.4;
+    // APCA lifts the luminance of near-black colors
+    const lifted = y => y < 0.022 ? y + (0.022 - y) ** 1.414 : y;
+    const background = lifted(0.2126729 * channel(0) + 0.7151522 * channel(1) + 0.072175 * channel(2));
+    // APCA's contrast of black and of white text, without the scale and offset both have
+    const black = background ** 0.56 - lifted(0) ** 0.57;
+    const white = 1 - background ** 0.65;
+    return black > white ? "#000000" : "#ffffff";
 }

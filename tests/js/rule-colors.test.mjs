@@ -11,8 +11,16 @@ test("contrastText: black on a light color, white on a dark one", () => {
     assert.equal(contrastText("#ff9999"), "#000000", "pink");
     assert.equal(contrastText("#000000"), "#ffffff");
     assert.equal(contrastText("#0000ff"), "#ffffff", "blue");
-    assert.equal(contrastText("#ff0000"), "#000000", "red: black has the higher contrast");
     assert.equal(contrastText("#800000"), "#ffffff", "dark red");
+});
+
+// WCAG 2 gives black the higher ratio on these, though white reads better
+test("contrastText: white on a saturated color of middle lightness", () => {
+    assert.equal(contrastText("#ff0000"), "#ffffff", "red");
+    assert.equal(contrastText("#2e8f5e"), "#ffffff", "dark green");
+    assert.equal(contrastText("#8b708c"), "#ffffff", "grayish mauve");
+    assert.equal(contrastText("#3681c8"), "#ffffff", "blue");
+    assert.equal(contrastText("#ff6600"), "#ffffff", "orange");
 });
 
 test("contrastText: the case of the hex digits doesn't matter", () => {
