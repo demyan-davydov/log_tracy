@@ -395,9 +395,16 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     applied rule of an enabled set, markers too), so a filtered log is seen with another page
     open; the dot grows in and out, the tab keeps its width. The "MCP Server" tab has the same
     dot while the MCP server runs; both dots mean a state, never "something new".
-43. **File Info.** A head of two lines with no labels, the values tell what they are (only "FIBEX"
-    has its label: its path would read as the log's); the files sent in the log under it take the
-    rest of the page. The first line is the path (a stream's address), one line cut in its middle,
+43. **File Info.** The page is a list on the left and what is selected on the right, for every
+    log (user, 2026-12-15). The first item of the list is "Summary", one line, pinned at its top; after a
+    gap the caption "Files (N)" (smaller, grey, bold as the header of the recent files; no highlight, no
+    click) and the files sent in the log, which alone scroll. No caption while there are no files (0, or
+    a format that sends none). Something is always selected: a new document, a log opened anew and a file
+    gone (the ring of a stream) are on the Summary, silently; each document keeps its own selection in
+    memory. The list on a log with no files holds the Summary alone and still takes its width: on purpose,
+    against rules 6 and 8 (asked so). The Summary is two lines with no labels, the values tell what they
+    are (only "FIBEX" has its label: its path would read as the log's), at the padding of the right part
+    as a file's facts, a piece wider than the part cut, never scrolled. The first line is the path (a stream's address), one line cut in its middle,
     whole in the tooltip. The second line has the pieces below, separated by " · ", each going to the
     next line whole on a narrow page (the FIBEX path may wrap); a note of the FIBEX goes under it.
     The pieces: the size (physical size with the record count next to it, of what is kept;
@@ -420,9 +427,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     Save... (an icon button, `export.svg`, its name in the tooltip) on the right while it is selected. The file selected on the right: no title (its name is in the list), one smaller line of what the list does not say: the size of a picture in pixels,
     how much of the file came (an incomplete one) and the date (no type, size or state in words: they are in its row),
     the links to its first and last message; what it holds takes the rest of the height.
-    A click on a file gives the list the keys (no frame of the focus: it overlapped the scroll bar and the frames of the neighbours): Down and Up select
-    the next file and the one before at once (no rest, unlike the log table), the file kept in view;
-    at an end nothing moves; with none selected Down takes the first, Up the last. Only the arrows.
+    A click on the Summary or a file gives the list the keys (no frame of the focus: it overlapped the scroll bar and the frames of the neighbours): Down and Up select
+    the next item and the one before at once (no rest, unlike the log table), the Summary then the files,
+    the caption skipped, the file kept in view; at an end nothing moves. Only the arrows. When the part
+    that hides holds the keys (a file gone), they go to the list.
 44. **Filters in columns** (user, 2026-12-14). The Filters page is a row of columns. The
     leftmost holds New Filter and Load Filter, plain buttons one under the other; it stays in
     place. Then the filter sets in columns: a set's head (switch, name, buttons) starts a
@@ -525,7 +533,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     setting or a field does, an empty state), `.error-note` (what is wrong, under a field or a
     rule), `.details` (the size, format, date, folder of a file), `.flag-mark` (the `.*` and `Aa`
     of a chip). Related elements share the class, never a copied number. A note that stands in
-    the place of content (no file selected, a binary file, a status view) is in the body's size,
+    the place of content (a binary file, a status view) is in the body's size,
     not a hint.
 64. **A page shows its settings, Settings edits them.** Settings of a feature that are set once
     and rarely changed (the MCP server's port, agent pool) are edited only in their

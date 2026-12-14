@@ -1543,11 +1543,14 @@ input[type=text].filter-name-edit {
     opacity: 0.5;
 }
 
-/* The head of the File Info page (fileInfoHeader): two lines with no labels, as high as they are;
-   the files take the rest of the page under it */
+/* The Summary of the File Info page (fileSummary), in the right part while it is selected: two lines with no
+   labels, as high as they are; the padding is the part's, as for a file. A piece wider than the part is cut, never
+   scrolled (the part scrolls what a file holds) */
 .file-info {
+    width: *; /* the part's width, not the widest piece's: the path is cut, the pieces wrap (as .attachment-head) */
     margin: 0;
-    padding: 6pt 9pt;
+    padding: 0;
+    overflow-x: hidden;
     color: var(--text-main);
 }
 
@@ -1617,7 +1620,7 @@ input[type=text].filter-name-edit {
     margin: 0 4dip;
 }
 
-/* The two buttons of the head of File Info with a list, the format and the FIBEX (document-pane.js
+/* The two buttons of the Summary of File Info with a list, the format and the FIBEX (document-pane.js
    renderFormat, renderDescriptions): the look of every button, only the paddings of their own, and lined up
    by `middle` with the text of the line: Sciter puts an inline-block below the baseline */
 .info-menu-button {
@@ -1654,18 +1657,12 @@ input[type=text].filter-name-edit {
     padding: 2pt 0;
 }
 
-/* The files sent in the log, under the head of File Info (attachment-panel.js): only while there are
-   some, then they take the rest of the page */
-.file-info-page:not(.has-files) > .attachments {
-    display: none;
-    height: *;
-}
-
+/* The body of File Info (attachment-panel.js): the list and what is selected, the rest of the page over the line of
+   the save */
 .file-info-page > .attachments {
     width: *;
     height: *;
     min-height: 48dip;
-    border-top: 1dip solid var(--border-color);
 }
 
 /* The list and the file selected as the sections and a section of the Settings: the list on the
@@ -1678,29 +1675,63 @@ input[type=text].filter-name-edit {
     background: var(--bg-main);
 }
 
-/* The list: a file on two lines, its name, then its state, size and type (a trial: the ground of the
-   list on this page is to be chosen) */
+/* The list: the Summary pinned at its top, then the caption of the files and the files, which alone scroll; a
+   file on two lines, its name, then its state, size and type (a trial: the ground of the list on this page is to
+   be chosen) */
 .attachment-list {
+    flow: vertical;
     background: var(--bg-sidebar);
     border-right: 1dip solid var(--border-color);
     margin: 0;
     padding: 3pt;
+}
+
+.attachment-files {
+    width: *; /* the list's width, not the widest file's: the names are cut, Save... stays in the list */
+    height: *;
+    overflow-x: hidden;
+    margin: 0;
+    padding: 0;
     overflow-y: auto;
     list-style: none;
 }
 
+/* The Summary: one line, as the one-line items of the list of the MCP page */
+.attachment-summary,
 .attachment {
-    padding: 4dip 8dip; /* two lines: lower than a section of the Settings */
+    padding: 4dip 8dip; /* a file on two lines: lower than a section of the Settings */
     border-radius: 6dip; /* as a section of the Settings */
     cursor: default;
 }
 
+.attachment-summary {
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+}
+
+.attachment-summary:hover,
 .attachment:hover {
     background: var(--bg-tab-hover); /* as a section of the Settings */
 }
 
+.attachment-summary.selected,
 .attachment.selected {
     background: var(--bg-row-selected);
+}
+
+/* "Files (3)" over the files, a gap under the Summary; as the header of the recent files, its text on the line
+   of the items' text. Not an item: no highlight, no click */
+.attachment-caption {
+    margin-top: 8dip;
+    padding: 0 8dip 2dip;
+    font-size: var(--font-small);
+    font-weight: 600;
+    color: var(--text-label);
+    white-space: nowrap;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
 }
 
 /* Cut in the middle, as the names of the tabs: the end of a name tells files apart */
@@ -1792,21 +1823,14 @@ input[type=text].filter-name-edit {
     font-style: italic;
 }
 
-/* The file selected: what it is and where its messages are; "Select a file" while none is. On the
-   ground of the window, as a section of the Settings */
+/* What is selected: the Summary, or the file (what it is and where its messages are). On the ground of the
+   window, as a section of the Settings */
 .attachment-view {
     flow: vertical; /* always: a flow changed at once with the file kind collapses the part in its frameset (Sciter) */
     height: *;
     padding: 6pt 9pt;
     overflow: auto;
     background: var(--bg-main);
-}
-
-.attachment-none {
-    margin: *; /* Sciter: flexible margins center it */
-    width: max-content; /* as wide as its text (the flexible margins squeezed it to two lines), */
-    max-width: 100%; /* wrapped only when the part is narrower than it */
-    color: var(--text-label);
 }
 
 .attachment-facts {

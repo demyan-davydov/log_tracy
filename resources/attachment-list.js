@@ -1,5 +1,6 @@
-// The list of the files sent in a log (backend.attachments, docs/stories/file-transfer.md) as the
-// File Info page shows it: a row of each file, and what stays selected when the list changes.
+// The list of the File Info page: the Summary of the log pinned at its top, then the files sent in the log
+// (backend.attachments, docs/stories/file-transfer.md) under their caption: a row of each file, and what stays
+// selected when the list changes (the Summary or a file).
 // Sciter-free; tests: tests/js/attachment-list.test.mjs.
 import { tr, trc, trn } from "./i18n/i18n.js";
 import { groupDigits, sizeText } from "./file-info.js";
@@ -66,21 +67,31 @@ export function attachmentRows(list) {
     return (list ?? []).map(attachmentRow);
 }
 
-// The file selected after the list changed to `list`: `selected` while it is there, else none (the
-// ring of a stream let it go)
-export function selectionAfter(selected, list) {
-    return selected !== null && list.some(a => a.id === selected) ? selected : null;
+// The item of the list that is the Summary of the log, as a selection (a file is selected by its id, a number):
+// something is always selected, the Summary at first
+export const summary = "summary";
+
+// The caption over the files of the list for `count` of them: "Files (3)"; null with none (no caption then)
+export function filesCaption(count) {
+    return count > 0 ? tr("Files ({count})", { count: groupDigits(count) }) : null;
 }
 
-// The file the arrow `code` (evt.code) selects in the list of `ids` (in its order) from `selected`:
-// the next one or the one before; with none selected Down takes the first, Up the last
-// @returns its id, null if nothing moves (an end of the list, no files, another key)
+// What is selected after the list changed to `list`: the file `selected` while it is there, else the Summary
+// (the ring of a stream let the file go, the log was opened anew)
+export function selectionAfter(selected, list) {
+    return selected !== summary && list.some(a => a.id === selected) ? selected : summary;
+}
+
+// What the arrow `code` (evt.code) selects from `selected` in the list: the Summary, then the files of `ids` (in
+// their order); the next one or the one before
+// @returns the Summary or the id of a file; null if nothing moves (an end of the list, another key, `selected` not in the list)
 export function selectionByKey(selected, ids, code) {
     const step = code === "ArrowDown" ? 1 : code === "ArrowUp" ? -1 : 0;
-    if (!step || ids.length === 0) return null;
-    const at = ids.indexOf(selected);
-    const next = at < 0 ? (step > 0 ? 0 : ids.length - 1) : at + step;
-    return next >= 0 && next < ids.length ? ids[next] : null;
+    if (!step) return null;
+    const order = [summary, ...ids];
+    const at = order.indexOf(selected);
+    const next = at + step;
+    return at >= 0 && next >= 0 && next < order.length ? order[next] : null;
 }
 
 // The name the file `a` is saved by, offered by the dialog: its own without its folders (its

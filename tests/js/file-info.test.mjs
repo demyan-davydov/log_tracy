@@ -3,13 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { droppedText, fileInfoHeader, groupDigits, sizeText } from "../../resources/file-info.js";
+import { droppedText, fileSummary, groupDigits, sizeText } from "../../resources/file-info.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
 const info = { name: "a.dlt", path: "/logs/a.dlt", format: "DLT", formatId: "dlt", detectedId: "text", bytes: 257_215_283, records: 1234567 };
 
-test("the head: the full path, the size with the number of records, the format to open it anew in; no labels", () => {
-    assert.deepEqual(fileInfoHeader(info, "ready"), {
+test("the Summary: the full path, the size with the number of records, the format to open it anew in; no labels", () => {
+    assert.deepEqual(fileSummary(info, "ready"), {
         path: "/logs/a.dlt",
         size: "245.3 MB · 1 234 567 records",
         dropped: null,
@@ -30,9 +30,9 @@ test("a log whose head is all there tells nothing gone, its size as before", () 
 });
 
 test("a stream whose head went tells how many earlier records went, after the size it keeps", () => {
-    const head = fileInfoHeader(trimmed, "ready");
-    assert.equal(head.size, "245.3 MB · 1 234 567 records");
-    assert.equal(head.dropped, "· 5 000 000 earlier records removed");
+    const summary = fileSummary(trimmed, "ready");
+    assert.equal(summary.size, "245.3 MB · 1 234 567 records");
+    assert.equal(summary.dropped, "· 5 000 000 earlier records removed");
     assert.equal(droppedText(trimmed), "5 000 000 earlier records removed", "the text alone, for any place");
 });
 
@@ -47,10 +47,10 @@ test("a log opened anew over a capture whose head went tells it went, not how mu
 });
 
 test("what went stays apart from the count while it loads or after a failed load", () => {
-    const loading = fileInfoHeader(trimmed, "loadingFile");
+    const loading = fileSummary(trimmed, "loadingFile");
     assert.equal(loading.size, "245.3 MB · 1 234 567 records, loading...");
     assert.equal(loading.dropped, "· 5 000 000 earlier records removed");
-    const failed = fileInfoHeader(trimmed, "loadFailed");
+    const failed = fileSummary(trimmed, "loadFailed");
     assert.equal(failed.size, "245.3 MB · 1 234 567 records, not loaded completely");
     assert.equal(failed.dropped, "· 5 000 000 earlier records removed");
 });
@@ -69,28 +69,28 @@ test("in russian: what went agrees with its count by the catalog", () => {
 });
 
 test("a stream shows its address where a file shows its path", () => {
-    assert.equal(fileInfoHeader({ ...info, path: "tcp://127.0.0.1:3490", stream: true }, "ready").path, "tcp://127.0.0.1:3490");
+    assert.equal(fileSummary({ ...info, path: "tcp://127.0.0.1:3490", stream: true }, "ready").path, "tcp://127.0.0.1:3490");
 });
 
 test("a log with no format (its file lost) offers no Open as", () => {
-    assert.equal(fileInfoHeader({ ...info, format: "", formatId: "" }, "ready").format, null);
+    assert.equal(fileSummary({ ...info, format: "", formatId: "" }, "ready").format, null);
 });
 
 test("one record is a record", () => {
-    assert.equal(fileInfoHeader({ ...info, records: 1 }, "ready").size, "245.3 MB · 1 record");
+    assert.equal(fileSummary({ ...info, records: 1 }, "ready").size, "245.3 MB · 1 record");
 });
 
 test("while the file loads the number of records is the count so far", () => {
-    assert.equal(fileInfoHeader(info, "loadingFile").size, "245.3 MB · 1 234 567 records, loading...");
+    assert.equal(fileSummary(info, "loadingFile").size, "245.3 MB · 1 234 567 records, loading...");
 });
 
 test("after a failed load the number of records is only of the part loaded", () => {
-    assert.equal(fileInfoHeader(info, "loadFailed").size,
+    assert.equal(fileSummary(info, "loadFailed").size,
         "245.3 MB · 1\u00a0234\u00a0567 records, not loaded completely");
 });
 
-test("a document that isn't open has no head", () => {
-    assert.equal(fileInfoHeader(null, "ready"), null);
+test("a document that isn't open has no Summary", () => {
+    assert.equal(fileSummary(null, "ready"), null);
 });
 
 test("digits are grouped by three with a no-break space", () => {
@@ -118,11 +118,11 @@ test("a size that rounds up to 1024 of a unit is shown in the next one", () => {
 
 // The FIBEX part: descriptions of documentInfo (source/ui/app_session.d, documentInfoJson)
 const none = { taken: "", folder: false, choice: "", read: "", reading: false, problem: "" };
-const fibexRow = (descriptions) => fileInfoHeader({ ...info, descriptions }, "ready").fibex;
+const fibexRow = (descriptions) => fileSummary({ ...info, descriptions }, "ready").fibex;
 
 test("a log that takes no FIBEX has no FIBEX part", () => {
-    assert.equal(fileInfoHeader({ ...info, descriptions: null }, "ready").fibex, null);
-    assert.equal(fileInfoHeader(info, "ready").fibex, null);
+    assert.equal(fileSummary({ ...info, descriptions: null }, "ready").fibex, null);
+    assert.equal(fileSummary(info, "ready").fibex, null);
 });
 
 test("the FIBEX part: none, nothing to unload", () => {

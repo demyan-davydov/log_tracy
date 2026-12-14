@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { attachmentRow, attachmentRows, copyKind, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter,
+import { attachmentRow, attachmentRows, copyKind, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter, summary, filesCaption,
     fittedSize, pixelsText, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadEnded, textReadSlow, textReadStarted,
     viewerOf }
     from "../../resources/attachment-list.js";
@@ -84,24 +84,31 @@ test("the rows of a list, in its order; none for none", () => {
     assert.deepEqual(attachmentRows(null), []);
 });
 
-test("the selection after a new list: kept while its file is there, none once it is gone", () => {
+test("the selection after a new list: a file kept while it is there, the Summary once it is gone", () => {
     const list = [{ id: 3 }, { id: 5 }];
     assert.equal(selectionAfter(5, list), 5);
-    assert.equal(selectionAfter(4, list), null, "the ring of a stream let it go");
-    assert.equal(selectionAfter(null, list), null, "nothing selected stays so");
-    assert.equal(selectionAfter(3, []), null);
+    assert.equal(selectionAfter(4, list), summary, "the ring of a stream let it go");
+    assert.equal(selectionAfter(summary, list), summary, "the Summary stays");
+    assert.equal(selectionAfter(3, []), summary);
+    assert.equal(selectionAfter(summary, []), summary, "a log with no files");
 });
 
-test("the arrows select the next file or the one before; at an end nothing moves", () => {
+test("the arrows go through the Summary, then the files; at an end nothing moves", () => {
     const ids = [3, 5, 8];
     assert.equal(selectionByKey(5, ids, "ArrowDown"), 8);
     assert.equal(selectionByKey(5, ids, "ArrowUp"), 3);
+    assert.equal(selectionByKey(summary, ids, "ArrowDown"), 3, "the Summary, then the first file");
+    assert.equal(selectionByKey(3, ids, "ArrowUp"), summary, "up from the first file: the Summary");
     assert.equal(selectionByKey(8, ids, "ArrowDown"), null, "the last: no move");
-    assert.equal(selectionByKey(3, ids, "ArrowUp"), null, "the first: no move");
-    assert.equal(selectionByKey(null, ids, "ArrowDown"), 3, "none selected: down takes the first");
-    assert.equal(selectionByKey(null, ids, "ArrowUp"), 8, "none selected: up takes the last");
-    assert.equal(selectionByKey(null, [], "ArrowDown"), null, "no files");
+    assert.equal(selectionByKey(summary, ids, "ArrowUp"), null, "the Summary is the first: no move");
+    assert.equal(selectionByKey(summary, [], "ArrowDown"), null, "no files: the Summary alone");
     assert.equal(selectionByKey(5, ids, "Home"), null, "another key is not the list's");
+});
+
+test("the caption of the files: their number, digits grouped; none with no files", () => {
+    assert.equal(filesCaption(3), "Files (3)");
+    assert.equal(filesCaption(1234), "Files (1\u00a0234)");
+    assert.equal(filesCaption(0), null);
 });
 
 test("the name a file is saved by: its own without folders; .incomplete before the extension the backend found", () => {
