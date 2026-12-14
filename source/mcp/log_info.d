@@ -1,4 +1,4 @@
-//! What SessionLogs and SessionTabs (mcp/logs, mcp/session_tabs) tell of a log: a log of the session at one moment
+//! What InvestigationLogs and UserTabs (mcp/logs, mcp/user_tabs) tell of a log: a log of the server at one moment
 //! (LogInfo), and why one is not to be had (NoSuchLog, NotShared); where a log that is a file sent in another came
 //! from (AttachedFrom: named by mcp/log_texts.attachedText). Apart from both, which each import.
 module mcp.log_info;
@@ -8,10 +8,10 @@ import domain.document : DocumentState;
 import domain.document_id : DocumentId;
 import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
 import mcp.session : ToolError;
-import mcp.task_id : TaskId;
+import mcp.investigation_id : InvestigationId;
 import utils.file_stamp : FileStamp;
 
-//! A log of the session, at one moment
+//! A log of the server, at one moment
 struct LogInfo
 {
     DocumentId id;
@@ -19,16 +19,16 @@ struct LogInfo
     FormatInfo format;
     const(ColumnInfo)[] columns;
     DocumentState state;
-    Duration elapsed; // since the session opened it
+    Duration elapsed; // since the server opened it
     uint generation; // of the document (DocumentStore.generation): one more each time it is read anew
-    bool renumbered; // read anew since an answer last said so (SessionLogs.markSaid): numbers of earlier answers may be wrong
+    bool renumbered; // read anew since an answer last said so (InvestigationLogs.markSaid): numbers of earlier answers may be wrong
     FormatChoice choice; // the format it was read in, to read it so again
-    FileStamp stamp; // of its file when the session opened it: its numbers are of that file
-    immutable(TaskId)[] owners; // the tasks that hold it; none for a tab looked at (SessionLogs.look)
-    AttachedFrom attachedFrom; // of a file sent in another log (SessionLogs.openAttachedLog): where it came from
+    FileStamp stamp; // of its file when the server opened it: its numbers are of that file
+    immutable(InvestigationId)[] owners; // the investigations that hold it; none for a tab looked at (InvestigationLogs.look)
+    AttachedFrom attachedFrom; // of a file sent in another log (InvestigationLogs.openAttachedLog): where it came from
 }
 
-//! Where a log that is a file sent in another log came from (SessionLogs.openAttachedLog); none for another log
+//! Where a log that is a file sent in another log came from (InvestigationLogs.openAttachedLog); none for another log
 struct AttachedFrom
 {
     DocumentId parent; // invalid: no file of a log
@@ -55,7 +55,7 @@ final class NotShared : ToolError
     }
 }
 
-//! A log the session doesn't have (none of that id, one it closed, a tab no longer a tab),
+//! A log the server doesn't have (none of that id, one it closed, a tab no longer a tab),
 //! told apart by its type, not its text
 final class NoSuchLog : ToolError
 {

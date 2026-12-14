@@ -600,27 +600,28 @@ const panes = new Map();
 // The content of the MCP Server page: one for the window, in the panel shown
 const mcpPage = new McpPage({
     openSettings: () => openSettingsAction("mcp"),
-    goToFinding: (number, id, record) => goToFinding(number, id, record),
+    goToFinding: (id, range) => goToFinding(id, range),
 });
 
-// A jump to a record of a finding of an AI session not done yet: { docId,
-// record, finding (its id: its notices are by it) }. It waits for its panel to
+// A jump to records of a finding of the MCP server not done yet: { docId,
+// record, last (the records record..last selected), finding (its id: its notices are by it) }. It waits for its panel to
 // be shown and for the record to be loaded (and filtered); another tab shown
 // drops it (docs/stories/mcp.md, «Этап 10»)
 let pendingJump = null;
 
-// Goes to the record `record` (null: the first one left) of the finding `id` of the MCP session `number`:
-// the tab of its log is shown (its file opened in the finding's format if no
+// Goes to the records `range` ({ first, last }) of the finding `id` of the MCP server, selected (null: its first range
+// left, as backend.goToMcpFinding answers): the tab of its log is shown (its file opened in the finding's format if no
 // tab has it), the bottom panel stays on the MCP Server page
-function goToFinding(number, id, record) {
-    const result = backend.goToMcpFinding(number, id);
+function goToFinding(id, range) {
+    const result = backend.goToMcpFinding(id);
     const owner = () => mcpPage.findingElement(id) ?? mcpPage.root;
     if (result.refused) {
         mcpPage.update(); // the finding greyed, why said under it
-        return showNotice(owner(), jumpNotice(result.refused, record));
+        return showNotice(owner(), jumpNotice(result.refused, range?.first ?? null));
     }
     if (result.failure) return showNotice(owner(), result.failure.error);
-    pendingJump = { docId: result.docId, record: record ?? result.record, finding: id };
+    // A link names its range; the finding itself goes to its first range left, as the backend has it
+    pendingJump = { docId: result.docId, record: range?.first ?? result.record, last: range?.last ?? result.last, finding: id };
     tryPendingJump(); // its tab shown already; else when onDocumentOpened shows it
 }
 
@@ -628,18 +629,18 @@ function goToFinding(number, id, record) {
 // never can
 function tryPendingJump() {
     if (!pendingJump) return;
-    const { docId, record, finding } = pendingJump;
+    const { docId, record, last, finding } = pendingJump;
     const pane = panes.get(docId);
     if (!pane || pane !== shownPane) return; // its panel comes with onDocumentOpened
     const info = backend.documentInfo(docId);
     const step = findingJumpStep({
         status: pane.main.view?.status, tableShown: pane.main.shown.loaded,
-        exact: pane.main.positionOf(record),
+        exact: pane.main.positionOf(record), exactLast: last > record ? pane.main.positionOf(last) : null,
         records: info?.records ?? 0, firstRecord: info?.firstRecord ?? 0,
-    }, record);
+    }, record, last);
     if (step === "wait") return;
     pendingJump = null;
-    if (step === "go" || step === "hidden") pane.goToMessage(record); // the keys go to its table
+    if (step === "go" || step === "hidden") pane.goToMessage(record, last); // the keys go to its table
     if (step === "trimmed") mcpPage.update(); // its links to the records removed go
     if (step === "hidden" || step === "missing" || step === "trimmed")
         showNotice(mcpPage.findingElement(finding) ?? mcpPage.root, jumpNotice(step, record));
@@ -724,7 +725,9 @@ function refreshTabs() {
     const changes = paneChanges([...panes.keys()], docs.map(doc => doc.id));
     for (const docId of changes.remove) {
         const pane = panes.get(docId);
-        if (mcpPage.root.parentElement === pane.mcpSlot()) mcpPage.placeIn($("#mcp-park")); // not destroyed with it
+        // Not destroyed with it: made anew, the old element would keep no handlers once a panel it has been in goes,
+        // though it is elsewhere now (McpPage.renew); put back into the panel shown by showDocument()
+        if (mcpPage.wasIn(pane.mcpSlot())) mcpPage.renew($("#mcp-park"));
         if (pane === shownPane) {
             splitters = pane.hide(); // the next panel looks the same
             shownPane = null;
@@ -799,6 +802,7 @@ function showDocument() {
         if (pane) mcpPage.update(); // where the findings lead depends on the tabs
         if (pane) pane.show(splitters.rowsState ? splitters : null);
     } else if (pane) {
+        mcpPage.placeIn(pane.mcpSlot()); // back from the park, if made anew there (refreshTabs); else nothing
         pane.refresh();
     }
     if (pane) {
@@ -908,7 +912,7 @@ globalThis.onDocumentReopened = function (docId, json) {
     panes.get(docId)?.reopened(json === "true");
 };
 
-// Native: the MCP server, or its sessions, changed: the page asks again, the
+// Native: the MCP server, its investigations or its journal changed: the page asks again, the
 // tabs of the page say whether it runs
 globalThis.onMcpChanged = function () {
     mcpPage.update();

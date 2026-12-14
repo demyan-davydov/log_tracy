@@ -34,7 +34,7 @@ import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOur
 import ui.sciter_table.sciter_host : SciterHost;
 import ptable.table : OverKinds, PointerMessage, TargetKind;
 import ui.table_messages : copyCutJson, currentRowJson, hitJson, pointerJson, readsOf, rowChosenJson;
-import ui.table_script : dispatch, PickedRecords, pickedRecordsOf, ScriptArgs, ScriptResult, TableControl;
+import ui.table_script : dispatch, PickedRecords, pickedRecordsOf, RowOf, ScriptArgs, ScriptResult, TableControl;
 
 import core.time : MonoTime;
 import std.utf : toUTF16;
@@ -375,6 +375,8 @@ final class LogTableBehavior : SciterEventHandler
 
         void pickRow(size_t row) { _log.table.pickRow(row); }
 
+        void pickRows(size_t first, size_t last) { _log.table.pickRows(first, last); }
+
         void reveal(size_t row, bool smooth) { _log.table.reveal(row, smooth ? nowMs() : double.nan); }
 
         wstring currentRow()
@@ -394,10 +396,10 @@ final class LogTableBehavior : SciterEventHandler
             return picked;
         }
 
-        long rowOf(size_t message, bool nearest)
+        long rowOf(size_t message, RowOf how)
         {
             size_t row;
-            return _log.rowOf(message, nearest, row) ? cast(long) row : -1;
+            return _log.rowOf(message, how, row) ? cast(long) row : -1;
         }
 
         wstring rowHeight(size_t index) { import std.conv : to; return _log.table.rowHeight(index).to!wstring; }

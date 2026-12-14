@@ -16,7 +16,10 @@ import mcp.logs : OpenDocument;
 import mcp.store_thread : StoreThread;
 import mcp.agent_scans : AgentPool, AgentThreads;
 import ui.app_settings : McpAgents, McpAgentThreads, McpEnabled, McpSettings;
-import mcp.session_status : SessionSummary;
+import mcp.findings : Finding, Findings;
+import mcp.investigations : Investigations;
+import mcp.logs : HeldLog;
+import mcp.work_journal : WorkJournal;
 import std.datetime.date : DateTime;
 import std.datetime.systime : SysTime;
 import std.datetime.timezone : UTC;
@@ -56,6 +59,15 @@ ConnectCommands connectCommands(string program, ushort port, string token, bool 
     commands.http = format!`claude mcp add --scope user --transport http log-tracy http://127.0.0.1:%s%s --header "Authorization: Bearer %s"`(
         port, mcpPath, token);
     return commands;
+}
+
+// `time` as the page takes it: the milliseconds since 1970 (unixMsecs)
+private auto msecsOf(SysTime time)
+{
+    import std.json : JSONValue;
+    import utils.iso_time : unixMsecs;
+
+    return JSONValue(unixMsecs(time));
 }
 
 // `text` as a string of JSON
@@ -126,10 +138,9 @@ final class WindowMcpHost : McpControl
     private bool _on; // as applied last
     private UiText _failure; // why it doesn't serve though on; "": it does
     private bool _stopped;
-    private SessionSummary[] _past; // of the servers before a restart: ended
-    private WindowAppState _state; // shared with the AI clients as the user allows
-    private uint _nextSession = 1; // the number of the first session of the next server
-    private shared bool _changed; // the state or the sessions, since takeChanged
+    private Findings _findings; // of every server it starts: they outlive a restart
+    private WindowAppState _state; // shared with the AI clients (from the start; share turns it off)
+    private shared bool _changed; // the state, the investigations, the journal, the logs held, since takeChanged
 
     //! @param post - posts a task to the window's event loop
     //! @param endpointPath - of the endpoint file for `--mcp`
@@ -148,6 +159,8 @@ final class WindowMcpHost : McpControl
         _debugBuild = debugBuild;
         _log = log;
         _state = new WindowAppState;
+        _findings = new Findings;
+        _findings.onChanged = (const(Finding)[] findings) nothrow { markChanged(); };
     }
 
     void apply(in McpSettings settings)
@@ -171,32 +184,65 @@ final class WindowMcpHost : McpControl
         _failure = UiText.init;
         if (on)
             _server = WindowMcp.start(_store, _post, _open, _version, settings, _endpointPath, _log, _failure,
-                _nextSession, &markChanged, _state);
+                &markChanged, _state, _findings);
         else
             writeTurnedOff();
         markChanged();
     }
 
-    string sessionsJson()
+    string heldLogsJson()
     {
-        import std.conv : to;
+        import mcp.investigation_id : InvestigationId;
         import std.json : JSONValue;
 
-        JSONValue[] all;
-        foreach (s; _server !is null ? _past ~ _server.summaries : _past)
+        if (_server is null)
+            return "[]";
+        string[InvestigationId] names; // those closing too: they hold their logs till their programs end
+        foreach (i; _server.investigations.list ~ _server.investigations.closing)
+            names[i.id] = i.name;
+        JSONValue[] logs;
+        foreach (log; _server.heldLogs)
         {
-            JSONValue[] logs;
-            foreach (log; s.logs)
-                logs ~= JSONValue(["id": JSONValue(log.id), "path": JSONValue(log.path)]);
-            JSONValue j = ["number": JSONValue(s.number), "client": JSONValue(s.client),
-                "clientVersion": JSONValue(s.clientVersion), "end": JSONValue(s.end.to!string)];
-            j.object["started"] = JSONValue((s.started - SysTime(DateTime(1970, 1, 1), UTC())).total!"msecs");
-            j.object["logs"] = JSONValue(logs);
-            j.object["calls"] = JSONValue(s.calls);
-            j.object["findings"] = JSONValue(s.findings.length);
-            all ~= j;
+            string[] owners;
+            foreach (owner; log.owners)
+                if (auto name = owner in names) // one closed this moment, its logs going, is left out
+                    owners ~= *name;
+            logs ~= JSONValue(["id": JSONValue(log.id), "path": JSONValue(log.path), "investigations": JSONValue(owners)]);
         }
-        return JSONValue(all).toString;
+        return JSONValue(logs).toString;
+    }
+
+    string investigationsJson()
+    {
+        import core.time : hours;
+        import mcp.session : clientText;
+        import std.conv : to;
+        import std.datetime.systime : Clock;
+        import std.json : JSONValue;
+
+        JSONValue[] open, closed, clients;
+        if (_server !is null)
+        {
+            auto investigations = _server.investigations;
+            foreach (closing, list; [investigations.list, investigations.closing])
+                foreach (i; list)
+                    open ~= JSONValue(["name": JSONValue(i.name), "goal": JSONValue(i.goal),
+                        "created": msecsOf(i.created), "lastCallBy": JSONValue(clientText(i.lastCaller.client)),
+                        "lastCallAt": msecsOf(i.lastCallAt), "running": JSONValue(i.running),
+                        "closing": JSONValue(closing == 1)]);
+            foreach (c; investigations.closedNames)
+                closed ~= JSONValue(["name": JSONValue(c.name), "goal": JSONValue(c.goal),
+                    "by": JSONValue(c.by.to!string), "when": msecsOf(c.when)]);
+            foreach (c; _server.journal.clients(Clock.currTime - 1.hours))
+                clients ~= JSONValue(["client": JSONValue(c.client), "lastCall": msecsOf(c.lastCall)]);
+        }
+        return JSONValue(["investigations": JSONValue(open), "closed": JSONValue(closed),
+            "clients": JSONValue(clients)]).toString;
+    }
+
+    bool closeInvestigation(string name)
+    {
+        return _server !is null && _server.closeInvestigation(name);
     }
 
     void share(bool on)
@@ -213,62 +259,43 @@ final class WindowMcpHost : McpControl
         _state.source = tabs;
     }
 
-    McpFinding[] findings(uint number)
+    McpFinding[] findings()
     {
+        import mcp.session : clientText;
+
         McpFinding[] found;
-        foreach (f; summaryOf(number).findings)
+        foreach (f; _findings.list)
             found ~= McpFinding(f.id, f.log.path, f.log.choice, f.log.stamp, f.records, f.count, f.comment,
-                f.log.id, f.log.generation);
+                f.log.id, f.log.generation, f.investigation, clientText(f.client), f.added);
         return found;
     }
 
-    string journalJson(uint number)
+    string journalJson()
     {
+        import mcp.call_journal : CallTask;
         import std.conv : to;
         import std.json : JSONValue;
 
         JSONValue[] calls;
-        foreach (c; summaryOf(number).journal)
+        foreach (c; _server !is null ? _server.journal.entries : null)
         {
-            JSONValue j = ["id": JSONValue(c.id), "tool": JSONValue(c.tool), "task": JSONValue(c.task),
-                "taskStep": JSONValue(c.taskStep.to!string), "arguments": JSONValue(c.arguments),
-                "code": JSONValue(c.code), "state": JSONValue(c.state.to!string), "error": JSONValue(c.error)];
-            j.object["started"] = JSONValue((c.started - SysTime(DateTime(1970, 1, 1), UTC())).total!"msecs");
+            JSONValue j = ["id": JSONValue(c.id), "tool": JSONValue(c.tool), "client": JSONValue(c.client),
+                "investigation": JSONValue(c.investigation),
+                "investigationStep": JSONValue(c.investigationStep.to!string), "arguments": JSONValue(c.arguments),
+                "code": JSONValue(c.code), "state": JSONValue(c.state.to!string), "error": JSONValue(c.error),
+                "task": JSONValue(c.task.to!string)];
+            j.object["started"] = msecsOf(c.started);
             j.object["took"] = JSONValue(c.took.total!"msecs");
+            if (c.task == CallTask.waiting)
+                j.object["keptUntil"] = msecsOf(c.keptUntil);
             calls ~= j;
         }
         return JSONValue(calls).toString;
     }
 
-    // The summary of the session `number`, ended ones too; empty if none
-    private SessionSummary summaryOf(uint number)
+    ulong journalRevision()
     {
-        foreach (s; _server !is null ? _past ~ _server.summaries : _past)
-            if (s.number == number)
-                return s;
-        return SessionSummary.init;
-    }
-
-    bool endSession(uint number)
-    {
-        return _server !is null && _server.end(number);
-    }
-
-    bool forgetSession(uint number)
-    {
-        import std.algorithm.mutation : remove;
-
-        foreach (i, s; _past)
-            if (s.number == number)
-            {
-                _past = _past.remove(i);
-                markChanged();
-                return true;
-            }
-        if (_server is null || !_server.forget(number))
-            return false;
-        markChanged();
-        return true;
+        return _server !is null ? _server.journal.revision : 0;
     }
 
     bool takeChanged()
@@ -285,18 +312,12 @@ final class WindowMcpHost : McpControl
         atomicStore(_changed, true);
     }
 
-    // Stops the server serving, its sessions kept to be seen (ended)
+    // Stops the server serving: its sessions end, its journal goes with it
     private void stopServer()
     {
         if (_server is null)
             return;
         _server.stop();
-        foreach (s; _server.summaries)
-        {
-            _past ~= s;
-            if (s.number >= _nextSession)
-                _nextSession = s.number + 1;
-        }
         _server = null;
     }
 
@@ -384,17 +405,21 @@ final class WindowMcp
 {
     import mcp.agent_scans : AgentScans;
     import mcp.server : McpServer;
+    import mcp.shared_work : SharedWork;
 
     private WindowStoreThread _storeThread;
     private AgentScans _scans;
+    private SharedWork _work;
     private McpServer _server;
     private string _endpointPath;
     private bool _stopped;
 
-    private this(WindowStoreThread storeThread, AgentScans scans, McpServer server, string endpointPath)
+    private this(WindowStoreThread storeThread, AgentScans scans, SharedWork work, McpServer server,
+        string endpointPath)
     {
         _storeThread = storeThread;
         _scans = scans;
+        _work = work;
         _server = server;
         _endpointPath = endpointPath;
     }
@@ -412,28 +437,31 @@ final class WindowMcp
     }
 
     //! @brief As above; `failure` says why if it can't be started
-    //! @param firstSession - the number of its first session
-    //! @param changed - told that the summaries of the sessions changed, from any thread
+    //! @param changed - told that the logs held or the journal changed, from any thread
+    //! @param findings - of its sessions, kept by the caller over a restart; null: of its own
     static WindowMcp start(DocumentStore store, Poster post, OpenDocument open, string version_,
         McpSettings settings, string endpointPath, void delegate(string line) nothrow log, ref UiText failure,
-        uint firstSession = 1, void delegate() nothrow changed = null, AppState state = null)
+        void delegate() nothrow changed = null, AppState state = null, Findings findings = null)
     {
         import core.time : seconds;
         import mcp.endpoint_file : Endpoint, writeEndpoint;
-        import mcp.log_session : newLogServer;
+        import mcp.log_server : newLogServer;
         import mcp.server : McpPortUnavailable, McpServerSettings;
         import std.process : thisProcessID;
 
         auto storeThread = new WindowStoreThread(post, 5.seconds);
         auto scans = new AgentScans(agentPoolOf(settings.agents));
         McpServer server;
+        SharedWork work;
         try
         {
             auto serverSettings = McpServerSettings(settings.port, settings.token);
-            serverSettings.firstSession = firstSession;
             auto logServer = newLogServer(store, storeThread, open, scans, version_);
-            logServer.state = state;
-            server = new McpServer(logServer, serverSettings, log, changed);
+            logServer.appState = state;
+            if (findings !is null)
+                logServer.findings = findings;
+            work = new SharedWork(logServer, changed);
+            server = new McpServer(logServer, work, serverSettings, log);
         }
         catch (McpPortUnavailable e)
         {
@@ -444,7 +472,7 @@ final class WindowMcp
             log("MCP server not started: " ~ e.msg);
             return null;
         }
-        auto mcp = new WindowMcp(storeThread, scans, server, endpointPath);
+        auto mcp = new WindowMcp(storeThread, scans, work, server, endpointPath);
         server.start();
         try
             writeEndpoint(endpointPath, Endpoint(thisProcessID, server.port, settings.token));
@@ -468,22 +496,30 @@ final class WindowMcp
         return _server.sessions;
     }
 
-    //! @returns the summaries of its sessions (mcp/server)
-    SessionSummary[] summaries()
+    //! @returns the investigations of its sessions (SharedWork.investigations): the window may read them, their lock
+    //!   is never held while a call waits for the window's thread
+    Investigations investigations()
     {
-        return _server.summaries;
+        return _work.investigations;
     }
 
-    //! @brief Ends the session `number`, as the user asks
-    bool end(uint number)
+    //! @brief Closes the investigation `name` as the user asks, apart (McpServer.closeInvestigation)
+    //! @returns false once it stops
+    bool closeInvestigation(string name)
     {
-        return _server.end(number);
+        return _server.closeInvestigation(name);
     }
 
-    //! @brief Forgets the session `number` that ended
-    bool forget(uint number)
+    //! @returns the journal of the calls of its sessions (SharedWork.journal)
+    WorkJournal journal()
     {
-        return _server.forget(number);
+        return _work.journal;
+    }
+
+    //! @returns the logs the investigations of its sessions hold (SharedWork.heldLogs)
+    const(HeldLog)[] heldLogs()
+    {
+        return _work.heldLogs;
     }
 
     //! @brief The next agent scans run as `agents` say: the sessions go on
@@ -493,8 +529,8 @@ final class WindowMcp
     }
 
     //! @brief Stops, in the order of «Потоки: правила»: works of other threads refused, the
-    //! sessions ended, the agent scans finished, the endpoint file removed. Once; on the
-    //! window's thread
+    //! sessions ended and the logs let go (SharedWork.end), the agent scans finished, the endpoint file removed. Once;
+    //! on the window's thread
     void stop()
     {
         import mcp.endpoint_file : removeEndpoint;
@@ -504,7 +540,7 @@ final class WindowMcp
             return;
         _stopped = true;
         _storeThread.stop(); // after the event loop nobody would take a posted work
-        _server.stop(); // the sessions end here: their works run at once on this thread
+        _work.end(&_server.stop); // the sessions end here: their works run at once on this thread
         _scans.finish();
         removeEndpoint(_endpointPath, thisProcessID);
     }
@@ -518,11 +554,11 @@ private SharedSelection sharedOf(const McpSelection part) pure nothrow @safe
     return shared_;
 }
 
-// The state of the app as the window shares it with the core: the tabs of McpTabs while the
-// user allows
+// The state of the app as the window shares it with the core: the tabs of McpTabs while
+// sharing is on (from the start)
 private final class WindowAppState : AppState
 {
-    shared bool on;
+    shared bool on = true; // from the start: the page has no switch (docs/backlog.md)
     McpTabs source; // null: no tabs
 
     bool sharing() nothrow
@@ -1096,13 +1132,8 @@ version (unittest)
 {
     import std.conv : to;
 
-    // initialize of a client named "claude-code" on `port` with `token` ("token"): the session id
-    private string startSession(ushort port)
-    {
-        return startSession2(port, "token");
-    }
-
-    private string startSession2(ushort port, string token)
+    // initialize of a client named "claude-code" on `port` with the token "token": the session id
+    private string startSession(ushort port, string token = "token")
     {
         import std.algorithm.searching : countUntil, find;
         import std.format : format;
@@ -1156,32 +1187,21 @@ version (unittest)
     }
 }
 
-@("WindowMcpHost: the sessions as JSON, a change marked once; the user ends one, an ended one goes on the user's ×")
+@("WindowMcpHost: started, a change marked once; the sessions going on counted in its state")
 unittest
 {
-    import std.json : parseJSON;
-
     auto t = HostFixture.make("sessions");
     scope (exit)
         t.end();
     t.host.apply(serving());
     assert(t.host.takeChanged() && !t.host.takeChanged(), "started: marked, once");
     const port = cast(ushort) t.state()["port"].integer;
+    assert(t.state()["sessions"].integer == 0);
     startSession(port);
-    assert(t.host.takeChanged(), "a session started");
-    auto sessions = parseJSON(t.host.sessionsJson()).array;
-    assert(sessions.length == 1 && sessions[0]["number"].integer == 1 && sessions[0]["client"].str == "claude-code"
-        && sessions[0]["end"].str == "none" && sessions[0]["calls"].integer == 0, sessions.to!string);
     assert(t.state()["sessions"].integer == 1);
-
-    assert(t.host.endSession(1));
-    waitFor(() => parseJSON(t.host.sessionsJson()).array[0]["end"].str == "user");
-    assert(parseJSON(t.host.sessionsJson()).array[0]["end"].str == "user", "kept, ended by the user");
-    assert(t.state()["sessions"].integer == 0, "none goes on");
-    assert(t.host.forgetSession(1) && parseJSON(t.host.sessionsJson()).array.length == 0);
 }
 
-@("WindowMcpHost: the findings of a session with what finds their reading, its journal of calls; none of no session")
+@("WindowMcpHost: the findings, the logs held and the journal of the server; the findings over a restart")
 unittest
 {
     import mcp.tool_testing : scriptStringInJson;
@@ -1203,62 +1223,103 @@ unittest
     const port = cast(ushort) t.state()["port"].integer;
     const id = startSession(port);
     post(port, id, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
-    post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_task",`
+    post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",`
         ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
     const opened = post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(log) ~ `);"}}}`);
+        ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(log) ~ `);"}}}`);
     assert(opened.canFind(`\"logId\": 1`) || opened.canFind(`"logId":1`), opened);
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": 1, "records": "[1, 3)", "comment": "here"}}}`).canFind("isError"));
 
-    const found = t.host.findings(1);
+    assert(parseJSON(t.host.heldLogsJson()).array[0]["path"].str == log, "the logs held, of the server");
+    const found = t.host.findings();
     assert(found.length == 1 && found[0].id == 1 && found[0].path == log && found[0].comment == "here"
         && found[0].count == 2 && found[0].records.length == 1 && found[0].records[0].first == 1, found.to!string);
     assert(found[0].choice.id.length && found[0].stamp == fileStamp(log), "what finds the reading again");
-    assert(t.host.findings(7).length == 0, "no such session");
 
-    const journal = parseJSON(t.host.journalJson(1)).array;
-    assert(journal.length >= 3 && journal[1]["tool"].str == "run_script" && journal[1]["state"].str == "done"
+    const journal = parseJSON(t.host.journalJson()).array;
+    const revision = t.host.journalRevision;
+    assert(journal.length >= 3 && journal[0]["client"].str == "claude-code 2.1" && journal[1]["tool"].str == "run_script" && journal[1]["state"].str == "done"
         && journal[1]["code"].str.canFind("openLog") && journal[$ - 1]["tool"].str == "add_finding", journal.to!string);
     assert(journal[0]["code"].str == "", "a call of no code: " ~ journal.to!string);
-    assert(journal[0]["task"].str == "q" && journal[1]["task"].str == "q" && journal[$ - 1]["task"].str == "",
-        "the task of each call: " ~ journal.to!string);
-    assert(journal[0]["taskStep"].str == "opens" && journal[1]["taskStep"].str == "none", journal.to!string);
+    assert(journal[0]["investigation"].str == "q" && journal[1]["investigation"].str == "q" && journal[$ - 1]["investigation"].str == "",
+        "the investigation of each call: " ~ journal.to!string);
+    assert(journal[0]["investigationStep"].str == "opens" && journal[1]["investigationStep"].str == "none", journal.to!string);
     assert(journal[0]["started"].integer > 0 && journal[0]["took"].integer >= 0);
-    assert(t.host.journalJson(7) == "[]");
+    assert(journal[0]["task"].str == "none" && "keptUntil" !in journal[0].object, "no task: " ~ journal.to!string);
 
     // Of another log: its id and generation differ, each in its place
     const other = buildPath(t.folder, "b.log");
     write(other, "one\n");
     post(port, id, `{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLog(` ~ scriptStringInJson(other) ~ `);"}}}`);
+        ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(other) ~ `);"}}}`);
     waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": 2, "records": "0", "comment": "there"}}}`).canFind("isError"));
-    const second = t.host.findings(1)[1];
+    const second = t.host.findings()[1];
     assert(second.path == other && second.log == 2 && second.generation == 1, second.to!string);
+
+    t.host.apply(serving("another")); // a new token: restarted
+    assert(t.host.findings().length == 2, "the findings outlive the server");
+    assert(parseJSON(t.host.journalJson()).array.length == 0, "the journal starts again");
+    assert(t.host.journalRevision != revision && t.host.journalRevision != 0, "a revision of the new journal");
+    assert(parseJSON(t.host.heldLogsJson()).array.length == 0, "its logs went with it");
 }
 
-@("WindowMcpHost: the sessions of a server restarted stay, ended so; the new ones are numbered on")
+@("WindowMcpHost: the investigations with their runs, the closed ones, the clients and the owners of the logs; the user closes one")
 unittest
 {
+    import mcp.tool_testing : scriptStringInJson;
+    import domain.document : Document;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
+    import std.algorithm.searching : canFind;
+    import std.file : write;
     import std.json : parseJSON;
+    import std.path : buildPath;
 
-    auto t = HostFixture.make("kept");
+    auto t = HostFixture.make("investigations", (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o));
     scope (exit)
         t.end();
+    assert(parseJSON(t.host.investigationsJson())["investigations"].array.length == 0);
+    const log = buildPath(t.folder, "a.log");
+    write(log, "one\n");
     t.host.apply(serving());
-    startSession(cast(ushort) t.state()["port"].integer);
-    t.host.apply(serving("another")); // a new token: restarted
-    startSession2(cast(ushort) t.state()["port"].integer, "another");
-    auto sessions = parseJSON(t.host.sessionsJson()).array;
-    assert(sessions.length == 2, sessions.to!string);
-    assert(sessions[0]["number"].integer == 1 && sessions[0]["end"].str == "server", "of the server before");
-    assert(sessions[1]["number"].integer == 2 && sessions[1]["end"].str == "none", "numbered on");
-    assert(t.host.forgetSession(1) && parseJSON(t.host.sessionsJson()).array.length == 1, "forgotten too");
-    assert(!t.host.forgetSession(2), "it goes on");
+    const port = cast(ushort) t.state()["port"].integer;
+    const id = startSession(port);
+    post(port, id, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
+    post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",`
+        ~ ` "arguments": {"name": "q", "goal": "the lines"}}}`);
+    post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(log) ~ `);"}}}`);
+
+    const held = parseJSON(t.host.heldLogsJson()).array;
+    assert(held.length == 1 && held[0]["investigations"].array.length == 1 && held[0]["investigations"][0].str == "q",
+        held.to!string);
+    auto now = parseJSON(t.host.investigationsJson());
+    const q = now["investigations"][0];
+    assert(q["name"].str == "q" && q["goal"].str == "the lines" && q["lastCallBy"].str == "claude-code 2.1"
+        && q["lastCallAt"].integer > 0 && q["created"].integer > 0 && q["running"].integer == 0 && !q["closing"].boolean,
+        q.toString);
+    assert(now["clients"].array.length == 1 && now["clients"][0]["client"].str == "claude-code 2.1"
+        && now["clients"][0]["lastCall"].integer > 0, now.toString);
+
+    assert(t.host.closeInvestigation("q"));
+    waitFor(() => parseJSON(t.host.investigationsJson())["closed"].array.length == 1);
+    now = parseJSON(t.host.investigationsJson());
+    assert(now["investigations"].array.length == 0 && now["closed"][0]["name"].str == "q"
+        && now["closed"][0]["by"].str == "user" && now["closed"][0]["goal"].str == "the lines"
+        && now["closed"][0]["when"].integer > 0, now.toString);
+    waitFor(() => parseJSON(t.host.heldLogsJson()).array.length == 0);
+    const after = post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"investigation": "q", "script": "return 1;"}}}`);
+    assert(after.canFind("The user closed investigation"), after);
+
+    t.host.apply(McpSettings(McpEnabled.no, 0, "token")); // off
+    assert(!t.host.closeInvestigation("q"), "no server");
+    assert(parseJSON(t.host.investigationsJson())["closed"].array.length == 0, "of the server running only");
 }
 
-@("WindowMcpHost: the user shares the tabs: list_tabs shows them, a program takes one by its id; turned off, the tabs aren't told, a log taken stays")
+@("WindowMcpHost: the tabs shared from the start: list_tabs shows them, a program takes one by its id; turned off, the tabs aren't told, a log taken stays")
 unittest
 {
     import domain.document : Document;
@@ -1308,27 +1369,28 @@ unittest
     tabs.all = [McpTab(tabId, log, true)];
     t.host.shareFrom(tabs);
     t.host.apply(serving());
-    assert(!t.state()["sharing"].boolean, "off at the start");
+    assert(t.state()["sharing"].boolean, "on at the start: the page has no switch");
     const port = cast(ushort) t.state()["port"].integer;
     const id = startSession(port);
     post(port, id, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
     enum list = `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_tabs"}}`;
+    t.host.share(false);
     assert(post(port, id, list).canFind("not shared with you"));
 
     t.host.takeChanged();
     t.host.share(true);
     assert(t.state()["sharing"].boolean && t.host.takeChanged(), "said, marked");
     assert(post(port, id, list).canFind("Tabs of the user"));
-    post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_task",`
+    post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "create_investigation",`
         ~ ` "arguments": {"name": "q", "goal": "the tab"}}}`);
     const taken = post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",`
-        ~ ` "arguments": {"task": "q", "script": "return openLogById(` ~ tabId.to!string ~ `).id();"}}}`);
+        ~ ` "arguments": {"investigation": "q", "script": "return openLogById(` ~ tabId.to!string ~ `).id();"}}}`);
     assert(!taken.canFind("isError"), taken);
-    waitFor(() => t.host.sessionsJson().canFind(`"path":"` ~ log));
-    assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the session holds the tab");
+    waitFor(() => t.host.heldLogsJson().canFind(`"path":"` ~ log));
+    assert(parseJSON(t.host.heldLogsJson()).array.length == 1, "the investigation holds the tab");
 
     t.host.share(false);
     assert(!t.state()["sharing"].boolean);
     assert(post(port, id, list).canFind("not shared with you"), "the tabs aren't told");
-    assert(parseJSON(t.host.sessionsJson())[0]["logs"].array.length == 1, "the log taken is the session's still");
+    assert(parseJSON(t.host.heldLogsJson()).array.length == 1, "the log taken is the investigation's still");
 }

@@ -71,32 +71,42 @@ export const newMcpToken = () => message(xcall("newMcpToken"));
 // The MCP section the Settings dialog closed with, as mcpSettings() gives it
 // (without state): the server restarts only if needed
 export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify(settings));
-// The MCP Server page: { state: { enabled, running, port, sessions, error },
-// settings (as mcpSettings(), without the token and state), sessions: [{
-// number, client, clientVersion, started (ms since 1970), logs: [{ id, path }],
-// calls, findings, end ("none", "client", "idle", "user", "server") }] }, null
-// if none. onMcpChanged() tells when it changed
+// The MCP Server page: { state: { enabled, running, port, sessions (going
+// on), error }, settings (as mcpSettings(), without the token and state),
+// logs: [{ id, path, investigations
+// (the names of those that hold it) }] (those the investigations of the server
+// hold), investigations: { investigations: [{ name, goal, created, lastCallBy,
+// lastCallAt, running, closing }], closed: [{ name, goal, by ("model", "idle",
+// "sessionEnded", "user"), when }], clients: [{ client, lastCall }] } (times in
+// ms since 1970) }, null if none. onMcpChanged() tells when it changed
 export const mcpState = () => parsed(xcall("getMcpState"), null);
-// Ends the MCP session `number`; onMcpChanged() tells once it ended
-export const endMcpSession = number => !!xcall("endMcpSession", number);
-// Forgets the MCP session `number` that ended
-export const forgetMcpSession = number => !!xcall("forgetMcpSession", number);
-// The findings and the journal of the MCP session `number`: { findings: [{ id,
-// path, name (as its tab's), records: [[first, last]], count, comment, jump ("tab",
-// "open", "formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed":
-// where it leads now), firstRecord (the first left of the stream it leads to, else 0) }],
-// journal: [{ id, tool, arguments, started (ms since 1970), took (ms), state
-// ("running", "done", "failed", "cancelled"), error }] (the oldest first) }
-export const mcpSession = number => parsed(xcall("getMcpSession", number), { findings: [], journal: [] });
-// The user shares the state of the app (the tabs, their filters, search and
-// rows selected) with the AI clients while `on`: off at the start, never saved;
-// onMcpChanged() tells the state ("sharing") once changed
+// The findings of the MCP server, of every session: [{ id, path, name (as its
+// tab's), records: [[first, last]], count, comment, jump ("tab", "open",
+// "formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed":
+// where it leads now), firstRecord (the first left of the stream it leads to,
+// else 0), investigation ("" if none given), addedBy ("" if unnamed), added
+// (ms since 1970) }]. The file of each is looked at: asked while the page is
+// shown only
+export const mcpFindings = () => parsed(xcall("getMcpFindings"), []);
+// The journal of the calls of the MCP server, of every client: [{ id, tool,
+// client, investigation, investigationStep, arguments, code, started (ms since
+// 1970), took (ms), state ("running", "done", "failed", "cancelled"), error,
+// task ("none", "running", "waiting", "fetched"), keptUntil (ms, of "waiting") }]
+// (the oldest first). Hundreds of KB: asked while the page is shown only
+export const mcpJournal = () => parsed(xcall("getMcpJournal"), []);
+// Closes the MCP investigation `name` as the user asks: its programs stop;
+// onMcpChanged() tells once it is closed. false while no server runs
+export const closeMcpInvestigation = name => !!xcall("closeMcpInvestigation", name);
+// The state of the app (the tabs, their filters, search and rows selected) is
+// shared with the AI clients while `on`: on from the start, never saved, no
+// switch on the page (docs/backlog.md); onMcpChanged() tells the state
+// ("sharing") once changed
 export const setMcpSharing = on => xcall("setMcpSharing", !!on);
-// Goes to the finding `id` of the MCP session `number`: { docId, record }:
+// Goes to the finding `id` of the MCP server: { docId, record, last }:
 // the document whose tab now shows its log (opened in the finding's format if no
-// tab had it) and the first of its records left, { refused } (a jump of mcpSession, or "gone") or { failure:
+// tab had it) and the first range of its records left (record..last), { refused } (a jump of mcpFindings, or "gone") or { failure:
 // { path, error } } as openFile()
-export const goToMcpFinding = (number, id) => parsed(xcall("goToMcpFinding", number, id), { refused: "gone" });
+export const goToMcpFinding = id => parsed(xcall("goToMcpFinding", id), { refused: "gone" });
 
 // ── Files and tabs ───────────────────────────────────────────────────────────
 

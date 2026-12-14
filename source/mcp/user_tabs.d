@@ -1,10 +1,10 @@
-//! SessionTabs: the tabs of the user as an MCP session reads them while the user shares the state of the app
+//! UserTabs: the tabs of the user as the clients of an MCP server read them while the user shares the state of the app
 //! (mcp/app_state): the list of them with their logs (list, for list_tabs), the filter, the selection and the anchors
-//! of one (rules, selection, anchors, for tab(id) of a program). Reading a tab takes nothing: a task takes its log
-//! through SessionLogs (take). The ids it shows as tabs are written to the history of the ids of the session
+//! of one (rules, selection, anchors, for tab(id) of a program). Reading a tab takes nothing: an investigation takes
+//! its log through InvestigationLogs (take). The ids it shows as tabs are written to the history of the ids of the server
 //! (mcp/id_history), to say of one that is a tab no more that it was. Every read of the window runs on the store's
-//! thread of the session (mcp/session_store), shared with SessionLogs; it knows nothing of SessionLogs.
-module mcp.session_tabs;
+//! thread of the server (mcp/store_access), shared with InvestigationLogs; it knows nothing of InvestigationLogs.
+module mcp.user_tabs;
 
 import domain.document : Document;
 import domain.document_id : DocumentId;
@@ -13,19 +13,19 @@ import log_core.rule_filter : FilterSet;
 import mcp.app_state : AppState, SharedSelection, SharedTab;
 import mcp.id_history : IdEvent, IdHistory;
 import mcp.log_texts : pastText;
-import mcp.session_store : SessionStore;
+import mcp.store_access : StoreAccess;
 import mcp.log_info : LogInfo, NoSuchLog, NotShared;
 
-//! A tab of the user with its log as the session would have it (list)
+//! A tab of the user with its log as the server would have it (list)
 struct TabInfo
 {
     SharedTab tab;
-    LogInfo info; // its log as the session would have it: `elapsed` is 0
+    LogInfo info; // its log as the server would have it: `elapsed` is 0
     size_t[] anchors; // the records of its anchors (Document.exportAnchors), in no order
 }
 
-//! @brief The tabs of the user for one MCP session. Thread-safe
-final class SessionTabs
+//! @brief The tabs of the user for an MCP server. Thread-safe
+final class UserTabs
 {
     //! The most intervals of the records selected or anchored in a tab a program is given (selection, and the anchors
     //! by mcp/script_logs): past them it is told there are more. A trial value
@@ -36,13 +36,13 @@ final class SessionTabs
 
     private AppState _state; // null: no window, no tabs
     private DocumentStore _store;
-    private SessionStore _served; // the store's thread for the calls of the session
-    private IdHistory _history; // of the session: the ids shown as tabs written there
+    private StoreAccess _served; // the store's thread for the calls of the server
+    private IdHistory _history; // of the server: the ids shown as tabs written there
 
     //! @param state - of the app, with the tabs of the window; null: none
-    //! @param history - of the ids of the session: list writes the ids it shows there, noSuchTab reads it
-    //! @param served - the store's thread of the session, as SessionLogs has it: every read of the window runs there
-    this(AppState state, DocumentStore store, SessionStore served, IdHistory history)
+    //! @param history - of the ids of the server: list writes the ids it shows there, noSuchTab reads it
+    //! @param served - the store's thread of the server, as InvestigationLogs has it: every read of the window runs there
+    this(AppState state, DocumentStore store, StoreAccess served, IdHistory history)
     {
         _state = state;
         _store = store;
@@ -130,7 +130,7 @@ final class SessionTabs
         return found;
     }
 
-    //! @brief On the store's thread, while shared: the tab of the log `id`, no selection read (SessionLogs takes its
+    //! @brief On the store's thread, while shared: the tab of the log `id`, no selection read (InvestigationLogs takes its
     //!   document, or looks at it, in the same work)
     //! @returns false if there is none, or the state is not shared
     bool tabOnStore(DocumentId id, out SharedTab found)

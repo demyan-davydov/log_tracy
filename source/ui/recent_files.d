@@ -192,10 +192,10 @@ RecentFile[] withAnchors(const RecentFile[] list, string path, const(size_t)[] a
 /// of daylight saving time doesn't move the times already saved
 long nowMs()
 {
-    import std.datetime.systime : Clock, unixTimeToStdTime;
+    import std.datetime.systime : Clock;
+    import utils.iso_time : unixMsecs;
 
-    enum hnsecsPerMs = 10_000;
-    return (Clock.currStdTime - unixTimeToStdTime(0)) / hnsecsPerMs;
+    return unixMsecs(Clock.currTime);
 }
 
 /// Returns the recent files list with `file` on top, without duplicates

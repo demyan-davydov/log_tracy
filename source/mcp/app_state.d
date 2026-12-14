@@ -2,8 +2,8 @@
 //! программы — по разрешению пользователя», «Этап 11»): the tabs of the window, the filters
 //! and the search of each, the records selected. The window gives it (ui/mcp_window); the core
 //! reads what the user shares only while the user shares it: without a window there is none.
-//! Sharing decides what a program may take, not what a task keeps: a log a task took from a tab stays
-//! the task's once sharing is off.
+//! Sharing decides what a program may take, not what an investigation keeps: a log an investigation took from a tab
+//! stays the investigation's once sharing is off.
 module mcp.app_state;
 
 import log_core.rule_filter : FilterSet;

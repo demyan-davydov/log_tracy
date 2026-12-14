@@ -1,7 +1,10 @@
 //! StreamableHttp: the Streamable HTTP transport of MCP over requests already read
 //! (utils/http_message), without a socket of its own. A POST carries one message of JSON-RPC:
 //! `initialize` starts a session and names it in the `Mcp-Session-Id` header of its response,
-//! every later request carries that header. Every request carries the token of the server
+//! every later request carries that header. A stateless request (revision 2026-07-28, its version in `_meta`)
+//! carries none: mcp/http_stateless serves them all in one session and checks that its headers say what it does;
+//! its client cancels it by closing the connection, which the transport watches while it waits for the answer
+//! (docs/stories/mcp-stateless.md). Every request carries the token of the server
 //! (`Authorization: Bearer <token>`): a program of another user of this machine reaches the
 //! port too. A request of the client is answered in the
 //! response of its own POST: as JSON when the session only answers it, as events
@@ -10,18 +13,14 @@
 //! reach the server). The server sends nothing but answers, so there is no stream to GET.
 module mcp.http_transport;
 
-import core.time : Duration, MonoTime;
+import core.time : Duration, MonoTime, msecs;
+import mcp.http_session : Gone, HttpSession, Opened, Served;
+import mcp.http_stateless : StatelessRequests;
 import mcp.session : MessageSink;
-import mcp.session_status : SessionEnd;
+import mcp.http_session : SessionEnd;
 import std.json : JSONType, JSONValue, parseJSON;
+import mcp.json_rpc : Message;
 import utils.http_message : HttpReply, HttpRequest;
-
-//! One session as a transport feeds it: every message received, in order; its end, and why
-struct Served
-{
-    void delegate(const(char)[] message) receive;
-    void delegate(SessionEnd why) end;
-}
 
 //! Makes the session of a new connection, which sends its messages to `sink`; `id` names it
 //! (a secret: whoever has it speaks as its client)
@@ -30,18 +29,21 @@ alias Serve = Served delegate(MessageSink sink, string id);
 //! The path of the endpoint
 enum string mcpPath = "/mcp";
 
+// How often a stateless request that waits for its answer looks whether its client is still there
+private enum lookEvery = 250.msecs;
+
 //! @brief The transport: give it every request (handle), from any thread; end it with endAll
 final class StreamableHttp
 {
     import core.sync.mutex : Mutex;
 
-    private Serve _serve;
+    private HttpSession delegate() _newSession; // its MCP session started
     private string _token;
-    private string delegate() _newId;
     private void delegate(string line) nothrow _log;
     private Mutex _lock; // over _sessions and _ended
-    private HttpSession[string] _sessions;
+    private HttpSession[string] _sessions; // of the clients that started one: by its id
     private bool _ended;
+    private StatelessRequests _stateless;
 
     //! @param token - what every request must carry, a secret nobody can guess; not empty
     //! @param newId - the id of a new session, one nobody can guess; null: secureRandomId
@@ -53,23 +55,30 @@ final class StreamableHttp
         import utils.secure_random : secureRandomId;
 
         assert(token.length, "a server without a token serves anyone of this machine");
-        _serve = serve;
+        auto makeId = newId !is null ? newId : toDelegate(&secureRandomId);
+        _newSession = () {
+            auto session = new HttpSession(makeId());
+            session.served = serve(session, session.id);
+            return session;
+        };
         _token = token;
-        _newId = newId !is null ? newId : toDelegate(&secureRandomId);
         _log = log;
         _lock = new Mutex;
+        _stateless = new StatelessRequests(_newSession);
     }
 
     //! @returns the sessions open now
     size_t sessions()
     {
+        size_t legacy;
         synchronized (_lock)
-            return _sessions.length;
+            legacy = _sessions.length;
+        return legacy + _stateless.sessions;
     }
 
     //! @brief Ends the sessions idle for `limit` or longer at `now`: no request of theirs
-    //! waits, and the last one ended (or the session started) that long ago. A client that
-    //! comes back is answered 404 and starts anew. From any thread
+    //! waits, the last one ended (or the session started) that long ago, and they keep no work
+    //! (Served.keepsWork: no call runs, no result of a task of MCP is kept). A client that comes back is answered 404 and starts anew. From any thread
     //! @returns how many ended
     size_t endIdle(Duration limit, MonoTime now)
     {
@@ -82,32 +91,14 @@ final class StreamableHttp
             foreach (session; idle)
                 _sessions.remove(session.id);
         }
+        if (auto session = _stateless.endingIdle(limit, now))
+            idle ~= session;
         foreach (session; idle)
         {
             say("the end of session " ~ session.shortId ~ ": idle");
             session.finish(SessionEnd.idle);
         }
         return idle.length;
-    }
-
-    //! @brief Ends the session `id` as the user asks: as a DELETE of its client does (its
-    //! requests waiting are answered 404, a later one is told to start anew). From any thread
-    //! the session may be ended on
-    //! @returns false if there is no such session
-    bool end(string id)
-    {
-        HttpSession session;
-        synchronized (_lock)
-            if (auto found = id in _sessions)
-            {
-                session = *found;
-                _sessions.remove(id);
-            }
-        if (session is null)
-            return false;
-        say("the end of session " ~ session.shortId ~ ": by the user");
-        session.finish(SessionEnd.user);
-        return true;
     }
 
     //! @brief Ends every session (their requests waiting are answered 404); a request after
@@ -121,12 +112,15 @@ final class StreamableHttp
             all = _sessions.values;
             _sessions = null;
         }
+        if (auto session = _stateless.endingAll())
+            all ~= session;
         foreach (session; all)
             session.finish(SessionEnd.server);
     }
 
     //! @brief Serves one request: returns once its response is written whole. A request of
-    //! JSON-RPC waits here for its answer. Throws what `reply` throws (the client gone)
+    //! JSON-RPC waits here for its answer; a stateless one whose client closed the connection is
+    //! cancelled, nothing written. Throws what `reply` throws (the client gone)
     void handle(ref const HttpRequest request, HttpReply reply)
     {
         import mcp.json_rpc : ErrorCode, errorText;
@@ -146,6 +140,8 @@ final class StreamableHttp
         case "POST":
             return post(request, reply);
         case "DELETE":
+            if (request.header("mcp-session-id").length == 0) // a stateless client has no session to end
+                return reply.respond(405, [["Allow", "POST"]], null);
             return remove(request, reply);
         default: // GET too: the server has no messages of its own to stream
             return reply.respond(405, [["Allow", "POST, DELETE"]], null);
@@ -156,9 +152,11 @@ final class StreamableHttp
     private void post(ref const HttpRequest request, HttpReply reply)
     {
         import mcp.json_rpc : ErrorCode, Message, MessageException, MessageKind, parseMessage;
-        import mcp.session : protocolVersions;
+        import mcp.request_meta : legacyProtocolVersions;
         import std.algorithm.searching : canFind;
         import std.format : format;
+
+        import mcp.request_meta : isStateless, statelessProtocolVersions;
 
         Message message;
         try
@@ -166,19 +164,29 @@ final class StreamableHttp
         catch (MessageException e)
             return refuse(reply, 400, e.msg, e.code, e.id);
 
-        // Before a session starts: a version refused starts none
         const version_ = request.header("mcp-protocol-version");
-        if (version_.length && !protocolVersions.canFind(version_))
+        if (message.kind == MessageKind.request && isStateless(message.params))
+            return postStateless(request, reply, message);
+        if (statelessProtocolVersions.canFind(version_) || (message.kind != MessageKind.request
+                && request.header("mcp-session-id").length == 0))
+        {
+            // A stateless notification tells nothing to act on: a cancel is a closed connection there
+            if (message.kind != MessageKind.request)
+                return reply.respond(202, null, null);
+            return refuse(reply, 400, "MCP-Protocol-Version " ~ version_ ~ " names the protocol of 2026-07-28, but the"
+                ~ " request carries no version in _meta", ErrorCode.headerMismatch, message.id);
+        }
+        // Before a session starts: a version refused starts none
+        if (version_.length && !legacyProtocolVersions.canFind(version_))
             return refuse(reply, 400, format!"unknown MCP-Protocol-Version %s; the server speaks: %-(%s, %)"(version_,
-                    protocolVersions));
+                    legacyProtocolVersions));
 
         const sessionId = request.header("mcp-session-id");
         HttpSession session;
         const starts = message.kind == MessageKind.request && message.method == "initialize" && sessionId.length == 0;
         if (starts)
         {
-            session = new HttpSession(_newId());
-            session.served = _serve(session, session.id);
+            session = _newSession();
             bool ended;
             synchronized (_lock)
             {
@@ -229,7 +237,40 @@ final class StreamableHttp
         scope (exit)
             session.close(key);
         session.receive(request.content);
+        answer(session, key, reply, starts ? Answering.starts : Answering.legacy);
+    }
 
+    // A stateless request: its headers checked, served by the session of mcp/http_stateless under an id of its own
+    private void postStateless(ref const HttpRequest request, HttpReply reply, ref const Message message)
+    {
+        import mcp.http_stateless : checkHeaders, withId;
+        import std.format : format;
+
+        const check = checkHeaders(request, message);
+        if (check.why.length)
+            return refuse(reply, 400, check.why, check.code, message.id, check.data);
+        auto admitted = _stateless.admit();
+        if (admitted.session is null)
+            return refuse(reply, 404, "the server is stopping");
+        scope (exit)
+            admitted.session.close(admitted.key);
+        say(format!"<- %s #%s as %s, %s bytes, session %s"(message.method, message.id.toString, admitted.key,
+                request.content.length, admitted.session.shortId));
+        admitted.session.receive(withId(request.content, admitted.ownId));
+        answer(admitted.session, admitted.key, reply, Answering.stateless(message.id));
+    }
+
+    // Writes what the session sends for the request `key` as its response: the answer alone as JSON, or events
+    // when notifications came first
+    private void answer(HttpSession session, string key, HttpReply reply, const Answering how)
+    {
+        import mcp.http_stateless : withId;
+        import std.format : format;
+
+        const starts = how.kind == Answering.Kind.starts;
+        // A stateless request is cancelled by closing its connection (2026-07-28); before, a client gone cancels
+        // nothing
+        const stateless = how.kind == Answering.Kind.stateless;
         string[2][] named;
         if (starts)
             named ~= ["Mcp-Session-Id", session.id];
@@ -237,9 +278,19 @@ final class StreamableHttp
         bool events;
         for (;;)
         {
-            bool answered;
-            Gone gone;
-            const messages = session.wait(key, answered, gone);
+            auto waited = session.wait(key, stateless ? lookEvery : Duration.max);
+            if (waited.timedOut)
+            {
+                if (!reply.clientGone())
+                    continue;
+                say(format!"<- the client of #%s closed its connection: cancelled"(key));
+                session.cancel(key);
+                return; // nobody reads a response
+            }
+            auto messages = waited.messages;
+            const answered = waited.answered, gone = waited.gone;
+            if (answered && stateless)
+                messages[$ - 1] = withId(messages[$ - 1], how.clientId);
             if (starts && answered && "error" in parseJSON(messages[$ - 1]))
             {
                 // Refused: the client has no session, whatever it sends next starts anew
@@ -309,164 +360,35 @@ final class StreamableHttp
     }
 }
 
-// Why a request waiting gets no answer any more
-private enum Gone : ubyte
+// How the response of a request is written
+private struct Answering
 {
-    no,
-    cancelled, // by the client (notifications/cancelled): a cancelled request is not answered
-    ended, // the session ended
-}
-
-// Whether a request was taken to wait for its answer
-private enum Opened : ubyte
-{
-    yes,
-    running, // a request of the same id still waits
-    ended, // the session ended
-}
-
-// A session of the transport: the sink of its MCP session, which hands each message to the
-// request it belongs to (its channel), where the thread of that POST waits for it
-private final class HttpSession : MessageSink
-{
-    import core.sync.condition : Condition;
-    import core.sync.mutex : Mutex;
-
-    // What the session sent for a request waiting
-    private static final class Channel
+    enum Kind : ubyte
     {
-        string[] messages; // not taken yet
-        bool answered; // its response is among them, the last
-        Gone gone;
+        legacy, // of a session
+        starts, // initialize: names the session it starts
+        stateless, // its answer goes back with the id its client gave, the session saw its own
     }
 
-    immutable string id;
-    Served served;
-    private Mutex _lock; // over _channels and _ended
-    private Condition _changed;
-    private Channel[string] _channels; // by the text of the id of the request
-    private bool _ended;
-    private MonoTime _active; // when its last request ended, or it started
-    private Mutex _receiving; // the session takes its messages one at a time
+    Kind kind;
+    JSONValue clientId; // stateless: the id its client gave
 
-    this(string id)
-    {
-        this.id = id;
-        _active = MonoTime.currTime;
-        _lock = new Mutex;
-        _changed = new Condition(_lock);
-        _receiving = new Mutex;
-    }
+    enum legacy = Answering(Kind.legacy);
+    enum starts = Answering(Kind.starts);
 
-    // Enough of the id to tell sessions apart in a log: the whole id opens the session
-    string shortId() const pure nothrow @safe
+    static Answering stateless(const JSONValue clientId)
     {
-        return id.length > 8 ? id[0 .. 8] : id;
-    }
-
-    void receive(const(char)[] message)
-    {
-        synchronized (_receiving)
-            served.receive(message);
-    }
-
-    // MessageSink: any thread. A message of no request waiting is dropped: its client is gone
-    void send(string message, const JSONValue request, bool answers)
-    {
-        synchronized (_lock)
-            if (auto channel = request.toString in _channels)
-            {
-                channel.messages ~= message;
-                if (answers)
-                    channel.answered = true;
-                _changed.notifyAll();
-            }
-    }
-
-    Opened open(string key)
-    {
-        synchronized (_lock)
-        {
-            if (_ended)
-                return Opened.ended;
-            if (key in _channels)
-                return Opened.running;
-            _channels[key] = new Channel;
-            return Opened.yes;
-        }
-    }
-
-    void close(string key) nothrow
-    {
-        _lock.lock_nothrow();
-        _channels.remove(key);
-        _active = MonoTime.currTime;
-        _lock.unlock_nothrow();
-    }
-
-    // A message that is no request (a notification, an answer of the client) came
-    void touch() nothrow
-    {
-        _lock.lock_nothrow();
-        _active = MonoTime.currTime;
-        _lock.unlock_nothrow();
-    }
-
-    // True if no request of it waits and none ended in `limit` before `now`
-    bool idle(Duration limit, MonoTime now)
-    {
-        synchronized (_lock)
-            return _channels.length == 0 && now - _active >= limit;
-    }
-
-    // Waits for the next messages of the request `key`, its answer, or that none comes
-    string[] wait(string key, out bool answered, out Gone gone)
-    {
-        synchronized (_lock)
-        {
-            auto channel = _channels[key];
-            while (channel.messages.length == 0 && !channel.answered && channel.gone == Gone.no)
-                _changed.wait();
-            auto messages = channel.messages;
-            channel.messages = null;
-            answered = channel.answered;
-            gone = channel.gone;
-            return messages;
-        }
-    }
-
-    void abandon(string key, Gone why)
-    {
-        synchronized (_lock)
-            if (auto channel = key in _channels)
-            {
-                channel.gone = why;
-                _changed.notifyAll();
-            }
-    }
-
-    // Ends the session for `why`: its requests waiting get no answer; then the MCP session ends
-    void finish(SessionEnd why)
-    {
-        synchronized (_lock)
-        {
-            if (_ended)
-                return;
-            _ended = true;
-            foreach (channel; _channels)
-                channel.gone = Gone.ended;
-            _changed.notifyAll();
-        }
-        served.end(why);
+        return Answering(Kind.stateless, clientId);
     }
 }
 
 // Refuses a request: the status, and why as an error of JSON-RPC (clients show its message)
-private void refuse(HttpReply reply, int status, string why, int code = -32_600, JSONValue id = JSONValue(null))
+private void refuse(HttpReply reply, int status, string why, int code = -32_600, JSONValue id = JSONValue(null),
+    JSONValue data = JSONValue(null))
 {
     import mcp.json_rpc : ErrorCode, errorText;
 
-    reply.respond(status, [["Content-Type", "application/json"]], errorText(id, cast(ErrorCode) code, why));
+    reply.respond(status, [["Content-Type", "application/json"]], errorText(id, cast(ErrorCode) code, why, data));
 }
 
 // True if `authorization` (the header) is `Bearer <token>`, the scheme in any case
@@ -528,7 +450,7 @@ version (unittest)
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
+    import core.time : hours, minutes, MonoTime, msecs, seconds;
     import mcp.session : CallContext, McpSession, ServerInfo, Tool, ToolAnnotations, ToolResult;
     import std.json : parseJSON;
 
@@ -578,6 +500,17 @@ version (unittest)
             synchronized (this)
                 return events.length;
         }
+
+        shared bool gone; // set by a test: the client closed its connection
+        shared int looked; // how many times the handler asked whether the client is gone
+
+        bool clientGone()
+        {
+            import core.atomic : atomicOp;
+
+            atomicOp!"+="(looked, 1);
+            return atomicLoad(gone);
+        }
     }
 
     // The ends of the sessions of a fixture, in order: "<id> <why>"
@@ -624,10 +557,25 @@ version (unittest)
                     return ToolResult("waited");
                 },
             };
+            Tool long_ = {
+                name: "long", description: "Runs till the test lets it go: one that may become a task",
+                inputSchema: parseJSON(`{"type": "object"}`), taskLimit: 1.minutes,
+                run: (const JSONValue arguments, CallContext context) {
+                    while (!atomicLoad(*release) && !context.cancelled)
+                        Thread.sleep(1.msecs);
+                    return ToolResult("done long");
+                },
+            };
             auto next = new size_t;
             auto ids = f.ids;
             f.http = new StreamableHttp((MessageSink sink, string id) {
-                auto session = new McpSession(ServerInfo("test", "1"), [echo, wait], sink);
+                import mcp.mcp_tasks : McpTasks, TaskSettings;
+                import mcp.running_calls : RunningCalls;
+
+                TaskSettings soon; // a call of `long` becomes a task at once
+                soon.answerWithin = 1.msecs;
+                auto session = new McpSession(ServerInfo("test", "1"), [echo, wait, long_], sink,
+                    new RunningCalls(new McpTasks(soon)), 1);
                 return Served(&session.receive, (SessionEnd why) {
                     import core.atomic : atomicOp;
                     import std.conv : to;
@@ -636,7 +584,7 @@ version (unittest)
                     synchronized
                         endsSeen ~= id ~ " " ~ why.to!string;
                     atomicOp!"+="(*ended, 1);
-                });
+                }, &session.keepsWork);
             }, token, () => ids[(*next)++]);
             return f;
         }
@@ -700,6 +648,242 @@ version (unittest)
     private enum token = "0123456789abcdef0123456789abcdef";
 
     private enum callWait = `{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "wait"}}`;
+}
+
+version (unittest)
+{
+    // A request of revision 2026-07-28: `params` with its _meta added (an object's members without braces)
+    private string statelessRequest(string id, string method, string params = null)
+    {
+        return `{"jsonrpc": "2.0", "id": ` ~ id ~ `, "method": "` ~ method ~ `", "params": {` ~ (params.length ? params ~ ", "
+            : "") ~ `"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",`
+            ~ ` "io.modelcontextprotocol/clientCapabilities": {}}}}`;
+    }
+
+    // The headers a client of 2026-07-28 sends with a request of `method` (of the tool `name`, for tools/call)
+    private string[string] statelessHeaders(string method, string name = null)
+    {
+        auto headers = ["mcp-protocol-version": "2026-07-28", "mcp-method": method];
+        if (name.length)
+            headers["mcp-name"] = name;
+        return headers;
+    }
+
+    private enum statelessEcho = `"name": "echo", "arguments": {"text": "a"}`;
+
+    // A request of revision 2026-07-28 of a client that takes tasks of MCP
+    private string taskRequest(string id, string method, string params)
+    {
+        return `{"jsonrpc": "2.0", "id": ` ~ id ~ `, "method": "` ~ method ~ `", "params": {` ~ params
+            ~ `, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/`
+            ~ `clientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}}}}`;
+    }
+}
+
+@("StreamableHttp: a long call of the new era answers by its task, which outlives its POST; idle once its result went")
+unittest
+{
+    import mcp.mcp_tasks : TaskSettings;
+
+    auto f = Fixture.make();
+    scope (exit)
+        atomicStore(*f.release, true); // a failed test doesn't keep the call running
+    auto created = f.send("POST", taskRequest("1", "tools/call", `"name": "long"`), null,
+        statelessHeaders("tools/call", "long"));
+    assert(created.status == 200, created.content);
+    const task = parseJSON(created.content)["result"];
+    assert(task["resultType"].str == "task" && task["status"].str == "working", created.content);
+    const taskId = task["taskId"].str;
+    assert(f.http.endIdle(Duration.zero, MonoTime.currTime + 1.hours) == 0, "the call of the task runs: not idle");
+
+    atomicStore(*f.release, true);
+    JSONValue got;
+    waitFor(() {
+        auto reply = f.send("POST", taskRequest("2", "tasks/get", `"taskId": "` ~ taskId ~ `"`), null,
+            statelessHeaders("tasks/get", taskId));
+        got = parseJSON(reply.content);
+        return reply.status == 200 && got["result"]["status"].str != "working";
+    }, "the task ended");
+    assert(got["result"]["status"].str == "completed", got.toString);
+    assert(got["result"]["result"]["content"][0]["text"].str == "done long");
+    const ended = MonoTime.currTime;
+    assert(f.http.endIdle(Duration.zero, ended + 1.minutes) == 0, "its result is kept: not idle");
+    assert(f.http.endIdle(Duration.zero, ended + TaskSettings.init.keep + 1.minutes) == 1, "idle once it expired");
+}
+
+@("StreamableHttp: a request of the new era is served without a session: answered in its response, no session named")
+unittest
+{
+    auto f = Fixture.make();
+    auto discovered = f.send("POST", statelessRequest(`"server-discover-probe-1"`, "server/discover"), null,
+        statelessHeaders("server/discover"));
+    assert(discovered.status == 200, discovered.content);
+    assert("Mcp-Session-Id" !in discovered.headers);
+    const answer = parseJSON(discovered.content);
+    assert(answer["id"].str == "server-discover-probe-1" && answer["result"]["supportedVersions"][0].str == "2026-07-28");
+
+    auto called = f.send("POST", statelessRequest("1", "tools/call", statelessEcho), null,
+        statelessHeaders("tools/call", "echo"));
+    assert(called.status == 200 && parseJSON(called.content)["id"].integer == 1, called.content);
+    assert(parseJSON(called.content)["result"]["content"][0]["text"].str == "said: a");
+    assert(f.http.sessions == 1, "one session serves every request of the new era");
+}
+
+@("StreamableHttp: the progress of a request of the new era goes as events, the answer last with its own id")
+unittest
+{
+    auto f = Fixture.make();
+    // Progress is asked in _meta, next to the version
+    auto progressed = f.send("POST", `{"jsonrpc": "2.0", "id": "c", "method": "tools/call", "params": {"name": "echo",`
+        ~ ` "arguments": {"text": "a"}, "_meta": {"progressToken": 1, "io.modelcontextprotocol/protocolVersion":`
+        ~ ` "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}}`, null, statelessHeaders("tools/call", "echo"));
+    assert(progressed.started && progressed.events.length == 2, progressed.content);
+    assert(parseJSON(progressed.events[0])["method"].str == "notifications/progress");
+    assert(parseJSON(progressed.events[1])["id"].str == "c");
+}
+
+@("StreamableHttp: requests of the new era with the same id, of two clients at once, each get their own answer")
+unittest
+{
+    auto f = Fixture.make();
+    Reply slow;
+    auto self = &f;
+    auto thread = new Thread({
+        *(&slow) = self.send("POST", statelessRequest("7", "tools/call", `"name": "wait"`), null,
+            statelessHeaders("tools/call", "wait"));
+    });
+    thread.start();
+    waitFor(() => atomicLoad(*f.waiting) == 1, "the call waits");
+    auto fast = f.send("POST", statelessRequest("7", "tools/call", statelessEcho), null,
+        statelessHeaders("tools/call", "echo"));
+    assert(fast.status == 200 && parseJSON(fast.content)["id"].integer == 7, fast.content);
+    assert(parseJSON(fast.content)["result"]["content"][0]["text"].str == "said: a");
+    atomicStore(*f.release, true);
+    thread.join();
+    assert(slow.status == 200 && parseJSON(slow.content)["id"].integer == 7, slow.content);
+    assert(parseJSON(slow.content)["result"]["content"][0]["text"].str == "waited");
+}
+
+@("StreamableHttp: the headers of a request of the new era must say what it says; else 400 HeaderMismatch")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto f = Fixture.make();
+    const call = statelessRequest("1", "tools/call", statelessEcho);
+    void refused(string[string] headers, string what, string content = null)
+    {
+        auto reply = f.send("POST", content.length ? content : call, null, headers);
+        assert(reply.status == 400, what ~ ": " ~ reply.content);
+        assert(parseJSON(reply.content)["error"]["code"].integer == ErrorCode.headerMismatch, what ~ ": " ~ reply.content);
+        assert(parseJSON(reply.content)["id"].integer == 1, what);
+    }
+
+    refused(["mcp-method": "tools/call", "mcp-name": "echo"], "no version");
+    refused(["mcp-protocol-version": "2025-11-25", "mcp-method": "tools/call", "mcp-name": "echo"], "another version");
+    refused(["mcp-protocol-version": "2026-07-28", "mcp-name": "echo"], "no method");
+    refused(statelessHeaders("tools/list", "echo"), "another method");
+    refused(statelessHeaders("tools/call", "wait"), "another tool");
+    refused(statelessHeaders("tools/list"), "the version of the new era, a request without its _meta",
+        `{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`);
+    assert(atomicLoad(*f.waiting) == 0 && f.http.sessions == 0, "nothing ran, no session started");
+}
+
+@("StreamableHttp: a call of the new era without Mcp-Name is served, for now: what Claude Code sends is not seen yet")
+unittest
+{
+    auto f = Fixture.make();
+    auto reply = f.send("POST", statelessRequest("1", "tools/call", statelessEcho), null, statelessHeaders("tools/call"));
+    assert(reply.status == 200 && parseJSON(reply.content)["result"]["content"][0]["text"].str == "said: a",
+        reply.content);
+}
+
+@("StreamableHttp: a request of a version of the new era it doesn't speak is refused 400 with the versions it speaks")
+unittest
+{
+    import mcp.json_rpc : ErrorCode;
+
+    auto f = Fixture.make();
+    const content = `{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": {`
+        ~ `"io.modelcontextprotocol/protocolVersion": "2099-01-01", "io.modelcontextprotocol/clientCapabilities": {}}}}`;
+    auto reply = f.send("POST", content, null, ["mcp-protocol-version": "2099-01-01", "mcp-method": "tools/list"]);
+    assert(reply.status == 400, reply.content);
+    const error = parseJSON(reply.content)["error"];
+    assert(error["code"].integer == ErrorCode.unsupportedProtocolVersion, reply.content);
+    assert(error["data"]["requested"].str == "2099-01-01" && error["data"]["supported"][0].str == "2026-07-28");
+}
+
+@("StreamableHttp: a notification without a session is taken and dropped; DELETE without one is not allowed")
+unittest
+{
+    auto f = Fixture.make();
+    assert(f.send("POST", `{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}`, null,
+        ["mcp-protocol-version": "2026-07-28", "mcp-method": "notifications/cancelled"]).status == 202);
+    auto removed = f.send("DELETE", null);
+    assert(removed.status == 405 && removed.headers["Allow"] == "POST", removed.content);
+}
+
+@("StreamableHttp: a request of the new era whose client closed the connection is cancelled, nothing written")
+unittest
+{
+    auto f = Fixture.make();
+    auto reply = new Reply;
+    auto self = &f;
+    auto thread = new Thread({
+        HttpRequest request;
+        request.method = "POST";
+        request.path = mcpPath;
+        request.headers = ["host": "127.0.0.1:8765", "authorization": "Bearer " ~ token, "mcp-protocol-version":
+            "2026-07-28", "mcp-method": "tools/call", "mcp-name": "wait"];
+        request.content = statelessRequest("7", "tools/call", `"name": "wait"`);
+        self.http.handle(request, reply);
+    });
+    thread.start();
+    scope (failure)
+    {
+        atomicStore(*f.release, true); // a failed test doesn't keep the call waiting for ever
+        thread.join();
+    }
+    waitFor(() => atomicLoad(*f.waiting) == 1, "the call waits");
+    atomicStore(reply.gone, true);
+    waitFor(() => atomicLoad(*f.cancelled) == 1, "the tool saw the cancel");
+    thread.join();
+    assert(reply.status == 0 && !reply.started, "nobody reads it: nothing written");
+}
+
+@("StreamableHttp: a request of a legacy session whose client closed the connection is not cancelled by that")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.start();
+    auto reply = new Reply;
+    auto self = &f;
+    auto thread = new Thread({
+        HttpRequest request;
+        request.method = "POST";
+        request.path = mcpPath;
+        request.headers = ["host": "127.0.0.1:8765", "authorization": "Bearer " ~ token, "mcp-session-id": id];
+        request.content = callWait;
+        self.http.handle(request, reply);
+    });
+    thread.start();
+    waitFor(() => atomicLoad(*f.waiting) == 1, "the call waits");
+    atomicStore(reply.gone, true);
+    atomicStore(*f.release, true);
+    thread.join();
+    assert(atomicLoad(*f.cancelled) == 0 && reply.status == 200, "2025-11-25: a client gone is no cancel");
+    assert(atomicLoad(reply.looked) == 0, "nobody looked whether the client is gone");
+}
+
+@("StreamableHttp: the session of the new era ends idle as any other; the next request of the new era starts one")
+unittest
+{
+    auto f = Fixture.make();
+    const call = statelessRequest("1", "tools/call", statelessEcho);
+    assert(f.send("POST", call, null, statelessHeaders("tools/call", "echo")).status == 200);
+    assert(f.http.endIdle(Duration.zero, MonoTime.currTime + 1.seconds) == 1 && f.http.sessions == 0);
+    assert(f.send("POST", call, null, statelessHeaders("tools/call", "echo")).status == 200);
+    assert(f.http.sessions == 1);
 }
 
 @("StreamableHttp: initialize starts a session named in its response; a call is answered as JSON in its own response")
@@ -891,7 +1075,7 @@ unittest
     waiting.join();
     assert(slow.status == 404 && atomicLoad(*f.ended) == 1 && f.http.sessions == 1);
     assert(f.post(`{"jsonrpc": "2.0", "id": 1, "method": "ping"}`, first).status == 404);
-    assert(f.send("DELETE", null, first).status == 404 && f.send("DELETE", null).status == 400);
+    assert(f.send("DELETE", null, first).status == 404 && f.send("DELETE", null).status == 405);
 
     Reply other;
     auto waitingToo = f.callWaitApart(second, &other);
@@ -902,7 +1086,7 @@ unittest
         "no session starts any more");
 }
 
-@("StreamableHttp: end(id) ends a session as the user asks, as a DELETE would; each end says why")
+@("StreamableHttp: each end of a session says why: its client, the server")
 unittest
 {
     import std.conv : to;
@@ -910,20 +1094,13 @@ unittest
     auto f = Fixture.make();
     synchronized
         endsSeen = null;
-    const first = f.start(), second = f.start(), third = f.start();
-    Reply slow;
-    auto waiting = f.callWaitApart(first, &slow);
-    assert(f.http.end(first), "ended");
-    waiting.join();
-    assert(slow.status == 404 && f.http.sessions == 2, "its request waiting is told");
-    assert(f.post(`{"jsonrpc": "2.0", "id": 1, "method": "ping"}`, first).status == 404, "its client starts anew");
-    assert(!f.http.end(first) && !f.http.end("none"), "no such session any more");
-    assert(f.send("DELETE", null, second).status == 200);
+    const first = f.start(), second = f.start();
+    assert(f.send("DELETE", null, first).status == 200);
     f.http.endAll();
     string[] seen;
     synchronized
         seen = cast(string[]) endsSeen.dup;
-    assert(seen == [first ~ " user", second ~ " client", third ~ " server"], seen.to!string);
+    assert(seen == [first ~ " client", second ~ " server"], seen.to!string);
 }
 
 @("StreamableHttp: an initialize refused leaves no session")

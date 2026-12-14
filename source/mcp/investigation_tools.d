@@ -1,71 +1,76 @@
-//! The tools of the tasks of a session (docs/stories/scripts.md, the plan of tasks): create_task makes the
-//! scope the programs of run_script run in, list_tasks tells the tasks with their goals, logs and fields (what
-//! each field is, its weight, whether it is stale: its log let go or read anew), close_task lets a task, its
-//! fields and its logs go (ScriptTasks.close; those of a run still going once it ends), close_log one log of a task
-//! (ScriptTasks.closeLog), naming its fields of the log. The tasks are ScriptTasks', their fields TaskFields', their
-//! logs SessionLogs'.
-module mcp.task_tools;
+//! The tools of the investigations of a server, shared by its clients (docs/stories/scripts.md, the plan of investigations):
+//! create_investigation makes the scope the programs of run_script run in, list_investigations tells the investigations
+//! with their goals, logs and fields (what each field is, its weight, whether it is stale: its log let go or read
+//! anew), close_investigation lets an investigation, its fields and its logs go (Investigations.close; those of a run
+//! still going once it ends), close_log one log of an investigation (Investigations.closeLog), naming its fields of the
+//! log. The investigations are Investigations', their fields InvestigationFields', their logs InvestigationLogs'.
+module mcp.investigation_tools;
 
 import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
 import mcp.log_info : LogInfo;
-import mcp.logs : SessionLogs;
+import mcp.logs : InvestigationLogs;
 import mcp.script_answer : cutText;
-import mcp.script_tasks : checkTaskName, LogClosing, quoted, quotedNames, ScriptTasks, TaskInfo, taskNameChars,
-    taskNameSchema;
-import mcp.session : CallContext, Tool, ToolResult;
-import mcp.task_id : TaskId;
-import mcp.task_fields : Released, TaskField, TaskFields;
+import mcp.time_text : wallTimeText;
+import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
+    investigationNameSchema;
+import mcp.session : CallContext, Caller, clientText, Tool, ToolResult;
+import mcp.investigation_id : InvestigationId;
+import mcp.investigation_fields : Released, InvestigationField, InvestigationFields;
 import std.datetime.systime : SysTime;
 import std.json : JSONValue;
 
-//! The fields of an object list_tasks names, and the characters of each
+//! The fields of an object list_investigations names, and the characters of each
 private enum size_t fieldsListed = 10, fieldChars = 40;
 
-//! @returns the tools create_task, list_tasks, close_task and close_log over `tasks` and their fields
-//!   (ScriptTasks.fields), the logs of the session `logs` telling which fields are no longer of a log there
-Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
+//! @returns the tools create_investigation, list_investigations, close_investigation and close_log over
+//!   `investigations` and their fields (Investigations.fields), the logs of the server `logs` telling which fields are
+//!   no longer of a log there
+Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
 {
-    import mcp.call_journal : TaskStep;
+    import mcp.call_journal : InvestigationStep;
     import mcp.session : ToolAnnotations;
     import std.json : parseJSON;
 
     Tool create = {
-        name: "create_task", title: "Create a task",
-        description: "Create a task: a scope of its own in this session for one question about the logs, with a "
-            ~ "goal you state in one sentence. Every run_script runs in a task (its `task` argument) and keeps "
-            ~ "what it needs later in fields of the task: `task.errors = ...` in one program, `task.errors` in the "
-            ~ "next. Fields of one task are not seen by another. Create a new task for a new question rather than "
-            ~ "stretching the goal of an old one; list_tasks tells the tasks by their goals when the conversation "
-            ~ "has lost them.",
+        name: "create_investigation", title: "Create an investigation",
+        description: "Create an investigation: a scope of its own for one question about the logs, with a "
+            ~ "goal you state in one sentence. Every run_script runs in an investigation (its `investigation` argument) and keeps "
+            ~ "what it needs later in fields of the investigation: `investigation.errors = ...` in one program, `investigation.errors` in the "
+            ~ "next. Fields of one investigation are not seen by another. Create a new investigation for a new question rather than "
+            ~ "stretching the goal of an old one; list_investigations tells the investigations by their goals when the conversation "
+            ~ "has lost them. The investigations are shared by every client of the server: keep the name of yours. One "
+            ~ "left without calls long is closed; a call that names it then says so.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "name": ` ~ taskNameSchema("A short name: " ~ taskNameChars) ~ `,
+            "name": ` ~ investigationNameSchema("A short name: " ~ investigationNameChars) ~ `,
             "goal": {"type": "string", "maxLength": 300,
-                "description": "What the task is to find out, one sentence, in the language of your conversation with the user"}},
+                "description": "What the investigation is to find out, one sentence, in the language of your conversation with the user"}},
             "required": ["name", "goal"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string"},
             "goal": {"type": "string"}, "created": {"type": "string"},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["name", "goal"]}`),
-        taskArgument: "name", taskStep: TaskStep.opens,
+        investigationArgument: "name", investigationStep: InvestigationStep.opens,
         annotations: ToolAnnotations(false, false, false),
-        run: (const JSONValue arguments, CallContext context) => createTask(tasks, arguments),
+        run: (const JSONValue arguments, CallContext context) => createInvestigation(investigations, arguments,
+            context.caller),
     };
     Tool list = {
-        name: "list_tasks", title: "List the tasks",
-        description: "List the tasks of this session: the name, the goal, when it was created and last run, its logs "
-            ~ "(those its programs opened or took, with their ids: openLogById(id) reads one), and its "
+        name: "list_investigations", title: "List the investigations",
+        description: "List the investigations of every client of the server: the name, the goal, when it was created and last run, its logs "
+            ~ "(those its programs opened or took, with their ids: openLogById(id) reads one), the client of its last call and when, and its "
             ~ "fields: the name, what it is (a record set or a record of a log, spans of a log, a number, a time, a "
             ~ "table, windows of time, a string, an array or an object of such values), its size, whether a set "
             ~ "goes on with its log (it was written as found, not by snapshot(): reading it gives the records "
             ~ "written since too), and whether a set, a record, spans or a table of sets is stale: its log was "
             ~ "closed or read anew, so reading the field fails, as it does for an array or an object that holds "
             ~ "one. Numbers, times, strings, tables of values and windows of time are never stale. Also the weight "
-            ~ "of all fields of the session and the room there is. The values themselves are read by a program: "
-            ~ "`return task.errors`.",
+            ~ "of all fields of the server, those of other clients too, and the room there is. The values themselves are read by a program: "
+            ~ "`return investigation.errors`.",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
-        outputSchema: parseJSON(`{"type": "object", "properties": {"tasks": {"type": "array", "items": {
+        outputSchema: parseJSON(`{"type": "object", "properties": {"investigations": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "goal": {"type": "string"},
-                "created": {"type": "string"}, "lastCalled": {"type": "string"}, "bytes": {"type": "integer"},
+                "created": {"type": "string"}, "lastRun": {"type": "string"}, "lastCallBy": {"type": "string"},
+                "lastCallAt": {"type": "string"}, "bytes": {"type": "integer"},
                 "logs": {"type": "array", "items": {"type": "object", "properties": {"logId": {"type": "integer"},
                     "path": {"type": "string"}, "format": {"type": "string"}, "records": {"type": "integer"}, "loading": {"type": "boolean"}}}},
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
@@ -77,70 +82,75 @@ Tool[] taskTools(SessionLogs logs, ScriptTasks tasks)
                     "required": ["name", "kind", "bytes"]}}},
             "required": ["name", "goal", "fields"]}},
             "bytes": {"type": "integer"}, "limit": {"type": "integer"},
-            "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["tasks"]}`),
+            "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["investigations"]}`),
         annotations: ToolAnnotations(true, false, true),
-        run: (const JSONValue arguments, CallContext context) => listTasks(logs, tasks),
+        run: (const JSONValue arguments, CallContext context) => listInvestigations(logs, investigations),
     };
     Tool close = {
-        name: "close_task", title: "Close a task",
-        description: "Close a task you are done with: its fields and its logs are let go, which frees their room (the "
-            ~ "fields of all tasks of the session share one limit; a log another task holds stays its). A program of "
-            ~ "it still running keeps nothing, its logs let go once it ends. A name no task has is closed already, "
+        name: "close_investigation", title: "Close an investigation",
+        description: "Close an investigation you are done with: its fields and its logs are let go, which frees their room (the "
+            ~ "fields of all investigations of the server share one limit, those of other clients too; a log another investigation holds stays its). A program of "
+            ~ "it still running keeps nothing, its logs let go once it ends. A name no investigation has is closed already, "
             ~ "not an error.",
         inputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string",
-            "description": "The name of the task"}}, "required": ["name"]}`),
+            "description": "The name of the investigation"}}, "required": ["name"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"closed": {"type": "boolean"},
             "fields": {"type": "integer"}, "bytes": {"type": "integer"},
             "logs": {"type": "array", "items": {"type": "integer"}},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["closed"]}`),
-        taskArgument: "name", taskStep: TaskStep.closes,
+        investigationArgument: "name", investigationStep: InvestigationStep.closes,
         annotations: ToolAnnotations(false, true, true),
-        run: (const JSONValue arguments, CallContext context) => closeTask(tasks, arguments),
+        run: (const JSONValue arguments, CallContext context) => closeInvestigation(investigations, arguments),
     };
     Tool closeOne = {
-        name: "close_log", title: "Close a log of a task",
-        description: "Let one log of a task go, the task kept: when its program no longer needs it (a big log, a port "
-            ~ "of a device), which frees its room. Only the task's hold goes: a log another task holds, or a tab of "
-            ~ "the user, stays theirs. A program of the task still running reads it until it ends. Fields of the "
-            ~ "task that hold sets or records of the log go stale once no task holds it (list_tasks says which). "
-            ~ "close_task lets all the logs of a task go.",
+        name: "close_log", title: "Close a log of an investigation",
+        description: "Let one log of an investigation go, the investigation kept: when its program no longer needs it (a big log, a port "
+            ~ "of a device), which frees its room. Only the investigation's hold goes: a log another investigation holds, or a tab of "
+            ~ "the user, stays theirs. A program of the investigation still running reads it until it ends. Fields of the "
+            ~ "investigation that hold sets or records of the log go stale once no investigation holds it (list_investigations says which). "
+            ~ "close_investigation lets all the logs of an investigation go.",
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "task": {"type": "string", "description": "The name of the task"},
-            "logId": {"type": "integer", "description": "Id of the log (log.id() of a program, list_tasks)"}},
-            "required": ["task", "logId"]}`),
+            "investigation": {"type": "string", "description": "The name of the investigation"},
+            "logId": {"type": "integer", "description": "Id of the log (log.id() of a program, list_investigations)"}},
+            "required": ["investigation", "logId"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"logId": {"type": "integer"},
-            "task": {"type": "string"}, "letGo": {"type": "boolean"}, "afterRun": {"type": "boolean"},
-            "taskClosed": {"type": "boolean", "description": "the task was closed meanwhile: the log goes with it"},
-            "takenAgain": {"type": "boolean", "description": "a run of the task took the log again"},
+            "investigation": {"type": "string"}, "letGo": {"type": "boolean"}, "afterRun": {"type": "boolean"},
+            "investigationClosed": {"type": "boolean", "description": "the investigation was closed meanwhile: the log goes with it"},
+            "takenAgain": {"type": "boolean", "description": "a run of the investigation took the log again"},
             "heldBy": {"type": "array", "items": {"type": "string"}},
             "fields": {"type": "array", "items": {"type": "string"}},
-            "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["logId", "task"]}`),
-        taskArgument: "task",
+            "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["logId", "investigation"]}`),
+        investigationArgument: "investigation",
         annotations: ToolAnnotations(false, true, true),
-        run: (const JSONValue arguments, CallContext context) => closeLog(logs, tasks, arguments),
+        run: (const JSONValue arguments, CallContext context) => closeLog(logs, investigations, arguments,
+            context.caller),
     };
     return [create, list, close, closeOne];
 }
 
-// The answer of create_task
-private ToolResult createTask(ScriptTasks tasks, const JSONValue arguments)
+// The answer of create_investigation
+private ToolResult createInvestigation(Investigations investigations, const JSONValue arguments, Caller caller)
 {
     import mcp.arguments : Arguments;
     import mcp.session : notedResult;
     import std.format : format;
 
     auto args = Arguments(arguments, ["name", "goal"]);
-    const made = tasks.create(args.text("name"), args.text("goal"));
+    // Asked before: the creation forgets the name closed. A creation between the two by another client is told as
+    // this one
+    const userClosed = investigations.closedByUser(args.text("name"));
+    const made = investigations.create(args.text("name"), args.text("goal"), caller);
     const name = quoted(made.name);
     JSONValue data = ["name": JSONValue(made.name), "goal": JSONValue(made.goal),
-        "created": JSONValue(timeText(made.created))];
-    return notedResult(format!"Task %s created: %s"(name, made.goal), "",
-        format!"\nRun programs in it: run_script with task %s; what a program keeps for the next is a field of it, task.<name>"(
-            name), data);
+        "created": JSONValue(wallTimeText(made.created))];
+    const note = userClosed ? format!"\nThe user closed investigation %s in Log Tracy before: check that the user wants it again"(name) : "";
+    return notedResult(format!"Investigation %s created: %s"(name, made.goal), "",
+        format!"\nRun programs in it: run_script with investigation %s; what a program keeps for the next is a field of it, investigation.<name>"(
+            name) ~ note, data);
 }
 
-// The answer of list_tasks
-private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks)
+// The answer of list_investigations
+private ToolResult listInvestigations(InvestigationLogs logs, Investigations investigations)
 {
     import mcp.log_texts : bytesText, logLine, logLineData;
     import mcp.session : notedResult;
@@ -148,32 +158,38 @@ private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks)
     import std.datetime.systime : SysTime;
     import std.format : format;
 
-    auto fields = tasks.fields;
-    const all = tasks.list;
+    auto fields = investigations.fields;
+    const all = investigations.list;
     auto limit = JSONValue(cast(long) fields.maxBytes);
     if (all.length == 0)
-        return notedResult("No tasks: create one with create_task (a name and its goal), then run programs in it",
-            "", "", JSONValue(["tasks": JSONValue(JSONValue[].init), "bytes": JSONValue(0L), "limit": limit]));
+        return notedResult("No investigations: create one with create_investigation (a name and its goal), then run programs in it",
+            "", "", JSONValue(["investigations": JSONValue(JSONValue[].init), "bytes": JSONValue(0L), "limit": limit]));
     uint[uint] generations; // of the logs open
     const open = logs.list;
     foreach (ref info; open)
         generations[info.id.toInt] = info.generation;
     string rows;
     JSONValue[] items;
-    foreach (ref task; all)
+    foreach (ref investigation; all)
     {
-        JSONValue item = ["name": JSONValue(task.name), "goal": JSONValue(task.goal),
-            "created": JSONValue(timeText(task.created))];
-        rows ~= format!"\n%s: %s (created %s"(quoted(task.name), task.goal, timeText(task.created));
-        if (task.lastCalled != SysTime.init)
+        JSONValue item = ["name": JSONValue(investigation.name), "goal": JSONValue(investigation.goal),
+            "created": JSONValue(wallTimeText(investigation.created))];
+        rows ~= format!"\n%s: %s (created %s"(quoted(investigation.name), investigation.goal, wallTimeText(investigation.created));
+        if (investigation.lastRun != SysTime.init)
         {
-            item["lastCalled"] = timeText(task.lastCalled);
-            rows ~= ", last run " ~ timeText(task.lastCalled);
+            item["lastRun"] = wallTimeText(investigation.lastRun);
+            rows ~= ", last run " ~ wallTimeText(investigation.lastRun);
         }
+        // Who called it last: a hint for a client to tell its own among those of others
+        const by = clientText(investigation.lastCaller.client);
+        item["lastCallAt"] = wallTimeText(investigation.lastCallAt);
+        rows ~= "; last call " ~ (by.length ? "by " ~ by ~ " " : "") ~ "at " ~ wallTimeText(investigation.lastCallAt);
+        if (by.length)
+            item["lastCallBy"] = by;
         rows ~= ")";
         JSONValue[] held;
         foreach (ref info; open)
-            if (info.owners.canFind(task.id))
+            if (info.owners.canFind(investigation.id))
             {
                 held ~= logLineData(info);
                 rows ~= "\n  " ~ logLine(info);
@@ -181,7 +197,7 @@ private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks)
         item["logs"] = JSONValue(held);
         size_t bytes;
         JSONValue[] described;
-        const own = fields.list(task.id);
+        const own = fields.list(investigation.id);
         foreach (ref field; own)
         {
             const one = describeField(field, generations);
@@ -196,24 +212,15 @@ private ToolResult listTasks(SessionLogs logs, ScriptTasks tasks)
         items ~= item;
     }
     const total = fields.bytes;
-    return notedResult(format!"%s task%s, their fields %s of %s"(all.length, all.length == 1 ? "" : "s",
-        bytesText(total), bytesText(fields.maxBytes)), rows, "", JSONValue(["tasks": JSONValue(items),
+    return notedResult(format!"%s investigation%s, their fields %s of %s"(all.length, all.length == 1 ? "" : "s",
+        bytesText(total), bytesText(fields.maxBytes)), rows, "", JSONValue(["investigations": JSONValue(items),
         "bytes": JSONValue(cast(long) total), "limit": limit]));
 }
 
-// A time of a task as the answers write it: UTC
-private string timeText(in SysTime time)
+// The answer of close_investigation: its logs let go now if no run of it goes on, else by the last run as it ends
+private ToolResult closeInvestigation(Investigations investigations, const JSONValue arguments)
 {
-    import utils.iso_time : isoUtcText;
-
-    enum long unixEpoch = 621_355_968_000_000_000; // of the hnsecs of SysTime, since year 1
-    return isoUtcText((time.stdTime - unixEpoch) * 100);
-}
-
-// The answer of close_task: its logs let go now if no run of it goes on, else by the last run as it ends
-private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
-{
-    import mcp.task_id : TaskId;
+    import mcp.investigation_id : InvestigationId;
     import mcp.arguments : Arguments;
     import mcp.log_texts : bytesText;
     import mcp.session : notedResult;
@@ -222,19 +229,19 @@ private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
 
     auto args = Arguments(arguments, ["name"]);
     const name = args.text("name");
-    checkTaskName(name);
+    checkInvestigationName(name);
     const named = quoted(name);
-    const closed = tasks.close(name);
+    const closed = investigations.close(name);
     const released = closed.fieldsReleased;
     if (!closed.found)
     {
-        const names = tasks.names;
-        return notedResult(format!"There is no task %s: nothing to close%s"(named, names.length
-            ? format!" (the tasks: %s)"(quotedNames(names)) : ""), "", "", JSONValue(["closed": JSONValue(false)]));
+        const names = investigations.names;
+        return notedResult(format!"There is no investigation %s: nothing to close%s"(named, names.length
+            ? format!" (the investigations: %s)"(quotedNames(names)) : ""), "", "", JSONValue(["closed": JSONValue(false)]));
     }
     JSONValue data = ["closed": JSONValue(true), "fields": JSONValue(cast(long) released.fields),
         "bytes": JSONValue(cast(long) released.bytes)];
-    auto text = format!"Task %s closed: %s field%s, %s let go"(named, released.fields,
+    auto text = format!"Investigation %s closed: %s field%s, %s let go"(named, released.fields,
         released.fields == 1 ? "" : "s", bytesText(released.bytes));
     if (closed.logsAfterRun)
         text ~= "; its logs are let go once its running program ends";
@@ -251,19 +258,21 @@ private ToolResult closeTask(ScriptTasks tasks, const JSONValue arguments)
     return notedResult(text, "", "", data);
 }
 
-// The answer of close_log once ScriptTasks.closeLog did `closing` for the task `task` and its log `logId`; `after`:
-// the log as the session has it after that, null if it has it no more. Who holds the log is told as `after` says, not
-// as the check before saw: a close_task or another close_log may have let it go meanwhile, a new run of the task may
-// have taken it again. `openTasks` and `closingTasks` (closed, a run of theirs going on: ScriptTasks.closing) name
-// those holding it; `fields`, the task's fields of the log, are said before it
-// went. The cases, their text and the keys of the data beyond logId and task:
-// - taskNotOpen: the task was closed since the check (close_task), the log goes with it: not an error; taskClosed;
-// - afterRun: let go once the run ends; afterRun, fields, stale then unless another task holds it;
-// - letGo, or released and the log gone: no task holds it; letGo, fields, stale now;
-// - released and held by the task again: a run of it took it; takenAgain, fields (not in the text: still the task's);
-// - released and held by others: their names, a closing one said so; heldBy, fields, readable while another task holds it
-private ToolResult closeLogAnswer(const TaskInfo task, uint logId, LogClosing closing, const(LogInfo)* after,
-    const TaskInfo[] openTasks, const TaskInfo[] closingTasks, const string[] fields)
+// The answer of close_log once Investigations.closeLog did `closing` for the investigation `investigation` and its log
+// `logId`; `after`: the log as the server has it after that, null if it has it no more. Who holds the log is told as
+// `after` says, not as the check before saw: a close_investigation or another close_log may have let it go meanwhile, a
+// new run of the investigation may have taken it again. `openInvestigations` and `closingInvestigations` (closed, a run
+// of theirs going on: Investigations.closing) name those holding it; `fields`, the investigation's fields of the log,
+// are said before it went. The cases, their text and the keys of the data beyond logId and investigation:
+// - investigationNotOpen: the investigation was closed since the check (close_investigation), the log goes with it: not
+// an error; investigationClosed;
+// - afterRun: let go once the run ends; afterRun, fields, stale then unless another investigation holds it;
+// - letGo, or released and the log gone: no investigation holds it; letGo, fields, stale now;
+// - released and held by the investigation again: a run of it took it; takenAgain, fields (not in the text: still the
+// investigation's);
+// - released and held by others: their names, a closing one said so; heldBy, fields, readable while another investigation holds it
+private ToolResult closeLogAnswer(const InvestigationInfo investigation, uint logId, LogClosing closing, const(LogInfo)* after,
+    const InvestigationInfo[] openInvestigations, const InvestigationInfo[] closingInvestigations, const string[] fields)
 {
     import mcp.session : notedResult;
     import std.algorithm.iteration : map;
@@ -271,26 +280,26 @@ private ToolResult closeLogAnswer(const TaskInfo task, uint logId, LogClosing cl
     import std.array : array;
     import std.format : format;
 
-    const named = quoted(task.name);
-    JSONValue data = ["logId": JSONValue(cast(long) logId), "task": JSONValue(task.name)];
-    if (closing == LogClosing.taskNotOpen)
+    const named = quoted(investigation.name);
+    JSONValue data = ["logId": JSONValue(cast(long) logId), "investigation": JSONValue(investigation.name)];
+    if (closing == LogClosing.investigationNotOpen)
     {
-        data["taskClosed"] = true;
+        data["investigationClosed"] = true;
         data["letGo"] = false;
         data["afterRun"] = false;
-        return notedResult(format!"Task %s was closed meanwhile: log %s goes with its other logs"(named, logId), "", "",
+        return notedResult(format!"Investigation %s was closed meanwhile: log %s goes with its other logs"(named, logId), "", "",
             data);
     }
     const afterRun = closing == LogClosing.afterRun;
     const noneHolds = closing == LogClosing.letGo || (closing == LogClosing.released && after is null);
-    const takenAgain = closing == LogClosing.released && after !is null && after.owners.canFind(task.id);
+    const takenAgain = closing == LogClosing.released && after !is null && after.owners.canFind(investigation.id);
     string[] heldBy, closingHolders;
     if (closing == LogClosing.released && after !is null)
     {
-        foreach (other; openTasks)
-            if (other.id != task.id && after.owners.canFind(other.id))
+        foreach (other; openInvestigations)
+            if (other.id != investigation.id && after.owners.canFind(other.id))
                 heldBy ~= other.name;
-        foreach (other; closingTasks)
+        foreach (other; closingInvestigations)
             if (after.owners.canFind(other.id))
                 closingHolders ~= other.name;
     }
@@ -302,31 +311,32 @@ private ToolResult closeLogAnswer(const TaskInfo task, uint logId, LogClosing cl
     data["fields"] = fields.map!(n => JSONValue(n)).array;
     string text;
     if (afterRun)
-        text = format!"Log %s of task %s is let go once its running program ends"(logId, named);
+        text = format!"Log %s of investigation %s is let go once its running program ends"(logId, named);
     else if (noneHolds)
-        text = format!"Log %s let go by task %s: no task holds it now"(logId, named);
+        text = format!"Log %s let go by investigation %s: no investigation holds it now"(logId, named);
     else if (takenAgain)
-        text = format!"Task %s let log %s go, and a run of it took it again"(named, logId);
+        text = format!"Investigation %s let log %s go, and a run of it took it again"(named, logId);
     else
     {
-        // A closing holder holds it till its run ends: said, close_log of it would find no task
+        // A closing holder holds it till its run ends: said, close_log of it would find no investigation
         const one = closingHolders.length == 1;
         const till = format!"till %s running program%s end%s"(one ? "its" : "their", one ? "" : "s", one ? "s" : "");
         const closingSaid = closingHolders.length == 0 ? "" : closingHolders.length == heldBy.length
             ? format!" (closed, %s)"(till) : format!" (%s closed, %s)"(quotedNames(closingHolders), till);
-        text = format!"Task %s let log %s go; %s hold%s it still%s"(named, logId, heldBy.length ? format!"task%s %s"(
-            heldBy.length == 1 ? "" : "s", quotedNames(heldBy)) : "other tasks", heldBy.length == 1 ? "s" : "",
+        text = format!"Investigation %s let log %s go; %s hold%s it still%s"(named, logId, heldBy.length ? format!"investigation%s %s"(
+            heldBy.length == 1 ? "" : "s", quotedNames(heldBy)) : "other investigations", heldBy.length == 1 ? "s" : "",
             closingSaid);
     }
     if (fields.length && !takenAgain)
-        text ~= format!"; its field%s %-(task.%s, %) hold%s it: %s"(fields.length == 1 ? "" : "s", fields,
+        text ~= format!"; its field%s %-(investigation.%s, %) hold%s it: %s"(fields.length == 1 ? "" : "s", fields,
             fields.length == 1 ? "s" : "", noneHolds ? "stale now"
-            : afterRun ? "stale then, unless another task holds it" : "readable while another task holds it");
+            : afterRun ? "stale then, unless another investigation holds it" : "readable while another investigation holds it");
     return notedResult(text, "", "", data);
 }
 
-// The answer of close_log: the task lets one log go, now or once its running program ends
-private ToolResult closeLog(SessionLogs logs, ScriptTasks tasks, const JSONValue arguments)
+// The answer of close_log: the investigation lets one log go, now or once its running program ends
+private ToolResult closeLog(InvestigationLogs logs, Investigations investigations, const JSONValue arguments,
+    Caller caller)
 {
     import mcp.arguments : Arguments;
     import mcp.session : ToolError;
@@ -335,27 +345,27 @@ private ToolResult closeLog(SessionLogs logs, ScriptTasks tasks, const JSONValue
     import std.array : array;
     import std.format : format;
 
-    auto args = Arguments(arguments, ["task", "logId"]);
-    const name = args.text("task");
+    auto args = Arguments(arguments, ["investigation", "logId"]);
+    const name = args.text("investigation");
     const logId = cast(uint) args.integer("logId", 1, uint.max);
-    checkTaskName(name);
-    const task = tasks.idOf(name);
-    const info = logs.info(logId); // no log of the session: told why
-    if (!info.owners.canFind(task))
+    checkInvestigationName(name);
+    const investigation = investigations.idOf(name);
+    const info = logs.info(logId); // no log of the server: told why
+    if (!info.owners.canFind(investigation))
     {
-        auto own = logs.list.filter!(l => l.owners.canFind(task)).map!(l => l.id.toInt).array;
-        throw new ToolError(format!"task %s doesn't hold log %s; %s"(quoted(name), logId, own.length
+        auto own = logs.list.filter!(l => l.owners.canFind(investigation)).map!(l => l.id.toInt).array;
+        throw new ToolError(format!"investigation %s doesn't hold log %s; %s"(quoted(name), logId, own.length
             ? format!"its logs: %-(%s, %)"(own) : "it holds no log"));
     }
     // Its fields of the log, said before it goes: a set, a record or spans of it, or the log itself
-    const fields = tasks.fields.list(task).filter!(f => isOfLog(f.value, logId)).map!(f => f.name).array;
-    const closing = tasks.closeLog(task, logId); // the task checked, not another made since under its name
+    const fields = investigations.fields.list(investigation).filter!(f => isOfLog(f.value, logId)).map!(f => f.name).array;
+    const closing = investigations.closeLog(investigation, logId, caller); // the investigation checked, not another made since under its name
     const after = logs.list.filter!(l => l.id.toInt == logId).array; // who holds it after that
-    return closeLogAnswer(TaskInfo(task, name), logId, closing, after.length ? &after[0] : null, tasks.list, tasks.closing,
+    return closeLogAnswer(InvestigationInfo(investigation, name), logId, closing, after.length ? &after[0] : null, investigations.list, investigations.closing,
         fields);
 }
 
-//! What a field is, as list_tasks tells it: its item of the data and its words
+//! What a field is, as list_investigations tells it: its item of the data and its words
 struct FieldDescription
 {
     JSONValue item;
@@ -363,7 +373,7 @@ struct FieldDescription
 }
 
 //! @returns what the field `field` is; `generations`: of the logs open, by id, to tell it stale
-FieldDescription describeField(in TaskField field, const uint[uint] generations)
+FieldDescription describeField(in InvestigationField field, const uint[uint] generations)
 {
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.spans : SpanSet;
@@ -535,8 +545,8 @@ version (unittest)
     import log_algebra.log_ref : LogReading, LogRef;
     import log_algebra.numbers : RecordNumbers;
     import log_algebra.value : Datum, EngineValue = Value, Number, Scalar;
-    import mcp.task_fields : FieldsCommit, TaskWrite;
-    import mcp.task_id : TaskId;
+    import mcp.investigation_fields : FieldsCommit, InvestigationWrite;
+    import mcp.investigation_id : InvestigationId;
     import mcp.tool_testing : errorOf, ToolFixture;
     import std.algorithm.searching : canFind;
     import std.conv : to;
@@ -556,17 +566,17 @@ version (unittest)
     private struct Fixture
     {
         ToolFixture f;
-        TaskFields fields;
-        ScriptTasks tasks;
+        InvestigationFields fields;
+        Investigations investigations;
         Tool[] tools;
 
         static Fixture make(string name)
         {
             Fixture x;
             x.f = ToolFixture.make(name);
-            x.fields = new TaskFields;
-            x.tasks = new ScriptTasks(x.fields, &x.f.logs.release, &x.f.logs.releaseOne);
-            x.tools = taskTools(x.f.logs, x.tasks);
+            x.fields = new InvestigationFields;
+            x.investigations = new Investigations(x.fields, &x.f.logs.release, &x.f.logs.releaseOne);
+            x.tools = investigationTools(x.f.logs, x.investigations);
             return x;
         }
 
@@ -578,90 +588,138 @@ version (unittest)
             assert(false, name);
         }
 
-        // The task `name`, made if it is not there
-        TaskId task(string name)
+        // The investigation `name`, made if it is not there
+        InvestigationId investigation(string name)
         {
-            foreach (info; tasks.list)
+            foreach (info; investigations.list)
                 if (info.name == name)
                     return info.id;
-            return tasks.create(name, "the goal of " ~ name).id;
+            return investigations.create(name, "the goal of " ~ name, Caller.init).id;
         }
 
-        // Writes the field `name` of the task `of`
+        // Writes the field `name` of the investigation `of`
         void put(string of, string name, ScriptResult value)
         {
-            assert(fields.commit(task(of), FieldsCommit(null, [TaskWrite(name, false, value)])).ok);
+            assert(fields.commit(investigation(of), FieldsCommit(null, [InvestigationWrite(name, false, value)])).ok);
         }
     }
 }
 
-@("taskTools: each tool names the argument of its task, for the journal of the window; list_tasks none")
+@("investigationTools: each tool names the argument of its investigation, for the journal of the window; list_investigations none")
 unittest
 {
-    auto x = Fixture.make("task_arguments");
+    auto x = Fixture.make("investigation_arguments");
     scope (exit)
         x.f.close();
-    import mcp.call_journal : TaskStep;
+    import mcp.call_journal : InvestigationStep;
 
     string[string] named;
     foreach (tool; x.tools)
-        named[tool.name] = tool.taskArgument ~ (tool.taskStep != TaskStep.none ? ":" ~ tool.taskStep.to!string : "");
-    assert(named == ["create_task": "name:opens", "list_tasks": "", "close_task": "name:closes", "close_log": "task"],
+        named[tool.name] = tool.investigationArgument ~ (tool.investigationStep != InvestigationStep.none ? ":" ~ tool.investigationStep.to!string : "");
+    assert(named == ["create_investigation": "name:opens", "list_investigations": "", "close_investigation": "name:closes", "close_log": "investigation"],
         named.to!string);
 }
 
-@("create_task: made with its goal, the answer says how to run in it; a name taken is an error")
+@("investigationTools: the descriptions say the fields are of the server, every client's, not of a session")
 unittest
 {
-    auto x = Fixture.make("create_task");
+    auto x = Fixture.make("investigation_server_words");
     scope (exit)
         x.f.close();
-    const made = x.call("create_task", `{"name": "boot", "goal": "why the ECU restarts"}`);
-    assert(!made.isError && made.text.canFind(`"boot"`) && made.text.canFind("why the ECU restarts")
-        && made.text.canFind("run_script") && made.text.canFind("task.") && made.structured["name"].str == "boot"
-        && made.structured["goal"].str == "why the ECU restarts" && made.structured["created"].str.length, made.text);
-    assert(x.tasks.names == ["boot"]);
-    assert(errorOf({ x.call("create_task", `{"name": "boot", "goal": "another"}`); }).canFind("taken"));
-    assert(errorOf({ x.call("create_task", `{"name": "net"}`); }).canFind("goal"));
+    foreach (tool; x.tools)
+        assert(!tool.description.canFind("session"), tool.name ~ ": " ~ tool.description);
+    foreach (tool; x.tools)
+        if (tool.name == "list_investigations" || tool.name == "close_investigation")
+            assert(tool.description.canFind("of the server"), tool.name ~ ": " ~ tool.description);
 }
 
-@("list_tasks: none says how to create one; each task with its goal, times and fields, the weight of all")
+@("create_investigation: made with its goal, the answer says how to run in it; a name taken is an error")
 unittest
 {
-    auto x = Fixture.make("list_tasks");
+    auto x = Fixture.make("create_investigation");
     scope (exit)
         x.f.close();
-    const none = x.call("list_tasks", `{}`);
-    assert(!none.isError && none.text.canFind("No tasks") && none.text.canFind("create_task")
-        && none.structured["tasks"].array.length == 0, none.text);
+    const made = x.call("create_investigation", `{"name": "boot", "goal": "why the ECU restarts"}`);
+    assert(!made.isError && made.text.canFind(`"boot"`) && made.text.canFind("why the ECU restarts")
+        && made.text.canFind("run_script") && made.text.canFind("investigation.") && made.structured["name"].str == "boot"
+        && made.structured["goal"].str == "why the ECU restarts" && made.structured["created"].str.length, made.text);
+    assert(x.investigations.names == ["boot"]);
+    assert(errorOf({ x.call("create_investigation", `{"name": "boot", "goal": "another"}`); }).canFind("taken"));
+    assert(errorOf({ x.call("create_investigation", `{"name": "net"}`); }).canFind("goal"));
+}
+
+@("create_investigation: of a name the user closed, the answer asks to check that the user wants it again")
+unittest
+{
+    import mcp.investigations : ClosedBy;
+
+    auto x = Fixture.make("create_user_closed");
+    scope (exit)
+        x.f.close();
+    x.call("create_investigation", `{"name": "boot", "goal": "why the ECU restarts"}`);
+    x.investigations.close("boot", ClosedBy.user);
+    const again = x.call("create_investigation", `{"name": "boot", "goal": "why the ECU restarts"}`);
+    assert(!again.isError && again.text.canFind("The user closed investigation \"boot\" in Log Tracy before")
+        && again.text.canFind("check that the user wants it"), again.text);
+    x.investigations.close("boot");
+    assert(!x.call("create_investigation", `{"name": "boot", "goal": "g"}`).text.canFind("The user closed"),
+        "closed by the model: no note");
+}
+
+@("list_investigations: none says how to create one; each investigation with its goal, times and fields, the weight of all")
+unittest
+{
+    auto x = Fixture.make("list_investigations");
+    scope (exit)
+        x.f.close();
+    const none = x.call("list_investigations", `{}`);
+    assert(!none.isError && none.text.canFind("No investigations") && none.text.canFind("create_investigation")
+        && none.structured["investigations"].array.length == 0, none.text);
     const log = x.f.openText(20).to!uint;
     const info = x.f.logs.info(log);
     x.put("boot", "errors", setOf(log, info.generation, [1, 2, 3]));
     x.put("boot", "total", numberOf(42));
-    x.task("net");
-    const listed = x.call("list_tasks", `{}`);
+    x.investigation("net");
+    const listed = x.call("list_investigations", `{}`);
     assert(!listed.isError && listed.text.canFind(`"boot": the goal of boot`) && listed.text.canFind("errors: 3 records of log "
         ~ log.to!string) && listed.text.canFind("total: number 42") && listed.text.canFind(`"net": the goal of net`)
         && listed.text.canFind("no fields"), listed.text);
-    const tasks = listed.structured["tasks"].array;
-    assert(tasks.length == 2 && tasks[0]["name"].str == "boot" && tasks[0]["goal"].str == "the goal of boot"
-        && tasks[0]["created"].str.length && "lastCalled" !in tasks[0].object && tasks[1]["fields"].array.length == 0);
-    const fields = tasks[0]["fields"].array;
+    const investigations = listed.structured["investigations"].array;
+    assert(investigations.length == 2 && investigations[0]["name"].str == "boot" && investigations[0]["goal"].str == "the goal of boot"
+        && investigations[0]["created"].str.length && "lastRun" !in investigations[0].object && investigations[1]["fields"].array.length == 0);
+    const fields = investigations[0]["fields"].array;
     assert(fields.length == 2 && fields[0]["name"].str == "errors" && fields[0]["kind"].str == "records"
         && fields[0]["logId"].integer == log && fields[0]["count"].integer == 3 && fields[0]["bytes"].integer > 0
         && "stale" !in fields[0].object && fields[1]["kind"].str == "number" && fields[1]["value"].integer == 42);
-    assert(tasks[0]["bytes"].integer == x.fields.bytes && listed.structured["bytes"].integer == x.fields.bytes
+    assert(investigations[0]["bytes"].integer == x.fields.bytes && listed.structured["bytes"].integer == x.fields.bytes
         && listed.structured["limit"].integer == x.fields.maxBytes);
-    x.tasks.end(x.tasks.begin("net"));
-    assert("lastCalled" in x.call("list_tasks", `{}`).structured["tasks"][1].object, "once a program ran in it");
+    x.investigations.end(x.investigations.begin("net"));
+    assert("lastRun" in x.call("list_investigations", `{}`).structured["investigations"][1].object, "once a program ran in it");
 }
 
-@("list_tasks: a set written with its query is said to go on with its log; a list is not")
+@("list_investigations: the client of the last call of each and when, for a client to tell its own; none unknown")
+unittest
+{
+    import mcp.session : ClientInfo;
+
+    auto x = Fixture.make("list_investigations_callers");
+    scope (exit)
+        x.f.close();
+    x.investigations.create("boot", "a goal", Caller(ClientInfo("codex", "0.9"), 1));
+    x.investigations.create("net", "a goal", Caller.init);
+    const listed = x.call("list_investigations", `{}`);
+    const items = listed.structured["investigations"].array;
+    assert(listed.text.canFind("last call by codex 0.9 at ") && items[0]["lastCallBy"].str == "codex 0.9"
+        && items[0]["lastCallAt"].str.length, listed.text);
+    assert("lastCallBy" !in items[1].object && items[1]["lastCallAt"].str.length, "a client without a name: when alone");
+}
+
+@("list_investigations: a set written with its query is said to go on with its log; a list is not")
 unittest
 {
     import log_algebra.record_node : RecordNode;
 
-    auto x = Fixture.make("list_tasks_follows");
+    auto x = Fixture.make("list_investigations_follows");
     scope (exit)
         x.f.close();
     const log = x.f.openText(20).to!uint;
@@ -670,21 +728,21 @@ unittest
     query.query = RecordNode.all(LogRef(DocumentId(log), info.generation));
     x.put("t", "errors", query);
     x.put("t", "old", setOf(log, info.generation, [1, 2]));
-    const listed = x.call("list_tasks", `{}`);
-    const fields = listed.structured["tasks"][0]["fields"].array;
+    const listed = x.call("list_investigations", `{}`);
+    const fields = listed.structured["investigations"][0]["fields"].array;
     assert(fields[0]["follows"].boolean && "follows" !in fields[1].object, listed.structured.toString);
     assert(listed.text.canFind("errors: 2 records of log " ~ log.to!string ~ ", goes on with the log")
         && !listed.text.canFind("old: 2 records of log " ~ log.to!string ~ ", goes on"), listed.text);
 }
 
-@("list_tasks: a set of a log closed or read anew is said to be stale")
+@("list_investigations: a set of a log closed or read anew is said to be stale")
 unittest
 {
     import domain.log_document : LogDocument;
     import log_core.log_format : FormatChoice;
     import std.path : buildPath;
 
-    auto x = Fixture.make("list_tasks_stale");
+    auto x = Fixture.make("list_investigations_stale");
     scope (exit)
         x.f.close();
     const closing = x.f.openText(5).to!uint;
@@ -705,17 +763,17 @@ unittest
             Thread.sleep(1.msecs);
         }
     }
-    const listed = x.call("list_tasks", `{}`);
+    const listed = x.call("list_investigations", `{}`);
     assert(listed.text.canFind("log " ~ closing.to!string ~ " is closed"), listed.text);
     assert(listed.text.canFind("log " ~ reread.to!string ~ " was read anew"), listed.text);
-    foreach (item; listed.structured["tasks"][0]["fields"].array)
+    foreach (item; listed.structured["investigations"][0]["fields"].array)
         assert(item["stale"].boolean, item["name"].str);
 }
 
-@("list_tasks: a log kept, alone or inside an object, is stale once let go; a log open is not")
+@("list_investigations: a log kept, alone or inside an object, is stale once let go; a log open is not")
 unittest
 {
-    auto x = Fixture.make("list_tasks_log_gone");
+    auto x = Fixture.make("list_investigations_log_gone");
     scope (exit)
         x.f.close();
     const gone = x.f.openText(5).to!uint;
@@ -724,19 +782,19 @@ unittest
     x.f.logs.letGoForTest(gone);
     const kept = x.f.open("kept.log", cast(const(ubyte)[]) "line\n");
     x.put("t", "open", ScriptResult.ofLog(DocumentId(kept)));
-    const listed = x.call("list_tasks", `{}`);
-    auto fields = listed.structured["tasks"][0]["fields"].array;
+    const listed = x.call("list_investigations", `{}`);
+    auto fields = listed.structured["investigations"][0]["fields"].array;
     assert(fields[0]["stale"].boolean && fields[1]["stale"].boolean && "stale" !in fields[2].object, listed.text);
     assert(listed.text.canFind("log " ~ gone.to!string ~ " is closed"), listed.text);
 }
 
-@("list_tasks: windows are of no log, so never stale; an object holding a set of a log closed is, as a whole")
+@("list_investigations: windows are of no log, so never stale; an object holding a set of a log closed is, as a whole")
 unittest
 {
     import domain.time_search : TimeInterval;
     import log_algebra.time_windows : TimeWindows;
 
-    auto x = Fixture.make("list_tasks_windows");
+    auto x = Fixture.make("list_investigations_windows");
     scope (exit)
         x.f.close();
     const log = x.f.openText(5).to!uint;
@@ -745,19 +803,19 @@ unittest
     x.put("t", "windows", ScriptResult.of(EngineValue(Datum(TimeWindows.of([TimeInterval(1, 2)], [reading])))));
     x.put("t", "both", ScriptResult.objectOf(["total", "set"], [numberOf(2), setOf(log, generation, [1])]));
     x.f.logs.letGoForTest(log);
-    const listed = x.call("list_tasks", `{}`);
-    foreach (item; listed.structured["tasks"][0]["fields"].array)
+    const listed = x.call("list_investigations", `{}`);
+    foreach (item; listed.structured["investigations"][0]["fields"].array)
         assert(("stale" in item.object) is null ? item["name"].str == "windows" : item["name"].str == "both",
             listed.text);
     assert(listed.text.canFind("is closed: reading it fails for the whole of it"), listed.text);
 }
 
-@("list_tasks: an object of many fields names the first ten and how many more, a long name cut")
+@("list_investigations: an object of many fields names the first ten and how many more, a long name cut")
 unittest
 {
     import std.array : replicate;
 
-    auto x = Fixture.make("list_tasks_objects");
+    auto x = Fixture.make("list_investigations_objects");
     scope (exit)
         x.f.close();
     string[] names = ["n".replicate(1000)];
@@ -768,16 +826,16 @@ unittest
         items ~= numberOf(i);
     }
     x.put("t", "many", ScriptResult.objectOf(names, items));
-    const listed = x.call("list_tasks", `{}`);
-    const item = listed.structured["tasks"][0]["fields"][0];
+    const listed = x.call("list_investigations", `{}`);
+    const item = listed.structured["investigations"][0]["fields"][0];
     assert(item["parts"].array.length == 10 && item["count"].integer == 500, item.toString);
     assert(listed.text.length < 800 && listed.text.canFind("field9, … 490 more"), listed.text);
 }
 
-@("list_tasks: an array and an object of plain values, kept packed, are named with their items and names in order")
+@("list_investigations: an array and an object of plain values, kept packed, are named with their items and names in order")
 unittest
 {
-    auto x = Fixture.make("list_tasks_packed");
+    auto x = Fixture.make("list_investigations_packed");
     scope (exit)
         x.f.close();
     ScriptResult[] items;
@@ -785,8 +843,8 @@ unittest
         items ~= ScriptResult.objectOf(["first", "end"], [numberOf(i * 10), numberOf(i * 10 + 3)]);
     x.put("t", "sel", ScriptResult.arrayOf(items));
     x.put("t", "o", ScriptResult.objectOf(["b", "a"], [numberOf(1), numberOf(2)]));
-    const listed = x.call("list_tasks", `{}`);
-    const fields = listed.structured["tasks"][0]["fields"];
+    const listed = x.call("list_investigations", `{}`);
+    const fields = listed.structured["investigations"][0]["fields"];
     assert(fields[0]["kind"].str == "array" && fields[0]["count"].integer == 7 && fields[0]["bytes"].integer < 1024,
         fields.toString);
     assert(fields[1]["kind"].str == "object" && fields[1]["count"].integer == 2
@@ -794,14 +852,14 @@ unittest
     assert(listed.text.canFind("sel: array of 7") && listed.text.canFind("o: object of b, a"), listed.text);
 }
 
-@("list_tasks: a table of sets is of the log of its sets, stale when it is closed; spans likewise")
+@("list_investigations: a table of sets is of the log of its sets, stale when it is closed; spans likewise")
 unittest
 {
     import log_algebra.key : Key;
     import log_algebra.spans : Span, SpanSet;
     import log_algebra.table : Cell, CellType, Field, TableBuilder;
 
-    auto x = Fixture.make("list_tasks_tables");
+    auto x = Fixture.make("list_investigations_tables");
     scope (exit)
         x.f.close();
     const log = x.f.openText(20).to!uint;
@@ -812,24 +870,24 @@ unittest
     x.put("t", "groups", ScriptResult.of(EngineValue(Datum(builder.build()))));
     x.put("t", "sessions", ScriptResult.of(EngineValue(Datum(SpanSet.of([Span(DocumentId(log), 0, 5),
         Span(DocumentId(log), 7, 3)], [reading], Key.none)))));
-    const listed = x.call("list_tasks", `{}`);
+    const listed = x.call("list_investigations", `{}`);
     assert(listed.text.canFind("groups: table of 1 row, 3 fields of log " ~ log.to!string)
         && listed.text.canFind("sessions: 2 spans of log " ~ log.to!string), listed.text);
-    const fields = listed.structured["tasks"][0]["fields"].array;
+    const fields = listed.structured["investigations"][0]["fields"].array;
     assert(fields[0]["kind"].str == "table" && fields[0]["logId"].integer == log && "stale" !in fields[0].object);
     assert(fields[1]["kind"].str == "spans" && fields[1]["count"].integer == 2 && "stale" !in fields[1].object);
     x.f.logs.letGoForTest(log);
-    foreach (item; x.call("list_tasks", `{}`).structured["tasks"][0]["fields"].array)
+    foreach (item; x.call("list_investigations", `{}`).structured["investigations"][0]["fields"].array)
         assert(item["stale"].boolean, item["name"].str);
 }
 
-@("list_tasks: a time, a fraction, a record, a table of values and null, each with what it is")
+@("list_investigations: a time, a fraction, a record, a table of values and null, each with what it is")
 unittest
 {
     import log_algebra.table : Cell, CellType, Field, NoValue, TableBuilder;
     import log_algebra.value : Moment, Real, RecordRef;
 
-    auto x = Fixture.make("list_tasks_kinds");
+    auto x = Fixture.make("list_investigations_kinds");
     scope (exit)
         x.f.close();
     const log = x.f.openText(20).to!uint;
@@ -841,51 +899,51 @@ unittest
     x.put("t", "first", ScriptResult.of(EngineValue(Datum(Scalar(RecordRef(ref_, 4))))));
     x.put("t", "rows", ScriptResult.of(EngineValue(Datum(builder.build()))));
     x.put("t", "none", ScriptResult.of(EngineValue(Datum(Scalar(NoValue())))));
-    const listed = x.call("list_tasks", `{}`);
+    const listed = x.call("list_investigations", `{}`);
     assert(listed.text.canFind("start: time 2025-11-03T09:19:51.123+00:00") && listed.text.canFind("ratio: number 0.25")
         && listed.text.canFind("first: record #4 of log " ~ log.to!string) && listed.text.canFind("rows: table of 1 row")
         && listed.text.canFind("none: null"), listed.text);
-    const fields = listed.structured["tasks"][0]["fields"].array;
+    const fields = listed.structured["investigations"][0]["fields"].array;
     assert(fields[0]["kind"].str == "time" && fields[1]["value"].floating == 0.25 && fields[2]["kind"].str == "record"
         && fields[2]["record"].integer == 4 && fields[4]["kind"].str == "null");
     x.f.logs.letGoForTest(log);
-    const later = x.call("list_tasks", `{}`).structured["tasks"][0]["fields"].array;
+    const later = x.call("list_investigations", `{}`).structured["investigations"][0]["fields"].array;
     assert(later[2]["stale"].boolean && "stale" !in later[3].object, "a table of values is of no log");
 }
 
-@("list_tasks, close_task: the logs of each task; closed, a task lets go those no other task holds, its run going: once it ends")
+@("list_investigations, close_investigation: the logs of each investigation; closed, an investigation lets go those no other investigation holds, its run going: once it ends")
 unittest
 {
-    auto x = Fixture.make("task_logs");
+    auto x = Fixture.make("investigation_logs");
     scope (exit)
         x.f.close();
     const text = cast(const(ubyte)[]) "one\ntwo\n";
     const shared_ = x.f.open("shared.log", text), own = x.f.open("own.log", text), later = x.f.open("later.log", text);
-    x.f.logs.take(shared_, x.task("boot"));
-    x.f.logs.take(own, x.task("boot"));
-    x.f.logs.take(shared_, x.task("net"));
-    x.f.logs.take(later, x.task("slow"));
-    x.f.logs.release(ToolFixture.owner, "the fixture"); // the tasks alone hold them
-    const listed = x.call("list_tasks", `{}`);
-    const boot = listed.structured["tasks"][0];
+    x.f.logs.take(shared_, x.investigation("boot"));
+    x.f.logs.take(own, x.investigation("boot"));
+    x.f.logs.take(shared_, x.investigation("net"));
+    x.f.logs.take(later, x.investigation("slow"));
+    x.f.logs.release(ToolFixture.owner, "the fixture"); // the investigations alone hold them
+    const listed = x.call("list_investigations", `{}`);
+    const boot = listed.structured["investigations"][0];
     assert(boot["logs"].array.length == 2 && boot["logs"][0]["logId"].integer == shared_
         && boot["logs"][1]["logId"].integer == own && boot["logs"][0]["format"].str == "text", listed.text);
     assert(listed.text.canFind("\n  log " ~ own.to!string ~ ": "), listed.text);
 
-    const closed = x.call("close_task", `{"name": "boot"}`);
+    const closed = x.call("close_investigation", `{"name": "boot"}`);
     assert(closed.structured["logs"].array.length == 1 && closed.structured["logs"][0].integer == own
         && closed.text.canFind("log let go: " ~ own.to!string), closed.text);
     assert(x.f.logs.list.length == 2, "the log net holds stays");
 
-    auto run = x.tasks.begin("slow");
-    const going = x.call("close_task", `{"name": "slow"}`);
+    auto run = x.investigations.begin("slow");
+    const going = x.call("close_investigation", `{"name": "slow"}`);
     assert(going.text.canFind("once its running program ends") && "logs" !in going.structured.object, going.text);
     assert(x.f.logs.list.length == 2, "its run reads it still");
-    x.tasks.end(run);
+    x.investigations.end(run);
     assert(x.f.logs.list.length == 1, "the last run lets its logs go");
 }
 
-@("close_log: the task lets one log go, its other kept; another task's hold keeps it; its fields said stale")
+@("close_log: the investigation lets one log go, its other kept; another investigation's hold keeps it; its fields said stale")
 unittest
 {
     auto x = Fixture.make("close_log");
@@ -893,102 +951,102 @@ unittest
         x.f.close();
     const text = cast(const(ubyte)[]) "one\ntwo\n";
     const big = x.f.open("big.log", text), other = x.f.open("other.log", text), shared_ = x.f.open("shared.log", text);
-    x.f.logs.take(big, x.task("boot"));
-    x.f.logs.take(other, x.task("boot"));
-    x.f.logs.take(shared_, x.task("boot"));
-    x.f.logs.take(shared_, x.task("net"));
-    x.f.logs.release(ToolFixture.owner, "the fixture"); // the tasks alone hold them
+    x.f.logs.take(big, x.investigation("boot"));
+    x.f.logs.take(other, x.investigation("boot"));
+    x.f.logs.take(shared_, x.investigation("boot"));
+    x.f.logs.take(shared_, x.investigation("net"));
+    x.f.logs.release(ToolFixture.owner, "the fixture"); // the investigations alone hold them
     x.put("boot", "errors", setOf(big, 1, [0]));
     x.put("boot", "count", numberOf(2));
 
-    const closed = x.call("close_log", `{"task": "boot", "logId": ` ~ big.to!string ~ `}`);
+    const closed = x.call("close_log", `{"investigation": "boot", "logId": ` ~ big.to!string ~ `}`);
     assert(!closed.isError && closed.structured["letGo"].boolean && !closed.structured["afterRun"].boolean
         && closed.structured["fields"].array.length == 1 && closed.structured["fields"][0].str == "errors", closed.text);
-    assert(closed.text.canFind("Log " ~ big.to!string ~ " let go by task \"boot\"")
-        && closed.text.canFind("task.errors"), closed.text);
-    const listed = x.call("list_tasks", `{}`);
-    assert(listed.structured["tasks"][0]["logs"].array.length == 2, "its other logs kept: " ~ listed.text);
-    foreach (field; listed.structured["tasks"][0]["fields"].array)
+    assert(closed.text.canFind("Log " ~ big.to!string ~ " let go by investigation \"boot\"")
+        && closed.text.canFind("investigation.errors"), closed.text);
+    const listed = x.call("list_investigations", `{}`);
+    assert(listed.structured["investigations"][0]["logs"].array.length == 2, "its other logs kept: " ~ listed.text);
+    foreach (field; listed.structured["investigations"][0]["fields"].array)
         assert((field["name"].str == "errors") == ("stale" in field.object && field["stale"].boolean), listed.text);
 
-    const kept = x.call("close_log", `{"task": "boot", "logId": ` ~ shared_.to!string ~ `}`);
+    const kept = x.call("close_log", `{"investigation": "boot", "logId": ` ~ shared_.to!string ~ `}`);
     assert(!kept.structured["letGo"].boolean && kept.structured["heldBy"].array.length == 1
-        && kept.structured["heldBy"][0].str == "net" && kept.text.canFind(`task "net" holds it still`), kept.text);
-    assert(x.f.logs.info(shared_).owners == [x.task("net")]);
+        && kept.structured["heldBy"][0].str == "net" && kept.text.canFind(`investigation "net" holds it still`), kept.text);
+    assert(x.f.logs.info(shared_).owners == [x.investigation("net")]);
 }
 
-@("close_log: the log let go meanwhile (a close_task between the check and the release) is said let go, not held by others")
+@("close_log: the log let go meanwhile (a close_investigation between the check and the release) is said let go, not held by others")
 unittest
 {
     auto x = Fixture.make("close_log_meanwhile");
     scope (exit)
         x.f.close();
-    // The release of close_log comes after a close_task of the task: it finds nothing to let go
+    // The release of close_log comes after a close_investigation of the investigation: it finds nothing to let go
     bool closeFirst = true;
-    x.tasks = new ScriptTasks(x.fields, &x.f.logs.release, (TaskId task, uint id, string name) {
+    x.investigations = new Investigations(x.fields, &x.f.logs.release, (InvestigationId investigation, uint id, string name) {
         if (closeFirst)
         {
             closeFirst = false;
-            x.tasks.close(name);
+            x.investigations.close(name);
         }
-        return x.f.logs.releaseOne(task, id, name);
+        return x.f.logs.releaseOne(investigation, id, name);
     });
-    x.tools = taskTools(x.f.logs, x.tasks);
+    x.tools = investigationTools(x.f.logs, x.investigations);
     const log = x.f.open("one.log", cast(const(ubyte)[]) "one\ntwo\n");
-    x.f.logs.take(log, x.task("boot"));
+    x.f.logs.take(log, x.investigation("boot"));
     x.f.logs.release(ToolFixture.owner, "the fixture");
-    const closed = x.call("close_log", `{"task": "boot", "logId": ` ~ log.to!string ~ `}`);
+    const closed = x.call("close_log", `{"investigation": "boot", "logId": ` ~ log.to!string ~ `}`);
     assert(!closed.isError && closed.structured["letGo"].boolean && closed.structured["heldBy"].array.length == 0
-        && closed.text.canFind("no task holds it now") && !closed.text.canFind("still"), closed.text);
+        && closed.text.canFind("no investigation holds it now") && !closed.text.canFind("still"), closed.text);
 }
 
-@("closeLogAnswer: let go, held by others, gone meanwhile, taken again by the task, the task closed meanwhile, a run going")
+@("closeLogAnswer: let go, held by others, gone meanwhile, taken again by the investigation, the investigation closed meanwhile, a run going")
 unittest
 {
-    const boot = TaskId(1), net = TaskId(2);
-    const openTasks = [TaskInfo(boot, "boot"), TaskInfo(net, "net")];
-    // `held`: who holds the log after the release, `gone`: the session has it no more
-    ToolResult answer(LogClosing closing, immutable(TaskId)[] held, bool gone = false, string[] fields = null)
+    const boot = InvestigationId(1), net = InvestigationId(2);
+    const openInvestigations = [InvestigationInfo(boot, "boot"), InvestigationInfo(net, "net")];
+    // `held`: who holds the log after the release, `gone`: the server has it no more
+    ToolResult answer(LogClosing closing, immutable(InvestigationId)[] held, bool gone = false, string[] fields = null)
     {
         LogInfo after = {owners: held};
-        return closeLogAnswer(openTasks[0], 4, closing, gone ? null : &after, openTasks, null, fields);
+        return closeLogAnswer(openInvestigations[0], 4, closing, gone ? null : &after, openInvestigations, null, fields);
     }
 
     const gone = answer(LogClosing.letGo, null, true, ["errors"]);
-    assert(gone.structured["letGo"].boolean && gone.text.canFind("Log 4 let go by task \"boot\": no task holds it now")
-        && gone.text.canFind("task.errors") && gone.text.canFind("stale now"), gone.text);
+    assert(gone.structured["letGo"].boolean && gone.text.canFind("Log 4 let go by investigation \"boot\": no investigation holds it now")
+        && gone.text.canFind("investigation.errors") && gone.text.canFind("stale now"), gone.text);
 
     const kept = answer(LogClosing.released, [net]);
     assert(!kept.structured["letGo"].boolean && kept.structured["heldBy"].array.length == 1
-        && kept.text.canFind(`task "net" holds it still`), kept.text);
+        && kept.text.canFind(`investigation "net" holds it still`), kept.text);
 
     const meanwhile = answer(LogClosing.released, null, true);
-    assert(meanwhile.structured["letGo"].boolean && meanwhile.text.canFind("no task holds it now")
-        && !meanwhile.text.canFind("still"), "let go meanwhile (a close_task, another close_log): " ~ meanwhile.text);
+    assert(meanwhile.structured["letGo"].boolean && meanwhile.text.canFind("no investigation holds it now")
+        && !meanwhile.text.canFind("still"), "let go meanwhile (a close_investigation, another close_log): " ~ meanwhile.text);
 
     const again = answer(LogClosing.released, [boot]);
     assert(!again.structured["letGo"].boolean && again.structured["takenAgain"].boolean
         && again.structured["heldBy"].array.length == 0 && again.text.canFind("took it again")
-        && !again.text.canFind("other tasks"), "a run of the task took it back: " ~ again.text);
+        && !again.text.canFind("other investigations"), "a run of the investigation took it back: " ~ again.text);
 
     LogInfo heldByNet = {owners: [net]};
-    const byClosing = closeLogAnswer(openTasks[0], 4, LogClosing.released, &heldByNet, openTasks[0 .. 1],
-        openTasks[1 .. $], null); // net closed, its run going
+    const byClosing = closeLogAnswer(openInvestigations[0], 4, LogClosing.released, &heldByNet, openInvestigations[0 .. 1],
+        openInvestigations[1 .. $], null); // net closed, its run going
     assert(byClosing.structured["heldBy"].array.length == 1 && byClosing.structured["heldBy"][0].str == "net"
-        && byClosing.text.canFind(`task "net" holds it still (closed, till its running program ends)`),
-        "a task closed while its run goes on holds it till the run ends: " ~ byClosing.text);
+        && byClosing.text.canFind(`investigation "net" holds it still (closed, till its running program ends)`),
+        "an investigation closed while its run goes on holds it till the run ends: " ~ byClosing.text);
 
-    const closed = answer(LogClosing.taskNotOpen, [boot]);
-    assert(!closed.isError && closed.structured["taskClosed"].boolean && !closed.structured["letGo"].boolean
+    const closed = answer(LogClosing.investigationNotOpen, [boot]);
+    assert(!closed.isError && closed.structured["investigationClosed"].boolean && !closed.structured["letGo"].boolean
         && !closed.structured["afterRun"].boolean
-        && closed.text.canFind("Task \"boot\" was closed meanwhile: log 4 goes with its other logs"), closed.text);
+        && closed.text.canFind("Investigation \"boot\" was closed meanwhile: log 4 goes with its other logs"), closed.text);
 
     const later = answer(LogClosing.afterRun, [boot], false, ["errors"]);
     assert(later.structured["afterRun"].boolean && later.text.canFind("once its running program ends")
         && later.text.canFind("stale then"), later.text);
 }
 
-@("close_log: a log the task doesn't hold, a task not there, an id no log are refused saying why; a run going: once it ends")
+@("close_log: a log the investigation doesn't hold, an investigation not there, an id no log are refused saying why; a run going: once it ends")
 unittest
 {
     auto x = Fixture.make("close_log_refused");
@@ -996,42 +1054,42 @@ unittest
         x.f.close();
     const text = cast(const(ubyte)[]) "one\ntwo\n";
     const mine = x.f.open("mine.log", text), theirs = x.f.open("theirs.log", text);
-    x.f.logs.take(mine, x.task("boot"));
-    x.f.logs.take(theirs, x.task("net"));
+    x.f.logs.take(mine, x.investigation("boot"));
+    x.f.logs.take(theirs, x.investigation("net"));
     x.f.logs.release(ToolFixture.owner, "the fixture");
 
-    const notHeld = errorOf({ x.call("close_log", `{"task": "boot", "logId": ` ~ theirs.to!string ~ `}`); });
-    assert(notHeld.canFind("task \"boot\" doesn't hold log " ~ theirs.to!string ~ "; its logs: " ~ mine.to!string),
+    const notHeld = errorOf({ x.call("close_log", `{"investigation": "boot", "logId": ` ~ theirs.to!string ~ `}`); });
+    assert(notHeld.canFind("investigation \"boot\" doesn't hold log " ~ theirs.to!string ~ "; its logs: " ~ mine.to!string),
         notHeld);
-    assert(errorOf({ x.call("close_log", `{"task": "bot", "logId": 1}`); }).canFind("there is no task \"bot\""));
-    const noLog = errorOf({ x.call("close_log", `{"task": "boot", "logId": 999}`); });
+    assert(errorOf({ x.call("close_log", `{"investigation": "bot", "logId": 1}`); }).canFind("there is no investigation \"bot\""));
+    const noLog = errorOf({ x.call("close_log", `{"investigation": "boot", "logId": 999}`); });
     assert(noLog.canFind("999"), noLog);
 
-    auto run = x.tasks.begin("boot");
-    const later = x.call("close_log", `{"task": "boot", "logId": ` ~ mine.to!string ~ `}`);
+    auto run = x.investigations.begin("boot");
+    const later = x.call("close_log", `{"investigation": "boot", "logId": ` ~ mine.to!string ~ `}`);
     assert(later.structured["afterRun"].boolean && !later.structured["letGo"].boolean
         && later.text.canFind("once its running program ends"), later.text);
-    assert(x.f.logs.info(mine).owners == [x.task("boot")], "its run reads it");
-    x.tasks.end(run);
-    assert(errorOf({ x.f.logs.info(mine); }).canFind("by close_log of task \"boot\""), "let go as the run ended");
+    assert(x.f.logs.info(mine).owners == [x.investigation("boot")], "its run reads it");
+    x.investigations.end(run);
+    assert(errorOf({ x.f.logs.info(mine); }).canFind("by close_log of investigation \"boot\""), "let go as the run ended");
 }
 
-@("close_task: the fields let go with their weight said; a name no task has is closed already, not an error")
+@("close_investigation: the fields let go with their weight said; a name no investigation has is closed already, not an error")
 unittest
 {
-    auto x = Fixture.make("close_task");
+    auto x = Fixture.make("close_investigation");
     scope (exit)
         x.f.close();
     x.put("boot", "a", numberOf(1));
     x.put("boot", "b", numberOf(2));
     x.put("net", "a", numberOf(3));
     const both = x.fields.bytes;
-    const closed = x.call("close_task", `{"name": "boot"}`);
+    const closed = x.call("close_investigation", `{"name": "boot"}`);
     assert(!closed.isError && closed.structured["closed"].boolean && closed.structured["fields"].integer == 2
         && closed.text.canFind(`"boot"`) && closed.text.canFind("2 fields"), closed.text);
-    assert(x.fields.bytes == both - closed.structured["bytes"].integer && x.tasks.names == ["net"]);
-    const again = x.call("close_task", `{"name": "boot"}`);
-    assert(!again.isError && !again.structured["closed"].boolean && again.text.canFind("no task")
-        && again.text.canFind(`(the tasks: "net")`), again.text);
-    assert(errorOf({ x.call("close_task", `{"name": "no/good"}`); }).canFind("name"));
+    assert(x.fields.bytes == both - closed.structured["bytes"].integer && x.investigations.names == ["net"]);
+    const again = x.call("close_investigation", `{"name": "boot"}`);
+    assert(!again.isError && !again.structured["closed"].boolean && again.text.canFind("no investigation")
+        && again.text.canFind(`(the investigations: "net")`), again.text);
+    assert(errorOf({ x.call("close_investigation", `{"name": "no/good"}`); }).canFind("name"));
 }

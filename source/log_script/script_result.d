@@ -1,7 +1,7 @@
 //! What a program returns (docs/stories/lazy-engine.md, stage 7): any structure of arrays and
 //! objects of JS, its leaves values of the engine (log_algebra/value), texts, booleans and logs (by the ids of their
-//! documents: a field of a task keeps a log so). One
-//! value returned alone is a structure of one leaf. It is what an answer shows, a field of a task keeps and
+//! documents: a field of an investigation keeps a log so). One
+//! value returned alone is a structure of one leaf. It is what an answer shows, a field of an investigation keeps and
 //! gives back read again: as it was, but a set kept with its query (follows), which a field read gives
 //! with the records its query finds since. A field keeps each array and object of plain values (isPlain) as one
 //! node of JSON (packed: a value of the engine weighs hundreds of bytes, a number in JSON a few).
@@ -25,9 +25,9 @@ struct ScriptResult
         flag, //!< true or false
         array, //!< `items`
         object, //!< `items` under `names`
-        log, //!< a log (`log`): what a task holds, named by the id of its document
+        log, //!< a log (`log`): what an investigation holds, named by the id of its document
         //! an array of plain values (isPlain) as JSON (`json`), of `count` items; only in a field kept (made by packed
-        //! as TaskFields keeps it), never in what a program returns
+        //! as InvestigationFields keeps it), never in what a program returns
         packedArray,
         //! an object of plain values as JSON (`json`), its fields `names` (no `items`); only in a field kept, as
         //! packedArray

@@ -62,31 +62,59 @@ behaviour: `.ai/knowledge/sciter.md`.
   the lost file (Retry reopens the whole document, Close its tab).
   The MCP Server page has no content of its own: `McpPage` (`mcp-page.js`, what it shows
   decided by `mcp-page-model.js`) is one for the window, and `script.js` puts its element into
-  the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown
-  and before a panel is destroyed; the selected session stays. `onMcpChanged` (the backend: the
-  server or its sessions changed) makes it ask `backend.mcpState()` again and marks the tab of
-  every panel (`markMcpTab`: the mark while the server runs). The session selected shows its
-  findings and the journal of its calls (`backend.mcpSession`, asked again on a change only while the page is shown,
+  the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown;
+  before a panel it has been in is destroyed (`McpPage.wasIn`), made anew in `#mcp-park` and put back into the panel
+  shown, rendered once shown (`McpPage.renew`: Sciter drops the handlers of an element when any element it was in is
+  removed, `.ai/knowledge/sciter.md`); the item selected stays. `onMcpChanged` (the backend: the
+  server, its investigations or its journal changed) makes it ask `backend.mcpState()` again (with the logs held,
+  each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
+  programs running, the names closed, the clients of the last hour, and `journal`, the revision of the journal) and marks the tab of every panel (`markMcpTab`:
+  the mark while the server runs). The page is built around the investigations (docs/stories/mcp-stateless.md, 5d):
+  the clients at the end of the summary's line, after a bar; a list on the left (`listItems`: the findings, the investigations
+  open and closing as created, the closed ones of this start of the server greyed, the latest first, a bin removing one
+  from the page only, `dismissKey`; the calls outside investigations if any; the findings pinned at its top and the
+  calls outside at its bottom, each with an icon at the right of its title (`icons/gem.svg`, `icons/bolt.svg`) and
+  parted by a line, only the investigations scrolled in
+  `.mcp-items-scroll`, while `.mcp-items` keeps the focus and the arrows; an open investigation's row has its
+  "Close Investigation", a cross, `canClose` (a closed one's "Remove from the list", a bin); `backend.closeMcpInvestigation`: its programs stop and the model
+  is told so), keyed by the name, so an investigation
+  closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
+  selected: of an investigation its goal, times, its logs, findings and calls; all the findings, each with whose it is
+  (`findingOwner`); the calls outside. A finding shows its number first (`findingNumber`, "5.": the id of the
+  server, which the user names to the AI). Of the item selected the calls are `selectable` (`.mcp-calls`, across calls),
+  not the whole item: a selectable element keeps the clicks of the findings in it; a finding is copied by its button
+  or Cmd+C (Ctrl+C) on it in focus (`findingCopy`, its number first), a check mark for a moment kept in the state of the page
+  (`copiedId`: a patch would take a class off). The arrows move the selection of the list, scrolled to it. The line
+  under an investigation (`itemLine`) says till when a result of its task waits (`waitingTasks`, one pass of the
+  journal for the whole list). The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
+  limit of either part is eaten by a handler on the element itself (`geometry.wheelAtLimit`). The findings (`backend.mcpFindings`, the file of each is looked at) and the
+  journal of the server (`backend.mcpJournal`, of every client; a call that became a task of MCP says so, till when
+  its result waits for the client, or that it was fetched or let go: `callText`) are asked again on a change only
+  while the page is shown, the journal only once its revision changed,
   its size not 0: hidden, in `#mcp-park`, a page not selected or a collapsed panel, only `mcpState` is asked, and what
   it missed is asked and rendered once, by `sizechange` of its element: `HiddenUpdates`); the page is patched
-  (`Element.patch`, the calls keyed by the session and their ids), not made anew, and keeps the scroll on the call read
+  (`Element.patch`, the calls keyed by their ids and starts: the ids begin anew with a server restarted), not made
+  anew, and keeps the scroll on the call read
   while the oldest go above it (`scrollAnchor`, `anchoredTop`). Under a call of run_script the code it ran, up to
   16 KB, colored by `code-marks.js` (`tokenMark` over Sciter's `Tokenizer`, `platform.js markTokens`) only within a
-  screen of the view (`codeToColor`), each block once. The calls of a task of run_script are a block under its name,
-  a check mark once closed, the call that closed it in the check mark's color, those after it
-  (refused) grey (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
-  call did to its task: `taskStep`). A finding leads where `ui/finding_jump.findingJump` says
-  (`AppSession.mcpSessionJson`, `goToMcpFinding`): the tab of its file read in its format, else
+  screen of the view (`codeToColor`), each block once. The calls of an investigation have no name of their own (it is in the head
+  of the item); the call that closed it in the color of a thing done, those after it
+  (refused) grey, the calls of each time it was made apart, a line between them (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
+  call did to its investigation: `investigationStep`). A finding leads where `ui/finding_jump.findingJump` says
+  (`AppSession.mcpFindingsJson`, `goToMcpFinding`): the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or
   gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document
   in the same generation (`streamJump`), never to a new connection; grey too once the ring cut
-  all its records; with some left only those are shown (`recordsLeft`), and a click goes to the first
-  (`firstLeft`). A jump waits in `script.js` (`pendingJump`) until its
-  record is in the main view (`findingJumpStep` of `mcp-page-model.js`), dropped when another
-  panel is shown; then `DocumentPane.goToMessage` (the keys to the table), a notice if the
-  record is filtered out (the nearest row) or not in the log. Under the summary, while the server runs, the switch that
-  shares the state of the app with the AI clients (`backend.setMcpSharing`, off at each start,
-  never saved; the focus stays on it); the records selected are asked of the
+  all its records; with some left only those are shown (`recordsLeft`). Each range is one link (`recordLinks`, rule 71) whose
+  jump selects the range: `record`..`last`; a click on the card goes to the first range left (`rangeLeft`, the answer of
+  `goToMcpFinding`). A jump waits in `script.js` (`pendingJump`) until its
+  first record is in the main view and, of a range, its last too or the view is ready (`findingJumpStep` of `mcp-page-model.js`:
+  else the range would be cut where the load or the filter is), dropped when another
+  panel is shown; then `DocumentPane.goToMessage(record, last)` (the keys to the table; the jump remembered by its first), a notice if the
+  first record is filtered out (the nearest row) or not in the log. `MainViewTable.goToMessage` selects up to the last row shown not
+  after `last` (`LogTableView.lastRowUpTo`: `rowOf` with `RowOf.lastUpTo`, `DocumentRows.lastRowUpTo`), quietly by `pickRows`
+  (`Table.pickRows`, `RowPicks.range`: the first current, the anchor the last). The state of the app is shared with the AI clients from the start: the page has no switch
+  (`backend.setMcpSharing` is left, unused; never saved; docs/backlog.md); the records selected are asked of the
   log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs: intervals of records, a row's record
   found without reading it (`DocumentView.recordAt`), the end of a run of rows by steps 1, 2, 4… then halves
   (`pickedRecordsOf`), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
@@ -303,7 +331,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   of the tokens of the code under a call)
 - Go to Message (Navigation menu, Cmd+G / Ctrl+G): `go-to-message.htm`, `go-to-message.js`
   (the indexes from the first message left, `documentInfo.firstRecord`); the row it lands on (the
-  nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `nearest`),
+  nearest shown when filtered out) is the table's (`LogTableView.rowOf` with `RowOf.nearest`),
   `MainViewTable.goToMessage`
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)

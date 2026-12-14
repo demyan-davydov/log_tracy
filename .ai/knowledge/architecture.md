@@ -42,7 +42,7 @@ ptable  ←  ptable_text  ←  ui
 ```
 
 - `ptable/`: a table that draws its rows itself, a package of its own (the log table of the
-  application; the story: `docs/stories/painted-table.md`): `ptable/table` (`Table`: the layout of rows, scrolling, the selection; it calls the units below and the interfaces; `TablePorts` are what a host gives it), `ptable/tablespace` (`TableSpace`: the size, the fonts and the regions that follow from them and from the host's margins left and right, stale together; the margins above the first row and under the last one are the painter's `TableGeometry.marginTop`/`marginBottom`, scrolled with the rows (`RowViewport.margins`: inside the viewport the first and the last row are that much taller, the slots it gives are the rows' own; `ptable/edgemargins`: `EdgeMargins` cuts a margin to the room a low window leaves its row, `marginsInView` the parts in the window; the viewport alone knows them: `endTop` for `Table.scrollToEnd`, `revealPlan` brings the first and the last row with their margins, End too): the window on the rows is the whole body less the margins at its sides, `FramePainter` has the painter fill the parts of the margins in view (`paintEmpty`, by `RowViewport.marginsInView`), and the scroll bars stay the table's, along the body (`Table.bodyArea`)) with `ptable/tablefonts` (the geometry the painter asks and the metrics of the body font; what the painter leaves to the fonts is made of them), `ptable/scrollmotion` (`ScrollMotion`: the scrolls the table makes by itself on the frames the host gives through `Table.tick`, one tick for all; the table has no timers; who moves the rows is a `Scroll` state and `next` the table of its changes and of what the glide does (`Move`), a plain enum and a pure function on purpose: `ptable` imports no `utils/fsm`; the newest input takes over, the wheel is not counted while the fingers move, a wheel spinning since before them does not break their coast, a step along a coast speeds it up; a glide to a place the table shows itself (`glideTo`, a shape given) is no input: none of those rules apply to it, and a press lands it at once or stops it where it is, as the glide was told (`press`); `Table` brings a row or a place in by `RowViewport.jumpToGlide` and `Table.approach`, aimed where the row can stand (`RowViewport.reachableTop`, the ends of the rows): a row near and out of view peeks in at its edge, glides as a step of the wheel and a press lands it; a place more than `lead` windows off begins `lead` windows before it, glides quickly (`farShape`) and a press stops it; near or far is chosen by distance, not by the caller; the numbers are trials, in `Table.approach` and `farShape`; `revealMargin` is the host's) with `ptable/dragscroll` (the scroll of a drag past the rows), `ptable/inertia` (`Inertia`: how far the rows coast after a pan of the trackpad, by the speed of the last moves; `Table.coastPolicy`, a delegate of the host like `anchorPolicy`, may change that distance, a row start) and `ptable/glide` (`Glide`: the rows going over a distance, slower and slower, to land on it; the coast, the step of the wheel and the glides to a place are glides of their own `GlideShape`), `ptable/tableports` (`TablePorts`: what a host gives a table), `ptable/framepainter` (`FramePainter`: draws one frame from the slots, the places of the columns and what is picked, changes nothing), `ptable/rowstore` (`RowStore`: the rows kept with the model's columns, the fonts and the layout, brought up to date in the order they depend on each other; knows no window), `ptable/subscriptions` (the store's ears: its model and layout and the listening to them, let go of by `RowStore.dispose`), `ptable_text/columnstyle` (the style of a text column as data, one type `CellStyle` whose every field may be unset: `font`, `ink`, `back` (ids: the painter resolves colors by the theme, the core only fonts), `halign`, `valign`, `padLeft`, `padRight`; `a.over(b)` merges field by field. `ColumnDef.style` is a `ColumnStyle`: three `CellStyle` slots (`cell`, `group` for the heads of a group, `header` for the title) and what is the column\'s own: `minWidth` (`ColumnDef`\'s third constructor argument), `minHeight`, `wrap` (the flex column only; false: one line cut at its cell and at a hard break, the log table without the wrap of the Payload, `LogTable.wrapPayload`). The column owns its style: the table reads none of it.), `ptable/rowranges` (`RowRanges`: the rows selected as sorted ranges, a Shift range over millions of rows is one entry, `has` is a binary search the painter asks for every row; a set only) and `ptable/rowpicks` (`RowPicks`: the set with the anchor and the current row, `Pick` = replace / extend / toggle / extendAdd that the host chooses by its keys, a drag over rows, a context click, `click(i, deselect)` lets go of all rows on a click on a picked one (the table does not use it for now); the core knows no key: `ui/sciter_table/input` has `pickMode`), `ptable/column` (`TableColumn`: a column is an object that measures (`measure`, `measureHeader`, `measureGroup`), lays out (`layout`), draws (`draw`, `drawBack`, `drawHeader`, `drawGroup`) and hit-tests (`hitTest`: the caret nearest to a point, `rects`, `expand`: what a double click takes) its cells, title and group heads by its own style and fonts; the table gives it the cell (`CellInput`), its area and the state (`DrawState`); the row is as high as its tallest wanted cell; `ui/log_table/text_column` (`TextColumn`) is the text column of the log, `ptable_text/textcell` (`TextCell`) the text column both are made of, `ptable/testing` (`BoxColumn`) the one of the tests of `ptable`), `ptable/rowpicker` (`RowPicker`: the rows picked and how the input picks them: a pick by a `Pick` mode, a click, a press with a mode that picks at once and drags over rows, Escape (the text first, then the rows), telling the host the current row; what it needs of the table (is an item virtual, the row at a height, show a row, tell the host) it gets through `PickPorts`; owns the `TableSelection` of the text, the press and the copy), `ptable/rowhits` (`RowHits`: what a point hits in the rows on the screen: the text position, where a drag reaches, the word or the cell; reads the store, the viewport and the row view, the table lays the rows out before it asks and passes the selected row and the press row as parameters), `ptable/testing` (`BoxColumn`, a column of fixed boxes, `DatedModel` and `TwoHeadsModel`, rows grouped by day, and by a day and a shift), `ptable/rowview` (`RowView`: the context of a row and of a cell, the text of a cell as it lies in the table, the cells in focus for `texthit`), `ptable/tableselection` (`TableSelection`: the text selected, the press of the mouse and the copy of the text or of the rows given), `ptable/texthit` (the position under a point and the rectangles of a selection, over any cells with `length`, `right(col)` and `cell(col)`: `FocusedRow` of `ptable/rowview`), `ptable/lookchange` (`LookChange`: colors repaint, metrics measure again), `ptable/listeners` (`Listeners!Change`: ordered, safe to unsubscribe while told), `ptable/columnset` (the columns now: definitions, flex, wanted mask, placements), `ptable/pointer` (`PressTracker`, `SelectionState`), `ptable/tablepointer` (`TablePointer`: the mouse of a table, the point, the press, what the host is to hear) over `ptable/pointerdispatch` (`PointerDispatch`: what the mouse did to the titles and the cells, told to its listeners; any press holds the mouse; `.ai/knowledge/ui.md`, Table Rows), `ptable/navigation` (`Key`, `navigate`), `ptable/hitregion` (`areaAt`: header / footer / rows / around, by the regions alone), `ptable/tablehit` (`TableHit`: the answer of `Table.hitTest(x, y)`: `HitKind` header / footer / cell / free, the column by its id, of a cell the row, whether it is picked and the characters under the point with their word, whether text is selected; JSON for the script; `CopyTarget`: what `Table.textToCopy(target, row, column)` gives for the clipboard (the table writes none: the host puts the text there, `LogTableBehavior` hands it to the script; an empty one is nothing to copy; `copyText` is for the script's checks), the text, the rows or a cell by its address; the table builds no menu: the host's script owns it, asks `hitTest`, calls `contextPick`, and passes an item's address to `copy`), `Table.updateRow(item)` / `updateCell(item, defIndex)` (a row or a cell looks another way, not its data: only its area is painted again through `TableEvents.invalidateArea`, the whole table through `invalidate` when the host tells no areas; the hover and the press of a clickable cell use them, an animation will), `ptable/rowcopy` (the text for the clipboard), `ptable/columnar` (the second layer, optional: `Column!Row` with extractors that write into a reused buffer, `RowSource!Row`, `ColumnarModel!Row : TableModel`), `ptable/layout`
+  application; the story: `docs/stories/painted-table.md`): `ptable/table` (`Table`: the layout of rows, scrolling, the selection; it calls the units below and the interfaces; `TablePorts` are what a host gives it), `ptable/tablespace` (`TableSpace`: the size, the fonts and the regions that follow from them and from the host's margins left and right, stale together; the margins above the first row and under the last one are the painter's `TableGeometry.marginTop`/`marginBottom`, scrolled with the rows (`RowViewport.margins`: inside the viewport the first and the last row are that much taller, the slots it gives are the rows' own; `ptable/edgemargins`: `EdgeMargins` cuts a margin to the room a low window leaves its row, `marginsInView` the parts in the window; the viewport alone knows them: `endTop` for `Table.scrollToEnd`, `revealPlan` brings the first and the last row with their margins, End too): the window on the rows is the whole body less the margins at its sides, `FramePainter` has the painter fill the parts of the margins in view (`paintEmpty`, by `RowViewport.marginsInView`), and the scroll bars stay the table's, along the body (`Table.bodyArea`)) with `ptable/tablefonts` (the geometry the painter asks and the metrics of the body font; what the painter leaves to the fonts is made of them), `ptable/scrollmotion` (`ScrollMotion`: the scrolls the table makes by itself on the frames the host gives through `Table.tick`, one tick for all; the table has no timers; who moves the rows is a `Scroll` state and `next` the table of its changes and of what the glide does (`Move`), a plain enum and a pure function on purpose: `ptable` imports no `utils/fsm`; the newest input takes over, the wheel is not counted while the fingers move, a wheel spinning since before them does not break their coast, a step along a coast speeds it up; a glide to a place the table shows itself (`glideTo`, a shape given) is no input: none of those rules apply to it, and a press lands it at once or stops it where it is, as the glide was told (`press`); `Table` brings a row or a place in by `RowViewport.jumpToGlide` and `Table.approach`, aimed where the row can stand (`RowViewport.reachableTop`, the ends of the rows): a row near and out of view peeks in at its edge, glides as a step of the wheel and a press lands it; a place more than `lead` windows off begins `lead` windows before it, glides quickly (`farShape`) and a press stops it; near or far is chosen by distance, not by the caller; the numbers are trials, in `Table.approach` and `farShape`; `revealMargin` is the host's) with `ptable/dragscroll` (the scroll of a drag past the rows), `ptable/inertia` (`Inertia`: how far the rows coast after a pan of the trackpad, by the speed of the last moves; `Table.coastPolicy`, a delegate of the host like `anchorPolicy`, may change that distance, a row start) and `ptable/glide` (`Glide`: the rows going over a distance, slower and slower, to land on it; the coast, the step of the wheel and the glides to a place are glides of their own `GlideShape`), `ptable/tableports` (`TablePorts`: what a host gives a table), `ptable/framepainter` (`FramePainter`: draws one frame from the slots, the places of the columns and what is picked, changes nothing), `ptable/rowstore` (`RowStore`: the rows kept with the model's columns, the fonts and the layout, brought up to date in the order they depend on each other; knows no window), `ptable/subscriptions` (the store's ears: its model and layout and the listening to them, let go of by `RowStore.dispose`), `ptable_text/columnstyle` (the style of a text column as data, one type `CellStyle` whose every field may be unset: `font`, `ink`, `back` (ids: the painter resolves colors by the theme, the core only fonts), `halign`, `valign`, `padLeft`, `padRight`; `a.over(b)` merges field by field. `ColumnDef.style` is a `ColumnStyle`: three `CellStyle` slots (`cell`, `group` for the heads of a group, `header` for the title) and what is the column\'s own: `minWidth` (`ColumnDef`\'s third constructor argument), `minHeight`, `wrap` (the flex column only; false: one line cut at its cell and at a hard break, the log table without the wrap of the Payload, `LogTable.wrapPayload`). The column owns its style: the table reads none of it.), `ptable/rowranges` (`RowRanges`: the rows selected as sorted ranges, a Shift range over millions of rows is one entry, `has` is a binary search the painter asks for every row; a set only) and `ptable/rowpicks` (`RowPicks`: the set with the anchor and the current row, `Pick` = replace / extend / toggle / extendAdd that the host chooses by its keys, a drag over rows, a context click, a range a script picks (`range`: the current row its first, the anchor its last), `click(i, deselect)` lets go of all rows on a click on a picked one (the table does not use it for now); the core knows no key: `ui/sciter_table/input` has `pickMode`), `ptable/column` (`TableColumn`: a column is an object that measures (`measure`, `measureHeader`, `measureGroup`), lays out (`layout`), draws (`draw`, `drawBack`, `drawHeader`, `drawGroup`) and hit-tests (`hitTest`: the caret nearest to a point, `rects`, `expand`: what a double click takes) its cells, title and group heads by its own style and fonts; the table gives it the cell (`CellInput`), its area and the state (`DrawState`); the row is as high as its tallest wanted cell; `ui/log_table/text_column` (`TextColumn`) is the text column of the log, `ptable_text/textcell` (`TextCell`) the text column both are made of, `ptable/testing` (`BoxColumn`) the one of the tests of `ptable`), `ptable/rowpicker` (`RowPicker`: the rows picked and how the input picks them: a pick by a `Pick` mode, a click, a press with a mode that picks at once and drags over rows, Escape (the text first, then the rows), telling the host the current row; what it needs of the table (is an item virtual, the row at a height, show a row, tell the host) it gets through `PickPorts`; owns the `TableSelection` of the text, the press and the copy), `ptable/rowhits` (`RowHits`: what a point hits in the rows on the screen: the text position, where a drag reaches, the word or the cell; reads the store, the viewport and the row view, the table lays the rows out before it asks and passes the selected row and the press row as parameters), `ptable/testing` (`BoxColumn`, a column of fixed boxes, `DatedModel` and `TwoHeadsModel`, rows grouped by day, and by a day and a shift), `ptable/rowview` (`RowView`: the context of a row and of a cell, the text of a cell as it lies in the table, the cells in focus for `texthit`), `ptable/tableselection` (`TableSelection`: the text selected, the press of the mouse and the copy of the text or of the rows given), `ptable/texthit` (the position under a point and the rectangles of a selection, over any cells with `length`, `right(col)` and `cell(col)`: `FocusedRow` of `ptable/rowview`), `ptable/lookchange` (`LookChange`: colors repaint, metrics measure again), `ptable/listeners` (`Listeners!Change`: ordered, safe to unsubscribe while told), `ptable/columnset` (the columns now: definitions, flex, wanted mask, placements), `ptable/pointer` (`PressTracker`, `SelectionState`), `ptable/tablepointer` (`TablePointer`: the mouse of a table, the point, the press, what the host is to hear) over `ptable/pointerdispatch` (`PointerDispatch`: what the mouse did to the titles and the cells, told to its listeners; any press holds the mouse; `.ai/knowledge/ui.md`, Table Rows), `ptable/navigation` (`Key`, `navigate`), `ptable/hitregion` (`areaAt`: header / footer / rows / around, by the regions alone), `ptable/tablehit` (`TableHit`: the answer of `Table.hitTest(x, y)`: `HitKind` header / footer / cell / free, the column by its id, of a cell the row, whether it is picked and the characters under the point with their word, whether text is selected; JSON for the script; `CopyTarget`: what `Table.textToCopy(target, row, column)` gives for the clipboard (the table writes none: the host puts the text there, `LogTableBehavior` hands it to the script; an empty one is nothing to copy; `copyText` is for the script's checks), the text, the rows or a cell by its address; the table builds no menu: the host's script owns it, asks `hitTest`, calls `contextPick`, and passes an item's address to `copy`), `Table.updateRow(item)` / `updateCell(item, defIndex)` (a row or a cell looks another way, not its data: only its area is painted again through `TableEvents.invalidateArea`, the whole table through `invalidate` when the host tells no areas; the hover and the press of a clickable cell use them, an animation will), `ptable/rowcopy` (the text for the clipboard), `ptable/columnar` (the second layer, optional: `Column!Row` with extractors that write into a reused buffer, `RowSource!Row`, `ColumnarModel!Row : TableModel`), `ptable/layout`
   (`ColumnLayout`: widths, visibility, pinning and the horizontal scroll by column id, given to all the
   tables of a column host; `placeColumns`), `ptable/columnhost` (`ColumnHost`: the columns the tables of one list share, one host per
   document (`LogTables.hostOf`): the definitions, the layout, the margins left and right of the rows (`setMargins`, the same for its tables), the room of the
@@ -76,7 +76,7 @@ ptable  ←  ptable_text  ←  ui
   uses PCRE2; no `std.regex` left in `source/`),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), a 64-bit hash of a
-  stream (`utils/hash64`), counts by group without the GC (`utils/group_table`), steps of time from an origin
+  stream (`utils/hash64`), actions run later at their time on one thread (`utils/alarms`), counts by group without the GC (`utils/group_table`), steps of time from an origin
   rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a time in
   nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic
   of times saturated at the ends of long (`utils/saturated`: the steps, the clock of the record
@@ -87,7 +87,7 @@ ptable  ←  ptable_text  ←  ui
   there, size, time written; of any source, a file of an archive or a stream,
   `log_core/stream_address.sourceStamp`), a request to a server of this machine and
   its response, whole or event by event (`utils/http_client`), reads and writes of a
-  socket that a signal (EINTR) doesn't end (`utils/socket_io`), the program kept at full
+  socket that a signal (EINTR) doesn't end and whether its peer closed it (`utils/socket_io`), the program kept at full
   speed in the background while held (`utils/full_speed`: App Nap of macOS, power throttling
   of Windows), whether a process runs
   (`utils/process_alive`), a work posted to another thread's queue and waited for, given up
@@ -171,7 +171,7 @@ ptable  ←  ptable_text  ←  ui
   is `NoValue`; `Real`, a number with a fraction a program computed; `bytesOf`, `logsOf` (the
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own and for
   windows, which are times), `readingsOf` (the snapshots of the records a value holds, none for windows:
-  `run_script` notes those of what a field of the task read as it was kept, and names no range of a log past them,
+  `run_script` notes those of what a field of the investigation read as it was kept, and names no range of a log past them,
   `mcp/script_logs.keptRead`; a set kept with its query goes on with its log and bounds none),
   `compacted` of a value kept by a caller: sets, scalars, tables and windows, their sets compacted
   (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
@@ -350,14 +350,14 @@ ptable  ←  ptable_text  ←  ui
   function on a thread and a runtime of its own, answering what it returns with the
   caveats of all it asked, or a `ScriptError`), `script_result` (`ScriptResult`: any structure of
   arrays and objects, its leaves values of the engine, texts and booleans; what is answered, kept
-  and read back as a field of the task; its weight, logs and compaction; `packed`: a field keeps each array and
+  and read back as a field of the investigation; its weight, logs and compaction; `packed`: a field keeps each array and
   object of plain values (`isPlain`: texts, booleans, null, numbers) as one node of JSON, `packedArray` or
   `packedObject`, written by `script_result` alone (the names in their order) and parsed by `script_kept`, never in
   an answer; a set that may gain records carries the
   query it was found by, `RecordNode.rebuiltWith` of its tree with the queries kept it was built on in place of their
   sets of the run), `script_return` (reads what the
   program returned into it before the program ends, its sets computed; refuses what can't be a
-  result, with the path to it, and cycles; a field of the task by the same `Walk`, its own texts, `fieldResult`; the
+  result, with the path to it, and cycles; a field of the investigation by the same `Walk`, its own texts, `fieldResult`; the
   `Snapshot` of a field read, D values alone, that `unchanged` compares it with), `script_api` (what a program calls; a record set of a program is a
   `RecordNode`: a method that gives a set builds on it, one that gives a value runs it (`force` all of
   its records, `counted`, `recordAt`), `set.snapshot()` is the one way to fix it; a predicate is checked
@@ -377,10 +377,10 @@ ptable  ←  ptable_text  ←  ui
   promise turns an interrupt into a rejection; the stop is looked at after the program too. A
   string of a program is measured before it is copied to D (`stringBytes`) and counted in
   `valueBytes`.
-  The global `task` (`log_script/script_task`) is the task of the run: its fields those the host keeps
-  (`ScriptHost.task`, `TaskHost`: delegates, `log_script` knows no store, MCP, session or version). A field is
+  The global `investigation` (`log_script/script_investigation`) is the investigation of the run: its fields those the host keeps
+  (`ScriptHost.investigation`, `InvestigationHost`: delegates, `log_script` knows no store, MCP, session or version). A field is
   an accessor read once, as the program first asks (`readField`: it becomes a plain property, its `Snapshot` taken;
-  the state of each field is D's, `FieldState`); what the program wrote is told at its end (`taskWrites`, in
+  the state of each field is D's, `FieldState`); what the program wrote is told at its end (`investigationWrites`, in
   `ScriptOutcome.writes`): a field assigned before it was read, one read that changed, one deleted or undefined; a
   value no field keeps refuses them all, the program still answering. A value kept is read as it was
   (`log_script/script_kept`, `keptNode`): a set is judged by the log of this run when read
@@ -412,17 +412,17 @@ ptable  ←  ptable_text  ←  ui
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
   `openLog(path[, format])` gives a log (`Log`, `JsLog`), not a set, once the host opened it
   (`ScriptHost.openLog`: its format detected, or the format of that id), `openLogById(id)` once the host took
-  it (`ScriptHost.openLogById`: a tab of the user, a log of a task); a log is a value of the answer and of the
-  fields of a task (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
+  it (`ScriptHost.openLogById`: a tab of the user, a log of an investigation); a log is a value of the answer and of the
+  fields of an investigation (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
   of the user through `TabHost` (`ScriptHost.tabs`): `filter()` the predicate of its rules
   (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selectedIndexes()` and
   `anchorIndexes()` the intervals of the records selected and anchored (`TabHost.selection`, `anchors`:
-  `SessionTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
+  `UserTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
   `tabAnchors`: a snapshot), and `activeIndex()` the record of the current row (`TabHost.current`); numbers
   only, the log not taken. `log.recordsAt(intervals)` (`script_logs`) makes any intervals a set of the log, a
   balanced union of ranges (a selection cut is told by `hasMore` of the array alone, no caveat follows the set).
   `script_attachments`: `log.attachments()` (an array of plain objects, `AttachedFile`, the fields known only) and
-  `log.openAttachment(id)` (a log of the task) through `AttachmentHost` (`ScriptHost.attachments`), as `script_tabs`
+  `log.openAttachment(id)` (a log of the investigation) through `AttachmentHost` (`ScriptHost.attachments`), as `script_tabs`
   through `TabHost`: `log_script` knows no catalog of a document and no MCP. The log is asked about at once (`LogSources.outline`, a log
   not open stops the program there) but not leased: a description takes only its columns and
   clock (`LogOutline`, a node of a log not read is of no generation), the snapshot is taken by the
@@ -463,7 +463,7 @@ ptable  ←  ptable_text  ←  ui
   their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
   `notPrecededBy`, `notFollowedBy`; `{undecided: true}` is `Verdict.undecided`), `clockOffsets`
   (a table). Windows are answered (`mcp/script_answer`: each kind of value by `mcp/script_answer_kinds`, an array or an object by `mcp/script_answer_structure`; its rows by `AnswerRows` like those of a
-  set and a table) and kept in a field of a task like every value. An option true or false of a
+  set and a table) and kept in a field of an investigation like every value. An option true or false of a
   call is read by `script_api.flagOf`.
   `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
   `{key, group, column, maxSpanMs}`, `gapRuns`; the class `SpanSet` of `script_kinds`, `JsSpans`,
@@ -481,37 +481,48 @@ ptable  ←  ptable_text  ←  ui
   in a field like a set and read again (`operations.rebound`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
   JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
-  surrogate pair of a program string as U+FFFD) that knows no transport, and its tools
-  (the logs are opened and read by the programs of `run_script` alone, held for the task of the run
-  (`SessionLogs`: each log with the tasks that hold it, let go once the task is closed and no run of it goes on,
-  `SessionLogs.release`, or one log of an open task by `close_log`, `SessionLogs.releaseOne`; both called by
-  `ScriptTasks` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `SessionLogs` and
-  `SessionTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
+  surrogate pair of a program string as U+FFFD) that knows no transport and speaks both eras of the protocol (a
+  session agreed by `initialize`, or a request of revision 2026-07-28 served alone: its version, client and
+  capabilities in `_meta`, read and checked by `mcp/request_meta`, which also names the headers of HTTP such a request
+  carries, writes the answer to server/discover and marks the results; `docs/stories/mcp-stateless.md`; a session is a
+  channel and owns its calls and their tasks alone, never the work: a legacy client has a session of its own, while
+  every request of 2026-07-28 of a transport goes to one session shared by those clients (over HTTP
+  `mcp/http_stateless`; over stdio the one session of the process, both eras), which owns their calls and tasks; the
+  investigations, their logs and fields, the findings and the journal are the server's, shared by every client, below), and its tools
+  (the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
+  (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
+  `InvestigationLogs.release`, or one log of an open investigation by `close_log`, `InvestigationLogs.releaseOne`; both called by
+  `Investigations` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `InvestigationLogs` and
+  `UserTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
-  `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the session only, their
-  first bytes read through `Document.openAttachment` (`SessionLogs.openAttachments`: a hold of the log from the start
+  `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the server only, their
+  first bytes read through `Document.openAttachment` (`InvestigationLogs.openAttachments`: a hold of the log from the start
   of each file, closed once read) for their kind (`domain/attachment_kind`: `utils/file_kind`, an archive by
   `utils/file_type`, one file compressed by gzip none: `utils/archive` reads it, a log by
   `formats/registry.detectStructuredFormat`); one opened as a log
-  (`SessionLogs.openAttachedLog`: the third way a task takes a log, beside `open` and `take`) is written by
-  `mcp/attachment_files` (a folder of the process and the session under a root of the user's alone in the temp
+  (`InvestigationLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
+  `mcp/attachment_files` (a folder of the process and the work of the server under a root of the user's alone in the temp
   folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
   reading of its parent and a format; named by `attachedText`, not its file, in every text and the status);
   its file goes once the store closed it;
   `mcp/findings`
-  (the notes of the model: `Findings` per session, its lock a leaf; a finding keeps its
+  (the notes of the model: `Findings` of the server, `LogServer.findings`, shared by its clients and kept by
+  `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
-  session opened it, so it leads to that reading after the log is let go), `mcp/run_script`
+  server opened it, so it leads to that reading after the log is let go, and the name of the investigation the model
+  gave, checked as it is added; its id is the number the user sees, "5.", and names to the model:
+  `list_findings` with `id` gives that one, `Findings.get`; in memory only, the ids start again with Log Tracy),
+  `mcp/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its
   scans taking turns by portions, its time counted from its admission; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
-  the `LogOpener` and `LogDescriber` of its evaluation over `SessionLogs.lease` /
+  the `LogOpener` and `LogDescriber` of its evaluation over `InvestigationLogs.lease` /
   `describe`; what a program opens (`openPath`, `maxOpenedByProgram`, the logs named in every
   answer by `noteOpened`) and waits for (`wait`: lets its leases go, so the run holds nothing of a
-  stream meanwhile, then `mcp/log_waits.LogWaits` polls `SessionLogs.info`, one wait of a log a poll at most; up to
+  stream meanwhile, then `mcp/log_waits.LogWaits` polls `InvestigationLogs.info`, one wait of a log a poll at most; up to
   `AgentScans.maxWaiting` waiting runs leave their places among the admitted to others and go on at once after, so
-  for a while that many more run, `AgentScans.waiting`); the errors of the session told
+  for a while that many more run, `AgentScans.waiting`); the errors of the logs of the server told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
   for the answer (a log not read again after a wait is leased for it by `leaseAgain`, its range of the
   answer still what the program computed over; what names records of a log closed or read anew meanwhile (a set, a
@@ -520,30 +531,30 @@ ptable  ←  ptable_text  ←  ui
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
   a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
   by `RunEnd`; a field saved of it is said, `noteSaving`); each log read by the
-  zone the program gave its file, else the one its task did, `mcp/log_zones` (`LogZones`, one per task, by path;
-  nothing keeps it past the session and the window doesn't see it: an AI changes nothing of the
+  zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by path;
+  nothing keeps it past the investigation and the window doesn't see it: an AI changes nothing of the
   app); the zones a program gives are its run's (`GivenZones`, `ScriptLogs.givenZones`) until `run_script` saves
   them with the fields, without the versions of the fields read when it wrote none) and
   `mcp/script_answer`
   (what was returned or the error as text and data, a structure as an outline and `parts`, within
   one budget of characters, the caveats as notes once; written before the evaluation is closed: a
-  set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a session keep between calls
-  are its tasks, `mcp/script_tasks` (`ScriptTasks`: a task of a question, its name, goal and zones;
+  set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a server keep between calls
+  (of every client) are its investigations, `mcp/investigations` (`Investigations`: an investigation of a question, its name, goal and zones;
   a run holds it from `begin`, after its admission, to `end`, out of the queue of the scans; closed, its name is free
   and its logs let go (the delegate `ReleaseLogs`, outside its lock: it may wait for the store's thread) once its last
-  run ends; it alone closes a task; one log of a task (`closeLog`, the delegate `ReleaseLog`) is let go the same way:
-  now, or as the last run ends, unless the task takes it again meanwhile: `SessionLogs.onTaken` → `taken`), and
-  their fields (`ScriptTasks.fields`), `mcp/task_fields` (`TaskFields`: the fields of all tasks of the session by `TaskId` and name, each
+  run ends; it alone closes an investigation; one log of an investigation (`closeLog`, the delegate `ReleaseLog`) is let go the same way:
+  now, or as the last run ends, unless the investigation takes it again meanwhile: `InvestigationLogs.onTaken` → `taken`), and
+  their fields (`Investigations.fields`), `mcp/investigation_fields` (`InvestigationFields`: the fields of all investigations of the server by `InvestigationId` and name, each
   with a version, its lock a leaf; one number and weight limit for all, none dropped to make room; a value
   packed (`ScriptResult.packed`, cheap) and weighed so before its values of the engine are copied; a set kept
   compacted (`log_algebra/value.compacted`, `bytesOf`, `logsOf`: the engine says what a value weighs and which
   logs it is of), a set that may gain records with its query too (`ScriptResult.follows`, its weight
-  `bytesOfTree`); it knows no log: a set or a record is judged when read). `run_script` takes a `task`; its
-  `TaskReads` read the fields for the program and note the versions it saw; once its answer is built without an
-  error, what the program wrote and the zones it gave are saved at once by `TaskFields.commit` (versions the same,
-  the task not closed, the limit kept) or none (`mcp/script_answer.noteSaving` says which; `noteRest` how to read
-  the rest of a field returned as it is). `create_task`, `list_tasks` (stale by `logsOf`: a set, a record or a
-  table of sets of a log closed or read anew), `close_task` and `close_log` are `mcp/task_tools`; records named in answers,
+  `bytesOfTree`); it knows no log: a set or a record is judged when read). `run_script` takes a `investigation`; its
+  `InvestigationReads` read the fields for the program and note the versions it saw; once its answer is built without an
+  error, what the program wrote and the zones it gave are saved at once by `InvestigationFields.commit` (versions the same,
+  the investigation not closed, the limit kept) or none (`mcp/script_answer.noteSaving` says which; `noteRest` how to read
+  the rest of a field returned as it is). `create_investigation`, `list_investigations` (stale by `logsOf`: a set, a record or a
+  table of sets of a log closed or read anew), `close_investigation` and `close_log` are `mcp/investigation_tools`; records named in answers,
   `mcp/record_range` (`recordsText` writes a slice of records as `[#from, #to)`, `rangesData` intervals as
   `[[from, to], ...]`); arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
@@ -553,18 +564,18 @@ ptable  ←  ptable_text  ←  ui
   told in words by `mcp/tab_words`: `rulesText`, `markersText`, `chipsText`, a program filtering as the tab does
   with its own `where`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
-  records selected, given by the window, read on the store's thread only while shared, by `mcp/session_tabs`
-  (`SessionTabs`, `SessionLogs.userTabs`: the list, rules, selection and anchors of a tab, the ids shown as tabs written to the history of the ids;
+  records selected, given by the window, read on the store's thread only while shared, by `mcp/user_tabs`
+  (`UserTabs`, `InvestigationLogs.userTabs`: the list, rules, selection and anchors of a tab, the ids shown as tabs written to the history of the ids;
   what both tell of a log, `LogInfo`, `NoSuchLog`, `NotShared`, in `mcp/log_info`; the selection of the table the user
   chose a row in last, `LogTables.chosen`):
-  a tab's id is a log of `SessionLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
-  task's till the task is closed; findings look at a tab without taking it
-  (`SessionLogs.look`); the files sent in a log are read of a log of the session only. Sharing tells the model what the user has open, not which documents a task may keep:
-  sharing off, a tab closed or moved to another format lets no log of a task go. Why an id is no log (let go
-  with its task, or a tab `list_tabs` showed that is a tab no more) is what happened to it last
-  (`mcp/id_history.IdHistory`: one object of `SessionLogs` and `SessionTabs`, both write it, the last thing written
-  wins; `SessionLogs` reads the tabs, never the other way), and `NoSuchLog` says so; the store's thread of the session,
-  `mcp/session_store.SessionStore`, is shared by both too: a work run there for a call, a refusal `StoreRefused`); what their tests
+  a tab's id is a log of `InvestigationLogs`, the same document, taken by a program (`openLogById`) only while shared and then its
+  investigation's till the investigation is closed; findings look at a tab without taking it
+  (`InvestigationLogs.look`); the files sent in a log are read of a log of the server only. Sharing tells the model what the user has open, not which documents an investigation may keep:
+  sharing off, a tab closed or moved to another format lets no log of an investigation go. Why an id is no log (let go
+  with its investigation, or a tab `list_tabs` showed that is a tab no more) is what happened to it last
+  (`mcp/id_history.IdHistory`: one object of `InvestigationLogs` and `UserTabs`, both write it, the last thing written
+  wins; `InvestigationLogs` reads the tabs, never the other way), and `NoSuchLog` says so; the store's thread of the server,
+  `mcp/store_access.StoreAccess`, is shared by both too: a work run there for a call, a refusal `StoreRefused`); what their tests
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
@@ -575,7 +586,11 @@ ptable  ←  ptable_text  ←  ui
   no socket of its own: requests read by `utils/http_message`, served by `utils/http_server`
   on 127.0.0.1, session ids from `utils/secure_random`; every request carries the token of
   the server, `Authorization: Bearer`, compared by `utils/secure_random.sameSecret`, else
-  401; a session without requests for an hour is ended by `endIdle`). `mcp/server`
+  401; a session without requests for an hour is ended by `endIdle`; a session of the transport, between its MCP
+  session and the POSTs waiting for their answers, is `mcp/http_session.HttpSession` (why it ended: `SessionEnd`); a request of revision
+  2026-07-28 carries no session: `mcp/http_stateless.StatelessRequests` serves them all in one session, each under
+  an id of its own given back in its answer, and checks its headers against what it says; its connection closed by
+  the client cancels it, seen through `HttpReply.clientGone`, `utils/socket_io.peerClosed`). `mcp/server`
   (`McpServer`) is the HTTP server over a store it doesn't own: the transport, the listener,
   the thread that ends idle sessions; its owner finishes the agent scans, stops the store's
   thread and closes the documents after `stop`. `mcp/endpoint_file`: the file a window
@@ -583,39 +598,63 @@ ptable  ←  ptable_text  ←  ui
   same folder; a file of a process gone counts as none. `mcp/relay`: `log_tracy --mcp`
   with a window running relays the lines of stdio to its HTTP server (`utils/http_client`):
   `initialize` alone first, notifications in order, each request in a POST of its own; 404 or
-  401 ends it (exit code 1); `--mcp --headless` is the stdio server without a window.
+  401 ends it (exit code 1); a request of 2026-07-28 goes apart without a session, its cancel (or the end of the
+  input) closing its connection (`httpCall`'s abort), the window looked for anew when it is gone or refuses the token, the relay
+  going on; `--mcp --headless` is the stdio server without a window.
   `readLines` (`mcp/line_connection`) reads the descriptor itself and reads again on EINTR:
   the GC of macOS suspending a thread ends its blocking read so, and the reading of the C
   library lost the input. `mcp/headless` runs either without a window
   (`serveHeadless`, `serveHttp` over `McpServer`) on one loop of the store's thread. A call of a tool runs apart (its
   own thread by default) and sends its answer from there: the session goes on reading, so
-  a cancel of the client reaches it (`CallContext.cancelled`). The logs of a session
-  (`mcp/logs.SessionLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
+  a cancel of the client reaches it (`CallContext.cancelled`). The life of the calls is
+  `mcp/running_calls.RunningCalls` (made by the owner of the session and given to `McpSession`): one registry of the
+  calls running, the fate of each (`CallFate`: answering its request, cancelled, a task, its task cancelled,
+  answered; each change one compare-and-swap), `end` (cancel all, wait), `keepsWork`; the session makes and marks
+  the answers (`CallResponder`; a task by `request_meta.markTask`), a message to a request (progress) goes only while
+  its call still answers it (`Call.whileAnswering`). A call of a client that takes
+  tasks of MCP (the extension io.modelcontextprotocol/tasks of revision 2026-07-28 in its `_meta`, a request
+  without a session) of a tool that may become one (`Tool.taskLimit`: run_script, its turn and program) and that
+  gives no answer within `TaskSettings.answerWithin` becomes a task: its request is answered by the task at once,
+  the id of the request is free again (notifications/cancelled doesn't reach a task), its answer goes to
+  `mcp/mcp_tasks.McpTasks` (the records of the tasks alone, no thread, its clocks parameters; an unguessable id;
+  a result kept `TaskSettings.keep` after the call ends, at most `maxEnded`), asked for by tasks/get, cancelled by
+  tasks/cancel. The time of a call is given by `utils/alarms` (one thread for the calls of a session, made by
+  the first; a test runs the alarms itself). A task has no progress: its `statusMessage` tells how long it runs.
+  The tasks are those of an MCP session (the stateless requests: the one session of the server): ending it (idle, the
+  server) ends them and forgets them (`McpTasks.forgetAll`); a result so let go unfetched before its time, or evicted
+  past `maxEnded`, is told the journal (`CallObserver.taskDropped`). An HTTP session is not idle
+  while its MCP session keeps work (`Served.keepsWork`: a call running, a result kept). The logs of the server
+  (`mcp/logs.InvestigationLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
   stream going on (`goesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
   are held in the `DocumentStore` through a `StoreThread`: only holding and short reads of a
   document run on the store's thread; `run` (`mcp/store_thread`) either runs the work or
   throws `StoreUnavailable` and never runs it (`StoreStopping`: it stops and closes the
   documents itself; `QueueStoreThread` without a window, `DirectStoreThread` for tests only).
-  A hold the session lets go for good is tried by `run` first (a wait up to its budget), then left to `later`.
+  A hold the server lets go for good is tried by `run` first (a wait up to its budget), then left to `later`; out of
+  the lock of the logs (`closerOf`: the calls of every client would wait for it).
   In the window (`ui/mcp_window`, the only module of `ui` that knows the core) the store's
   thread is the window's: `WindowStoreThread` posts a work to its event loop
   (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
   once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
   window's `DocumentStore` (a log an agent holds without a tab gets the tab when the user opens it:
-  `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. What the user sees of a
-  session is its `mcp/session_status.SessionStatus` (client, logs, calls running, the journal
-  of its calls, its findings, why it ended), kept up to date by `LogSession` from the threads
-  of its calls under a leaf lock: `McpSession` tells a `CallObserver` of each call on the
-  call's thread (started before the tool runs, ended done, failed or cancelled), the journal
-  is `mcp/call_journal.CallJournal` (the last 200 to 250 calls: past 250 the oldest go at once, down to 200, so the window lays out its top anew once
-  in 50 calls; the arguments as a short line by
-  `argumentsText`; the task of run_script a call is of apart, `callArguments`, by the argument its
-  `Tool.taskArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
-  shown under its row), and what a call answered without an error did to it, `Tool.taskStep`:
-  `LogSession`'s observer reads them from its tools, `McpSession` only keeps them); `McpServer` keeps them (ended ones too, until `forget`) and ends one as the user asks
-  through the transport (`StreamableHttp.end`, as a DELETE: the client gets 404), on a thread
-  of its own. The window reads only the summaries, never the session: its locks may be held
-  while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
+  `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. The user sees no session, only the
+  work of the server: the journal of the calls, the logs held and the findings (`SharedWork.journal`,
+  `SharedWork.heldLogs` (`mcp/logs.HeldLog`) with the investigations that hold each, `LogServer.findings`, one subscriber each,
+  `WindowMcpHost`), the journal kept up to date by `LogSession` from the threads of its calls: `RunningCalls` tells a `CallObserver` of each call, by
+  the call's own number, on the call's thread (started before the tool runs, with its client, `clientText`; became a
+  task of MCP, maybe twice, always before it ended; ended done, failed or cancelled; its task's result fetched, once,
+  told by `McpTasks.get` out of its lock; its result let go unfetched, once, by `McpTasks` out of its lock). The journal is `mcp/work_journal.WorkJournal` of the server (its leaf lock,
+  the clients with the time of their last call for the page) over `mcp/call_journal.CallJournal` (a new one each start
+  of a server; the last 800 to 1000 calls of every client: past 1000 the oldest go at once, down to 800, so the window
+  lays out its top anew once in 200 calls; a call that became a task waits for its client till `keptUntil`, then
+  is fetched, or dropped before it; each change gives the journal a revision of the process, `WorkJournal.revision`:
+  the page asks for the journal, megabytes with its code, only when that changed; the arguments as a short line by
+  `argumentsText`; the investigation of run_script a call is of apart, `callArguments`, by the argument its
+  `Tool.investigationArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
+  shown under its row), and what a call answered without an error did to it, `Tool.investigationStep`:
+  `LogSession`'s observer reads them from its tools, `McpSession` only keeps them). An investigation the user closes is
+  closed by `McpServer.closeInvestigation` on a thread of its own. The window reads only the work of the server, never
+  a session: its locks may be held while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
   session's idle round turns it into `onMcpChanged` of the script. `WindowMcpHost` owns it for
   the window's life: made once by `app.d`, given to the session as `ui/mcp_control.McpControl`
   (the session doesn't know the core), it starts, restarts or stops it as the settings saved
@@ -629,24 +668,40 @@ ptable  ←  ptable_text  ←  ui
   server turned off (`Endpoint.off`: `--mcp` says so). Its `stop` is the session's exit hook
   (`setBeforeExit`), whether a server runs or not: executor refusing → server → agent scans →
   endpoint file, then the tabs and the store close.
-  The store's thread calls nothing of `SessionLogs` but `closeAll` after `refuse`: a call holds
-  its lock while it waits for the store. A program waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
+  The store's thread calls nothing of `InvestigationLogs` but `closeAll` after `refuse`: a call holds
+  its lock while it waits for the store, but for the logs it lets go. A program waits for the turn of `mcp/agent_scans.AgentScans`, a pool apart from
   the window's (its threads, priority and `FullSpeed` from `AgentPool`, the `mcp` section of
   the settings: half the cores, the lowest priority, full speed by default), the scans of every
-  session taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
+  run taking turns a portion (about 50 ms) at a time, in the order they asked, at most 4 runs
   admitted at once (`maxRuns`; up to 2 more while runs wait for a log: `AgentScans.maxWaiting`, above): its program is
   a run of its own, its call waiting; a scan of a run takes a turn per portion, so a short question doesn't wait for a
-  long scan. No call goes on in the background: what does not end in the call's time answers an error (MCP tasks of
-  the protocol, later: `docs/backlog.md`).
+  long scan. A call goes on past its request only as a task of MCP, for a client that takes them (above); for any
+  other, what does not end in the call's time answers an error.
 
-  `mcp/log_session.LogSession` makes the parts of one session (`SessionStore`, `IdHistory`, `SessionTabs`, then
-  `SessionLogs` given them, then `ScriptTasks` given `SessionLogs.release` and `releaseOne`) and ends them in order (refuse
-  the calls waiting for the store, end the calls, let the logs go). Locks: `add_finding` reads `SessionLogs`, then
-  adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`SessionLogs` writes it under its own,
-  `SessionTabs` under none); `ScriptTasks` calls `TaskFields`, `SessionLogs.release` and `releaseOne` outside its own
+  `mcp/shared_work.SharedWork` is what the sessions of one start of a server share (docs/stories/mcp-stateless.md,
+  stage 5): it makes the parts (`StoreAccess`, `IdHistory`, `UserTabs`, then `InvestigationLogs` given them, then
+  `Investigations` given `InvestigationLogs.release` and `releaseOne`); `runStore` (headless) and `WindowMcp.start`
+  make it beside `LogServer`, and it keeps the order of the end, `end(endSessions)`: refuse the calls waiting for the
+  store, end the sessions (`McpServer.stop`, or the one session of stdio), let the logs go. `mcp/log_session.LogSession`
+  is one session over it: its tools, its `McpSession`; its `end` ends its calls, then closes the investigations whose
+  last call was its own (`Investigations.closeLastCalledBy`: a call knows its client and legacy session,
+  `CallContext.caller`, `Caller`; the investigation keeps that of its last call, `lastCaller`); not on the store's
+  thread, since it takes the lock of the logs. The idle look of `McpServer` closes the investigations idle past
+  `McpServerSettings.investigationIdle` too (`Investigations.closeIdle`, by `lastActivity`; one whose program runs is
+  never idle); a name closed is remembered with why and when (`closedNames`: `mcp/closed_names.ClosedNames` under the lock of
+  `Investigations`, the last `maxClosedNames`) for the
+  answer to a call that names it. The user closes an investigation from the window (`McpServer.closeInvestigation`,
+  on a thread of its own: its logs let go wait for the store's thread; `ClosedBy.user`): its programs stop
+  (`InvestigationRun.stopped`, asked by the stop of run_script) and their calls answer `userClosedText`, a later call
+  naming it is told the same words, `create_investigation` of the name makes it with a note to check the user wants
+  it (`closedByUser`); there is no channel from the server into the model's conversation, so the server stops and
+  tells. The window reads `Investigations` (`list` and `closing` with the programs running, `closedNames`): its lock is
+  never held while a call waits for the window. Locks: `add_finding` reads `InvestigationLogs`, then
+  adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
+  `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne` outside its own
   lock.
-  `newLogServer` makes the server of this machine (home folder, zone, the instructions for the
-  model). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
+  `mcp/log_server` (`LogServer`: what the owner gives a server over the logs, `LogSession` serves over it; `newLogServer` makes the
+  server of this machine: home folder, zone, the instructions for the model, `serverInstructions`). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
   its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and
   dispatches the events of the documents; one session over lines of JSON
   (`mcp/line_connection`: over a pair of `File`s, a write that fails ends it) until the end of
@@ -784,7 +839,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (on macOS Quit the loop never returns: `AppSession.terminate` closes the store then).
 - A document lives while someone holds it (`DocumentStore.hold`/`release`; `add` holds it for
   the caller): a tab of the window (`AppSession`: a tab is a holder, `ui/document_tabs` the
-  order and the active one), an AI session (`mcp/logs.SessionLogs`). A hold is a token (`DocumentHold`), released
+  order and the active one), the investigations of the MCP server (`mcp/logs.InvestigationLogs`). A hold is a token (`DocumentHold`), released
   once: a holder releasing its own twice doesn't take another's. The last `release` closes it;
   closing a tab doesn't close a document another still holds. Ids are the store's, the tabs
   know only theirs, and a tab's may change: a document is a file and the format of its records
@@ -809,9 +864,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   again), by its path otherwise; the agent's stays as it is. A document opened anew as it asked
   (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `openLog(path[, format])` takes the
   document the store has of that file read as asked (a tab's too, shared or not: a file is no state of the
-  app; `SessionLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
+  app; `InvestigationLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
   format was detected, a format picked one of that id), never one done for (`DocumentState.doneFor`): an
-  optimization, the program sees the log it asked for. Its task holds it until it is closed, as a tab taken by
+  optimization, the program sees the log it asked for. Its investigation holds it until it is closed, as a tab taken by
   its id while the user shares the tabs.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its
@@ -1254,7 +1309,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     block of the summary folded from the times of its records, `Records.timeOf`, in parallel,
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
-    the MCP tool run_script asks it with its lease, `SessionLogs.lease`), and only in a
+    the MCP tool run_script asks it with its lease, `InvestigationLogs.lease`), and only in a
     pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
     `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
     document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the
@@ -1332,7 +1387,7 @@ the one place. The tests make their archives with `utils/archive/samples`.
   would be unpacked up to it on the window's thread): nothing is marked then.
 
 - MCP: `openLog` takes a file of an archive by its path in it, checks it is there by its archive
-  (`SessionLogs.open`), and refuses an archive that holds files with the way to write a path in it;
+  (`InvestigationLogs.open`), and refuses an archive that holds files with the way to write a path in it;
   a file not in the archive opens and fails to load, as in the window. A finding is stamped by the
   archive (`log_core/stream_address.sourceStamp`, the window's jump too): a change of any file of
   the archive counts as a change of each.
@@ -1435,7 +1490,7 @@ the one place. The tests make their archives with `utils/archive/samples`.
   `ptable_text/safetext`); in the script
   `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info). For a program of MCP:
   `log_script/script_attachments` (`AttachmentHost`), `mcp/script_logs` (`ScriptLogs` the host),
-  `domain/attachment_kind` (the kind and the format of a file by its first bytes), `SessionLogs.openAttachedLog`
+  `domain/attachment_kind` (the kind and the format of a file by its first bytes), `InvestigationLogs.openAttachedLog`
   and `mcp/attachment_files` (a file opened as a log, written to the temp folder)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)
 - Looking inside the running app (builds with `--debug-channel`): `ui/debug_channel`, `ui/debug_protocol`,

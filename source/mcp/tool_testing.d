@@ -9,14 +9,14 @@ version (unittest)
     import core.time : Duration, msecs, seconds;
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
-    import mcp.logs : SessionLogs;
+    import mcp.logs : InvestigationLogs;
     import mcp.session : ToolResult;
     import domain.document : DocumentState;
     import domain.index.test_store : RingMemory;
     import domain.log_document : LogDocument;
     import log_core.byte_source : ByteSource;
     import log_core.log_format : FormatChoice, LogFormat;
-    import mcp.task_id : TaskId;
+    import mcp.investigation_id : InvestigationId;
     import std.parallelism : TaskPool;
     import utils.parallel_scan : ScanTurns;
 
@@ -82,15 +82,15 @@ version (unittest)
     struct ToolFixture
     {
         DocumentStore store;
-        SessionLogs logs;
+        InvestigationLogs logs;
         AgentScans scans;
         string folder;
         string attachments; // where the files sent in logs opened as logs are written: in `folder`
         GrowingSources growing; // the logs over a source in memory: opened over these, not the file
 
-        //! The task the logs of the fixture are opened for: a task of no session's tasks, so a program takes them by
-        //! id as it takes a log of another task (openLogById)
-        enum TaskId owner = TaskId(1_000_000);
+        //! The investigation the logs of the fixture are opened for: an investigation of no session's investigations,
+        //! so a program takes them by id as it takes a log of another investigation (openLogById)
+        enum InvestigationId owner = InvestigationId(1_000_000);
 
         //! @param name - names the folder of the logs, apart from other tests
         //! @param thread - the store's thread of its session; null: one that runs every work at once
@@ -115,7 +115,7 @@ version (unittest)
             f.store = new DocumentStore;
             auto growing = new GrowingSources;
             f.growing = growing;
-            f.logs = new SessionLogs(f.store, thread !is null ? thread : new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
+            f.logs = new InvestigationLogs(f.store, thread !is null ? thread : new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
                 import formats.plain_text : PlainTextFormat;
 
                 if (auto source = path in growing.byPath)

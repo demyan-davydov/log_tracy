@@ -14,7 +14,8 @@ import { tr } from "i18n/i18n.js";
 import { allFiles, fileFilter } from "file-types.js";
 import { showNotice } from "notice.js";
 import { attachmentRows, copyKind, fittedSize, listWidthToApply, pixelsText, saveRefusal, saveStatus, selectionAfter, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadDelay, textReadEnded,
-    textReadSlow, textReadStarted, viewerOf, wheelAtLimit } from "attachment-list.js";
+    textReadSlow, textReadStarted, viewerOf } from "attachment-list.js";
+import { wheelAtLimit } from "geometry.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,

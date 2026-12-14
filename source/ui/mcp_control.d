@@ -1,8 +1,8 @@
 //! McpControl: what the session of the window (ui/app_session) asks of the MCP server of the
-//! window, without knowing the MCP core: apply the settings saved, tell its state and its
-//! sessions, the findings and the journal of a session, end or forget a session, check a port,
-//! give the commands that connect a client, share the state of the app with the AI clients as
-//! the user allows (docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
+//! window, without knowing the MCP core: apply the settings saved, tell its state, its investigations, findings and
+//! journal, close an investigation, check a port,
+//! give the commands that connect a client, share the state of the app with the AI clients (on from the start:
+//! docs/backlog.md, «MCP: шеринг состояния программы»; docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
 //! (ui/mcp_window) does it; app.d gives it to the session.
 module ui.mcp_control;
 
@@ -12,9 +12,10 @@ import log_core.search_filter : SearchChip;
 import ui.app_settings : McpSettings;
 import utils.file_stamp : FileStamp;
 import utils.interval_set : Interval;
+import std.datetime.systime : SysTime;
 import utils.ui_text : UiText;
 
-//! A finding of an AI session: records of one reading of a file (or of a stream), with the model's comment
+//! A finding of the MCP server, of any client: records of one reading of a file (or of a stream), with the model's comment
 struct McpFinding
 {
     uint id;
@@ -26,6 +27,9 @@ struct McpFinding
     string comment;
     uint log; /// the id of its document when it was added
     uint generation; /// of the document then (DocumentStore.generation)
+    string investigation; /// the name of the investigation it is of; empty: none given
+    string addedBy; /// the client that added it (session.clientText); empty: unnamed
+    SysTime added;
 }
 
 //! The records selected in the tables of a tab, a part of them: the first so many intervals
@@ -86,37 +90,49 @@ interface McpControl
     //!   `port` and `token` (as the Settings dialog shows them, saved or not)
     string connectJson(ushort port, string token);
 
-    //! @returns the sessions, in the order they started, ended ones too until forgotten (of
-    //!   servers before a restart too): [{"number", "client", "clientVersion", "started" (ms
-    //!   since 1970), "logs": [{"id", "path"}], "calls", "findings", "end" ("none", "client",
-    //!   "idle", "user", "server")}]
-    string sessionsJson();
+    //! @returns the logs the investigations of the server hold, of every session: [{"id", "path", "investigations"
+    //!   (the names of those that hold it)}]; none while it doesn't serve
+    string heldLogsJson();
 
-    //! @returns the findings of the session `number`, in the order they were added; none if
-    //!   there is no such session
-    McpFinding[] findings(uint number);
+    //! @returns the investigations of the server running: {"investigations": [{"name", "goal", "created", "lastCallBy"
+    //!   (session.clientText of the client that called it last, "" if unnamed), "lastCallAt", "running" (its
+    //!   programs running now), "closing" (closed, a program of it runs still)}], "closed": [{"name", "goal", "by"
+    //!   ("model", "idle", "sessionEnded", "user"), "when"}] (the names closed in this start of the server, the oldest
+    //!   first), "clients": [{"client", "lastCall"}] (those that called within the last hour, the latest first)}; the
+    //!   times in ms since 1970; all empty while it doesn't serve
+    string investigationsJson();
 
-    //! @returns the last calls of the session `number`, the oldest first: [{"id", "tool", "task" (the name of
-    //!   the task of run_script it is of, "" if none), "taskStep" (what it did to its task once its tool ran without
-    //!   an error, answered or cancelled: "opens", "closes", else "none"), "arguments" (short, without the task and the code), "code" (what it ran: Tool.codeArgument, up to maxCode of mcp.call_journal, 16 KB, cut past it with "…";
-    //!   "" if none), "started" (ms since 1970), "took" (ms), "state" ("running",
-    //!   "done", "failed", "cancelled"), "error"}]; "[]" if there is no such session
-    string journalJson(uint number);
+    //! @brief Closes the investigation `name` as the user asks: its programs stop, the model is told so when it calls
+    //!   (docs/stories/mcp-stateless.md, 5d, А). Apart: it says so once closed
+    //! @returns false while it doesn't serve
+    bool closeInvestigation(string name);
 
-    //! @brief Ends the session `number` (it says so once it ended)
-    //! @returns false if no such session goes on
-    bool endSession(uint number);
+    //! @returns the findings of the server, of every session, in the order they were added; those of the servers
+    //!   before a restart too
+    McpFinding[] findings();
 
-    //! @brief Forgets the session `number` that ended
-    //! @returns false if there is no such session, or it goes on
-    bool forgetSession(uint number);
+    //! @returns the last calls of every client of the server since it started, the oldest first: [{"id", "tool", "client"
+    //!   (who called: session.clientText, "" if unnamed), "investigation" (the name of the investigation it is of, ""
+    //!   if none), "investigationStep" (what it did to its investigation once its tool ran without an error, answered
+    //!   or cancelled: "opens", "closes", else "none"), "arguments" (short, without the investigation and the code),
+    //!   "code" (what it ran: Tool.codeArgument, up to maxCode of mcp.call_journal, 16 KB, cut past it with "…"; ""
+    //!   if none), "started" (ms since 1970), "took" (ms), "state" ("running", "done", "failed", "cancelled"),
+    //!   "error", "task" (of a call that became a task of MCP: "running", "waiting" for the client till "keptUntil"
+    //!   (ms since 1970), "fetched", "dropped" (let go unfetched before that time); else "none")}]; "[]" while no
+    //!   server runs
+    string journalJson();
 
-    //! @returns true if the state or the sessions changed since the last call: from any
+    //! @returns the revision of the journal of journalJson: another once it changed (WorkJournal.revision), so the
+    //!   page asks for the journal only then; 0 while no server runs
+    ulong journalRevision();
+
+    //! @returns true if the state, the investigations, the journal or the logs held changed since the last call: from any
     //!   thread it is only marked, the window asks on its own
     bool takeChanged();
 
     //! @brief The AI clients see the state of the app (the tabs of `tabs`) while `on`; turned
-    //! off, their sessions let the logs of the tabs go. Off at the start: never saved
+    //! off, the investigations let the logs of the tabs go. On from the start, never saved; nothing in the window
+    //! turns it off any more (docs/backlog.md, «MCP: шеринг состояния программы»)
     void share(bool on);
 
     //! @brief Where the tabs shared come from

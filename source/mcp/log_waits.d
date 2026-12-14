@@ -7,7 +7,7 @@ module mcp.log_waits;
 import core.time : Duration, MonoTime, msecs;
 import domain.document_id : DocumentId;
 import mcp.agent_scans : AgentScans;
-import mcp.logs : LogInfo, SessionLogs;
+import mcp.logs : LogInfo, InvestigationLogs;
 import std.typecons : Nullable;
 
 // How often a wait for a log looks at it
@@ -24,7 +24,7 @@ struct LogWaits
         MonoTime at;
     }
 
-    private SessionLogs _logs;
+    private InvestigationLogs _logs;
     private bool delegate() _cancelled;
     private AgentScans _scans; // gives the places of the waits; null: waits take none
     private Asked[uint] _askedLoading; // what loading() said last of each log
@@ -32,7 +32,7 @@ struct LogWaits
 
     //! @param cancelled - of the call: stops a wait; null: never
     //! @param scans - bounds the runs waiting at once (AgentScans.waiting); null: no bound
-    this(SessionLogs logs, bool delegate() cancelled, AgentScans scans)
+    this(InvestigationLogs logs, bool delegate() cancelled, AgentScans scans)
     {
         _logs = logs;
         _cancelled = cancelled;
@@ -115,13 +115,13 @@ struct LogWaits
     {
         import log_algebra.core_error : badArgument, CoreError, CoreErrorKind, CoreException, logClosed;
         import mcp.logs : NoSuchLog;
-        import mcp.session_store : StoreRefusal, StoreRefused;
+        import mcp.store_access : StoreRefusal, StoreRefused;
 
         LogInfo info;
         try
             info = _logs.info(log.toInt, _cancelled);
         catch (NoSuchLog e)
-            throw logClosed("wait", e.msg, "list_tasks tells the logs of the tasks");
+            throw logClosed("wait", e.msg, "list_investigations tells the logs of the investigations");
         catch (StoreRefused e)
         {
             if (e.why == StoreRefusal.busy)

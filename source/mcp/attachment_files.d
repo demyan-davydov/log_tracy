@@ -1,8 +1,8 @@
-//! The files sent in logs that a session opens as logs (a program's log.openAttachment), written to disk:
-//! AttachmentFiles, the folder of a session under the folder of its process
+//! The files sent in logs that the programs of a server open as logs (a program's log.openAttachment), written to disk:
+//! AttachmentFiles, the folder of a server under the folder of its process
 //! (`<temp>/log-tracy-attachments-<uid>/<pid>/<n>`), where each file is written whole or not at all, its owner's only
 //! (utils/whole_file) under a name of its own fit for any system (fileNameOf; attachedName reads it back), and removed when its log is let go or
-//! the session ends. The root is the user's alone (ownRoot): a shared temp folder (Linux's /tmp) shows the logs to no
+//! the server stops. The root is the user's alone (ownRoot): a shared temp folder (Linux's /tmp) shows the logs to no
 //! other user, and a folder or link put there by another is refused. sweepAttachmentFolders removes, at a
 //! start, the folders of processes no longer running (utils/process_alive): those of a live process are its own.
 //! Its methods may be called on any thread.
@@ -61,7 +61,7 @@ version (Posix)
     private enum uint octal700 = 448, octal777 = 511;
 }
 
-//! The files of the attachments of a session
+//! The files of the attachments of a server
 final class AttachmentFiles
 {
     private string _root, _folder;
@@ -69,24 +69,24 @@ final class AttachmentFiles
 
     //! @param root - the folder of the folders of the processes (attachmentsRoot)
     //! @param pid - this process
-    //! @param session - a number of the session, one of its own in the process
-    this(string root, int pid, size_t session)
+    //! @param work - a number of the work of a server (mcp/shared_work), one of its own in the process
+    this(string root, int pid, size_t work)
     {
         import std.conv : to;
         import std.path : buildPath;
 
         _root = root;
-        _folder = buildPath(root, pid.to!string, session.to!string);
+        _folder = buildPath(root, pid.to!string, work.to!string);
     }
 
-    //! @returns the folder of the session (made at its first file)
+    //! @returns the folder of the server (made at its first file)
     string folder() const pure nothrow @nogc @safe
     {
         return _folder;
     }
 
     //! @brief Writes the file `a` whole or not at all, its owner's only, with the bytes `fill` gives (it may throw to
-    //! stop: nothing is left then), in the folder of the session under a name of its own: `<n>-<its name>`
+    //! stop: nothing is left then), in the folder of the server under a name of its own: `<n>-<its name>`
     //! (fileNameOf); the root made the user's alone first (ownRoot)
     //! @returns its path
     //! Throws what `fill` throws, FileException / ErrnoException if it can't be written or the root is not the user's
@@ -105,8 +105,8 @@ final class AttachmentFiles
         return path;
     }
 
-    //! @brief Removes the file `path` this session wrote; one that can't be removed (still open on Windows)
-    //! stays for the end of the session or a later sweep
+    //! @brief Removes the file `path` this server wrote; one that can't be removed (still open on Windows)
+    //! stays for the end of the server or a later sweep
     void remove(string path) nothrow
     {
         import std.file : exists, stdRemove = remove;
@@ -119,7 +119,7 @@ final class AttachmentFiles
         }
     }
 
-    //! @brief Removes the folder of the session and what is left in it: the end of the session
+    //! @brief Removes the folder of the server and what is left in it: the end of the server
     void removeAll() nothrow
     {
         import std.file : exists, rmdirRecurse;
@@ -256,7 +256,7 @@ version (unittest)
     }
 }
 
-@("AttachmentFiles: a file written whole in the folder of the session, named after it; removed; the folder at the end")
+@("AttachmentFiles: a file written whole in the folder of the server, named after it; removed; the folder at the end")
 unittest
 {
     import std.algorithm.searching : endsWith;

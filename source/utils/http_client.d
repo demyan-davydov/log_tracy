@@ -25,10 +25,14 @@ struct HttpResponse
 //! @param headers - name and value of each; Host, Content-Length and Connection are added
 //! @param event - takes the data of each event of a response of events, as it comes (its
 //!   `data:` lines joined by "\n"); null: they are dropped
+//! @param opened - takes, once connected, what closes the connection from another thread: the call then ends with
+//!   an HttpClientException, and the server sees its client gone. Called after the call ended, it does nothing.
+//!   null: none
 //! @throws HttpClientException if nobody answers on the port or the response is cut or
 //!   malformed
 HttpResponse httpCall(ushort port, string method, string path, const string[2][] headers,
-    const(char)[] content, scope void delegate(const(char)[] data) event = null)
+    const(char)[] content, scope void delegate(const(char)[] data) event = null,
+    scope void delegate(void delegate() nothrow abort) opened = null)
 {
     import std.conv : ConvException, to;
     import std.format : format;
@@ -40,8 +44,11 @@ HttpResponse httpCall(ushort port, string method, string path, const string[2][]
         socket = new TcpSocket(new InternetAddress("127.0.0.1", port));
     catch (SocketException e)
         throw new HttpClientException(format!"nobody answers on port %s: %s"(port, e.msg));
+    auto connection = new Connection(socket);
     scope (exit)
-        socket.close();
+        connection.close();
+    if (opened !is null)
+        opened(&connection.abort);
 
     auto head = format!"%s %s HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nConnection: close\r\nContent-Length: %s\r\n"(
         method, path, port, content.length);
@@ -118,6 +125,44 @@ HttpResponse httpCall(ushort port, string method, string path, const string[2][]
     }
     response.content = buffer.idup;
     return response;
+}
+
+// The socket of a call and its end, apart from the call: an abort from another thread never reaches a socket closed
+// meanwhile (its descriptor may be another's by then)
+private final class Connection
+{
+    import core.sync.mutex : Mutex;
+
+    private Socket _socket;
+    private Mutex _lock;
+    private bool _closed;
+
+    this(Socket socket)
+    {
+        _socket = socket;
+        _lock = new Mutex;
+    }
+
+    // The call reads its end: a read waiting gets the end at once
+    void abort() nothrow
+    {
+        import std.socket : SocketShutdown;
+
+        _lock.lock_nothrow();
+        scope (exit)
+            _lock.unlock_nothrow();
+        if (!_closed)
+            _socket.shutdown(SocketShutdown.BOTH); // nothrow: an error is the end anyway
+    }
+
+    void close() nothrow
+    {
+        _lock.lock_nothrow();
+        scope (exit)
+            _lock.unlock_nothrow();
+        _closed = true;
+        _socket.close();
+    }
 }
 
 private bool startsWithHttp(const(char)[] line) pure nothrow @safe
@@ -262,4 +307,44 @@ unittest
     const port = server.port;
     server.stop(); // the port closed now
     assert(collectException!HttpClientException(httpCall(port, "POST", "/mcp", null, "{}")) !is null);
+}
+
+@("httpCall: aborted from another thread, the call ends with an HttpClientException and the server sees its client gone")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import std.exception : collectException;
+
+    shared bool reached, sawGone, served;
+    auto server = serving((ref const HttpRequest request, HttpReply reply) {
+        atomicStore(reached, true);
+        const deadline = MonoTime.currTime + 3.seconds;
+        while (!reply.clientGone() && MonoTime.currTime < deadline)
+            Thread.sleep(1.msecs);
+        atomicStore(sawGone, reply.clientGone());
+        atomicStore(served, true);
+    });
+    scope (exit)
+        server.stop();
+    void delegate() nothrow abort;
+    shared bool opened;
+    HttpClientException failed;
+    auto call = new Thread({
+        failed = collectException!HttpClientException(httpCall(server.port, "POST", "/mcp", null, "{}", null,
+            (void delegate() nothrow given) { abort = given; atomicStore(opened, true); }));
+    });
+    call.start();
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (!atomicLoad(reached) && MonoTime.currTime < deadline) // the request sent: the call waits for its response
+        Thread.sleep(1.msecs);
+    assert(atomicLoad(opened));
+    abort();
+    call.join();
+    assert(failed !is null, "the call ended without a response");
+    while (!atomicLoad(served) && MonoTime.currTime < deadline + 2.seconds)
+        Thread.sleep(1.msecs);
+    assert(atomicLoad(sawGone));
+    abort(); // after the call: nothing
 }

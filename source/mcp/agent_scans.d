@@ -1,6 +1,7 @@
 //! AgentScans: the threads the scans of AI agents run on, apart from the shared pool the
 //! window indexes and filters on, and the turns they take on it: a run (a program) scans
-//! in portions, one portion of the pool at a time of every session, in the order they asked, so an
+//! in portions, one portion of the pool at a time of every run (not of a session nor an investigation: decision 2 of
+//! docs/stories/mcp-stateless.md holds by it), in the order they asked, so an
 //! agent never slows the window down much and a short question doesn't wait for a long scan. At most
 //! defaultMaxRuns runs are admitted at once; up to maxWaiting of those waiting for a log leave
 //! their places to others meanwhile and go on at once after (waiting), so for a while that many more may run
@@ -49,7 +50,7 @@ struct AgentPool
 //! @brief The pool of agent scans (of the lowest priority unless the settings say) and the turns the scans take on it.
 //! A run (a program of `run_script`) is admitted, no more than `maxRuns`
 //! at a time, and scans in portions: each takes the one turn there is (take), scans for `portion`, and gives it back
-//! (give); the turn goes to those waiting in the order they asked (the scans of every session take turns, not whole
+//! (give); the turn goes to those waiting in the order they asked (the scans of every run take turns, not whole
 //! scans: a short question doesn't wait for a long one). The pool is the one of the turn: it changes between portions,
 //! never under one. Thread-safe.
 final class AgentScans : ScanTurns

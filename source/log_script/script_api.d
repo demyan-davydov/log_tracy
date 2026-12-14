@@ -1,16 +1,16 @@
 //! What a program of the record sets calls: openLog, openLogById, tab, col, re, text and the methods of their
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
-//! they share (ScriptRun), which holds what the run was given (ScriptHost: its logs, stop, task and the services of the
-//! host, one source for every call). Their values are structs in the memory of QuickJS: a program makes
+//! they share (ScriptRun), which holds what the run was given (ScriptHost: its logs, stop, investigation and the
+//! services of the host, one source for every call). Their values are structs in the memory of QuickJS: a program makes
 //! none but by these calls. The times, records and tables and the calls that give them are in
 //! script_kinds; a log (openLog, openLogById), its properties and its zone in script_logs; the sets of a set in script_sets; the
 //! aggregates in script_tables; the files sent in a log (log.attachments(), log.openAttachment(id)) in
 //! script_attachments.
 //!
 //! The run's state takes two more cares of its own: the memory of what its trees computed (TreeCache: counted
-//! as the program's, dropped for what it holds) and the logs let go before a wait (letLogsGo). The task of the run,
-//! its fields read and written, is script_task's; a value kept, read again, script_kept's: the run keeps the queries
-//! it read (KeptQueries).
+//! as the program's, dropped for what it holds) and the logs let go before a wait (letLogsGo). The investigation of the
+//! run, its fields read and written, is script_investigation's; a value kept, read again, script_kept's: the run keeps
+//! the queries it read (KeptQueries).
 module log_script.script_api;
 
 import core.time : Duration;
@@ -30,7 +30,7 @@ import log_algebra.table : Table;
 import log_algebra.value : RecordRef;
 import log_script.script_result : ScriptResult;
 import log_script.script_kept : KeptQueries;
-import log_script.script_task : installTask, TaskHost, TaskState;
+import log_script.script_investigation : installInvestigation, InvestigationHost, InvestigationState;
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
@@ -92,19 +92,20 @@ struct ScriptHost
     LogSources logs;
     ScriptStop stop;
     int priority; //!< of the thread of the script (core.thread.Thread); 0: as it is made
-    //! The fields of the task of the run (`task`); none: the run has no task, what it writes goes nowhere
-    TaskHost task;
+    //! The fields of the investigation of the run (`investigation`); none: the run has no investigation, what it writes
+    //! goes nowhere
+    InvestigationHost investigation;
     //! Notes the zone a program gave a log (log.setTimeZone; null minutes: as the log says) for the
-    //! next programs of its task, kept with its fields; null: kept by none. It may throw a CoreException (the log gone). It is
+    //! next programs of its investigation, kept with its fields; null: kept by none. It may throw a CoreException (the log gone). It is
     //! called on the thread of the script, before the log reads its times by the zone
     void delegate(DocumentId log, Nullable!int minutes) zoneGiven;
     //! Opens the log at a path a program gave (openLog), its format detected (`format` null) or the format of that
     //! id; null: programs of this host open none. It throws a CoreException: badArgument for a path that can't be
     //! opened. It and those below are called on the thread of the script
     DocumentId delegate(string path, string format) openLog;
-    //! Takes the log of an id a program gave (openLogById): a tab of the user, a log of a task; null: programs of
-    //! this host take none by id. It throws a CoreException: badArgument for an id it may not take, logClosed for
-    //! one let go
+    //! Takes the log of an id a program gave (openLogById): a tab of the user, a log of an investigation; null:
+    //! programs of this host take none by id. It throws a CoreException: badArgument for an id it may not take,
+    //! logClosed for one let go
     DocumentId delegate(DocumentId id) openLogById;
     //! The tabs of the user (tab(id)); null: there are none to read
     TabHost tabs;
@@ -121,7 +122,7 @@ struct ScriptHost
 //! One run of a program, on the stack of its thread: what its calls share
 package struct ScriptRun
 {
-    ScriptHost host; //!< what the run was given: its logs, its stop, its task and the services of the host
+    ScriptHost host; //!< what the run was given: its logs, its stop, its investigation and the services of the host
     ScriptLimits limits;
     ScriptFaults faults;
     ScriptTally tally;
@@ -132,10 +133,10 @@ package struct ScriptRun
     NodeUses uses;
     private size_t _cacheHeld; // of the bytes of `cache`, counted in the memory of the program
     private size_t _cacheKept; // of those, of the numbers snapshot() made sets of: they live on past the cache
-    TaskState task; //!< the state of the fields of its task in the run (their host: host.task)
+    InvestigationState investigation; //!< the state of the fields of its investigation in the run (their host: host.investigation)
     //! the records selected and anchored in the tabs, each as first read in the run (script_tabs): a snapshot
     TabPart[DocumentId] tabSelections, tabAnchors;
-    KeptQueries queries; //!< the sets kept as queries the run read (the fields of its task)
+    KeptQueries queries; //!< the sets kept as queries the run read (the fields of its investigation)
     //! the trees of the first or last time since boot of a set (script_kinds.bootEdge), by the set and the column and
     //! the end: built and counted in `uses` once a set, however often a program asks
     Rebindable!(const RecordNode)[string][const(RecordNode)] bootEdges;
@@ -231,7 +232,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!textFunction("text");
     context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");
     context.setGlobalFunction!timeWindowFunction("timeWindow");
-    installTask(context, run);
+    installInvestigation(context, run);
 }
 
 // Every call of a program goes through here, its errors named by it. A wrong argument is an

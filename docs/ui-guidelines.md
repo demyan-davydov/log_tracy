@@ -25,8 +25,8 @@
 - **Шрифты**:
   - Основной UI: `system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif` (после `system-ui` шрифты Windows и Linux; имя из нескольких слов в кавычках, иначе Sciter делит его на два)
   - Меню и открытые списки `select`: шрифт текста `10pt` (не `font: system`, он давал 9pt), `font-rendering-mode: classic`; отступы пункта в dip (`4dip 12dip`, одинаково сверху и снизу), чтобы пункты всех меню были одной высоты
-  - Тонкий моноширинный (ячейки и шапка таблицы, моноширинный Payload, образец темы): `'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace` (на Linux Courier New обычно нет, у Liberation Mono те же метрики)
-  - Код / диапазоны / регулярные выражения, уровни: `Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace` (как `levelFamily` в `source/ui/log_table/log_look.d`)
+  - Моноширинный, один на всё приложение (ячейки и шапка таблицы, моноширинный Payload, образец темы, код и аргументы вызовов MCP, regex-чипы и история поиска, превью текста вложения): `'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace` (`monospaceFamily` в `source/ui/log_table/log_look.d`; `LogTracy Mono` — встроенный JetBrains Mono NL Light, `@font-face` в `table.css`; на Linux Courier New обычно нет, у Liberation Mono те же метрики)
+  - Уровни таблицы: `'LogTracy Mono Medium', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace` (`levelFamily`)
 
 | Уровень / Назначение | Размер | Жирность | Цвет | Селекторы |
 | :--- | :--- | :--- | :--- | :--- |

@@ -51,7 +51,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 46. **A control that opens a dialog ends in three dots.** A button or a menu item that opens a
     window of its own (a modal dialog, a system file dialog) is written with `...` at the end,
-    three dots as in the menu (`Open File...`, `Go to Message...`), not the `…` character: New
+    three dots as in the menu (`Open File...`, `Go to Message...`), or the `…` character, which
+    is as good (user, 2026-12-14): New
     Filter..., Load Filter.... A control that acts at once has none (Remove, Close). If the
     same words mean something else elsewhere (a new set is named "New Filter"), the button
     gets a key of its own for the translation. Exceptions: a button that is a part of a
@@ -62,6 +63,32 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     dialog of the app is open closes that dialog as its close button does, and the app stays;
     the next ⌘Q quits. Quit stays enabled. The system's file dialog is the system's: Quit
     quits with it open.
+
+69. **One monospace font.** Every monospace text of the app is in the font of the log tables
+    (`monospaceFamily`, the built-in JetBrains Mono): the code and arguments of MCP calls,
+    regex chips and the search history, the text preview of an attachment. No generic
+    `monospace` or other list of its own (user, 2026-12-14). The levels of the table keep their thicker Medium.
+
+70. **The MCP list sets its own items apart.** In the list of the MCP Server page the findings
+    are pinned at the top and the calls outside investigations at the bottom, each parted from
+    the investigations by a line and marked by an icon at the right of its title (a gem, a
+    bolt: monochrome, of the theme), the left edge of the list kept even; only the
+    investigations between them scroll (user, 2026-12-14). The item selected is not named
+    again on the right: an investigation's detail begins with its goal. "Close Investigation"
+    is a cross at the right of an open investigation's row in the list (under the mouse and on
+    the item selected), not a button of the detail; a closed one has a bin there, "Remove from
+    the list" (user, 2026-12-14: a cross closes, a bin removes). The summary of the server is short ("Server running · half of the cores ·
+    low priority"), a grey bar between it and "Configure...", and after another such bar the
+    clients of the last hour as before ("Clients: name (time) · ..."), in the same font (user,
+    2026-12-14: not a line of their own, which grows with many clients).
+
+71. **A range of a finding is one link that selects it.** On the MCP Server page each range of
+    records of a finding is one link ("100–119"); a click selects the whole range in the main
+    table, its first row current and brought into view; the anchor is its last row, so Shift+Down
+    lets only the first row go (user, 2026-12-14). A click on the finding itself does the
+    same with its first range left. Rows of the range hidden by the filters are not selected;
+    the first one hidden: the selection begins at the first one shown, with the notice that it
+    is hidden; a range hidden whole: the nearest row, as Go to Message (user, 2026-12-14).
 
 ## Shapes and Drawing
 
@@ -128,7 +155,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 22. **Empty states are useful and calm.** Centered; an accented title, a one-line hint with the
     shortcut, then something actionable (recent files that open on click); no decorative
     emoji, muted secondary text via theme variables. A title that only names the state ("No
-    file open") is not written: on the start screen the hint is the title (rule 24).
+    file open") is not written: on the start screen the hint is the title (rule 24). The one
+    exception, the user's (2026-12-14): the empty MCP Server page keeps its title "No
+    investigations" over its hint.
 23. **Prominent in the empty state, compact at work.** A control needed first is labelled while
     there's nothing else and shrinks to its compact form in place once work starts, animated;
     the compact form gets a tooltip instead of the label.
@@ -486,10 +515,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 64. **A page shows its settings, Settings edits them.** Settings of a feature that are set once
     and rarely changed (the MCP server's port, agent pool) are edited only in their
     section of the Settings dialog. The feature's page in the bottom panel shows a short
-    summary of them ("running · low priority …") and a "Configure…" button opening
-    Settings at that section, and why the feature isn't working (server off, port busy) with
-    the same button; what is live (sessions, findings, a permission asked for in the
-    middle of work) stays on the page.
+    summary of them ("running · low priority …") followed in its line by a link
+    "Configure..." (rule 53, not a button: user, 2026-12-14) opening Settings at that section,
+    and why the feature isn't working (server off, port busy) with the same link; what is live (investigations, findings, calls, a permission asked for
+    in the middle of work) stays on the page.
 65. **Radio buttons over a drop-down for few choices.** When the choices are few and known to
     stay few (two to four: threads, priority, a client), show them all as radio buttons in one
     row, not a drop-down list: every choice is seen at once and takes one click. A choice that
@@ -500,19 +529,24 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     is the action it takes ("Turn On", "Copy", "Load Filter"), not a state or a noun. A switch
     says what clicking it does now: "Turn Off" while on, "Turn On" while off; its look (the
     knob, the color) shows the state.
-67. **Sharing with AI decides what it is told, not what it may keep.** The switch "share the state
-    of the app with AI clients" governs what the model learns of the user's state: which tabs
-    are open, their filters, search, anchors and selection. A document the user and an AI
-    session can safely share (a file, its index, its numbers) is shared either way: turning
-    sharing off, closing a tab or reopening it in another format lets no log an AI session
-    holds go (user, 2026-12-07).
-68. **The calls of the MCP journal are read whole.** A call's arguments and the name of a task
+67. **Sharing with AI decides what it is told, not what it may keep.** Sharing the state of
+    the app governs what the model learns of the user's state: which tabs are open, their
+    filters, search, anchors and selection. It is on from the start and the MCP Server page has
+    no switch for it (user, 2026-12-14; whether to remove sharing or bring a switch back is in
+    docs/backlog.md). A document the user and an AI session can safely share (a file, its
+    index, its numbers) is shared either way: turning sharing off, closing a tab or reopening
+    it in another format lets no log an AI session holds go (user, 2026-12-07).
+68. **The calls of the MCP journal are read whole.** A call's arguments and the name of an investigation
     wrap onto as many lines as they need, never cut by the layout (an exception to rule 10;
     the text of the arguments is the backend's short one: a long value cut at 60 characters,
     the line at 160); the time, the tool and how the call ended stay on its first line. The
     code a call ran (the script of run_script) is shown under its row, with the lines and
-    indents the model wrote, not folded, up to `maxCode` (16 KB), past it cut with "…", a small
-    gap under it before the next call (no line or background). A
+    indents the model wrote, not folded, up to `maxCode` (16 KB), past it cut with "…". Each
+    call with its code is on a plate of its own (a light grey ground, rounded corners, a
+    ground of its own in the dark theme), so the calls are told apart (user, 2026-12-14). A
     failed call's error follows its arguments, not the edge of the row: one line, as wide as
     it fits, cut otherwise, on hover all the journal keeps of it (its first line, up to 200
-    characters) (user, 2026-12-12).
+    characters) (user, 2026-12-12). Right after its tool every call shows how it stands as a
+    small icon: running (a triangle, the color of a stream online), done (a check, the color of a thing done), failed (a
+    cross, the color of errors), cancelled (a grey square); the text of its state stays
+    (user, 2026-12-14).

@@ -129,17 +129,18 @@ ToolResult valueAnswer(const EngineValue value, const ScriptLogs logs, scope Clo
     return valueAnswer(ScriptResult.of(cast() value), logs, clockOf, shape, stop);
 }
 
-//! What came of what a run wrote to the fields of its task and of the zones it gave the logs
+//! What came of what a run wrote to the fields of its investigation and of the zones it gave the logs
 struct Saving
 {
-    string task;
+    string investigation;
     string[] written; //!< the fields saved
     string[] deleted; //!< the fields deleted
-    string[] zoned; //!< the files of logs whose zone the task keeps as the program gave it
+    string[] zoned; //!< the files of logs whose zone the investigation keeps as the program gave it
     string why; //!< why none of them was saved, in the words for the model; empty: they were
 }
 
-//! @brief Says in `result`, the answer of a program that wrote to the fields of its task or gave a log a zone, what
+//! @brief Says in `result`, the answer of a program that wrote to the fields of its investigation or gave a log a zone,
+//!   what
 //! came of it: the fields saved and deleted and the zones kept, or why none was; with fields saved, each log the run read while it was loading
 //! (`whileLoading`, ScriptLogs.whileLoading): what it saved may be of what the log had then. The answer is not changed
 //! otherwise
@@ -164,7 +165,7 @@ void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] wh
         parts ~= format!"deleted %-(%s, %)"(saving.deleted);
     if (saving.zoned.length)
         parts ~= format!"the zone of %-(%s, %)"(saving.zoned);
-    addNote(result, format!"Saved in task %s: %-(%s; %)"(JSONValue(saving.task).toString, parts));
+    addNote(result, format!"Saved in investigation %s: %-(%s; %)"(JSONValue(saving.investigation).toString, parts));
     // What the run read while loading (ScriptLogs.whileLoading): the fields it saved may be of it
     if (saving.written.length)
         foreach (ref read; whileLoading)
@@ -173,11 +174,12 @@ void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] wh
                 read.info.id.toInt, read.from, read.to) : format!("This run read log %s while it was loading (records "
                 ~ "[#%s, #%s)): the fields it saved may be of what it had then")(read.info.id.toInt, read.from, read.to));
     if (isObject)
-        result.structured["saved"] = JSONValue(["task": JSONValue(saving.task), "fields": JSONValue(saving.written),
+        result.structured["saved"] = JSONValue(["investigation": JSONValue(saving.investigation), "fields": JSONValue(saving.written),
             "deleted": JSONValue(saving.deleted), "zones": JSONValue(saving.zoned)]);
 }
 
-//! @brief Says in `result`, the answer of a program that returned the field `field` of its task as it is kept, how
+//! @brief Says in `result`, the answer of a program that returned the field `field` of its investigation as it is kept,
+//!   how
 //! to read the rest of it if the answer shows a part of it (a set, a table, spans). The answer is not changed
 //! otherwise
 void noteRest(ref ToolResult result, string field)
@@ -192,7 +194,7 @@ void noteRest(ref ToolResult result, string field)
         const shown = result.structured["shown"].integer;
         const kind = result.structured["kind"].str;
         const what = kind == "table" ? "table" : kind == "spans" ? "spans" : "set";
-        addNote(result, format!"The rest of the %s: task.%s.slice(%s, %s)"(what, field, shown, shown));
+        addNote(result, format!"The rest of the %s: investigation.%s.slice(%s, %s)"(what, field, shown, shown));
     }
 }
 
@@ -324,7 +326,7 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
     if (caveats.undecided)
     {
         addNote(result, "Records of a growing log were left undecided: ask for them again once it has more records (a field "
-            ~ "of a task stays as it was: find its records anew)");
+            ~ "of an investigation stays as it was: find its records anew)");
         result.structured["undecided"] = true;
     }
 }
@@ -334,7 +336,7 @@ public:
 version (unittest)
 {
     import domain.document_id : DocumentId;
-    import mcp.task_id : TaskId;
+    import mcp.investigation_id : InvestigationId;
     import log_algebra.caveats : Caveats;
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.log_ref : LogReading, LogRef;
@@ -357,7 +359,7 @@ version (unittest)
     // A run of a fixture's log `id`, opened
     private ScriptLogs runOf(ref ToolFixture f, uint id)
     {
-        auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+        auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
         logs.open(DocumentId(id));
         return logs;
     }
@@ -488,7 +490,7 @@ unittest
     auto f = ToolFixture.make("script_answer_scalar");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const number = valueAnswer(EngineValue(Datum(Scalar(Number(42)))), logs, clocksOf(logs), shape, stopNever);
     assert(number.text == "42" && number.structured["kind"].str == "number" && number.structured["value"].integer == 42);
     const none = valueAnswer(EngineValue(Datum(Scalar(NoValue()))), logs, clocksOf(logs), shape, stopNever);
@@ -613,18 +615,18 @@ unittest
 
     auto answer = ToolResult("42", JSONValue(["kind": JSONValue("number"), "value": JSONValue(42L)]));
     noteSaving(answer, Saving("boot", ["errors", "ecu"], ["old"]));
-    assert(answer.text == "42\nSaved in task \"boot\": errors, ecu; deleted old", answer.text);
+    assert(answer.text == "42\nSaved in investigation \"boot\": errors, ecu; deleted old", answer.text);
     const saved = answer.structured["saved"];
-    assert(saved["task"].str == "boot" && saved["fields"].array.length == 2 && saved["deleted"].array[0].str == "old");
+    assert(saved["investigation"].str == "boot" && saved["fields"].array.length == 2 && saved["deleted"].array[0].str == "old");
 
     auto deleted = ToolResult("1", JSONValue(["kind": JSONValue("number")]));
     noteSaving(deleted, Saving("boot", null, ["old"], ["/a.log"]));
-    assert(deleted.text.canFind(`Saved in task "boot": deleted old; the zone of /a.log`), deleted.text);
+    assert(deleted.text.canFind(`Saved in investigation "boot": deleted old; the zone of /a.log`), deleted.text);
 
     auto refused = ToolResult("1", JSONValue(["kind": JSONValue("number")]));
-    noteSaving(refused, Saving("boot", ["x"], null, null, "task.helper is a function"));
-    assert(refused.text.canFind("Fields not saved: task.helper is a function") && "saved" !in refused.structured.object
-        && refused.structured["notSaved"].str == "task.helper is a function", refused.text);
+    noteSaving(refused, Saving("boot", ["x"], null, null, "investigation.helper is a function"));
+    assert(refused.text.canFind("Fields not saved: investigation.helper is a function") && "saved" !in refused.structured.object
+        && refused.structured["notSaved"].str == "investigation.helper is a function", refused.text);
 }
 
 @("noteRest: the rest of a set cut read by its field and slice; a set shown whole tells nothing")
@@ -639,7 +641,7 @@ unittest
         logs.close();
     auto answer = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape(2), stopNever);
     noteRest(answer, "errors");
-    assert(answer.text.canFind(`The rest of the set: task.errors.slice(2, 2)`), answer.text);
+    assert(answer.text.canFind(`The rest of the set: investigation.errors.slice(2, 2)`), answer.text);
     auto whole = valueAnswer(setOf(logs, id, [0, 1]), logs, clocksOf(logs), shape, stopNever);
     noteRest(whole, "pair");
     assert(!whole.text.canFind("slice("), whole.text);
@@ -691,7 +693,7 @@ unittest
     auto f = ToolFixture.make("script_answer_real");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const answer = valueAnswer(EngineValue(Datum(Scalar(Real(750.25)))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text == "750.25" && answer.structured["kind"].str == "number"
         && answer.structured["value"].floating == 750.25, answer.text);
@@ -705,7 +707,7 @@ unittest
     auto f = ToolFixture.make("script_answer_time");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     // 2025-11-03T09:19:51.123456Z
     const answer = valueAnswer(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_456_000)))), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text == "2025-11-03T09:19:51.123456+00:00 (UTC; 1762161591123.456 ms since 1970)", answer.text);
@@ -785,7 +787,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const answer = valueAnswer(tableOf(3), logs, clocksOf(logs), shape(2), stopNever);
     assert(!answer.isError);
     assert(answer.text.startsWith("Table of 3 rows: record | col.time | col.ts | col.payload"), answer.text);
@@ -808,7 +810,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_sets");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
     auto builder = TableBuilder([Field("col.app", CellType.text), Field("records", CellType.records)]);
     foreach (i, numbers; [[3u, 5, 9], [7u], []])
@@ -828,7 +830,7 @@ unittest
     auto f = ToolFixture.make("script_answer_table_budget");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     assert(cut.structured["shown"].integer >= 1 && cut.structured["shown"].integer < 10, cut.text);
     assert(cut.structured["more"].integer == 10 - cut.structured["shown"].integer, cut.text);
@@ -840,10 +842,10 @@ unittest
     auto f = ToolFixture.make("script_answer_table_note");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     auto cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     noteRest(cut, "rows");
-    assert(cut.text.canFind(`The rest of the table: task.rows.slice(`), cut.text);
+    assert(cut.text.canFind(`The rest of the table: investigation.rows.slice(`), cut.text);
 }
 
 @("valueAnswer: windows of time: how many, each [from, to) in UTC, within the rows; more told")
@@ -854,7 +856,7 @@ unittest
     auto f = ToolFixture.make("script_answer_windows");
     scope (exit)
         f.close();
-    auto logs = new ScriptLogs(f.logs, TaskId(1), null);
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     enum second = 1_000_000_000L;
     const three = TimeWindows.of([TimeWindows.upTo(10 * second, 11 * second), TimeWindows.through(20 * second, 20 * second),
         TimeWindows.upTo(30 * second, 31 * second + second / 2)]);
@@ -962,5 +964,5 @@ unittest
     auto answer = ToolResult("2 spans", JSONValue(["kind": JSONValue("spans"), "shown": JSONValue(1L),
         "more": JSONValue(1L)]));
     noteRest(answer, "sessions");
-    assert(answer.text.canFind(`The rest of the spans: task.sessions.slice(1, 1)`), answer.text);
+    assert(answer.text.canFind(`The rest of the spans: investigation.sessions.slice(1, 1)`), answer.text);
 }

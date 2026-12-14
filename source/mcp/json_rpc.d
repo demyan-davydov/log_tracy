@@ -6,7 +6,7 @@ module mcp.json_rpc;
 
 import std.json : JSONValue;
 
-//! The error codes of JSON-RPC 2.0
+//! The error codes of JSON-RPC 2.0, and those MCP adds (revision 2026-07-28)
 enum ErrorCode : int
 {
     parseError = -32_700, // not JSON
@@ -14,6 +14,24 @@ enum ErrorCode : int
     methodNotFound = -32_601,
     invalidParams = -32_602,
     internalError = -32_603,
+    headerMismatch = -32_020, // a header of HTTP says other than the request (its version, its method)
+    missingRequiredClientCapability = -32_021, // the answer needs a capability the client didn't declare
+    unsupportedProtocolVersion = -32_022, // data: the versions the server speaks, the one asked
+}
+
+//! Thrown for a request that can't be served: the error to answer it with
+class RequestError : Exception
+{
+    ErrorCode code;
+    JSONValue data; // what the error tells besides its message; null for none
+
+    this(ErrorCode code, string msg, JSONValue data = JSONValue(null), string file = __FILE__, size_t line = __LINE__)
+        @safe
+    {
+        super(msg, file, line);
+        this.code = code;
+        this.data = data;
+    }
 }
 
 //! What a message is
@@ -117,9 +135,12 @@ string responseText(const JSONValue id, const JSONValue result)
 }
 
 //! @returns the text of an error response; `id` null if the request couldn't be read
-string errorText(const JSONValue id, ErrorCode code, const(char)[] message)
+//! @param data - what the error tells besides its message; null for none
+string errorText(const JSONValue id, ErrorCode code, const(char)[] message, const JSONValue data = JSONValue(null))
 {
     JSONValue error = ["code": JSONValue(cast(int) code), "message": JSONValue(message.idup)];
+    if (!data.isNull)
+        error["data"] = data;
     JSONValue response = ["jsonrpc": "2.0"];
     response["id"] = id;
     response["error"] = error;
@@ -230,6 +251,10 @@ unittest
 
     auto error = parseJSON(errorText(JSONValue(null), ErrorCode.parseError, "not JSON"));
     assert(error["id"].isNull && error["error"]["code"].integer == -32_700 && error["error"]["message"].str == "not JSON");
+    assert("data" !in error["error"].object);
+    auto withData = parseJSON(errorText(JSONValue(2), ErrorCode.unsupportedProtocolVersion, "Unsupported protocol version",
+        JSONValue(["requested": "1900-01-01"])));
+    assert(withData["error"]["code"].integer == -32_022 && withData["error"]["data"]["requested"].str == "1900-01-01");
 
     auto notification = parseJSON(notificationText("notifications/progress", JSONValue(["progress": 1])));
     assert(notification["method"].str == "notifications/progress" && notification["params"]["progress"].integer == 1);
