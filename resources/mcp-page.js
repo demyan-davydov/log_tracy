@@ -338,8 +338,7 @@ export class McpPage {
             return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"}
                 tabindex="0" finding={String(f.id)}>
                 <div class="mcp-finding-head">
-                    <span class="mcp-finding-number" title={tr("Name this number to the AI to point to this finding")}>{findingNumber(f)}</span>
-                    <span class="mcp-records">{trn("Record", "Records", left.count)}{" "}{links}</span>
+                    <span class="mcp-records"><span class="mcp-finding-number" title={tr("Name this number to the AI to point to this finding")}>{findingNumber(f)}</span>{" "}<span class="mcp-records-icon" title={trn("Record", "Records", left.count)} />{links}</span>
                     <span class="mcp-finding-file" title={f.path}>{f.name}</span>
                     <span class={f.id === this.copiedId ? "mcp-copy-finding copied" : "mcp-copy-finding"} title={tr("Copy")} />
                 </div>

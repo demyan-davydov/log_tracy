@@ -926,7 +926,7 @@ frameset > splitter:active {
 
 .mcp-records {
     width: *;
-    white-space: pre-wrap; /* the spaces after the commas between the links */
+    white-space: pre-wrap; /* the spaces after the commas between the links: its markup is one line */
 }
 
 .mcp-record {
@@ -937,10 +937,25 @@ frameset > splitter:active {
     text-decoration: underline;
 }
 
-/* The number of a finding, for the user to name it to the AI (findingNumber) */
+/* The number of a finding, for the user to name it to the AI (findingNumber): at the start of its records, a space
+   after it, not the border-spacing of the head */
 .mcp-finding-number {
     white-space: nowrap;
     color: var(--text-label);
+}
+
+/* "Records" as an icon before the ranges, the word in its tooltip */
+.mcp-records-icon {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    vertical-align: middle;
+    margin-right: 3dip;
+    foreground-image: url(icons/records.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: auto 90%;
+    stroke: var(--text-label);
 }
 
 .mcp-finding-file {
