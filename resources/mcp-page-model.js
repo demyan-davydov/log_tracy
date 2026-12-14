@@ -18,9 +18,9 @@ export function summaryOf(state, settings) {
     const threads = settings?.agentThreads;
     const parts = [
         tr("Server running"), // no port: clients find it themselves (--mcp)
-        Number.isInteger(threads) ? tr("threads: {count}", { count: threads })
-            : threads === "max" ? tr("threads: all cores") : tr("threads: half of the cores"),
-        settings?.agentPriority === "normal" ? tr("priority: normal") : tr("priority: low"),
+        Number.isInteger(threads) ? trn("{n} thread", "{n} threads", threads)
+            : threads === "max" ? tr("all cores") : tr("half of the cores"),
+        settings?.agentPriority === "normal" ? tr("normal priority") : tr("low priority"),
     ];
     return { failed: false, text: parts.join(" · ") };
 }
@@ -331,8 +331,9 @@ export function jumpNotice(step, record) {
 // its `finding`, the key of the `item` of the list it is in
 export function focusSelector(classes, { finding, item }) {
     if (classes.includes("mcp-finding")) return `.mcp-finding[finding="${finding}"]`;
-    if (classes.includes("mcp-dismiss")) return `.mcp-item[item="${item}"] .mcp-dismiss`;
-    const known = ["mcp-items", "mcp-configure", "mcp-connect", "mcp-close-investigation"]
+    for (const button of ["mcp-dismiss", "mcp-close-investigation"])
+        if (classes.includes(button)) return `.mcp-item[item="${item}"] .${button}`;
+    const known = ["mcp-items", "mcp-configure", "mcp-connect"]
         .find(name => classes.includes(name));
     return known ? "." + known : null;
 }

@@ -5,7 +5,7 @@
 // the link "Configure...", the clients that called within the hour;
 // then a list on the left (the findings of the server, its investigations open
 // and closed, the calls outside them) and the item selected on the right: of
-// an investigation its goal, times, "Close Investigation", its logs, findings
+// an investigation its goal, times, its logs, findings
 // (each record a link to it, «Этап 10») and calls, those of each time it was
 // made parted from the others by a line, with no head of their own. What it
 // shows is decided by
@@ -183,6 +183,7 @@ export class McpPage {
         this.root.patch(<div class="mcp-content">
             <div class="mcp-summary">
                 <span class={summary.failed ? "mcp-summary-text failed" : "mcp-summary-text"}>{summary.text}</span>
+                <span class="mcp-summary-bar" />
                 <span class="text-link mcp-configure">{tr("Configure...")}</span>
             </div>
             {clients ? <div class="mcp-clients">{clients}</div> : []}
@@ -262,21 +263,24 @@ export class McpPage {
     }
 
     // The list on the left and the item selected on the right. The findings pinned at the top of the list and the
-    // calls outside investigations at its bottom, each with its icon; only the investigations between them scroll
+    // calls outside investigations at its bottom, each with its icon at the right of its title; only the investigations between them scroll
     renderWork() {
         const now = Date.now();
         const waiting = waitingTasks(this.detail.journal);
         const row = item => {
-            const gone = item.kind === "investigation" && !item.info; // closed: greyed, × removes it from the page
+            const gone = item.kind === "investigation" && !item.info; // closed: greyed, the bin removes it from the page
             const classes = ["mcp-item", gone ? "closed" : "", item.key === this.selected ? "selected" : ""];
             const line = itemLine(item, waiting, now);
             return <div key={item.key} class={classes.join(" ")} item={item.key}>
-                {item.kind === "investigation" ? [] : <span class="mcp-item-icon" kind={item.kind} />}
                 <div class="mcp-item-texts">
-                    <div class="mcp-item-title">{itemTitle(item)}</div>
+                    <div class="mcp-item-title">
+                        <span class="mcp-item-name">{itemTitle(item)}</span>
+                        {item.kind === "investigation" ? [] : <span class="mcp-item-icon" kind={item.kind} />}
+                    </div>
                     {line ? <div class="mcp-item-line">{line}</div> : []}
                 </div>
-                {gone ? <button class="mcp-dismiss" title={tr("Remove from the list")}>×</button> : []}
+                {gone ? <button class="mcp-dismiss" title={tr("Remove from the list")} /> : []}
+                {canClose(item) ? <button class="mcp-close-investigation" title={tr("Close Investigation")} /> : []}
             </div>;
         };
         const pinned = kind => this.items.filter(item => item.kind === kind).map(row);
@@ -304,10 +308,6 @@ export class McpPage {
         // A log's path in its title, not the overflow tooltip: path-ellipsis cuts only a path with "/" (not one of
         // Windows, nor "attachment 4 of log 3"), and the tooltip of a text not cut so isn't sure
         return [
-            <div class="mcp-detail-head">
-                <div class="mcp-detail-name">{item.name}</div>
-                {canClose(item) ? <button class="mcp-close-investigation">{tr("Close Investigation")}</button> : []}
-            </div>,
             <div class="mcp-detail-goal">{(item.info ?? item.closed).goal}</div>,
             <div class="mcp-detail-line">{investigationLine(item)}</div>,
             <div class="mcp-label">{tr("Logs")}</div>,
@@ -404,7 +404,7 @@ export class McpPage {
         on("click", ".mcp-configure", () => this.host.openSettings());
         on("click", ".mcp-connect", () => this.host.openSettings());
         on("click", ".mcp-item", (evt, row) => {
-            if (evt.target.closest(".mcp-dismiss")) return;
+            if (evt.target.closest(".mcp-dismiss, .mcp-close-investigation")) return;
             this.select(row.getAttribute("item"));
         });
         on("click", ".mcp-dismiss", (evt, button) => {
@@ -414,9 +414,10 @@ export class McpPage {
             this.reselect();
             this.renderNew();
         });
-        on("click", ".mcp-close-investigation", () => {
-            const item = this.items.find(i => i.key === this.selected);
-            if (item?.kind === "investigation") backend.closeMcpInvestigation(item.name); // onMcpChanged tells once closed
+        // The stop of an open investigation in the list: of its row, selected or not
+        on("click", ".mcp-close-investigation", (evt, button) => {
+            const item = this.items.find(i => i.key === button.closest(".mcp-item").getAttribute("item"));
+            if (item && canClose(item)) backend.closeMcpInvestigation(item.name); // onMcpChanged tells once closed
         });
         // The press focused the finding (its frame): the focus goes back to the list
         on("click", ".mcp-copy-finding", (evt, button) => {

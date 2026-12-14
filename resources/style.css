@@ -722,7 +722,7 @@ frameset > splitter:active {
 .mcp-summary {
     flow: horizontal;
     vertical-align: baseline;
-    border-spacing: 4dip;
+    border-spacing: 10dip;
     padding: 4dip 8dip;
     white-space: nowrap;
 }
@@ -733,6 +733,14 @@ frameset > splitter:active {
     overflow-x: hidden;
     text-overflow: ellipsis;
     color: var(--text-label);
+}
+
+/* A short grey bar between the summary and "Configure...", in the middle of the gap */
+.mcp-summary-bar {
+    width: 1dip;
+    height: 1em;
+    margin: * 0;
+    background: var(--border-color);
 }
 
 .mcp-summary-text.failed {
@@ -803,34 +811,38 @@ frameset > splitter:active {
     border-top: 1dip solid var(--border-color);
 }
 
-/* The icon of an item that is no investigation: a marker of the findings, a list of the calls outside */
+/* The icon of an item that is no investigation, at the right of its title: a gem of the findings (an outline), a
+   bolt of the calls outside (filled); in the color of the text selected on the item selected */
 .mcp-item-icon {
-    width: 12dip;
+    width: 18dip; /* as the buttons of an investigation's row: the icons of the list on one vertical line */
+    min-width: 18dip;
     height: 12dip;
-    margin-right: 6dip;
+    margin: * 0; /* centred on the title's line: the vertical-align of the row places it at the top */
+    position: relative;
+    top: 1dip; /* on the middle of the letters, which sit below the middle of their line */
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
-    foreground-size: 11dip;
+    foreground-size: 12dip;
 }
 
 .mcp-item-icon[kind=findings] {
-    foreground-image: url(icons/marker.svg);
-    fill: var(--text-label);
-    stroke: none;
-}
-
-.mcp-item-icon[kind=outside] {
-    foreground-image: url(icons/records.svg);
+    foreground-image: url(icons/gem.svg);
     fill: none;
     stroke: var(--text-label);
 }
 
+.mcp-item-icon[kind=outside] {
+    foreground-image: url(icons/bolt.svg);
+    fill: var(--text-label);
+    stroke: none;
+}
+
 .mcp-item.selected .mcp-item-icon[kind=findings] {
-    fill: var(--btn-primary-text);
+    stroke: var(--btn-primary-text);
 }
 
 .mcp-item.selected .mcp-item-icon[kind=outside] {
-    stroke: var(--btn-primary-text);
+    fill: var(--btn-primary-text);
 }
 
 .mcp-item {
@@ -855,10 +867,21 @@ frameset > splitter:active {
     white-space: nowrap;
 }
 
-.mcp-item-title,
+.mcp-item-name,
 .mcp-item-line {
     overflow-x: hidden;
     text-overflow: ellipsis;
+}
+
+/* The title, and at its right the icon of an item that is no investigation, centred on the title's line */
+.mcp-item-title {
+    flow: horizontal;
+    vertical-align: middle;
+    border-spacing: 6dip;
+}
+
+.mcp-item-name {
+    width: *;
 }
 
 .mcp-item-line {
@@ -871,11 +894,47 @@ frameset > splitter:active {
     opacity: 0.55;
 }
 
-.mcp-dismiss {
-    padding: 0 5dip;
+/* The buttons at the right of an investigation's row, icons: "Close Investigation" of an open one, a cross, shown
+   under the mouse and on the item selected (hidden, not removed, else); "Remove from the list" of a closed one, a bin */
+.mcp-dismiss,
+.mcp-close-investigation {
+    width: 18dip;
+    min-width: 18dip;
+    height: 18dip;
+    margin: * 0; /* centred on the row */
+    padding: 0;
     border: none;
+    border-radius: 4dip;
     background: transparent;
-    color: inherit;
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 12dip;
+    fill: none;
+    stroke: var(--text-label);
+}
+
+.mcp-dismiss {
+    foreground-image: url(icons/trash.svg);
+}
+
+.mcp-close-investigation {
+    foreground-image: url(icons/close.svg);
+    visibility: hidden;
+}
+
+.mcp-item:hover .mcp-close-investigation,
+.mcp-item.selected .mcp-close-investigation {
+    visibility: visible;
+}
+
+.mcp-item.selected .mcp-dismiss,
+.mcp-item.selected .mcp-close-investigation {
+    stroke: var(--btn-primary-text);
+}
+
+.mcp-dismiss:hover,
+.mcp-close-investigation:hover {
+    background: var(--tab-close-hover);
 }
 
 .mcp-detail {
@@ -896,18 +955,7 @@ frameset > splitter:active {
     cursor: text;
 }
 
-.mcp-detail-head {
-    flow: horizontal;
-    vertical-align: middle;
-    border-spacing: 8dip;
-}
-
-.mcp-detail-name {
-    width: *;
-    font-weight: 600;
-    overflow-wrap: break-word; /* a long name breaks, never cut, nor pushes "Close Investigation" out */
-}
-
+/* The goal of an investigation, the first thing of its detail: its name is in the list */
 .mcp-detail-goal {
     white-space: pre-wrap;
     overflow-wrap: break-word;
@@ -923,10 +971,11 @@ frameset > splitter:active {
     font-size: var(--font-small);
 }
 
-/* A subheading of the detail (Logs, Findings, Calls): the size of the text, not the small one, set apart from what
-   comes before it; no space at the top */
+/* A subheading of the detail (Logs, Findings, Calls): a little larger than the text, set apart from what comes
+   before it; no space at the top */
 .mcp-label {
     margin-top: 12dip;
+    font-size: 1.15em;
 }
 
 .mcp-label:first-child {

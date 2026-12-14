@@ -10,19 +10,21 @@ const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: t
 
 test("the summary: the server running and the agent pool (no port: clients find it themselves); off; not running and why", () => {
     assert.deepEqual(summaryOf({ enabled: true, running: true, port: 47231 }, settings),
-        { failed: false, text: "Server running · threads: half of the cores · priority: low" });
+        { failed: false, text: "Server running · half of the cores · low priority" });
     assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: 3, agentPriority: "normal" }).text,
-        "Server running · threads: 3 · priority: normal");
+        "Server running · 3 threads · normal priority");
+    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: 1 }).text,
+        "Server running · 1 thread · low priority");
     assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: "max" }).text,
-        "Server running · threads: all cores · priority: low");
+        "Server running · all cores · low priority");
     assert.deepEqual(summaryOf({ enabled: false, running: false }, settings),
         { failed: false, text: "Server off: AI clients can't connect" });
     assert.deepEqual(summaryOf({ enabled: true, running: false, error: "Port 47231 is busy" }, settings),
         { failed: true, text: "Server not running: Port 47231 is busy" });
     assert.equal(summaryOf(null, null).text, "Server off: AI clients can't connect", "no server");
     assert.equal(summaryOf({ enabled: true, running: true, port: 1, sharing: true }, settings).text,
-        "Server running · threads: half of the cores · priority: low",
-        "sharing isn't in the summary: its switch is right under it");
+        "Server running · half of the cores · low priority",
+        "sharing isn't in the summary: it is always on");
 });
 
 // Times of a test day, in ms since 1970, local
@@ -273,10 +275,10 @@ test("the notice of a jump that didn't land on its record", () => {
     assert.equal(jumpNotice("fileMissing", 1), "File not found");
 });
 
-test("the focus goes back to what had it: by its class, a finding by its number, the × of an item by its key", () => {
+test("the focus goes back to what had it: by its class, a finding by its number, the × and the stop of an item by its key", () => {
     assert.equal(focusSelector(["mcp-items"], {}), ".mcp-items");
     assert.equal(focusSelector(["mcp-configure"], {}), ".mcp-configure");
-    assert.equal(focusSelector(["mcp-close-investigation"], {}), ".mcp-close-investigation");
+    assert.equal(focusSelector(["mcp-close-investigation"], { item: "inv:can" }), '.mcp-item[item="inv:can"] .mcp-close-investigation');
     assert.equal(focusSelector(["mcp-finding", "unavailable"], { finding: "3" }), '.mcp-finding[finding="3"]');
     assert.equal(focusSelector(["mcp-dismiss"], { item: "inv:can" }), '.mcp-item[item="inv:can"] .mcp-dismiss');
     assert.equal(focusSelector(["mcp-content"], {}), null, "nothing of the page that is made anew");

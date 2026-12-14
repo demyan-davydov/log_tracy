@@ -70,8 +70,14 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 70. **The MCP list sets its own items apart.** In the list of the MCP Server page the findings
     are pinned at the top and the calls outside investigations at the bottom, each parted from
-    the investigations by a line and marked by an icon (a marker, a list); only the
-    investigations between them scroll (user, 2026-12-14).
+    the investigations by a line and marked by an icon at the right of its title (a gem, a
+    bolt: monochrome, of the theme), the left edge of the list kept even; only the
+    investigations between them scroll (user, 2026-12-14). The item selected is not named
+    again on the right: an investigation's detail begins with its goal. "Close Investigation"
+    is a cross at the right of an open investigation's row in the list (under the mouse and on
+    the item selected), not a button of the detail; a closed one has a bin there, "Remove from
+    the list" (user, 2026-12-14: a cross closes, a bin removes). The summary of the server is short ("Server running · half of the cores ·
+    low priority"), a grey bar between it and "Configure...".
 
 ## Shapes and Drawing
 
