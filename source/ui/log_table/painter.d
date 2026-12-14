@@ -787,11 +787,15 @@ unittest
     auto empty = new RecordingCanvas;
     paintAll(empty, painter, ctx);
     assert(empty.calls.length == 0, "no anchor: nothing");
-    ctx.hover = true;
+    row.state.hover = true;
     auto faint = new RecordingCanvas;
     paintAll(faint, painter, ctx);
-    assert(faint.calls == ["text:⚓"], "the mouse over a cell with no anchor: a faint one, no circle");
+    assert(faint.calls == ["text:⚓"], "the mouse over a row with no anchor: a faint one, no circle");
     full = true;
+    auto fullRow = new RecordingCanvas;
+    paintAll(fullRow, painter, ctx);
+    assert(fullRow.calls.length == 0, "no room for another, the mouse elsewhere in the row: nothing");
+    ctx.hover = true;
     auto refused = new RecordingCanvas;
     paintAll(refused, painter, ctx);
     assert(refused.calls == ["text:⊘"], "no room for another: the sign of a refusal");
@@ -801,6 +805,7 @@ unittest
     assert(big.calls == ["text:⊘"], "the button is down on it: the glyph in the big font, no circle");
     ctx.pressed = false;
     ctx.hover = false;
+    row.state.hover = false;
     auto quiet = new RecordingCanvas;
     paintAll(quiet, painter, ctx);
     assert(quiet.calls.length == 0, "the mouse is elsewhere: nothing");
@@ -808,6 +813,7 @@ unittest
     painter.paintCell(new RecordingCanvas, ctx, true);
     assert(asked == before, "the document is not asked about a cell nobody points at");
     ctx.hover = true;
+    row.state.hover = true;
     full = false;
     auto room = new RecordingCanvas;
     paintAll(room, painter, ctx);

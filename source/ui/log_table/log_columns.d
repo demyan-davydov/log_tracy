@@ -28,8 +28,8 @@ final class AnchorColumn : TextColumn
     private bool delegate() _anchorsFull;
     private bool delegate(RuleId, out Color) _ruleColor;
 
-    /// `anchorsFull` says whether no room is left for another anchor, asked of the document only when it matters (a cell with none under the
-    /// mouse or pressed), so what it answers is the truth; null: there is always room. `ruleColor` gives the color of a filter rule; null: none
+    /// `anchorsFull` says whether no room is left for another anchor, asked of the document only when it matters (a cell with none in the row under
+    /// the mouse, or pressed), so what it answers is the truth; null: there is always room. `ruleColor` gives the color of a filter rule; null: none
     this(ColumnDef def, LogLook look, bool delegate() anchorsFull, bool delegate(RuleId, out Color) ruleColor = null, TextMeasurer measurer = null)
     {
         super(def, look, measurer);
@@ -43,8 +43,8 @@ final class AnchorColumn : TextColumn
     static assert(anchorRun.length == markRun && refusedRun.length == markRun);
 
     // The color of the filter rule the record matches fills the cell; an anchor is in a grey circle (the colors of the theme) in the middle of
-    // it; the mouse over a cell with none shows a faint one with no circle, or the sign of a refusal when none can be set, and a big sign while
-    // the button is down on it
+    // it; the mouse over a row with none shows a faint one with no circle; when none can be set, the row shows nothing and the mouse over the
+    // cell itself the sign of a refusal, a big one while the button is down on it
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
         fillBack(canvas, state);
@@ -58,10 +58,10 @@ final class AnchorColumn : TextColumn
         if (marks.rule.isValid() && _ruleColor !is null && _ruleColor(marks.rule, rule))
             canvas.fillRect(area, rule); // the color of the filter rule the record matches fills the cell, on a selected row too (ux.md 27)
         const anchored = marks.anchored;
-        const full = !anchored && (state.hover || state.pressed) && _anchorsFull !is null && _anchorsFull();
+        const full = !anchored && (state.row.hover || state.pressed) && _anchorsFull !is null && _anchorsFull();
         double widthOf(FontId font, const(wchar)[] text) { return measurer !is null ? measurer.width(font, text) : 0; }
         const big = full && state.pressed; // the sign of a refusal pressed on
-        if (!anchored && !state.hover && !big)
+        if (!anchored && !(full ? state.hover || big : state.row.hover))
             return;
         // The width of the glyph is read off a run of it: the host rounds the width of a text up to a whole pixel (Sciter), which put the
         // glyph up to a pixel left of the middle. The mark stands with its middle in the middle of the cell (of its circle), moved as the mark
@@ -228,7 +228,7 @@ unittest
     cell.data = &data;
     DrawState state;
     state.area = state.clip = Rect(0, 0, 24, 16);
-    state.hover = true;
+    state.hover = state.row.hover = true;
 
     // the middle of the glyph across, and of its line down
     static void centerOf(Drawn drawn, Rounding ruler, out double x, out double y)

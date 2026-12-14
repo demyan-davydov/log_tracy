@@ -255,11 +255,11 @@ final class Table
         invalidate();
     }
 
-    /// The cell under the mouse looks another way (what the painter decides by the world outside the table): only its place is painted again
+    /// The row under the mouse looks another way (what the painter decides by the world outside the table): only its place is painted again
     void updateHover()
     {
         if (_mouse.overRow >= 0)
-            updateCell(cast(size_t) _mouse.overRow, _mouse.over.column);
+            updateRow(cast(size_t) _mouse.overRow);
     }
 
     /// The row `item` looks another way (its state, not its data: that is the model's `ModelChange.rows`): only its place is painted again.
@@ -1925,7 +1925,7 @@ unittest
     assert(cell.x == title.x && cell.w == title.w, "the cell likewise");
 }
 
-@("Table: updateHover paints again the cell under the mouse only, none with the mouse elsewhere")
+@("Table: updateHover paints again the row under the mouse only, none with the mouse elsewhere")
 unittest
 {
     auto f = make(10, 400, 200);
