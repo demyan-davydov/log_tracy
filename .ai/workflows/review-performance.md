@@ -22,8 +22,10 @@ of a gigabyte (tens of millions of records), and safe across the threads that ru
 - **Task pool workers:** the blocks of a filter or search scan (`utils/parallel_scan`), each
   decoding records and matching them **at the same time** as the others.
 - So a `LogFormat` and a `LogFilter` are called from several threads at once; the indexes are
-  appended by one thread and read by another (entries never move: `utils/chunked_array`), under
-  `LogIndex`'s mutex where it says so.
+  appended by one thread and read by another. The offset index's entries never move
+  (`utils/chunked_array`); the filter and search indexes (`utils/sorted_numbers`) may move what a
+  bucket holds on any write, so they are read only under `LogIndex`'s mutex or while nothing writes
+  them (the blocks of the search stage read the filter index: the filter stage is done by then).
 
 ## Red Flag: Mutable State Shared Between Threads
 
@@ -61,8 +63,9 @@ a reused buffer will do.
    thread, and the task pool makes that worse); no Phobos auto-decoding of `wchar[]`/`char[]`
    (`canFind`, `startsWith` on narrow strings decode to `dchar`); cheap checks first; a cancel
    and a lost file are checked as the existing loops do (every `stopCheckRecords` records of a block, `scanMatches` of `domain/index/match_scan`).
-3. **Indexes:** they grow by chunks, entries never move; a change of an entry's layout keeps
-   readers on the other thread safe. Memory per record: 4 bytes in the offset index
+3. **Indexes:** the offset index grows by chunks, entries never move; the filter and search
+   indexes move a bucket on a write, read under the mutex or with no writer; a change of an
+   entry's layout keeps readers on the other thread safe. Memory per record: 4 bytes in the offset index
    (`CompactOffsets`) is the budget; more per record is a decision to name.
 4. **Locks:** held briefly, never around a scan or a callback; one order where two are taken;
    no lock taken on the UI thread that a scan holds for long.

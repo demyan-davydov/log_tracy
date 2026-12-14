@@ -60,7 +60,8 @@ The repository has one way for each of these; a change that adds a parallel one 
    package can still do the job of another (the session formatting cells, a filter knowing the
    table). A module that grew a second responsibility its `//!` comment doesn't state is a
    finding.
-2. **Contracts kept** (`architecture.md`): index entries never move; `scanRecords` resumable,
+2. **Contracts kept** (`architecture.md`): the offset index's entries never move, the filter and
+   search indexes are read under the mutex or with no writer; `scanRecords` resumable,
    leaving an incomplete last record; script calls queued and sent after the document events;
    the debug channel known only to `main()`; settings written on idle and on exit. A change
    that bends one says so and why, or it is a finding.

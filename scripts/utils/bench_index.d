@@ -13,6 +13,8 @@
 //!                  number: decoding is cheap there, so the cost of collecting
 //!                  the matches shows most
 //!   --search-only  no filter rounds
+//!   --view-filter=Q the searches run over the main view filtered by the text Q (ignoring
+//!                  case), the cost of reading a filtered view's rows in a scan
 //!   --regex=R      one more chip, a regular expression ignoring case; repeated for
 //!                  more: a record matching none tries each chip in turn
 //!   --fold=G       only on an older tree that has mcp/counts (gone with count_by):
@@ -56,10 +58,10 @@ void main(string[] args)
     uint threads = 0;
     bool searchOnly = false;
     string[] moreRegexes;
-    string fold, agentFold, agentPriority;
+    string fold, agentFold, agentPriority, viewFilter;
     getopt(args, "rounds", &rounds, "threads", &threads, "generate", &generate,
         "search-only", &searchOnly, "regex", &moreRegexes, "fold", &fold, "agent-fold", &agentFold,
-        "agent-priority", &agentPriority);
+        "agent-priority", &agentPriority, "view-filter", &viewFilter);
 
     const path = args[1];
     const text = args.length > 2 ? args[2] : "error";
@@ -192,28 +194,89 @@ void main(string[] args)
     auto filter = SearchFilter.fromChips(chips);
     double[] times;
 
+    // The memory the rows of the views take: told by the index, or a chunk of 256 KB (64K rows) per
+    // index started where the index can't tell (each holds 4 bytes a row in chunks of 64K)
+    double rowsMb()
+    {
+        static if (__traits(hasMember, LogIndex, "viewRowsBytes"))
+            const bytes = index.viewRowsBytes;
+        else
+        {
+            static size_t chunks(size_t rows) { return (rows + 65_535) / 65_536; }
+            const counts = index.viewCounts;
+            const bytes = (chunks(counts.filtered ? counts.shown : 0) + chunks(counts.found))
+                * 65_536 * uint.sizeof;
+        }
+        return bytes / (1024.0 * 1024.0);
+    }
+
+    // The memory the first round's rows took, the index empty before it: of the rows, and of the process
+    // (NaN: not told; after the filter rounds the allocator reuses what they freed, so a search's says nothing)
+    void tellMemory(string what, double rowsBefore, double footprintBefore = double.nan)
+    {
+        writefln("%s memory: rows %.2f MB", what, rowsMb - rowsBefore);
+        import std.math : isNaN;
+
+        const taken = footprintMb - footprintBefore;
+        if (!taken.isNaN)
+            writefln("%s memory: process %.2f MB", what, taken);
+    }
+
     if (!searchOnly)
     {
         foreach (round; 0 .. rounds)
         {
+            const rowsBefore = rowsMb, before = footprintMb;
             start = MonoTime.currTime;
             buildFilter(filter);
             times ~= msSince(start);
             writefln("filter: %s shown in %.1f ms", index.mainViewItemsCount, times[$ - 1]);
+            if (round == 0)
+                tellMemory("filter", rowsBefore, before);
         }
         summarize("filter", times);
         buildFilter(null);
     }
 
+    if (viewFilter.length)
+    {
+        const viewRegex = false, viewIgnoresCase = true;
+        buildFilter(SearchFilter.fromChips([SearchChip(viewFilter, viewRegex, viewIgnoresCase)]));
+        writefln("view filter %s: %s shown", viewFilter, index.mainViewItemsCount);
+    }
+
     times = null;
     foreach (round; 0 .. rounds)
     {
+        const rowsBefore = rowsMb;
         start = MonoTime.currTime;
         buildSearch(filter);
         times ~= msSince(start);
         writefln("search: %s found in %.1f ms", index.searchViewItemsCount, times[$ - 1]);
+        if (round == 0)
+            tellMemory("search", rowsBefore);
     }
     summarize("search", times);
+}
+
+//! The memory of the process as Activity Monitor shows it (macOS phys_footprint), NaN elsewhere
+double footprintMb()
+{
+    version (OSX)
+    {
+        enum taskVmInfo = 22, physFootprint = 18; // task_vm_info as 64-bit words: [18] phys_footprint
+        ulong[64] info;
+        uint count = info.sizeof / 4;
+        if (task_info(mach_task_self(), taskVmInfo, cast(int*) info.ptr, &count) == 0)
+            return info[physFootprint] / (1024.0 * 1024.0);
+    }
+    return double.nan;
+}
+
+version (OSX)
+{
+    extern (C) uint mach_task_self();
+    extern (C) int task_info(uint task, int flavor, int* info, uint* count);
 }
 
 // The counts of an AI agent (mcp/counts, gone with count_by), where the tree measured has them: an older one

@@ -70,7 +70,8 @@ ptable  ←  ptable_text  ←  ui
   `monospacePayloadFont` (the font of the other columns, `monospaceFamily`) as `ui/log_table/look_json` (`scaledTextLook`) makes it by the settings; the painter and the columns read it), `ui/sciter_table/host` (canvas and text measurer over the graphics API
   of Sciter), `ui/sciter_table/generations` (the cache of two generations both its layouts and its widths are kept in, Sciter-free: a hit in the older moves to the current, bounded by count, what goes is released `releasedPerKeep` at each `keep` after it), `ui/log_table_behavior` (the native behavior `log-table`: events of Sciter into a `ScrolledTable`).
 - `utils/`: what knows nothing of logs and could move to another project as it is: chunked
-  array, a set of numbers as intervals (`utils/interval_set`), mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
+  array, a set of numbers as intervals (`utils/interval_set`), sorted numbers read by position,
+  in buckets of a sorted array or a bitmap (`utils/sorted_numbers`), mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
   (`utils/event_bus/`), parallel scan, single instance, `ui_text`, regular expressions and texts
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
   uses PCRE2; no `std.regex` left in `source/`),
@@ -1320,14 +1321,25 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     blocks. The summary grows with the log a pass of its
     own after each load of new bytes, by whole blocks; a reader reads the records after them
     by their time alone (`domain/time_search.summaryTail`, past it a sample and decoding).
-- The indexes grow over `utils/chunked_array` (`domain/index/`):
-  - they grow by chunks (mmap / VirtualAlloc) up to 2^32 entries;
+- The offset index grows over `utils/chunked_array` (`domain/index/`):
+  - it grows by chunks (mmap / VirtualAlloc) up to 2^32 entries;
   - entries never move, which is what lets the indexing thread read the offset index without
     the mutex while the UI thread reads under it;
-  - their head may be let go (`releaseBefore`, whole chunks), the numbers of the entries left
+  - its head may be let go (`releaseBefore`, whole chunks), the numbers of the entries left
     staying: only a ring's trim does, while the readers that hold the log read the entries after
     the cut (the chunk of the cut stays; `first` is read by them only in the asserts of a debug build);
-  - the filter and search indexes are `BaseIndex!uint32_t`, 4 bytes a record found;
+  - the filter and search indexes (`FilterIndex`, `SearchIndex`) are `utils/sorted_numbers`
+    (`SortedNumbers`): the record numbers found, in buckets of 65 536 records, each a sorted
+    array of their lower 16 bits (2 bytes a record) up to `arrayLimit` and a bitmap of 8 KB past
+    it, never back. A change may move what a bucket holds: another thread reads them only under
+    the mutex of `LogIndex`, or while nothing writes them (the blocks of the search stage read the
+    filter index, which only the filter stage, done before it, and anchors with no pass running
+    write). The n-th number is a search (`opIndex`), a step from where a `SortedNumbers.Cursor` read last (each view keeps
+    one in `ViewIndexes`, so the table's rows read one after another are cheap; reading a row moves it,
+    a write: `mainRecordAt` / `searchRecordAt` only under the mutex, even with no writer): a scan over the rows of a view reads them a
+    run at a time (`ViewIndexes.mainRecordsAt`, `copyTo`; the `recordsOf` form of `scanMatches`
+    and `eachDecoded`), and whether a record is found is a bit (`positionOf`). Their head is let
+    go by whole buckets, the positions staying;
   - the offset index (`OffsetIndex` = `CompactOffsets`, `offset_index`) is an array of
     `OffsetIndexItem` to `RecordStore`, 4 bytes a record inside: blocks of 4096 records keep
     their first offset once (`_bases`), a record its distance from it in 30 bits, the joined

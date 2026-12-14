@@ -69,7 +69,10 @@ bool foldRecordsAt(A)(Records records, size_t from, size_t to, scope size_t dele
             // A stop: this block is never merged (givesUp is checked again before)
             eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
                 fold(acc, position, record, msg);
-            })(records, from, lo, hi, messageAt, cancelled, stop, progress);
+            })(records, from, lo, hi, (size_t first, size_t[] into) {
+                foreach (i, ref record; into)
+                    record = messageAt(first + i);
+            }, cancelled, stop, progress);
             return acc;
         },
         (size_t done, ref A acc) => !records.givesUp(cancelled) && merge(from + done, acc), pool,
