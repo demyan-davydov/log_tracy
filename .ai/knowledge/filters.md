@@ -123,7 +123,9 @@
 
 - The rule editor (`resources/rule-editor.htm`) has a row per column of the format
   (`backend.columns(docId)`: all the columns, not the layout); the mapping of conditions to
-  rows is the Sciter-free `resources/rule-form.js`, tested by `tests/js`.
+  rows is the Sciter-free `resources/rule-form.js`, tested by `tests/js`. The rows are shown
+  grouped by how they are edited (`rowColumns`), the conditions of a rule keep the order of the
+  columns (`editableColumns`).
 - A row carries the id of the first colored rule it matches; the script looks its color up in
   the rules of the panel (`resources/rule-colors.js`) and `table.css` shows it on the Index
   cell only, as a fade from the left edge.

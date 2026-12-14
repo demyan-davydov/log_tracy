@@ -91,7 +91,7 @@
     </style>
     <script type="module">
         import { $, $$ } from "@sciter";
-        import { editableColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, levelNames, levelRange, levelsOfRange, levelAt } from "rule-form.js";
+        import { rowColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, levelNames, levelRange, levelsOfRange, levelAt } from "rule-form.js";
         import { RangeSlider } from "slider.js";
         import * as platform from "platform.js";
         import { applyTheme } from "theme.js";
@@ -111,7 +111,6 @@
         ];
         setCatalog(params.catalog || null);
         const rule = params.rule || { name: tr("New Rule"), kind: "include", enabled: true, conditions: [] };
-        const editable = editableColumns(columns);
         let kept = [];
 
         const checkTitles = { equals: trc("check", "is"), contains: trc("check", "contains"), regex: trc("check", "regex") };
@@ -290,7 +289,7 @@
             translateTree(document);
             platform.setDialogTitle(params.title || tr("Filter Rule"));
             const conditions = $("#conditions");
-            for (const column of editable) conditions.append(renderRow(column));
+            for (const column of rowColumns(columns)) conditions.append(renderRow(column));
             addLevelSliders();
 
             $("#name").value = rule.name || "";

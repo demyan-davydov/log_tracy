@@ -322,6 +322,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     rule are a range slider drawn like the font size slider: verbose at the left, fatal at the
     right, two knobs that may meet (one level) but not pass each other; the level of the left
     knob is written above the track, of the right one under it, so they never cover each other.
+    Rows edited alike are together: the payload first, then the other texts (ECU, App, Ctx),
+    the numbers (Cnt, sId, Msg), and last the type and the level (user, 2026-12-14).
 
 ## Recent Files
 

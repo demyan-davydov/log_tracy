@@ -40,6 +40,15 @@ export function editableColumns(columns) {
     return columns.filter(c => editableKinds.has(c.kind));
 }
 
+// The rows of the editor from the top, those edited alike together: the payload, the other
+// texts, the numbers, the enums, the levels; in each group as the columns go. Only what is
+// shown: the conditions of a rule keep the order of the columns
+const rowGroups = { Payload: 0, Text: 1, Integer: 2, Hex: 2, Enum: 3, Level: 4 };
+
+export function rowColumns(columns) {
+    return editableColumns(columns).sort((a, b) => rowGroups[a.kind] - rowGroups[b.kind]);
+}
+
 function emptyRow(column) {
     switch (column.kind) {
         case "Text":
