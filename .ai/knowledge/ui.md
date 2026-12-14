@@ -121,7 +121,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `McpSelection.hasMore`): only
   the rows of those are walked. `McpSelection` (`ui/mcp_control`) is the window's own copy of the core's
   `SharedSelection`, turned into it by `ui/mcp_window` as `McpTab` into `SharedTab`.
-  Its parts: the filters, `FilterPanel` (`filter-panel.js`, chips on the Filters page,
+  Its parts: the filters, `FilterPanel` (`filter-panel.js`, the sets and their rules one list wrapped into columns on the Filters page,
   `.filter-page`; the tab's mark: `active` of `DocumentFilters.toJson`, decided by the
   backend with the predicates the view and the rows use),
   the search bar, `SearchBar` (`search-bar.js`, on `.search-bar`; the tab's mark:

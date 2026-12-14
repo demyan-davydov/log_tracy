@@ -488,7 +488,6 @@
     },
     "{records}, loading...": "{records}, загрузка...",
     "{records}, not loaded completely": "{records}, загружен не полностью",
-    "{rule}: not applied: {error}": "{rule}: не применяется: {error}",
     "{seconds} s": "{seconds} с",
     "{shown} / {total}": "{shown} / {total}",
     "{shown} / {total}, < 1%": "{shown} / {total}, < 1%",
@@ -591,6 +590,7 @@
     },
     "{open} a log": "{open} журнал",
     "{open} a log with {shortcut}": "{open} журнал ({shortcut})",
+    "{rule}: not applied: {error}": "{rule}: не применяется: {error}",
     "{why} at {time}": "{why} в {time}"
   }
 }

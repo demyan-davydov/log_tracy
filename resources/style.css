@@ -1259,7 +1259,7 @@ frameset > splitter:active {
 .mcp-call-code::mark(number) { color: var(--code-number); }
 .mcp-call-code::mark(comment) { color: var(--code-comment); }
 
-/* A link within a line of text (the Filters toolbar): the text around it in the font, the size, the line
+/* A link within a line of text (File Info): the text around it in the font, the size, the line
    and the baseline, only in the accent color and underlined on hover. A span that acts as a button
    (`behavior: button`: the click, the focus, Enter and Space), not a `<button>` with its look taken off.
    No outline of the focus */
@@ -1286,176 +1286,218 @@ span.text-link {
 
 /* ---- The Filters page: FilterPanel (filter-panel.js) ---- */
 
-.filter-toolbar {
-    vertical-align: middle;
-    padding: 4dip 4dip 4dip 8dip;
-    margin-bottom: 0;
-    border-spacing: 16dip;
+/* The commands on the left, the columns of the sets right of them. The sizes
+   the heads over the columns are placed by (.filter-sets), each in one place:
+   the room above the heads and the buttons, the height of a row (a head, a
+   rule), the gap under a head. One value for all the page, on its board: not
+   per element (.ai/knowledge/sciter.md, custom properties and SVG icons) */
+.filter-board {
+    flow: horizontal;
+    size: *;
+    --filter-top: 8dip;
+    --filter-row: 1.6em;
+    --filter-head-gap: 6dip;
 }
 
-/* The message of the last command: an error, whole, wrapped (shown by the
-   script: FilterPanel.render) */
+/* New Filter and Load Filter, one under the other, as wide as the longer one.
+   Out of the scrolled row of the columns: they stay in place */
+.filter-commands {
+    flow: vertical;
+    width: max-content;
+    height: *;
+    box-sizing: border-box;
+    padding: var(--filter-top);
+    border-spacing: 4dip;
+    border-right: 1dip solid var(--border-color);
+}
+
+.filter-commands > button {
+    width: *;
+}
+
+/* The message of the last command: an error, whole, wrapped, under the columns
+   (shown by the script: FilterPanel.render) */
 .filter-message {
     width: *;
-    padding: 0 4dip;
+    padding: 2dip 8dip;
     color: var(--log-error);
 }
 
+/* The sets one after another, wrapped into columns by the height of the page:
+   a set's head starts a column (clear), its rules go on down it and in the
+   next columns. The columns are added to the right and the list scrolls
+   sideways (Sciter's vertical-wrap with overflow-x). Its scroll bar is laid
+   over the rows (scroll-indicator), taking no height: one that took it would
+   change the height the columns are wrapped by.
+   The heads stand over the columns: the list is padded at the top by the
+   height of a head and the gap under it, and a head is lifted into that room
+   (a negative margin of the same), so the rules start on one line in every
+   column, the columns that go on with a set too. The heads as far from the top
+   as the buttons are (.filter-commands): --filter-top */
 .filter-sets {
-    flow: vertical;
+    flow: vertical-wrap;
     size: *;
-    overflow-y: auto;
-    padding: 0 9pt 6pt 4dip;
+    overflow-x: scroll-indicator;
+    overflow-y: none;
+    padding: calc(var(--filter-top) + var(--filter-row) + var(--filter-head-gap)) 8dip 4dip 8dip;
+    /* Sciter: in a vertical-wrap the first is between the rows of a column, the
+       second between the columns (the other way round from a table's) */
+    border-spacing: 2dip 12dip;
+}
+
+/* The head of a set starts a column, lifted over it (above). The gap under it
+   is its margin: Sciter puts a margin in place of the border-spacing between
+   two items (2dip), not on top of it */
+.filter-set-head {
+    clear: before;
+    margin-top: calc(0dip - var(--filter-row) - var(--filter-head-gap));
+    margin-bottom: var(--filter-head-gap);
+}
+
+/* The line before a set: a column of its own (clear), from the heads down to
+   the bottom of the list */
+.filter-sep {
+    clear: before;
+    width: 1dip;
+    height: *;
+    margin-top: calc(0dip - var(--filter-row) - var(--filter-head-gap));
+    background-color: var(--border-color);
 }
 
 .filters-empty {
+    width: *;
     margin: * 0; /* Sciter: flexible margins center it vertically */
     text-align: center;
 }
 
-/* A block per set: its head, then its rules as chips wrapping under it,
-   indented */
-.filter-set {
-    width: *; /* the page's width, not its head's: a long name is cut */
+/* No sets: the hint across the page, centered */
+.filter-sets.empty {
     flow: vertical;
-    border-spacing: 2pt;
-    padding: 3pt 0;
+    padding-top: 8dip;
 }
 
-/* As wide as its name and buttons: they stay together; a name longer than
-   the page is cut. Sciter stretches a block of a vertical flow over the row
-   whatever its width: the flexible margin takes the rest */
-.filter-set > .filter-set-head {
-    width: max-content;
-    max-width: 100%;
-    margin-right: *;
+.filter-set-head,
+.filter-rule {
+    flow: horizontal;
+    vertical-align: middle;
+    border-spacing: 4dip;
+    height: var(--filter-row);
+    padding: 0 4dip;
+    border-radius: 4dip;
+}
+
+/* A head on a grey plate, the grey of the tab strip: told apart from the rules
+   under it */
+.filter-set-head {
+    font-weight: 600;
+    background: var(--bg-header);
+}
+
+/* The rows of a column are as wide as the widest of them: no narrower than what
+   each shows (min-width), stretched to the column (width). Sciter: either alone
+   doesn't do it in a vertical-wrap, `*` squeezes a row, 100% is the whole list */
+.filter-set-head,
+.filter-rule,
+.filter-failed {
+    width: *;
+    min-width: max-content;
     box-sizing: border-box;
 }
 
-/* Its buttons (export, add, remove) only while the mouse is on the head, at their place
-   right of the name: the head keeps its width */
-.filter-set-head > .filter-button {
+.filter-failed {
+    flow: vertical;
+}
+
+/* A hover of the tabs' grey */
+.filter-set-head:hover,
+.filter-rule:hover {
+    background: var(--bg-tab-hover);
+}
+
+/* The buttons of a set (export, add, remove) and of a rule (edit, remove) only
+   while the mouse is on its row, at their place right of the name: the column
+   keeps its width */
+.filter-set-head > .filter-button,
+.filter-rule > .filter-button {
     visibility: hidden;
 }
 
-.filter-set-head:hover > .filter-button {
+.filter-set-head:hover > .filter-button,
+.filter-rule:hover > .filter-button {
     visibility: visible;
 }
 
-.filter-set-head .filter-name {
-    vertical-align: middle; /* with the switch: a name without it sits at the top of the taller head */
-    max-width: max-content;
+.filter-set-head input,
+.filter-rule input {
+    margin: 0;
 }
 
-/* The name edited in place (double-click): in the font of the name, wide
-   enough for a usual one, no wider than the page */
-/* A field in the line of a heading: lower than the controls of style.css, which it outranks */
+/* The switch of a rule: the size of Sciter's checkbox (its master.css) */
+.filter-rule input {
+    width: 15dip;
+    height: 15dip;
+}
+
+/* A name whole, on one line: the content decides the width of its column
+   (rule 11 of .ai/rules/ux.md); the buttons follow it */
+.filter-name {
+    white-space: nowrap;
+    vertical-align: middle; /* with the switch: a name without it sits at the top of the taller row */
+}
+
+/* The name edited in place (double-click), in the font of the name: the rest of
+   the head. A field in the line of a heading: lower than the controls of
+   style.css, which it outranks */
 input[type=text].filter-name-edit {
-    width: 16em;
-    max-width: *;
+    width: *;
+    min-width: 8em;
     height: 1.4em;
     padding: 0 3dip;
     font-weight: inherit;
 }
 
-/* Indented enough for the buttons of a rule on the left of a chip
-   (.filter-chip-actions). By a padding, not a margin: the tab of the first
-   chip of a line lies in the indent, and Sciter gives the mouse to no child
-   outside its parent's box, so in a margin the tab loses the chip's :hover */
-.filter-chips {
-    width: *;
-    padding-left: 40dip;
-    flow: horizontal-wrap;
-    border-spacing: 4dip;
-    /* No overflow: hidden: it would clip the buttons left of the first chip
-       of a line (.filter-chip-actions). The chips shrink to the row without it */
+/* A rule not applied: its name in red, why in a line under it (.filter-failed) */
+.filter-rule.error .filter-name {
+    color: var(--log-error);
 }
 
-.filter-set-head {
-    flow: horizontal;
-    vertical-align: middle;
-    border-spacing: 4dip;
-    height: 1.6em;
-    padding: 0 4dip;
-    border-radius: 4dip;
-    font-weight: 600;
-}
-
-.filter-chip {
-    flow: horizontal;
-    vertical-align: middle;
-    border-spacing: 3dip;
-    width: max-content;
-    max-width: 100%; /* of its line: a long name is cut */
-    box-sizing: border-box;
-    height: 1.6em;
-    padding: 0 3dip;
-    border: 1dip solid var(--chip-border);
-    border-radius: 4dip;
-    background: var(--bg-main);
-    position: relative; /* for its .filter-chip-actions */
-    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); /* no shadow: it grows and fades in, shrinks and fades out */
-    transition: box-shadow ease-out 200ms;
-}
-
-/* A soft shadow under the rule the mouse is on */
-.filter-chip:hover {
-    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
-}
-
-/* A hover of the tabs' grey */
-.filter-set-head:hover,
-.filter-chip:hover {
-    background: var(--bg-tab-hover);
-}
-
-.filter-chip.error {
-    border-color: var(--log-error);
-}
-
-/* Why a rule isn't applied: under the chips of its set, across the row */
+/* A line among the rules: "No rules", why a rule isn't applied */
 .filter-note {
-    padding: 0 0 2pt 40dip; /* under the chips */
+    width: max-content;
+    padding: 0 4dip;
 }
 
-/* Takes what the chip leaves, cut when the chip reaches its max-width. Its
-   max-width is its text, so the chip's own max-content is the text (Sciter
-   takes a child's max-width for it) */
-.filter-chip .filter-name {
-    vertical-align: middle;
-    max-width: max-content;
-}
-
-.filter-set-head input,
-.filter-chip input {
-    margin: 0;
-}
-
-/* Takes the room left in the head or the chip, cut at the end when there is
-   too little, the full name in the overflow tooltip */
-.filter-name {
-    width: *;
-    overflow-x: hidden;
+/* Why a rule isn't applied: one line as wide as the row above, cut at its end,
+   the whole text in the overflow tooltip. Not wrapped: a rule and its error
+   are one item of the column, and an item taller than the column is cut at
+   its bottom (the list doesn't scroll down). Sciter: as wide as the wrapper
+   by min-width: 100%, of no width of its own (0) so its text doesn't widen the
+   column; `width: *` and 100% alone count the whole text */
+.filter-failed > .filter-note {
+    width: 0;
+    min-width: 100%;
+    box-sizing: border-box;
     white-space: nowrap;
+    overflow-x: hidden;
     text-overflow: ellipsis;
 }
 
-/* The switch of a rule: the size of Sciter's checkbox (its master.css) */
-.filter-chip input {
+/* What a rule does: + include, − exclude, ◆ marker, an icon (its class, set by
+   the script) in a circle of the rule's color, the size of the switch. The
+   script sets the color and the fill of the icon that reads best on it
+   (ruleRow): an SVG file doesn't take currentColor. Outlined whatever its
+   color, as the swatches of the rule editor: a white or a light one is seen on
+   the light theme, a dark one on the dark */
+.filter-kind {
     width: 15dip;
     height: 15dip;
-}
-
-/* What a rule does: + include, − exclude, ◆ marker, an icon (its class, set by
-   the script) in the color of the chip's text: set as the fill, the icon doesn't
-   take currentColor. On a colored chip the script sets its fill (ruleChip) */
-.filter-kind {
-    width: 11dip;
-    height: 11dip;
+    box-sizing: border-box;
+    border: 1dip solid var(--border-color);
+    border-radius: 7.5dip;
     vertical-align: middle;
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
-    foreground-size: 11dip;
+    foreground-size: 9dip;
     fill: var(--text-main);
     stroke: none;
 }
@@ -1464,11 +1506,21 @@ input[type=text].filter-name-edit {
 .filter-kind.exclude { foreground-image: url(icons/exclude.svg); }
 .filter-kind.marker { foreground-image: url(icons/marker.svg); }
 
+/* No color: a checkerboard, as transparency is shown in image editors: a tile
+   of 2x2 cells repeated, its gray cells translucent over the background of the
+   theme */
+.filter-kind.no-color {
+    background-color: var(--bg-main);
+    background-image: url(checker.png);
+    background-repeat: repeat;
+    background-size: 4dip 4dip; /* cells of 2dip */
+}
+
 /* The buttons of a set (export, add, remove) and of a rule (edit, remove): their icons */
 .filter-button {
-    width: 16dip; /* not min-width: Sciter leaves it out of the chip's max-content, cutting the name */
+    width: 16dip; /* not min-width: Sciter leaves it out of the column's max-content, cutting the name */
     height: 16dip;
-    vertical-align: middle; /* in a head or a tab taller than the button: not at the top */
+    vertical-align: middle; /* in a row taller than the button: not at the top */
     border-radius: 8dip;
     color: var(--tab-close);
     cursor: pointer;
@@ -1478,92 +1530,16 @@ input[type=text].filter-name-edit {
     background: var(--tab-close-hover);
 }
 
-/* The buttons of a rule (remove, edit): a tab on the left of the chip, its
-   continuation: of its height, in its hover color, with its border but no
-   right one. Only while the mouse is on the chip or the tab (a child of the
-   chip: its :hover holds). Out of the chip's width: the chips stay narrow; the
-   indent of .filter-chips makes room for it left of the first chip of a line.
-   .filter-chip-actions is a window as wide as the tab, its right edge over the
-   chip's left border (the tab wipes the border out); the tab
-   (.filter-chip-tab) slides out of the chip through it on hover and back in
-   on leave. The window, though empty, would take the mouse over the chip on
-   its left: it is hidden, and kept shown by an animation while the tab
-   slides back (Sciter: a transition doesn't delay visibility) */
-.filter-chip-actions {
-    position: absolute;
-    right: 100%; /* of the chip's padding box from its border box: over its left border */
-    top: 0;
-    bottom: 0;
-    width: max-content;
-    height: auto;
-    overflow: hidden;
-    z-index: 1;
-    visibility: hidden;
-    animation: filter-tab-keep 200ms;
-    /* The tab's shadow, here: the window clips what is inside it, not its own
-       shadow. The chip's one, moved left and not spread to the right, so it
-       doesn't darken the chip */
-    border-radius: 4dip 0 0 4dip;
-    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
-    transition: box-shadow ease-out 200ms;
-}
-
-.filter-chip:hover > .filter-chip-actions {
-    visibility: visible;
-    animation: none;
-    box-shadow: -1dip 2dip 6dip -1dip var(--shadow-color);
-}
-
-@keyframes filter-tab-keep {
-    from { visibility: visible; }
-    to { visibility: visible; }
-}
-
-.filter-chip-tab {
-    display: block; /* a span */
-    width: max-content;
-    height: *;
-    box-sizing: border-box;
-    flow: horizontal;
-    vertical-align: middle;
-    border-spacing: 2dip;
-    padding: 0 1dip 0 3dip; /* the right one over the chip's border */
-    border: 1dip solid var(--chip-border);
-    border-right: none;
-    border-radius: 4dip 0 0 4dip;
-    background: var(--bg-tab-hover);
-    transform: translate(100%, 0dip); /* Sciter: 0 needs a unit */
-    transition: transform cubic-out 200ms;
-}
-
-.filter-chip:hover .filter-chip-tab {
-    transform: translate(0dip, 0dip);
-}
-
-.filter-chip.error .filter-chip-tab {
-    border-color: var(--log-error);
-}
-
-/* Over a chip of a rule's color: the tab in that color, its buttons in the
-   chip's text color (their background-color and stroke set by the script, ruleChip) */
-.filter-chip.colored .filter-chip-tab > .filter-button {
-    color: inherit;
-}
-
-/* The tab joins the chip: no rounding between them */
-.filter-chip:hover {
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
-}
-
-/* A set switched off: its name muted, its chips faded whole (their text stays
-   readable on their color). A rule switched off is told by its switch, one
-   not applied by its red border */
-.filter-set.off .filter-set-head .filter-name {
+/* A set switched off: its name muted, its rules faded whole. A rule switched off
+   is told by its switch. The classes are those of the items renderSets of
+   filter-panel.js puts in the list with the class off (itemClass) */
+.filter-set-head.off .filter-name {
     color: var(--text-label);
 }
 
-.filter-set.off .filter-chips {
+.filter-rule.off,
+.filter-failed.off,
+.filter-note.off {
     opacity: 0.5;
 }
 

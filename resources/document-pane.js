@@ -106,14 +106,16 @@ function renderPane(splitters) {
                     </div>
                 </div>
             </div>
-            {/* The filters as chips: filter-panel.js */}
+            {/* The filters in columns, the commands on the left: filter-panel.js */}
             <div class="bottom-page filter-page" data-page="filters" style="display:none;">
-                <div class="toolbar filter-toolbar">
-                    <span class="text-link btn-new-dlf" data-tr="New Filter..." />
-                    <span class="text-link btn-dlf" data-tr="Load Filter..." />
-                    <div class="filter-message" style="display:none;"></div>
+                <div class="filter-board">
+                    <div class="filter-commands">
+                        <button class="btn-new-dlf" data-tr="New Filter..." />
+                        <button class="btn-dlf" data-tr="Load Filter..." />
+                    </div>
+                    <div class="filter-sets"></div>
                 </div>
-                <div class="filter-sets"></div>
+                <div class="filter-message" style="display:none;"></div>
             </div>
             <div class="bottom-page file-info-page" data-page="file-info" style="display:none;">
                 {/* The head (file-info.js fileInfoHeader), two lines with no labels: the path (cut in its
