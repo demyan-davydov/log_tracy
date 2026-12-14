@@ -1483,17 +1483,17 @@ input[type=text].filter-name-edit {
 }
 
 /* What a rule does: + include, − exclude, ◆ marker, an icon (its class, set by
-   the script) in a circle of the rule's color, the size of the switch. The
+   the script) in a circle of the rule's color, a little larger than the switch. The
    script sets the color and the fill of the icon that reads best on it
    (ruleRow): an SVG file doesn't take currentColor. Outlined whatever its
    color, as the swatches of the rule editor: a white or a light one is seen on
    the light theme, a dark one on the dark */
 .filter-kind {
-    width: 15dip;
-    height: 15dip;
+    width: 17dip;
+    height: 17dip;
     box-sizing: border-box;
     border: 1dip solid var(--border-color);
-    border-radius: 7.5dip;
+    border-radius: 8.5dip;
     vertical-align: middle;
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
